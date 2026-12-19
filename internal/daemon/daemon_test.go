@@ -153,9 +153,11 @@ type daemonTestClient struct {
 	*http.Client
 	state string
 	repo  string
+	check []string
+	stop  func()
 }
 
-func startDaemonTest(t *testing.T) daemonTestClient {
+func startDaemonTest(t *testing.T) *daemonTestClient {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -186,18 +188,27 @@ func startDaemonTest(t *testing.T) daemonTestClient {
 	git("-c", "user.name=Test Operator", "-c", "user.email=operator@example.test",
 		"-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial fixture")
 
+	d := &daemonTestClient{state: state, repo: repo, check: []string{"/bin/test", "-f", "README.md"}}
+	d.start(t)
+	t.Cleanup(func() { d.stop() })
+	return d
+}
+
+// start serves the state directory and waits until the control socket answers.
+func (d *daemonTestClient) start(t *testing.T) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	var serveErr error
 	go func() {
-		serveErr = Serve(ctx, state)
+		serveErr = Serve(ctx, d.state)
 		close(done)
 	}()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", SocketPath(state))
+		return (&net.Dialer{}).DialContext(ctx, "unix", SocketPath(d.state))
 	}}
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	t.Cleanup(func() {
+	d.Client = &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	d.stop = func() {
 		cancel()
 		transport.CloseIdleConnections()
 		select {
@@ -208,7 +219,8 @@ func startDaemonTest(t *testing.T) daemonTestClient {
 		case <-time.After(10 * time.Second):
 			t.Error("daemon did not shut down")
 		}
-	})
+		d.stop = func() {}
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
@@ -216,25 +228,31 @@ func startDaemonTest(t *testing.T) daemonTestClient {
 			t.Fatalf("daemon stopped at startup: %v", serveErr)
 		default:
 		}
-		response, err := client.Get("http://daemon/tasks")
+		response, err := d.Get("http://daemon/tasks")
 		if err == nil {
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK {
-				return daemonTestClient{Client: client, state: state, repo: repo}
+				return
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("daemon never became ready")
-	return daemonTestClient{}
 }
 
-func (d daemonTestClient) manifest(t *testing.T, workflow, instructions string) json.RawMessage {
+// restart stops the daemon and serves the same state directory again.
+func (d *daemonTestClient) restart(t *testing.T) {
+	t.Helper()
+	d.stop()
+	d.start(t)
+}
+
+func (d *daemonTestClient) manifest(t *testing.T, workflow, instructions string) json.RawMessage {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{
 		"apiVersion": "goworker/v1",
 		"projects": map[string]any{"sandbox": map[string]any{
-			"root": d.repo, "check": map[string]any{"argv": []string{"/bin/test", "-f", "README.md"}, "timeout": "20s"},
+			"root": d.repo, "check": map[string]any{"argv": d.check, "timeout": "20s"},
 		}},
 		"profiles": map[string]any{"fake": map[string]any{
 			"adapter": "fake", "instructions": instructions, "isolation": "none", "timeout": "30s",
@@ -257,7 +275,7 @@ func (d daemonTestClient) manifest(t *testing.T, workflow, instructions string) 
 	return data
 }
 
-func (d daemonTestClient) publish(t *testing.T, expected, workflow, instructions string) runstore.Revision {
+func (d *daemonTestClient) publish(t *testing.T, expected, workflow, instructions string) runstore.Revision {
 	t.Helper()
 	var revision runstore.Revision
 	d.call(t, http.MethodPost, "/config",
@@ -269,7 +287,7 @@ func (d daemonTestClient) publish(t *testing.T, expected, workflow, instructions
 	return revision
 }
 
-func (d daemonTestClient) submit(t *testing.T, key, issue string) runstore.Task {
+func (d *daemonTestClient) submit(t *testing.T, key, issue string) runstore.Task {
 	t.Helper()
 	inputs, err := json.Marshal(map[string]string{"issue": issue})
 	if err != nil {
@@ -284,7 +302,7 @@ func (d daemonTestClient) submit(t *testing.T, key, issue string) runstore.Task 
 	return task
 }
 
-func (d daemonTestClient) awaitTask(t *testing.T, id, status string) runstore.Task {
+func (d *daemonTestClient) awaitTask(t *testing.T, id, status string) runstore.Task {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	var task runstore.Task
@@ -304,7 +322,7 @@ func (d daemonTestClient) awaitTask(t *testing.T, id, status string) runstore.Ta
 	return task
 }
 
-func (d daemonTestClient) pendingApproval(t *testing.T, id string) runstore.Approval {
+func (d *daemonTestClient) pendingApproval(t *testing.T, id string) runstore.Approval {
 	t.Helper()
 	var approvals []runstore.Approval
 	d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &approvals)
@@ -314,14 +332,14 @@ func (d daemonTestClient) pendingApproval(t *testing.T, id string) runstore.Appr
 	return approvals[0]
 }
 
-func (d daemonTestClient) events(t *testing.T, id string) []runstore.Event {
+func (d *daemonTestClient) events(t *testing.T, id string) []runstore.Event {
 	t.Helper()
 	var events []runstore.Event
 	d.call(t, http.MethodGet, "/tasks/"+id+"/events", nil, http.StatusOK, &events)
 	return events
 }
 
-func (d daemonTestClient) call(t *testing.T, method, path string, body any, status int, result any) {
+func (d *daemonTestClient) call(t *testing.T, method, path string, body any, status int, result any) {
 	t.Helper()
 	var input io.Reader
 	if body != nil {
