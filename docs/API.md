@@ -2,6 +2,8 @@
 
 The current HTTP contract between the daemon and local operator clients.
 
+Go programs can use the [typed socket client](../client/README.md). The CLI uses the same client.
+
 - **Transport:** HTTP/1.1 over the Unix socket `STATE_DIR/hub.sock`, mode 0600. Clients use `http://local`.
 - **Trust:** only the local operator, the user who owns the state directory, can connect.
 - **Encoding:** JSON request and response bodies on the endpoints below. Unknown request fields are rejected.

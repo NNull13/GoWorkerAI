@@ -1,0 +1,37 @@
+# Go control socket client
+
+Import `github.com/NNull13/GoWorkerAI/client` to call a running GoWorkerAI daemon from Go. Create
+a client with the daemon's Unix socket path, typically `STATE_DIR/hub.sock`,
+and reuse it across requests. The client is safe for concurrent use and uses
+only the Go standard library.
+
+```go
+package operator
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+func inspectTask(ctx context.Context, c *client.Client, id string) (client.TaskStatus, error) {
+	task, err := c.GetTask(ctx, id)
+	if errors.Is(err, &client.APIError{StatusCode: http.StatusNotFound}) {
+		return "", nil
+	}
+	return task.Status, err
+}
+```
+
+Use `errors.As` with `*client.APIError` to inspect the daemon's HTTP status,
+error code, and message. An `APIError` target passed to `errors.Is` can match by
+status, code, or both. A `*client.TransportError` wraps failures to obtain a
+response. Context cancellation and deadline errors remain accessible through
+`errors.Is`.
+
+The package covers the routes in the [control socket API](../docs/API.md).
+Request methods enforce the daemon's JSON size limits. The client accepts
+response bodies of up to 8 MiB. Requests have a 12-second timeout and honor
+earlier context deadlines.

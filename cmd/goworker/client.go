@@ -1,76 +1,40 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
 )
 
-type client struct {
-	http *http.Client
-}
-
-func newClient(socket string) *client {
-	dialer := &net.Dialer{Timeout: 3 * time.Second}
-	return &client{http: &http.Client{
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", socket)
-		}},
-		Timeout: 12 * time.Second,
-	}}
-}
-
-func (c *client) call(ctx context.Context, method, path string, data, out any) error {
-	var body io.Reader
-	if data != nil {
-		raw, err := json.Marshal(data)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(raw)
+func exitStatus(err error) int {
+	var result exitError
+	if errors.As(err, &result) {
+		return result.code
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://local"+path, body)
-	if err != nil {
-		return err
+	if errors.Is(err, context.Canceled) {
+		return 1
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if errors.Is(err, client.ErrRequestTooLarge) {
+		return 2
 	}
-	result, err := c.http.Do(req)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return err
-		}
-		return exitError{code: 5, message: fmt.Sprintf("daemon request failed: %v", err)}
+	var transport *client.TransportError
+	if errors.As(err, &transport) {
+		return 5
 	}
-	defer result.Body.Close()
-	decoder := json.NewDecoder(io.LimitReader(result.Body, 8<<20))
-	if result.StatusCode != http.StatusOK {
-		var failure struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}
-		if err := decoder.Decode(&failure); err != nil {
-			return fmt.Errorf("daemon returned %s", result.Status)
-		}
-		code := 1
-		switch result.StatusCode {
+	var api *client.APIError
+	if errors.As(err, &api) {
+		switch api.StatusCode {
 		case http.StatusBadRequest:
-			code = 2
+			return 2
 		case http.StatusNotFound:
-			code = 3
+			return 3
 		case http.StatusConflict:
-			code = 4
+			return 4
 		case http.StatusForbidden:
-			code = 6
+			return 6
 		}
-		return exitError{code: code, message: failure.Code + ": " + failure.Message}
 	}
-	return decoder.Decode(out)
+	return 1
 }

@@ -1,0 +1,299 @@
+package client_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+func TestEndpoints(t *testing.T) {
+	const revision = `{"id":"rev1","data":"e30="}`
+	const task = `{"id":"t_0001","seq":1,"revision":"rev1","workflow":"plan","project":"demo","inputs":{"active":true},"status":"queued","step":0,"attempt_id":"a1","reason":"example","deduplicated":true}`
+	const event = `{"seq":1,"kind":"submitted","step":0,"data":{"action":"queue"},"at":"2026-12-19T12:00:00Z"}`
+	const approval = `{"id":"ap1","task_id":"t_0001","attempt_id":"a1","step":2,"hash":"full-hash","subject":{"step":2},"state":"pending","expires":"2026-12-19T12:00:00Z"}`
+
+	tests := []struct {
+		name, method, path, request, response string
+		invoke                                func(*client.Client, context.Context) (any, error)
+	}{
+		{"get config", http.MethodGet, "/config", "", revision, asAny((*client.Client).GetConfig)},
+		{"publish config", http.MethodPost, "/config", `{"expected":"none","config":{},"confirm":true}`, revision,
+			asAny(func(c *client.Client, ctx context.Context) (client.Revision, error) {
+				return c.PublishConfig(ctx, client.PublishConfigRequest{Expected: "none", Config: json.RawMessage("{}"), Confirm: true})
+			})},
+		{"list tasks", http.MethodGet, "/tasks", "", "[" + task + "]", asAny((*client.Client).ListTasks)},
+		{"submit task", http.MethodPost, "/tasks", `{"workflow":"plan","project":"demo","inputs":{"active":true},"key":"retry"}`, task,
+			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
+				return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: "plan", Project: "demo", Inputs: json.RawMessage(`{"active":true}`), Key: "retry"})
+			})},
+		{"submit task with default inputs", http.MethodPost, "/tasks", `{"workflow":"plan","project":"demo","inputs":{}}`, task,
+			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
+				return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: "plan", Project: "demo"})
+			})},
+		{"get task", http.MethodGet, "/tasks/t_0001", "", task,
+			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
+				return c.GetTask(ctx, "t_0001")
+			})},
+		{"task events", http.MethodGet, "/tasks/t_0001/events", "", "[" + event + "]",
+			asAny(func(c *client.Client, ctx context.Context) ([]client.Event, error) {
+				return c.TaskEvents(ctx, "t_0001")
+			})},
+		{"cancel task", http.MethodPost, "/tasks/t_0001/cancel", "", `{"accepted":true}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
+				return c.CancelTask(ctx, "t_0001")
+			})},
+		{"list approvals", http.MethodGet, "/approvals", "", "[" + approval + "]", asAny((*client.Client).ListApprovals)},
+		{"get approval", http.MethodGet, "/approvals/ap1", "", approval,
+			asAny(func(c *client.Client, ctx context.Context) (client.Approval, error) {
+				return c.GetApproval(ctx, "ap1")
+			})},
+		{"decide approval", http.MethodPost, "/approvals/ap1", `{"approve":false,"hash":"full-hash","reason":"declined"}`, `{"accepted":true}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
+				return c.DecideApproval(ctx, "ap1", client.DecideApprovalRequest{Hash: "full-hash", Reason: "declined"})
+			})},
+		{"resume", http.MethodPost, "/resume", "", `{"resumed":true}`, asAny((*client.Client).Resume)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != tt.method || r.URL.RequestURI() != tt.path || r.Host != "local" {
+					t.Errorf("got %s %s (host %s), want %s %s (host local)", r.Method, r.URL.RequestURI(), r.Host, tt.method, tt.path)
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request: %v", err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if tt.request != "" {
+					if got := r.Header.Get("Content-Type"); got != "application/json" {
+						t.Errorf("request content type = %q", got)
+					}
+					assertJSON(t, string(body), tt.request)
+				} else if len(body) != 0 {
+					t.Errorf("unexpected request body %q", body)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tt.response)
+			}))
+			got, err := tt.invoke(c, t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertJSON(t, string(raw), tt.response)
+		})
+	}
+}
+
+func TestResourceIDs(t *testing.T) {
+	for _, id := range []string{"a/b?param#fragment", ".", "..", "%2F", "a b"} {
+		t.Run(id, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+				if got := r.PathValue("id"); got != id || r.URL.RawQuery != "" {
+					t.Errorf("routed ID = %q, query = %q, want ID %q", got, r.URL.RawQuery, id)
+				}
+				_, _ = io.WriteString(w, "[]")
+			})
+			c := startSocket(t, mux)
+			if _, err := c.TaskEvents(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	c := client.New(socketPath(t))
+	if _, err := c.GetTask(t.Context(), ""); !errors.Is(err, client.ErrInvalidID) {
+		t.Fatalf("empty ID: got %v, want ErrInvalidID", err)
+	}
+}
+
+func TestStructuredError(t *testing.T) {
+	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"code":"REVISION_CONFLICT","message":"stale revision"}`)
+	}))
+	_, err := c.PublishConfig(t.Context(), client.PublishConfigRequest{Expected: "stale", Config: json.RawMessage("{}")})
+	var problem *client.APIError
+	if !errors.As(err, &problem) || problem.StatusCode != http.StatusConflict ||
+		problem.Code != "REVISION_CONFLICT" || problem.Message != "stale revision" {
+		t.Fatalf("expected structured revision conflict, got %v", err)
+	}
+	for _, want := range []*client.APIError{
+		{StatusCode: http.StatusConflict}, {Code: "REVISION_CONFLICT"},
+		{StatusCode: http.StatusConflict, Code: "REVISION_CONFLICT"},
+	} {
+		if !errors.Is(err, want) {
+			t.Errorf("%+v does not match %+v", problem, want)
+		}
+	}
+	if errors.Is(err, &client.APIError{}) ||
+		errors.Is(err, &client.APIError{StatusCode: http.StatusNotFound, Code: "REVISION_CONFLICT"}) {
+		t.Errorf("unexpected error match for %+v", problem)
+	}
+}
+
+func TestTransportError(t *testing.T) {
+	c := client.New(socketPath(t))
+	_, err := c.ListTasks(t.Context())
+	var transportErr *client.TransportError
+	if !errors.As(err, &transportErr) || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing Unix socket error, got %v", err)
+	}
+}
+
+func TestContextCancellation(t *testing.T) {
+	started := make(chan struct{})
+	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.ListTasks(ctx)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("request did not reach server")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context cancellation, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("client did not cancel request")
+	}
+	deadline, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancelDeadline()
+	if _, err := c.ListTasks(deadline); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected expired deadline, got %v", err)
+	}
+}
+
+func TestRequestLimits(t *testing.T) {
+	c := client.New(socketPath(t))
+	ctx := t.Context()
+	_, publishErr := c.PublishConfig(ctx, client.PublishConfigRequest{Config: json.RawMessage(`"` + strings.Repeat("a", 2<<20) + `"`)})
+	_, submitErr := c.SubmitTask(ctx, client.SubmitTaskRequest{Inputs: json.RawMessage(`"` + strings.Repeat("a", 128<<10) + `"`)})
+	_, decideErr := c.DecideApproval(ctx, "ap1", client.DecideApprovalRequest{Reason: strings.Repeat("<", 8<<10)})
+	for method, err := range map[string]error{"publish": publishErr, "submit": submitErr, "decide": decideErr} {
+		if !errors.Is(err, client.ErrRequestTooLarge) {
+			t.Errorf("%s: expected ErrRequestTooLarge, got %v", method, err)
+		}
+	}
+}
+
+func TestOversizedResponse(t *testing.T) {
+	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "[]")
+		w.(http.Flusher).Flush()
+		padding := strings.Repeat(" ", 64<<10)
+		for range 128 {
+			if _, err := io.WriteString(w, padding); err != nil {
+				return
+			}
+		}
+	}))
+	if _, err := c.ListTasks(t.Context()); !errors.Is(err, client.ErrResponseTooLarge) {
+		t.Fatalf("expected ErrResponseTooLarge, got %v", err)
+	}
+}
+
+func TestInvalidResponse(t *testing.T) {
+	t.Run("trailing JSON", func(t *testing.T) {
+		c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, "[] {}")
+		}))
+		if _, err := c.ListTasks(t.Context()); err == nil {
+			t.Fatal("expected invalid response error")
+		}
+	})
+	t.Run("redirect", func(t *testing.T) {
+		c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/tasks" {
+				t.Error("client followed a redirect from the daemon")
+			}
+			http.Redirect(w, r, "/other-route", http.StatusFound)
+		}))
+		if _, err := c.ListTasks(t.Context()); err == nil || !strings.Contains(err.Error(), "302 Found") {
+			t.Fatalf("expected redirect response error, got %v", err)
+		}
+	})
+}
+
+func asAny[T any](fn func(*client.Client, context.Context) (T, error)) func(*client.Client, context.Context) (any, error) {
+	return func(c *client.Client, ctx context.Context) (any, error) {
+		return fn(c, ctx)
+	}
+}
+
+func assertJSON(t *testing.T, got, want string) {
+	t.Helper()
+	var gotJSON, wantJSON any
+	if err := json.Unmarshal([]byte(got), &gotJSON); err != nil {
+		t.Errorf("decode actual JSON: %v", err)
+		return
+	}
+	if err := json.Unmarshal([]byte(want), &wantJSON); err != nil {
+		t.Errorf("decode expected JSON: %v", err)
+		return
+	}
+	if !reflect.DeepEqual(gotJSON, wantJSON) {
+		t.Errorf("got JSON %s, want %s", got, want)
+	}
+}
+
+func socketPath(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "goworker-client-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "hub.sock")
+}
+
+func startSocket(t *testing.T, handler http.Handler) *client.Client {
+	t.Helper()
+	socket := socketPath(t)
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: handler}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve Unix socket: %v", err)
+		}
+	}()
+	c := client.New(socket)
+	t.Cleanup(func() {
+		c.CloseIdleConnections()
+		_ = server.Close()
+		<-done
+	})
+	return c
+}

@@ -1,0 +1,109 @@
+package client
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Revision is an immutable configuration revision.
+type Revision struct {
+	ID   string `json:"id"`
+	Data []byte `json:"data"` // The daemon sends the canonical JSON bytes as a base64 string.
+}
+
+// PublishConfigRequest contains the configuration and its publication condition.
+type PublishConfigRequest struct {
+	Expected string          `json:"expected"` // The active revision ID or "none" if there is no active revision.
+	Config   json.RawMessage `json:"config"`
+	Confirm  bool            `json:"confirm"` // Confirms reviewed authority changes.
+}
+
+// SubmitTaskRequest identifies the workflow, project, and inputs for a new task.
+type SubmitTaskRequest struct {
+	Workflow string          `json:"workflow"`
+	Project  string          `json:"project"`
+	Inputs   json.RawMessage `json:"inputs"`        // A JSON object. Defaults to an empty object.
+	Key      string          `json:"key,omitempty"` // Optional idempotency key.
+}
+
+// DecideApprovalRequest contains a decision and the full hash of its subject.
+type DecideApprovalRequest struct {
+	Approve bool   `json:"approve"`
+	Hash    string `json:"hash"`
+	Reason  string `json:"reason,omitempty"` // Required when rejecting an approval.
+}
+
+// TaskStatus identifies the daemon's current state for a task.
+type TaskStatus string
+
+// Task states returned by the daemon.
+const (
+	TaskQueued           TaskStatus = "queued"
+	TaskRunning          TaskStatus = "running"
+	TaskCancelling       TaskStatus = "cancelling"
+	TaskAwaitingApproval TaskStatus = "awaiting_approval"
+	TaskReady            TaskStatus = "ready"
+	TaskSucceeded        TaskStatus = "succeeded"
+	TaskFailed           TaskStatus = "failed"
+	TaskCancelled        TaskStatus = "cancelled"
+	TaskInterrupted      TaskStatus = "interrupted"
+)
+
+// Task is a queued or executed workflow submission.
+type Task struct {
+	ID           string          `json:"id"`
+	Seq          int64           `json:"seq"`
+	Revision     string          `json:"revision"`
+	Workflow     string          `json:"workflow"`
+	Project      string          `json:"project"`
+	Inputs       json.RawMessage `json:"inputs"`
+	Status       TaskStatus      `json:"status"`
+	Step         int             `json:"step"`
+	AttemptID    string          `json:"attempt_id,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Deduplicated bool            `json:"deduplicated"`
+}
+
+// Event records a daemon action associated with a task.
+type Event struct {
+	Seq  int64           `json:"seq"`
+	Kind string          `json:"kind"`
+	Step int             `json:"step"`
+	Data json.RawMessage `json:"data"`
+	At   time.Time       `json:"at"`
+}
+
+// ApprovalState identifies the state of an approval request.
+type ApprovalState string
+
+// Approval states returned by the daemon.
+const (
+	ApprovalPending    ApprovalState = "pending"
+	ApprovalApproved   ApprovalState = "approved"
+	ApprovalRejected   ApprovalState = "rejected"
+	ApprovalExpired    ApprovalState = "expired"
+	ApprovalCancelled  ApprovalState = "cancelled"
+	ApprovalSuperseded ApprovalState = "superseded"
+)
+
+// Approval describes a decision request and the subject it would authorize.
+type Approval struct {
+	ID        string          `json:"id"`
+	TaskID    string          `json:"task_id"`
+	AttemptID string          `json:"attempt_id"`
+	Step      int             `json:"step"`
+	Hash      string          `json:"hash"`
+	Subject   json.RawMessage `json:"subject"`
+	State     ApprovalState   `json:"state"`
+	Expires   time.Time       `json:"expires"`
+}
+
+// Acceptance reports whether the daemon accepted a cancellation or decision.
+type Acceptance struct {
+	Accepted bool `json:"accepted"`
+}
+
+// ResumeResult reports whether the daemon resumed.
+type ResumeResult struct {
+	Resumed bool `json:"resumed"`
+}

@@ -1,0 +1,156 @@
+// Package client calls the GoWorkerAI daemon over its local Unix control socket.
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+const maxResponseBytes = 8 << 20
+
+var (
+	// ErrInvalidID indicates an empty task or approval ID.
+	ErrInvalidID = errors.New("resource ID is empty")
+	// ErrRequestTooLarge indicates a JSON request that exceeds the daemon's limit.
+	ErrRequestTooLarge = errors.New("request exceeds the daemon's size limit")
+	// ErrResponseTooLarge indicates a response body larger than 8 MiB.
+	ErrResponseTooLarge = errors.New("response exceeds the client's size limit")
+)
+
+// Client calls the daemon at one Unix socket. It is safe for concurrent use.
+// Create a Client with New and reuse it across requests.
+type Client struct {
+	http *http.Client
+}
+
+// New creates a client for socketPath, typically STATE_DIR/hub.sock.
+// It connects on the first request. Requests time out after 12 seconds and
+// callers can use a context for cancellation or an earlier deadline.
+func New(socketPath string) *Client {
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	return &Client{http: &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", socketPath)
+			},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Timeout: 12 * time.Second,
+	}}
+}
+
+// CloseIdleConnections closes idle connections belonging to this client.
+func (c *Client) CloseIdleConnections() {
+	c.http.CloseIdleConnections()
+}
+
+// APIError is a structured error response from the daemon.
+type APIError struct {
+	StatusCode int
+	Code       string
+	Message    string
+}
+
+func (e *APIError) Error() string {
+	return e.Code + ": " + e.Message
+}
+
+// Is matches another APIError by its nonzero status and nonempty code.
+// Specify either or both on the target. The message is for display.
+func (e *APIError) Is(target error) bool {
+	want, ok := target.(*APIError)
+	return ok && want != nil && (want.StatusCode != 0 || want.Code != "") &&
+		(want.StatusCode == 0 || e.StatusCode == want.StatusCode) &&
+		(want.Code == "" || e.Code == want.Code)
+}
+
+// TransportError reports a failure to obtain a response from the daemon.
+// Its cause may be inspected with errors.Is or errors.As.
+type TransportError struct {
+	Err error
+}
+
+func (e *TransportError) Error() string {
+	return "daemon request failed: " + e.Err.Error()
+}
+
+func (e *TransportError) Unwrap() error {
+	return e.Err
+}
+
+func call[T any](ctx context.Context, c *Client, method, path string, data any, requestLimit int) (T, error) {
+	var out T
+	var body io.Reader
+	if data != nil {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return out, fmt.Errorf("encode daemon request: %w", err)
+		}
+		if len(raw) > requestLimit {
+			return out, fmt.Errorf("%w (%d bytes)", ErrRequestTooLarge, requestLimit)
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://local"+path, body)
+	if err != nil {
+		return out, fmt.Errorf("create daemon request: %w", err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return out, &TransportError{Err: err}
+	}
+	defer res.Body.Close()
+	if res.ContentLength > maxResponseBytes {
+		return out, ErrResponseTooLarge
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		return out, fmt.Errorf("read daemon response: %w", err)
+	}
+	if len(raw) > maxResponseBytes {
+		return out, ErrResponseTooLarge
+	}
+	if res.StatusCode != http.StatusOK {
+		var problem struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(raw, &problem); err != nil || problem.Code == "" {
+			return out, fmt.Errorf("daemon returned %s", res.Status)
+		}
+		return out, &APIError{StatusCode: res.StatusCode, Code: problem.Code, Message: problem.Message}
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		var zero T
+		return zero, fmt.Errorf("decode daemon response: %w", err)
+	}
+	return out, nil
+}
+
+func resourcePath(resource, id string) (string, error) {
+	if id == "" {
+		return "", ErrInvalidID
+	}
+	segment := url.PathEscape(id)
+	// Escape dot segments so ServeMux treats them as IDs rather than redirects.
+	switch segment {
+	case ".":
+		segment = "%2E"
+	case "..":
+		segment = "%2E%2E"
+	}
+	return "/" + resource + "/" + segment, nil
+}

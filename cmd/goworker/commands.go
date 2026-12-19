@@ -6,18 +6,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"sort"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/runner"
-	"github.com/NNull13/GoWorkerAI/internal/runstore"
 )
 
-func runCommand(ctx context.Context, c *client, args []string) error {
+func runCommand(ctx context.Context, c *client.Client, args []string) error {
 	switch args[0] {
 	case "config":
 		return configCommand(ctx, c, args[1:])
@@ -42,10 +40,10 @@ func runCommand(ctx context.Context, c *client, args []string) error {
 	}
 }
 
-func configCommand(ctx context.Context, c *client, args []string) error {
+func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 1 && args[0] == "show" {
-		var rev runstore.Revision
-		if err := c.call(ctx, http.MethodGet, "/config", nil, &rev); err != nil {
+		rev, err := c.GetConfig(ctx)
+		if err != nil {
 			return err
 		}
 		return printJSON(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)})
@@ -73,16 +71,16 @@ func configCommand(ctx context.Context, c *client, args []string) error {
 	if err != nil {
 		return usage(err.Error())
 	}
-	var rev runstore.Revision
-	if err := c.call(ctx, http.MethodPost, "/config", map[string]any{
-		"config": json.RawMessage(payload), "expected": *expect, "confirm": *yes,
-	}, &rev); err != nil {
+	rev, err := c.PublishConfig(ctx, client.PublishConfigRequest{
+		Config: json.RawMessage(payload), Expected: *expect, Confirm: *yes,
+	})
+	if err != nil {
 		return err
 	}
 	return printJSON(map[string]string{"revision": rev.ID})
 }
 
-func submit(ctx context.Context, c *client, args []string) error {
+func submit(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 0 {
 		return usage("usage: goworker submit WORKFLOW --project ID --input FILE|- [--key KEY]")
 	}
@@ -101,10 +99,10 @@ func submit(ctx context.Context, c *client, args []string) error {
 			return usage(err.Error())
 		}
 	}
-	var task runstore.Task
-	if err := c.call(ctx, http.MethodPost, "/tasks", map[string]any{
-		"workflow": args[0], "project": *project, "inputs": json.RawMessage(data), "key": *key,
-	}, &task); err != nil {
+	task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{
+		Workflow: args[0], Project: *project, Inputs: json.RawMessage(data), Key: *key,
+	})
+	if err != nil {
 		return err
 	}
 	return printJSON(task)
@@ -131,33 +129,32 @@ func readInput(path string) ([]byte, error) {
 	return data, nil
 }
 
-func control(ctx context.Context, c *client, args []string) error {
-	method := http.MethodGet
-	var path string
+func control(ctx context.Context, c *client.Client, args []string) error {
+	var response any
+	var err error
 	switch {
 	case args[0] == "list" && len(args) == 1:
-		path = "/tasks"
+		response, err = c.ListTasks(ctx)
 	case args[0] == "status" && len(args) == 2:
-		path = "/tasks/" + url.PathEscape(args[1])
+		response, err = c.GetTask(ctx, args[1])
 	case args[0] == "cancel" && len(args) == 2:
-		path, method = "/tasks/"+url.PathEscape(args[1])+"/cancel", http.MethodPost
+		response, err = c.CancelTask(ctx, args[1])
 	case args[0] == "resume" && len(args) == 1:
-		path, method = "/resume", http.MethodPost
+		response, err = c.Resume(ctx)
 	case args[0] == "approvals" && len(args) == 2 && args[1] == "list":
-		path = "/approvals"
+		response, err = c.ListApprovals(ctx)
 	case args[0] == "approvals" && len(args) == 3 && args[1] == "show":
-		path = "/approvals/" + url.PathEscape(args[2])
+		response, err = c.GetApproval(ctx, args[2])
 	default:
 		return usage("invalid arguments for " + args[0])
 	}
-	var response json.RawMessage
-	if err := c.call(ctx, method, path, nil, &response); err != nil {
+	if err != nil {
 		return err
 	}
 	return printJSON(response)
 }
 
-func decide(ctx context.Context, c *client, args []string) error {
+func decide(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
 		return usage("usage: goworker approve ID --hash HASH | reject ID --reason REASON")
 	}
@@ -168,33 +165,33 @@ func decide(ctx context.Context, c *client, args []string) error {
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (approve && *hash == "") || (!approve && *reason == "") {
 		return usage("usage: goworker approve ID --hash HASH | reject ID --reason REASON")
 	}
-	path := "/approvals/" + url.PathEscape(args[1])
 	if !approve {
-		var approval runstore.Approval
-		if err := c.call(ctx, http.MethodGet, path, nil, &approval); err != nil {
+		approval, err := c.GetApproval(ctx, args[1])
+		if err != nil {
 			return err
 		}
 		*hash = approval.Hash
 	}
-	var response json.RawMessage
-	if err := c.call(ctx, http.MethodPost, path, map[string]any{"approve": approve, "hash": *hash, "reason": *reason}, &response); err != nil {
+	response, err := c.DecideApproval(ctx, args[1], client.DecideApprovalRequest{
+		Approve: approve, Hash: *hash, Reason: *reason,
+	})
+	if err != nil {
 		return err
 	}
 	return printJSON(response)
 }
 
-func watch(ctx context.Context, c *client, id string) error {
-	path := "/tasks/" + url.PathEscape(id)
+func watch(ctx context.Context, c *client.Client, id string) error {
 	var last int64
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var task runstore.Task
-		if err := c.call(ctx, http.MethodGet, path, nil, &task); err != nil {
+		task, err := c.GetTask(ctx, id)
+		if err != nil {
 			return err
 		}
-		var events []runstore.Event
-		if err := c.call(ctx, http.MethodGet, path+"/events", nil, &events); err != nil {
+		events, err := c.TaskEvents(ctx, id)
+		if err != nil {
 			return err
 		}
 		for _, event := range events {
@@ -206,13 +203,13 @@ func watch(ctx context.Context, c *client, id string) error {
 			}
 		}
 		switch task.Status {
-		case runstore.Succeeded:
+		case client.TaskSucceeded:
 			return nil
-		case runstore.Failed:
+		case client.TaskFailed:
 			return exitError{10, task.Reason}
-		case runstore.Cancelled:
+		case client.TaskCancelled:
 			return exitError{11, task.Reason}
-		case runstore.Interrupted:
+		case client.TaskInterrupted:
 			return exitError{12, task.Reason}
 		}
 		select {
@@ -223,14 +220,14 @@ func watch(ctx context.Context, c *client, id string) error {
 	}
 }
 
-func doctor(ctx context.Context, c *client, args []string) error {
+func doctor(ctx context.Context, c *client.Client, args []string) error {
 	var cfg config.Config
 	var err error
 	if len(args) == 1 {
 		cfg, err = config.Load(args[0])
 	} else {
-		var active runstore.Revision
-		err = c.call(ctx, http.MethodGet, "/config", nil, &active)
+		var active client.Revision
+		active, err = c.GetConfig(ctx)
 		if err == nil {
 			cfg, err = config.Parse(active.Data)
 		}

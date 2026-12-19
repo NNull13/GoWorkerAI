@@ -1,0 +1,85 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+)
+
+// GetConfig returns the active configuration revision.
+func (c *Client) GetConfig(ctx context.Context) (Revision, error) {
+	return call[Revision](ctx, c, http.MethodGet, "/config", nil, 0)
+}
+
+// PublishConfig publishes a configuration if the expected revision matches.
+func (c *Client) PublishConfig(ctx context.Context, req PublishConfigRequest) (Revision, error) {
+	return call[Revision](ctx, c, http.MethodPost, "/config", req, 2<<20)
+}
+
+// ListTasks returns all tasks in ascending sequence order.
+func (c *Client) ListTasks(ctx context.Context) ([]Task, error) {
+	return call[[]Task](ctx, c, http.MethodGet, "/tasks", nil, 0)
+}
+
+// SubmitTask submits a task and returns it after the daemon commits it.
+func (c *Client) SubmitTask(ctx context.Context, req SubmitTaskRequest) (Task, error) {
+	if len(req.Inputs) == 0 {
+		req.Inputs = json.RawMessage("{}")
+	}
+	return call[Task](ctx, c, http.MethodPost, "/tasks", req, 128<<10)
+}
+
+// GetTask returns the task with the specified ID.
+func (c *Client) GetTask(ctx context.Context, id string) (Task, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Task{}, err
+	}
+	return call[Task](ctx, c, http.MethodGet, path, nil, 0)
+}
+
+// TaskEvents returns the events of a task in sequence order.
+func (c *Client) TaskEvents(ctx context.Context, id string) ([]Event, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return nil, err
+	}
+	return call[[]Event](ctx, c, http.MethodGet, path+"/events", nil, 0)
+}
+
+// CancelTask requests cancellation of a task.
+func (c *Client) CancelTask(ctx context.Context, id string) (Acceptance, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path+"/cancel", nil, 0)
+}
+
+// ListApprovals returns pending approvals.
+func (c *Client) ListApprovals(ctx context.Context) ([]Approval, error) {
+	return call[[]Approval](ctx, c, http.MethodGet, "/approvals", nil, 0)
+}
+
+// GetApproval returns an approval and its subject.
+func (c *Client) GetApproval(ctx context.Context, id string) (Approval, error) {
+	path, err := resourcePath("approvals", id)
+	if err != nil {
+		return Approval{}, err
+	}
+	return call[Approval](ctx, c, http.MethodGet, path, nil, 0)
+}
+
+// DecideApproval submits a decision for an approval with the specified ID.
+func (c *Client) DecideApproval(ctx context.Context, id string, req DecideApprovalRequest) (Acceptance, error) {
+	path, err := resourcePath("approvals", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path, req, 32<<10)
+}
+
+// Resume unpauses the daemon after recovery.
+func (c *Client) Resume(ctx context.Context) (ResumeResult, error) {
+	return call[ResumeResult](ctx, c, http.MethodPost, "/resume", nil, 0)
+}

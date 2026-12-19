@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/daemon"
 )
 
@@ -18,11 +18,7 @@ func main() {
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		var result exitError
-		if errors.As(err, &result) {
-			os.Exit(result.code)
-		}
-		os.Exit(1)
+		os.Exit(exitStatus(err))
 	}
 }
 
@@ -57,8 +53,9 @@ func run(ctx context.Context, args []string) error {
 	if args[0] == "serve" && len(args) == 1 {
 		return daemon.Serve(ctx, stateDir)
 	}
-	client := newClient(daemon.SocketPath(stateDir))
-	return runCommand(ctx, client, args)
+	connection := client.New(daemon.SocketPath(stateDir))
+	defer connection.CloseIdleConnections()
+	return runCommand(ctx, connection, args)
 }
 
 func usage(message string) error { return exitError{code: 2, message: message} }
