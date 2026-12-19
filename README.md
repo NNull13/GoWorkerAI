@@ -27,14 +27,16 @@ Read [ARCHITECTURE](docs/ARCHITECTURE.md) for the full design.
 
 ## Commands
 
-Implemented commands. Global flag: `--state-dir DIR` selects the state directory. The daemon holds an exclusive lock on it, so only one daemon can serve a state directory.
+Implemented commands. Global flag: `--state-dir DIR` selects the state directory. Without it, the CLI uses `GOWORKER_STATE_DIR`, then the user config directory plus `goworker` (for example `~/Library/Application Support/goworker` on macOS). The daemon holds an exclusive lock on it, so only one daemon can serve a state directory.
 
 ```text
 go run ./cmd/goworker --state-dir DIR serve
 go run ./cmd/goworker config validate FILE
-go run ./cmd/goworker --state-dir DIR config apply FILE --expect none
+go run ./cmd/goworker --state-dir DIR config apply FILE --expect none [--yes]
+go run ./cmd/goworker --state-dir DIR config show
 go run ./cmd/goworker --state-dir DIR submit fix --project backend --input request.json [--key KEY]
 go run ./cmd/goworker --state-dir DIR list
+go run ./cmd/goworker --state-dir DIR status TASK
 go run ./cmd/goworker --state-dir DIR watch TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK
 go run ./cmd/goworker --state-dir DIR resume
@@ -47,6 +49,8 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 
 - `config validate` works offline. It does not need a daemon.
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`.
+- `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes authority: a project (root or check), a profile's adapter, executable, native settings, or isolation, or what a workflow runs. Review the change, then repeat with `--yes`. Changing only instructions needs no confirmation.
+- `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
 - `approve` needs the full subject `hash`. Copy it from `approvals list` or `approvals show`. Prefix matching is an open decision in ROADMAP.
 - `submit` needs a running daemon. Without one it exits with code 5.
 
@@ -55,11 +59,12 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 | Code | Meaning |
 | --- | --- |
 | 0 | Operation accepted, or `watch` ended in `succeeded`. |
+| 1 | Internal error. |
 | 2 | Invalid usage or configuration. |
 | 3 | Task not found. |
 | 4 | Key conflict, invalid transition, or stale hash. |
 | 5 | Daemon not available. |
-| 6 | Denied by policy (for example, a capability outside the profile). |
+| 6 | Reserved: denied by policy. No command returns it yet; capabilities (T-009) will. |
 | 10 | `watch` ended in `failed`. |
 | 11 | `watch` ended in `cancelled`. |
 | 12 | `watch` ended in `interrupted`. |

@@ -21,10 +21,10 @@ Every non-200 response has this body:
 | 400 | Invalid request, configuration, or inputs | 2 |
 | 404 | Not found | 3 |
 | 409 | Conflict: revision, idempotency key, state, or stale hash | 4 |
-| 403 | Denied by policy | 6 |
+| 403 | Reserved: denied by policy. Not returned yet. | 6 |
 | 500 | Internal error | 1 |
 
-Codes in use: `CONFIG_INVALID`, `EXPECT_REQUIRED`, `REVISION_CONFLICT`, `AUTHORITY_CONFIRMATION`, `NO_ACTIVE_CONFIG`, `INPUT_INVALID`, `IDEMPOTENCY_CONFLICT`, `REASON_REQUIRED`, `EVIDENCE_CHANGED`, `POLICY_CHANGED`, `NOT_FOUND`, `CONFLICT`, `INTERNAL`.
+Codes in use: `CONFIG_INVALID`, `EXPECT_REQUIRED`, `REVISION_CONFLICT`, `AUTHORITY_CONFIRMATION`, `NO_ACTIVE_CONFIG`, `INPUT_INVALID`, `IDEMPOTENCY_CONFLICT`, `REASON_REQUIRED`, `EVIDENCE_CHANGED`, `POLICY_CHANGED`, `INVALID_REQUEST`, `NOT_FOUND`, `CONFLICT`, `INTERNAL`.
 
 ## Resources
 

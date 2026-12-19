@@ -151,3 +151,35 @@ func (d *daemonTestClient) awaitStep(t *testing.T, id string, step int) {
 	}
 	t.Fatalf("task %s never ran step %d", id, step)
 }
+
+func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
+	d := startDaemonTest(t)
+	initial := d.publish(t, "none", "demo", "Initial instructions.")
+
+	var same runstore.Revision
+	d.call(t, http.MethodPost, "/config",
+		publishRequest{Expected: initial.ID, Config: d.manifest(t, "demo", "Reworded instructions.")},
+		http.StatusOK, &same)
+	if same.ID == initial.ID {
+		t.Fatal("instruction change did not publish a new revision")
+	}
+
+	d.check = []string{"/bin/test", "-d", ".git"}
+	var problem apiError
+	d.call(t, http.MethodPost, "/config",
+		publishRequest{Expected: same.ID, Config: d.manifest(t, "demo", "Reworded instructions.")},
+		http.StatusConflict, &problem)
+	if problem.Code != "AUTHORITY_CONFIRMATION" || !strings.Contains(problem.Message, "project/sandbox") {
+		t.Fatalf("unconfirmed authority change = %+v", problem)
+	}
+	var active runstore.Revision
+	d.call(t, http.MethodGet, "/config", nil, http.StatusOK, &active)
+	if active.ID != same.ID {
+		t.Fatalf("active revision = %q, want %q", active.ID, same.ID)
+	}
+
+	confirmed := d.publish(t, same.ID, "demo", "Reworded instructions.")
+	if confirmed.ID == same.ID {
+		t.Fatal("confirmed authority change did not publish a new revision")
+	}
+}

@@ -205,14 +205,55 @@ Task and approval IDs in examples are illustrative. Their format is an open deci
 
 ## Error codes
 
+### Manifest and input validation
+
+`config validate` prints these codes with a dotted path, for example `workflows.fix.steps[2].of[0]`. Through the daemon they arrive inside `CONFIG_INVALID` (manifest) or `INPUT_INVALID` (task inputs). Codes are stable; messages may change.
+
 | Code | Meaning |
 | --- | --- |
+| `IO` | The manifest or a referenced file cannot be read. |
+| `SYNTAX` | The document is not valid YAML or JSON. |
+| `UNSUPPORTED_YAML` | Multiple YAML documents, anchors, or explicit tags. |
+| `DUPLICATE_KEY` | A key appears twice in one object. |
+| `UNKNOWN_FIELD` | A field that the schema does not define. |
+| `INVALID_TYPE` | A value has the wrong type, for example `[true]` where strings are expected. |
+| `TOO_LARGE` | The document is nested too deeply or the stored snapshot exceeds its size limit. |
+| `REQUIRED` | A required field or section is missing. |
+| `INVALID_VALUE` | A value is out of range or inconsistent, for example `timeout` without `argv` or an empty argument. |
+| `INVALID_ID` | An ID does not match the allowed pattern. |
+| `INVALID_PATH` | A path is not allowed: wrong manifest extension, a project root at `/`, or an `instructions_file` outside the manifest directory. |
+| `INVALID_DURATION` | A duration cannot be parsed or is out of range. |
+| `CONFLICT` | Mutually exclusive fields, such as `instructions` and `instructions_file`. |
+| `UNSUPPORTED` | A setting the MVP does not support, such as native MCP or `container` isolation. |
+| `UNSUPPORTED_API_VERSION` | `apiVersion` is not `goworker/v1`. |
+| `UNKNOWN_ADAPTER` | A profile names an adapter that does not exist (`fake`, `command`, `codex`). |
+| `UNKNOWN_PROJECT` | A workflow references a project that does not exist. |
 | `UNKNOWN_PROFILE` | A step references a profile that does not exist. |
+| `UNKNOWN_STEP` | A step references a step ID that does not exist. |
+| `DUPLICATE_STEP` | Two steps in one workflow share an ID. |
 | `FORWARD_REF` | A step refers to itself or to a later step. |
 | `INPUT_INVALID` | An input is missing, has the wrong type, or exceeds `max_bytes`. |
+
+### Daemon
+
+The daemon returns these in the error body of the control socket. See [API](API.md#errors) for the HTTP status and CLI exit code of each.
+
+| Code | Meaning |
+| --- | --- |
+| `CONFIG_INVALID` | The manifest failed validation. The message lists the validation codes above. |
+| `EXPECT_REQUIRED` | `config apply` was sent without `--expect`. |
 | `REVISION_CONFLICT` | `--expect` does not match the active revision. |
+| `AUTHORITY_CONFIRMATION` | The new manifest grows or changes authority and `--yes` was not given. |
 | `NO_ACTIVE_CONFIG` | Admission was attempted with no published revision. |
+| `INPUT_INVALID` | Task inputs failed validation. |
 | `IDEMPOTENCY_CONFLICT` | The same key was used with a different request. |
+| `INVALID_REQUEST` | The request body is malformed or has unknown fields. |
+| `REASON_REQUIRED` | `reject` was sent without a reason. |
+| `EVIDENCE_CHANGED` | The workspace changed after the approval subject was recorded. |
+| `POLICY_CHANGED` | Authority for the task changed after the approval was recorded. The approval is superseded. |
+| `NOT_FOUND` | The task, approval, or revision does not exist. |
+| `CONFLICT` | The transition is not allowed in the current state. |
+| `INTERNAL` | Unexpected server error. |
 
 Exit codes are listed in the [README](../README.md#exit-codes).
 
