@@ -183,3 +183,33 @@ func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 		t.Fatal("confirmed authority change did not publish a new revision")
 	}
 }
+
+func TestDaemonRunsCodexWithWorkspaceShell(t *testing.T) {
+	d := startDaemonTest(t)
+	executable := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+[ "$*" = '-a never exec --json --sandbox workspace-write -' ] || exit 1
+[ -f README.md ] || exit 1
+printf '%s\n' '{"type":"turn.completed"}'
+`
+	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Parse(d.manifest(t, "demo", "Implement the request."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Executables = map[string]string{config.AdapterCodex: executable}
+	cfg.Profiles["fake"] = config.Profile{Adapter: config.AdapterCodex, Native: config.Native{Shell: config.ShellWorkspace}}
+	manifest, err := cfg.Canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.call(t, http.MethodPost, "/config", publishRequest{Expected: "none", Config: manifest}, http.StatusOK, nil)
+	task := d.submit(t, "codex-workspace", "workspace profile")
+	d.awaitTask(t, task.ID, runstore.AwaitingApproval)
+	approval := d.pendingApproval(t, task.ID)
+	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
+		decisionRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+	d.awaitTask(t, task.ID, runstore.Succeeded)
+}

@@ -47,7 +47,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
 | `isolation` | no | Defaults to `none`, for manual, trusted runs. |
 | `timeout` | no | Duration for the agent process. Defaults to `30m`. |
-| `native.shell` | no | Defaults to `none` for fake and `read-only` for Codex. Use `read-only` to run Codex. The manifest validator accepts Codex `workspace`, but the runner rejects it before starting. |
+| `native.shell` | no | Defaults to `none` for fake and `read-only` for Codex. For Codex, `workspace` selects its `workspace-write` sandbox. |
 | `native.mcp` | no | Reserved list of MCP servers. Omit it or leave it empty. |
 
 ### `workflows`

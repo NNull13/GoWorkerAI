@@ -143,6 +143,9 @@ func executeStep(ctx context.Context, cfg config.Config, project config.Project,
 		spec.Executable = cfg.Executables[profile.Adapter]
 		spec.Model = profile.Model
 		spec.Shell = profile.Native.Shell
+		if profile.Adapter == config.AdapterCodex && spec.Shell == config.ShellWorkspace {
+			spec.Shell = "workspace-write"
+		}
 		spec.Timeout = duration(profile.Timeout, 20*time.Minute)
 		spec.Prompt = prompt(profile.Instructions, step, task.Inputs, prior)
 	case "check":

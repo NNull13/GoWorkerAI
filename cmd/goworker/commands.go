@@ -243,12 +243,8 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	for _, name := range profiles {
 		profile := cfg.Profiles[name]
 		version := "built-in"
-		if profile.Adapter != "fake" {
-			executable := cfg.Executables[profile.Adapter]
-			if executable == "" {
-				executable = profile.Adapter
-			}
-			version, err = runner.Version(ctx, executable)
+		if profile.Adapter != config.AdapterFake {
+			version, err = runner.Version(ctx, cfg.Executables[profile.Adapter])
 			if err != nil {
 				return fmt.Errorf("profile %s: %w", name, err)
 			}

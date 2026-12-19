@@ -9,3 +9,4 @@ User-visible changes on `develop`.
 - Added strict YAML and JSON configuration, immutable revisions, and confirmation before publishing changes to execution authority.
 - Added approval gates bound to the reviewed workspace evidence, plus task inspection, cancellation, and recovery.
 - Added a no-credentials fake runner and a Codex CLI adapter. The adapter has fixture coverage. A smoke run with the installed Codex CLI is still pending.
+- Fixed Codex workspace-mode selection and executable lookup in `doctor`.

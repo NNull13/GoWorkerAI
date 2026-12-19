@@ -41,7 +41,7 @@ go run ./cmd/goworker --state-dir DIR resume
 go run ./cmd/goworker --state-dir DIR doctor [FILE]
 go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
-go run ./cmd/goworker --state-dir DIR approve ID --hash HASH
+go run ./cmd/goworker --state-dir DIR approve ID --hash HASH [--reason REASON]
 go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 ```
 
@@ -49,7 +49,7 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`.
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
-- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Set an absolute Codex executable path in the manifest for this check.
+- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex is resolved from `PATH` when the manifest omits its executable override.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. Copy it from `approvals list` or `approvals show`.
 - `submit` needs a running daemon. Without one it exits with code 5.
