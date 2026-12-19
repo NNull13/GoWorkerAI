@@ -4,9 +4,11 @@ GoWorkerAI v2 runs one task at a time through local agent CLIs. The daemon owns 
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/goworker` | Commands, local socket client, and exit status. |
+| `cmd/goworker` | Operator commands and exit status. |
+| `client` | Typed Go client for the Unix control socket. |
 | `internal/daemon` | Socket handlers, scheduler, execution, policy checks, Git workspaces, and recovery. |
 | `internal/config` | Strict YAML and JSON loading, validation, snapshots, and input validation. |
+| `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
 | `internal/runstore` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |
 | `internal/runner` | Fake runner, configured checks, Codex CLI, process supervision, and bounded output. |
 

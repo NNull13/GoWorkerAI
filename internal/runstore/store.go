@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/domain"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -27,10 +29,8 @@ type Store struct {
 	db *sql.DB
 }
 
-type Revision struct {
-	ID   string `json:"id"`
-	Data []byte `json:"data"`
-}
+// Revision is a durable configuration snapshot.
+type Revision = domain.Revision
 
 type Request struct {
 	Workflow  string          `json:"workflow"`
@@ -41,49 +41,25 @@ type Request struct {
 }
 
 const (
-	Queued           = "queued"
-	Running          = "running"
-	Cancelling       = "cancelling"
-	AwaitingApproval = "awaiting_approval"
-	Ready            = "ready"
-	Succeeded        = "succeeded"
-	Failed           = "failed"
-	Cancelled        = "cancelled"
-	Interrupted      = "interrupted"
+	Queued           = domain.Queued
+	Running          = domain.Running
+	Cancelling       = domain.Cancelling
+	AwaitingApproval = domain.AwaitingApproval
+	Ready            = domain.Ready
+	Succeeded        = domain.Succeeded
+	Failed           = domain.Failed
+	Cancelled        = domain.Cancelled
+	Interrupted      = domain.Interrupted
 )
 
-type Task struct {
-	ID           string          `json:"id"`
-	Seq          int64           `json:"seq"`
-	Revision     string          `json:"revision"`
-	Workflow     string          `json:"workflow"`
-	Project      string          `json:"project"`
-	Inputs       json.RawMessage `json:"inputs"`
-	Status       string          `json:"status"`
-	Step         int             `json:"step"`
-	AttemptID    string          `json:"attempt_id,omitempty"`
-	Reason       string          `json:"reason,omitempty"`
-	Deduplicated bool            `json:"deduplicated"`
-}
+// Task is a durable workflow submission.
+type Task = domain.Task
 
-type Approval struct {
-	ID        string          `json:"id"`
-	TaskID    string          `json:"task_id"`
-	AttemptID string          `json:"attempt_id"`
-	Step      int             `json:"step"`
-	Hash      string          `json:"hash"`
-	Subject   json.RawMessage `json:"subject"`
-	State     string          `json:"state"`
-	Expires   time.Time       `json:"expires"`
-}
+// Approval records the durable approval state of a task step.
+type Approval = domain.Approval
 
-type Event struct {
-	Seq  int64           `json:"seq"`
-	Kind string          `json:"kind"`
-	Step int             `json:"step"`
-	Data json.RawMessage `json:"data"`
-	At   time.Time       `json:"at"`
-}
+// Event is a durable task audit record.
+type Event = domain.Event
 
 const schema = `
 CREATE TABLE IF NOT EXISTS revisions (
