@@ -30,9 +30,4 @@ Task, event, and approval shapes follow the [control socket API](../docs/API.md)
 
 ## Verify
 
-From `desktop/`, run:
-
-```sh
-go vet ./...
-go test -race ./...
-```
+Run the [coverage checks](../docs/CONTRIBUTING.md#verification) from `desktop/`. For webview or asset changes, also [run the production preview on macOS](#run-on-macos) and exercise the affected views.

@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping with GoWorkerAI. Read [AGENTS.md](../AGENTS.md) first. It holds the rules that apply to every change, human or agent.
+Read [AGENTS.md](../AGENTS.md) for repository rules, Go style, and commit authorship.
 
 ## Setup
 
@@ -15,50 +15,43 @@ The desktop preview has its own Go module. Run its checks from `desktop/` when c
 ## Workflow
 
 1. Open or pick an issue with a clear expected outcome. Discuss broad design changes before implementing them.
-2. Make one logical change. Keep the diff limited to that change.
-3. Update the affected docs in the same change: `README.md` for commands and status, `docs/ARCHITECTURE.md` for design and invariants, `docs/API.md` for socket endpoints and wire types, `docs/CONFIGURATION.md` for manifest fields and error codes, and `AGENTS.md` for rules.
-4. Add or update tests. Run the checks in [AGENTS.md](../AGENTS.md#completion-check).
+2. Use the normal entry point for the feature and keep the diff focused on that outcome.
+3. Update the relevant docs using the [reading guide](../AGENTS.md#read-only-what-the-change-needs). Keep public guidance grounded in supported behavior and explicit extension contracts.
+4. Add or update tests and run the checks below.
 5. Commit with a message that states what changed and why.
 
-## Commit rules
+## Verification
 
-- **Coherent.** A commit does one thing. A refactor and a behavior change are two commits.
-- **Reversible.** Reverting a commit must restore a working state. Do not leave a schema change in one commit and its only reader in another.
-- **Buildable and tested.** Each commit builds and passes `go test`.
-- **Authorship.** Use your own Git identity. Agent-assisted commits created for a maintainer use that maintainer’s identity and omit automated co-author trailers. Preserve authorship on contributed commits.
-- **Docs included.** A commit that affects behavior, configuration, architecture, tests, or commands includes the Markdown that describes it. Agent context must stay current with the code.
-- **No unrelated edits.** No formatting sweeps, no renames outside the change, no drive-by fixes in legacy code.
-- **No secrets.** Check the diff for tokens and keys before committing. Do not commit state directories or local manifests with real paths.
+Give each production file one matching unit test file for its unit-level behavior. Put new unit tests for `inputs.go` in `inputs_test.go`. Use a separate integration or acceptance test file for behavior across components. Add a regression test for bug fixes and exercise the failure paths affected by the change, such as cancellation, invalid input, or stale approval.
 
-## Extension rules
+Run these commands from the root module or `desktop/`, as appropriate. Run them in both directories when both modules change.
 
-Each rule applies to every extension.
+```sh
+coverage_dir=$(mktemp -d)
+go vet ./...
+go test -race -coverprofile="$coverage_dir/coverage.out" ./...
+go tool cover -func="$coverage_dir/coverage.out"
+```
 
-1. **State has one owner.** A change must not add a second place that decides transitions.
-2. **Commit before confirm.** A success returned to a client must follow a committed transaction.
-3. **Uncertainty is visible.** An ambiguous outcome becomes `interrupted` with a clear reason. It never becomes a silent success.
-4. **Each extension brings its test.** A new runner, source, or effect ships with:
-   - a contract test suite that runs against the fake or a simulated CLI,
-   - a `doctor` check where a real tool is involved,
-   - a cancellation test.
+Review coverage of the changed functions. Use `go tool cover -html="$coverage_dir/coverage.out"` to inspect uncovered statements. Check branches against test assertions, since Go reports statement coverage. Run the [fake smoke flow](../README.md#quickstart-fake-smoke) for CLI and runtime changes. Core CI runs from the root module. The [desktop guide](../desktop/README.md#verify) covers preview verification.
 
-Specific extension points:
+## Extension checks
 
-| Extension | Needs |
+See [Architecture](ARCHITECTURE.md#extension-boundaries) for ownership and dependency rules. Verify extension behavior with fixtures or a simulated service.
+
+| Extension | Checks |
 | --- | --- |
-| New agent adapter | Config fields, supported capabilities, output fixtures for each supported version, cancellation test, `doctor` check. |
-| New input or workflow field | Type rules in [CONFIGURATION](CONFIGURATION.md), validation error codes, fixture for each error. |
-| New effect | Approval subject definition, effect key, idempotency behavior, reconciliation for uncertain results. |
+| Agent adapter | Configuration validation, supported capabilities, versioned output fixtures, cancellation, and `doctor` checks for the executable. |
+| Input or workflow field | Type rules in [Configuration](CONFIGURATION.md), validation codes, and invalid-input fixtures. |
+| Event source | Normalization, retry and deduplication through the admission contract. |
+| Effect | Approval subject, idempotency, and reconciliation when the outcome is uncertain. |
 
 ## Code review checklist
 
-- [ ] Follows [AGENTS.md](../AGENTS.md#go-style): `any` instead of `interface{}`, small interfaces, wrapped errors.
-- [ ] Comments only where logic is complex. Exported identifiers have meaningful doc comments.
-- [ ] Named returns only in short, clear functions.
-- [ ] No transition logic outside the scheduler and its store.
-- [ ] Tests cover the failure modes that the change touches.
-- [ ] Docs updated in this commit.
-- [ ] No credentials, personal data, or local paths in the diff.
+- [ ] The normal entry point exercises the change and existing callers remain compatible where the contract is unchanged.
+- [ ] Package dependencies follow [Architecture](ARCHITECTURE.md#package-boundaries) and code follows [Go style](../AGENTS.md#go-style).
+- [ ] Evidence covers the acceptance criteria, including relevant failures and changed code paths.
+- [ ] Public docs match the behavior and the diff follows the [working rules](../AGENTS.md#working-rules).
 
 ## Reporting security issues
 
