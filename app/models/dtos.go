@@ -47,8 +47,8 @@ type requestPayload struct {
 }
 
 type embeddingRequestPayload struct {
-	Model string      `json:"model"`
-	Input interface{} `json:"input"`
+	Model string `json:"model"`
+	Input any    `json:"input"`
 }
 
 type embeddingItem struct {

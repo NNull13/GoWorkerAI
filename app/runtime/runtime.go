@@ -44,6 +44,7 @@ func handlePanic() {
 
 func (r *Runtime) Start(ctx context.Context) {
 	runtimeCtx, runtimeCancel := context.WithCancel(ctx)
+	defer runtimeCancel()
 	taskRunning := r.activeTask.Load()
 	defer handlePanic()
 
