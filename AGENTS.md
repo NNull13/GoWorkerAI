@@ -16,6 +16,7 @@ GoWorkerAI v2 is a local Go daemon (`goworker serve`) that runs one task at a ti
 | `docs/CONFIGURATION.md` | Manifest, task requests, validation, publication, error codes. |
 | `docs/ROADMAP.md` | Milestones, acceptance tests, vision, open decisions. |
 | `docs/CONTRIBUTING.md` | Workflow, commit rules, extension rules. |
+| `docs/adr/` | Architecture decision records. ADR 0001 sets the hexagonal layout and dependency rules. |
 | `docs/STATE.md` | SQLite invariants, state transitions, approval records, and recovery. |
 
 Legacy v1 code in the repository root is preserved. Do not delete or rewrite it as part of v2 work unless the user asks for that change.
