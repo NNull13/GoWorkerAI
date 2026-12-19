@@ -8,13 +8,11 @@ The MVP is in progress on `develop`. Nothing below is implemented unless the tab
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Design docs (this repo) | Done | `AGENTS.md`, `README.md`, `docs/`. |
-| Daemon, CLI, SQLite store | Implemented | The fake smoke flow below passes. |
-| Config validate, apply, revisions | Implemented | M1. [CONFIGURATION](docs/CONFIGURATION.md). |
-| Fake runner | Implemented | M1. |
-| Approval gates (`approval` steps) | Implemented | M2. `fake.notify` effects are not built yet. |
-| Codex CLI adapter | Implemented, unverified | M3. Covered by tests with a fake `codex` script. Not yet run against an installed Codex CLI. |
-| Legacy v1 (repository root) | Preserved | Not part of v2. Left untouched until a decision removes it. |
+| Daemon, CLI, SQLite store | Implemented | Durable FIFO and a single active task. |
+| Configuration and revisions | Implemented | See [Configuration](docs/CONFIGURATION.md). |
+| Fake runner and approval gates | Implemented | The smoke flow below runs without credentials. |
+| Codex CLI adapter | Fixture-tested | A smoke run with the installed CLI is pending. |
+| Legacy v1 (repository root) | Preserved | Separate from the v2 CLI. |
 
 ## Scope and trust model
 
@@ -23,7 +21,7 @@ The MVP is in progress on `develop`. Nothing below is implemented unless the tab
 - **Durable by default.** A submit returns only after SQLite commits it. A repeated submit with the same `--key` returns the same task.
 - **Recovery is explicit.** A task that was running when the daemon stopped unexpectedly becomes `interrupted`. The hub pauses until the operator runs `goworker resume`. Nothing retries automatically.
 
-Read [ARCHITECTURE](docs/ARCHITECTURE.md) for the full design.
+See [Architecture](docs/ARCHITECTURE.md) for how the runtime works.
 
 ## Commands
 
@@ -51,7 +49,7 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`.
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes authority: a project (root or check), a profile's adapter, executable, native settings, or isolation, or what a workflow runs. Review the change, then repeat with `--yes`. Changing only instructions needs no confirmation.
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
-- `approve` needs the full subject `hash`. Copy it from `approvals list` or `approvals show`. Prefix matching is an open decision in ROADMAP.
+- `approve` needs the full subject `hash`. Copy it from `approvals list` or `approvals show`.
 - `submit` needs a running daemon. Without one it exits with code 5.
 
 ### Exit codes
@@ -64,14 +62,14 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 | 3 | Task not found. |
 | 4 | Key conflict, invalid transition, or stale hash. |
 | 5 | Daemon not available. |
-| 6 | Reserved: denied by policy. No command returns it yet; capabilities (T-009) will. |
+| 6 | Reserved: denied by policy. The current daemon does not return it. |
 | 10 | `watch` ended in `failed`. |
 | 11 | `watch` ended in `cancelled`. |
 | 12 | `watch` ended in `interrupted`. |
 
 ## Quickstart: fake smoke
 
-The fake smoke flow needs no credentials and no installed agent CLI. Once the CLI exists, it is the first check to run.
+The fake smoke flow needs no credentials and no installed agent CLI.
 
 1. Save this manifest as `fake.yaml`. Replace `/absolute/path/to/sandbox` with an existing Git repository that has at least one commit. The daemon creates a detached worktree of it for each task:
 
@@ -129,6 +127,7 @@ Expected result: the second `submit` with the same `--key` and the same request 
 
 - [AGENTS.md](AGENTS.md): rules for agents and contributors.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design, invariants, state machine, trust model.
-- [docs/API.md](docs/API.md): control socket contract for the CLI, the desktop app, and other clients.
+- [docs/API.md](docs/API.md): current control socket contract.
+- [CHANGELOG.md](CHANGELOG.md): user-visible changes.
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): manifest, inputs, approvals, error codes.
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): workflow and commit rules.

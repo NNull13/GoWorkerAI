@@ -1,6 +1,6 @@
 # Configuration
 
-This document defines the operator manifest, the task request, and the publish and submit rules. Items marked **Planned** are outside the MVP unless the ROADMAP says otherwise.
+This document defines the operator manifest, the task request, and the publish and submit rules.
 
 ## Three contracts
 
@@ -87,14 +87,14 @@ Inputs are data. They are serialized as JSON values and never interpolated into 
 
 ## Example: fake smoke
 
-Use this manifest for the no-credentials smoke flow in [README](../README.md#quickstart-fake-smoke). The `root` path must be an existing directory.
+Use this manifest for the no-credentials smoke flow in [README](../README.md#quickstart-fake-smoke). The `root` path must be an existing Git repository with a commit.
 
 ```yaml
 apiVersion: goworker/v1
 projects:
   sandbox:
     root: /absolute/path/to/sandbox
-    check: {argv: [true], timeout: 1m}
+    check: {argv: ["true"], timeout: 1m}
 profiles:
   fake-dev:
     adapter: fake
@@ -115,7 +115,9 @@ approvals:
   timeout: 24h
 ```
 
-## Example: Codex profile (planned, milestone M3)
+## Example: Codex profile
+
+The adapter has fixture coverage. Use `goworker doctor` to check the installed executable.
 
 ```yaml
 apiVersion: goworker/v1
@@ -179,7 +181,7 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-`serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+If a new manifest changes execution authority, review the reported changes before repeating `config apply` with `--yes`. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 ## Submitting
@@ -201,7 +203,7 @@ goworker submit fix --project backend --input request.json --key fix-cancel-01
 goworker watch t_0001
 ```
 
-Task and approval IDs in examples are illustrative. Their format is an open decision.
+Task and approval IDs in examples are illustrative.
 
 ## Error codes
 

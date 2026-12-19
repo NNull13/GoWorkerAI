@@ -1,138 +1,50 @@
 # Architecture
 
-This document describes the MVP design of GoWorkerAI v2 and the invariants it must keep. Items marked **Vision** are not built and are not part of the MVP. See ROADMAP for sequencing.
-
-## Components (MVP)
+GoWorkerAI v2 runs one task at a time through local agent CLIs. The daemon owns durable state and keeps running across client disconnects. The CLI is an operator client over a private Unix socket.
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/goworker` | CLI parsing, signals, exit codes. Sends mutating requests to the daemon. |
-| `internal/daemon` | Owns the state directory lock, the local socket, the single scheduler, and shutdown. Creates a detached Git worktree per task, captures diff evidence per step, and removes the worktree when the task ends. |
-| `internal/runstore` | SQLite access, schema, FIFO queue by `seq`, revisions, task and approval state types and transitions, audit events. |
-| `internal/config` | Strict typed loader for YAML and JSON, normalization, digest, validation. Starts no services. |
-| `internal/runner` | One `Run` entry point with `fake`, `command`, and `codex` adapters. Owns argv execution, the environment allowlist, process groups, bounded output and logs, timeouts, and SIGTERM then SIGKILL. Returns `ErrUncertain` when it cannot verify that the process group stopped. |
+| `cmd/goworker` | Commands, local socket client, and exit status. |
+| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, Git workspaces, and recovery. |
+| `internal/config` | Strict YAML and JSON loading, validation, snapshots, and input validation. |
+| `internal/runstore` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |
+| `internal/runner` | Fake runner, configured checks, Codex CLI, process supervision, and bounded output. |
 
-The MVP list in the design notes did not include `internal/config`. It is added here because the configuration contract needs a typed loader that does not start services.
+A daemon owns its private state directory through an exclusive process lock. The scheduler selects work and runs steps serially. Socket handlers request state changes through the same run store. SQLite commits state changes and their audit events together before clients get success.
 
-## Ownership and concurrency
-
-- **One daemon per state directory.** The daemon takes an exclusive `flock` on the state directory and holds it for its lifetime.
-- **Single owner of transitions.** One scheduler goroutine decides every task transition. Other goroutines (socket handlers, process readers) send requests or events to it and do not change task state directly.
-- **Admission goes through the daemon.** The CLI sends `submit`, `config apply`, approval decisions, and cancellation over the local socket. The daemon runs the SQLite transaction and replies only after commit. The CLI never writes state directly.
-- **Writes are serialized by SQLite.** Each admission opens a transaction, assigns a monotonic `seq`, commits, and then replies.
-
-## Task states
+## Task flow
 
 ```mermaid
 stateDiagram-v2
-  [*] --> queued: admission commit
-  queued --> running: slot free and hub not paused
+  [*] --> queued: admission committed
+  queued --> running: active slot available
   queued --> cancelled: cancel
-  running --> awaiting_approval: gate persisted
-  awaiting_approval --> running: approved with current hash
-  awaiting_approval --> failed: rejected or expired
+  running --> awaiting_approval: checkpoint committed
+  awaiting_approval --> ready: approve
+  awaiting_approval --> failed: reject or expire
   awaiting_approval --> cancelled: cancel
-  running --> succeeded: process, validation, cleanup ok
-  running --> failed: definitive error or timeout
+  ready --> running: new attempt
+  ready --> cancelled: cancel
+  running --> succeeded: workflow and cleanup complete
+  running --> failed: step failed
   running --> cancelling: cancel
-  cancelling --> cancelled: process reaped and cleanup ok
-  running --> interrupted: restart or uncertain state
-  cancelling --> interrupted: exit not confirmed
+  cancelling --> cancelled: process and cleanup complete
+  running --> interrupted: recovery or uncertain outcome
+  cancelling --> interrupted: termination or cleanup uncertain
 ```
 
-- A `queued` task that is cancelled is never started. The transition happens in one transaction.
-- A `running` task receives SIGTERM to its process group. After a deadline it receives SIGKILL. The process is waited on once, cleanup runs, and the task ends `cancelled`.
-- `interrupted` means the outcome is uncertain. The workspace goes to quarantine and the hub pauses. No automatic retry happens. Retrying means submitting a new task.
+Running, cancelling, awaiting approval, and ready each occupy the single slot. A waiting approval holds the slot with no agent process. The scheduler resumes eligible work before considering the next queued task. See [Durable task state](STATE.md) for the SQLite invariants.
 
-## Slot and dispatch
+## Admission and execution
 
-- At most one task is in `running`, `cancelling`, or `awaiting_approval` at any time. The slot is held until the process, validation, and cleanup finish, or until the approval resolves.
-- A task waiting for approval has no live process. It keeps the slot so later tasks wait in FIFO order.
-- Dispatch takes the lowest `seq` in `queued`. It happens only when the hub is not paused.
-- Admission is accepted whenever the daemon is ready and the active configuration is valid. Without an active revision, admission fails with `NO_ACTIVE_CONFIG`.
+Admission pins the active immutable revision and assigns a FIFO sequence. Retrying the same normalized request with the same local idempotency key returns the original task. Reusing the key with different inputs returns a conflict.
 
-## Admission and idempotency
+Each task uses a detached Git worktree created from the configured project. The runner starts commands with an argument vector and a restricted environment. It uses process groups, bounded output, deadlines, and signal escalation. The daemon keeps bounded logs and diff evidence under its state directory. It removes the worktree after the task finishes or cleans it before subsequent dispatch when a waiting task terminates.
 
-- `--key` is optional and unique within its scope. For the MVP the scope is the local operator.
-- The same key with a normalized-equal request returns the existing task. Its ID and `seq` are returned unchanged.
-- The same key with a different request fails with `IDEMPOTENCY_CONFLICT` (exit 4).
-- The comparison excludes the implicit revision. A later revision that removed the workflow still returns the original task.
+An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The daemon checks the workspace and active policy before accepting the decision. A stale hash or changed workspace returns a conflict. A policy mismatch can supersede an unconsumed decision. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
 
-## Configuration snapshots
+## Recovery and trust
 
-- Each published configuration is an immutable revision in SQLite with a digest over its normalized content. Equivalent YAML and JSON produce the same digest.
-- Each task pins the revision that was active at admission. Later publications do not change it.
-- An `instructions_file` is read and stored in the revision at apply time. Editing the file afterwards does not affect queued tasks.
-- Inputs are stored as data. They never change the profile, workspace path, executable, tools, or approval rules.
+On restart, the daemon interrupts orphaned running attempts and pauses dispatch. Pending approvals and queued tasks remain durable. An interrupted worktree can be left in place for investigation. The operator reconciles processes and workspaces before using `goworker resume`. The daemon does not retry interrupted tasks automatically.
 
-See [CONFIGURATION](CONFIGURATION.md) for the manifest.
-
-## Process supervision
-
-- Each attempt has an `attempt_id`. Every write for an attempt includes `WHERE attempt_id = ? AND ended_at IS NULL`. A late result from a closed attempt is rejected.
-- The process starts in its own process group. Stdout and stderr are drained concurrently with per-record and total limits.
-- Timeouts apply to the whole group. Escalation is SIGTERM, then SIGKILL after a bounded grace period.
-- `Wait` is called exactly once per process.
-- Validation (`project.check`) runs after the agent step and uses the same supervision rules.
-
-## Workspace
-
-- Each task gets its own workspace. The MVP plans a git worktree of the project root.
-- Cleanup runs after validation, whether the task succeeded or was cancelled.
-- If cleanup fails or the process group's exit cannot be confirmed, the workspace moves to quarantine and the task becomes `interrupted`. Quarantine is released by an operator; the exact mechanism is an open decision in ROADMAP.
-
-## Approvals
-
-- An `approval` step is a gate. Its `of` list names earlier steps whose evidence the operator reviews.
-- Two kinds share one model: `checkpoint` (decides whether the next step runs) and `effect` (decides whether one external action runs).
-- The approval subject is the canonical JSON of what would run. It binds the task, step, effect key, recipients (once they exist), and the digest of the evidence. The row stores `subject_hash`, `policy_rev`, `attempt_id`, `kind`, and `expires_at`.
-- A decision is a conditional update: `WHERE id = ? AND state = 'pending' AND subject_hash = ?`. The first commit wins. A stale hash fails with exit 4.
-- If the subject or the effective policy changes, a pending approval becomes `superseded`.
-- `approvals.timeout` expires a pending approval. Expiry counts as rejection: the task ends `failed` with reason `approval_expired`, and the slot is released.
-- `cancel` on an awaiting task ends the approval and the task.
-- Invariant: no external effect runs unless an `approved` approval matches the current `subject_hash` and `policy_rev`.
-
-For the MVP the only effect is `fake.notify`, which writes to a local table. Its effect key is `task_id + step_id + effect_id`. Repeating it after a restart does not create a second row.
-
-## Trust model
-
-- The MVP trusts the local operator. Only the operator can submit, approve, or cancel.
-- The socket is owned by the operator's user with owner-only permissions. Processes running as the same user are not isolated from the operator. Owner-only permissions protect against other users, not against code running as the operator.
-- `isolation: none` is valid only for manual runs started by the operator. Any future event source (Discord, IMAP, webhooks) must be denied for profiles without verifiable isolation.
-- Agent steps must not receive credentials, database paths, or the daemon socket through their environment.
-
-## Audit
-
-- An append-only audit table records admissions, transitions, config publications, approval decisions, and recovery events.
-- Each record carries the task, step, attempt, and revision IDs, a timestamp, and the operator identity.
-- Records never include secret values. Prompts and full inputs are not copied into audit records by default.
-
-## Recovery on startup
-
-1. Acquire the state lock. Fail if another daemon holds it.
-2. For each attempt without `ended_at`: mark its task `interrupted`, quarantine its workspace, and pause the hub.
-3. Tasks in `awaiting_approval` are left intact. They are not `interrupted`, because no process is open.
-4. Queued tasks are preserved in `seq` order. The hub stays paused until `goworker resume`.
-
-## Invariants
-
-1. At most one task is in `running`, `cancelling`, or `awaiting_approval`.
-2. `seq` is unique and increasing. Dispatch takes the lowest queued `seq`.
-3. Every success returned to a client follows a committed transaction.
-4. Every terminal task has its cleanup recorded, or is `interrupted`.
-5. A result is written only if its `attempt_id` is still open.
-6. While the hub is paused, nothing is dispatched.
-7. No external effect runs without a matching approved subject.
-
-## Failure modes
-
-| Situation | Outcome |
-| --- | --- |
-| Crash between commit and reply, then same `--key` | Same task ID, one task. |
-| 20 concurrent submits | 20 distinct `seq` values, executed in that order. |
-| Restart while `running` | `interrupted`, hub paused, queue intact. |
-| `cancel` on `queued` | Process never starts. |
-| Runner ignores SIGTERM | SIGKILL, cleanup, `cancelled`, next task dispatched. |
-| Cleanup fails | `interrupted`, hub paused, no dispatch. |
-| Restart while `awaiting_approval` | Still pending, no `interrupted`. |
-| Approval with stale hash | Exit 4, approval `superseded`. |
+The socket uses owner-only permissions. The runtime trusts the local operator. Other processes running under that same OS user are within that trust boundary. The audit records task transitions and gate decisions. It does not provide an independently authenticated operator identity for each decision. No real notification transport is part of the current runtime.

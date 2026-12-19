@@ -1,6 +1,6 @@
 # Control socket API
 
-The contract between the daemon and its clients: the `goworker` CLI, and other local clients. Clients depend on this document, never on daemon internals.
+The current HTTP contract between the daemon and local operator clients.
 
 - **Transport:** HTTP/1.1 over the Unix socket `STATE_DIR/hub.sock`, mode 0600. There is no TCP listener. Any host name works in the URL; clients use `http://local`.
 - **Trust:** only the local operator, the user who owns the state directory, can connect.
@@ -31,7 +31,7 @@ Codes in use: `CONFIG_INVALID`, `EXPECT_REQUIRED`, `REVISION_CONFLICT`, `AUTHORI
 ```text
 Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, deduplicated}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires}
-Revision  {id, data, ...}
+Revision  {id, data}
 Event     {seq, kind, step, data, at}
 ```
 

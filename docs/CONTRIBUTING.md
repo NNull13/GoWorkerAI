@@ -4,15 +4,15 @@ Thanks for helping with GoWorkerAI. Read [AGENTS.md](../AGENTS.md) first. It hol
 
 ## Setup
 
-- Install the Go toolchain declared in `go.mod` once the module exists. Until then, there is no build to run.
-- Install the agent CLI you want to test (Codex for M3). Not needed for the fake runner.
+- Install the Go toolchain declared in `go.mod`.
+- Install the agent CLI you want to test when testing Codex. The fake runner needs only Go and Git.
 - Never place credentials in the repository or in example manifests. Use secret references (`env:NAME`).
 
 ## Workflow
 
-1. Pick a milestone item from ROADMAP. If the change is not on the roadmap, open a discussion first.
+1. Open or pick an issue with a clear expected outcome. Discuss broad design changes before implementing them.
 2. Make one logical change. Keep the diff limited to that change.
-3. Update the affected docs in the same change: `README.md` for commands and status, `docs/ARCHITECTURE.md` for design and invariants, `docs/API.md` for socket endpoints and wire types, `docs/adr/` for layout decisions, `docs/CONFIGURATION.md` for manifest fields and error codes, `docs/ROADMAP.md` for status and decisions, and `AGENTS.md` for rules.
+3. Update the affected docs in the same change: `README.md` for commands and status, `docs/ARCHITECTURE.md` for design and invariants, `docs/API.md` for socket endpoints and wire types, `docs/CONFIGURATION.md` for manifest fields and error codes, and `AGENTS.md` for rules.
 4. Add or update tests. Run the checks in [AGENTS.md](../AGENTS.md#verification).
 5. Commit with a message that states what changed and why.
 
@@ -21,13 +21,14 @@ Thanks for helping with GoWorkerAI. Read [AGENTS.md](../AGENTS.md) first. It hol
 - **Coherent.** A commit does one thing. A refactor and a behavior change are two commits.
 - **Reversible.** Reverting a commit must restore a working state. Do not leave a schema change in one commit and its only reader in another.
 - **Buildable and tested.** Each commit builds and passes `go test`.
+- **Authorship.** Use your own Git identity. Agent-assisted commits created for a maintainer use that maintainer’s identity and omit automated co-author trailers. Preserve authorship on contributed commits.
 - **Docs included.** A commit that affects behavior, configuration, architecture, tests, or commands includes the Markdown that describes it. Agent context must stay current with the code.
 - **No unrelated edits.** No formatting sweeps, no renames outside the change, no drive-by fixes in legacy code.
 - **No secrets.** Check the diff for tokens and keys before committing. Do not commit state directories or local manifests with real paths.
 
 ## Extension rules
 
-These come from the design's contribution manifesto. Each one applies to every extension.
+Each rule applies to every extension.
 
 1. **State has one owner.** A change must not add a second place that decides transitions.
 2. **Commit before confirm.** A success returned to a client must follow a committed transaction.
