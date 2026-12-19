@@ -1,0 +1,381 @@
+package config
+
+import (
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// idPattern restricts project, profile, workflow, step and input IDs.
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+// Validate reports every structural and semantic problem in c as Errors.
+// It checks the normalized form of c (see the package documentation), so
+// omitted defaults are valid. Instructions files are only checked to be
+// local paths; reading them is Load's job. c itself is not modified.
+func (c Config) Validate() error {
+	n := c.normalized()
+	var errs Errors
+	n.validate(&errs)
+	return errs.err()
+}
+
+// validate checks a normalized config.
+func (c Config) validate(errs *Errors) {
+	switch c.APIVersion {
+	case APIVersion:
+	case "":
+		errs.add(CodeRequired, "apiVersion", "apiVersion is required")
+	default:
+		errs.add(CodeUnsupportedVersion, "apiVersion", "unsupported apiVersion %q, want %q", c.APIVersion, APIVersion)
+	}
+
+	for _, name := range sortedKeys(c.Executables) {
+		path := joinPath("executables", name)
+		if name != AdapterCodex {
+			errs.add(CodeUnknownAdapter, path, "adapter %q takes no executable binding", name)
+		}
+		checkAbsPath(errs, path, c.Executables[name])
+	}
+
+	if len(c.Projects) == 0 {
+		errs.add(CodeRequired, "projects", "at least one project is required")
+	}
+	checkEntries(errs, "projects", len(c.Projects))
+	for _, id := range sortedKeys(c.Projects) {
+		path := joinPath("projects", id)
+		checkID(errs, path, id)
+		c.Projects[id].validate(errs, path)
+	}
+
+	checkEntries(errs, "profiles", len(c.Profiles))
+	for _, id := range sortedKeys(c.Profiles) {
+		path := joinPath("profiles", id)
+		checkID(errs, path, id)
+		c.Profiles[id].validate(errs, path)
+	}
+
+	if len(c.Workflows) == 0 {
+		errs.add(CodeRequired, "workflows", "at least one workflow is required")
+	}
+	checkEntries(errs, "workflows", len(c.Workflows))
+	for _, id := range sortedKeys(c.Workflows) {
+		path := joinPath("workflows", id)
+		checkID(errs, path, id)
+		c.validateWorkflow(errs, path, c.Workflows[id])
+	}
+
+	checkDuration(errs, "approvals.timeout", c.Approvals.Timeout, MaxApprovalTimeout)
+}
+
+func (p Project) validate(errs *Errors, path string) {
+	rootPath := joinPath(path, "root")
+	checkAbsPath(errs, rootPath, p.Root)
+	if filepath.IsAbs(p.Root) && filepath.Dir(p.Root) == p.Root {
+		errs.add(CodeInvalidPath, rootPath, "project root must not be the file system root")
+	}
+	p.Check.validate(errs, joinPath(path, "check"))
+}
+
+func (cmd Command) validate(errs *Errors, path string) {
+	timeoutPath := joinPath(path, "timeout")
+	if len(cmd.Argv) == 0 {
+		if cmd.Timeout != "" {
+			errs.add(CodeInvalidValue, timeoutPath, "timeout requires argv")
+		}
+		return
+	}
+	argvPath := joinPath(path, "argv")
+	if len(cmd.Argv) > MaxArgs {
+		errs.add(CodeTooLarge, argvPath, "argv has %d entries, more than %d", len(cmd.Argv), MaxArgs)
+	}
+	for i, arg := range cmd.Argv {
+		if arg == "" {
+			errs.add(CodeInvalidValue, indexPath(argvPath, i), "argument must not be empty")
+			continue
+		}
+		checkText(errs, indexPath(argvPath, i), arg, MaxArgBytes, false)
+	}
+	checkDuration(errs, timeoutPath, cmd.Timeout, MaxRunTimeout)
+}
+
+func (p Profile) validate(errs *Errors, path string) {
+	adapterPath := joinPath(path, "adapter")
+	knownAdapter := false
+	switch p.Adapter {
+	case AdapterFake, AdapterCodex:
+		knownAdapter = true
+	case "":
+		errs.add(CodeRequired, adapterPath, "adapter is required")
+	default:
+		errs.add(CodeUnknownAdapter, adapterPath, "unknown adapter %q, want %q or %q", p.Adapter, AdapterFake, AdapterCodex)
+	}
+	checkText(errs, joinPath(path, "model"), p.Model, MaxModelBytes, true)
+
+	if p.Instructions != "" && p.InstructionsFile != "" {
+		errs.add(CodeConflict, path, "instructions and instructions_file are mutually exclusive")
+	}
+	checkText(errs, joinPath(path, "instructions"), p.Instructions, MaxInstructionsBytes, false)
+	if p.InstructionsFile != "" && !filepath.IsLocal(p.InstructionsFile) {
+		errs.add(CodeInvalidPath, joinPath(path, "instructions_file"),
+			"instructions_file %q must be a relative path inside the manifest directory", p.InstructionsFile)
+	}
+
+	checkDuration(errs, joinPath(path, "timeout"), p.Timeout, MaxRunTimeout)
+
+	if p.Isolation != IsolationNone {
+		errs.add(CodeUnsupported, joinPath(path, "isolation"),
+			"isolation %q is not supported; only %q is available", p.Isolation, IsolationNone)
+	}
+
+	nativePath := joinPath(path, "native")
+	if knownAdapter {
+		shellPath := joinPath(nativePath, "shell")
+		switch p.Native.Shell {
+		case ShellReadOnly, ShellWorkspace:
+		case ShellNone:
+			// The fake adapter runs nothing, so it trivially honors any mode.
+			if p.Adapter == AdapterCodex {
+				errs.add(CodeUnsupported, shellPath, "adapter %q cannot run without a shell; use %q or %q",
+					p.Adapter, ShellReadOnly, ShellWorkspace)
+			}
+		default:
+			errs.add(CodeInvalidValue, shellPath, "unknown shell mode %q, want %q, %q or %q",
+				p.Native.Shell, ShellNone, ShellReadOnly, ShellWorkspace)
+		}
+	}
+	if len(p.Native.MCP) > 0 {
+		errs.add(CodeUnsupported, joinPath(nativePath, "mcp"), "native MCP servers are not supported yet")
+	}
+}
+
+func (c Config) validateWorkflow(errs *Errors, path string, w Workflow) {
+	projectsPath := joinPath(path, "projects")
+	if len(w.Projects) == 0 {
+		errs.add(CodeRequired, projectsPath, "at least one project is required")
+	}
+	seen := make(map[string]bool, len(w.Projects))
+	for i, id := range w.Projects {
+		_, known := c.Projects[id]
+		switch {
+		case seen[id]:
+			errs.add(CodeInvalidValue, indexPath(projectsPath, i), "project %q is listed more than once", id)
+		case !known:
+			errs.add(CodeUnknownProject, indexPath(projectsPath, i), "unknown project %q", id)
+		}
+		seen[id] = true
+	}
+
+	inputsPath := joinPath(path, "inputs")
+	if len(w.Inputs) > MaxInputs {
+		errs.add(CodeTooLarge, inputsPath, "%d inputs declared, more than %d", len(w.Inputs), MaxInputs)
+	}
+	for _, name := range sortedKeys(w.Inputs) {
+		inputPath := joinPath(inputsPath, name)
+		checkID(errs, inputPath, name)
+		w.Inputs[name].validate(errs, inputPath)
+	}
+
+	stepsPath := joinPath(path, "steps")
+	switch {
+	case len(w.Steps) == 0:
+		errs.add(CodeRequired, stepsPath, "at least one step is required")
+	case len(w.Steps) > MaxSteps:
+		errs.add(CodeTooLarge, stepsPath, "%d steps declared, more than %d", len(w.Steps), MaxSteps)
+	}
+	// first maps each step ID to the position where it is first declared.
+	first := make(map[string]int, len(w.Steps))
+	for i, s := range w.Steps {
+		if _, ok := first[s.ID]; !ok && s.ID != "" {
+			first[s.ID] = i
+		}
+	}
+	for i, s := range w.Steps {
+		c.validateStep(errs, indexPath(stepsPath, i), w, i, s, first)
+	}
+}
+
+func (c Config) validateStep(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
+	idPath := joinPath(path, "id")
+	switch {
+	case s.ID == "":
+		errs.add(CodeRequired, idPath, "step id is required")
+	case first[s.ID] != pos:
+		errs.add(CodeDuplicateStep, idPath, "step id %q is already used by step %d", s.ID, first[s.ID])
+	default:
+		checkID(errs, idPath, s.ID)
+	}
+
+	switch s.Type {
+	case StepAgent:
+		profilePath := joinPath(path, "profile")
+		if s.Profile == "" {
+			errs.add(CodeRequired, profilePath, "agent steps need a profile")
+		} else if _, ok := c.Profiles[s.Profile]; !ok {
+			errs.add(CodeUnknownProfile, profilePath, "unknown profile %q", s.Profile)
+		}
+		checkText(errs, joinPath(path, "prompt"), s.Prompt, MaxPromptBytes, false)
+		checkRefs(errs, joinPath(path, "from"), s.From, pos, first)
+		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
+	case StepCheck:
+		forbid(errs, path, "profile", s.Type, s.Profile != "")
+		forbid(errs, path, "prompt", s.Type, s.Prompt != "")
+		forbid(errs, path, "from", s.Type, len(s.From) > 0)
+		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
+		for _, id := range w.Projects {
+			if p, ok := c.Projects[id]; ok && len(p.Check.Argv) == 0 {
+				errs.add(CodeRequired, path, "project %q has no check command", id)
+			}
+		}
+	case StepApproval:
+		forbid(errs, path, "profile", s.Type, s.Profile != "")
+		forbid(errs, path, "prompt", s.Type, s.Prompt != "")
+		forbid(errs, path, "from", s.Type, len(s.From) > 0)
+		ofPath := joinPath(path, "of")
+		if len(s.Of) == 0 {
+			errs.add(CodeRequired, ofPath, "approval steps must name the steps they review")
+		}
+		checkRefs(errs, ofPath, s.Of, pos, first)
+	case "":
+		errs.add(CodeRequired, joinPath(path, "type"), "step type is required")
+	default:
+		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q or %q",
+			s.Type, StepAgent, StepCheck, StepApproval)
+	}
+}
+
+// checkRefs verifies that refs name distinct steps declared before pos.
+func checkRefs(errs *Errors, path string, refs []string, pos int, first map[string]int) {
+	seen := make(map[string]bool, len(refs))
+	for i, ref := range refs {
+		at, known := first[ref]
+		switch {
+		case seen[ref]:
+			errs.add(CodeInvalidValue, indexPath(path, i), "step %q is referenced more than once", ref)
+		case !known:
+			errs.add(CodeUnknownStep, indexPath(path, i), "unknown step %q", ref)
+		case at >= pos:
+			errs.add(CodeForwardRef, indexPath(path, i), "step %q is not declared before this step", ref)
+		}
+		seen[ref] = true
+	}
+}
+
+func forbid(errs *Errors, path, field, stepType string, set bool) {
+	if set {
+		errs.add(CodeInvalidValue, joinPath(path, field), "%s is not allowed in %s steps", field, stepType)
+	}
+}
+
+func (in Input) validate(errs *Errors, path string) {
+	maxPath := joinPath(path, "max_bytes")
+	enumPath := joinPath(path, "enum")
+	switch in.Type {
+	case InputString:
+		switch {
+		case in.MaxBytes <= 0:
+			errs.add(CodeRequired, maxPath, "string inputs need a positive max_bytes")
+		case in.MaxBytes > MaxInputBytes:
+			errs.add(CodeTooLarge, maxPath, "max_bytes %d exceeds the limit of %d", in.MaxBytes, MaxInputBytes)
+		}
+		for i, v := range in.Enum {
+			switch {
+			case !utf8.ValidString(v):
+				errs.add(CodeInvalidValue, indexPath(enumPath, i), "enum value must be valid UTF-8")
+			case len(v) > in.MaxBytes:
+				errs.add(CodeInvalidValue, indexPath(enumPath, i), "enum value %q is longer than max_bytes", v)
+			}
+		}
+	case InputInteger:
+		if in.MaxBytes != 0 {
+			errs.add(CodeInvalidValue, maxPath, "max_bytes only applies to string inputs")
+		}
+		for i, v := range in.Enum {
+			if n, err := strconv.ParseInt(v, 10, 64); err != nil || strconv.FormatInt(n, 10) != v {
+				errs.add(CodeInvalidValue, indexPath(enumPath, i), "enum value %q is not a canonical decimal integer", v)
+			}
+		}
+	case InputBoolean:
+		if in.MaxBytes != 0 {
+			errs.add(CodeInvalidValue, maxPath, "max_bytes only applies to string inputs")
+		}
+		if len(in.Enum) > 0 {
+			errs.add(CodeInvalidValue, enumPath, "enum is not supported for boolean inputs")
+		}
+	case "":
+		errs.add(CodeRequired, joinPath(path, "type"), "input type is required")
+	default:
+		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown input type %q, want %q, %q or %q",
+			in.Type, InputString, InputInteger, InputBoolean)
+	}
+
+	if len(in.Enum) > MaxEnum {
+		errs.add(CodeTooLarge, enumPath, "enum has %d values, more than %d", len(in.Enum), MaxEnum)
+	}
+	seen := make(map[string]bool, len(in.Enum))
+	for i, v := range in.Enum {
+		if seen[v] {
+			errs.add(CodeInvalidValue, indexPath(enumPath, i), "enum value %q is listed more than once", v)
+		}
+		seen[v] = true
+	}
+}
+
+func checkID(errs *Errors, path, id string) {
+	if !idPattern.MatchString(id) {
+		errs.add(CodeInvalidID, path, "ID %q must match %s", id, idPattern)
+	}
+}
+
+func checkEntries(errs *Errors, path string, n int) {
+	if n > MaxEntries {
+		errs.add(CodeTooLarge, path, "%d entries declared, more than %d", n, MaxEntries)
+	}
+}
+
+func checkAbsPath(errs *Errors, path, value string) {
+	switch {
+	case value == "":
+		errs.add(CodeRequired, path, "path is required")
+	case strings.ContainsRune(value, 0):
+		errs.add(CodeInvalidPath, path, "path must not contain NUL bytes")
+	case !filepath.IsAbs(value):
+		errs.add(CodeInvalidPath, path, "path %q must be absolute", value)
+	}
+}
+
+func checkDuration(errs *Errors, path, value string, limit time.Duration) {
+	if value == "" {
+		errs.add(CodeRequired, path, "duration is required")
+		return
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		errs.add(CodeInvalidDuration, path, "invalid duration %q", value)
+		return
+	}
+	if d < MinTimeout || d > limit {
+		errs.add(CodeInvalidDuration, path, "duration %s must be between %s and %s", d, MinTimeout, limit)
+	}
+}
+
+// checkText bounds a string and rejects invalid UTF-8 and NUL bytes. Single
+// line values also reject every other control character.
+func checkText(errs *Errors, path, s string, limit int, singleLine bool) {
+	if len(s) > limit {
+		errs.add(CodeTooLarge, path, "%d bytes exceeds the limit of %d", len(s), limit)
+		return
+	}
+	if !utf8.ValidString(s) {
+		errs.add(CodeInvalidValue, path, "text must be valid UTF-8")
+		return
+	}
+	forbidden := func(r rune) bool { return r == 0 || (singleLine && unicode.IsControl(r)) }
+	if strings.IndexFunc(s, forbidden) >= 0 {
+		errs.add(CodeInvalidValue, path, "text contains a forbidden control character")
+	}
+}
