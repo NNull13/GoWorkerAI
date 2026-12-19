@@ -1,0 +1,279 @@
+{
+  "mode": "fixture",
+  "at": "2026-12-18T14:40:00Z",
+  "hub": {
+    "paused": false,
+    "revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1"
+  },
+  "tasks": [
+    {
+      "id": "t_0104",
+      "seq": 104,
+      "revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1",
+      "workflow": "docs-check",
+      "project": "gopher-service",
+      "inputs": {
+        "summary": "Update input validation examples"
+      },
+      "status": "succeeded",
+      "step": 1,
+      "deduplicated": false
+    },
+    {
+      "id": "t_0105",
+      "seq": 105,
+      "revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1",
+      "workflow": "test-suite",
+      "project": "relay-worker",
+      "inputs": {
+        "summary": "Run retry integration checks"
+      },
+      "status": "failed",
+      "step": 0,
+      "deduplicated": false,
+      "reason": "step check failed with exit status 1"
+    },
+    {
+      "id": "t_0106",
+      "seq": 106,
+      "revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1",
+      "workflow": "docs-check",
+      "project": "gopher-service",
+      "inputs": {
+        "summary": "Check endpoint reference links"
+      },
+      "status": "cancelled",
+      "step": 0,
+      "deduplicated": false,
+      "reason": "cancel_requested"
+    },
+    {
+      "id": "t_0107",
+      "seq": 107,
+      "revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1",
+      "workflow": "guarded-change",
+      "project": "gopher-service",
+      "inputs": {
+        "summary": "Add trace IDs to request errors"
+      },
+      "status": "awaiting_approval",
+      "step": 2,
+      "deduplicated": false
+    },
+    {
+      "id": "t_0108",
+      "seq": 108,
+      "revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1",
+      "workflow": "guarded-change",
+      "project": "gopher-service",
+      "inputs": {
+        "summary": "Cover pagination boundary cases"
+      },
+      "status": "queued",
+      "step": 0,
+      "deduplicated": false
+    },
+    {
+      "id": "t_0109",
+      "seq": 109,
+      "revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1",
+      "workflow": "docs-check",
+      "project": "relay-worker",
+      "inputs": {
+        "summary": "Refresh worker setup examples"
+      },
+      "status": "queued",
+      "step": 0,
+      "deduplicated": false
+    }
+  ],
+  "events": {
+    "t_0104": [
+      {
+        "seq": 499,
+        "kind": "queued",
+        "step": 0,
+        "data": {},
+        "at": "2026-12-18T13:48:02Z"
+      },
+      {
+        "seq": 500,
+        "kind": "running",
+        "step": 0,
+        "data": {
+          "attempt_id": "93b84895-c08e-431d-afeb-856cd8572f7e"
+        },
+        "at": "2026-12-18T13:48:03Z"
+      },
+      {
+        "seq": 501,
+        "kind": "step_completed",
+        "step": 0,
+        "data": {
+          "step": "check",
+          "snapshot": "d5c3b78e204f7b242232852234350afd9b12370d5fa3fec734013b1f41372bb5",
+          "report": "/state/artifacts/t_0104/check.diff",
+          "log": "/state/artifacts/t_0104/check.log",
+          "output": "All documentation examples passed."
+        },
+        "at": "2026-12-18T13:51:15Z"
+      },
+      {
+        "seq": 502,
+        "kind": "succeeded",
+        "step": 1,
+        "data": {},
+        "at": "2026-12-18T13:51:16Z"
+      }
+    ],
+    "t_0105": [
+      {
+        "seq": 503,
+        "kind": "queued",
+        "step": 0,
+        "data": {},
+        "at": "2026-12-18T14:02:32Z"
+      },
+      {
+        "seq": 504,
+        "kind": "running",
+        "step": 0,
+        "data": {
+          "attempt_id": "4bcdce06-091b-43a1-a094-126ce9bd046a"
+        },
+        "at": "2026-12-18T14:02:33Z"
+      },
+      {
+        "seq": 505,
+        "kind": "failed",
+        "step": 0,
+        "data": {
+          "reason": "step check failed with exit status 1"
+        },
+        "at": "2026-12-18T14:06:53Z"
+      }
+    ],
+    "t_0106": [
+      {
+        "seq": 506,
+        "kind": "queued",
+        "step": 0,
+        "data": {},
+        "at": "2026-12-18T14:15:07Z"
+      },
+      {
+        "seq": 507,
+        "kind": "cancelled",
+        "step": 0,
+        "data": {
+          "reason": "cancel_requested"
+        },
+        "at": "2026-12-18T14:15:32Z"
+      }
+    ],
+    "t_0107": [
+      {
+        "seq": 508,
+        "kind": "queued",
+        "step": 0,
+        "data": {},
+        "at": "2026-12-18T14:29:02Z"
+      },
+      {
+        "seq": 509,
+        "kind": "running",
+        "step": 0,
+        "data": {
+          "attempt_id": "08097ccc-4bbc-4a08-bb44-975385a2e7dd"
+        },
+        "at": "2026-12-18T14:29:03Z"
+      },
+      {
+        "seq": 510,
+        "kind": "step_completed",
+        "step": 0,
+        "data": {
+          "step": "implement",
+          "snapshot": "f3f79265d0aa3daa9cb3441d6e320a0db1783785b97318522f8789db6c777cb9",
+          "report": "/state/artifacts/t_0107/implement.diff",
+          "log": "/state/artifacts/t_0107/implement.log",
+          "output": "Added the existing trace ID to request-error responses. Updated the handler and its tests."
+        },
+        "at": "2026-12-18T14:34:26Z"
+      },
+      {
+        "seq": 512,
+        "kind": "step_completed",
+        "step": 1,
+        "data": {
+          "step": "check",
+          "snapshot": "f3f79265d0aa3daa9cb3441d6e320a0db1783785b97318522f8789db6c777cb9",
+          "report": "/state/artifacts/t_0107/check.diff",
+          "log": "/state/artifacts/t_0107/check.log",
+          "output": "$ go test ./...\nok  example.com/gopher-service/internal/httpapi  0.074s\nok  example.com/gopher-service/internal/trace    0.024s"
+        },
+        "at": "2026-12-18T14:36:48Z"
+      },
+      {
+        "seq": 513,
+        "kind": "awaiting_approval",
+        "step": 2,
+        "data": {
+          "approval_id": "ap_0021",
+          "subject_hash": "e63b9f3f2e4f5939827c72004e6515dcb93d00e93b85e5ecfa428320d2506dfc",
+          "attempt_id": "08097ccc-4bbc-4a08-bb44-975385a2e7dd"
+        },
+        "at": "2026-12-18T14:37:03Z"
+      }
+    ],
+    "t_0108": [
+      {
+        "seq": 511,
+        "kind": "queued",
+        "step": 0,
+        "data": {},
+        "at": "2026-12-18T14:35:03Z"
+      }
+    ],
+    "t_0109": [
+      {
+        "seq": 514,
+        "kind": "queued",
+        "step": 0,
+        "data": {},
+        "at": "2026-12-18T14:39:15Z"
+      }
+    ]
+  },
+  "approvals": [
+    {
+      "id": "ap_0021",
+      "task_id": "t_0107",
+      "attempt_id": "08097ccc-4bbc-4a08-bb44-975385a2e7dd",
+      "step": 2,
+      "hash": "e63b9f3f2e4f5939827c72004e6515dcb93d00e93b85e5ecfa428320d2506dfc",
+      "subject": {
+        "policy_revision": "8425742e3161eea38deb7daa7d1275ad142832068c4dd186792dcf24cd23a9b1",
+        "snapshot": "f3f79265d0aa3daa9cb3441d6e320a0db1783785b97318522f8789db6c777cb9",
+        "evidence": [
+          {
+            "step": "implement",
+            "snapshot": "f3f79265d0aa3daa9cb3441d6e320a0db1783785b97318522f8789db6c777cb9",
+            "report": "/state/artifacts/t_0107/implement.diff",
+            "log": "/state/artifacts/t_0107/implement.log",
+            "output": "Added the existing trace ID to request-error responses. Updated the handler and its tests."
+          },
+          {
+            "step": "check",
+            "snapshot": "f3f79265d0aa3daa9cb3441d6e320a0db1783785b97318522f8789db6c777cb9",
+            "report": "/state/artifacts/t_0107/check.diff",
+            "log": "/state/artifacts/t_0107/check.log",
+            "output": "$ go test ./...\nok  example.com/gopher-service/internal/httpapi  0.074s\nok  example.com/gopher-service/internal/trace    0.024s"
+          }
+        ]
+      },
+      "state": "pending",
+      "expires": "2026-12-19T14:37:03Z"
+    }
+  ]
+}

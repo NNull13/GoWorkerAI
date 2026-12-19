@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <title>GoWorkerAI</title>
+    <link rel="stylesheet" href="./style.css">
+    <script defer src="./app.js"></script>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
+      <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span>Fixture mode <span aria-hidden="true">·</span> Read-only</span>
+    </header>
+    <main>
+      <div class="overview-heading">
+        <h1>Worker hub</h1>
+        <p id="snapshot-time"></p>
+      </div>
+      <p class="load-status" id="load-status" role="status">Loading fixture snapshot…</p>
+      <div id="workspace" hidden>
+        <dl class="hub-stats" aria-label="Hub state">
+          <div class="stat"><dt>Hub state</dt><dd id="hub-state"></dd><dd class="stat-note" id="hub-revision"></dd></div>
+          <div class="stat"><dt>Worker slot</dt><dd id="worker-slot"></dd><dd class="stat-note" id="worker-note"></dd></div>
+          <div class="stat"><dt>FIFO queue</dt><dd id="queue-count"></dd><dd class="stat-note" id="queue-note"></dd></div>
+          <div class="stat"><dt>Pending approvals</dt><dd id="approval-count"></dd><dd class="stat-note" id="approval-note"></dd></div>
+        </dl>
+
+        <div class="workspace-grid">
+          <nav class="queue panel" aria-labelledby="queue-heading">
+            <div class="queue-heading"><h2 id="queue-heading">Task queue</h2><p id="task-count"></p></div>
+            <ol id="task-list" class="task-list"></ol>
+            <p class="empty queue-empty" id="queue-empty" hidden>No tasks in this snapshot.</p>
+          </nav>
+
+          <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
+            <header class="task-heading">
+              <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span></div>
+              <dl id="task-meta" class="task-meta"></dl>
+              <p id="task-reason" class="task-reason" hidden></p>
+            </header>
+            <div class="task-body">
+              <section class="timeline-section" aria-labelledby="timeline-heading">
+                <div class="section-heading"><h3 id="timeline-heading">Event timeline</h3><span id="event-count"></span></div>
+                <ol class="timeline" id="event-list"></ol>
+                <p class="empty" id="events-empty" hidden>No events recorded for this task.</p>
+              </section>
+              <section class="approval-section" aria-labelledby="approval-heading">
+                <div class="section-heading"><h3 id="approval-heading">Approval</h3><span id="approval-status"></span></div>
+                <div id="approval-detail"></div>
+              </section>
+            </div>
+          </section>
+        </div>
+        <p class="sr-only" id="selection-announcement" aria-live="polite"></p>
+      </div>
+    </main>
+  </body>
+</html>

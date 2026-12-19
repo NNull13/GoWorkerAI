@@ -6,6 +6,7 @@ User-visible changes on `develop`.
 
 - Added the local `goworker` daemon and CLI, with a durable FIFO queue and one active task at a time.
 - Added a public Go client for the daemon's Unix socket. The CLI shares that implementation.
+- Added a macOS desktop fixture preview for the task queue, event timeline, approval evidence, and hub state.
 - Added strict YAML and JSON configuration, immutable revisions, and confirmation before publishing changes to execution authority.
 - Added approval gates bound to the reviewed workspace evidence, plus task inspection, cancellation, and recovery.
 - Added a no-credentials fake runner and a Codex CLI adapter. The adapter has fixture coverage. A smoke run with the installed Codex CLI is still pending.

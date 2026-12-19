@@ -10,12 +10,14 @@ Thanks for helping with GoWorkerAI. Read [AGENTS.md](../AGENTS.md) first. It hol
 
 The core module path is `github.com/NNull13/GoWorkerAI`. Build the CLI with `go build ./cmd/goworker` from a checkout. The module path also lets independent clients import public packages from this repository.
 
+The desktop preview has its own Go module. Run its checks from `desktop/` when changing the preview. See the [desktop guide](../desktop/README.md).
+
 ## Workflow
 
 1. Open or pick an issue with a clear expected outcome. Discuss broad design changes before implementing them.
 2. Make one logical change. Keep the diff limited to that change.
 3. Update the affected docs in the same change: `README.md` for commands and status, `docs/ARCHITECTURE.md` for design and invariants, `docs/API.md` for socket endpoints and wire types, `docs/CONFIGURATION.md` for manifest fields and error codes, and `AGENTS.md` for rules.
-4. Add or update tests. Run the checks in [AGENTS.md](../AGENTS.md#verification).
+4. Add or update tests. Run the checks in [AGENTS.md](../AGENTS.md#completion-check).
 5. Commit with a message that states what changed and why.
 
 ## Commit rules
