@@ -4,7 +4,7 @@ GoWorkerAI is a local Go daemon that runs agent CLIs one task at a time. You sub
 
 ## Status
 
-The MVP is in progress on `develop`. Nothing below is implemented unless the table says so.
+The MVP is in progress on `develop`.
 
 | Area | Status | Notes |
 | --- | --- | --- |
@@ -30,15 +30,15 @@ Implemented commands. Global flag: `--state-dir DIR` selects the state directory
 ```text
 go run ./cmd/goworker --state-dir DIR serve
 go run ./cmd/goworker config validate FILE
-go run ./cmd/goworker --state-dir DIR config apply FILE --expect none [--yes]
+go run ./cmd/goworker --state-dir DIR config apply FILE --expect REVISION [--yes]
 go run ./cmd/goworker --state-dir DIR config show
-go run ./cmd/goworker --state-dir DIR submit fix --project backend --input request.json [--key KEY]
+go run ./cmd/goworker --state-dir DIR submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY]
 go run ./cmd/goworker --state-dir DIR list
 go run ./cmd/goworker --state-dir DIR status TASK
 go run ./cmd/goworker --state-dir DIR watch TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK
 go run ./cmd/goworker --state-dir DIR resume
-go run ./cmd/goworker --state-dir DIR doctor
+go run ./cmd/goworker --state-dir DIR doctor [FILE]
 go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
 go run ./cmd/goworker --state-dir DIR approve ID --hash HASH
@@ -47,20 +47,24 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 
 - `config validate` works offline. It does not need a daemon.
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`.
-- `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes authority: a project (root or check), a profile's adapter, executable, native settings, or isolation, or what a workflow runs. Review the change, then repeat with `--yes`. Changing only instructions needs no confirmation.
+- `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
+- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Set an absolute Codex executable path in the manifest for this check.
+- `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. Copy it from `approvals list` or `approvals show`.
 - `submit` needs a running daemon. Without one it exits with code 5.
 
 ### Exit codes
 
+These are the exit codes of the built `goworker` binary. The `go run` wrapper reports a nonzero child status as `exit status N`.
+
 | Code | Meaning |
 | --- | --- |
 | 0 | Operation accepted, or `watch` ended in `succeeded`. |
 | 1 | Internal error. |
-| 2 | Invalid usage or configuration. |
-| 3 | Task not found. |
-| 4 | Key conflict, invalid transition, or stale hash. |
+| 2 | Invalid usage, request, inputs, or configuration. |
+| 3 | Task, approval, or active configuration missing. |
+| 4 | Revision conflict, authority confirmation required, key conflict, invalid transition, or stale approval evidence or policy. |
 | 5 | Daemon not available. |
 | 6 | Reserved: denied by policy. The current daemon does not return it. |
 | 10 | `watch` ended in `failed`. |
@@ -105,23 +109,24 @@ The fake smoke flow needs no credentials and no installed agent CLI.
    {"issue": "Smoke test."}
    ```
 
-3. Run the flow (terminal 1 starts the daemon; terminal 2 runs the rest):
+3. From the checkout, validate the manifest, then start the daemon in terminal 1. Replace `/tmp/goworker-smoke` in both terminals with a new state directory at a short absolute path.
 
    ```text
    go run ./cmd/goworker config validate fake.yaml
-   go run ./cmd/goworker --state-dir ./state serve
-   go run ./cmd/goworker --state-dir ./state config apply fake.yaml --expect none
-   go run ./cmd/goworker --state-dir ./state submit demo --project sandbox --input request.json --key smoke-1
-   go run ./cmd/goworker --state-dir ./state watch TASK_ID
-   go run ./cmd/goworker --state-dir ./state approvals list
-   go run ./cmd/goworker --state-dir ./state approve APPROVAL_ID --hash HASH
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke serve
    ```
 
-   `config apply` and every command after it talk to the running daemon. `approve` needs the full `hash` from `approvals list`.
+4. In terminal 2, apply, submit, and check the approval. If the approval list is empty, run it again after the task reaches `awaiting_approval`.
 
-   The task should reach `awaiting_approval` after the fake implementation and check, wait for your decision, and then finish `succeeded`.
+   ```text
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke config apply fake.yaml --expect none
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke submit demo --project sandbox --input request.json --key smoke-1
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke approvals list
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke approve APPROVAL_ID --hash HASH
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke watch TASK_ID
+   ```
 
-Expected result: the second `submit` with the same `--key` and the same request returns the same task ID.
+   Use the returned task ID and the pending approval's ID and full hash. The task should reach `awaiting_approval` after the fake implementation and check, then finish `succeeded` after approval. Repeat the same `submit` to verify that the daemon returns the original task ID.
 
 ## Documentation
 
@@ -130,4 +135,5 @@ Expected result: the second `submit` with the same `--key` and the same request 
 - [docs/API.md](docs/API.md): current control socket contract.
 - [CHANGELOG.md](CHANGELOG.md): user-visible changes.
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): manifest, inputs, approvals, error codes.
+- [docs/STATE.md](docs/STATE.md): durable state and recovery.
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): workflow and commit rules.

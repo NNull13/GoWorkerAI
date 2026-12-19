@@ -4,8 +4,8 @@ The run store uses SQLite for configuration revisions, task admission, attempts,
 
 - A publication compares the expected revision and activates an immutable snapshot in one transaction.
 - Admission records the revision, a FIFO sequence, and the normalized request signature. A local idempotency key can recover an accepted task even after the configuration changes.
-- The active slot includes running, cancelling, awaiting approval, and ready-to-resume tasks. A decision can release or preserve that slot. An attempt ID fences stale writes.
+- The active slot includes running, cancelling, awaiting approval, and ready-to-resume tasks. A decision can release or preserve that slot. An attempt ID fences stale writes while running or cancelling.
 - An approval closes the running attempt and persists the exact subject digest. An approved task becomes ready and resumes under a new attempt. A rejection, cancellation, or expiry is recorded durably.
-- Recovery interrupts requests that lost a running process and pauses the queue. An operator must reconcile possible orphan processes and workspaces before resuming. Pending approvals survive a restart.
+- Recovery marks an orphaned running or cancelling attempt as interrupted and pauses the queue. An uncertain termination or cleanup can also leave a task interrupted. The operator reconciles possible orphan processes and workspaces before resuming. Pending approvals survive a restart.
 
-State transitions and their events commit together. Raw transcripts and diffs belong in private, bounded files. The audit stream contains references and state, and has no application operation for rewriting prior events. The store tests cover concurrent admission, FIFO, stale attempts, expiry, cancellation, and rollback on an audit-write failure.
+Task transitions and their events commit together. Raw transcripts and diffs are stored in private, bounded files. A step completion event can include a bounded output excerpt alongside artifact paths. The API provides read access to existing task events. The store tests cover concurrent admission, FIFO, stale attempts, expiry, cancellation, and rollback on an audit-write failure.

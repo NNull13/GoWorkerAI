@@ -6,7 +6,7 @@ This document defines the operator manifest, the task request, and the publish a
 
 1. **Manifest** (operator, published with `config apply`). Executables, projects, profiles, workflows, approvals. Versioned with `apiVersion: goworker/v1`, independent of the binary version.
 2. **Task request** (`submit`). A workflow name, a project, inputs, and an optional key.
-3. **Admission metadata** (daemon). Operator identity, active revision, assigned `task_id` and `seq`.
+3. **Admission metadata** (daemon). Pinned revision, assigned task ID, and FIFO `seq`.
 
 ## Manifest
 
@@ -23,10 +23,10 @@ This document defines the operator manifest, the task request, and the publish a
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `apiVersion` | yes | Must be `goworker/v1`. |
-| `executables` | no | Map from adapter name to absolute executable path. Example: `codex: /opt/goworker/bin/codex`. |
+| `executables` | no | Optional absolute path override for the `codex` adapter. |
 | `projects` | yes | Map from project ID to project settings. |
-| `profiles` | yes | Map from profile ID to agent profile. |
-| `workflows` | yes | Map from workflow name to an ordered list of steps. |
+| `profiles` | for agent steps | Map from profile ID to agent profile. |
+| `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `approvals` | no | `timeout` for pending approvals. Default: `24h`. |
 
 ### `projects`
@@ -34,46 +34,47 @@ This document defines the operator manifest, the task request, and the publish a
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `root` | yes | Absolute path to the repository. |
-| `check.argv` | yes | Fixed command as an argv array. No shell string. |
-| `check.timeout` | no | Duration. Applies to the check process group. |
+| `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
+| `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
 
 ### `profiles`
 
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `adapter` | yes | `fake` or `codex` in the MVP. |
-| `model` | no | Passed to the adapter if it supports models. Otherwise the default of the CLI is used. |
-| `instructions` | one of | Inline text. Mutually exclusive with `instructions_file`. |
-| `instructions_file` | one of | Path relative to the manifest directory. Must stay inside that directory. Read and stored at apply time. |
-| `isolation` | yes | `none` in the MVP. Valid only for manual, trusted runs. |
-| `timeout` | yes | Duration for the agent process. |
-| `native.shell` | yes | `none`, `read-only`, or `workspace`. The adapter must be able to enforce it, or the step fails before starting. |
-| `native.mcp` | yes | List of MCP servers. Empty in the MVP. |
+| `model` | no | Passed to Codex as `--model`. Omit to use the installed CLI's default. |
+| `instructions` | no | Inline text. Mutually exclusive with `instructions_file`. |
+| `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
+| `isolation` | no | Defaults to `none`, for manual, trusted runs. |
+| `timeout` | no | Duration for the agent process. Defaults to `30m`. |
+| `native.shell` | no | Defaults to `none` for fake and `read-only` for Codex. Use `read-only` to run Codex. The manifest validator accepts Codex `workspace`, but the runner rejects it before starting. |
+| `native.mcp` | no | Reserved list of MCP servers. Omit it or leave it empty. |
 
 ### `workflows`
 
 Each workflow has:
 
 - `projects`: list of project IDs the workflow may run against.
-- `inputs`: map of input name to definition (see below).
+- `inputs`: optional map of input names to definitions (see below).
 - `steps`: ordered list.
 
 Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, `profile` | Runs the profile's adapter in the task workspace. |
+| `agent` | `id`, `profile`, optional `prompt` and `from` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
-| `approval` | `id`, `of` | Creates a `checkpoint` approval for the earlier steps named in `of`. |
+| `approval` | `id`, `of` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
 
 ### Input definitions
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `type` | yes | `string`, `integer`, or `boolean`. |
+| `type` | yes | `string`, signed 64-bit `integer`, or `boolean`. |
 | `required` | no | Default `false`. |
 | `max_bytes` | for `string` | Maximum UTF-8 size of the value. |
+| `enum` | no | Allowed values for strings or integers. Write integer entries as decimal strings such as `"42"`. |
 
 Inputs are data. They are serialized as JSON values and never interpolated into commands, flags, paths, or environment variables. Input values do not change the profile, workspace, executable, tools, or approval rules.
 
@@ -117,7 +118,7 @@ approvals:
 
 ## Example: Codex profile
 
-The adapter has fixture coverage. Use `goworker doctor` to check the installed executable.
+The adapter has fixture coverage. Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline.
 
 ```yaml
 apiVersion: goworker/v1
@@ -135,22 +136,22 @@ projects:
 profiles:
   senior-dev:
     adapter: codex
-    instructions: "Fix the problem in the assigned workspace."
+    instructions: "Investigate the reported issue in the assigned workspace."
     isolation: none
     timeout: 20m
     native:
-      shell: workspace
+      shell: read-only
       mcp: []
 
 workflows:
-  fix:
+  investigate:
     projects: [backend]
     inputs:
       issue: {type: string, required: true, max_bytes: 8000}
     steps:
-      - {id: implement, type: agent, profile: senior-dev}
+      - {id: analyze, type: agent, profile: senior-dev}
       - {id: test, type: check}
-      - {id: review, type: approval, of: [implement, test]}
+      - {id: review, type: approval, of: [analyze, test]}
 
 approvals:
   timeout: 24h
@@ -162,11 +163,11 @@ approvals:
 
 - Structure and types (strict decoding).
 - Unique keys and step IDs.
-- Forward references between steps.
-- Unknown profiles, projects, or workflows.
+- Step references point to earlier steps in the same workflow.
+- Referenced profiles and projects exist.
 - Input definitions and `max_bytes`.
 - Path containment for `instructions_file`.
-- Whether the profile's native controls can be enforced by its adapter. This is checked at validation when the adapter is known, and again before each step starts. A step whose controls cannot be enforced fails before it starts, without weakening the policy.
+- Supported manifest values for adapter controls. Runtime checks also verify that the runner accepts the settings and can find the configured executable.
 
 A failed validation stores nothing.
 
@@ -181,15 +182,16 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-If a new manifest changes execution authority, review the reported changes before repeating `config apply` with `--yes`. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, native controls, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 ## Submitting
 
-`goworker submit WORKFLOW --project PROJECT --input FILE [--key KEY]`
+`goworker submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY]`
 
-- `FILE` is a JSON object with one member per input. Reading from stdin is also supported.
+- `FILE` is a JSON object with one member per input. Use `--input -` for stdin or omit the flag to submit `{}`. The CLI accepts at most 64 KiB of input JSON.
 - The daemon checks the workflow, the project membership, and every input against its definition. It rejects unknown members.
+- An optional idempotency key can be at most 128 bytes.
 - Admission stores the request, the pinned revision, `task_id`, and `seq` in one transaction, then replies.
 
 Example request:
@@ -199,7 +201,7 @@ Example request:
 ```
 
 ```text
-goworker submit fix --project backend --input request.json --key fix-cancel-01
+goworker submit investigate --project backend --input request.json --key investigate-01
 goworker watch t_0001
 ```
 
@@ -228,7 +230,7 @@ Task and approval IDs in examples are illustrative.
 | `CONFLICT` | Mutually exclusive fields, such as `instructions` and `instructions_file`. |
 | `UNSUPPORTED` | A setting the MVP does not support, such as native MCP or `container` isolation. |
 | `UNSUPPORTED_API_VERSION` | `apiVersion` is not `goworker/v1`. |
-| `UNKNOWN_ADAPTER` | A profile names an adapter that does not exist (`fake`, `command`, `codex`). |
+| `UNKNOWN_ADAPTER` | A profile names an adapter other than `fake` or `codex`, or an executable override targets an adapter other than `codex`. |
 | `UNKNOWN_PROJECT` | A workflow references a project that does not exist. |
 | `UNKNOWN_PROFILE` | A step references a profile that does not exist. |
 | `UNKNOWN_STEP` | A step references a step ID that does not exist. |
@@ -238,29 +240,8 @@ Task and approval IDs in examples are illustrative.
 
 ### Daemon
 
-The daemon returns these in the error body of the control socket. See [API](API.md#errors) for the HTTP status and CLI exit code of each.
-
-| Code | Meaning |
-| --- | --- |
-| `CONFIG_INVALID` | The manifest failed validation. The message lists the validation codes above. |
-| `EXPECT_REQUIRED` | `config apply` was sent without `--expect`. |
-| `REVISION_CONFLICT` | `--expect` does not match the active revision. |
-| `AUTHORITY_CONFIRMATION` | The new manifest grows or changes authority and `--yes` was not given. |
-| `NO_ACTIVE_CONFIG` | Admission was attempted with no published revision. |
-| `INPUT_INVALID` | Task inputs failed validation. |
-| `IDEMPOTENCY_CONFLICT` | The same key was used with a different request. |
-| `INVALID_REQUEST` | The request body is malformed or has unknown fields. |
-| `REASON_REQUIRED` | `reject` was sent without a reason. |
-| `EVIDENCE_CHANGED` | The workspace changed after the approval subject was recorded. |
-| `POLICY_CHANGED` | Authority for the task changed after the approval was recorded. The approval is superseded. |
-| `NOT_FOUND` | The task, approval, or revision does not exist. |
-| `CONFLICT` | The transition is not allowed in the current state. |
-| `INTERNAL` | Unexpected server error. |
-
-Exit codes are listed in the [README](../README.md#exit-codes).
+See the [socket API](API.md#errors) for daemon errors and their CLI exit codes.
 
 ## Secrets
 
-- Configuration stores references only, for example `env:NAME`. The MVP needs no secrets, because the fake runner does not call services.
-- Revisions and audit records keep the reference, never the value.
-- Values are resolved only when an integration uses them. None exist in the MVP.
+Keep credentials out of manifests and task inputs. The daemon stores normalized manifests, including materialized instructions, and task inputs. The fake runner needs no credentials. For Codex, use the CLI's own authentication under `CODEX_HOME` or `HOME`. Child processes receive a limited environment.

@@ -2,29 +2,34 @@
 
 The current HTTP contract between the daemon and local operator clients.
 
-- **Transport:** HTTP/1.1 over the Unix socket `STATE_DIR/hub.sock`, mode 0600. There is no TCP listener. Any host name works in the URL; clients use `http://local`.
+- **Transport:** HTTP/1.1 over the Unix socket `STATE_DIR/hub.sock`, mode 0600. Clients use `http://local`.
 - **Trust:** only the local operator, the user who owns the state directory, can connect.
-- **Encoding:** JSON request and response bodies. Unknown request fields are rejected.
-- **Version:** v1. A breaking change needs a new path prefix or a new ADR.
-
+- **Encoding:** JSON request and response bodies on the endpoints below. Unknown request fields are rejected.
 
 ## Errors
 
-Every non-200 response has this body:
+Errors returned by the endpoint handlers have `code` and `message` fields. An unmatched path or unsupported method can receive a plain HTTP error from the router.
 
 ```json
 {"code": "REVISION_CONFLICT", "message": "human-readable detail"}
 ```
 
-| HTTP | Meaning | CLI exit code |
-| --- | --- | --- |
-| 400 | Invalid request, configuration, or inputs | 2 |
-| 404 | Not found | 3 |
-| 409 | Conflict: revision, idempotency key, state, or stale hash | 4 |
-| 403 | Reserved: denied by policy. Not returned yet. | 6 |
-| 500 | Internal error | 1 |
-
-Codes in use: `CONFIG_INVALID`, `EXPECT_REQUIRED`, `REVISION_CONFLICT`, `AUTHORITY_CONFIRMATION`, `NO_ACTIVE_CONFIG`, `INPUT_INVALID`, `IDEMPOTENCY_CONFLICT`, `REASON_REQUIRED`, `EVIDENCE_CHANGED`, `POLICY_CHANGED`, `INVALID_REQUEST`, `NOT_FOUND`, `CONFLICT`, `INTERNAL`.
+| Code | HTTP | CLI exit code | Meaning |
+| --- | --- | --- | --- |
+| `CONFIG_INVALID` | 400 | 2 | The configuration snapshot failed validation. |
+| `EXPECT_REQUIRED` | 400 | 2 | Publication omitted the expected revision. |
+| `INVALID_REQUEST` | 400 | 2 | The request body could not be decoded, has unknown fields, or exceeds the endpoint limit. |
+| `INPUT_INVALID` | 400 | 2 | Invalid workflow, project, key length, or input object. |
+| `NO_ACTIVE_CONFIG` | 400 | 2 | New admission requires a published configuration. |
+| `REASON_REQUIRED` | 400 | 2 | Rejecting an approval requires a nonblank reason. |
+| `NOT_FOUND` | 404 | 3 | The task, approval, or configuration is missing. |
+| `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
+| `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation. |
+| `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
+| `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. |
+| `POLICY_CHANGED` | 409 | 4 | Execution authority changed and the approval was superseded. |
+| `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
+| `INTERNAL` | 500 | 1 | Unexpected server error. |
 
 ## Resources
 
@@ -38,18 +43,20 @@ Event     {seq, kind, step, data, at}
 
 Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`.
 
+Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `data` is a JSON object whose fields depend on the event `kind`. Step completion events can include a bounded output excerpt and paths to the log and diff.
+
 ## Endpoints
 
 | Method and path | Purpose | Status |
 | --- | --- | --- |
 | `GET /config` | Active revision. 404 when none. | Implemented |
-| `POST /config` | Publish `{expected, config, confirm}`. | Implemented |
+| `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Implemented |
 | `GET /tasks` | All tasks in `seq` order. | Implemented |
-| `POST /tasks` | Submit `{workflow, project, inputs, key?}`. Replies after commit. | Implemented |
+| `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Implemented |
 | `GET /tasks/{id}` | One task. | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. | Implemented |
 | `GET /approvals` | Pending approvals. | Implemented |
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
-| `POST /approvals/{id}` | Decide `{approve, hash, reason?}`. `hash` is the full subject hash. | Implemented |
+| `POST /approvals/{id}` | Decide `{approve, hash, reason?}`. Send the full subject hash for either decision and a reason when rejecting. Body limit 32 KiB. | Implemented |
 | `POST /resume` | Unpause the hub after recovery. | Implemented |
