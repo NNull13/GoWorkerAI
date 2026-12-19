@@ -14,10 +14,10 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
-	"GoWorkerAI/app/storage"
-	"GoWorkerAI/app/tools"
-	"GoWorkerAI/app/utils"
-	"GoWorkerAI/app/utils/restclient"
+	"github.com/NNull13/GoWorkerAI/app/storage"
+	"github.com/NNull13/GoWorkerAI/app/tools"
+	"github.com/NNull13/GoWorkerAI/app/utils"
+	"github.com/NNull13/GoWorkerAI/app/utils/restclient"
 )
 
 const (

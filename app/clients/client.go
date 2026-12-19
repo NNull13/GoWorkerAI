@@ -1,7 +1,7 @@
 package clients
 
 import (
-	"GoWorkerAI/app/runtime"
+	"github.com/NNull13/GoWorkerAI/app/runtime"
 )
 
 type Interface interface {

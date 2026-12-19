@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/runstore"
 )
 
 func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {

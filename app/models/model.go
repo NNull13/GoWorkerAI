@@ -4,8 +4,8 @@ import (
 	"context"
 	"log"
 
-	"GoWorkerAI/app/storage"
-	"GoWorkerAI/app/tools"
+	"github.com/NNull13/GoWorkerAI/app/storage"
+	"github.com/NNull13/GoWorkerAI/app/tools"
 )
 
 const (

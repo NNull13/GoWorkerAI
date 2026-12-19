@@ -6,8 +6,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"GoWorkerAI/app/teams/workers"
-	"GoWorkerAI/app/utils"
+	"github.com/NNull13/GoWorkerAI/app/teams/workers"
+	"github.com/NNull13/GoWorkerAI/app/utils"
 )
 
 const (

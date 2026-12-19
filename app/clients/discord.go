@@ -9,9 +9,9 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
-	"GoWorkerAI/app/models"
-	"GoWorkerAI/app/runtime"
-	"GoWorkerAI/app/teams"
+	"github.com/NNull13/GoWorkerAI/app/models"
+	"github.com/NNull13/GoWorkerAI/app/runtime"
+	"github.com/NNull13/GoWorkerAI/app/teams"
 )
 
 var _ Interface = &DiscordClient{}

@@ -1,7 +1,7 @@
 package models
 
 import (
-	"GoWorkerAI/app/tools"
+	"github.com/NNull13/GoWorkerAI/app/tools"
 )
 
 type toolCall struct {

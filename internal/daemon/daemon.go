@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/runstore"
 )
 
 type server struct {

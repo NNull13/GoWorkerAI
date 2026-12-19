@@ -5,7 +5,7 @@ import (
 	"log"
 	"os"
 
-	"GoWorkerAI/app/utils"
+	"github.com/NNull13/GoWorkerAI/app/utils"
 )
 
 // Presets

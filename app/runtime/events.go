@@ -6,9 +6,9 @@ import (
 	"log"
 	"time"
 
-	"GoWorkerAI/app/models"
-	"GoWorkerAI/app/storage"
-	"GoWorkerAI/app/teams"
+	"github.com/NNull13/GoWorkerAI/app/models"
+	"github.com/NNull13/GoWorkerAI/app/storage"
+	"github.com/NNull13/GoWorkerAI/app/teams"
 )
 
 const (

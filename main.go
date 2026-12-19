@@ -7,9 +7,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"GoWorkerAI/app/runtime"
-	"GoWorkerAI/app/tools"
-	"GoWorkerAI/app/utils"
+	"github.com/NNull13/GoWorkerAI/app/runtime"
+	"github.com/NNull13/GoWorkerAI/app/tools"
+	"github.com/NNull13/GoWorkerAI/app/utils"
 )
 
 func main() {

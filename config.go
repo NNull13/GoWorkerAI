@@ -3,12 +3,12 @@ package main
 import (
 	"os"
 
-	"GoWorkerAI/app/clients"
-	"GoWorkerAI/app/models"
-	"GoWorkerAI/app/storage"
-	"GoWorkerAI/app/teams"
-	"GoWorkerAI/app/teams/workers"
-	"GoWorkerAI/app/tools"
+	"github.com/NNull13/GoWorkerAI/app/clients"
+	"github.com/NNull13/GoWorkerAI/app/models"
+	"github.com/NNull13/GoWorkerAI/app/storage"
+	"github.com/NNull13/GoWorkerAI/app/teams"
+	"github.com/NNull13/GoWorkerAI/app/teams/workers"
+	"github.com/NNull13/GoWorkerAI/app/tools"
 )
 
 const (

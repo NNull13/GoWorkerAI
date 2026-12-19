@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"GoWorkerAI/app/utils"
+	"github.com/NNull13/GoWorkerAI/app/utils"
 )
 
 func executeFileAction(action ToolTask) (string, error) {

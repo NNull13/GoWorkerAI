@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"GoWorkerAI/internal/runner"
+	"github.com/NNull13/GoWorkerAI/internal/runner"
 )
 
 func ensureWorkspace(ctx context.Context, project, workspace string) error {

@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"GoWorkerAI/internal/config"
-	"GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/runstore"
 )
 
 type publishRequest struct {

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"GoWorkerAI/internal/daemon"
+	"github.com/NNull13/GoWorkerAI/internal/daemon"
 )
 
 func main() {

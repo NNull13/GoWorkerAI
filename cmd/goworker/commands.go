@@ -12,9 +12,9 @@ import (
 	"sort"
 	"time"
 
-	"GoWorkerAI/internal/config"
-	"GoWorkerAI/internal/runner"
-	"GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/runner"
+	"github.com/NNull13/GoWorkerAI/internal/runstore"
 )
 
 func runCommand(ctx context.Context, c *client, args []string) error {

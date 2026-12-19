@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"GoWorkerAI/internal/config"
-	"GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/runstore"
 )
 
 func TestDaemonRestartKeepsAdmittedTask(t *testing.T) {

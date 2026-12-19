@@ -1,4 +1,4 @@
-module GoWorkerAI
+module github.com/NNull13/GoWorkerAI
 
 go 1.24.0
 

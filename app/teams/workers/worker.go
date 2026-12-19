@@ -3,7 +3,7 @@ package workers
 import (
 	"fmt"
 
-	"GoWorkerAI/app/tools"
+	"github.com/NNull13/GoWorkerAI/app/tools"
 )
 
 const maxSteps = 20
