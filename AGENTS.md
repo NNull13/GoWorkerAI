@@ -11,6 +11,7 @@ GoWorkerAI v2 is a local Go daemon (`goworker serve`) that runs one task at a ti
 | File | Purpose |
 | --- | --- |
 | `README.md` | Status, quickstart, command reference. |
+| `CHANGELOG.md` | Work log: what changed, how it was verified, what is open. Read it first when resuming. |
 | `docs/ARCHITECTURE.md` | MVP architecture, invariants, state machine, trust model. |
 | `docs/CONFIGURATION.md` | Manifest, task requests, validation, publication, error codes. |
 | `docs/ROADMAP.md` | Milestones, acceptance tests, vision, open decisions. |
