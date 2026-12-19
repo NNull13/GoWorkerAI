@@ -7,12 +7,10 @@ This document describes the MVP design of GoWorkerAI v2 and the invariants it mu
 | Package | Responsibility |
 | --- | --- |
 | `cmd/goworker` | CLI parsing, signals, exit codes. Sends mutating requests to the daemon. |
-| `internal/daemon` | Owns the state directory lock, the local socket, the single scheduler, and shutdown. |
-| `internal/store` | SQLite access, migrations, FIFO queue by `seq`, revisions, approvals, audit log. |
-| `internal/task` | Pure task and approval state types and transition rules. No I/O. |
+| `internal/daemon` | Owns the state directory lock, the local socket, the single scheduler, and shutdown. Creates a detached Git worktree per task, captures diff evidence per step, and removes the worktree when the task ends. |
+| `internal/runstore` | SQLite access, schema, FIFO queue by `seq`, revisions, task and approval state types and transitions, audit events. |
 | `internal/config` | Strict typed loader for YAML and JSON, normalization, digest, validation. Starts no services. |
 | `internal/runner` | One `Run` entry point with `fake`, `command`, and `codex` adapters. Owns argv execution, the environment allowlist, process groups, bounded output and logs, timeouts, and SIGTERM then SIGKILL. Returns `ErrUncertain` when it cannot verify that the process group stopped. |
-| `internal/workspace` | Per-task workspace, validation command, cleanup, quarantine. |
 
 The MVP list in the design notes did not include `internal/config`. It is added here because the configuration contract needs a typed loader that does not start services.
 
