@@ -124,5 +124,6 @@ Expected result: the second `submit` with the same `--key` and the same request 
 
 - [AGENTS.md](AGENTS.md): rules for agents and contributors.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design, invariants, state machine, trust model.
+- [docs/API.md](docs/API.md): control socket contract for the CLI, the desktop app, and other clients.
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): manifest, inputs, approvals, error codes.
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): workflow and commit rules.

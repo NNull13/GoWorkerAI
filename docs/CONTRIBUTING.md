@@ -12,7 +12,7 @@ Thanks for helping with GoWorkerAI. Read [AGENTS.md](../AGENTS.md) first. It hol
 
 1. Pick a milestone item from ROADMAP. If the change is not on the roadmap, open a discussion first.
 2. Make one logical change. Keep the diff limited to that change.
-3. Update the affected docs in the same change: `README.md` for commands and status, `docs/ARCHITECTURE.md` for design and invariants, `docs/CONFIGURATION.md` for manifest fields and error codes, `docs/ROADMAP.md` for status and decisions, and `AGENTS.md` for rules.
+3. Update the affected docs in the same change: `README.md` for commands and status, `docs/ARCHITECTURE.md` for design and invariants, `docs/API.md` for socket endpoints and wire types, `docs/adr/` for layout decisions, `docs/CONFIGURATION.md` for manifest fields and error codes, `docs/ROADMAP.md` for status and decisions, and `AGENTS.md` for rules.
 4. Add or update tests. Run the checks in [AGENTS.md](../AGENTS.md#verification).
 5. Commit with a message that states what changed and why.
 
