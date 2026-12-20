@@ -49,6 +49,7 @@ func classify(path string) packageRole {
 		{"internal/tasks", domain},
 		{"internal/workflows", domain},
 		{"internal/agents", capability},
+		{"internal/tools", capability},
 		{"internal/workspaces", capability},
 		{"internal/storage", capability},
 		{"internal/manifest", config},

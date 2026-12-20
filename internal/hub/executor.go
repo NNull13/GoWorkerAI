@@ -39,6 +39,13 @@ func (s *Hub) run(parent context.Context, task tasks.Task) {
 		s.complete(task, "", tasks.Failed, err)
 		return
 	}
+	if s.newBroker != nil {
+		broker := s.newBroker(cfg, brokerAuditor{store: s.db, task: task})
+		s.brokerMu.Lock()
+		s.broker = &attemptBroker{taskID: task.ID, catalog: cfg, broker: broker}
+		s.brokerMu.Unlock()
+		defer func() { s.brokerMu.Lock(); s.broker = nil; s.brokerMu.Unlock(); broker.Close(task.ID) }()
+	}
 	project := cfg.Projects[task.Project]
 	workflow := cfg.Workflows[task.Workflow]
 	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)

@@ -16,12 +16,14 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
 // Deps supplies the ports and paths used by the hub.
 type Deps struct {
+	NewBroker    func(workflows.Catalog, tools.Auditor) *tools.Broker
 	Store        storage.Store
 	Workspace    workspaces.Workspace
 	NewAgent     agents.Factory
@@ -33,6 +35,9 @@ type Deps struct {
 
 // Hub owns the use cases and the single task scheduler for a state directory.
 type Hub struct {
+	brokerMu     sync.Mutex
+	broker       *attemptBroker
+	newBroker    func(workflows.Catalog, tools.Auditor) *tools.Broker
 	db           storage.Store
 	ws           workspaces.Workspace
 	newAgent     agents.Factory
@@ -58,7 +63,7 @@ func New(deps Deps) *Hub {
 		deps.Now = time.Now
 	}
 	h := &Hub{
-		db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
+		newBroker: deps.NewBroker, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
 		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, now: deps.Now,
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 	}

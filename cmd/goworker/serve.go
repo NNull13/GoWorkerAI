@@ -18,6 +18,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
@@ -29,6 +31,7 @@ type daemonStore interface {
 
 // serveDeps supplies the adapters needed to serve a state directory.
 type serveDeps struct {
+	NewBroker func(workflows.Catalog, tools.Auditor) *tools.Broker
 	// Dir is the private state directory the daemon owns.
 	Dir string
 	// OpenStore opens the durable store at path, inside Dir.
@@ -66,7 +69,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	defer listener.Close()
 
 	app := hub.New(hub.Deps{
-		StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
+		NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
 	httpServer := &http.Server{
 		Handler:           api.NewHandler(app, db),

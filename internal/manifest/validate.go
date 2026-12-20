@@ -60,11 +60,17 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 		c.Projects[id].validate(errs, path)
 	}
 
+	c.validateTools(errs)
 	checkEntries(errs, "profiles", len(c.Profiles))
 	for _, id := range sortedKeys(c.Profiles) {
 		path := joinPath("profiles", id)
 		checkID(errs, path, id)
 		c.Profiles[id].validate(errs, path, adapters)
+		for i, grant := range c.Profiles[id].Tools {
+			if !c.hasGrant(grant) {
+				errs.add(CodeInvalidValue, indexPath(joinPath(path, "tools"), i), "unknown tool grant %q", grant)
+			}
+		}
 	}
 
 	if len(c.Workflows) == 0 {

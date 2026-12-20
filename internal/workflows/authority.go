@@ -21,7 +21,9 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 	// JSON tags define the canonical bytes of the approval timeout; changing them changes the workflow authority hash.
 	fields := []any{projectAuthority(p), struct {
 		Timeout string `json:"timeout,omitempty"`
-	}{cat.ApprovalTimeout.String()}}
+	}{cat.ApprovalTimeout.String()}, struct {
+		Digest string `json:"tools_digest"`
+	}{ToolsDigest(cat.Tools)}}
 	for _, step := range w.Steps {
 		fields = append(fields, step.ID, step.Kind, step.Profile, step.From, step.Of)
 		if step.MaxFixAttempts != 0 {
@@ -65,7 +67,7 @@ func profileAuthority(p Profile) []any {
 		Access  string `json:"access"`
 		Network bool   `json:"network"`
 	}{p.Access, p.Network}
-	return []any{p.Adapter, p.Executable, policy, p.Isolation}
+	return []any{p.Adapter, p.Executable, policy, p.Isolation, p.Tools}
 }
 
 // AuthorityChanges lists new or changed project, profile, and workflow authority.
@@ -79,7 +81,7 @@ func AuthorityChanges(prior, next Catalog) []string {
 	}
 	for id, p := range next.Profiles {
 		old, ok := prior.Profiles[id]
-		if !ok || old.Adapter != p.Adapter || old.Executable != p.Executable || old.Access != p.Access || old.Network != p.Network || old.Isolation != p.Isolation {
+		if !ok || old.Adapter != p.Adapter || old.Executable != p.Executable || old.Access != p.Access || old.Network != p.Network || old.Isolation != p.Isolation || !slices.Equal(old.Tools, p.Tools) {
 			changes = append(changes, "profile/"+id)
 		}
 	}

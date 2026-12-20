@@ -3,7 +3,11 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
+
 	"flag"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"os"
 	"path/filepath"
 	"testing"
@@ -102,4 +106,37 @@ func TestGoldenSnapshotHash(t *testing.T) {
 		t.Fatal("empty diff")
 	}
 	checkGolden(t, "snapshot.golden", snapshot)
+}
+
+func TestToolDefinitionSupersedesApproval(t *testing.T) {
+	ctx := t.Context()
+	db := openTestStore(t)
+	h := New(Deps{Store: db, Workspace: stubWorkspace{diff: []byte("original workspace")}, NewAgent: fakeFactory, Specs: testAdapters(), StateDir: t.TempDir()})
+	initial := strings.Replace(runConfig, `"projects":`, `"tools":[{"name":"task.status","kind":"hub"}], "projects":`, 1)
+	revision, err := h.Publish(ctx, []byte(initial), "none", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.Submit(ctx, storage.Request{Workflow: "demo", Project: "repo"}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.run(ctx, task)
+	approval := soleApproval(t, db)
+	changed := strings.Replace(initial, "task.status", "task.note", 1)
+	if _, err := h.Publish(ctx, []byte(changed), revision.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, "")
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Kind != PolicyChanged {
+		t.Fatalf("decision: %v", err)
+	}
+	stored, err := db.Approval(ctx, approval.ID)
+	if err != nil || stored.State != tasks.Superseded {
+		t.Fatalf("approval: %+v, %v", stored, err)
+	}
 }

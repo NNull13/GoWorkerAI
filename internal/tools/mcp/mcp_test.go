@@ -1,0 +1,96 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
+)
+
+type audit struct {
+	calls   []tools.Call
+	db      *sqlite.Store
+	attempt string
+}
+
+func (a *audit) Record(_ context.Context, id string, c tools.Call) error {
+	a.calls = append(a.calls, c)
+	data, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return a.db.RecordAgentEvents(context.Background(), id, a.attempt, []tasks.Event{{Kind: tasks.BrokerCall, Data: data}})
+}
+func TestBrokerFixture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fixture")
+	cmd := exec.Command("go", "build", "-o", path, "./testdata/fixture")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	const secret = "sentinel-secret-mcp-test"
+	t.Setenv("SOURCE_SECRET", secret)
+	def := workflows.Tool{Name: "server", Kind: "mcp", Command: path, ProtocolVersion: "2025-03-26", Mode: "brokered", Expose: []string{"echo"}, Env: map[string]string{"FIXTURE_SECRET": "env:SOURCE_SECRET"}, Timeout: time.Second * 10}
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rev, err := db.Publish(context.Background(), "none", []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Submit(context.Background(), rev.ID, storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &audit{db: db, attempt: task.AttemptID}
+	r := &Runner{}
+	b := tools.New(workflows.Catalog{Tools: []workflows.Tool{def}}, map[string]tools.Runner{"mcp": r}, a)
+	defer b.Close(task.ID)
+	req := tools.Request{TaskID: task.ID, Member: "member", Tool: "server.echo", Grants: []string{"server.*"}, Input: json.RawMessage(`{}`)}
+	out, err := b.Call(context.Background(), req)
+	if err != nil || !strings.Contains(string(out.Output), `"set":true`) {
+		t.Fatalf("call %s %v", out.Output, err)
+	}
+	req.Grants = nil
+	_, err = b.Call(context.Background(), req)
+	if !errors.Is(err, tools.ErrNotGranted) || a.calls[len(a.calls)-1].Result != "denied" {
+		t.Fatalf("denial %v %+v", err, a.calls)
+	}
+	deniedErr := err
+	events, err := db.Events(context.Background(), task.ID, tasks.BrokerCall)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("events: %v %v", events, err)
+	}
+	data, _ := json.Marshal(events)
+	if strings.Contains(string(data), secret) || strings.Contains(deniedErr.Error(), secret) || strings.Contains(strings.Join(process.Environ(), "\n"), secret) {
+		t.Fatal("secret leaked")
+	}
+}
+func TestMissingExposedTool(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fixture")
+	if out, err := exec.Command("go", "build", "-o", path, "./testdata/fixture").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	r := &Runner{}
+	defer r.Close("task")
+	_, _, err := r.Run(context.Background(), "task", workflows.Tool{Command: path, Expose: []string{"absent"}}, "absent", json.RawMessage(`{}`))
+	if err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("error: %v", err)
+	}
+}

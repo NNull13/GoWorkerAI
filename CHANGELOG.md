@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Manifests can record tool definitions and profile grants; changes to them alter workflow authority. The daemon prepares a broker for script and MCP tools, with audited calls; an agent-facing interface is not yet available.
+
 - The desktop app is now in English by default and has an EN | ES switch in the header that changes the whole interface without a reload. The choice is remembered, and dates and numbers follow it. Agent output, diffs, and check output are shown as written.
 - Manifests accept an optional top-level `language` (`en` or `es`, default `en`). Agent prompts ask for replies in that language. `goworker init` writes a commented `language` line.
 - The desktop app now loads cleanly before a configuration is published (`404 NOT_FOUND` on `/config`) and caches parsed workflow forms per immutable revision.

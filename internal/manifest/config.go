@@ -78,6 +78,7 @@ type configDTO struct {
 	// path. Without a binding the adapter resolves its default executable.
 	Executables map[string]string `json:"executables,omitempty" yaml:"executables,omitempty"`
 
+	Tools     []Tool              `json:"tools,omitempty" yaml:"tools,omitempty"`
 	Projects  map[string]Project  `json:"projects,omitempty" yaml:"projects,omitempty"`
 	Profiles  map[string]Profile  `json:"profiles,omitempty" yaml:"profiles,omitempty"`
 	Workflows map[string]Workflow `json:"workflows,omitempty" yaml:"workflows,omitempty"`
@@ -102,7 +103,8 @@ type Command struct {
 
 // Profile describes how an agent step runs.
 type Profile struct {
-	Adapter string `json:"adapter" yaml:"adapter"`
+	Adapter string   `json:"adapter" yaml:"adapter"`
+	Tools   []string `json:"tools,omitempty" yaml:"tools,omitempty"`
 
 	// Model is optional; the adapter default applies when empty.
 	Model string `json:"model,omitempty" yaml:"model,omitempty"`
@@ -255,6 +257,7 @@ func marshalCanonical(v any) ([]byte, error) {
 func (c configDTO) normalized() configDTO {
 	n := configDTO{
 		APIVersion: c.APIVersion,
+		Tools:      append([]Tool(nil), c.Tools...),
 		Language:   c.Language,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
 	}
@@ -305,6 +308,7 @@ func (p Profile) normalized() Profile {
 	if p.Access == "" {
 		p.Access = AccessReadOnly
 	}
+	p.Tools = cloneStrings(p.Tools)
 	p.Native.MCP = cloneStrings(p.Native.MCP)
 	p.Timeout = normalizeDuration(p.Timeout, DefaultProfileTimeout)
 	return p

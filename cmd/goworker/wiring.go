@@ -10,6 +10,10 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/internal/tools/mcp"
+	"github.com/NNull13/GoWorkerAI/internal/tools/script"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	gitworkspace "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
 )
 
@@ -18,6 +22,9 @@ func daemonDeps(stateDir string) serveDeps {
 	registry := newRegistry()
 	return serveDeps{
 		Dir: stateDir,
+		NewBroker: func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
+			return tools.New(c, map[string]tools.Runner{"mcp": &mcp.Runner{}, "script": script.Runner{}}, a)
+		},
 		OpenStore: func(path string) (daemonStore, error) {
 			store, err := sqlite.Open(path)
 			if err != nil {

@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
@@ -71,5 +73,18 @@ func assertJSONRoundTrip[T any](t *testing.T, value T, wire string) {
 	}
 	if !reflect.DeepEqual(decoded, value) {
 		t.Fatalf("decoded %#v, want %#v", decoded, value)
+	}
+}
+
+func TestBrokerErrorsHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{{tools.ErrNotGranted, 403}, {tools.ErrNeedsApproval, 403}, {tools.ErrInvalidInput, 400}, {tools.ErrUnknownTool, 404}, {tools.ErrTimeout, 504}} {
+		w := httptest.NewRecorder()
+		respond(w, nil, tc.err)
+		if w.Code != tc.status {
+			t.Errorf("%v: %d", tc.err, w.Code)
+		}
 	}
 }

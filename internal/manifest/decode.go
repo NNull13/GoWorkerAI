@@ -250,6 +250,8 @@ func checkShape(v any, t reflect.Type, path string, errs *Errors) {
 		return
 	}
 	switch t.Kind() {
+	case reflect.Interface:
+		return
 	case reflect.Pointer:
 		checkShape(v, t.Elem(), path, errs)
 	case reflect.Struct:
