@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 )
 
 // script writes an executable named claude with the given /bin/sh body.
@@ -354,5 +355,39 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"d
 	log, err := os.ReadFile(step.LogPath)
 	if err != nil || strings.Contains(string(log), "sentinel-secret") {
 		t.Fatalf("secret in log or read error: %v", err)
+	}
+}
+
+func TestSkillsPluginLifecycle(t *testing.T) {
+	a := script(t, `while [ "$#" -gt 0 ]; do
+  case "$1" in
+   --plugin-dir) shift; plugin="$1";;
+   --tools) shift; tools="$1";;
+   --allowedTools) shift; allowed="$1";;
+  esac
+  shift
+ done
+ [ -f "$plugin/.claude-plugin/plugin.json" ] || exit 11
+ [ -f "$plugin/skills/review/SKILL.md" ] || exit 12
+ case ",$tools," in *,Skill,*) ;; *) exit 13;; esac
+ case ",$allowed," in *,Skill,*) ;; *) exit 14;; esac
+ cat >/dev/null
+ printf '{"type":"result","subtype":"success","result":"%s"}\n' "$plugin"`)
+	dir := t.TempDir()
+	workspace := filepath.Join(dir, "work")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	doc := []byte("---\nname: review\ndescription: Review\n---\nReview.\n")
+	step := agents.Step{Workspace: workspace, LogPath: filepath.Join(dir, "run.log"), Prompt: "p", Skills: []skills.Skill{{Name: "review", Description: "Review", Files: []skills.File{{Path: "SKILL.md", Data: doc}}}}}
+	res, err := a.Run(context.Background(), step, nil)
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v: %v", res, err)
+	}
+	if strings.HasPrefix(res.Message, workspace+string(filepath.Separator)) {
+		t.Fatalf("plugin inside workspace: %s", res.Message)
+	}
+	if _, err := os.Stat(res.Message); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plugin not removed: %v", err)
 	}
 }

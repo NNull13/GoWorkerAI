@@ -1,7 +1,10 @@
 package manifest
 
 import (
+	"encoding/base64"
 	"fmt"
+
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"maps"
 	"time"
 
@@ -48,7 +51,21 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		if err != nil {
 			return workflows.Catalog{}, err
 		}
+		var resolved []skills.Skill
+		for _, name := range p.Skills {
+			source := c.Skills[name]
+			value := skills.Skill{Name: name, Description: source.Description}
+			for _, f := range source.Files {
+				data, err := base64.StdEncoding.DecodeString(f.Data)
+				if err != nil {
+					return workflows.Catalog{}, err
+				}
+				value.Files = append(value.Files, skills.File{Path: f.Path, Data: data})
+			}
+			resolved = append(resolved, value)
+		}
 		cat.Profiles[id] = workflows.Profile{
+			Skills:       resolved,
 			ID:           id,
 			Tools:        cloneStrings(p.Tools),
 			Adapter:      p.Adapter,

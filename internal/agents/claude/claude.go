@@ -46,6 +46,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
@@ -90,6 +91,24 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	}
 	if err != nil {
 		return res, err
+	}
+	if len(step.Skills) > 0 {
+		dir, createErr := skills.AttemptDir(step.LogPath, step.Workspace)
+		if createErr != nil {
+			return res, fmt.Errorf("claude: %w", createErr)
+		}
+		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+		plugin := filepath.Join(dir, ".claude-plugin")
+		if createErr := os.Mkdir(plugin, 0700); createErr != nil {
+			return res, createErr
+		}
+		if createErr := os.WriteFile(filepath.Join(plugin, "plugin.json"), []byte(`{"name":"goworker"}`), 0600); createErr != nil {
+			return res, createErr
+		}
+		if createErr := skills.Install(filepath.Join(dir, "skills"), step.Skills); createErr != nil {
+			return res, createErr
+		}
+		argv = append(argv, "--plugin-dir", dir)
 	}
 	if len(step.MCPServers) > 0 {
 		if step.LogPath == "" {
@@ -218,6 +237,13 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 					}
 				}
 				flags[i+1] = strings.Join(kept, ",")
+			}
+		}
+	}
+	if len(s.Skills) > 0 {
+		for i := 0; i+1 < len(flags); i++ {
+			if flags[i] == "--allowedTools" || flags[i] == "--tools" {
+				flags[i+1] += ",Skill"
 			}
 		}
 	}

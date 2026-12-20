@@ -5,6 +5,8 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - Baseline SQLite schema v1 (ADR 0007): `STRICT` tables, integer primary keys formatted as `t_%04d`/`ap_%04d`/`at_%04d` at the boundary, UTC Unix millisecond timestamps, `slots`-based execution leases, `step_usage` rows, ephemeral event classification, `0600` database creation, and `application_id = 0x47574149` / `user_version = 1` with no migrations from older schemas.
+- Deliver manifest-defined skills to Codex and Claude Code from revision snapshots.
+
 - Clear stale quota resume times and provider sessions when tasks leave their applicable states, and record artifact pruning after file removal.
 
 - Added `goworker agent` (including `help`, `tools`, `describe`, `call`, `task submit/status`, `note`, and `mcp`) backed by per-attempt bearer tokens and `/agent/v1/` routes, wired `kind: hub` tools, and isolated operator routes from agent tokens with `403 FORBIDDEN_AGENT`. See [Agent CLI](docs/AGENT_CLI.md).

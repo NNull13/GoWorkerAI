@@ -2,7 +2,11 @@ package manifest
 
 import (
 	"bytes"
+	"encoding/base64"
+	"io/fs"
+
 	"fmt"
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"io"
 	"maps"
 	"os"
@@ -104,7 +108,7 @@ func (c configDTO) materialize(dir string) (configDTO, error) {
 			pending = append(pending, id)
 		}
 	}
-	if len(pending) == 0 {
+	if len(pending) == 0 && len(c.Skills) == 0 {
 		return c, nil
 	}
 
@@ -114,6 +118,23 @@ func (c configDTO) materialize(dir string) (configDTO, error) {
 	}
 	defer root.Close()
 
+	items := maps.Clone(c.Skills)
+	for _, id := range sortedKeys(items) {
+		item := items[id]
+		if item.Path == "" {
+			return configDTO{}, newErrors(CodeInvalidValue, joinPath("skills", id), "skill path is required in a manifest")
+		}
+		skill, err := readSkill(root, item.Path, id)
+		if err != nil {
+			return configDTO{}, newErrors(CodeInvalidValue, joinPath("skills", id), "%v", err)
+		}
+		item = Skill{Description: skill.Description}
+		for _, file := range skill.Files {
+			item.Files = append(item.Files, SkillFile{Path: file.Path, Data: base64.StdEncoding.EncodeToString(file.Data)})
+		}
+		items[id] = item
+	}
+	c.Skills = items
 	profiles := maps.Clone(c.Profiles)
 	var errs Errors
 	for _, id := range pending {
@@ -205,4 +226,93 @@ func Warnings(c workflows.Catalog) []string {
 		}
 	}
 	return warnings
+}
+
+// readSkill rejects symlinks in every component and bounds files as they are read.
+func readSkill(root *os.Root, dir, name string) (skills.Skill, error) {
+	value := skills.Skill{Name: name}
+	current := "."
+	for _, part := range strings.Split(filepath.ToSlash(dir), "/") {
+		if part == "." {
+			continue
+		}
+		if part == ".." || part == "" {
+			return value, fmt.Errorf("invalid skill path")
+		}
+		current = filepath.Join(current, part)
+		info, err := root.Lstat(current)
+		if err != nil {
+			return value, err
+		}
+		if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
+			return value, fmt.Errorf("skill path contains a non-directory or symlink")
+		}
+	}
+	total := 0
+	var walk func(string, string) error
+	walk = func(path, rel string) error {
+		f, err := root.Open(path)
+		if err != nil {
+			return err
+		}
+		entries, err := f.ReadDir(-1)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+		for _, entry := range entries {
+			full, child := filepath.Join(path, entry.Name()), filepath.Join(rel, entry.Name())
+			info, err := root.Lstat(full)
+			if err != nil {
+				return err
+			}
+			if info.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("symlink %q is not allowed", child)
+			}
+			if info.IsDir() {
+				if err := walk(full, child); err != nil {
+					return err
+				}
+				continue
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%q is not a regular file", child)
+			}
+			if len(value.Files) >= skills.MaxFiles {
+				return fmt.Errorf("skill exceeds file limit")
+			}
+			file, err := root.Open(full)
+			if err != nil {
+				return err
+			}
+			data, perr := readBounded(file, int64(skills.MaxBytes-total), child)
+			file.Close()
+			if perr != nil {
+				return perr
+			}
+			total += len(data)
+			value.Files = append(value.Files, skills.File{Path: filepath.ToSlash(child), Data: data})
+		}
+		return nil
+	}
+	if err := walk(current, ""); err != nil {
+		return value, err
+	}
+	for _, f := range value.Files {
+		if f.Path == "SKILL.md" {
+			n, description, err := skills.Parse(f.Data)
+			if err != nil {
+				return value, err
+			}
+			if n != name {
+				return value, fmt.Errorf("skill name %q does not match %q", n, name)
+			}
+			value.Description = description
+		}
+	}
+	if err := skills.Validate(value); err != nil {
+		return value, err
+	}
+	return value, nil
 }

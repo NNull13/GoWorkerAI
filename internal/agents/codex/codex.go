@@ -74,6 +74,13 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	if err != nil {
 		return res, err
 	}
+	if len(step.Skills) > 0 {
+		cleanup, installErr := installSkills(ctx, step)
+		if installErr != nil {
+			return res, fmt.Errorf("codex: install skills: %w", installErr)
+		}
+		defer func() { err = errors.Join(err, cleanup()) }()
+	}
 	log, err := process.OpenLog(step.LogPath, 0)
 	if err != nil {
 		return res, err

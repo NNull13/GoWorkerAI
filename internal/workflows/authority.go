@@ -72,7 +72,11 @@ func profileAuthority(p Profile) []any {
 		Access  string `json:"access"`
 		Network bool   `json:"network"`
 	}{p.Access, p.Network}
-	return []any{p.Adapter, p.Executable, policy, p.Isolation, p.Tools}
+	fields := []any{p.Adapter, p.Executable, policy, p.Isolation, p.Tools}
+	if len(p.Skills) > 0 {
+		fields = append(fields, p.Skills)
+	}
+	return fields
 }
 
 // AuthorityChanges lists new or changed project, profile, and workflow authority.

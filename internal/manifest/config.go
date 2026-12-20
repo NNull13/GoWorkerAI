@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"time"
@@ -78,11 +79,25 @@ type configDTO struct {
 	// path. Without a binding the adapter resolves its default executable.
 	Executables map[string]string `json:"executables,omitempty" yaml:"executables,omitempty"`
 
+	Skills    map[string]Skill    `json:"skills,omitempty" yaml:"skills,omitempty"`
 	Tools     []Tool              `json:"tools,omitempty" yaml:"tools,omitempty"`
 	Projects  map[string]Project  `json:"projects,omitempty" yaml:"projects,omitempty"`
 	Profiles  map[string]Profile  `json:"profiles,omitempty" yaml:"profiles,omitempty"`
 	Workflows map[string]Workflow `json:"workflows,omitempty" yaml:"workflows,omitempty"`
 	Approvals Approvals           `json:"approvals,omitzero" yaml:"approvals,omitempty"`
+}
+
+// Skill stores either an operator path or materialized snapshot files.
+type Skill struct {
+	Path        string      `json:"path,omitempty" yaml:"path,omitempty"`
+	Description string      `json:"description,omitempty" yaml:"description,omitempty"`
+	Files       []SkillFile `json:"files,omitempty" yaml:"files,omitempty"`
+}
+
+// SkillFile is a base64 encoded file in a revision snapshot.
+type SkillFile struct {
+	Path string `json:"path" yaml:"path"`
+	Data string `json:"data" yaml:"data"`
 }
 
 // Project is an authorized repository.
@@ -105,6 +120,7 @@ type Command struct {
 type Profile struct {
 	Adapter string   `json:"adapter" yaml:"adapter"`
 	Tools   []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 
 	// Model is optional; the adapter default applies when empty.
 	Model string `json:"model,omitempty" yaml:"model,omitempty"`
@@ -234,6 +250,11 @@ func (c configDTO) Canonical(adapters Adapters) ([]byte, error) {
 func (c configDTO) validateSnapshot(adapters Adapters) error {
 	var errs Errors
 	c.validate(&errs, adapters)
+	for _, id := range sortedKeys(c.Skills) {
+		if c.Skills[id].Path != "" {
+			errs.add(CodeInvalidValue, joinPath("skills", id), "a snapshot must embed skill files")
+		}
+	}
 	for _, id := range sortedKeys(c.Profiles) {
 		if c.Profiles[id].InstructionsFile != "" {
 			errs.add(CodeInvalidValue, joinPath(joinPath("profiles", id), "instructions_file"),
@@ -262,6 +283,9 @@ func (c configDTO) normalized() configDTO {
 		Tools:      append([]Tool(nil), c.Tools...),
 		Language:   c.Language,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
+	}
+	if len(c.Skills) > 0 {
+		n.Skills = maps.Clone(c.Skills)
 	}
 	if len(c.Executables) > 0 {
 		n.Executables = make(map[string]string, len(c.Executables))
@@ -311,6 +335,7 @@ func (p Profile) normalized() Profile {
 		p.Access = AccessReadOnly
 	}
 	p.Tools = cloneStrings(p.Tools)
+	p.Skills = cloneStrings(p.Skills)
 	p.Native.MCP = cloneStrings(p.Native.MCP)
 	p.Timeout = normalizeDuration(p.Timeout, DefaultProfileTimeout)
 	return p
