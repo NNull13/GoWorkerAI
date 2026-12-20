@@ -49,15 +49,10 @@ homebrew_casks:
     ids: [goworker]
     homepage: https://github.com/NNull13/GoWorkerAI
     description: Local daemon that runs agent CLIs one task at a time
+    # The binary is unsigned and not notarized. The cask leaves the macOS
+    # quarantine flag in place, so Gatekeeper asks the user on first run.
     binaries: [goworker]
     repository:
       owner: TAP_OWNER  # TODO(maintainer): GitHub user or org that owns the tap.
       name: homebrew-TAP_NAME  # TODO(maintainer): tap repository, for example homebrew-goworker.
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    hooks:
-      post:
-        install_steps: |
-          # The binary is unsigned and not notarized; clear the quarantine flag.
-          on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/goworker"]
-          end
