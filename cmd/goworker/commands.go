@@ -15,6 +15,13 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/daemon"
+)
+
+// Adapter names the CLI treats specially.
+const (
+	adapterFake  = "fake"
+	adapterCodex = "codex"
 )
 
 func runCommand(ctx context.Context, c *client.Client, args []string) error {
@@ -55,7 +62,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
 		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
 	}
-	cfg, err := config.Load(args[1], knownAdapters)
+	cfg, err := config.Load(args[1], daemon.Adapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -71,7 +78,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
 	}
-	payload, err := cfg.Canonical(knownAdapters)
+	payload, err := cfg.Canonical(daemon.Adapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -258,12 +265,12 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	var cfg config.Config
 	var err error
 	if len(args) == 1 {
-		cfg, err = config.Load(args[0], knownAdapters)
+		cfg, err = config.Load(args[0], daemon.Adapters())
 	} else {
 		var active client.Revision
 		active, err = c.GetConfig(ctx)
 		if err == nil {
-			cfg, err = config.Parse(active.Data, knownAdapters)
+			cfg, err = config.Parse(active.Data, daemon.Adapters())
 		}
 	}
 	if err != nil {
