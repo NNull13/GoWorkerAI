@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package git implements runtime.Workspace with Git worktrees.
 package git
 
@@ -11,8 +13,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
@@ -21,6 +25,9 @@ var _ runtime.Workspace = (*Workspace)(nil)
 const (
 	maxEvidence = 4 << 20
 	gitTimeout  = 30 * time.Second
+	// termGrace is how long git may take to exit after SIGTERM before its
+	// process group is killed.
+	termGrace = 5 * time.Second
 )
 
 // Workspace manages detached Git worktrees and captures diff evidence.
@@ -111,24 +118,33 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// run executes git in dir with ambient GIT_* variables removed and an
-// optional independent index, returning bounded stdout.
+// run executes git in dir with the process package's allowlisted environment
+// (so hooks never see the daemon's secrets or ambient GIT_* variables) and an
+// optional independent index, returning bounded stdout. Git leads its own
+// process group: on cancellation or timeout the group gets SIGTERM, then
+// SIGKILL after termGrace, and stragglers are killed once git exits.
 func run(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
 	var stdout, stderr boundedBuffer
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "GIT_") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
+	cmd.Env = process.Environ()
 	if index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 	}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(stderr.buf.Bytes())))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = termGrace
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	pgid := cmd.Process.Pid
+	err := cmd.Wait()
+	// Sweep group members (for example background hook children) that outlived git.
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.buf.String()))
 	}
 	if stdout.exceeded {
 		return nil, errors.New("Git evidence exceeds capture limit")
