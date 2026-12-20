@@ -31,7 +31,7 @@ func (e exitError) Error() string { return e.message }
 
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("goworker", flag.ContinueOnError)
-	state := flags.String("state-dir", os.Getenv("GOWORKER_STATE_DIR"), "private daemon state directory")
+	state := flags.String("state-dir", "", "private daemon state directory")
 	if err := flags.Parse(args); err != nil {
 		return usage(err.Error())
 	}
@@ -40,11 +40,11 @@ func run(ctx context.Context, args []string) error {
 		return usage("usage: goworker [--state-dir DIR] serve|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|resume")
 	}
 	if *state == "" {
-		home, err := os.UserConfigDir()
+		dir, err := client.DefaultStateDir()
 		if err != nil {
 			return err
 		}
-		*state = filepath.Join(home, "goworker")
+		*state = dir
 	}
 	stateDir, err := filepath.Abs(*state)
 	if err != nil {
