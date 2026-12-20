@@ -65,9 +65,10 @@ type requestChangesInput struct {
 }
 
 type apiError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Path    string `json:"path,omitempty"`
+	Changes []string `json:"changes,omitempty"`
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Path    string   `json:"path,omitempty"`
 	status  int
 }
 
