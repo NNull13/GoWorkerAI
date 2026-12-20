@@ -337,6 +337,9 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		stream.attempt.endStep(result, stream.index, step.ID, profileName, provider, stepStarted, stepDuration)
 	}
 	if err != nil {
+		if errors.Is(err, agents.ErrQuota) {
+			stream.attempt.quotaProvider = provider
+		}
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
 	logRel, err := s.relState(logPath)

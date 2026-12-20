@@ -128,6 +128,16 @@ type Reader interface {
 	TaskSteps(ctx context.Context, id string) ([]StepUsage, error)
 }
 
+// QuotaNotice attributes a quota pause to its provider and deadline type.
+type QuotaNotice struct{ Provider, Reason string }
+
+// ProviderQuota describes an active quota pause for a provider.
+type ProviderQuota struct {
+	Provider              string
+	ExhaustedAt, RenewsAt time.Time
+	Reason                string
+}
+
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
 type Store interface {
 	Reader
@@ -158,7 +168,9 @@ type Store interface {
 	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
 	// PauseQuota moves a running attempt's task to paused_quota until resumeAt,
 	// keeping the provider session so the work can continue.
-	PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string) error
+	PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...QuotaNotice) error
+	// ActiveProviderQuotas projects active pauses by provider.
+	ActiveProviderQuotas(ctx context.Context, now time.Time) ([]ProviderQuota, error)
 	// DuePaused returns paused_quota tasks whose resume time is at or before now.
 	DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error)
 	// Requeue moves a paused_quota task back to the queue.

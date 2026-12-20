@@ -142,7 +142,7 @@ func nullable(v sql.NullInt64) *int64 {
 }
 
 // PauseQuota closes the attempt and holds the task until resumeAt.
-func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string) error {
+func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...storage.QuotaNotice) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -171,9 +171,12 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 			WHERE id = ?`, reason, resumeAt.UTC().UnixMilli(), session, taskNum); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.PausedQuota), map[string]string{
-			"attempt_id": attempt, "reason": reason, "resume_at": resumeAt.UTC().Format(time.RFC3339),
-		}, now)
+		fields := map[string]string{"attempt_id": attempt, "reason": reason, "resume_at": resumeAt.UTC().Format(time.RFC3339)}
+		if len(notice) > 0 && notice[0].Provider != "" {
+			fields["provider"] = notice[0].Provider
+			fields["quota_reason"] = notice[0].Reason
+		}
+		return recordFields(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.PausedQuota), fields, now)
 	})
 }
 
@@ -232,4 +235,52 @@ func (s *Store) FailPaused(ctx context.Context, id, reason string) error {
 		}
 		return s.finish(ctx, tx, task, 0, tasks.Failed, reason, tasks.Delivery{})
 	})
+}
+
+// ActiveProviderQuotas returns the latest active deadline for each attributable provider.
+func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]storage.ProviderQuota, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT COALESCE(json_extract(e.data, '$.provider'), u.provider, ''),
+ COALESCE(json_extract(e.data, '$.quota_reason'), 'quota_limit'), e.created_at, t.resume_at, e.seq
+ FROM tasks t INDEXED BY tasks_due_paused
+ JOIN attempts a ON a.id = (SELECT id FROM attempts WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1)
+ JOIN events e ON e.seq = (SELECT seq FROM events WHERE attempt_id=a.id AND kind='paused_quota' AND ephemeral=0 ORDER BY seq DESC LIMIT 1)
+ LEFT JOIN step_usage u ON u.attempt_id=a.id AND u.seq=(SELECT MAX(seq) FROM step_usage WHERE attempt_id=a.id)
+ AND u.step = COALESCE((SELECT f.step FROM events f WHERE f.attempt_id=a.id AND f.kind='fix_attempt_started' AND f.seq < e.seq AND NOT EXISTS (SELECT 1 FROM events c WHERE c.attempt_id=a.id AND c.kind='fix_attempt_completed' AND c.seq > f.seq AND c.seq < e.seq) ORDER BY f.seq DESC LIMIT 1), e.step)
+ WHERE t.status='paused_quota' AND t.resume_at > ?`, now.UTC().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type winner struct {
+		quota storage.ProviderQuota
+		seq   int64
+	}
+	winners := map[string]winner{}
+	for rows.Next() {
+		var q storage.ProviderQuota
+		var exhausted, renews, seq int64
+		if err := rows.Scan(&q.Provider, &q.Reason, &exhausted, &renews, &seq); err != nil {
+			return nil, err
+		}
+		switch q.Provider {
+		case "codex", "claude", "antigravity", "fake":
+		default:
+			continue
+		}
+		q.ExhaustedAt, q.RenewsAt = time.UnixMilli(exhausted).UTC(), time.UnixMilli(renews).UTC()
+		old, ok := winners[q.Provider]
+		if !ok || q.RenewsAt.After(old.quota.RenewsAt) || (q.RenewsAt.Equal(old.quota.RenewsAt) && seq > old.seq) {
+			winners[q.Provider] = winner{q, seq}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := []storage.ProviderQuota{}
+	for _, id := range []string{"codex", "claude", "antigravity", "fake"} {
+		if w, ok := winners[id]; ok {
+			out = append(out, w.quota)
+		}
+	}
+	return out, nil
 }
