@@ -73,12 +73,13 @@ func TestAgentSessionLifecycle(t *testing.T) {
 func TestAgentToolsFilterAndDescribe(t *testing.T) {
 	catalog := workflows.Catalog{
 		Profiles: map[string]workflows.Profile{
-			"member": {Tools: []string{"allowed", "mcp.read"}},
+			"member": {Tools: []string{"allowed", "mcp.read", "direct.read"}},
 		},
 		Tools: []workflows.Tool{
 			{Name: "allowed", Kind: "script", InputSchema: map[string]any{"type": "object"}},
 			{Name: "secret", Kind: "script"},
-			{Name: "mcp", Kind: "mcp", Expose: []string{"read", "write"}},
+			{Name: "mcp", Kind: "mcp", Mode: "brokered", Expose: []string{"read", "write"}},
+			{Name: "direct", Kind: "mcp", Mode: "direct", Expose: []string{"read", "write"}},
 		},
 	}
 	h := New(Deps{StateDir: t.TempDir()})
@@ -96,12 +97,19 @@ func TestAgentToolsFilterAndDescribe(t *testing.T) {
 	if err != nil || len(filtered) != 1 || filtered[0].Name != "mcp.read" {
 		t.Fatalf("filtered = %+v, %v", filtered, err)
 	}
+	directQuery, err := h.AgentTools(sess, "direct")
+	if err != nil || len(directQuery) != 0 {
+		t.Fatalf("direct query = %+v, %v", directQuery, err)
+	}
 	desc, err := h.AgentDescribeTool(sess, "allowed")
 	if err != nil || desc.InputSchema["type"] != "object" {
 		t.Fatalf("describe = %+v, %v", desc, err)
 	}
 	if _, err := h.AgentDescribeTool(sess, "secret"); !errors.Is(err, tools.ErrNotGranted) {
 		t.Fatalf("secret describe err = %v", err)
+	}
+	if _, err := h.AgentDescribeTool(sess, "direct.read"); !errors.Is(err, tools.ErrNotGranted) {
+		t.Fatalf("direct describe err = %v", err)
 	}
 	help, err := h.AgentHelp(sess)
 	if err != nil || help.Member != "member" || len(help.Tools) != 2 {
