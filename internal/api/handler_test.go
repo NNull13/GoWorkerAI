@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -31,5 +32,31 @@ func TestHandlerRejectsInvalidRequests(t *testing.T) {
 				t.Errorf("body = %q, want %q", response.Body.String(), want)
 			}
 		})
+	}
+}
+
+func TestUsageDaysQuery(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		days  int
+		bad   bool
+	}{
+		{"", 0, false}, {"days=30", 30, false}, {"days=500", 500, false},
+		{"days=0", 0, true}, {"days=-1", 0, true}, {"days=x", 0, true},
+		{"days=1&days=2", 0, true}, {"limit=1", 0, true},
+	} {
+		query, err := url.ParseQuery(tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		days, err := usageDays(query)
+		if (err != nil) != tc.bad || days != tc.days {
+			t.Errorf("usageDays(%q) = %d, %v", tc.query, days, err)
+		}
+	}
+	response := httptest.NewRecorder()
+	NewHandler(nil, nil).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/usage?days=0", nil))
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_REQUEST") {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
 }

@@ -113,3 +113,13 @@ func (c *Client) DecideApproval(ctx context.Context, id string, req DecideApprov
 func (c *Client) Resume(ctx context.Context) (ResumeResult, error) {
 	return call[ResumeResult](ctx, c, http.MethodPost, "/resume", nil, 0)
 }
+
+// Usage reports what attempts consumed over the last days days. Zero uses the
+// daemon default of 7; the daemon allows at most 90.
+func (c *Client) Usage(ctx context.Context, days int) (UsageReport, error) {
+	path := "/usage"
+	if days != 0 {
+		path += "?" + url.Values{"days": {strconv.Itoa(days)}}.Encode()
+	}
+	return call[UsageReport](ctx, c, http.MethodGet, path, nil, 0)
+}

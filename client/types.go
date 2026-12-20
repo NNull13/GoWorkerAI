@@ -47,6 +47,7 @@ const (
 	TaskFailed           TaskStatus = "failed"
 	TaskCancelled        TaskStatus = "cancelled"
 	TaskInterrupted      TaskStatus = "interrupted"
+	TaskPausedQuota      TaskStatus = "paused_quota"
 )
 
 // Task is a queued or executed workflow submission.
@@ -61,6 +62,7 @@ type Task struct {
 	Step         int             `json:"step"`
 	AttemptID    string          `json:"attempt_id,omitempty"`
 	Reason       string          `json:"reason,omitempty"`
+	ResumeAt     *time.Time      `json:"resume_at,omitempty"` // paused_quota: when the daemon queues the task again
 	Delivery     *Delivery       `json:"delivery,omitempty"`
 	Deduplicated bool            `json:"deduplicated"`
 }
@@ -142,4 +144,45 @@ type ResumeResult struct {
 type ErrorResponse struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+}
+
+// UsageAttempt is what one attempt consumed. A null count or cost is unknown,
+// which is not the same as zero.
+type UsageAttempt struct {
+	TaskID       string    `json:"task_id"`
+	Attempt      int       `json:"attempt"`
+	Profile      string    `json:"profile"`
+	Provider     string    `json:"provider"`
+	StartedAt    time.Time `json:"started_at"`
+	DurationMS   int64     `json:"duration_ms"`
+	TokensIn     *int64    `json:"tokens_in"`
+	TokensOut    *int64    `json:"tokens_out"`
+	Cached       *int64    `json:"cached"`
+	Reasoning    *int64    `json:"reasoning"`
+	CostMicroUSD *int64    `json:"cost_micro_usd"`
+}
+
+// UsageTotal sums the attempts that started on one UTC day for one profile
+// and provider. Sums cover only attempts that reported a value; the unknown
+// counts say how many did not.
+type UsageTotal struct {
+	Day                 string `json:"day"`
+	Profile             string `json:"profile"`
+	Provider            string `json:"provider"`
+	Attempts            int    `json:"attempts"`
+	UnknownAttempts     int    `json:"unknown_attempts"`      // attempts with no token usage
+	UnknownCostAttempts int    `json:"unknown_cost_attempts"` // attempts with no cost
+	TokensIn            int64  `json:"tokens_in"`
+	TokensOut           int64  `json:"tokens_out"`
+	Cached              int64  `json:"cached"`
+	Reasoning           int64  `json:"reasoning"`
+	CostMicroUSD        int64  `json:"cost_micro_usd"`
+	DurationMS          int64  `json:"duration_ms"`
+}
+
+// UsageReport lists attempts and per-day totals for the last Days days.
+type UsageReport struct {
+	Days     int            `json:"days"`
+	Attempts []UsageAttempt `json:"attempts"`
+	Totals   []UsageTotal   `json:"totals"`
 }
