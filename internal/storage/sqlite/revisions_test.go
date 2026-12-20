@@ -329,3 +329,29 @@ func TestMigrationFromVersionFourKeepsApprovalsAndSplitsTheSlotIndex(t *testing.
 		t.Error("two open tasks on one project were accepted")
 	}
 }
+
+func TestHubStatusReportsTheRunningTaskBeforeWaitingOnes(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "none", "{}")
+	waiting := submitProjectTask(t, s, revision, "a")
+	running := submitProjectTask(t, s, revision, "b")
+	task, err := s.Claim(ctx)
+	if err != nil || task.ID != waiting.ID {
+		t.Fatalf("claim = %+v, %v", task, err)
+	}
+	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: "h", Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := s.HubStatus(ctx)
+	if err != nil || status.ActiveTask == nil || *status.ActiveTask != waiting.ID {
+		t.Fatalf("status with only a waiting task = %+v, %v", status, err)
+	}
+	if next, err := s.Claim(ctx); err != nil || next.ID != running.ID {
+		t.Fatalf("claim = %+v, %v", next, err)
+	}
+	status, err = s.HubStatus(ctx)
+	if err != nil || status.ActiveTask == nil || *status.ActiveTask != running.ID || status.Queued != 0 {
+		t.Fatalf("status with a running task = %+v, %v", status, err)
+	}
+}

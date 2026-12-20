@@ -41,7 +41,8 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID 
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
 	err := s.db.QueryRowContext(ctx, `SELECT paused,
-		(SELECT id FROM tasks WHERE status IN ('running', 'cancelling')),
+		(SELECT id FROM tasks WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready')
+			ORDER BY status IN ('running', 'cancelling') DESC, seq LIMIT 1),
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), revision
 		FROM hub`).Scan(&status.Paused, &status.ActiveTask, &status.Queued, &status.Revision)
 	return status, err
