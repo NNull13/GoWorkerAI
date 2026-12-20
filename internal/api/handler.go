@@ -48,6 +48,8 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 		respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", s.handleCancel)
+	mux.HandleFunc("GET /tasks/{id}/recovery", s.handleRecovery)
+	mux.HandleFunc("POST /tasks/{id}/recovery/{action}", s.handleRecoverAction)
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Approvals(r.Context())
 		respond(w, wireList(value, wireApproval), err)
@@ -184,7 +186,12 @@ func usageDays(query url.Values) (int, error) {
 }
 
 func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
-	err := s.hub.Resume(r.Context())
+	force := r.URL.Query().Get("force")
+	if force != "" && force != "true" {
+		problem(w, http.StatusBadRequest, "INVALID_REQUEST", errors.New("force must be true"))
+		return
+	}
+	err := s.hub.ResumeRecovery(r.Context(), force == "true")
 	respond(w, client.ResumeResult{Resumed: err == nil}, err)
 }
 

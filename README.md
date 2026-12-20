@@ -20,7 +20,7 @@ The MVP is in progress on `develop`.
 - **Trusted local operator only.** Only the local operator enqueues work. An `isolation: none` profile is acceptable for manual, trusted runs.
 - **One running task at a time.** A single global slot runs one task. A task waiting for approval does not hold it, so a task on another project can run meanwhile. A project has at most one unfinished task (running, waiting for approval, ready, or paused for a usage limit); further tasks for it wait in the queue. Eligible tasks start in FIFO order, with approved work that is ready to continue first.
 - **Durable by default.** A submit returns only after SQLite commits it. A repeated submit with the same `--key` returns the same task.
-- **Recovery is explicit.** A task that was running when the daemon stopped unexpectedly becomes `interrupted`. The hub pauses until the operator runs `goworker resume`. Nothing retries automatically.
+- **Recovery is explicit.** A task that was running when the daemon stopped unexpectedly becomes `interrupted`. The hub pauses until the operator inspects and reconciles the interruption, then runs `goworker resume`. Nothing retries automatically.
 
 See [Architecture](docs/ARCHITECTURE.md) for how the runtime works.
 
@@ -39,7 +39,8 @@ go run ./cmd/goworker --state-dir DIR list
 go run ./cmd/goworker --state-dir DIR status TASK
 go run ./cmd/goworker --state-dir DIR watch TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK
-go run ./cmd/goworker --state-dir DIR resume
+go run ./cmd/goworker --state-dir DIR recover show|discard|keep|retry TASK
+go run ./cmd/goworker --state-dir DIR resume [--force]
 go run ./cmd/goworker --state-dir DIR usage [--days N]
 go run ./cmd/goworker --state-dir DIR storage stats
 go run ./cmd/goworker --state-dir DIR storage prune [--older-than DURATION] [--max-bytes N] [--dry-run]
@@ -63,6 +64,7 @@ go run ./cmd/goworker --state-dir DIR request-changes ID --hash HASH (--feedback
 - `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).
 - `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
 - `storage stats` reports artifact disk usage (total bytes, file count, eligible bytes, protected bytes) as JSON. `storage prune` deletes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `--older-than` first, then the oldest remaining eligible files until total bytes do not exceed `--max-bytes`. Pass `--dry-run` to preview deletions without modifying files or audit events. See [Storage retention](docs/API.md#storage-retention).
+- `recover show TASK` reports the kept worktree, whether it has uncommitted changes (or why that is unknown), recent events, process-group state, and available actions. `recover discard TASK` removes the worktree; `recover keep TASK` commits its contents on `goworker/TASK-recovered` using the project Git identity and removes the worktree; `recover retry TASK` queues a new task with the same workflow, project, and inputs. Each choice reconciles the old task. Review possible orphan processes: the recorded process-group state can be `unknown`. `resume` refuses while any interruption is unreconciled; `resume --force` overrides that check and records the override.
 - A provider usage limit pauses the task as `paused_quota` instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
 - `submit` needs a running daemon. Without one it exits with code 5.
 

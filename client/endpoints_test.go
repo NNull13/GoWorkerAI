@@ -67,3 +67,39 @@ func TestUsageRequestsAndDecodesUnknownAsNull(t *testing.T) {
 		t.Fatalf("default request = %s, %v", got, err)
 	}
 }
+
+func TestRecoveryRequests(t *testing.T) {
+	var request string
+	c := &Client{http: &http.Client{Timeout: time.Second}}
+	c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		request = r.Method + " " + r.URL.RequestURI()
+		body := `{"accepted":true,"task_id":"t_0002"}`
+		if r.Method == http.MethodGet {
+			body = `{"process_group":"unknown","has_changes":null,"actions":["discard","keep","retry"],"events":[],"reconciled":false}`
+		}
+		if r.URL.Path == "/resume" {
+			body = `{"resumed":true}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	if _, err := c.Recovery(t.Context(), "t_0001"); err != nil || request != "GET /tasks/t_0001/recovery" {
+		t.Fatalf("show: %s, %v", request, err)
+	}
+	for _, action := range []string{"discard", "keep", "retry"} {
+		if _, err := c.Recover(t.Context(), "t_0001", action); err != nil || request != "POST /tasks/t_0001/recovery/"+action {
+			t.Fatalf("%s: %s, %v", action, request, err)
+		}
+	}
+	if _, err := c.ResumeForce(t.Context()); err != nil || request != "POST /resume?force=true" {
+		t.Fatalf("force: %s, %v", request, err)
+	}
+	if _, err := c.Recover(t.Context(), "t_0001", "invalid"); err == nil {
+		t.Fatal("invalid action accepted")
+	}
+	if _, err := c.Recovery(t.Context(), ""); err == nil {
+		t.Fatal("empty ID accepted")
+	}
+	if _, err := c.Recover(t.Context(), "", "keep"); err == nil {
+		t.Fatal("empty ID accepted")
+	}
+}

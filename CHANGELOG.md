@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added recovery inspection and discard, keep, and retry actions for interrupted tasks. Resume now requires reconciliation unless `--force` is supplied.
+
 - A task waiting for approval no longer holds the execution slot. Tasks on other projects run while it waits, and a project has at most one unfinished task, so later tasks for it stay queued. Approvals still expire and paused tasks still resume while another task runs.
 - Reviewers can request changes at an approval. `goworker request-changes ID --hash HASH --feedback TEXT` (or `--feedback-file`) and `POST /approvals/{id}` with `decision: request_changes` run the reviewed agent step again with the feedback and open a new approval. Approval steps accept `max_revisions` (1 to 5, default 2). The desktop app labels the new `changes_requested` state.
 - Profiles can grant direct MCP servers to Codex and Claude Code, bypassing broker checks.

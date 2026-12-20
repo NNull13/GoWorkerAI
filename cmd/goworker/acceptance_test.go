@@ -110,7 +110,7 @@ func TestDaemonCleanupFailureInterruptsAndPauses(t *testing.T) {
 		t.Fatalf("interrupted workspace was not kept for inspection: %v", err)
 	}
 	// Only the pause held the second task: resuming dispatches it, and it breaks the same way.
-	d.call(t, http.MethodPost, "/resume", nil, http.StatusOK, nil)
+	d.call(t, http.MethodPost, "/resume?force=true", nil, http.StatusOK, nil)
 	d.awaitTask(t, second.ID, client.TaskInterrupted)
 }
 

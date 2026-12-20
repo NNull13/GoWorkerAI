@@ -49,6 +49,7 @@ type Hub struct {
 	notify       notifier
 	feed         Feed
 	policy       sync.Mutex
+	recovery     sync.Mutex
 	runOnce      sync.Once
 	ready        chan struct{}
 }
@@ -319,7 +320,14 @@ func (s *Hub) Cancel(ctx context.Context, taskID string) error {
 
 // Resume lifts the durable pause on dispatch.
 func (s *Hub) Resume(ctx context.Context) error {
-	if err := s.db.Resume(ctx); err != nil {
+	return s.ResumeRecovery(ctx, false)
+}
+
+// ResumeRecovery resumes dispatch, optionally overriding unresolved interruptions.
+func (s *Hub) ResumeRecovery(ctx context.Context, force bool) error {
+	s.recovery.Lock()
+	defer s.recovery.Unlock()
+	if err := s.db.ResumeRecovery(ctx, force); err != nil {
 		return err
 	}
 	s.notify.signal()

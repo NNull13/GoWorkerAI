@@ -72,13 +72,23 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /tasks/{id}` | One task. | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. | Implemented |
+| `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | Implemented |
+| `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Implemented |
 | `GET /approvals` | Pending approvals. | Implemented |
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Implemented |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | Implemented |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Implemented |
-| `POST /resume` | Unpause the hub after recovery. | Implemented |
+| `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Implemented |
+
+### Recovery
+
+`GET /tasks/{id}/recovery` returns `workspace` when the retained worktree exists, `has_changes` (null if there is no worktree or Git cannot inspect it), optional `changes_error`, `process_group`, the last 20 `events`, available `actions`, and `reconciled`. The process-group state is `unknown`: the store does not record proof that a process group is gone. Inspect possible orphan processes before acting.
+
+`POST /tasks/{id}/recovery/discard` removes the worktree. `keep` creates `goworker/<task_id>-recovered` at a new commit of its current contents using the project Git identity, then removes the worktree. `retry` queues a new task with the original workflow, project, inputs, and revision, and records `source: recovery/<task_id>` on its queued event. The response is `{"accepted":true}` with `task_id` for a retry and `branch` and `commit` for keep. Each action is available only once, on an interrupted task, and records `recovery_discarded`, `recovery_kept` (with `branch` and `commit`), or `recovery_retried` (with `task_id`), followed by `reconciled`.
+
+`POST /resume` returns a conflict naming the unresolved task and commands until all interruptions are reconciled. `POST /resume?force=true` overrides that check and records `resume_forced`.
 
 ### Event feed
 

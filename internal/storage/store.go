@@ -108,6 +108,10 @@ type Store interface {
 	Cancel(ctx context.Context, id string) error
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error
+	// ResumeRecovery checks reconciliation and resumes dispatch in one transaction.
+	ResumeRecovery(ctx context.Context, force bool) error
+	// Reconcile records an action and its reconciliation, optionally admitting a retry atomically.
+	Reconcile(ctx context.Context, id, action string, fields map[string]string) (tasks.Task, error)
 	// PauseApproval closes the attempt and frees the execution slot while the gate waits for a decision.
 	PauseApproval(ctx context.Context, id, attempt string, gate Gate) error
 	Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error)

@@ -140,6 +140,52 @@ func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, b
 	return id, nil
 }
 
+// RecoverCommit records the current workspace tree on a new branch using the
+// project's configured Git identity, without changing either checkout's index.
+func (*Workspace) RecoverCommit(ctx context.Context, project, path, artifacts, branch string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	name, err := run(ctx, project, "", "check-ref-format", "--branch", branch)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSuffix(string(name), "\n") != branch {
+		return "", fmt.Errorf("expected a literal branch name: %q", branch)
+	}
+	head, err := run(ctx, path, "", "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	base := strings.TrimSpace(string(head))
+	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	tree, err := run(ctx, path, index, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	commit, err := runGit(ctx, project, "", false, "commit-tree", strings.TrimSpace(string(tree)), "-p", base,
+		"--no-gpg-sign", "-m", "goworker: recover "+strings.TrimPrefix(branch, "goworker/"))
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(commit))
+	if _, err := run(ctx, project, "", "update-ref", "--no-deref", "refs/heads/"+branch, id, ""); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// HasChanges reports tracked and untracked changes in the workspace.
+func (*Workspace) HasChanges(ctx context.Context, path string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	status, err := run(ctx, path, "", "status", "--porcelain=v1", "--untracked-files=normal")
+	return len(status) != 0, err
+}
+
 func workspaceIndex(ctx context.Context, path, artifacts, base string) (string, func(), error) {
 	dir, err := os.MkdirTemp(artifacts, ".git-index-")
 	if err != nil {
@@ -181,6 +227,10 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 // process group: on cancellation or timeout the group gets SIGTERM, then
 // SIGKILL after termGrace, and stragglers are killed once git exits.
 func run(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
+	return runGit(ctx, dir, index, true, args...)
+}
+
+func runGit(ctx context.Context, dir, index string, serviceIdentity bool, args ...string) ([]byte, error) {
 	var stdout, stderr boundedBuffer
 	gitArgs := args
 	if args[0] == "update-ref" {
@@ -193,7 +243,7 @@ func run(ctx context.Context, dir, index string, args ...string) ([]byte, error)
 	if index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 	}
-	if args[0] == "commit-tree" {
+	if args[0] == "commit-tree" && serviceIdentity {
 		cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME=goworker", "GIT_AUTHOR_EMAIL=goworker@localhost",
 			"GIT_COMMITTER_NAME=goworker", "GIT_COMMITTER_EMAIL=goworker@localhost")
 	}
