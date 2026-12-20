@@ -4,7 +4,7 @@ GoWorkerAI v2 runs one task at a time through local agent CLIs. The daemon owns 
 
 ## Package boundaries
 
-The desktop preview builds as a separate Go module with embedded fixtures.
+The desktop app builds as a separate Go module and talks to the daemon through the public client.
 
 | Package | Responsibility |
 | --- | --- |
@@ -19,7 +19,7 @@ The desktop preview builds as a separate Go module with embedded fixtures.
 | `internal/adapters/workspace/git` | Git worktrees, base commit, and diff evidence behind `runtime.Workspace`. |
 | `internal/adapters/agents` | Agent registry plus one adapter per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. |
 | `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `runtime.ErrUncertain`, and bounded output and logs shared by adapters. It imports only the standard library. |
-| `desktop` | Fixture hub preview with queue, events, approval evidence, and in-memory operator actions. |
+| `desktop` | Live view of the daemon with queue, events, approval evidence, and operator actions. It starts the daemon when none is running. |
 
 - Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The daemon coordinates transitions and their side effects.
 - Keep the public `client` independent of `internal/`. Preserve the [wire contract](API.md) across refactors.
