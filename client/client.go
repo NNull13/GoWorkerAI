@@ -67,6 +67,7 @@ func (c *Client) CloseIdleConnections() {
 
 // APIError is a structured error response from the daemon.
 type APIError struct {
+	Changes    []string
 	StatusCode int
 	Code       string
 	Message    string
@@ -139,7 +140,7 @@ func call[T any](ctx context.Context, c *Client, method, path string, data any, 
 		if err := json.Unmarshal(raw, &problem); err != nil || problem.Code == "" {
 			return out, fmt.Errorf("daemon returned %s", res.Status)
 		}
-		return out, &APIError{StatusCode: res.StatusCode, Code: problem.Code, Message: problem.Message}
+		return out, &APIError{StatusCode: res.StatusCode, Code: problem.Code, Message: problem.Message, Changes: problem.Changes}
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		var zero T

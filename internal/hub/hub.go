@@ -25,40 +25,47 @@ import (
 
 // Deps supplies the ports and paths used by the hub.
 type Deps struct {
-	NewBroker    func(workflows.Catalog, tools.Auditor) *tools.Broker
-	Store        storage.Store
-	Workspace    workspaces.Workspace
-	NewAgent     agents.Factory
-	Specs        manifest.Adapters
-	StateDir     string
-	ArtifactsDir string
-	SocketPath   string
-	Now          func() time.Time
+	ProviderProbes map[string]func(context.Context) agents.Connection
+	ProbeContext   context.Context
+	NewBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker
+	Store          storage.Store
+	Workspace      workspaces.Workspace
+	NewAgent       agents.Factory
+	Specs          manifest.Adapters
+	StateDir       string
+	ArtifactsDir   string
+	SocketPath     string
+	Now            func() time.Time
 }
 
 // Hub owns the use cases and the single task scheduler for a state directory.
 type Hub struct {
-	brokerMu     sync.Mutex
-	broker       *attemptBroker
-	sessionsMu   sync.Mutex
-	sessions     map[[32]byte]AgentSession
-	sessionFiles map[string]string
-	newBroker    func(workflows.Catalog, tools.Auditor) *tools.Broker
-	db           storage.Store
-	ws           workspaces.Workspace
-	newAgent     agents.Factory
-	specs        manifest.Adapters
-	stateDir     string
-	artifactsDir string
-	socketPath   string
-	now          func() time.Time
-	catalogs     catalogMemo
-	notify       notifier
-	feed         Feed
-	policy       sync.Mutex
-	recovery     sync.Mutex
-	runOnce      sync.Once
-	ready        chan struct{}
+	providerMu     sync.Mutex
+	providerProbes map[string]func(context.Context) agents.Connection
+	probeContext   context.Context
+	providerCache  ProviderReport
+	providerFlight chan struct{}
+	brokerMu       sync.Mutex
+	broker         *attemptBroker
+	sessionsMu     sync.Mutex
+	sessions       map[[32]byte]AgentSession
+	sessionFiles   map[string]string
+	newBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker
+	db             storage.Store
+	ws             workspaces.Workspace
+	newAgent       agents.Factory
+	specs          manifest.Adapters
+	stateDir       string
+	artifactsDir   string
+	socketPath     string
+	now            func() time.Time
+	catalogs       catalogMemo
+	notify         notifier
+	feed           Feed
+	policy         sync.Mutex
+	recovery       sync.Mutex
+	runOnce        sync.Once
+	ready          chan struct{}
 }
 
 // New builds a Hub. ArtifactsDir defaults to the artifacts subdirectory of
@@ -74,6 +81,7 @@ func New(deps Deps) *Hub {
 		deps.Now = time.Now
 	}
 	h := &Hub{
+		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
 		newBroker: deps.NewBroker, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
 		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now,
 		sessions: make(map[[32]byte]AgentSession), sessionFiles: make(map[string]string),
@@ -118,8 +126,9 @@ const (
 
 // Error classifies a use-case failure while preserving its original error.
 type Error struct {
-	Kind ErrorKind
-	Err  error
+	Kind    ErrorKind
+	Err     error
+	Changes []string
 }
 
 func (e *Error) Error() string { return e.Err.Error() }
@@ -128,11 +137,11 @@ func (e *Error) Unwrap() error { return e.Err }
 // Publish validates and activates an immutable revision after checking authority.
 func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm bool) (tasks.Revision, error) {
 	if expect == "" {
-		return tasks.Revision{}, &Error{ExpectRequired, errors.New("provide the expected active revision or none")}
+		return tasks.Revision{}, &Error{Kind: ExpectRequired, Err: errors.New("provide the expected active revision or none")}
 	}
 	next, data, err := manifest.ParseSnapshot(data, s.specs)
 	if err != nil {
-		return tasks.Revision{}, &Error{ConfigInvalid, err}
+		return tasks.Revision{}, &Error{Kind: ConfigInvalid, Err: err}
 	}
 	s.policy.Lock()
 	defer s.policy.Unlock()
@@ -142,7 +151,7 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	switch {
 	case err == nil:
 		if active.ID != expect {
-			return tasks.Revision{}, &Error{RevisionConflict, storage.ErrConflict}
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
 		}
 		prior, err = s.catalog(active)
 		if err != nil {
@@ -151,7 +160,7 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		changed = workflows.AuthorityChanges(prior, next)
 	case errors.Is(err, storage.ErrNotFound):
 		if expect != "none" {
-			return tasks.Revision{}, &Error{RevisionConflict, storage.ErrConflict}
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
 		}
 	default:
 		return tasks.Revision{}, err
@@ -159,12 +168,13 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	if !confirm {
 		changed = append(changed, dispatchIncreases(prior, next)...)
 		if len(changed) > 0 {
-			return tasks.Revision{}, &Error{AuthorityConfirmation, fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", "))}
+			slices.Sort(changed)
+			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")), Changes: changed}
 		}
 	}
 	revision, err := s.publishCatalog(ctx, expect, data, next)
 	if errors.Is(err, storage.ErrConflict) {
-		return tasks.Revision{}, &Error{RevisionConflict, err}
+		return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: err}
 	}
 	if err == nil {
 		s.notify.signal()
@@ -189,11 +199,11 @@ func dispatchIncreases(prior, next workflows.Catalog) []string {
 // Submit validates a request against the active catalog or returns its prior admission.
 func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
 	if req.Workflow == "" || req.Project == "" || len(req.Key) > 128 {
-		return tasks.Task{}, false, &Error{InputInvalid, errors.New("workflow and project are required and key must be at most 128 bytes")}
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: errors.New("workflow and project are required and key must be at most 128 bytes")}
 	}
 	inputs, err := workflows.CanonicalInputs(req.Inputs)
 	if err != nil {
-		return tasks.Task{}, false, &Error{InputInvalid, err}
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
 	req.Signature = hashJSON([]any{req.Workflow, req.Project, inputs})
 	if req.Key != "" {
@@ -202,12 +212,12 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 			return value, true, nil
 		}
 		if !errors.Is(err, storage.ErrNotFound) {
-			return tasks.Task{}, false, &Error{IdempotencyConflict, err}
+			return tasks.Task{}, false, &Error{Kind: IdempotencyConflict, Err: err}
 		}
 	}
 	active, err := s.db.Active(ctx)
 	if errors.Is(err, storage.ErrNotFound) {
-		return tasks.Task{}, false, &Error{NoActiveConfig, err}
+		return tasks.Task{}, false, &Error{Kind: NoActiveConfig, Err: err}
 	}
 	if err != nil {
 		return tasks.Task{}, false, err
@@ -218,11 +228,11 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	}
 	workflow, ok := cfg.Workflows[req.Workflow]
 	if !ok || !workflow.AllowsProject(req.Project) {
-		return tasks.Task{}, false, &Error{InputInvalid, errors.New("workflow or allowed project not found")}
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: errors.New("workflow or allowed project not found")}
 	}
 	req.Inputs, err = workflow.ValidateInputs(inputs)
 	if err != nil {
-		return tasks.Task{}, false, &Error{InputInvalid, err}
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
 	value, err := s.db.Submit(ctx, active.ID, req)
 	if err == nil {
@@ -235,7 +245,7 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 // For tasks.RequestChanges, reason carries the feedback.
 func (s *Hub) Decide(ctx context.Context, approvalID, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
 	if decision == tasks.Reject && strings.TrimSpace(reason) == "" {
-		return tasks.Approval{}, &Error{ReasonRequired, errors.New("give a reason to reject an approval")}
+		return tasks.Approval{}, &Error{Kind: ReasonRequired, Err: errors.New("give a reason to reject an approval")}
 	}
 	if decision == tasks.Approve {
 		return s.approve(ctx, approvalID, hash, reason)
@@ -252,17 +262,17 @@ func (s *Hub) Decide(ctx context.Context, approvalID, hash string, decision task
 // no more revisions.
 func (s *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (tasks.Approval, error) {
 	if strings.TrimSpace(feedback) == "" {
-		return tasks.Approval{}, &Error{FeedbackInvalid, errors.New("give feedback to request changes")}
+		return tasks.Approval{}, &Error{Kind: FeedbackInvalid, Err: errors.New("give feedback to request changes")}
 	}
 	if len(feedback) > tasks.MaxFeedbackBytes {
-		return tasks.Approval{}, &Error{FeedbackInvalid, fmt.Errorf("feedback is longer than %d bytes", tasks.MaxFeedbackBytes)}
+		return tasks.Approval{}, &Error{Kind: FeedbackInvalid, Err: fmt.Errorf("feedback is longer than %d bytes", tasks.MaxFeedbackBytes)}
 	}
 	item, err := s.db.Approval(ctx, id)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
 	if item.Hash != hash {
-		return tasks.Approval{}, &Error{EvidenceChanged, storage.ErrConflict}
+		return tasks.Approval{}, &Error{Kind: EvidenceChanged, Err: storage.ErrConflict}
 	}
 	task, err := s.db.Get(ctx, item.TaskID)
 	if err != nil {
@@ -279,12 +289,12 @@ func (s *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (ta
 	workflow := cfg.Workflows[task.Workflow]
 	step, ok := workflow.RevisedStep(item.Step)
 	if !ok {
-		return tasks.Approval{}, &Error{InputInvalid, errors.New("no agent step runs before this approval")}
+		return tasks.Approval{}, &Error{Kind: InputInvalid, Err: errors.New("no agent step runs before this approval")}
 	}
 	approval, err := s.db.RequestChanges(ctx, id, hash, feedback, step)
 	switch {
 	case errors.Is(err, storage.ErrRevisionLimit):
-		return tasks.Approval{}, &Error{RevisionLimit, err}
+		return tasks.Approval{}, &Error{Kind: RevisionLimit, Err: err}
 	case err == nil:
 		s.notify.signal()
 	}
@@ -297,7 +307,7 @@ func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 		return tasks.Approval{}, err
 	}
 	if item.Hash != hash {
-		return tasks.Approval{}, &Error{EvidenceChanged, storage.ErrConflict}
+		return tasks.Approval{}, &Error{Kind: EvidenceChanged, Err: storage.ErrConflict}
 	}
 	var subject tasks.Subject[workflows.StepEvidence]
 	if err := json.Unmarshal(item.Subject, &subject); err != nil {
@@ -326,7 +336,7 @@ func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 			return tasks.Approval{}, err
 		}
 		s.notify.signal()
-		return tasks.Approval{}, &Error{PolicyChanged, errors.New("approval superseded because authority changed")}
+		return tasks.Approval{}, &Error{Kind: PolicyChanged, Err: errors.New("approval superseded because authority changed")}
 	}
 	if baseErr != nil {
 		return tasks.Approval{}, baseErr
@@ -336,7 +346,7 @@ func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 			return tasks.Approval{}, err
 		}
 		s.notify.signal()
-		return tasks.Approval{}, &Error{EvidenceChanged, errors.New("approval superseded because workspace evidence changed")}
+		return tasks.Approval{}, &Error{Kind: EvidenceChanged, Err: errors.New("approval superseded because workspace evidence changed")}
 	}
 	return s.recordDecision(ctx, id, hash, tasks.Approve, reason)
 }

@@ -115,10 +115,10 @@ func (s *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
 // the file's SHA-256 digest computed before deletion.
 func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
 	if opts.OlderThan < 0 {
-		return PruneResult{}, &Error{InputInvalid, errors.New("older_than must not be negative")}
+		return PruneResult{}, &Error{Kind: InputInvalid, Err: errors.New("older_than must not be negative")}
 	}
 	if opts.MaxBytes < 0 {
-		return PruneResult{}, &Error{InputInvalid, errors.New("max_bytes must not be negative")}
+		return PruneResult{}, &Error{Kind: InputInvalid, Err: errors.New("max_bytes must not be negative")}
 	}
 	files, err := s.scanArtifacts(ctx)
 	if err != nil {

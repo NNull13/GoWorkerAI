@@ -59,13 +59,58 @@ async function loadTeam() {
     currentConfigRevision = configData?.revision ?? "";
     currentConfig = configData?.config ?? null;
     teamConfigLoaded = true;
+    workflowsConfigLoaded = true;
+    homeConfigChecked = true;
     errNode.hidden = true;
     errNode.textContent = "";
     renderTeam();
+    renderOnboarding();
   } catch (error) {
     errNode.hidden = false;
     errNode.textContent = errorText(error, "team.load_failed");
   }
+}
+
+async function loadWorkflows() {
+  const errNode = $("workflows-error");
+  try {
+    const configData = await request("./config");
+    currentConfigRevision = configData?.revision ?? "";
+    currentConfig = configData?.config ?? null;
+    workflowsConfigLoaded = true;
+    homeConfigChecked = true;
+    errNode.hidden = true;
+    errNode.textContent = "";
+    renderWorkflows();
+    renderOnboarding();
+  } catch (error) {
+    errNode.hidden = false;
+    errNode.textContent = errorText(error, "workflows.load_failed");
+  }
+}
+
+let homeConfigRequest = null;
+
+async function checkHomeConfig(force = false) {
+  if (homeConfigChecked && !force) {
+    renderOnboarding();
+    return;
+  }
+  if (homeConfigRequest && !force) return homeConfigRequest;
+  homeConfigRequest = (async () => {
+    try {
+      const configData = await request("./config");
+      currentConfigRevision = configData?.revision ?? "";
+      currentConfig = configData?.config ?? null;
+      homeConfigChecked = true;
+      renderOnboarding();
+    } catch {
+      // Daemon connection status is already handled by watchFeed.
+    } finally {
+      homeConfigRequest = null;
+    }
+  })();
+  return homeConfigRequest;
 }
 
 async function watchFeed() {
@@ -93,8 +138,10 @@ async function watchFeed() {
         if (event.task_id === shownTaskId) selected.push(event);
       }
       if (selected.length) appendEvents(selected);
-      if (configPublished && activeTab === "team" && !$("team-drawer")?.open) {
-        loadTeam();
+      if (configPublished) {
+        checkHomeConfig(true);
+        if (activeTab === "team" && !$("team-drawer")?.open) loadTeam();
+        if (activeTab === "workflows" && !$("workflow-drawer")?.open) loadWorkflows();
       }
     } catch (error) {
       connectionStatus(error);

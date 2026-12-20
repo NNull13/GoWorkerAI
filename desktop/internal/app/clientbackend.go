@@ -154,7 +154,7 @@ func (b *clientBackend) mapError(err error) error {
 	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
-		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message, Path: validationPath(apiErr)}
+		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message, Path: validationPath(apiErr), Changes: apiErr.Changes}
 	}
 	var transport *client.TransportError
 	if errors.As(err, &transport) {
@@ -173,7 +173,8 @@ func (b *clientBackend) mapError(err error) error {
 // Config returns the active configuration, or an empty view when none is published.
 func (b *clientBackend) Config(ctx context.Context) (configView, error) {
 	rev, err := b.api.GetConfig(ctx)
-	if errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
+	// The daemon answers 404 NOT_FOUND when no revision is active yet.
+	if errors.Is(err, &client.APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND"}) || errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
 		return configView{}, nil
 	}
 	if err != nil {

@@ -377,3 +377,16 @@ func TestConfigBackendWithoutActiveConfigAndErrors(t *testing.T) {
 		t.Fatalf("error: %#v", err)
 	}
 }
+
+func TestConfigBackendWithoutPublishedRevision(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 404, map[string]string{"code": "NOT_FOUND", "message": "not found"})
+	})
+	dir := stubDaemon(t, mux)
+	b := NewClientBackend(client.New(client.SocketPath(dir)), dir, "")
+	v, err := b.Config(t.Context())
+	if err != nil || v.Revision != "" || v.Config != nil {
+		t.Fatalf("view: %+v %v", v, err)
+	}
+}

@@ -18,6 +18,8 @@
     <script defer src="./app/views/queue.js"></script>
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/team.js"></script>
+    <script defer src="./app/views/workflows.js"></script>
+    <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/main.js"></script>
   </head>
   <body>
@@ -38,6 +40,7 @@
         <nav class="view-tabs" role="tablist" data-i18n-aria-label="tabs.label">
           <button type="button" id="tab-home" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-home" data-i18n="tabs.home">Home</button>
           <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
+          <button type="button" id="tab-workflows" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-workflows" data-i18n="tabs.workflows">Workflows</button>
           <button type="button" id="tab-settings" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-settings" data-i18n="tabs.settings">Usage &amp; Settings</button>
         </nav>
         <div id="panel-home" role="tabpanel" aria-labelledby="tab-home">
@@ -73,6 +76,94 @@
         </dialog>
 
         <p id="action-feedback" class="action-feedback" role="status" aria-live="polite" hidden></p>
+
+        <section id="onboarding-card" class="panel onboarding-card" aria-labelledby="onboarding-title" hidden>
+          <div class="onboarding-header">
+            <div>
+              <p id="onboarding-kicker" class="task-kicker"></p>
+              <h2 id="onboarding-title" data-i18n="onboarding.title">Set up your first project</h2>
+              <p class="team-subtitle" data-i18n="onboarding.subtitle">Point GoWorkerAI at a local Git repository and publish a starter workflow with human review.</p>
+            </div>
+            <div class="onboarding-pills" aria-hidden="true">
+              <span id="onboarding-pill-1" class="onboarding-pill is-active" data-i18n="onboarding.step1_pill">1. Project folder</span>
+              <span class="mini-step-arrow">→</span>
+              <span id="onboarding-pill-2" class="onboarding-pill" data-i18n="onboarding.step2_pill">2. Starter agent</span>
+            </div>
+          </div>
+
+          <form id="onboarding-form" class="onboarding-form" novalidate>
+            <div id="onboarding-step-1" class="onboarding-step">
+              <div class="onboarding-fields">
+                <div class="form-field">
+                  <label for="onboarding-project-root"><span data-i18n="onboarding.root_label">Project folder</span></label>
+                  <input id="onboarding-project-root" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
+                  <small data-i18n="onboarding.root_hint">Full path starting with / to a local Git repository with at least one commit.</small>
+                  <p id="error-onboarding-root" class="field-error" role="alert" hidden></p>
+                </div>
+                <div class="form-field">
+                  <label for="onboarding-project-name"><span data-i18n="onboarding.name_label">Project name</span></label>
+                  <input id="onboarding-project-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.name_placeholder">
+                  <small data-i18n="onboarding.name_hint">Short ID using letters, numbers, or hyphens.</small>
+                  <p id="error-onboarding-name" class="field-error" role="alert" hidden></p>
+                </div>
+              </div>
+              <div class="onboarding-actions">
+                <button type="button" id="onboarding-next" class="action-button action-primary" data-i18n="onboarding.continue">Continue</button>
+              </div>
+            </div>
+
+            <div id="onboarding-step-2" class="onboarding-step" hidden>
+              <p id="onboarding-project-summary" class="onboarding-summary mono"></p>
+              <fieldset id="onboarding-mode-group" class="drawer-fieldset">
+                <legend data-i18n="onboarding.mode_legend">How would you like to start?</legend>
+                <div class="permission-stack">
+                  <label class="permission-card is-selected">
+                    <input type="radio" name="onboarding_mode" value="fake" checked>
+                    <span class="permission-card-copy">
+                      <span class="permission-card-title" data-i18n="onboarding.mode.fake_title">Try it free with the simulated agent</span>
+                      <small class="permission-card-desc" data-i18n="onboarding.mode.fake_desc">Runs locally with zero tokens, zero cost, and no installed CLI — great for trying tasks and approvals.</small>
+                    </span>
+                  </label>
+                  <label class="permission-card">
+                    <input type="radio" name="onboarding_mode" value="cli">
+                    <span class="permission-card-copy">
+                      <span class="permission-card-title" data-i18n="onboarding.mode.cli_title">Use an installed CLI</span>
+                      <small class="permission-card-desc" data-i18n="onboarding.mode.cli_desc">Run real coding tasks with an agent CLI already installed and signed in on this computer.</small>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset id="onboarding-cli-group" class="drawer-fieldset" hidden>
+                <legend data-i18n="onboarding.cli_legend">Choose your installed CLI</legend>
+                <div class="onboarding-cli-grid">
+                  <label class="provider-card is-selected">
+                    <input type="radio" name="onboarding_cli" value="codex" checked>
+                    <span class="provider-card-title" data-i18n="team.provider.codex">Codex</span>
+                    <small class="provider-card-desc" data-i18n="team.provider.codex_desc">OpenAI coding CLI</small>
+                  </label>
+                  <label class="provider-card">
+                    <input type="radio" name="onboarding_cli" value="claude">
+                    <span class="provider-card-title" data-i18n="team.provider.claude">Claude Code</span>
+                    <small class="provider-card-desc" data-i18n="team.provider.claude_desc">Anthropic coding CLI</small>
+                  </label>
+                  <label class="provider-card">
+                    <input type="radio" name="onboarding_cli" value="antigravity">
+                    <span class="provider-card-title" data-i18n="team.provider.antigravity">Antigravity</span>
+                    <small class="provider-card-desc" data-i18n="team.provider.antigravity_desc">Sandboxed macOS CLI</small>
+                  </label>
+                </div>
+              </fieldset>
+
+              <p id="onboarding-error" class="drawer-banner tone-red" role="alert" hidden></p>
+              <div class="onboarding-actions">
+                <button type="button" id="onboarding-back" class="action-button" data-i18n="onboarding.back">Back</button>
+                <button type="submit" id="onboarding-publish" class="action-button action-primary" data-i18n="onboarding.publish">Publish starter setup</button>
+              </div>
+            </div>
+          </form>
+        </section>
+
         <div class="workspace-grid">
           <aside class="work-lists">
           <nav class="queue panel" aria-labelledby="queue-heading">
@@ -323,6 +414,169 @@
             </div>
           </dialog>
         </section>
+        <section id="panel-workflows" class="panel workflows-panel" role="tabpanel" aria-labelledby="tab-workflows" hidden>
+          <div class="queue-heading team-heading workflows-heading">
+            <div>
+              <h2 data-i18n="workflows.heading">Workflows</h2>
+              <p class="team-subtitle" data-i18n="workflows.subtitle">Step-by-step recipes your team follows from task start to your review.</p>
+            </div>
+            <div class="workflows-heading-tools">
+              <p id="workflows-count"></p>
+              <button type="button" id="workflow-new-button" class="action-button action-primary" data-i18n="workflows.new_button">+ New workflow</button>
+            </div>
+          </div>
+          <p id="workflows-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
+          <p id="workflows-error" class="task-reason team-alert" role="alert" hidden></p>
+          <div id="workflows-no-config" class="workflows-no-config" hidden>
+            <p class="empty" data-i18n="workflows.no_config">Set up your first project on Home to create and edit workflows.</p>
+            <button type="button" id="workflows-go-home" class="action-button action-primary" data-i18n="workflows.go_home">Go to Home setup</button>
+          </div>
+          <p id="workflows-empty" class="empty queue-empty" data-i18n="workflows.empty" hidden>No workflows yet. Create your first workflow below.</p>
+          <div id="workflows-grid" class="workflows-grid" hidden>
+            <button type="button" id="workflow-add-card" class="workflow-card member-add-card">
+              <span class="add-card-icon" aria-hidden="true">+</span>
+              <span class="add-card-title" data-i18n="workflows.add.title">+ New workflow</span>
+              <span class="add-card-subtitle" data-i18n="workflows.add.subtitle">Start from a proven template or build a custom step-by-step flow.</span>
+            </button>
+          </div>
+
+          <dialog id="workflow-template-dialog" class="template-dialog" aria-labelledby="workflow-template-title">
+            <div class="drawer-header">
+              <div>
+                <h2 id="workflow-template-title" data-i18n="workflows.template.title">Choose a starting template</h2>
+                <p class="team-subtitle" data-i18n="workflows.template.subtitle">Pick a common pattern and customize every step before publishing.</p>
+              </div>
+              <button type="button" id="workflow-template-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <div id="workflow-template-grid" class="template-grid">
+              <button type="button" id="template-fix-issue" class="template-card" data-template="fix-issue">
+                <span class="template-card-title" data-i18n="workflows.template.fix_title">Fix a problem</span>
+                <span class="template-card-desc" data-i18n="workflows.template.fix_desc">An agent implements the fix, runs project checks, and waits for your review.</span>
+                <span class="template-card-flow">
+                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-check"><span class="mini-step-glyph" aria-hidden="true">✓</span><span data-i18n="workflows.step.kind.check">Check</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
+                </span>
+              </button>
+              <button type="button" id="template-write-tests" class="template-card" data-template="write-tests">
+                <span class="template-card-title" data-i18n="workflows.template.tests_title">Write tests</span>
+                <span class="template-card-desc" data-i18n="workflows.template.tests_desc">An agent adds tests without touching production code, runs checks, and asks for your review.</span>
+                <span class="template-card-flow">
+                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-check"><span class="mini-step-glyph" aria-hidden="true">✓</span><span data-i18n="workflows.step.kind.check">Check</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
+                </span>
+              </button>
+              <button type="button" id="template-review-only" class="template-card" data-template="review-only">
+                <span class="template-card-title" data-i18n="workflows.template.review_title">Code review only</span>
+                <span class="template-card-desc" data-i18n="workflows.template.review_desc">A read-only teammate inspects the code and sends findings to your review.</span>
+                <span class="template-card-flow">
+                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
+                </span>
+              </button>
+              <button type="button" id="template-blank" class="template-card" data-template="blank">
+                <span class="template-card-title" data-i18n="workflows.template.blank_title">Blank</span>
+                <span class="template-card-desc" data-i18n="workflows.template.blank_desc">Start with an empty flow and add the exact steps you want.</span>
+              </button>
+            </div>
+          </dialog>
+
+          <dialog id="workflow-drawer" class="team-drawer workflow-drawer" aria-labelledby="workflow-drawer-title">
+            <div class="drawer-header">
+              <div>
+                <p id="workflow-drawer-kicker" class="task-kicker" hidden></p>
+                <h2 id="workflow-drawer-title" data-i18n="workflows.drawer.new_title">New workflow</h2>
+              </div>
+              <button type="button" id="workflow-drawer-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <form id="workflow-drawer-form" class="drawer-form" novalidate>
+              <div class="drawer-body">
+                <div id="workflow-drawer-conflict" class="drawer-banner tone-amber" role="alert" hidden>
+                  <span data-i18n="team.conflict.message">The configuration changed elsewhere. Reload and try again.</span>
+                  <button type="button" id="workflow-drawer-reload" class="action-button" data-i18n="team.conflict.reload">Reload</button>
+                </div>
+                <p id="workflow-drawer-error" class="drawer-banner tone-red" role="alert" hidden></p>
+
+                <div id="workflow-name-wrap" class="form-field">
+                  <label for="workflow-name"><span data-i18n="workflows.field.name">Workflow name</span></label>
+                  <input id="workflow-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="workflows.field.name_placeholder">
+                  <small data-i18n="workflows.field.name_hint">Letters, numbers, hyphens, dots, or underscores (up to 64 characters).</small>
+                  <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <fieldset id="workflow-projects-group" class="drawer-fieldset">
+                  <legend data-i18n="workflows.field.projects">Projects</legend>
+                  <small class="fieldset-hint" data-i18n="workflows.field.projects_hint">Choose which projects can run this workflow.</small>
+                  <div id="workflow-projects-list" class="check-pill-list"></div>
+                  <p id="error-workflow-projects" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <section id="workflow-inputs-section" class="builder-section" aria-labelledby="workflow-inputs-heading">
+                  <div class="subsection-bar">
+                    <div>
+                      <h3 id="workflow-inputs-heading" class="subsection-title" data-i18n="workflows.inputs.heading">Inputs</h3>
+                      <small class="subsection-hint" data-i18n="workflows.inputs.hint">Questions asked when starting a task with this workflow.</small>
+                    </div>
+                    <button type="button" id="workflow-add-input" class="action-button" data-i18n="workflows.inputs.add">+ Add input</button>
+                  </div>
+                  <p id="workflow-inputs-empty" class="chip-empty" data-i18n="workflows.inputs.empty">No inputs — tasks start without extra fields.</p>
+                  <div id="workflow-inputs-list" class="inputs-builder-list"></div>
+                  <p id="error-workflow-inputs" class="field-error" role="alert" hidden></p>
+                </section>
+
+                <section id="workflow-steps-section" class="builder-section" aria-labelledby="workflow-steps-heading">
+                  <div class="subsection-bar">
+                    <div>
+                      <h3 id="workflow-steps-heading" class="subsection-title" data-i18n="workflows.steps.heading">Steps</h3>
+                      <small class="subsection-hint" data-i18n="workflows.steps.hint">Executed from top to bottom inside the project workspace.</small>
+                    </div>
+                  </div>
+                  <p id="workflow-steps-empty" class="chip-empty" data-i18n="workflows.steps.empty" hidden>Add at least one step below.</p>
+                  <div id="workflow-steps-list" class="steps-builder-list"></div>
+                  <p id="error-workflow-steps" class="field-error" role="alert" hidden></p>
+                  <div id="workflow-add-step-bar" class="add-step-bar">
+                    <button type="button" id="workflow-add-step-agent" class="action-button add-step-btn" data-i18n="workflows.steps.add_agent">+ Agent</button>
+                    <button type="button" id="workflow-add-step-check" class="action-button add-step-btn" data-i18n="workflows.steps.add_check">+ Check</button>
+                    <button type="button" id="workflow-add-step-approval" class="action-button add-step-btn" data-i18n="workflows.steps.add_approval">+ Your review</button>
+                  </div>
+                </section>
+              </div>
+              <div class="drawer-footer drawer-footer-split">
+                <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
+                <div class="drawer-footer-right">
+                  <button type="button" id="workflow-drawer-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
+                  <button type="submit" id="workflow-drawer-publish" class="action-button action-primary" data-i18n="workflows.drawer.publish">Publish</button>
+                </div>
+              </div>
+            </form>
+          </dialog>
+
+          <dialog id="workflow-yaml-dialog" class="yaml-dialog" aria-labelledby="workflow-yaml-title">
+            <div class="drawer-header">
+              <div>
+                <h2 id="workflow-yaml-title" data-i18n="workflows.yaml.title">Workflow YAML</h2>
+                <p class="team-subtitle" data-i18n="workflows.yaml.subtitle">Read-only preview generated from your current edits.</p>
+              </div>
+              <button type="button" id="workflow-yaml-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <div class="yaml-dialog-body">
+              <pre id="workflow-yaml-code" class="yaml-preview mono" tabindex="0"></pre>
+            </div>
+            <div class="drawer-footer drawer-footer-split">
+              <span id="workflow-yaml-copied" class="yaml-copied" role="status" aria-live="polite"></span>
+              <div class="drawer-footer-right">
+                <button type="button" id="workflow-yaml-copy" class="action-button action-primary" data-i18n="workflows.yaml.copy">Copy YAML</button>
+                <button type="button" id="workflow-yaml-done" class="action-button" data-i18n="workflows.yaml.close">Close</button>
+              </div>
+            </div>
+          </dialog>
+        </section>
         <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
           <section id="usage-strip" class="usage-strip panel" aria-labelledby="usage-daily-heading" hidden>
             <h2 id="usage-daily-heading" data-i18n="usage.daily_heading">Daily usage (last 7 days)</h2>
@@ -345,6 +599,17 @@
             </div>
           </section>
         </section>
+        <dialog id="workflow-authority-dialog" class="authority-dialog" aria-labelledby="workflow-authority-title">
+          <div class="dialog-heading">
+            <h2 id="workflow-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>
+          </div>
+          <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your workflows:</p>
+          <pre id="workflow-authority-message" class="authority-message"></pre>
+          <div class="authority-actions">
+            <button type="button" id="workflow-authority-cancel" class="action-button" data-i18n="team.authority.cancel">Cancel</button>
+            <button type="button" id="workflow-authority-confirm" class="action-button action-primary" data-i18n="team.authority.confirm">Confirm and publish</button>
+          </div>
+        </dialog>
       </div>
     </main>
   </body>

@@ -15,6 +15,21 @@ func TestFrontendLogicHelpers(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 
+const titleCases = [
+  ["no inputs", {workflow: "fix"}, "fix"],
+  ["summary only", {workflow: "fix", inputs: {summary: "  Repair  "}}, "  Repair  "],
+  ["board ID only", {workflow: "fix", inputs: {board_id: "TD-004"}}, "TD-004 · fix"],
+  ["both", {workflow: "fix", inputs: {board_id: "TD-004", summary: "Repair"}}, "TD-004 · Repair"],
+  ["already prefixed", {workflow: "fix", inputs: {board_id: "TD-004", summary: "TD-004 · Repair"}}, "TD-004 · Repair"],
+  ["blank strings", {workflow: "fix", inputs: {board_id: "  ", summary: " \t"}}, "fix"],
+  ["blank summary", {workflow: "fix", inputs: {board_id: "TD-004", summary: " "}}, "TD-004 · fix"],
+  ["blank board ID", {workflow: "fix", inputs: {board_id: " ", summary: "Repair"}}, "Repair"],
+  ["non-string values", {workflow: "fix", inputs: {board_id: 42, summary: {}}}, "fix"],
+  ["non-string board ID", {workflow: "fix", inputs: {board_id: 42, summary: "Repair"}}, "Repair"],
+  ["non-string summary", {workflow: "fix", inputs: {board_id: "TD-004", summary: 42}}, "TD-004 · fix"],
+];
+for (const [name, task, expected] of titleCases) assert.equal(logic.taskTitle(task), expected, name);
+
 assert.deepEqual(logic.statusSummary({paused: false}), {tone: "green", parts: [{key: "summary.ready"}]});
 assert.equal(logic.statusSummary({paused: true}).tone, "amber");
 assert.equal(logic.statusSummary({paused: true, interrupted: 1}).tone, "red");
@@ -286,6 +301,316 @@ assert.throws(() => logic.applyMemberEdit(baseConfig, {
   name: "   ",
   role: "Engineer",
 }), /name is required/);
+
+// toYAML: deterministic key order, maps, arrays, quoting rules, primitives
+const yamlDoc = logic.toYAML({
+  z_first: "plain-text",
+  a_second: 42,
+  flag_on: true,
+  flag_off: false,
+  nothing: null,
+  omitted: undefined,
+  empty_list: [],
+  empty_map: {},
+  needs_quotes: ["", "true", "NULL", "42", "-3.5", "2026-12-20", "10:30", "note: value", "item #1", "-dash", " padded ", "line1\nline2"],
+  steps: [
+    { id: "implement", type: "agent", profile: "dev", prompt: "Fix the bug." },
+    { id: "review", type: "approval", of: ["implement"] },
+  ],
+  "key:with:colon": "ok",
+});
+assert.equal(yamlDoc, [
+  'z_first: plain-text',
+  'a_second: 42',
+  'flag_on: true',
+  'flag_off: false',
+  'nothing: null',
+  'empty_list: []',
+  'empty_map: {}',
+  'needs_quotes:',
+  '  - ""',
+  '  - "true"',
+  '  - "NULL"',
+  '  - "42"',
+  '  - "-3.5"',
+  '  - "2026-12-20"',
+  '  - "10:30"',
+  '  - "note: value"',
+  '  - "item #1"',
+  '  - "-dash"',
+  '  - " padded "',
+  '  - "line1\\nline2"',
+  'steps:',
+  '  - id: implement',
+  '    type: agent',
+  '    profile: dev',
+  '    prompt: Fix the bug.',
+  '  - id: review',
+  '    type: approval',
+  '    of:',
+  '      - implement',
+  '"key:with:colon": ok',
+  '',
+].join("\n"));
+
+// moveStep & nextStepId
+const origSteps = [{ id: "s1", type: "agent" }, { id: "s2", type: "check" }, { id: "s3", type: "approval" }];
+const origStepsSnap = JSON.stringify(origSteps);
+assert.deepEqual(logic.moveStep(origSteps, 0, -1).map((s) => s.id), ["s1", "s2", "s3"]);
+assert.deepEqual(logic.moveStep(origSteps, 2, 1).map((s) => s.id), ["s1", "s2", "s3"]);
+const movedDown = logic.moveStep(origSteps, 0, 1);
+assert.deepEqual(movedDown.map((s) => s.id), ["s2", "s1", "s3"]);
+movedDown[0].id = "mutated";
+assert.equal(JSON.stringify(origSteps), origStepsSnap, "moveStep must not mutate input");
+assert.deepEqual(logic.moveStep(origSteps, 2, -1).map((s) => s.id), ["s1", "s3", "s2"]);
+assert.deepEqual(logic.moveStep(null, 0, 1), []);
+
+assert.equal(logic.nextStepId("agent", []), "agent");
+assert.equal(logic.nextStepId("agent", [{ id: "agent" }]), "agent-2");
+assert.equal(logic.nextStepId("check", [{ id: "check" }, { id: "check-2" }]), "check-3");
+assert.equal(logic.nextStepId("approval", [{ id: "review" }]), "review-2");
+
+// workflowTemplate
+const tplFix = logic.workflowTemplate("fix-issue", baseConfig);
+assert.equal(tplFix.name, "fix-issue");
+assert.deepEqual(tplFix.projects, ["repo"]);
+assert.deepEqual(tplFix.inputs, { issue: { type: "string", required: true, max_bytes: 8000 } });
+assert.deepEqual(tplFix.steps.map((s) => [s.id, s.type, s.profile || ""]), [
+  ["implement", "agent", "dev"],
+  ["test", "check", ""],
+  ["review", "approval", ""],
+]);
+assert.deepEqual(tplFix.steps[2].of, ["implement", "test"]);
+
+const tplTests = logic.workflowTemplate("write-tests", baseConfig);
+assert.equal(tplTests.name, "write-tests");
+assert.equal(tplTests.steps[0].profile, "dev");
+assert.ok(tplTests.inputs.target);
+
+// review-only prefers a read-only member/profile ("ops" has access: read_only, "dev" has edit_and_run)
+const tplReview = logic.workflowTemplate("review-only", baseConfig);
+assert.equal(tplReview.name, "review-only");
+assert.equal(tplReview.steps[0].profile, "ops");
+assert.deepEqual(tplReview.steps.map((s) => s.type), ["agent", "approval"]);
+assert.deepEqual(tplReview.steps[1].of, ["review-code"]);
+
+const tplBlank = logic.workflowTemplate("blank", baseConfig);
+assert.deepEqual(tplBlank, { name: "", projects: ["repo"], inputs: {}, steps: [] });
+
+const collidingCatalog = { ...baseConfig, workflows: { "fix-issue": { projects: ["repo"], steps: [] } } };
+assert.equal(logic.workflowTemplate("fix-issue", collidingCatalog).name, "fix-issue-2");
+assert.deepEqual(logic.workflowTemplate("fix", null).projects, []);
+assert.throws(() => logic.workflowTemplate("unknown-kind", baseConfig), /unknown workflow template/);
+
+// applyWorkflowEdit: preserve unknown fields, no mutation, all input & step types
+const wfBase = {
+  apiVersion: "goworker/v1",
+  extra_root: "kept",
+  projects: { repo: { root: "/work/repo" }, web: { root: "/work/web" } },
+  profiles: { dev: { adapter: "codex", access: "edit_and_run" } },
+  team: { ada: { profile: "dev", role: "Engineer", description: "Builds." } },
+  workflows: {
+    fix: {
+      fresh_session: true,
+      unknown_wf_field: { tag: 7 },
+      projects: ["repo"],
+      inputs: {
+        issue: { type: "string", required: true, max_bytes: 8000, unknown_in_field: "kept-in" },
+      },
+      steps: [
+        {
+          id: "run",
+          type: "agent",
+          profile: "dev",
+          prompt: "Old prompt",
+          unknown_step_field: "kept-step",
+          output: {
+            max_bytes: 4096,
+            extra_out: "kept-out",
+            fields: [{ name: "summary", type: "string", required: true, max_bytes: 1000, extra_f: 1 }],
+          },
+        },
+      ],
+    },
+    untouched: { projects: ["web"], steps: [{ id: "chk", type: "check" }] },
+  },
+};
+const wfBaseSnap = JSON.stringify(wfBase);
+const editProjects = ["repo", "web"];
+const editedWfConfig = logic.applyWorkflowEdit(wfBase, {
+  originalName: "fix",
+  name: "fix",
+  projects: editProjects,
+  inputs: [
+    { name: "issue", kind: "text", required: true, max_bytes: "" },
+    { name: "severity", kind: "choice", required: true, choices: "low, high" },
+    { name: "dry_run", kind: "yes-no", required: false, max_bytes: "999" },
+    { name: "retries", kind: "number", required: true },
+  ],
+  steps: [
+    {
+      id: "run",
+      type: "agent",
+      member: "ada",
+      prompt: "Fix carefully.",
+      max_fix_attempts: "2",
+      fresh_session: true,
+      output: {
+        fields: [
+          { name: "summary", kind: "text", required: true, max_bytes: "1500" },
+          { name: "ok", kind: "yes-no", required: true },
+        ],
+      },
+    },
+    { id: "test", type: "check", prompt: "ignored-on-check" },
+    { id: "approve", type: "approval", of: ["run", "test"], max_revisions: "3" },
+  ],
+});
+editProjects.push("mutated");
+assert.equal(JSON.stringify(wfBase), wfBaseSnap, "applyWorkflowEdit must not mutate input config");
+assert.equal(editedWfConfig.extra_root, "kept");
+assert.deepEqual(editedWfConfig.workflows.untouched, { projects: ["web"], steps: [{ id: "chk", type: "check" }] });
+
+const editedFix = editedWfConfig.workflows.fix;
+assert.equal(editedFix.fresh_session, true);
+assert.deepEqual(editedFix.unknown_wf_field, { tag: 7 });
+assert.deepEqual(editedFix.projects, ["repo", "web"]);
+assert.deepEqual(editedFix.inputs.issue, {
+  type: "string",
+  required: true,
+  max_bytes: 8000,
+  unknown_in_field: "kept-in",
+});
+assert.deepEqual(editedFix.inputs.severity, {
+  type: "string",
+  required: true,
+  max_bytes: 4000,
+  enum: ["low", "high"],
+});
+assert.deepEqual(editedFix.inputs.dry_run, { type: "boolean" });
+assert.deepEqual(editedFix.inputs.retries, { type: "integer", required: true });
+
+assert.equal(editedFix.steps.length, 3);
+assert.equal(editedFix.steps[0].profile, "dev");
+assert.equal(editedFix.steps[0].prompt, "Fix carefully.");
+assert.equal(editedFix.steps[0].max_fix_attempts, 2);
+assert.equal(editedFix.steps[0].fresh_session, true);
+assert.equal(editedFix.steps[0].unknown_step_field, "kept-step");
+assert.equal(editedFix.steps[0].output.max_bytes, 4096);
+assert.equal(editedFix.steps[0].output.extra_out, "kept-out");
+assert.deepEqual(editedFix.steps[0].output.fields[0], {
+  name: "summary",
+  type: "string",
+  required: true,
+  max_bytes: 1500,
+  extra_f: 1,
+});
+assert.deepEqual(editedFix.steps[0].output.fields[1], {
+  name: "ok",
+  type: "boolean",
+  required: true,
+});
+assert.deepEqual(editedFix.steps[1], { id: "test", type: "check" });
+assert.deepEqual(editedFix.steps[2], {
+  id: "approve",
+  type: "approval",
+  of: ["run", "test"],
+  max_revisions: 3,
+});
+
+// applyWorkflowEdit: add new workflow & error paths
+const addedWf = logic.applyWorkflowEdit(wfBase, {
+  isNew: true,
+  name: "triage",
+  projects: ["repo"],
+  inputs: [],
+  steps: [{ type: "agent", profile: "dev" }],
+});
+assert.equal("inputs" in addedWf.workflows.triage, false);
+assert.equal(addedWf.workflows.triage.steps[0].id, "agent");
+
+assert.throws(() => logic.applyWorkflowEdit(wfBase, { isNew: true, name: "fix", projects: ["repo"], steps: [] }), /already exists/);
+assert.throws(() => logic.applyWorkflowEdit(wfBase, { originalName: "fix", name: "other" }), /renaming a workflow is not allowed/);
+assert.throws(() => logic.applyWorkflowEdit(wfBase, { isNew: false, name: "missing" }), /renaming a workflow is not allowed/);
+assert.throws(() => logic.applyWorkflowEdit(wfBase, { isNew: true, name: "  " }), /workflow name is required/);
+assert.throws(() => logic.applyWorkflowEdit(wfBase, {
+  isNew: true,
+  name: "dup-in",
+  projects: ["repo"],
+  inputs: [{ name: "x", kind: "text" }, { name: "x", kind: "number" }],
+  steps: [],
+}), /duplicate input/);
+
+// workflowFieldForPath
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix", "fix"), { section: "name" });
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.projects[0]", "fix"), { section: "projects" });
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.inputs.issue.max_bytes", "fix"), {
+  section: "input", inputName: "issue", field: "max_bytes", advanced: true,
+});
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.inputs.severity.enum[1]", "fix"), {
+  section: "input", inputName: "severity", field: "enum",
+});
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[0].profile", "fix"), {
+  section: "step", stepIndex: 0, field: "profile", advanced: false,
+});
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[0].from[0]", "fix"), {
+  section: "step", stepIndex: 0, field: "from", advanced: true,
+});
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[0].output.fields[0].name", "fix"), {
+  section: "step", stepIndex: 0, field: "output", advanced: true,
+});
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[0].max_fix_attempts", "fix"), {
+  section: "step", stepIndex: 0, field: "max_fix_attempts", advanced: true,
+});
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[2].of", "fix"), {
+  section: "step", stepIndex: 2, field: "of", advanced: false,
+});
+assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[2].max_revisions", "fix"), {
+  section: "step", stepIndex: 2, field: "max_revisions", advanced: true,
+});
+assert.equal(logic.workflowFieldForPath("profiles.dev.adapter", "fix"), null);
+
+// starterManifest & path helpers
+assert.equal(logic.isAbsoluteProjectPath("/work/my-app"), true);
+assert.equal(logic.isAbsoluteProjectPath("/work/my-app/"), true);
+assert.equal(logic.isAbsoluteProjectPath("/"), false);
+assert.equal(logic.isAbsoluteProjectPath("///"), false);
+assert.equal(logic.isAbsoluteProjectPath("relative/path"), false);
+assert.equal(logic.projectIdFromPath("/work/My App/"), "My-App");
+assert.equal(logic.projectIdFromPath("/work/123"), "project-123");
+assert.equal(logic.projectIdFromPath("/work/true"), "project-true");
+
+const fakeStarter = logic.starterManifest({ projectRoot: "/work/demo-app/", projectName: "demo", adapter: "fake" });
+assert.equal(fakeStarter.apiVersion, "goworker/v1");
+assert.equal(fakeStarter.projects.demo.root, "/work/demo-app");
+assert.deepEqual(fakeStarter.projects.demo.check, { argv: ["true"], timeout: "5m" });
+assert.equal(fakeStarter.profiles.dev.adapter, "fake");
+assert.equal(fakeStarter.profiles.dev.access, "edit");
+assert.equal(fakeStarter.profiles.dev.network, false);
+assert.equal(fakeStarter.team.dev.profile, "dev");
+assert.deepEqual(fakeStarter.workflows["fix-issue"].projects, ["demo"]);
+assert.equal(fakeStarter.workflows["fix-issue"].steps[0].profile, "dev");
+
+const codexStarter = logic.starterManifest({ projectRoot: "/work/repo", adapter: "codex" });
+assert.equal(codexStarter.projects.repo.root, "/work/repo");
+assert.equal(codexStarter.profiles.dev.adapter, "codex");
+assert.equal(codexStarter.profiles.dev.access, "edit_and_run");
+assert.equal(codexStarter.profiles.dev.network, false);
+
+const claudeStarter = logic.starterManifest({ projectRoot: "/work/repo", projectName: "repo", adapter: "claude" });
+assert.equal(claudeStarter.profiles.dev.adapter, "claude");
+assert.equal(claudeStarter.profiles.dev.access, "edit_and_run");
+assert.equal(claudeStarter.profiles.dev.network, false);
+
+const agyStarter = logic.starterManifest({ projectRoot: "/work/repo", projectName: "repo", adapter: "antigravity" });
+assert.equal(agyStarter.profiles.dev.adapter, "antigravity");
+assert.equal(agyStarter.profiles.dev.access, "edit_and_run");
+assert.equal(agyStarter.profiles.dev.network, true);
+
+assert.throws(() => logic.starterManifest({ projectRoot: "relative/repo", projectName: "repo" }), /absolute path/);
+assert.throws(() => logic.starterManifest({ projectRoot: "/", projectName: "repo" }), /absolute path/);
+assert.throws(() => logic.starterManifest({ projectRoot: "/work/repo", projectName: "bad name!" }), /invalid project name/);
+assert.throws(() => logic.starterManifest({ projectRoot: "/work/repo", adapter: "unknown" }), /unsupported adapter/);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

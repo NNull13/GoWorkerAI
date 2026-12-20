@@ -184,8 +184,9 @@ type ResumeResult struct {
 
 // ErrorResponse is the JSON body returned when an endpoint fails.
 type ErrorResponse struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Changes []string `json:"changes,omitempty"`
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
 }
 
 // UsageAttempt is what one attempt consumed. A null count or cost is unknown,
@@ -309,4 +310,28 @@ type TeamMember struct {
 // TeamResponse is the JSON body returned by GET /team.
 type TeamResponse struct {
 	Members []TeamMember `json:"members"`
+}
+
+// ProviderReport describes the latest connection checks and active quota pauses.
+type ProviderReport struct {
+	CheckedAt time.Time  `json:"checked_at"`
+	Providers []Provider `json:"providers"`
+}
+
+// Provider describes a provider connection and its observed quota state.
+type Provider struct {
+	ID           string        `json:"id"`
+	Installed    bool          `json:"installed"`
+	Version      *string       `json:"version"`
+	Auth         string        `json:"auth"`
+	LoginCommand *string       `json:"login_command"`
+	Quota        ProviderQuota `json:"quota"`
+}
+
+// ProviderQuota describes the active quota pause, if any.
+type ProviderQuota struct {
+	State       string     `json:"state"`
+	ExhaustedAt *time.Time `json:"exhausted_at,omitempty"`
+	RenewsAt    *time.Time `json:"renews_at,omitempty"`
+	Reason      string     `json:"reason,omitempty"`
 }
