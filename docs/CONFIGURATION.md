@@ -35,7 +35,7 @@ This document defines the operator manifest, the task request, and the publish a
 
 ### Tools
 
-The manifest can record tool definitions and profile grants. These definitions do not yet make tools available to agent processes. Changes to definitions or grants change workflow authority and supersede pending approvals.
+The manifest records tool definitions and profile grants. Granted hub, script, and brokered MCP tools are exposed through `goworker agent` and its MCP shim. Supported provider CLIs receive the configuration for granted direct MCP servers. Changes to definitions or grants change workflow authority and supersede pending approvals.
 
 ```yaml
 tools:
@@ -104,7 +104,7 @@ antigravity, command, or fake providers.
 
 ### Direct MCP servers
 
-A profile grant for a `direct` MCP server configures the server in Codex or Claude Code. A grant for the server, `server.*`, or an individual `server.tool` grants the entire server; the agent CLI cannot enforce per-tool filtering. Direct calls bypass the broker and are not checked or audited by GoWorkerAI, although the agent event stream may report them. Use direct mode only for trusted servers. Config validation and apply print these warnings to stderr and include them in the JSON response without failing validation.
+A profile grant for a `direct` MCP server configures the server in Codex or Claude Code. A grant for the server, `server.*`, or an individual `server.tool` grants the entire server; the agent CLI cannot enforce per-tool filtering. Direct calls bypass the broker and are not checked or audited by GoWorkerAI, although the agent event stream may report them. Direct MCP servers are excluded from the broker discovery catalog (`goworker agent help`, `tools`, `describe`, and `goworker agent mcp`). Use direct mode only for trusted servers. Config validation and apply print these warnings to stderr and include them in the JSON response without failing validation.
 
 Claude Code receives a temporary mode-0600 configuration in the attempt artifacts directory, removed after the run. Server environment references are resolved when the step starts. Codex direct servers cannot declare `env`: validation rejects such grants because safe environment forwarding is unavailable. Codex may also load servers from its own configuration.
 

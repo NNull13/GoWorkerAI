@@ -187,7 +187,8 @@ func (s *Hub) AgentHelp(session AgentSession) (AgentHelpInfo, error) {
 	}, nil
 }
 
-// AgentTools lists tools granted to session.Profile in the active attempt's revision.
+// AgentTools lists tools granted to session.Profile in the active attempt's revision,
+// excluding direct MCP servers handled by the agent CLI.
 func (s *Hub) AgentTools(session AgentSession, query string) ([]AgentTool, error) {
 	catalog, err := s.activeSessionCatalog(session)
 	if err != nil {
@@ -197,6 +198,9 @@ func (s *Hub) AgentTools(session AgentSession, query string) ([]AgentTool, error
 	needle := strings.ToLower(strings.TrimSpace(query))
 	out := []AgentTool{}
 	for _, def := range catalog.Tools {
+		if def.Kind == "mcp" && def.Mode == "direct" {
+			continue
+		}
 		if def.Kind == "mcp" && len(def.Expose) > 0 {
 			for _, exposed := range def.Expose {
 				name := def.Name + "." + exposed
