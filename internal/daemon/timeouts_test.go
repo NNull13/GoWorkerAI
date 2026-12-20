@@ -3,7 +3,6 @@ package daemon
 import (
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 )
 
@@ -15,7 +14,7 @@ func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
   "projects": {"p": {"root": "/srv/p", "check": {"argv": ["/usr/bin/true"]}}},
   "profiles": {"a": {"adapter": "fake", "instructions": "x"}},
   "workflows": {"w": {"projects": ["p"], "steps": [{"id": "s", "type": "agent", "profile": "a"}]}}
-}`), agents.Specs())
+}`), testAdapters())
 	if err != nil {
 		t.Fatal(err)
 	}

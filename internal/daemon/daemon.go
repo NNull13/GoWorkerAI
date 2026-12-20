@@ -15,13 +15,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
-	"github.com/NNull13/GoWorkerAI/internal/runtime"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
 // Store is the persistence the daemon opens once it owns the state directory.
 type Store interface {
-	runtime.Store
+	storage.Store
 	io.Closer
 }
 
@@ -33,9 +35,9 @@ type Deps struct {
 	// OpenStore opens the durable store at path, inside Dir.
 	OpenStore func(path string) (Store, error)
 	// Workspace isolates and captures the files each task changes.
-	Workspace runtime.Workspace
+	Workspace workspaces.Workspace
 	// NewAgent builds the agent adapter registered under a name.
-	NewAgent runtime.AgentFactory
+	NewAgent agents.Factory
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
 	Specs config.Adapters
@@ -43,9 +45,9 @@ type Deps struct {
 
 type server struct {
 	dir      string
-	db       runtime.Store
-	ws       runtime.Workspace
-	newAgent runtime.AgentFactory
+	db       storage.Store
+	ws       workspaces.Workspace
+	newAgent agents.Factory
 	specs    config.Adapters
 	wake     chan struct{}
 	policy   sync.Mutex
@@ -167,7 +169,7 @@ func (s *server) schedule(ctx context.Context) {
 			s.run(ctx, task)
 			continue
 		}
-		if !errors.Is(err, runtime.ErrNotFound) && !errors.Is(err, runtime.ErrPaused) && ctx.Err() == nil {
+		if !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrPaused) && ctx.Err() == nil {
 			log.Printf("claim task: %v", err)
 		}
 		select {

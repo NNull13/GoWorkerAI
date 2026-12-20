@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// OutputLimit bounds the summary an adapter reports in runtime.Result.Output.
+	// OutputLimit bounds the summary an adapter reports in agents.Result.Output.
 	OutputLimit = 4096
 	// TailLimit bounds the stdout tail kept for the summary.
 	TailLimit = 3072
