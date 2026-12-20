@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -75,5 +76,30 @@ func TestDoctorSkipsAdaptersWithoutVersion(t *testing.T) {
 	}
 	if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDoctorReportsCodexAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name, login, want string
+	}{
+		{"authenticated", "exit 0", `"auth":"authenticated"`},
+		{"not authenticated", "exit 1", `"auth":"not authenticated"`},
+		{"unknown", "exit 2", `"auth":"unknown (`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executable := filepath.Join(t.TempDir(), "codex")
+			script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'codex-cli 9.9.9'; exit 0; }\n" +
+				"[ \"$1 $2\" = \"login status\" ] || exit 9\n" + tc.login + "\n"
+			if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if got := codexAuth(context.Background(), executable); !strings.HasPrefix(`"auth":"`+got+`"`, tc.want) {
+				t.Fatalf("auth = %q, want %s", got, tc.want)
+			}
+		})
+	}
+	if got := codexAuth(context.Background(), filepath.Join(t.TempDir(), "nope")); !strings.HasPrefix(got, "unknown (") {
+		t.Fatalf("missing executable: %q", got)
 	}
 }

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 )
 
@@ -303,11 +305,25 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 				return fmt.Errorf("profile %s: %w", name, err)
 			}
 		}
-		if err := printJSON(map[string]string{"profile": name, "adapter": profile.Adapter, "version": version}); err != nil {
+		line := map[string]string{"profile": name, "adapter": profile.Adapter, "version": version}
+		if profile.Adapter == agents.Codex {
+			line["auth"] = codexAuth(ctx, cfg.Executables[agents.Codex])
+		}
+		if err := printJSON(line); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// codexAuth reports the login state without spending tokens. A failed probe
+// is not a failed doctor run: the state is "unknown" with the reason.
+func codexAuth(ctx context.Context, executable string) string {
+	state, err := codex.Auth(ctx, executable)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return state
 }
 
 func printJSON(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
