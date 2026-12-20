@@ -1,5 +1,5 @@
 // Package storage defines use-case ports and shared sentinel errors consumed
-// by the daemon runtime and implemented by adapters.
+// by the hub and implemented by adapters.
 package storage
 
 import (
@@ -24,22 +24,31 @@ var (
 
 // Request describes a validated task admission request.
 type Request struct {
-	Workflow  string          `json:"workflow"`
-	Project   string          `json:"project"`
-	Inputs    json.RawMessage `json:"inputs"`
-	Key       string          `json:"key,omitempty"`
-	Signature string          `json:"-"`
+	Workflow  string
+	Project   string
+	Inputs    json.RawMessage
+	Key       string
+	Signature string
+}
+
+// Reader provides configuration, task, and approval queries to the HTTP adapter.
+type Reader interface {
+	Active(ctx context.Context) (tasks.Revision, error)
+	Get(ctx context.Context, id string) (tasks.Task, error)
+	List(ctx context.Context) ([]tasks.Task, error)
+	Approval(ctx context.Context, id string) (tasks.Approval, error)
+	Approvals(ctx context.Context) ([]tasks.Approval, error)
+	// Events returns matching audit events in order, or all events when kinds is empty.
+	Events(ctx context.Context, id string, kinds ...tasks.EventKind) ([]tasks.Event, error)
 }
 
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
 type Store interface {
+	Reader
 	Publish(ctx context.Context, expected string, data []byte) (tasks.Revision, error)
-	Active(ctx context.Context) (tasks.Revision, error)
 	Revision(ctx context.Context, id string) (tasks.Revision, error)
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
-	Get(ctx context.Context, id string) (tasks.Task, error)
-	List(ctx context.Context) ([]tasks.Task, error)
 	Claim(ctx context.Context) (tasks.Task, error)
 	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage) error
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery) error
@@ -47,10 +56,7 @@ type Store interface {
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error
 	PauseApproval(ctx context.Context, id, attempt, hash string, subject json.RawMessage, expires time.Time) error
-	Approval(ctx context.Context, id string) (tasks.Approval, error)
-	Approvals(ctx context.Context) ([]tasks.Approval, error)
-	Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) error
+	Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
-	Events(ctx context.Context, id string) ([]tasks.Event, error)
 }

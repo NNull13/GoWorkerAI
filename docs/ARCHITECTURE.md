@@ -10,7 +10,8 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | --- | --- |
 | `cmd/goworker` | Composition root: builds `daemon.Deps` (store opener, Git workspace, agent registry, adapter specs) and starts the daemon. Runs local configuration checks, and translates operator requests into client calls and exit codes. |
 | `client` | Typed Go client for the Unix control socket. |
-| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. `Serve` takes its store opener, workspace, agent factory, and adapter specs as `Deps` and imports no implementation package. |
+| `internal/daemon` | Owns the state-directory lock and Unix socket. Wires the hub and serves HTTP. Handlers send mutations to the hub and use `storage.Reader` for queries. |
+| `internal/hub` | Configuration publication, task admission, approval policy, recovery, and single-task scheduling and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
@@ -18,28 +19,28 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/agents/{fake,command,codex}` | One agent per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
 | `internal/workspaces` | The `Workspace` port: isolated task files and diff evidence. |
 | `internal/workspaces/git` | Git worktrees, base commit, and diff evidence behind `workspaces.Workspace`. |
-| `internal/storage` | The `Store` port, task `Request`, and the store sentinel errors. |
+| `internal/storage` | The `Store` and `Reader` ports, task `Request`, and store sentinel errors. |
 | `internal/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events behind `storage.Store`. |
 | `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `agents.ErrUncertain`, and bounded output and logs shared by adapters. It imports only the standard library. |
 | `desktop` | Live view of the daemon with queue, events, approval evidence, and operator actions. It starts the daemon when none is running. |
 
-- Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The daemon coordinates transitions and their side effects.
+- Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The hub coordinates transitions and their side effects.
 - Keep the public `client` independent of `internal/`. Preserve the [wire contract](API.md) across refactors.
 - Define small interfaces where the consuming code needs them. Introduce an adapter boundary with its first use. Wire dependencies at startup and put shared code in a package named for its responsibility.
 
 `cmd/goworker` is the only place that names concrete adapters. It passes the SQLite opener, the Git workspace, the agent registry's constructor, and the registry's manifest specs to `daemon.Serve` as `daemon.Deps`, and it validates manifests and runs `doctor` from the same registry entries. Tests build `Deps` explicitly.
 
-A daemon owns its private state directory through an exclusive process lock. The scheduler selects work and runs steps serially. Socket handlers request state changes through the same run store. SQLite commits state changes and their audit events together before clients get success.
+A daemon owns its private state directory through an exclusive process lock. It waits for the hub to recover orphaned attempts before serving requests. The hub scheduler selects work and runs steps serially. SQLite commits state changes and their audit events together before clients get success.
 
 ## Dependency rules
 
 For imports between GoWorkerAI packages, apply these rules to production code.
 
-1. Domain packages (`internal/domain` and `internal/domain/workflow`) may import only the Go standard library.
+1. Domain packages (`internal/tasks` and `internal/workflows`) may import only the Go standard library.
 2. Capability packages (`internal/agents`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
 3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
-4. Configuration (`internal/config`) may import domain packages and use specification types from capability packages.
-5. The application (`internal/daemon`) may import domain, configuration, capability and platform packages, and the public `client`.
+4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.
+5. Application packages (`internal/hub` and `internal/daemon`) may import domain, configuration, capability and platform packages, and the public `client`. The daemon may also import the hub.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.
 7. The public `client` may import only the Go standard library.
 8. The composition root (`cmd/goworker`) may import any package.
@@ -87,14 +88,14 @@ Running, cancelling, awaiting approval, and ready each occupy the single slot. A
 
 ## Admission and execution
 
-Admission pins the active immutable revision and assigns a FIFO sequence. The daemon caches a bounded set of parsed workflow catalogs by revision ID. Retrying the same normalized request with the same local idempotency key returns the original task. Reusing the key with different inputs returns a conflict.
+Admission pins the active immutable revision and assigns a FIFO sequence. The hub caches a bounded set of parsed workflow catalogs by revision ID. Retrying the same normalized request with the same local idempotency key returns the original task. Reusing the key with different inputs returns a conflict.
 
 Each task uses a detached Git worktree created from the configured project. Agent adapters start commands with an argument vector and an allowlisted environment. Each command runs in its own process group with bounded output, a deadline, and signal escalation. Git runs with the same allowlisted environment and process-group handling, so hooks never see daemon secrets. The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB, and a larger diff fails the task. The daemon cleans up the worktree as part of completing an active attempt, or before subsequent dispatch when a waiting task terminates. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
 
-An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The daemon checks the workspace and active policy before accepting approval and rechecks both before approved work resumes. A stale hash or changed workspace returns a conflict on approval. A policy mismatch can supersede an unconsumed decision. The daemon also checks active policy before launching a task and between steps. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
+An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The hub checks the workspace before taking the policy lock for the active-policy check and decision. Execution restores step evidence and approval state from the relevant audit events and rechecks the workspace and active policy before continuing approved work. A stale hash or changed workspace returns a conflict on approval. A policy mismatch can supersede an unconsumed decision. The hub also checks active policy before launching a task and between steps. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
 
 ## Recovery and trust
 
-On restart, the daemon marks an orphaned running or cancelling attempt as interrupted and pauses dispatch. Pending approvals and queued tasks remain durable. Uncertain termination or cleanup during execution can also interrupt a task and pause dispatch. An interrupted worktree can be left in place for investigation. The operator reconciles processes and workspaces before using `goworker resume`. The daemon does not retry interrupted tasks automatically.
+On restart, the hub marks an orphaned running or cancelling attempt as interrupted and pauses dispatch. Pending approvals and queued tasks remain durable. Uncertain termination or cleanup during execution can also interrupt a task and pause dispatch. An interrupted worktree can be left in place for investigation. The operator reconciles processes and workspaces before using `goworker resume`. The daemon does not retry interrupted tasks automatically.
 
 The socket uses owner-only permissions. The runtime trusts the local operator. Other processes running under that same OS user are within that trust boundary. The audit records task transitions and gate decisions. It does not provide an independently authenticated operator identity for each decision. No real notification transport is part of the current runtime.

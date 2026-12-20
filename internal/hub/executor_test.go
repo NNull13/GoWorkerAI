@@ -1,4 +1,4 @@
-package daemon
+package hub
 
 import (
 	"context"
@@ -42,7 +42,7 @@ func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
 				t.Fatal(err)
 			}
 			ws := &completionWorkspace{}
-			s := server{db: db, ws: ws, dir: t.TempDir()}
+			s := New(Deps{Store: db, Workspace: ws, StateDir: t.TempDir()})
 			s.complete(task, "project", status, errors.New("test failure"))
 			if want := status != tasks.Interrupted; ws.removed != want {
 				t.Errorf("removed worktree = %v, want %v", ws.removed, want)

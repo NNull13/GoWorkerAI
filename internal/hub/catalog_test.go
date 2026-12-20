@@ -1,12 +1,8 @@
-package daemon
+package hub
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
@@ -53,12 +49,10 @@ func TestCatalogParsesOnceAcrossStepsAndDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	parseCount := 0
-	s := server{
-		dir: t.TempDir(), db: db, ws: memoWorkspace{}, newAgent: testRegistry().New, specs: testAdapters(),
-		catalogs: catalogMemo{parse: func(data []byte, specs manifest.Adapters) (workflows.Catalog, error) {
-			parseCount++
-			return manifest.Parse(data, specs)
-		}},
+	s := New(Deps{StateDir: t.TempDir(), Store: db, Workspace: memoWorkspace{}, NewAgent: fakeFactory, Specs: testAdapters()})
+	s.catalogs.parse = func(data []byte, specs manifest.Adapters) (workflows.Catalog, error) {
+		parseCount++
+		return manifest.Parse(data, specs)
 	}
 	for range 2 {
 		claimed, err := db.Claim(ctx)
@@ -71,15 +65,8 @@ func TestCatalogParsesOnceAcrossStepsAndDecisions(t *testing.T) {
 			t.Fatalf("pending approvals = %v, %v", approvals, err)
 		}
 		approval := approvals[0]
-		body, err := json.Marshal(decisionRequest{Approve: true, Hash: approval.Hash})
-		if err != nil {
+		if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, ""); err != nil {
 			t.Fatal(err)
-		}
-		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/approvals/"+approval.ID, bytes.NewReader(body))
-		res := httptest.NewRecorder()
-		s.routes().ServeHTTP(res, req)
-		if res.Code != http.StatusOK {
-			t.Fatalf("approve: HTTP %d: %s", res.Code, res.Body)
 		}
 	}
 	claimed, err := db.Claim(ctx)
@@ -98,7 +85,7 @@ func TestCatalogParsesOnceAcrossStepsAndDecisions(t *testing.T) {
 
 func TestCatalogMemoEvictsOldestAndRetriesErrors(t *testing.T) {
 	calls := 0
-	s := server{catalogs: catalogMemo{parse: func(data []byte, _ manifest.Adapters) (workflows.Catalog, error) {
+	s := Hub{catalogs: catalogMemo{parse: func(data []byte, _ manifest.Adapters) (workflows.Catalog, error) {
 		calls++
 		if len(data) == 0 {
 			return workflows.Catalog{}, fmt.Errorf("invalid revision")

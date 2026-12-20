@@ -130,16 +130,16 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 		!approval.Expires.Equal(expires) || string(approval.Subject) != `{"review":1}` {
 		t.Fatalf("unexpected approval %+v", approval)
 	}
-	if err := s.Decide(ctx, approval.ID, "wrong-hash", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
+	if _, err := s.Decide(ctx, approval.ID, "wrong-hash", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("wrong hash decision = %v", err)
 	}
-	if err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Decision("unknown"), ""); !errors.Is(err, storage.ErrConflict) {
+	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Decision("unknown"), ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("invalid decision error = %v", err)
 	}
-	if err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, ""); err != nil {
+	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Reject, ""); !errors.Is(err, storage.ErrConflict) {
+	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Reject, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("second decision = %v", err)
 	}
 	if err := s.Recover(ctx); err != nil {
@@ -224,7 +224,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Supersede(ctx, pending[0].ID, "old"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Decide(ctx, pending[0].ID, "old", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
+	if _, err := s.Decide(ctx, pending[0].ID, "old", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("superseded decision = %v", err)
 	}
 	task, err = s.Claim(ctx)

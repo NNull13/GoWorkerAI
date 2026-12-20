@@ -53,6 +53,7 @@ func classify(path string) packageRole {
 		{"internal/storage", capability},
 		{"internal/manifest", config},
 		{"internal/daemon", app},
+		{"internal/hub", app},
 		{"internal/platform", platform},
 		{"internal/archtest", testHelper},
 		{"client", public},
@@ -78,7 +79,7 @@ func classify(path string) packageRole {
 	return packageRole{}
 }
 
-func permitsImport(from, to packageRole, target string, standard bool) bool {
+func permitsImport(from, to packageRole, source, target string, standard bool) bool {
 	switch from.class {
 	case domain, platform, public:
 		return standard
@@ -98,6 +99,9 @@ func permitsImport(from, to packageRole, target string, standard bool) bool {
 	case config:
 		return to.class == domain || to.class == capability
 	case app:
+		if source == modulePrefix+"internal/daemon" && target == modulePrefix+"internal/hub" {
+			return true
+		}
 		return to.class == domain || to.class == config || to.class == capability || to.class == platform || to.class == public
 	default:
 		return false
@@ -163,7 +167,7 @@ func TestDependencyRules(t *testing.T) {
 					t.Errorf("%s imports unclassified package %s", pkg.ImportPath, target)
 					continue
 				}
-				if permitsImport(from, to, target, standard[target]) {
+				if permitsImport(from, to, pkg.ImportPath, target, standard[target]) {
 					continue
 				}
 				edge := importEdge{pkg.ImportPath, target}

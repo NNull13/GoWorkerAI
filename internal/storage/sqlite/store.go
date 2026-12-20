@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -257,13 +258,20 @@ func recordFields(ctx context.Context, tx *sql.Tx, task tasks.Task, kind tasks.E
 	return record(ctx, tx, task, kind, data)
 }
 
-// Events returns all committed audit events for a task in sequence order.
-func (s *Store) Events(ctx context.Context, id string) ([]tasks.Event, error) {
+// Events returns committed audit events in sequence order, optionally filtered by kind.
+func (s *Store) Events(ctx context.Context, id string, kinds ...tasks.EventKind) ([]tasks.Event, error) {
 	if _, err := s.Get(ctx, id); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT seq, kind, step, data, created_at
-		FROM events WHERE task_id = ? ORDER BY seq`, id)
+	query := `SELECT seq, kind, step, data, created_at FROM events WHERE task_id = ?`
+	args := []any{id}
+	if len(kinds) > 0 {
+		query += " AND kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ")"
+		for _, kind := range kinds {
+			args = append(args, kind)
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY seq", args...)
 	if err != nil {
 		return nil, err
 	}
