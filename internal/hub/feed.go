@@ -3,7 +3,10 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -106,12 +109,22 @@ func (s *Hub) Events(ctx context.Context, after int64, limit int, wait time.Dura
 }
 
 const (
+	// DefaultMaxOutputBytes bounds captured event stream bytes per step when no
+	// profile override is set (4 MiB).
+	DefaultMaxOutputBytes = 4 << 20
+
 	agentEventLimit     = 500
 	agentToolLimit      = 100
 	agentSampleLimit    = 50
 	agentSampleInterval = 20
 	agentFlushInterval  = 200 * time.Millisecond
 )
+
+type outputLimitError struct{ limit int }
+
+func (e outputLimitError) Error() string {
+	return fmt.Sprintf("output limit reached (%d bytes)", e.limit)
+}
 
 // attemptOutput carries the budget across steps. Usage has its own slot and
 // is appended before the attempt closes so a delivered cursor stays immutable.
@@ -181,13 +194,24 @@ func (a *attemptOutput) persist(ctx context.Context, events []tasks.Event) {
 }
 
 type stepOutput struct {
-	attempt *attemptOutput
-	id      string
-	index   int
+	attempt        *attemptOutput
+	id             string
+	index          int
+	maxOutputBytes int
 
-	mu          sync.Mutex
-	pending     []agentObservation
-	lastMessage bool
+	mu            sync.Mutex
+	pending       []agentObservation
+	lastMessage   bool
+	capturedBytes int
+	capExceeded   bool
+	cancel        context.CancelCauseFunc
+}
+
+func (s *stepOutput) outputLimit() int {
+	if s.maxOutputBytes <= 0 {
+		return DefaultMaxOutputBytes
+	}
+	return s.maxOutputBytes
 }
 
 type agentObservation struct {
@@ -209,6 +233,19 @@ type agentPayload struct {
 }
 
 func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.Step) (agents.Result, error) {
+	runCtx, cancel := context.WithCancelCause(ctx)
+	s.mu.Lock()
+	s.cancel = cancel
+	s.capturedBytes = 0
+	s.capExceeded = false
+	s.mu.Unlock()
+	defer func() {
+		cancel(nil)
+		s.mu.Lock()
+		s.cancel = nil
+		s.mu.Unlock()
+	}()
+
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -224,31 +261,61 @@ func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.St
 			}
 		}
 	}()
-	result, err := agent.Run(ctx, step, s.observe)
+	result, err := agent.Run(runCtx, step, s.observe)
 	close(stop)
 	<-done
+	s.mu.Lock()
+	exceeded := s.capExceeded
+	limit := s.outputLimit()
+	s.mu.Unlock()
+	if exceeded {
+		limitErr := outputLimitError{limit: limit}
+		appendLogNote(step.LogPath, fmt.Sprintf("\n[%s: stream stopped]\n", limitErr.Error()))
+		if errors.Is(err, agents.ErrUncertain) {
+			return result, fmt.Errorf("%w: %v", err, limitErr)
+		}
+		return result, limitErr
+	}
 	return result, err
 }
 
 func (s *stepOutput) observe(event agents.Event) {
-	s.attempt.observe(event)
 	kind := agentEventKind(event.Kind)
 	if kind == "" {
 		return
 	}
+	s.mu.Lock()
+	if kind == tasks.AgentUsage {
+		s.attempt.observe(event)
+		s.attempt.usage = &usageObservation{stepID: s.id, step: s.index, usage: event.Usage}
+		s.mu.Unlock()
+		return
+	}
+	if s.capExceeded {
+		s.mu.Unlock()
+		return
+	}
+	n := eventBytes(event)
+	limit := s.outputLimit()
+	if limit > 0 && s.capturedBytes+n > limit {
+		s.capExceeded = true
+		cancel := s.cancel
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel(outputLimitError{limit: limit})
+		}
+		return
+	}
+	s.capturedBytes += n
+	s.attempt.observe(event)
 	payload := agentPayload{
 		AttemptID: s.attempt.task.AttemptID, StepID: s.id,
 		Text: event.Text, Tool: event.Tool, CallID: event.CallID,
 		Path: event.Path, Change: event.Change, SessionID: event.SessionID,
 	}
-	s.mu.Lock()
 	defer s.mu.Unlock()
 	consecutive := s.lastMessage
 	s.lastMessage = false
-	if kind == tasks.AgentUsage {
-		s.attempt.usage = &usageObservation{stepID: s.id, step: s.index, usage: event.Usage}
-		return
-	}
 	if kind == tasks.AgentMessage && consecutive && len(s.pending) > 0 {
 		last := &s.pending[len(s.pending)-1].payload
 		if len(last.Text) < storage.MaxAgentEventBytes && !last.Truncated {
@@ -264,6 +331,23 @@ func (s *stepOutput) observe(event agents.Event) {
 	payload.clip(storage.MaxAgentEventBytes)
 	s.pending = append(s.pending, agentObservation{kind, payload})
 	s.lastMessage = kind == tasks.AgentMessage
+}
+
+func eventBytes(event agents.Event) int {
+	return len(event.Text) + len(event.Tool) + len(event.CallID) +
+		len(event.Path) + len(event.Change) + len(event.SessionID)
+}
+
+func appendLogNote(path, note string) {
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString(note)
 }
 
 func (s *stepOutput) flush(ctx context.Context) {
