@@ -96,3 +96,15 @@ func TestLog(t *testing.T) {
 		t.Fatalf("hang log: %q", data)
 	}
 }
+
+func TestQuotaEndsStepWithResult(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	res, err := New(Config{SessionID: "s-1", Quota: &agents.QuotaError{ResumeAt: at}}).Run(context.Background(), agents.Step{}, nil)
+	var quota *agents.QuotaError
+	if !errors.Is(err, agents.ErrQuota) || !errors.As(err, &quota) || !quota.ResumeAt.Equal(at) {
+		t.Fatalf("err = %v", err)
+	}
+	if res.SessionID != "s-1" || !res.Usage.Known {
+		t.Fatalf("result = %+v", res)
+	}
+}
