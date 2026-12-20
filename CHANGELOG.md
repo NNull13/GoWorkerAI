@@ -10,11 +10,14 @@ User-visible changes on `develop`.
 - Added in-memory operator actions (`approve`, `reject` with required reason, `cancel`, and `resume`) to the desktop fixture preview, keeping the full approval `subject_hash` visible and mapping API error codes to plain-word messages.
 - Added strict YAML and JSON configuration, immutable revisions, and confirmation before publishing changes to execution authority.
 - Added approval gates bound to the reviewed workspace evidence, plus task inspection, cancellation, and recovery.
-- Added a no-credentials fake runner and a Codex CLI adapter. The adapter has fixture coverage. A smoke run with the installed Codex CLI is still pending.
+- Added a no-credentials fake agent and a Codex CLI adapter. Its tests replay recorded Codex failure runs; a successful end-to-end Codex run is still pending.
 - Fixed Codex workspace-mode selection and executable lookup in `doctor`.
-- Raised the minimum Go version to 1.27 and upgraded dependencies, including `modernc.org/sqlite` 1.64 and `golang.org/x/crypto` 0.62.
+- Building from source now requires Go 1.27 or later.
 - Added `goworker init`, which writes a starter manifest for the current Git repository with `fix-issue`, `write-tests`, and `review-only` workflows. Example workflows are in `examples/`.
-- Added `config apply --expect current`. `approvals show` now prints the exact `approve` and `reject` commands on stderr.
-- Workspace evidence now enforces its 4 MiB capture limit. A larger diff fails the step instead of being stored in full.
+- Added `config apply --expect current`, which keeps compare-and-set: a publish between the read and the write fails with `REVISION_CONFLICT`. `approvals show` prints the exact `approve` and `reject` commands on stderr, including `--state-dir` when you passed it.
+- `goworker init --force` replaces the manifest atomically and refuses to overwrite a symbolic link or a non-regular file. `init` reports a missing directory separately from a directory outside Git, and includes Git's own message.
+- A Codex profile with `native.shell: none` fails validation with a hint to use `read-only` or `workspace`; other unsupported shell modes list the accepted modes.
+- Workspace evidence now enforces its 4 MiB capture limit. A larger diff fails the task instead of being stored in full.
+- Git worktree commands and repository hooks now run with the allowlisted environment and are stopped as a process group, so hooks never see the daemon's other environment variables.
 - Error messages from agent runs now start with the adapter name (`codex:`, `command:`) instead of `runner:`.
-- CI now runs `govulncheck` and builds and tests the desktop app on macOS. Added a GoReleaser configuration for macOS and Linux release archives with checksums.
+- Install docs now cover building from a `develop` checkout and `go install …@develop`; `@latest` works after the first tagged release. Release archives will be published for macOS and Linux (amd64 and arm64) with checksums.

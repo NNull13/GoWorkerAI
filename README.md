@@ -10,7 +10,7 @@ The MVP is in progress on `develop`.
 | --- | --- | --- |
 | Daemon, CLI, SQLite store | Implemented | Durable FIFO and a single active task. |
 | Configuration and revisions | Implemented | See [Configuration](docs/CONFIGURATION.md). |
-| Fake runner and approval gates | Implemented | The smoke flow below runs without credentials. |
+| Fake agent and approval gates | Implemented | The smoke flow below runs without credentials. |
 | Codex CLI adapter | Fixture-tested | A smoke run with the installed CLI is pending. |
 | Desktop | Read-only fixture preview | See the [macOS desktop guide](desktop/README.md). |
 | Legacy v1 (repository root) | Preserved | Separate from the v2 CLI. |
