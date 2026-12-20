@@ -84,6 +84,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Implemented |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
+| `GET /team` | Team roster sorted by name with profile, adapter, model, access, network, tools, MCP server names (never env or args), skills, and 7-day usage (`null` when unknown). | Implemented |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | Implemented |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Implemented |
 | `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Implemented |
@@ -94,6 +95,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /agent/v1/tasks` | Submit a follow-up task in the same project (`source: agent/<task_id>`, limit 3). | Implemented |
 | `GET /agent/v1/tasks/{id}` | Status of the calling task or its follow-ups (404 otherwise). | Implemented |
 | `POST /agent/v1/notes` | Append `{text}` (max 4 KiB) as an `agent_note` event on the calling task. | Implemented |
+| `GET /agent/v1/team` | List team members with only `{name, role, description}`. Never exposes profiles, tools, MCP servers, skills, models, or usage. | Implemented |
 
 ### Recovery
 

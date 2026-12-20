@@ -23,6 +23,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		Projects:    make(map[string]workflows.Project, len(c.Projects)),
 		Profiles:    make(map[string]workflows.Profile, len(c.Profiles)),
 		Workflows:   make(map[string]workflows.Workflow, len(c.Workflows)),
+		Team:        make(map[string]workflows.TeamMember, len(c.Team)),
 	}
 	for _, tool := range c.Tools {
 		d, err := tool.domain()
@@ -81,6 +82,15 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 
 	for _, id := range sortedKeys(c.Workflows) {
 		cat.Workflows[id] = c.Workflows[id].domain(id)
+	}
+	for _, name := range sortedKeys(c.Team) {
+		m := c.Team[name]
+		cat.Team[name] = workflows.TeamMember{
+			Name:        name,
+			Profile:     m.Profile,
+			Role:        m.Role,
+			Description: m.Description,
+		}
 	}
 	return cat, nil
 }

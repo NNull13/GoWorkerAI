@@ -182,6 +182,7 @@ func (s *Hub) AgentHelp(session AgentSession) (AgentHelpInfo, error) {
 			"task status <id>",
 			"note <text|->",
 			"mcp",
+			"team",
 		},
 	}, nil
 }

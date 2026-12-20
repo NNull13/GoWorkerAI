@@ -89,6 +89,24 @@ button:focus-visible, summary:focus-visible {
 .lang-switch button:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
 .dot { display: inline-block; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
+.view-tabs { display: inline-flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--line); width: 100%; }
+.view-tab {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+.view-tab[aria-selected="true"] { color: var(--green); border-bottom-color: var(--green); }
+.team-panel { overflow: hidden; }
+.team-table-wrap { overflow-x: auto; padding: 0 14px 14px; }
+.team-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+.team-table th, .team-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.team-table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.team-table tbody tr:last-child td { border-bottom: 0; }
+
 main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 42px) 32px; }
 .overview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 18px; flex-wrap: wrap; margin-bottom: 16px; }
 .overview-heading h1 { font-size: 28px; line-height: 1.15; letter-spacing: -.035em; }

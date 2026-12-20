@@ -179,6 +179,7 @@ type Catalog struct {
 	Projects        map[string]Project
 	Profiles        map[string]Profile
 	Workflows       map[string]Workflow
+	Team            map[string]TeamMember
 	ApprovalTimeout time.Duration
 	// Language is the language of agent replies, en or es. Empty means en. It
 	// does not grant authority, so Authority ignores it.

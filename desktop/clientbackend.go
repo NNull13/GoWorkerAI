@@ -122,6 +122,14 @@ func (b *clientBackend) Usage(ctx context.Context, days int) (client.UsageReport
 	return report, b.mapError(err)
 }
 
+func (b *clientBackend) Team(ctx context.Context) (teamView, error) {
+	resp, err := b.api.Team(ctx)
+	if err != nil {
+		return teamView{}, b.mapError(err)
+	}
+	return viewTeam(resp), nil
+}
+
 func (b *clientBackend) CancelTask(ctx context.Context, id string) error {
 	_, err := b.api.CancelTask(ctx, id)
 	return b.mapError(err)

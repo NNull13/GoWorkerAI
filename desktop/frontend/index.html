@@ -28,6 +28,11 @@
       </div>
       <p class="load-status" id="load-status" role="status" data-i18n="load.connecting">Connecting to the daemon…</p>
       <div id="workspace" hidden>
+        <nav class="view-tabs" role="tablist" data-i18n-aria-label="tabs.label">
+          <button type="button" id="tab-work" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-work" data-i18n="tabs.work">Work</button>
+          <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
+        </nav>
+        <div id="panel-work" role="tabpanel" aria-labelledby="tab-work">
         <dl class="hub-stats" data-i18n-aria-label="hub.state">
           <div class="stat"><dt data-i18n="hub.state">Hub state</dt><dd id="hub-state"></dd><dd class="stat-note" id="hub-revision"></dd><dd class="stat-actions"><button type="button" id="resume-button" class="action-button action-primary" hidden data-i18n="hub.resume">Resume hub</button></dd></div>
           <div class="stat"><dt data-i18n="worker.slot">Worker slot</dt><dd id="worker-slot"></dd><dd class="stat-note" id="worker-note"></dd></div>
@@ -122,6 +127,33 @@
           </section>
         </div>
         <p class="sr-only" id="selection-announcement" aria-live="polite"></p>
+        </div>
+        <section id="panel-team" class="panel team-panel" role="tabpanel" aria-labelledby="tab-team" hidden>
+          <div class="queue-heading">
+            <h2 data-i18n="team.heading">Team roster</h2>
+            <p id="team-count"></p>
+          </div>
+          <p id="team-error" class="task-reason" role="alert" hidden></p>
+          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>No team members defined in the active configuration.</p>
+          <div class="team-table-wrap" id="team-table-wrap" hidden>
+            <table class="team-table">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="team.col.name">Name</th>
+                  <th scope="col" data-i18n="team.col.role">Role</th>
+                  <th scope="col" data-i18n="team.col.provider">Provider</th>
+                  <th scope="col" data-i18n="team.col.model">Model</th>
+                  <th scope="col" data-i18n="team.col.access">Access</th>
+                  <th scope="col" data-i18n="team.col.tools">Tools</th>
+                  <th scope="col" data-i18n="team.col.mcp">MCP</th>
+                  <th scope="col" data-i18n="team.col.skills">Skills</th>
+                  <th scope="col" data-i18n="team.col.tokens_7d">Tokens (7d)</th>
+                </tr>
+              </thead>
+              <tbody id="team-body"></tbody>
+            </table>
+          </div>
+        </section>
       </div>
     </main>
   </body>
