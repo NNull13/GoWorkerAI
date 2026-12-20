@@ -21,6 +21,8 @@ const (
 	Failed           Status = "failed"
 	Cancelled        Status = "cancelled"
 	Interrupted      Status = "interrupted"
+	// PausedQuota holds a task after a provider usage limit until ResumeAt.
+	PausedQuota Status = "paused_quota"
 )
 
 // Task is a workflow submission pinned to a configuration revision.
@@ -36,6 +38,8 @@ type Task struct {
 	Status       Status
 	Step         int
 	AttemptID    string
+	ResumeAt     time.Time // PausedQuota: when to queue the task again
+	SessionID    string    // provider session to continue; set while paused or queued after a pause
 	Reason       string
 	Delivery     *Delivery
 	Deduplicated bool
@@ -92,7 +96,9 @@ func CanTransition(from, to Status) bool {
 	case Queued, Ready:
 		return to == Running || to == Cancelled
 	case Running:
-		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted
+		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted || to == PausedQuota
+	case PausedQuota:
+		return to == Queued || to == Cancelled || to == Failed
 	case Cancelling:
 		return to == Cancelled || to == Interrupted
 	case AwaitingApproval:
