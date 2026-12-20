@@ -4,7 +4,9 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
-- Added a read-only Claude Code adapter (`adapter: claude`). It runs with `Read`, `Grep`, and `Glob` only, and `doctor` reports its version and sign-in state. Its tests replay recorded Claude Code runs.
+- Profiles now set `access` (`read_only`, `edit`, or `edit_and_run`; default `read_only`) and `network` (default `false`) instead of `native.shell`, and each adapter maps them to its own CLI controls or rejects the pair it cannot enforce. A manifest that still sets `native.shell` fails validation, so publishing an existing manifest needs the new fields. The authority hash changed, so `config apply` asks for confirmation once for workflows that run agent steps. `doctor` prints each profile's access, network, and flags.
+- The Claude Code adapter now supports `edit` and `edit_and_run` (inside Claude Code's command sandbox) and confines its file tools to the workspace.
+- Added a Claude Code adapter (`adapter: claude`). `doctor` reports its version and sign-in state. Its tests replay recorded Claude Code runs.
 - Completed workflows with changes leave a local `goworker/<task_id>` branch. `status` and `watch` show the delivered branch and commit.
 - Added `goworker service` to install, inspect, and remove the background daemon on macOS and Linux.
 - Added the local `goworker` daemon and CLI, with a durable FIFO queue and one active task at a time.
@@ -22,7 +24,6 @@ User-visible changes on `develop`.
 - Added `goworker init`, which writes a starter manifest for the current Git repository with `fix-issue`, `write-tests`, and `review-only` workflows. Example workflows are in `examples/`.
 - Added `config apply --expect current`, which keeps compare-and-set: a publish between the read and the write fails with `REVISION_CONFLICT`. `approvals show` prints the exact `approve` and `reject` commands on stderr, including `--state-dir` when you passed it.
 - `goworker init --force` replaces the manifest atomically and refuses to overwrite a symbolic link or a non-regular file. `init` reports a missing directory separately from a directory outside Git, and includes Git's own message.
-- A Codex profile with `native.shell: none` fails validation with a hint to use `read-only` or `workspace`; other unsupported shell modes list the accepted modes.
 - Workspace evidence now enforces its 4 MiB capture limit. A larger diff fails the task instead of being stored in full.
 - Git worktree commands and repository hooks now run with the allowlisted environment and are stopped as a process group, so hooks never see the daemon's other environment variables.
 - Error messages from agent runs now start with the adapter name (`codex:`, `command:`) instead of `runner:`.
