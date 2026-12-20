@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package fake is an agent adapter that starts no process. Its output derives
 // only from the prompt unless configured, so tests and dry runs need no
 // credentials.
