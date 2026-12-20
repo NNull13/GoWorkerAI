@@ -4,6 +4,10 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added provider connection and active quota reports to the control socket.
+
+- Include structured authority changes in configuration confirmation errors.
+
 - Added desktop routes to read and publish the configuration.
 - Replaced the read-only desktop Team table with editable member cards and a side drawer for adding and editing team members and profiles, including authority confirmation, revision conflict reload, and inline validation errors (EN/ES).
 - Reorganized the desktop home into Home, Team and Usage & Settings, with a New task dialog and tasks grouped by what needs attention; task detail now shows step progress, a plain summary in local time, a colored diff, and collapsed technical details.

@@ -27,7 +27,8 @@ import (
 func daemonDeps(stateDir string) serveDeps {
 	registry := newRegistry()
 	return serveDeps{
-		Dir: stateDir,
+		Dir:            stateDir,
+		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": codex.Connection, "claude": claude.Connection, "antigravity": antigravity.Connection},
 		NewBrokerForHub: func(getHub func() *hub.Hub) func(workflows.Catalog, tools.Auditor) *tools.Broker {
 			return func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
 				return tools.New(c, map[string]tools.Runner{

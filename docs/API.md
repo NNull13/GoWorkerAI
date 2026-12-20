@@ -27,7 +27,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `FEEDBACK_INVALID` | 400 | 2 | Requesting changes needs nonblank feedback of at most 8 KiB. |
 | `NOT_FOUND` | 404 | 3 | The task, approval, or configuration is missing. |
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
-| `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation. |
+| `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries. |
 | `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
 | `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. A changed workspace supersedes the pending approval. |
 | `POLICY_CHANGED` | 409 | 4 | Execution authority changed and the approval was superseded. |
@@ -177,3 +177,7 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 ```
 
 `paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. It is the running or cancelling task; when none runs, the oldest awaiting-approval or ready task. Only a running or cancelling task holds the execution slot. A waiting approval does not, and a queued task of another project can run while it waits. A project has at most one unfinished task. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold the slot. `revision` is the active configuration ID or `null` before the first publication.
+
+## Provider connections
+
+`GET /providers` returns `checked_at` and a `providers` array ordered as codex, claude, antigravity, and fake. Each row contains `id`, `installed`, nullable `version`, `auth`, nullable `login_command`, and `quota`. Available quota has only `state`; an active pause also has `exhausted_at`, `renews_at`, and `reason`. Times are UTC. Connection results are cached for 60 seconds; quota is read on each request. `refresh=1` requests a fresh connection check, subject to a five-second cooldown. Other query parameters are rejected. Responses have `Cache-Control: no-store`.
