@@ -1,0 +1,4 @@
+name: overflow
+workflow: issue
+check: go test ./...
+timeout: 2m

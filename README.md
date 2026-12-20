@@ -43,6 +43,7 @@ go run ./cmd/goworker --state-dir DIR cancel TASK
 go run ./cmd/goworker --state-dir DIR recover show|discard|keep|retry TASK
 go run ./cmd/goworker --state-dir DIR resume [--force]
 go run ./cmd/goworker --state-dir DIR usage [--days N]
+go run ./cmd/goworker --state-dir DIR eval run WORKFLOW --profile P [--cases DIR] [--out FILE]
 go run ./cmd/goworker --state-dir DIR storage stats
 go run ./cmd/goworker --state-dir DIR storage prune [--older-than DURATION] [--max-bytes N] [--dry-run]
 go run ./cmd/goworker --state-dir DIR doctor [FILE]
@@ -64,6 +65,7 @@ go run ./cmd/goworker --state-dir DIR request-changes ID --hash HASH (--feedback
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
 - `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).
+- `eval list` lists the local golden cases; `eval run` evaluates an approval-free workflow against them. See [Workflow evaluation](docs/EVALS.md).
 - `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
 - `storage stats` reports artifact disk usage (total bytes, file count, eligible bytes, protected bytes) as JSON. `storage prune` deletes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `--older-than` first, then the oldest remaining eligible files until total bytes do not exceed `--max-bytes`. Pass `--dry-run` to preview deletions without modifying files or audit events. See [Storage retention](docs/API.md#storage-retention).
 - `recover show TASK` reports the kept worktree, whether it has uncommitted changes (or why that is unknown), recent events, process-group state, and available actions. `recover discard TASK` removes the worktree; `recover keep TASK` commits its contents on `goworker/TASK-recovered` using the project Git identity and removes the worktree; `recover retry TASK` queues a new task with the same workflow, project, and inputs. Each choice reconciles the old task. Review possible orphan processes: the recorded process-group state can be `unknown`. `resume` refuses while any interruption is unreconciled; `resume --force` overrides that check and records the override.

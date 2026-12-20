@@ -40,6 +40,9 @@ func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|request-changes|recover|resume|usage|agent")
 	}
+	if args[0] == "eval" && len(args) > 1 && args[1] == "list" {
+		return evalCommand(ctx, nil, "", args[1:], os.Stdout)
+	}
 	if isOfflineCommand(args) {
 		return runCommand(ctx, nil, args, "")
 	}
@@ -62,6 +65,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	connection := client.New(client.SocketPath(stateDir))
 	defer connection.CloseIdleConnections()
+	if args[0] == "eval" {
+		return evalCommand(ctx, connection, stateDir, args[1:], os.Stdout)
+	}
 	if args[0] == "service" {
 		return serviceCommand(ctx, connection, args[1:], stateDir, os.Stdout, userServiceManager)
 	}
