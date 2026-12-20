@@ -34,16 +34,45 @@ type inputField struct {
 }
 
 func (b *clientBackend) config(ctx context.Context) (activeCatalog, error) {
+	return b.configForRevision(ctx, "")
+}
+
+func (b *clientBackend) configForRevision(ctx context.Context, expectedID string) (activeCatalog, error) {
+	if expectedID != "" {
+		b.catalogMu.Lock()
+		if b.cachedRev == expectedID {
+			cached := b.cachedForm
+			b.catalogMu.Unlock()
+			return cached, nil
+		}
+		b.catalogMu.Unlock()
+	}
 	revision, err := b.api.GetConfig(ctx)
-	if errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
+	if errors.Is(err, &client.APIError{StatusCode: http.StatusNotFound}) ||
+		errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
 		return activeCatalog{}, nil
 	}
 	if err != nil {
 		return activeCatalog{}, b.mapError(err)
 	}
+	if revision.ID != "" {
+		b.catalogMu.Lock()
+		if b.cachedRev == revision.ID {
+			cached := b.cachedForm
+			b.catalogMu.Unlock()
+			return cached, nil
+		}
+		b.catalogMu.Unlock()
+	}
 	var cfg activeCatalog
 	if err := json.Unmarshal(revision.Data, &cfg); err != nil {
 		return activeCatalog{}, &apiError{status: http.StatusInternalServerError, Code: "CONFIG_INVALID", Message: "could not read the active workflow catalog"}
+	}
+	if revision.ID != "" {
+		b.catalogMu.Lock()
+		b.cachedRev = revision.ID
+		b.cachedForm = cfg
+		b.catalogMu.Unlock()
 	}
 	return cfg, nil
 }
