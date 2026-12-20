@@ -58,10 +58,18 @@ func (t *Tail) String() string {
 	return s
 }
 
-// Clip keeps the last bytes of s so that the result fits in n bytes.
+// Clip keeps the last bytes of s so that the result fits in n bytes. When n
+// cannot hold the ellipsis, it keeps only the last n bytes without it; a
+// non-positive n yields an empty string.
 func Clip(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	if n <= 0 {
+		return ""
+	}
+	if n < len(ellipsis) {
+		return strings.ToValidUTF8(s[len(s)-n:], "")
 	}
 	return ellipsis + strings.ToValidUTF8(s[len(s)-(n-len(ellipsis)):], "")
 }
