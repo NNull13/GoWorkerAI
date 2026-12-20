@@ -10,7 +10,6 @@ import (
 	"syscall"
 
 	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/daemon"
 )
 
 func main() {
@@ -51,9 +50,9 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if args[0] == "serve" && len(args) == 1 {
-		return daemon.Serve(ctx, daemonDeps(stateDir))
+		return serve(ctx, daemonDeps(stateDir))
 	}
-	connection := client.New(daemon.SocketPath(stateDir))
+	connection := client.New(client.SocketPath(stateDir))
 	defer connection.CloseIdleConnections()
 	if args[0] == "service" {
 		return serviceCommand(ctx, connection, args[1:], stateDir, os.Stdout, userServiceManager)

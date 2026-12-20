@@ -1,4 +1,4 @@
-package daemon
+package main
 
 import (
 	"testing"
@@ -15,7 +15,7 @@ func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
   "projects": {"p": {"root": "/srv/p", "check": {"argv": ["/usr/bin/true"]}}},
   "profiles": {"a": {"adapter": "fake", "instructions": "x"}},
   "workflows": {"w": {"projects": ["p"], "steps": [{"id": "s", "type": "agent", "profile": "a"}]}}
-}`), testAdapters())
+}`), manifestAdapters())
 	if err != nil {
 		t.Fatal(err)
 	}

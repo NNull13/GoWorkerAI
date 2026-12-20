@@ -8,9 +8,9 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/goworker` | Composition root: builds `daemon.Deps` (store opener, Git workspace, agent registry, adapter specs) and starts the daemon. Runs local configuration checks, and translates operator requests into client calls and exit codes. |
-| `client` | Typed Go client for the Unix control socket. |
-| `internal/daemon` | Owns the state-directory lock and Unix socket. Wires the hub and serves HTTP. Handlers send mutations to the hub and use `storage.Reader` for queries. |
+| `cmd/goworker` | Composition root: wires adapters and the hub, owns the state-directory lock and Unix socket, and manages daemon startup and shutdown. Runs local configuration checks, and translates operator requests into client calls and exit codes. |
+| `client` | Typed Go client for the Unix control socket and the source of its JSON request and response types. |
+| `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and single-task scheduling and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
@@ -28,7 +28,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 - Keep the public `client` independent of `internal/`. Preserve the [wire contract](API.md) across refactors.
 - Define small interfaces where the consuming code needs them. Introduce an adapter boundary with its first use. Wire dependencies at startup and put shared code in a package named for its responsibility.
 
-`cmd/goworker` is the only place that names concrete adapters. It passes the SQLite opener, the Git workspace, the agent registry's constructor, and the registry's manifest specs to `daemon.Serve` as `daemon.Deps`, and it validates manifests and runs `doctor` from the same registry entries. Tests build `Deps` explicitly.
+`cmd/goworker` is the only place that names concrete adapters. It wires the SQLite store, Git workspace, agent registry's constructor, and registry's manifest specs into the hub. It serves `api.NewHandler` on the control socket and uses the same registry entries for manifest validation and `doctor`.
 
 A daemon owns its private state directory through an exclusive process lock. It waits for the hub to recover orphaned attempts before serving requests. The hub scheduler selects work and runs steps serially. SQLite commits state changes and their audit events together before clients get success.
 
@@ -40,7 +40,7 @@ For imports between GoWorkerAI packages, apply these rules to production code.
 2. Capability packages (`internal/agents`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
 3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.
-5. Application packages (`internal/hub` and `internal/daemon`) may import domain, configuration, capability and platform packages, and the public `client`. The daemon may also import the hub.
+5. Application packages (`internal/hub` and `internal/api`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` may also import the hub.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.
 7. The public `client` may import only the Go standard library.
 8. The composition root (`cmd/goworker`) may import any package.

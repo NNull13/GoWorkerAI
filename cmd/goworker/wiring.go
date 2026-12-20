@@ -8,7 +8,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
-	"github.com/NNull13/GoWorkerAI/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
@@ -16,11 +15,11 @@ import (
 )
 
 // daemonDeps is the composition root: it picks the adapters the daemon runs on.
-func daemonDeps(stateDir string) daemon.Deps {
+func daemonDeps(stateDir string) serveDeps {
 	registry := newRegistry()
-	return daemon.Deps{
+	return serveDeps{
 		Dir: stateDir,
-		OpenStore: func(path string) (daemon.Store, error) {
+		OpenStore: func(path string) (daemonStore, error) {
 			store, err := sqlite.Open(path)
 			if err != nil {
 				return nil, err

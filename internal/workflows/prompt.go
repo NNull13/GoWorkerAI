@@ -3,6 +3,7 @@ package workflows
 import "encoding/json"
 
 // StepEvidence is the captured handoff from a completed workflow step.
+// JSON tags define the canonical bytes of step evidence; changing them changes stored audit data and approval hashes.
 type StepEvidence struct {
 	Step     string `json:"step"`
 	Snapshot string `json:"snapshot"`
@@ -19,6 +20,7 @@ func Prompt(instructions string, step Step, inputs json.RawMessage, evidence map
 			refs = append(refs, value)
 		}
 	}
+	// JSON tags define the canonical bytes of the prompt data section; changing them changes the prompt sent to the agent.
 	data, _ := json.Marshal(struct {
 		Inputs   json.RawMessage `json:"inputs"`
 		Evidence []StepEvidence  `json:"evidence,omitempty"`

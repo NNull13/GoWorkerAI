@@ -18,6 +18,7 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 	if !ok || !w.AllowsProject(project) {
 		return "", false
 	}
+	// JSON tags define the canonical bytes of the approval timeout; changing them changes the workflow authority hash.
 	fields := []any{projectAuthority(p), struct {
 		Timeout string `json:"timeout,omitempty"`
 	}{cat.ApprovalTimeout.String()}}
@@ -35,14 +36,14 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 	return fmt.Sprintf("%x", sha256.Sum256(data)), true
 }
 
-// Keep the original JSON field order, omission rules, and duration strings.
-// Stored approval subjects must still match after a daemon upgrade.
+// JSON tags define the canonical bytes of the project check command; changing them changes the workflow authority hash.
 type authorityCommand struct {
 	Argv    []string `json:"argv,omitempty"`
 	Timeout string   `json:"timeout,omitempty"`
 }
 
 func projectAuthority(p Project) any {
+	// JSON tags define the canonical bytes of project authority; changing them changes the workflow authority hash.
 	value := struct {
 		Root  string           `json:"root"`
 		Check authorityCommand `json:"check,omitzero"`
@@ -54,6 +55,7 @@ func projectAuthority(p Project) any {
 }
 
 func profileAuthority(p Profile) []any {
+	// JSON tags define the canonical bytes of native shell settings; changing them changes the workflow authority hash.
 	native := struct {
 		Shell string `json:"shell,omitempty"`
 	}{p.Shell}

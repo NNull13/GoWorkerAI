@@ -1,4 +1,4 @@
-package daemon
+package main
 
 import (
 	"bytes"
@@ -13,17 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
-	gitworkspace "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
 )
 
 func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 	d := startDaemonTest(t)
 	revision := d.publish(t, "none", "demo", "Implement the request.")
 	first := d.submit(t, "first", "first request")
-	first = d.awaitTask(t, first.ID, tasks.AwaitingApproval)
+	first = d.awaitTask(t, first.ID, client.TaskAwaitingApproval)
 	pending := d.pendingApproval(t, first.ID)
 	var subject tasks.Subject[workflows.StepEvidence]
 	if err := json.Unmarshal(pending.Subject, &subject); err != nil {
@@ -40,19 +39,19 @@ func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 	if second.Seq <= first.Seq {
 		t.Fatalf("first seq = %d, second seq = %d", first.Seq, second.Seq)
 	}
-	d.awaitTask(t, second.ID, tasks.Queued)
+	d.awaitTask(t, second.ID, client.TaskQueued)
 	events := d.events(t, second.ID)
 	if len(events) != 1 || events[0].Kind != "queued" {
 		t.Fatalf("events for blocked task = %+v", events)
 	}
 
 	d.call(t, http.MethodPost, "/approvals/"+pending.ID,
-		decisionRequest{Approve: true, Hash: pending.Hash}, http.StatusOK, nil)
-	done := d.awaitTask(t, first.ID, tasks.Succeeded)
+		client.DecideApprovalRequest{Approve: true, Hash: pending.Hash}, http.StatusOK, nil)
+	done := d.awaitTask(t, first.ID, client.TaskSucceeded)
 	if done.Delivery != nil || done.Reason != "no changes to deliver" {
 		t.Fatalf("unchanged task = %+v", done)
 	}
-	d.awaitTask(t, second.ID, tasks.AwaitingApproval)
+	d.awaitTask(t, second.ID, client.TaskAwaitingApproval)
 	events = d.events(t, first.ID)
 	var firstSucceeded int64
 	var firstAttempts int
@@ -85,8 +84,8 @@ func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 
 func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	d := startDaemonTest(t)
-	var problem apiError
-	d.call(t, http.MethodPost, "/tasks", submitRequest{
+	var problem client.ErrorResponse
+	d.call(t, http.MethodPost, "/tasks", client.SubmitTaskRequest{
 		Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":"original"}`), Key: "stable",
 	}, http.StatusBadRequest, &problem)
 	if problem.Code != "NO_ACTIVE_CONFIG" {
@@ -94,18 +93,18 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	}
 	initial := d.publish(t, "none", "demo", "Initial instructions.")
 	first := d.submit(t, "stable", "original")
-	d.awaitTask(t, first.ID, tasks.AwaitingApproval)
+	d.awaitTask(t, first.ID, client.TaskAwaitingApproval)
 	next := d.publish(t, initial.ID, "replacement", "Updated instructions.")
 	if next.ID == initial.ID {
 		t.Fatalf("publishing different configuration retained revision %q", next.ID)
 	}
-	d.call(t, http.MethodPost, "/config", publishRequest{
+	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{
 		Expected: initial.ID, Confirm: true, Config: d.manifest(t, "replacement", "Obsolete draft."),
 	}, http.StatusConflict, &problem)
 	if problem.Code != "REVISION_CONFLICT" {
 		t.Fatalf("stale apply code = %q", problem.Code)
 	}
-	var active tasks.Revision
+	var active client.Revision
 	d.call(t, http.MethodGet, "/config", nil, http.StatusOK, &active)
 	if active.ID != next.ID {
 		t.Fatalf("active revision = %q, want %q", active.ID, next.ID)
@@ -114,13 +113,13 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	if duplicate.ID != first.ID || duplicate.Seq != first.Seq || duplicate.Revision != initial.ID || !duplicate.Deduplicated {
 		t.Fatalf("deduplicated task = %+v, original = %+v", duplicate, first)
 	}
-	d.call(t, http.MethodPost, "/tasks", submitRequest{
+	d.call(t, http.MethodPost, "/tasks", client.SubmitTaskRequest{
 		Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":"changed"}`), Key: "stable",
 	}, http.StatusConflict, &problem)
 	if problem.Code != "IDEMPOTENCY_CONFLICT" {
 		t.Fatalf("changed request code = %q", problem.Code)
 	}
-	var listed []tasks.Task
+	var listed []client.Task
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &listed)
 	if len(listed) != 1 || listed[0].ID != first.ID {
 		t.Fatalf("admitted listed = %+v", listed)
@@ -131,19 +130,19 @@ func TestDaemonDeniesApprovalAfterWorkspaceChanges(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Implement the request.")
 	task := d.submit(t, "evidence", "review this work")
-	d.awaitTask(t, task.ID, tasks.AwaitingApproval)
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 	approval := d.pendingApproval(t, task.ID)
 	path := filepath.Join(d.state, "workspaces", task.ID, "README.md")
 	if err := os.WriteFile(path, []byte("changed after review\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var problem apiError
+	var problem client.ErrorResponse
 	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
-		decisionRequest{Approve: true, Hash: approval.Hash}, http.StatusConflict, &problem)
+		client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusConflict, &problem)
 	if problem.Code != "EVIDENCE_CHANGED" {
 		t.Fatalf("changed evidence code = %q", problem.Code)
 	}
-	var stored tasks.Approval
+	var stored client.Approval
 	d.call(t, http.MethodGet, "/approvals/"+approval.ID, nil, http.StatusOK, &stored)
 	if stored.State == "approved" {
 		t.Fatalf("stale approval accepted: %+v", stored)
@@ -207,11 +206,11 @@ func (d *daemonTestClient) start(t *testing.T) {
 	done := make(chan struct{})
 	var serveErr error
 	go func() {
-		serveErr = Serve(ctx, testDeps(d.state))
+		serveErr = serve(ctx, daemonDeps(d.state))
 		close(done)
 	}()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", SocketPath(d.state))
+		return (&net.Dialer{}).DialContext(ctx, "unix", client.SocketPath(d.state))
 	}}
 	d.Client = &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	d.stop = func() {
@@ -281,11 +280,11 @@ func (d *daemonTestClient) manifest(t *testing.T, workflow, instructions string)
 	return data
 }
 
-func (d *daemonTestClient) publish(t *testing.T, expected, workflow, instructions string) tasks.Revision {
+func (d *daemonTestClient) publish(t *testing.T, expected, workflow, instructions string) client.Revision {
 	t.Helper()
-	var revision tasks.Revision
+	var revision client.Revision
 	d.call(t, http.MethodPost, "/config",
-		publishRequest{Expected: expected, Confirm: true, Config: d.manifest(t, workflow, instructions)},
+		client.PublishConfigRequest{Expected: expected, Confirm: true, Config: d.manifest(t, workflow, instructions)},
 		http.StatusOK, &revision)
 	if revision.ID == "" {
 		t.Fatal("publication returned an empty revision")
@@ -293,14 +292,14 @@ func (d *daemonTestClient) publish(t *testing.T, expected, workflow, instruction
 	return revision
 }
 
-func (d *daemonTestClient) submit(t *testing.T, key, issue string) tasks.Task {
+func (d *daemonTestClient) submit(t *testing.T, key, issue string) client.Task {
 	t.Helper()
 	inputs, err := json.Marshal(map[string]string{"issue": issue})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var task tasks.Task
-	d.call(t, http.MethodPost, "/tasks", submitRequest{Workflow: "demo", Project: "sandbox", Key: key, Inputs: inputs},
+	var task client.Task
+	d.call(t, http.MethodPost, "/tasks", client.SubmitTaskRequest{Workflow: "demo", Project: "sandbox", Key: key, Inputs: inputs},
 		http.StatusOK, &task)
 	if task.ID == "" {
 		t.Fatal("submission returned an empty task ID")
@@ -308,18 +307,18 @@ func (d *daemonTestClient) submit(t *testing.T, key, issue string) tasks.Task {
 	return task
 }
 
-func (d *daemonTestClient) awaitTask(t *testing.T, id string, status tasks.Status) tasks.Task {
+func (d *daemonTestClient) awaitTask(t *testing.T, id string, status client.TaskStatus) client.Task {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	var task tasks.Task
+	var task client.Task
 	for time.Now().Before(deadline) {
-		task = tasks.Task{}
+		task = client.Task{}
 		d.call(t, http.MethodGet, "/tasks/"+id, nil, http.StatusOK, &task)
 		if task.Status == status {
 			return task
 		}
 		switch task.Status {
-		case tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted:
+		case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled, client.TaskInterrupted:
 			t.Fatalf("task %s terminated as %s while waiting for %s: %s", id, task.Status, status, task.Reason)
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -328,9 +327,9 @@ func (d *daemonTestClient) awaitTask(t *testing.T, id string, status tasks.Statu
 	return task
 }
 
-func (d *daemonTestClient) pendingApproval(t *testing.T, id string) tasks.Approval {
+func (d *daemonTestClient) pendingApproval(t *testing.T, id string) client.Approval {
 	t.Helper()
-	var approvals []tasks.Approval
+	var approvals []client.Approval
 	d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &approvals)
 	if len(approvals) != 1 || approvals[0].TaskID != id || approvals[0].State != "pending" {
 		t.Fatalf("pending approvals for %s = %+v", id, approvals)
@@ -338,9 +337,9 @@ func (d *daemonTestClient) pendingApproval(t *testing.T, id string) tasks.Approv
 	return approvals[0]
 }
 
-func (d *daemonTestClient) events(t *testing.T, id string) []tasks.Event {
+func (d *daemonTestClient) events(t *testing.T, id string) []client.Event {
 	t.Helper()
-	var events []tasks.Event
+	var events []client.Event
 	d.call(t, http.MethodGet, "/tasks/"+id+"/events", nil, http.StatusOK, &events)
 	return events
 }
@@ -378,30 +377,5 @@ func (d *daemonTestClient) call(t *testing.T, method, path string, body any, sta
 		if err := json.Unmarshal(payload, result); err != nil {
 			t.Fatalf("decode %s %s: %v\n%s", method, path, err, payload)
 		}
-	}
-}
-
-// testDeps wires the daemon to the real adapters, as cmd/goworker does.
-func testDeps(dir string) Deps {
-	return Deps{
-		Dir: dir,
-		OpenStore: func(path string) (Store, error) {
-			store, err := sqlite.Open(path)
-			if err != nil {
-				return nil, err
-			}
-			return store, nil
-		},
-		Workspace: gitworkspace.New(),
-		NewAgent:  testRegistry().New,
-		Specs:     testAdapters(),
-	}
-}
-
-func TestServeRequiresDependencies(t *testing.T) {
-	deps := testDeps(t.TempDir())
-	deps.NewAgent = nil
-	if err := Serve(context.Background(), deps); err == nil {
-		t.Fatal("Serve accepted missing dependencies")
 	}
 }

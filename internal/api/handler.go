@@ -1,4 +1,5 @@
-package daemon
+// Package api adapts the local control socket HTTP contract to the hub and store.
+package api
 
 import (
 	"encoding/json"
@@ -6,68 +7,47 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
-
-type publishRequest struct {
-	Expected string          `json:"expected"`
-	Config   json.RawMessage `json:"config"`
-	Confirm  bool            `json:"confirm"`
-}
-
-type submitRequest struct {
-	Workflow string          `json:"workflow"`
-	Project  string          `json:"project"`
-	Inputs   json.RawMessage `json:"inputs"`
-	Key      string          `json:"key,omitempty"`
-}
-
-type decisionRequest struct {
-	Approve bool   `json:"approve"`
-	Hash    string `json:"hash"`
-	Reason  string `json:"reason"`
-}
-
-type apiError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
 
 type server struct {
 	hub    *hub.Hub
 	reader storage.Reader
 }
 
-func (s *server) routes() *http.ServeMux {
+// NewHandler serves the control socket routes using h for mutations and r for queries.
+func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
+	s := &server{hub: h, reader: r}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Active(r.Context())
-		respond(w, value, err)
+		respond(w, wireRevision(value), err)
 	})
 	mux.HandleFunc("POST /config", s.handlePublish)
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.List(r.Context())
-		respond(w, value, err)
+		respond(w, wireList(value, wireTask), err)
 	})
 	mux.HandleFunc("POST /tasks", s.handleSubmit)
 	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Get(r.Context(), r.PathValue("id"))
-		respond(w, value, err)
+		respond(w, wireTask(value), err)
 	})
 	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Events(r.Context(), r.PathValue("id"))
-		respond(w, value, err)
+		respond(w, wireList(value, wireEvent), err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", s.handleCancel)
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Approvals(r.Context())
-		respond(w, value, err)
+		respond(w, wireList(value, wireApproval), err)
 	})
 	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Approval(r.Context(), r.PathValue("id"))
-		respond(w, value, err)
+		respond(w, wireApproval(value), err)
 	})
 	mux.HandleFunc("POST /approvals/{id}", s.handleDecide)
 	mux.HandleFunc("POST /resume", s.handleResume)
@@ -75,29 +55,30 @@ func (s *server) routes() *http.ServeMux {
 }
 
 func (s *server) handlePublish(w http.ResponseWriter, r *http.Request) {
-	var req publishRequest
-	if !decode(w, r, &req, 2<<20) {
+	var req client.PublishConfigRequest
+	if !decode(w, r, &req, client.MaxPublishConfigBytes) {
 		return
 	}
 	value, err := s.hub.Publish(r.Context(), req.Config, req.Expected, req.Confirm)
-	respond(w, value, err)
+	respond(w, wireRevision(value), err)
 }
 
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
-	var req submitRequest
-	if !decode(w, r, &req, 128<<10) {
+	var req client.SubmitTaskRequest
+	if !decode(w, r, &req, client.MaxSubmitTaskBytes) {
 		return
 	}
 	value, deduplicated, err := s.hub.Submit(r.Context(), storage.Request{
 		Workflow: req.Workflow, Project: req.Project, Inputs: req.Inputs, Key: req.Key,
 	})
-	value.Deduplicated = deduplicated
-	respond(w, value, err)
+	result := wireTask(value)
+	result.Deduplicated = deduplicated
+	respond(w, result, err)
 }
 
 func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
-	var req decisionRequest
-	if !decode(w, r, &req, 32<<10) {
+	var req client.DecideApprovalRequest
+	if !decode(w, r, &req, client.MaxDecideApprovalBytes) {
 		return
 	}
 	decision := tasks.Reject
@@ -105,17 +86,17 @@ func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
 		decision = tasks.Approve
 	}
 	_, err := s.hub.Decide(r.Context(), r.PathValue("id"), req.Hash, decision, req.Reason)
-	respond(w, map[string]bool{"accepted": err == nil}, err)
+	respond(w, client.Acceptance{Accepted: err == nil}, err)
 }
 
 func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	err := s.hub.Cancel(r.Context(), r.PathValue("id"))
-	respond(w, map[string]bool{"accepted": err == nil}, err)
+	respond(w, client.Acceptance{Accepted: err == nil}, err)
 }
 
 func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 	err := s.hub.Resume(r.Context())
-	respond(w, map[string]bool{"resumed": err == nil}, err)
+	respond(w, client.ResumeResult{Resumed: err == nil}, err)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
@@ -181,7 +162,7 @@ func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
 }
 
 func problem(w http.ResponseWriter, status int, code string, err error) {
-	writeJSON(w, status, apiError{Code: code, Message: err.Error()})
+	writeJSON(w, status, client.ErrorResponse{Code: code, Message: err.Error()})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
