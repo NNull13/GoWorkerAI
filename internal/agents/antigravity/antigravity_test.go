@@ -49,8 +49,14 @@ func TestPoliciesAndArgv(t *testing.T) {
 	if m := promptMessage("hello"); !strings.Contains(m, `"content":"hello"`) || !strings.HasSuffix(m, "\n") {
 		t.Fatal(m)
 	}
-	if flags, _ := Flags(workflows.AccessReadOnly, false); !strings.Contains(strings.Join(flags, " "), `"mcp(*)","run_command","command(*)","read_url_content","search_web"`) {
+	if flags, _ := Flags(workflows.AccessReadOnly, true); !strings.Contains(strings.Join(flags, " "), `"mcp(*)","run_command","command(*)"`) {
 		t.Fatal(flags)
+	}
+	// agy's web search cannot be removed, so network: false is refused at every level.
+	for _, access := range []string{workflows.AccessReadOnly, workflows.AccessEdit, workflows.AccessEditAndRun} {
+		if _, err := Flags(access, false); err == nil {
+			t.Fatalf("%s with network false accepted", access)
+		}
 	}
 	if flags, _ := Flags(workflows.AccessEditAndRun, true); !strings.Contains(strings.Join(flags, " "), `"allow":["command(*)"]`) {
 		t.Fatal(flags)

@@ -147,7 +147,7 @@ func TestManifestsRejectNativeShell(t *testing.T) {
 
 func TestAntigravityDoctorRow(t *testing.T) {
 	probes := map[string]adapterProbe{antigravity.Name: {version: "agy 1.6.1"}}
-	row, err := doctorProfileRow(context.Background(), newRegistry(), workflows.Catalog{}, "review", workflows.Profile{Adapter: antigravity.Name, Access: workflows.AccessReadOnly}, probes)
+	row, err := doctorProfileRow(context.Background(), newRegistry(), workflows.Catalog{}, "review", workflows.Profile{Adapter: antigravity.Name, Access: workflows.AccessReadOnly, Network: true}, probes)
 	if err != nil || row["version"] != "agy 1.6.1" || !strings.Contains(row["warning"], "keychain") || !strings.Contains(row["flags"], "run_command") {
 		t.Fatalf("row %v, error %v", row, err)
 	}

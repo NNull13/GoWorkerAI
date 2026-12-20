@@ -56,7 +56,9 @@ func New(executable string) (*Agent, error) {
 
 // Policies returns the supported access and network pairs.
 func Policies() []workflows.Policy {
-	return []workflows.Policy{{Access: workflows.AccessReadOnly}, {Access: workflows.AccessReadOnly, Network: true}, {Access: workflows.AccessEdit}, {Access: workflows.AccessEdit, Network: true}, {Access: workflows.AccessEditAndRun, Network: true}}
+	// network: false is not offered: agy's search_web runs through the model API
+	// and no permission rule removes it (checked against agy 1.6.1).
+	return []workflows.Policy{{Access: workflows.AccessReadOnly, Network: true}, {Access: workflows.AccessEdit, Network: true}, {Access: workflows.AccessEditAndRun, Network: true}}
 }
 
 // Flags returns the agy policy flags for a supported pair.
@@ -68,9 +70,6 @@ func Flags(access string, network bool) ([]string, error) {
 	deny := []string{"call_mcp_tool", "run_workflow", "mcp(*)"}
 	if access != workflows.AccessEditAndRun {
 		deny = append(deny, "run_command", "command(*)")
-	}
-	if !network {
-		deny = append(deny, "read_url_content", "search_web", "read_url(*)", "execute_url(*)")
 	}
 	permissions := map[string][]string{"deny": deny}
 	if access == workflows.AccessEditAndRun {
