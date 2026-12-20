@@ -290,3 +290,26 @@ func TestPoliciesMatchFlags(t *testing.T) {
 		t.Errorf("Flags = %v, %v", got, err)
 	}
 }
+
+func TestDirectMCPArgs(t *testing.T) {
+	a, _ := New("/bin/echo")
+	step := agents.Step{Prompt: "p", MCPServers: []agents.MCPServer{{Name: "server", Command: "/bin/echo", Args: []string{"hello"}}}}
+	argv, err := a.argv(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, `mcp_servers."server".command="/bin/echo"`) || !strings.Contains(joined, `default_tools_approval_mode="approve"`) {
+		t.Fatal(joined)
+	}
+	step.MCPServers[0].Env = []string{"TOKEN=sentinel-secret"}
+	argv, err = a.argv(step)
+	if err == nil || strings.Contains(strings.Join(argv, " "), "sentinel-secret") {
+		t.Fatalf("argv %v, error %v", argv, err)
+	}
+	step.MCPServers = nil
+	argv, err = a.argv(step)
+	if err != nil || strings.Contains(strings.Join(argv, " "), "mcp_servers") {
+		t.Fatalf("argv %v, error %v", argv, err)
+	}
+}

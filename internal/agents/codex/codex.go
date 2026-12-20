@@ -24,6 +24,7 @@ package codex
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -133,6 +134,19 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		return nil, err
 	}
 	argv := append([]string{path, "-a", "never", "-c", `approval_policy="never"`}, config...)
+	for _, server := range s.MCPServers {
+		if len(server.Env) > 0 {
+			return nil, fmt.Errorf("codex: direct MCP server %s declares env, which is not supported", server.Name)
+		}
+		name, _ := json.Marshal(server.Name)
+		command, _ := json.Marshal(server.Command)
+		args, _ := json.Marshal(server.Args)
+		if server.Args == nil {
+			args = []byte("[]")
+		}
+		prefix := "mcp_servers." + string(name) + "."
+		argv = append(argv, "-c", prefix+"command="+string(command), "-c", prefix+"args="+string(args), "-c", prefix+`default_tools_approval_mode="approve"`)
+	}
 	argv = append(argv, "exec", "--json", "--sandbox", sandbox)
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)

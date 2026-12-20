@@ -107,3 +107,12 @@ func TestCommandOutputIsBounded(t *testing.T) {
 		t.Fatalf("events %d, first %d bytes", len(evs), len(evs[0].Text))
 	}
 }
+
+func TestMCPEvents(t *testing.T) {
+	var events []agents.Event
+	p := newParser(func(e agents.Event) { events = append(events, e) })
+	feed(p, `{"type":"item.started","item":{"id":"1","type":"mcp_tool_call","server":"srv","tool":"read"}}`, `{"type":"item.completed","item":{"id":"1","type":"mcp_tool_call","server":"srv","tool":"read"}}`)
+	if len(events) != 2 || events[0].Kind != agents.EventToolCall || events[1].Kind != agents.EventToolResult || events[0].Tool != "srv.read" || events[1].Tool != "srv.read" {
+		t.Fatalf("events: %+v", events)
+	}
+}

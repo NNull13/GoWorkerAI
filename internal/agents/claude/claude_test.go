@@ -274,3 +274,43 @@ func TestAuthStatus(t *testing.T) {
 		t.Fatalf("%q, %v", got, err)
 	}
 }
+
+func TestDirectMCPArgs(t *testing.T) {
+	a, _ := New("/bin/echo")
+	step := agents.Step{Prompt: "p", MCPServers: []agents.MCPServer{{Name: "server", Command: "/bin/echo", Env: []string{"TOKEN=sentinel-secret"}}}}
+	argv, err := a.argv(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "mcp__server__*") || strings.Contains(joined, "sentinel-secret") {
+		t.Fatal(joined)
+	}
+	step.MCPServers = nil
+	argv, err = a.argv(step)
+	if err != nil || strings.Contains(strings.Join(argv, " "), "mcp__server") {
+		t.Fatalf("argv %v, error %v", argv, err)
+	}
+}
+
+func TestDirectMCPConfigLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	a := script(t, `while [ "$#" -gt 0 ]; do if [ "$1" = "--mcp-config" ]; then shift; config="$1"; fi; shift; done
+mode=$(stat -f %Lp "$config" 2>/dev/null) || mode=$(stat -c %a "$config")
+[ "$mode" = 600 ] || exit 11
+/usr/bin/grep -q 'sentinel-secret' "$config" || exit 12
+cat >/dev/null
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}'`)
+	step := agents.Step{Workspace: t.TempDir(), Prompt: "p", LogPath: filepath.Join(dir, "step.log"), MCPServers: []agents.MCPServer{{Name: "server", Command: "/bin/echo", Env: []string{"TOKEN=sentinel-secret"}}}}
+	result, err := a.Run(context.Background(), step, nil)
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("result %+v: %v", result, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("config still exists: %v", err)
+	}
+	log, err := os.ReadFile(step.LogPath)
+	if err != nil || strings.Contains(string(log), "sentinel-secret") {
+		t.Fatalf("secret in log or read error: %v", err)
+	}
+}

@@ -67,11 +67,21 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return usage(err.Error())
 	}
+	catalog, err := manifest.Parse(payload, manifestAdapters())
+	if err != nil {
+		return usage(err.Error())
+	}
+	warnings := manifest.Warnings(catalog)
 	if args[0] == "validate" {
 		if len(args) != 2 {
 			return usage("usage: goworker config validate FILE")
 		}
-		return printJSON(map[string]bool{"valid": true})
+		printWarnings(warnings)
+		result := map[string]any{"valid": true}
+		if len(warnings) > 0 {
+			result["warnings"] = warnings
+		}
+		return printJSON(result)
 	}
 	flags := flag.NewFlagSet("config apply", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -80,6 +90,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
 	}
+	printWarnings(warnings)
 	if *expect == "current" {
 		if *expect, err = currentRevision(ctx, c); err != nil {
 			return err
@@ -92,7 +103,17 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(map[string]string{"revision": rev.ID})
+	result := map[string]any{"revision": rev.ID}
+	if len(warnings) > 0 {
+		result["warnings"] = warnings
+	}
+	return printJSON(result)
+}
+
+func printWarnings(warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintln(os.Stderr, "warning:", warning)
+	}
 }
 
 // afterCurrentRevision is a test seam called between reading the current
