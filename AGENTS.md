@@ -30,6 +30,7 @@ Follow [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comme
 
 ## Completion check
 
+- Check package dependencies with `internal/archtest` and follow the [dependency rules](docs/ARCHITECTURE.md#dependency-rules).
 - Cover changed behavior and relevant failures. Put unit tests in the matching `<name>_test.go`. Give integration tests their own files.
 - Run vet and race tests with coverage in each affected Go module. Review coverage of the changed paths. Run the [fake smoke flow](README.md#quickstart-fake-smoke) for CLI or runtime changes.
 - Check the diff and verify the acceptance criteria. Report incomplete or skipped checks and record the outcome in the local handoff or task board when available.
