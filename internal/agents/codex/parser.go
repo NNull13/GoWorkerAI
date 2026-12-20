@@ -22,6 +22,7 @@ type parser struct {
 	failure   string
 	message   string
 	session   string
+	usage     agents.Usage
 }
 
 type event struct {
@@ -29,9 +30,21 @@ type event struct {
 	Message  string `json:"message"`
 	ThreadID string `json:"thread_id"`
 	Item     *struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Command  string `json:"command"`
+		Output   string `json:"aggregated_output"`
+		ExitCode *int   `json:"exit_code"`
+		Path     string `json:"path"`
+		Kind     string `json:"kind"`
 	} `json:"item"`
+	Usage *struct {
+		Input     int64 `json:"input_tokens"`
+		Cached    int64 `json:"cached_input_tokens"`
+		Output    int64 `json:"output_tokens"`
+		Reasoning int64 `json:"reasoning_output_tokens"`
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
@@ -67,16 +80,20 @@ func (p *parser) line(line []byte, tooLong bool) {
 			p.session = ev.ThreadID
 			p.emit(agents.Event{Kind: agents.EventSession, SessionID: ev.ThreadID})
 		}
+	case "item.started":
+		p.itemStarted(ev, line)
 	case "item.completed":
-		if ev.Item != nil && ev.Item.Type == "agent_message" {
-			p.message = ev.Item.Text
-			p.emit(agents.Event{Kind: agents.EventMessage, Text: ev.Item.Text})
-			return
-		}
-		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
+		p.itemCompleted(ev, line)
 	case "turn.started":
 	case "turn.completed":
 		p.completed, p.failure = true, ""
+		if ev.Usage != nil {
+			p.usage = agents.Usage{
+				Known: true, TokensIn: ev.Usage.Input, TokensOut: ev.Usage.Output,
+				Cached: ev.Usage.Cached, Reasoning: ev.Usage.Reasoning,
+			}
+			p.emit(agents.Event{Kind: agents.EventUsage, Usage: p.usage})
+		}
 	case "turn.failed":
 		p.completed, p.failure = false, "turn.failed"
 		if ev.Error != nil && ev.Error.Message != "" {
@@ -84,8 +101,9 @@ func (p *parser) line(line []byte, tooLong bool) {
 		}
 		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
 	case "error":
-		// T-004.2 decides whether "Reconnecting… n/5" errors and item.type
-		// "error" items count as failures; today every error event does.
+		// A transient error such as "Reconnecting… 2/5" is followed by a
+		// normal turn.completed, which clears the failure. An error with no
+		// later turn.completed leaves the run failed.
 		p.failure = "error event"
 		if ev.Message != "" {
 			p.failure = ev.Message
@@ -94,6 +112,57 @@ func (p *parser) line(line []byte, tooLong bool) {
 	default:
 		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
 	}
+}
+
+func (p *parser) itemStarted(ev event, line []byte) {
+	switch {
+	case ev.Item == nil:
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
+	case ev.Item.Type == "command_execution":
+		p.emit(agents.Event{Kind: agents.EventToolCall, Tool: "command", CallID: ev.Item.ID,
+			Text: process.Clip(ev.Item.Command, process.TailLimit)})
+	case ev.Item.Type == "agent_message":
+		// The completed item carries the text.
+	default:
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
+	}
+}
+
+func (p *parser) itemCompleted(ev event, line []byte) {
+	if ev.Item == nil {
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
+		return
+	}
+	switch ev.Item.Type {
+	case "agent_message":
+		p.message = ev.Item.Text
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: ev.Item.Text})
+	case "command_execution":
+		text := "exit unknown"
+		if ev.Item.ExitCode != nil {
+			text = fmt.Sprintf("exit %d", *ev.Item.ExitCode)
+		}
+		if out := ev.Item.Output; out != "" {
+			text += "\n" + out
+		}
+		p.emit(agents.Event{Kind: agents.EventToolResult, Tool: "command", CallID: ev.Item.ID,
+			Text: process.Clip(text, process.TailLimit)})
+	case "file_change":
+		p.emit(agents.Event{Kind: agents.EventFileChange, Path: ev.Item.Path, Change: change(ev.Item.Kind)})
+	default:
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
+	}
+}
+
+// change maps Codex's file change kinds to the normalized ones.
+func change(kind string) string {
+	switch kind {
+	case "add", "create", "created":
+		return "created"
+	case "delete", "deleted":
+		return "deleted"
+	}
+	return "modified"
 }
 
 // raw returns line as event text, bounded so one event cannot carry a whole

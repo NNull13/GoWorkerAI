@@ -67,7 +67,7 @@ var harnesses = map[string]harness{
 		big:  func(t *testing.T) agents.Agent { return mustCommand(t, "spam-big") },
 	},
 	agents.Codex: {
-		events: 3, process: true, noUsage: true,
+		events: 5, process: true,
 		ok:   func(t *testing.T) agents.Agent { return mustCodex(t, "codex-ok") },
 		hang: func(t *testing.T) agents.Agent { return mustCodex(t, "sleep") },
 		big:  func(t *testing.T) agents.Agent { return mustCodex(t, "spam-big") },

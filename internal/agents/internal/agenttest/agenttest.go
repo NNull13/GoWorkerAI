@@ -103,7 +103,8 @@ func run(mode string, args []string) int {
 		fmt.Println(`{"type":"thread.started","thread_id":"t1"}`)
 		fmt.Println(`{"type":"turn.started"}`)
 		fmt.Printf("{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":%q}}\n", text)
-		fmt.Println(`{"type":"item.completed","item":{"id":"i2","type":"command_execution"}}`)
+		fmt.Println(`{"type":"item.started","item":{"id":"i2","type":"command_execution","command":"ls","exit_code":null}}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"i2","type":"command_execution","command":"ls","aggregated_output":"a\n","exit_code":0}}`)
 		fmt.Println(`{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}`)
 	case "codex-incomplete":
 		io.ReadAll(os.Stdin)
