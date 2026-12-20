@@ -14,6 +14,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
 )
 
 type server struct {
@@ -163,6 +164,14 @@ func respond(w http.ResponseWriter, value any, err error) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, value)
+	case errors.Is(err, tools.ErrNotGranted), errors.Is(err, tools.ErrNeedsApproval):
+		problem(w, http.StatusForbidden, "TOOL_DENIED", err)
+	case errors.Is(err, tools.ErrInvalidInput):
+		problem(w, http.StatusBadRequest, "TOOL_INVALID_INPUT", err)
+	case errors.Is(err, tools.ErrUnknownTool):
+		problem(w, http.StatusNotFound, "TOOL_NOT_FOUND", err)
+	case errors.Is(err, tools.ErrTimeout):
+		problem(w, http.StatusGatewayTimeout, "TOOL_TIMEOUT", err)
 	case errors.Is(err, storage.ErrNotFound):
 		problem(w, http.StatusNotFound, "NOT_FOUND", err)
 	case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrPaused):

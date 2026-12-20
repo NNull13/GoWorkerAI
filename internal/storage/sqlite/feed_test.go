@@ -156,3 +156,26 @@ func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
 		}
 	}
 }
+
+func TestBrokerCallInFeed(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "none", "{}")
+	submitTestTask(t, s, revision)
+	task, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"member":"member","tool":"server.echo","result":"denied"}`)
+	if err = s.RecordAgentEvents(ctx, task.ID, task.AttemptID, []tasks.Event{{Kind: tasks.BrokerCall, Data: data}}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.EventsAfter(ctx, 0, 100, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := events[len(events)-1]
+	if last.Kind != tasks.BrokerCall || string(last.Data) != string(data) {
+		t.Fatalf("event: %+v", last)
+	}
+}

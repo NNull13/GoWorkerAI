@@ -160,6 +160,7 @@ const (
 	ConfigPublished    EventKind = "config_published"
 	HubPaused          EventKind = "hub_paused"
 	HubResumed         EventKind = "hub_resumed"
+	BrokerCall         EventKind = "broker_call"
 	AgentMessage       EventKind = "agent_message"
 	AgentToolCall      EventKind = "agent_tool_call"
 	AgentToolResult    EventKind = "agent_tool_result"

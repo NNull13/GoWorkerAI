@@ -25,10 +25,44 @@ This document defines the operator manifest, the task request, and the publish a
 | `apiVersion` | yes | Must be `goworker/v1`. |
 | `language` | no | Language of agent replies: `en` (default) or `es`. Every agent prompt ends its instructions with a line asking for replies, summaries, and reports in that language. It does not change tools or approvals, so changing it does not need authority confirmation. |
 | `executables` | no | Optional absolute path overrides, keyed by adapter: `codex` and `claude`. |
+| `tools` | no | Tool definitions recorded with the revision. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `approvals` | no | `timeout` for pending approvals. Default: `24h`. |
+
+### Tools
+
+The manifest can record tool definitions and profile grants. These definitions do not yet make tools available to agent processes. Changes to definitions or grants change workflow authority and supersede pending approvals.
+
+```yaml
+tools:
+  - name: task.status
+    kind: hub
+  - name: inspect
+    kind: script
+    argv: [/usr/bin/printf, "%s"]
+    input_schema: {type: object, properties: {text: {type: string, maxLength: 100}}, required: [text], additionalProperties: false}
+    timeout: 30s
+    effect: false
+    env: {TOKEN: "env:SOURCE_TOKEN"}
+  - name: server
+    kind: mcp
+    command: /usr/bin/example-server
+    args: [serve]
+    protocol_version: "2025-03-26"
+    mode: brokered
+    expose: [read]
+    effect: false
+profiles:
+  reviewer:
+    adapter: fake
+    tools: [task.status, inspect, server.*, server.read]
+```
+
+Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters. Hub names are `task.submit`, `task.status`, and `task.note`. Scripts require an absolute executable, an object input schema, and an explicit `effect`; timeout defaults to 30 seconds and cannot exceed 10 minutes. Environment values must be `env:VAR` references. MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
+
+Script schemas support `type` (object, string, number, integer, boolean, array), `properties`, `required`, `additionalProperties: false`, `enum`, `items`, and `maxLength`; other keywords are rejected.
 
 ### `projects`
 

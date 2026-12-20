@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
@@ -95,4 +97,17 @@ func TestWirePausedTaskAndUsage(t *testing.T) {
 		`{"task_id":"t_0001","attempt":2,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":0,"tokens_in":null,"tokens_out":null,"cached":null,"reasoning":null,"cost_micro_usd":null}],`+
 		`"totals":[{"day":"2026-12-19","profile":"p","provider":"fake","attempts":2,"unknown_attempts":1,"unknown_cost_attempts":2,"tokens_in":0,"tokens_out":0,"cached":0,"reasoning":0,"cost_micro_usd":0,"duration_ms":1000}]}`)
 	assertJSONRoundTrip(t, wireUsage(hub.UsageReport{Days: 7}), `{"days":7,"attempts":[],"totals":[]}`)
+}
+
+func TestBrokerErrorsHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+	}{{tools.ErrNotGranted, 403}, {tools.ErrNeedsApproval, 403}, {tools.ErrInvalidInput, 400}, {tools.ErrUnknownTool, 404}, {tools.ErrTimeout, 504}} {
+		w := httptest.NewRecorder()
+		respond(w, nil, tc.err)
+		if w.Code != tc.status {
+			t.Errorf("%v: %d", tc.err, w.Code)
+		}
+	}
 }

@@ -15,10 +15,18 @@ import (
 func (c configDTO) Catalog() (workflows.Catalog, error) {
 	cat := workflows.Catalog{
 		Language:    c.Language,
+		Tools:       make([]workflows.Tool, 0, len(c.Tools)),
 		Executables: maps.Clone(c.Executables),
 		Projects:    make(map[string]workflows.Project, len(c.Projects)),
 		Profiles:    make(map[string]workflows.Profile, len(c.Profiles)),
 		Workflows:   make(map[string]workflows.Workflow, len(c.Workflows)),
+	}
+	for _, tool := range c.Tools {
+		d, err := tool.domain()
+		if err != nil {
+			return workflows.Catalog{}, err
+		}
+		cat.Tools = append(cat.Tools, d)
 	}
 	var err error
 	if cat.ApprovalTimeout, err = parseDuration("approvals.timeout", c.Approvals.Timeout, DefaultApprovalTimeout); err != nil {
@@ -42,6 +50,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		}
 		cat.Profiles[id] = workflows.Profile{
 			ID:           id,
+			Tools:        cloneStrings(p.Tools),
 			Adapter:      p.Adapter,
 			Model:        p.Model,
 			Instructions: p.Instructions,

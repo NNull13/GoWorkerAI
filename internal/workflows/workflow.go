@@ -81,6 +81,7 @@ type Profile struct {
 	Network bool
 	// Executable is the optional absolute path bound to the adapter.
 	Executable string
+	Tools      []string
 }
 
 // Input declares a primitive field of a task's input payload.
@@ -122,6 +123,7 @@ type Workflow struct {
 // Catalog is the complete operator configuration in domain terms. Projects,
 // Profiles and Workflows are keyed by ID.
 type Catalog struct {
+	Tools           []Tool
 	Executables     map[string]string
 	Projects        map[string]Project
 	Profiles        map[string]Profile

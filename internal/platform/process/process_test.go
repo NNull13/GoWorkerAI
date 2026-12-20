@@ -52,6 +52,8 @@ func helper(mode string, args []string) int {
 			k, _, _ := strings.Cut(kv, "=")
 			fmt.Println(k)
 		}
+	case "env-value":
+		fmt.Print(os.Getenv("TOOL_SECRET"))
 	case "touch":
 		os.WriteFile("launched", nil, 0o600)
 	case "spam":
@@ -81,6 +83,34 @@ func helper(mode string, args []string) int {
 		return 99
 	}
 	return 0
+}
+
+func TestStreamingInputAndExplicitEnv(t *testing.T) {
+	s := spec(t, "stdin")
+	s.StdinReader = strings.NewReader("streamed")
+	r, err := run(t, context.Background(), s)
+	if err != nil || r.out != "streamed" {
+		t.Fatalf("stream: %q, %v", r.out, err)
+	}
+	s.Stdin = "conflict"
+	if _, err := Run(context.Background(), s); err == nil {
+		t.Fatal("expected conflicting stdin error")
+	}
+
+	const secret = "sentinel-tool-secret"
+	s = spec(t, "env-value")
+	s.Env = []string{"TOOL_SECRET=" + secret}
+	r, err = run(t, context.Background(), s)
+	if err != nil || r.out != secret || strings.Contains(r.o.Status(), secret) || r.o.Err() != nil {
+		t.Fatalf("explicit environment failed: %v, %s", err, r.o.Status())
+	}
+	for _, entry := range []string{"PATH=" + secret, "LC_ALL=" + secret, "HOME=" + secret, "bad-name=" + secret, "NO_EQUALS"} {
+		s.Env = []string{entry}
+		o, err := Run(context.Background(), s)
+		if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(o.Status(), secret) {
+			t.Fatalf("invalid environment accepted or disclosed: %v", err)
+		}
+	}
 }
 
 func testBin(t *testing.T) string {
