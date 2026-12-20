@@ -83,16 +83,64 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	respond(w, result, err)
 }
 
+// decideRequest is the body of POST /approvals/{id}. Older callers send only
+// approve; newer ones send decision, and may send both if they agree.
+type decideRequest struct {
+	Approve  *bool  `json:"approve"`
+	Decision string `json:"decision"`
+	Hash     string `json:"hash"`
+	Reason   string `json:"reason"`
+	Feedback string `json:"feedback"`
+}
+
+// decision resolves the request into one decision. With neither field the
+// request rejects, as it always has.
+func (r decideRequest) decision() (tasks.Decision, error) {
+	var decision tasks.Decision
+	switch client.Decision(r.Decision) {
+	case "":
+		decision = tasks.Reject
+		if r.Approve != nil && *r.Approve {
+			decision = tasks.Approve
+		}
+		if r.Feedback != "" {
+			return "", errors.New("feedback is only valid with request_changes")
+		}
+		return decision, nil
+	case client.DecisionApprove:
+		decision = tasks.Approve
+	case client.DecisionReject:
+		decision = tasks.Reject
+	case client.DecisionRequestChanges:
+		decision = tasks.RequestChanges
+	default:
+		return "", fmt.Errorf("unknown decision %q", r.Decision)
+	}
+	// approve: true means approve and approve: false means reject, as before decision existed.
+	if r.Approve != nil && (*r.Approve && decision != tasks.Approve || !*r.Approve && decision != tasks.Reject) {
+		return "", errors.New("approve and decision disagree")
+	}
+	if r.Feedback != "" && decision != tasks.RequestChanges {
+		return "", errors.New("feedback is only valid with request_changes")
+	}
+	return decision, nil
+}
+
 func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
-	var req client.DecideApprovalRequest
+	var req decideRequest
 	if !decode(w, r, &req, client.MaxDecideApprovalBytes) {
 		return
 	}
-	decision := tasks.Reject
-	if req.Approve {
-		decision = tasks.Approve
+	decision, err := req.decision()
+	if err != nil {
+		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
+		return
 	}
-	_, err := s.hub.Decide(r.Context(), r.PathValue("id"), req.Hash, decision, req.Reason)
+	if decision == tasks.RequestChanges {
+		_, err = s.hub.RequestChanges(r.Context(), r.PathValue("id"), req.Hash, req.Feedback)
+	} else {
+		_, err = s.hub.Decide(r.Context(), r.PathValue("id"), req.Hash, decision, req.Reason)
+	}
 	respond(w, client.Acceptance{Accepted: err == nil}, err)
 }
 
@@ -194,6 +242,10 @@ func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
 		return http.StatusConflict, "EVIDENCE_CHANGED"
 	case hub.PolicyChanged:
 		return http.StatusConflict, "POLICY_CHANGED"
+	case hub.FeedbackInvalid:
+		return http.StatusBadRequest, "FEEDBACK_INVALID"
+	case hub.RevisionLimit:
+		return http.StatusConflict, "REVISION_LIMIT"
 	default:
 		return 0, ""
 	}

@@ -109,6 +109,16 @@ func (c *Client) DecideApproval(ctx context.Context, id string, req DecideApprov
 	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
 }
 
+// Decide submits an approve, reject, or request_changes decision for an
+// approval. Requesting changes needs feedback and runs the reviewed step again.
+func (c *Client) Decide(ctx context.Context, id string, req DecisionRequest) (Acceptance, error) {
+	path, err := resourcePath("approvals", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
+}
+
 // Resume unpauses the daemon after recovery.
 func (c *Client) Resume(ctx context.Context) (ResumeResult, error) {
 	return call[ResumeResult](ctx, c, http.MethodPost, "/resume", nil, 0)

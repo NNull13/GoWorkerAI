@@ -33,6 +33,26 @@ type DecideApprovalRequest struct {
 	Reason  string `json:"reason,omitempty"` // Required when rejecting an approval.
 }
 
+// Decision is the action an operator takes at an approval gate.
+type Decision string
+
+// Decisions accepted by the daemon.
+const (
+	DecisionApprove        Decision = "approve"
+	DecisionReject         Decision = "reject"
+	DecisionRequestChanges Decision = "request_changes"
+)
+
+// DecisionRequest contains a decision and the full hash of the subject it applies to.
+// It is the request body of [Client.Decide]; the wire format also accepts
+// [DecideApprovalRequest] for approve and reject.
+type DecisionRequest struct {
+	Decision Decision `json:"decision"`
+	Hash     string   `json:"hash"`
+	Reason   string   `json:"reason,omitempty"`   // Required when rejecting an approval.
+	Feedback string   `json:"feedback,omitempty"` // Required, up to 8 KiB, when requesting changes.
+}
+
 // TaskStatus identifies the daemon's current state for a task.
 type TaskStatus string
 
@@ -116,6 +136,8 @@ const (
 	ApprovalExpired    ApprovalState = "expired"
 	ApprovalCancelled  ApprovalState = "cancelled"
 	ApprovalSuperseded ApprovalState = "superseded"
+	// ApprovalChangesRequested marks an approval whose reviewer asked for a revision.
+	ApprovalChangesRequested ApprovalState = "changes_requested"
 )
 
 // Approval describes a decision request and the subject it would authorize.
@@ -128,6 +150,12 @@ type Approval struct {
 	Subject   json.RawMessage `json:"subject"` // Binds execution authority, the workspace snapshot, and ordered step evidence.
 	State     ApprovalState   `json:"state"`
 	Expires   time.Time       `json:"expires"`
+	// Revisions counts the revisions requested at this gate before this approval. Omitted when zero.
+	Revisions int `json:"revisions,omitempty"`
+	// MaxRevisions is the number of revisions the gate allows.
+	MaxRevisions int `json:"max_revisions,omitempty"`
+	// Feedback is the reviewer's request, set once the state is changes_requested.
+	Feedback string `json:"feedback,omitempty"`
 }
 
 // Acceptance reports whether the daemon accepted a cancellation or decision.
