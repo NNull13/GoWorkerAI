@@ -332,3 +332,48 @@ func TestSnapshotRouteReportsAnUnreachableDaemon(t *testing.T) {
 		t.Fatalf("response %d %s", w.Code, w.Body)
 	}
 }
+
+func TestConfigBackend(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 200, client.Revision{ID: "rev", Data: []byte(`{"x":1}`)})
+	})
+	mux.HandleFunc("POST /config", func(w http.ResponseWriter, r *http.Request) {
+		var req client.PublishConfigRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Confirm {
+			t.Errorf("request: %+v %v", req, err)
+		}
+		reply(w, 200, client.Revision{ID: "next", Data: []byte(`{}`)})
+	})
+	dir := stubDaemon(t, mux)
+	b := NewClientBackend(client.New(client.SocketPath(dir)), dir, "")
+	v, err := b.Config(t.Context())
+	if err != nil || v.Revision != "rev" || string(v.Config) != `{"x":1}` {
+		t.Fatalf("view: %+v %v", v, err)
+	}
+	v, err = b.PublishConfig(t.Context(), client.PublishConfigRequest{Expected: "rev", Config: json.RawMessage(`{}`), Confirm: true})
+	if err != nil || v.Revision != "next" {
+		t.Fatalf("publish: %+v %v", v, err)
+	}
+}
+
+func TestConfigBackendWithoutActiveConfigAndErrors(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 400, map[string]string{"code": "NO_ACTIVE_CONFIG", "message": "no configuration"})
+	})
+	mux.HandleFunc("POST /config", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 409, map[string]string{"code": "AUTHORITY_CONFIRMATION", "message": "authority changed in profile agent"})
+	})
+	dir := stubDaemon(t, mux)
+	b := NewClientBackend(client.New(client.SocketPath(dir)), dir, "")
+	v, err := b.Config(t.Context())
+	if err != nil || v.Revision != "" || v.Config != nil {
+		t.Fatalf("view: %+v %v", v, err)
+	}
+	_, err = b.PublishConfig(t.Context(), client.PublishConfigRequest{Expected: "none", Config: json.RawMessage(`{}`)})
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) || apiErr.status != 409 || apiErr.Code != "AUTHORITY_CONFIRMATION" || apiErr.Message == "" {
+		t.Fatalf("error: %#v", err)
+	}
+}

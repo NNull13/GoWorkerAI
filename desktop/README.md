@@ -76,3 +76,5 @@ Task, event, and approval shapes follow the [control socket API](../docs/API.md)
 ## Verify
 
 Run the [coverage checks](../docs/CONTRIBUTING.md#verification) from `desktop/`. For webview or asset changes, also [run the production preview on macOS](#run-on-macos) and exercise the affected views.
+
+The desktop configuration endpoint reads the active manifest and publishes updates using revision checks. Authority changes require explicit confirmation.

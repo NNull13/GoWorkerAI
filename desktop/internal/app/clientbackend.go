@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -167,4 +168,25 @@ func (b *clientBackend) mapError(err error) error {
 		return &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: err.Error()}
 	}
 	return err
+}
+
+// Config returns the active configuration, or an empty view when none is published.
+func (b *clientBackend) Config(ctx context.Context) (configView, error) {
+	rev, err := b.api.GetConfig(ctx)
+	if errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
+		return configView{}, nil
+	}
+	if err != nil {
+		return configView{}, b.mapError(err)
+	}
+	return configView{Revision: rev.ID, Config: json.RawMessage(rev.Data)}, nil
+}
+
+// PublishConfig publishes a configuration, forwarding the authority confirmation unchanged.
+func (b *clientBackend) PublishConfig(ctx context.Context, req client.PublishConfigRequest) (configView, error) {
+	rev, err := b.api.PublishConfig(ctx, req)
+	if err != nil {
+		return configView{}, b.mapError(err)
+	}
+	return configView{Revision: rev.ID, Config: json.RawMessage(rev.Data)}, nil
 }
