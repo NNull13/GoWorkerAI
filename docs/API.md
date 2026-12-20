@@ -76,6 +76,8 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Implemented |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
+| `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | Implemented |
+| `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Implemented |
 | `POST /resume` | Unpause the hub after recovery. | Implemented |
 
 ### Event feed
@@ -122,6 +124,22 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 ```
 
 `attempt` is the 1-based position among the task's attempts. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group attempts by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts attempts with no token usage and `unknown_cost_attempts` counts attempts with no cost, so a total of `0` with a nonzero unknown count means no data, not free. An attempt that used several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
+
+### Storage retention
+
+`GET /storage` summarizes per-attempt artifact files under the state directory.
+
+```json
+{"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
+```
+
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible files until total artifact bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, the SQLite database, socket, lock, and worktrees are never modified.
+
+```json
+{"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"remaining_bytes":3072}
+```
+
+Each deleted file records an `artifact_pruned` event on its task with `path` (relative to the state directory), `size`, `sha256` (computed before deletion), and `reason` (`"older_than"` or `"max_bytes"`). Negative limits or invalid durations return `INVALID_REQUEST` / `INPUT_INVALID`.
 
 ### Hub status
 

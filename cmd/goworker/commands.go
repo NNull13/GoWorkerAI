@@ -45,6 +45,8 @@ func runCommand(ctx context.Context, c *client.Client, args []string, globals st
 		return requestChanges(ctx, c, args)
 	case "usage":
 		return usageReport(ctx, c, args[1:])
+	case "storage":
+		return storageCommand(ctx, c, args[1:])
 	case "watch":
 		if len(args) != 2 {
 			return usage("usage: goworker watch TASK")

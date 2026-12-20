@@ -179,3 +179,31 @@ func TestBrokerCallInFeed(t *testing.T) {
 		t.Fatalf("event: %+v", last)
 	}
 }
+
+func TestRecordTaskEventArtifactPruned(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "none", "{}")
+	task := submitTestTask(t, s, revision)
+	claimed, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(ctx, claimed.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordTaskEvent(ctx, "t_9999", tasks.Event{Kind: tasks.ArtifactPruned, Data: []byte(`{}`)}); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("missing task err = %v", err)
+	}
+	if err := s.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.AgentMessage, Data: []byte(`{}`)}); err == nil {
+		t.Fatal("expected error for non-artifact_pruned kind")
+	}
+	payload := []byte(`{"path":"artifacts/t_0001/step.log","size":12,"sha256":"abc","reason":"older_than"}`)
+	if err := s.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.ArtifactPruned, Data: payload}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.Events(ctx, task.ID, tasks.ArtifactPruned)
+	if err != nil || len(events) != 1 || string(events[0].Data) != string(payload) {
+		t.Fatalf("events = %+v, %v", events, err)
+	}
+}

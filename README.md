@@ -41,6 +41,8 @@ go run ./cmd/goworker --state-dir DIR watch TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK
 go run ./cmd/goworker --state-dir DIR resume
 go run ./cmd/goworker --state-dir DIR usage [--days N]
+go run ./cmd/goworker --state-dir DIR storage stats
+go run ./cmd/goworker --state-dir DIR storage prune [--older-than DURATION] [--max-bytes N] [--dry-run]
 go run ./cmd/goworker --state-dir DIR doctor [FILE]
 go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
@@ -60,6 +62,7 @@ go run ./cmd/goworker --state-dir DIR request-changes ID --hash HASH (--feedback
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
 - `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).
 - `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
+- `storage stats` reports artifact disk usage (total bytes, file count, eligible bytes, protected bytes) as JSON. `storage prune` deletes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `--older-than` first, then the oldest remaining eligible files until total bytes do not exceed `--max-bytes`. Pass `--dry-run` to preview deletions without modifying files or audit events. See [Storage retention](docs/API.md#storage-retention).
 - A provider usage limit pauses the task as `paused_quota` instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
 - `submit` needs a running daemon. Without one it exits with code 5.
 

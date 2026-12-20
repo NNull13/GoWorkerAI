@@ -11,6 +11,7 @@ User-visible changes on `develop`.
 
 - A provider usage limit now pauses a task as `paused_quota` instead of failing it. The task frees the slot, queues again at the provider's resume time (15 minutes if unknown), and ends `failed` with `policy_changed` if its authority changed meanwhile.
 - Added `goworker usage [--days N]` and `GET /usage`. They report what each attempt consumed (tokens, duration, cost) and per-day totals. Figures an adapter did not report stay unknown (`null`) and are counted separately instead of as zero.
+- Added `goworker storage stats`, `goworker storage prune [--older-than DURATION] [--max-bytes N] [--dry-run]`, `GET /storage`, and `POST /storage/prune` to report and prune eligible terminal-task artifact files while recording `artifact_pruned` audit events with SHA-256 digests.
 - Manifests can record tool definitions and profile grants; changes to them alter workflow authority. The daemon prepares a broker for script and MCP tools, with audited calls; an agent-facing interface is not yet available.
 
 - The desktop app is now in English by default and has an EN | ES switch in the header that changes the whole interface without a reload. The choice is remembered, and dates and numbers follow it. Agent output, diffs, and check output are shown as written.

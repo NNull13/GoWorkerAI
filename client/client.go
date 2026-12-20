@@ -21,6 +21,8 @@ const (
 	MaxSubmitTaskBytes = 128 << 10
 	// MaxDecideApprovalBytes limits an approval decision request body.
 	MaxDecideApprovalBytes = 32 << 10
+	// MaxPruneRequestBytes limits a storage prune request body.
+	MaxPruneRequestBytes = 4 << 10
 	// MaxResponseBytes limits the response body the client will read.
 	MaxResponseBytes = 8 << 20
 )

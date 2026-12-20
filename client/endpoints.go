@@ -133,3 +133,13 @@ func (c *Client) Usage(ctx context.Context, days int) (UsageReport, error) {
 	}
 	return call[UsageReport](ctx, c, http.MethodGet, path, nil, 0)
 }
+
+// StorageStats reports artifact disk usage under the daemon's state directory.
+func (c *Client) StorageStats(ctx context.Context) (StorageStats, error) {
+	return call[StorageStats](ctx, c, http.MethodGet, "/storage", nil, 0)
+}
+
+// PruneStorage removes eligible artifact files according to req.
+func (c *Client) PruneStorage(ctx context.Context, req PruneRequest) (PruneResult, error) {
+	return call[PruneResult](ctx, c, http.MethodPost, "/storage/prune", req, MaxPruneRequestBytes)
+}
