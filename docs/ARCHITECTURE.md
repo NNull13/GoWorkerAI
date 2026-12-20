@@ -31,6 +31,23 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 
 A daemon owns its private state directory through an exclusive process lock. The scheduler selects work and runs steps serially. Socket handlers request state changes through the same run store. SQLite commits state changes and their audit events together before clients get success.
 
+## Dependency rules
+
+For imports between GoWorkerAI packages, apply these rules to production code.
+
+1. Domain packages (`internal/domain` and `internal/domain/workflow`) may import only the Go standard library.
+2. Capability packages (`internal/agents`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
+3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
+4. Configuration (`internal/config`) may import domain packages and use specification types from capability packages.
+5. The application (`internal/daemon`) may import domain, configuration, capability and platform packages, and the public `client`.
+6. Platform packages (`internal/platform/...`) may import only the Go standard library.
+7. The public `client` may import only the Go standard library.
+8. The composition root (`cmd/goworker`) may import any package.
+
+Shared test helpers under a capability's nested `internal/` directory may import their parent capability and domain packages. The desktop module uses the public client and cannot import core `internal/` packages.
+
+`internal/archtest` enforces the package import rules using non-test imports. Classify new packages in the test as the layout changes. Each exception needs a reason. Remove its allowlist entry when the dependency is fixed.
+
 ## Extension boundaries
 
 Apply these rules when extending the runtime.
