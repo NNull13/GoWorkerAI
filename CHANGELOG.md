@@ -4,10 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
-- Added provider connection and active quota reports to the control socket.
-
-- Include structured authority changes in configuration confirmation errors.
-
+- Added : CLI install, sign-in and active quota pause per provider, checked without spending tokens.
+- Added a structured  list to  errors.
 - Added a desktop Workflows tab with starter templates, a visual step-and-input builder, a copyable YAML preview, and two-step first-run onboarding on Home when no configuration is published (EN/ES).
 - Added desktop routes to read and publish the configuration.
 - Replaced the read-only desktop Team table with editable member cards and a side drawer for adding and editing team members and profiles, including authority confirmation, revision conflict reload, and inline validation errors (EN/ES).
