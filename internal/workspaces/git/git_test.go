@@ -116,6 +116,55 @@ func TestLifecycleAndEvidence(t *testing.T) {
 	}
 }
 
+func TestRecoverCommit(t *testing.T) {
+	ctx := context.Background()
+	project, artifacts := repo(t), t.TempDir()
+	gitIn(t, project, "config", "user.name", "Recovery User")
+	gitIn(t, project, "config", "user.email", "recovery@example.test")
+	path := filepath.Join(t.TempDir(), "workspace")
+	w := New()
+	if err := w.Ensure(ctx, project, path); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := w.HasChanges(ctx, path); err != nil || changed {
+		t.Fatalf("clean workspace: changed=%v, err=%v", changed, err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "new.txt"), []byte("recovered\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := w.HasChanges(ctx, path); err != nil || !changed {
+		t.Fatalf("dirty workspace: changed=%v, err=%v", changed, err)
+	}
+	const branch = "goworker/t_0001-recovered"
+	commit, err := w.RecoverCommit(ctx, project, path, artifacts, branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gitIn(t, project, "show", branch+":new.txt"); got != "recovered" {
+		t.Fatalf("recovered content = %q", got)
+	}
+	if got := gitIn(t, project, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", commit); got != "Recovery User <recovery@example.test>\nRecovery User <recovery@example.test>" {
+		t.Fatalf("recovered identity = %q", got)
+	}
+	if got := gitIn(t, path, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatalf("workspace index changed: %q", got)
+	}
+	if _, err := w.RecoverCommit(ctx, project, path, artifacts, branch); err == nil {
+		t.Fatal("existing branch was overwritten")
+	}
+	if err := os.Remove(filepath.Join(path, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RecoverCommit(ctx, project, path, artifacts, "goworker/clean-recovered"); err != nil {
+		t.Fatalf("clean recovery: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := w.RecoverCommit(cancelled, project, path, artifacts, "goworker/cancelled"); err == nil {
+		t.Fatal("cancelled recovery succeeded")
+	}
+}
+
 func TestDeliverMatchesEvidence(t *testing.T) {
 	ctx := context.Background()
 	project, artifacts := repo(t), t.TempDir()

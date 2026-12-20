@@ -45,6 +45,8 @@ func runCommand(ctx context.Context, c *client.Client, args []string, globals st
 		return decide(ctx, c, args)
 	case "request-changes":
 		return requestChanges(ctx, c, args)
+	case "recover":
+		return recoverCommand(ctx, c, args[1:])
 	case "usage":
 		return usageReport(ctx, c, args[1:])
 	case "storage":
@@ -212,6 +214,8 @@ func control(ctx context.Context, c *client.Client, args []string, globals strin
 		response, err = c.CancelTask(ctx, args[1])
 	case args[0] == "resume" && len(args) == 1:
 		response, err = c.Resume(ctx)
+	case args[0] == "resume" && len(args) == 2 && args[1] == "--force":
+		response, err = c.ResumeForce(ctx)
 	case args[0] == "approvals" && len(args) == 2 && args[1] == "list":
 		response, err = c.ListApprovals(ctx)
 	case args[0] == "approvals" && len(args) == 3 && args[1] == "show":

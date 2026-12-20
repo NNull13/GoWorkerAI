@@ -247,3 +247,22 @@ type PruneResult struct {
 	PrunedCount    int          `json:"pruned_count"`
 	RemainingBytes int64        `json:"remaining_bytes"`
 }
+
+// Recovery describes the remaining work and available recovery actions.
+type Recovery struct {
+	Workspace    string   `json:"workspace,omitempty"`
+	HasChanges   *bool    `json:"has_changes"`
+	ChangesError string   `json:"changes_error,omitempty"`
+	ProcessGroup string   `json:"process_group"`
+	Events       []Event  `json:"events"`
+	Actions      []string `json:"actions"`
+	Reconciled   bool     `json:"reconciled"`
+}
+
+// RecoveryResult reports the replacement task or recovered branch, if any.
+type RecoveryResult struct {
+	Accepted bool   `json:"accepted"`
+	TaskID   string `json:"task_id,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	Commit   string `json:"commit,omitempty"`
+}

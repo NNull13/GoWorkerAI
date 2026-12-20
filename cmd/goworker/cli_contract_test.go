@@ -350,7 +350,7 @@ func TestCLIWatchErrorExits(t *testing.T) {
 			t.Fatalf("watch did not explain interruption: %q", stderr)
 		}
 
-		if !cliJSON[client.ResumeResult](t, append(state, "resume")...).Resumed {
+		if !cliJSON[client.ResumeResult](t, append(state, "resume", "--force")...).Resumed {
 			t.Fatal("resume did not report success")
 		}
 		next := d.submit(t, "after-resume", "Show that dispatch resumed")

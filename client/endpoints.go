@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -142,4 +143,32 @@ func (c *Client) StorageStats(ctx context.Context) (StorageStats, error) {
 // PruneStorage removes eligible artifact files according to req.
 func (c *Client) PruneStorage(ctx context.Context, req PruneRequest) (PruneResult, error) {
 	return call[PruneResult](ctx, c, http.MethodPost, "/storage/prune", req, MaxPruneRequestBytes)
+}
+
+// Recovery inspects an interrupted task.
+func (c *Client) Recovery(ctx context.Context, id string) (Recovery, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Recovery{}, err
+	}
+	return call[Recovery](ctx, c, http.MethodGet, path+"/recovery", nil, 0)
+}
+
+// Recover applies discard, keep, or retry to an interrupted task.
+func (c *Client) Recover(ctx context.Context, id, action string) (RecoveryResult, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return RecoveryResult{}, err
+	}
+	switch action {
+	case "discard", "keep", "retry":
+	default:
+		return RecoveryResult{}, fmt.Errorf("unknown recovery action %q", action)
+	}
+	return call[RecoveryResult](ctx, c, http.MethodPost, path+"/recovery/"+action, nil, 0)
+}
+
+// ResumeForce resumes dispatch even if interrupted tasks remain unresolved.
+func (c *Client) ResumeForce(ctx context.Context) (ResumeResult, error) {
+	return call[ResumeResult](ctx, c, http.MethodPost, "/resume?force=true", nil, 0)
 }

@@ -187,7 +187,7 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 	}
 	assertHub(true, "")
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/resume", nil))
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/resume?force=true", nil))
 	if result := decodeFeedJSON[client.ResumeResult](t, response); !result.Resumed {
 		t.Fatal("resume was not accepted")
 	}
