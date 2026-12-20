@@ -11,8 +11,8 @@
 // # Adapters and the domain
 //
 // The package knows no adapter by name. Callers pass the Adapters they can
-// run. The package validates profiles and defaults native.shell against
-// those adapters before mapping the manifest to internal/workflows.
+// run. The package validates the access and network of each profile against
+// the combinations those adapters can enforce before mapping the manifest to internal/workflows.
 //
 // # Strict decoding
 //
@@ -31,8 +31,7 @@
 //     both become "5m0s";
 //   - missing timeouts take DefaultProfileTimeout, DefaultCheckTimeout (only
 //     when a check command is set) and DefaultApprovalTimeout;
-//   - an empty isolation becomes "none" and an empty native shell becomes the
-//     adapter default ("read-only" for codex, "none" for fake);
+//   - an empty isolation becomes "none" and an empty access becomes "read_only";
 //   - paths are cleaned with filepath.Clean;
 //   - empty lists and maps are dropped.
 //

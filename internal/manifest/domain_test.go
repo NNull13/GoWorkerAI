@@ -13,7 +13,7 @@ import (
 func TestCatalogMapsConfig(t *testing.T) {
 	c := validConfig()
 	c.Executables = map[string]string{adapterCodex: "/usr/local/bin/codex"}
-	c = c.normalized(testAdapters)
+	c = c.normalized()
 
 	cat, err := c.Catalog()
 	if err != nil {
@@ -34,13 +34,13 @@ func TestCatalogMapsConfig(t *testing.T) {
 	dev := cat.Profiles["dev"]
 	want := workflows.Profile{
 		ID: "dev", Adapter: adapterCodex, Instructions: "Fix the bug.",
-		Timeout: DefaultProfileTimeout, Isolation: IsolationNone, Shell: ShellReadOnly,
+		Timeout: DefaultProfileTimeout, Isolation: IsolationNone, Access: AccessReadOnly,
 		Executable: "/usr/local/bin/codex",
 	}
 	if !reflect.DeepEqual(dev, want) {
 		t.Errorf("profile = %+v, want %+v", dev, want)
 	}
-	if got := cat.Profiles["fake"]; got.Executable != "" || got.Shell != ShellNone {
+	if got := cat.Profiles["fake"]; got.Executable != "" || got.Access != AccessReadOnly {
 		t.Errorf("fake profile = %+v", got)
 	}
 
@@ -131,7 +131,7 @@ func TestEquivalentYAMLAndJSONShareDigest(t *testing.T) {
 
 func TestAdaptersComeFromTheCaller(t *testing.T) {
 	c := validConfig()
-	limited := Adapters{{Name: adapterFake, DefaultShell: ShellNone}}
+	limited := Adapters{{Name: adapterFake}}
 
 	err := c.Validate(limited)
 	requireCode(t, err, CodeUnknownAdapter)
@@ -162,16 +162,12 @@ func TestAdapterCapabilities(t *testing.T) {
 	requireCode(t, c.Validate(testAdapters), CodeUnknownAdapter)
 
 	c = validConfig()
-	editProfile(&c, "fake", func(p *Profile) { p.Adapter = "command"; p.Native.Shell = ShellWorkspace })
+	editProfile(&c, "fake", func(p *Profile) { p.Adapter = "command"; p.Access = AccessEditAndRun })
 	requireCode(t, c.Validate(testAdapters), CodeUnsupported)
 
 	c = validConfig()
-	editProfile(&c, "dev", func(p *Profile) { p.Native.Shell = "bogus" })
+	editProfile(&c, "dev", func(p *Profile) { p.Access = "bogus" })
 	requireCode(t, c.Validate(testAdapters), CodeInvalidValue)
-
-	if got := testAdapters.defaultShell("nope"); got != "" {
-		t.Errorf("defaultShell(nope) = %q", got)
-	}
 }
 
 func TestAdapterErrorMessages(t *testing.T) {
@@ -183,12 +179,18 @@ func TestAdapterErrorMessages(t *testing.T) {
 		code     string
 		want     string
 	}{
-		{"codex without shell", testAdapters, func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = ShellNone }) },
-			"profiles.dev.native.shell", CodeUnsupported, `cannot run without a shell; use "read-only" or "workspace"`},
-		{"command with workspace", testAdapters, func(c *configDTO) {
-			editProfile(c, "fake", func(p *Profile) { p.Adapter = "command"; p.Native.Shell = ShellWorkspace })
-		}, "profiles.fake.native.shell", CodeUnsupported, `does not support shell mode "workspace"; use "none"`},
-		{"unknown adapter", Adapters{{Name: adapterFake, DefaultShell: ShellNone}}, func(*configDTO) {},
+		{"native shell", testAdapters, func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = "workspace" }) },
+			"profiles.dev.native.shell", CodeUnsupported, "native.shell was replaced by access"},
+		{"codex edit", testAdapters, func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Access = AccessEdit }) },
+			"profiles.dev.access", CodeUnsupported, `adapter "codex" cannot enforce access "edit"; it supports: read_only with network false; edit_and_run with network false; edit_and_run with network true`},
+		{"codex read-only network", testAdapters, func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Network = true }) },
+			"profiles.dev.network", CodeUnsupported, `adapter "codex" cannot enforce access "read_only" with network true`},
+		{"command edit_and_run", testAdapters, func(c *configDTO) {
+			editProfile(c, "fake", func(p *Profile) { p.Adapter = "command"; p.Access = AccessEditAndRun })
+		}, "profiles.fake.access", CodeUnsupported, `adapter "command" cannot enforce access "edit_and_run"; it supports: read_only with network false`},
+		{"unknown access", testAdapters, func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Access = "full" }) },
+			"profiles.dev.access", CodeInvalidValue, `unknown access "full"`},
+		{"unknown adapter", Adapters{{Name: adapterFake}}, func(*configDTO) {},
 			"profiles.dev.adapter", CodeUnknownAdapter, `want one of "fake"`},
 		{"no adapters", nil, func(*configDTO) {}, "profiles.dev.adapter", CodeUnknownAdapter, "no adapters are configured"},
 	} {
@@ -209,5 +211,24 @@ func TestAdapterErrorMessages(t *testing.T) {
 			}
 			t.Fatalf("no %s at %s in %v", tt.code, tt.path, errs)
 		})
+	}
+}
+
+func TestCatalogCarriesAccessAndNetwork(t *testing.T) {
+	c := validConfig().normalized()
+	editProfile(&c, "dev", func(p *Profile) { p.Access, p.Network = AccessEditAndRun, true })
+	editProfile(&c, "fake", func(p *Profile) { p.Access, p.Network = AccessEdit, true })
+	if err := c.Validate(testAdapters); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	cat, err := c.Catalog()
+	if err != nil {
+		t.Fatalf("Catalog: %v", err)
+	}
+	if p := cat.Profiles["dev"]; p.Access != AccessEditAndRun || !p.Network {
+		t.Errorf("dev = %+v", p)
+	}
+	if p := cat.Profiles["fake"]; p.Access != AccessEdit || !p.Network {
+		t.Errorf("fake = %+v, want the unrestricted adapter to accept every pair", p)
 	}
 }

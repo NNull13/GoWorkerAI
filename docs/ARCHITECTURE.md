@@ -60,7 +60,7 @@ Apply these rules when extending the runtime.
 ## How to add an agent
 
 1. Create a package under `internal/agents`, for example `internal/agents/mycli`. Implement `agents.Agent`: report progress as normalized `agents.Event` values, put a non-zero exit in `Result.ExitCode`, and wrap `process` errors with `agents.FromProcess`.
-2. Add one `agents.Entry` to `newRegistry` in `cmd/goworker/wiring.go`. Its `Spec` names the agent, says whether manifests may use it, and lists its shell modes. `New` builds the agent and `Version` is optional.
+2. Add one `agents.Entry` to `newRegistry` in `cmd/goworker/wiring.go`. Its `Spec` names the agent, says whether manifests may use it, and lists the access and network pairs it can enforce. `New` builds the agent and `Version` is optional.
 3. Add the agent to the contract harness in `internal/agents/contract_test.go`. It runs the same expectations against every agent, using the fake CLIs in `internal/agents/internal/agenttest`.
 
 ## Task flow

@@ -40,14 +40,14 @@ func New(argv []string) (*Agent, error) {
 	return &Agent{argv: append([]string(nil), argv...)}, nil
 }
 
-// Run executes the command once. Model and Sandbox must be empty.
+// Run executes the command once. Model, Access and Network must be empty.
 func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
 	res.ExitCode = -1
 	switch {
 	case step.Timeout < 0:
 		return res, errors.New("command: negative timeout")
-	case step.Model != "" || step.Sandbox != "":
-		return res, errors.New("command: uses only Argv; Model and Sandbox must be empty")
+	case step.Model != "" || step.Access != "" || step.Network:
+		return res, errors.New("command: uses only Argv; Model, Access and Network must be empty")
 	}
 	path, err := exec.LookPath(a.argv[0])
 	if err != nil {

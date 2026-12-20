@@ -43,19 +43,12 @@ func TestArgvAndPrompt(t *testing.T) {
 	}
 	mustContain(t, res.Output, `-a never -c approval_policy="never" exec --json --sandbox read-only -`, "[codex] turn.completed")
 
-	step.Sandbox = "workspace" // the manifest's name for workspace-write
+	step.Model = "gpt-x"
 	res, err = agent(t, "codex-args").Run(context.Background(), step, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, res.Output, "--sandbox workspace-write -")
-
-	step.Sandbox, step.Model = "workspace-write", "gpt-x"
-	res, err = agent(t, "codex-args").Run(context.Background(), step, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustContain(t, res.Output, `-a never -c approval_policy="never" exec --json --sandbox workspace-write --model gpt-x -`)
+	mustContain(t, res.Output, `-a never -c approval_policy="never" exec --json --sandbox read-only --model gpt-x -`)
 
 	step = agents.Step{Workspace: t.TempDir(), Prompt: "fix the test"}
 	res, err = agent(t, "codex-ok").Run(context.Background(), step, nil)
@@ -139,7 +132,7 @@ func TestValidation(t *testing.T) {
 	ws := t.TempDir()
 	good := agents.Step{Workspace: ws, Prompt: "x"}
 	cases := map[string]agents.Step{
-		"sandbox":            {Workspace: ws, Prompt: "x", Sandbox: "danger-full-access"},
+		"access":             {Workspace: ws, Prompt: "x", Access: "danger-full-access"},
 		"model flag":         {Workspace: ws, Prompt: "x", Model: "--yolo"},
 		"model space":        {Workspace: ws, Prompt: "x", Model: "a b"},
 		"no prompt":          {Workspace: ws},
@@ -240,5 +233,60 @@ func TestAuth(t *testing.T) {
 	}
 	if _, err := Auth(ctx, filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Error("missing executable accepted")
+	}
+}
+
+func TestPolicyArgv(t *testing.T) {
+	const base = `-a never -c approval_policy="never" `
+	tests := []struct {
+		name    string
+		access  string
+		network bool
+		want    string // argv fragment; empty means rejected
+	}{
+		{"default", "", false, base + "exec --json --sandbox read-only -"},
+		{"read_only", "read_only", false, base + "exec --json --sandbox read-only -"},
+		{"read_only with network", "read_only", true, ""},
+		{"edit", "edit", false, ""},
+		{"edit with network", "edit", true, ""},
+		{"edit_and_run", "edit_and_run", false, base + "exec --json --sandbox workspace-write -"},
+		{"edit_and_run with network", "edit_and_run", true,
+			base + "-c sandbox_workspace_write.network_access=true exec --json --sandbox workspace-write -"},
+		{"unknown", "full", false, ""},
+		{"old shell name", "workspace", false, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			step := agents.Step{Workspace: t.TempDir(), Prompt: "p", Access: tc.access, Network: tc.network}
+			res, err := agent(t, "codex-args").Run(context.Background(), step, nil)
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "unsupported access") || res.ExitCode != -1 {
+					t.Fatalf("%+v, %v; want unsupported access", res, err)
+				}
+				if _, err := Flags(tc.access, tc.network); err == nil {
+					t.Error("Flags accepted a rejected policy")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustContain(t, res.Output, tc.want)
+			if strings.Contains(res.Output, "danger") || strings.Contains(res.Output, "bypass") {
+				t.Errorf("broad bypass in argv:\n%s", res.Output)
+			}
+		})
+	}
+}
+
+func TestPoliciesMatchFlags(t *testing.T) {
+	for _, p := range Policies() {
+		if _, err := Flags(p.Access, p.Network); err != nil {
+			t.Errorf("Policies lists %+v but Flags rejects it: %v", p, err)
+		}
+	}
+	got, err := Flags("edit_and_run", true)
+	if err != nil || strings.Join(got, " ") != "--sandbox workspace-write -c sandbox_workspace_write.network_access=true" {
+		t.Errorf("Flags = %v, %v", got, err)
 	}
 }

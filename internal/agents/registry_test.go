@@ -4,12 +4,14 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func testRegistry() *Registry {
 	build := func(Options) (Agent, error) { return nil, nil }
 	return NewRegistry(
-		Entry{Spec: Spec{Name: "zeta", Manifest: true, Shells: []string{"a", "b"}}, New: build},
+		Entry{Spec: Spec{Name: "zeta", Manifest: true, Policies: []workflows.Policy{{Access: "a"}, {Access: "b"}}}, New: build},
 		Entry{Spec: Spec{Name: "internal"}, New: build},
 		Entry{Spec: Spec{Name: "alpha", Manifest: true}, New: func(Options) (Agent, error) { return nil, errors.New("boom") }},
 	)
@@ -30,9 +32,9 @@ func TestRegistrySpecsListManifestAgentsOnly(t *testing.T) {
 	if !slices.Equal(names, []string{"zeta", "alpha"}) {
 		t.Fatalf("specs = %v, want registry order without internal agents", names)
 	}
-	r.Specs()[0].Shells[0] = "mutated"
-	if r.Specs()[0].Shells[0] != "a" {
-		t.Fatal("Specs shares its shell slices with the registry")
+	r.Specs()[0].Policies[0].Access = "mutated"
+	if r.Specs()[0].Policies[0].Access != "a" {
+		t.Fatal("Specs shares its policy slices with the registry")
 	}
 }
 

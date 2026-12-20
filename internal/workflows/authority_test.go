@@ -10,7 +10,7 @@ func authorityFixture() Catalog {
 	return Catalog{
 		Projects:        map[string]Project{"repo": {Root: "/repo"}},
 		ApprovalTimeout: time.Hour,
-		Profiles:        map[string]Profile{"agent": {Adapter: "fake", Shell: ShellNone}},
+		Profiles:        map[string]Profile{"agent": {Adapter: "fake", Access: AccessReadOnly}},
 		Workflows: map[string]Workflow{
 			"flow": {Projects: []string{"repo"}, Steps: []Step{
 				{ID: "agent", Kind: StepAgent, Profile: "agent"},
@@ -22,14 +22,22 @@ func authorityFixture() Catalog {
 
 func TestAuthorityChanges(t *testing.T) {
 	prior, next := authorityFixture(), authorityFixture()
-	next.Profiles["agent"] = Profile{Adapter: "fake", Shell: ShellNone, Instructions: "Revised"}
+	next.Profiles["agent"] = Profile{Adapter: "fake", Access: AccessReadOnly, Instructions: "Revised"}
 	next.Workflows["flow"].Steps[0].Prompt = "Revised prompt"
 	if got := AuthorityChanges(prior, next); len(got) != 0 {
 		t.Fatalf("instruction and prompt changes changed authority: %v", got)
 	}
-	next.Profiles["agent"] = Profile{Adapter: "fake", Shell: ShellWorkspace}
+	next.Profiles["agent"] = Profile{Adapter: "fake", Access: AccessEdit}
 	next.Projects["repo"] = Project{Root: "/another-repo"}
 	if got, want := AuthorityChanges(prior, next), []string{"profile/agent", "project/repo", "workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
+	}
+}
+
+func TestAuthorityChangesOnNetwork(t *testing.T) {
+	prior, next := authorityFixture(), authorityFixture()
+	next.Profiles["agent"] = Profile{Adapter: "fake", Access: AccessReadOnly, Network: true}
+	if got, want := AuthorityChanges(prior, next), []string{"profile/agent", "workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
 	}
 }

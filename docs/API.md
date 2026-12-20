@@ -47,7 +47,7 @@ Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, 
 
 The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
 
-- `policy_revision` is the digest of the selected project's checkout and check command, the approval timeout, the ordered workflow step IDs, types, profile references and evidence references, and the referenced profiles' adapters, executable bindings, native shell settings, and isolation modes.
+- `policy_revision` is the digest of the selected project's checkout and check command, the approval timeout, the ordered workflow step IDs, types, profile references and evidence references, and the referenced profiles' adapters, executable bindings, access and network settings, and isolation modes.
 - `snapshot` is the digest of the workspace base commit and captured diff at the gate.
 - `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the diff path in `report`, the log path in `log`, and an optional bounded `output` excerpt.
 

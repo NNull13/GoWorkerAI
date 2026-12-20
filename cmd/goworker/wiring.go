@@ -10,7 +10,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	gitworkspace "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
 )
 
@@ -38,7 +37,7 @@ func daemonDeps(stateDir string) serveDeps {
 func newRegistry() *agents.Registry {
 	return agents.NewRegistry(
 		agents.Entry{
-			Spec: agents.Spec{Name: agents.Fake, Manifest: true, DefaultShell: workflows.ShellNone},
+			Spec: agents.Spec{Name: agents.Fake, Manifest: true},
 			New:  func(agents.Options) (agents.Agent, error) { return fake.New(fake.Config{}), nil },
 		},
 		agents.Entry{
@@ -54,8 +53,7 @@ func newRegistry() *agents.Registry {
 			Spec: agents.Spec{
 				Name:              agents.Codex,
 				Manifest:          true,
-				DefaultShell:      workflows.ShellReadOnly,
-				Shells:            []string{workflows.ShellReadOnly, workflows.ShellWorkspace},
+				Policies:          codex.Policies(),
 				AcceptsExecutable: true,
 			},
 			New: func(o agents.Options) (agents.Agent, error) {
@@ -70,8 +68,7 @@ func newRegistry() *agents.Registry {
 			Spec: agents.Spec{
 				Name:              claude.Name,
 				Manifest:          true,
-				DefaultShell:      workflows.ShellReadOnly,
-				Shells:            []string{workflows.ShellReadOnly},
+				Policies:          claude.Policies(),
 				AcceptsExecutable: true,
 			},
 			New: func(o agents.Options) (agents.Agent, error) {
@@ -92,8 +89,7 @@ func manifestAdapters() manifest.Adapters {
 	for _, s := range newRegistry().Specs() {
 		out = append(out, manifest.Adapter{
 			Name:              s.Name,
-			DefaultShell:      s.DefaultShell,
-			Shells:            s.Shells,
+			Policies:          s.Policies,
 			AcceptsExecutable: s.AcceptsExecutable,
 		})
 	}

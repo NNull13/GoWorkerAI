@@ -18,11 +18,11 @@ const APIVersion = "goworker/v1"
 // only isolation mode in the MVP and is acceptable for trusted manual use.
 const IsolationNone = workflows.IsolationNone
 
-// Native shell modes.
+// Access levels.
 const (
-	ShellNone      = workflows.ShellNone
-	ShellReadOnly  = workflows.ShellReadOnly
-	ShellWorkspace = workflows.ShellWorkspace
+	AccessReadOnly   = workflows.AccessReadOnly
+	AccessEdit       = workflows.AccessEdit
+	AccessEditAndRun = workflows.AccessEditAndRun
 )
 
 // Step types.
@@ -110,11 +110,19 @@ type Profile struct {
 
 	Timeout   string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	Isolation string `json:"isolation,omitempty" yaml:"isolation,omitempty"`
-	Native    Native `json:"native,omitzero" yaml:"native,omitempty"`
+
+	// Access is read_only, edit or edit_and_run. It defaults to read_only.
+	Access string `json:"access,omitempty" yaml:"access,omitempty"`
+	// Network lets the agent's own tools and commands reach the network.
+	Network bool `json:"network,omitempty" yaml:"network,omitempty"`
+
+	Native Native `json:"native,omitzero" yaml:"native,omitempty"`
 }
 
 // Native holds the controls enforced by the adapter's own CLI.
 type Native struct {
+	// Shell was replaced by access and network. It is decoded only so that
+	// validation can name the replacement.
 	Shell string `json:"shell,omitempty" yaml:"shell,omitempty"`
 
 	// MCP lists native MCP servers. It is reserved and must be empty.
@@ -193,7 +201,7 @@ func parse(data []byte, adapters Adapters) (configDTO, error) {
 	if err != nil {
 		return configDTO{}, err
 	}
-	c = c.normalized(adapters)
+	c = c.normalized()
 	if err := c.validateSnapshot(adapters); err != nil {
 		return configDTO{}, err
 	}
@@ -204,7 +212,7 @@ func parse(data []byte, adapters Adapters) (configDTO, error) {
 // package documentation. It fails if c is invalid or still references an
 // instructions file. c itself is not modified.
 func (c configDTO) Canonical(adapters Adapters) ([]byte, error) {
-	n := c.normalized(adapters)
+	n := c.normalized()
 	if err := n.validateSnapshot(adapters); err != nil {
 		return nil, err
 	}
@@ -238,7 +246,7 @@ func marshalCanonical(v any) ([]byte, error) {
 // normalized returns a deep copy of c with defaults applied, durations and
 // paths in canonical form and empty collections dropped. Values that cannot
 // be normalized are kept as written so that validation reports them.
-func (c configDTO) normalized(adapters Adapters) configDTO {
+func (c configDTO) normalized() configDTO {
 	n := configDTO{
 		APIVersion: c.APIVersion,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
@@ -258,7 +266,7 @@ func (c configDTO) normalized(adapters Adapters) configDTO {
 	if len(c.Profiles) > 0 {
 		n.Profiles = make(map[string]Profile, len(c.Profiles))
 		for id, p := range c.Profiles {
-			n.Profiles[id] = p.normalized(adapters)
+			n.Profiles[id] = p.normalized()
 		}
 	}
 	if len(c.Workflows) > 0 {
@@ -282,13 +290,13 @@ func (cmd Command) normalized() Command {
 	return n
 }
 
-func (p Profile) normalized(adapters Adapters) Profile {
+func (p Profile) normalized() Profile {
 	p.InstructionsFile = cleanPath(p.InstructionsFile)
 	if p.Isolation == "" {
 		p.Isolation = IsolationNone
 	}
-	if p.Native.Shell == "" {
-		p.Native.Shell = adapters.defaultShell(p.Adapter)
+	if p.Access == "" {
+		p.Access = AccessReadOnly
 	}
 	p.Native.MCP = cloneStrings(p.Native.MCP)
 	p.Timeout = normalizeDuration(p.Timeout, DefaultProfileTimeout)
@@ -313,12 +321,6 @@ func (w Workflow) normalized() Workflow {
 		}
 	}
 	return n
-}
-
-// defaultShell returns the shell mode applied to a profile that omits one.
-func (a Adapters) defaultShell(name string) string {
-	x, _ := a.lookup(name)
-	return x.DefaultShell
 }
 
 func normalizeDuration(s string, def time.Duration) string {

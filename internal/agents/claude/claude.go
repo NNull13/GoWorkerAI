@@ -3,19 +3,24 @@
 // Package claude is an agent adapter for Claude Code. It runs
 //
 //	claude -p --output-format stream-json --verbose --permission-mode dontAsk
-//	  --allowedTools Read,Grep,Glob
-//	  --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch
-//	  --strict-mcp-config [--model M]
+//	  --restricted --tools T --allowedTools T --disallowedTools D
+//	  --strict-mcp-config --setting-sources user --no-session-persistence
+//	  [--settings S] [--model M]
 //
 // in the step workspace with the prompt on standard input. No shell is
-// involved. Only the read-only shell is supported until the access policy
-// allows edits: dontAsk denies every tool that is not allowed, and the
-// disallowed list is a second barrier. --strict-mcp-config with no
-// --mcp-config keeps the user's MCP servers out of the run.
+// involved. The step's access and network pair picks the tool lists:
+// read_only allows Read, Grep and Glob; edit adds Edit and Write; edit_and_run
+// adds Bash together with Claude Code's command sandbox (settings S), which
+// confines writes to the workspace and blocks the network unless network is
+// true; network also allows WebFetch and WebSearch. dontAsk denies every tool
+// that is not allowed, and the disallowed list is a second barrier.
+// --restricted confines the file tools to the workspace. No policy reaches
+// bypassPermissions. --strict-mcp-config with no --mcp-config keeps the
+// user's MCP servers out of the run.
 //
 // Claude must be signed in through its own config under HOME; the child gets
 // only the environment allowlist of package process. ANTHROPIC_API_KEY is not
-// passed. Read and Grep are not confined to the workspace by the CLI.
+// passed.
 //
 // Event mapping: the init event becomes a session event, assistant text
 // becomes a message, tool_use and tool_result blocks become tool_call and
@@ -33,12 +38,14 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // Name is the adapter name profiles use.
@@ -50,7 +57,6 @@ var ErrIncomplete = errors.New("claude ended without a successful result")
 const (
 	defaultTimeout = 30 * time.Minute
 	versionTimeout = 10 * time.Second
-	readOnly       = "read-only"
 )
 
 // Agent is the Claude Code adapter.
@@ -74,7 +80,7 @@ func checkExecutable(exe string) error {
 	return nil
 }
 
-// Run executes one Claude turn. Sandbox must be empty or "read-only".
+// Run executes one Claude turn under the step's access and network policy.
 func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
 	res.ExitCode = -1
 	argv, err := a.argv(step)
@@ -133,10 +139,12 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		return nil, errors.New("claude: negative timeout")
 	case s.Prompt == "":
 		return nil, errors.New("claude: needs a prompt")
-	case cmp.Or(s.Sandbox, readOnly) != readOnly:
-		return nil, fmt.Errorf("claude: edit access arrives with the access policy; shell %q is not supported", s.Sandbox)
 	case s.Model != "" && !validModel(s.Model):
 		return nil, fmt.Errorf("claude: invalid model %q", s.Model)
+	}
+	flags, err := Flags(s.Access, s.Network)
+	if err != nil {
+		return nil, err
 	}
 	path, err := lookPath(a.executable)
 	if err != nil {
@@ -145,19 +153,91 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	argv := []string{
 		path, "-p", "--output-format", "stream-json", "--verbose",
 		"--permission-mode", "dontAsk",
-		"--allowedTools", "Read,Grep,Glob",
-		"--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
+		// --restricted confines Read, Grep, Glob, Edit and Write to the
+		// workspace; plain dontAsk lets Read reach any file the user can.
+		"--restricted",
+	}
+	argv = append(argv, flags...)
+	argv = append(argv,
 		"--strict-mcp-config",
 		// Settings from the workspace (project and local) can define hooks
 		// and permission rules, and -p skips the workspace trust prompt, so
 		// only the operator's user settings load. Sessions are not saved.
 		"--setting-sources", "user",
 		"--no-session-persistence",
-	}
+	)
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}
 	return argv, nil
+}
+
+// Flags returns the tool and sandbox flags the adapter passes for the access
+// and network pair, or an error if it cannot enforce the pair. No pair
+// reaches bypassPermissions.
+func Flags(access string, network bool) ([]string, error) {
+	policy := workflows.Policy{Access: cmp.Or(access, workflows.AccessReadOnly), Network: network}
+	if !slices.Contains(Policies(), policy) {
+		return nil, fmt.Errorf("claude: unsupported access %q with network %t", policy.Access, policy.Network)
+	}
+	allowed := allowedTools(policy)
+	flags := []string{
+		"--tools", strings.Join(allowed, ","),
+		"--allowedTools", strings.Join(allowed, ","),
+		"--disallowedTools", strings.Join(disallowedTools(allowed), ","),
+	}
+	if policy.Access == workflows.AccessEditAndRun {
+		flags = append(flags, "--settings", sandboxSettings(policy.Network))
+	}
+	return flags, nil
+}
+
+// Policies returns the access and network pairs the adapter can enforce.
+func Policies() []workflows.Policy {
+	var out []workflows.Policy
+	for _, access := range []string{workflows.AccessReadOnly, workflows.AccessEdit, workflows.AccessEditAndRun} {
+		out = append(out, workflows.Policy{Access: access}, workflows.Policy{Access: access, Network: true})
+	}
+	return out
+}
+
+// allTools are the built-in tools a policy may allow; everything else is
+// absent from --tools. MultiEdit does not exist in the supported CLI.
+var allTools = []string{"Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"}
+
+func allowedTools(p workflows.Policy) []string {
+	tools := []string{"Read", "Grep", "Glob"}
+	if p.Access != workflows.AccessReadOnly {
+		tools = append(tools, "Edit", "Write")
+	}
+	if p.Access == workflows.AccessEditAndRun {
+		tools = append(tools, "Bash")
+	}
+	if p.Network {
+		tools = append(tools, "WebFetch", "WebSearch")
+	}
+	return tools
+}
+
+func disallowedTools(allowed []string) []string {
+	var out []string
+	for _, t := range allTools {
+		if !slices.Contains(allowed, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// sandboxSettings turns on Claude Code's command sandbox: Bash writes only
+// inside the workspace, never runs outside the sandbox, and reaches the
+// network only when allowed. The run fails if the sandbox cannot start.
+func sandboxSettings(network bool) string {
+	s := `{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true`
+	if network {
+		s += `,"network":{"allowedDomains":["*"]}`
+	}
+	return s + "}}"
 }
 
 func lookPath(exe string) (string, error) {

@@ -1,14 +1,15 @@
 //go:build unix
 
 // Package codex is an agent adapter for the Codex CLI. It runs
-// "codex -a never -c approval_policy=\"never\" exec --json --sandbox MODE
-// [--model M] -" in the step
+// "codex -a never -c approval_policy=\"never\" [-c sandbox_workspace_write.network_access=true]
+// exec --json --sandbox MODE [--model M] -" in the step
 // workspace with the prompt on standard input. No shell is involved.
 //
 // Codex must be authenticated through its own config under CODEX_HOME or HOME:
 // the child gets only the environment allowlist of package process plus
 // CODEX_HOME. The
-// sandbox is enforced by Codex, not by this package.
+// sandbox is enforced by Codex, not by this package. Codex still reads the
+// user's config.toml, so MCP servers configured there join the run.
 //
 // Event mapping: thread.started becomes a session event, a completed
 // agent_message item becomes a message event, a started command_execution item
@@ -33,6 +34,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // ErrIncomplete means Codex exited 0 without a successful turn.completed event.
@@ -60,8 +62,7 @@ func New(executable string) (*Agent, error) {
 	return &Agent{executable: executable}, nil
 }
 
-// Run executes one Codex turn. Sandbox is "read-only" (default) or
-// "workspace-write"; "workspace" is accepted as an alias for the latter.
+// Run executes one Codex turn under the step's access and network policy.
 func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
 	res.ExitCode = -1
 	argv, err := a.argv(step)
@@ -115,29 +116,64 @@ func summary(p *parser, errs, status string) string {
 }
 
 func (a *Agent) argv(s agents.Step) ([]string, error) {
-	sandbox := cmp.Or(s.Sandbox, "read-only")
-	if sandbox == "workspace" { // the manifest's native shell mode
-		sandbox = "workspace-write"
-	}
 	switch {
 	case s.Timeout < 0:
 		return nil, errors.New("codex: negative timeout")
 	case s.Prompt == "":
 		return nil, errors.New("codex: needs a prompt")
-	case sandbox != "read-only" && sandbox != "workspace-write":
-		return nil, fmt.Errorf("codex: unsupported sandbox %q", s.Sandbox)
 	case s.Model != "" && !validModel(s.Model):
 		return nil, fmt.Errorf("codex: invalid model %q", s.Model)
+	}
+	sandbox, config, err := policyFlags(s.Access, s.Network)
+	if err != nil {
+		return nil, err
 	}
 	path, err := lookPath(a.executable)
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{path, "-a", "never", "-c", `approval_policy="never"`, "exec", "--json", "--sandbox", sandbox}
+	argv := append([]string{path, "-a", "never", "-c", `approval_policy="never"`}, config...)
+	argv = append(argv, "exec", "--json", "--sandbox", sandbox)
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}
 	return append(argv, "-"), nil
+}
+
+// policyFlags maps an access and network pair to the Codex sandbox mode and
+// the extra -c overrides. Codex cannot write files without also running
+// commands, so edit has no mapping, and its read-only sandbox has no network
+// switch. No policy reaches danger-full-access.
+func policyFlags(access string, network bool) (sandbox string, config []string, err error) {
+	switch policy := (workflows.Policy{Access: cmp.Or(access, workflows.AccessReadOnly), Network: network}); policy {
+	case workflows.Policy{Access: workflows.AccessReadOnly}:
+		return "read-only", nil, nil
+	case workflows.Policy{Access: workflows.AccessEditAndRun}:
+		return "workspace-write", nil, nil
+	case workflows.Policy{Access: workflows.AccessEditAndRun, Network: true}:
+		return "workspace-write", []string{"-c", "sandbox_workspace_write.network_access=true"}, nil
+	default:
+		return "", nil, fmt.Errorf("codex: unsupported access %q with network %t", policy.Access, policy.Network)
+	}
+}
+
+// Flags returns the policy flags the adapter passes for the access and
+// network pair, or an error if it cannot enforce the pair.
+func Flags(access string, network bool) ([]string, error) {
+	sandbox, config, err := policyFlags(access, network)
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{"--sandbox", sandbox}, config...), nil
+}
+
+// Policies returns the access and network pairs the adapter can enforce.
+func Policies() []workflows.Policy {
+	return []workflows.Policy{
+		{Access: workflows.AccessReadOnly},
+		{Access: workflows.AccessEditAndRun},
+		{Access: workflows.AccessEditAndRun, Network: true},
+	}
 }
 
 func lookPath(exe string) (string, error) {

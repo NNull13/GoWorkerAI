@@ -46,7 +46,8 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 			Instructions: p.Instructions,
 			Timeout:      timeout,
 			Isolation:    p.Isolation,
-			Shell:        p.Native.Shell,
+			Access:       p.Access,
+			Network:      p.Network,
 			Executable:   c.Executables[p.Adapter],
 		}
 	}

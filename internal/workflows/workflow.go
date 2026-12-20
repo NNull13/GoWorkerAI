@@ -8,12 +8,23 @@ import "time"
 // IsolationNone runs agents directly in the task workspace.
 const IsolationNone = "none"
 
-// Native shell modes enforced by agent adapters.
+// Access levels a profile grants its agent inside the workspace. Each adapter
+// maps them to its own CLI controls or rejects what it cannot enforce.
 const (
-	ShellNone      = "none"
-	ShellReadOnly  = "read-only"
-	ShellWorkspace = "workspace"
+	// AccessReadOnly reads workspace files; no writes, no commands.
+	AccessReadOnly = "read_only"
+	// AccessEdit reads and writes workspace files; no commands.
+	AccessEdit = "edit"
+	// AccessEditAndRun also runs commands, confined to the workspace as far
+	// as the provider can enforce.
+	AccessEditAndRun = "edit_and_run"
 )
+
+// Policy is one supported combination of access level and network setting.
+type Policy struct {
+	Access  string
+	Network bool
+}
 
 // StepKind is the type of a workflow step.
 type StepKind string
@@ -61,8 +72,10 @@ type Profile struct {
 	Instructions string
 	Timeout      time.Duration
 	Isolation    string
-	// Shell is the native shell mode enforced by the adapter's own CLI.
-	Shell string
+	// Access is the access level enforced by the adapter's own CLI.
+	Access string
+	// Network allows the agent's own tools and commands to reach the network.
+	Network bool
 	// Executable is the optional absolute path bound to the adapter.
 	Executable string
 }

@@ -130,7 +130,8 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		name = profile.Adapter
 		opts.Executable = profile.Executable
 		agentStep.Model = profile.Model
-		agentStep.Sandbox = profile.Shell
+		agentStep.Access = profile.Access
+		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
 		agentStep.Prompt = workflows.Prompt(profile.Instructions, step, task.Inputs, prior)
 	case workflows.StepCheck:

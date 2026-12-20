@@ -261,7 +261,7 @@ func (d *daemonTestClient) manifest(t *testing.T, workflow, instructions string)
 		}},
 		"profiles": map[string]any{"fake": map[string]any{
 			"adapter": "fake", "instructions": instructions, "isolation": "none", "timeout": "30s",
-			"native": map[string]any{"shell": "none", "mcp": []string{}},
+			"access": "read_only", "native": map[string]any{"mcp": []string{}},
 		}},
 		"workflows": map[string]any{workflow: map[string]any{
 			"projects": []string{"sandbox"},

@@ -186,7 +186,7 @@ func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 	}
 }
 
-func TestDaemonRunsCodexWithWorkspaceShell(t *testing.T) {
+func TestDaemonRunsCodexWithEditAndRunAccess(t *testing.T) {
 	d := startDaemonTest(t)
 	executable := filepath.Join(t.TempDir(), "codex")
 	script := `#!/bin/sh
@@ -206,7 +206,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 		t.Fatal(err)
 	}
 	cfg["executables"] = bindings
-	cfg["profiles"] = json.RawMessage(`{"fake":{"adapter":"codex","native":{"shell":"workspace"}}}`)
+	cfg["profiles"] = json.RawMessage(`{"fake":{"adapter":"codex","access":"edit_and_run"}}`)
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)

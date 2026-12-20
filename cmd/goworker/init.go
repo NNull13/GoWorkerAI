@@ -131,7 +131,8 @@ profiles:
     instructions: "Simulated run for trying GoWorkerAI."
     isolation: none
     timeout: 5m
-    native: {shell: none, mcp: []}
+    access: edit
+    network: false
 
   # Real agent. To use it, uncomment this profile and change "profile: fake"
   # to "profile: codex" in the workflows below. Requires the codex CLI on PATH.
@@ -141,7 +142,8 @@ profiles:
   #   instructions: "Work only inside the assigned workspace. Keep changes minimal."
   #   isolation: none
   #   timeout: 20m
-  #   native: {shell: workspace, mcp: []}
+  #   access: edit_and_run
+  #   network: false
 
 workflows:
   # Fix one reported issue, run the project check, then ask for approval.

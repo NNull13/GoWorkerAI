@@ -117,7 +117,8 @@ func TestValidation(t *testing.T) {
 	}
 	echo := agent(t, "echo")
 	for name, step := range map[string]agents.Step{
-		"sandbox":            {Workspace: ws, Sandbox: "read-only"},
+		"access":             {Workspace: ws, Access: "read_only"},
+		"network":            {Workspace: ws, Network: true},
 		"model":              {Workspace: ws, Model: "m"},
 		"negative timeout":   {Workspace: ws, Timeout: -1},
 		"missing workspace":  {Workspace: filepath.Join(ws, "nope")},

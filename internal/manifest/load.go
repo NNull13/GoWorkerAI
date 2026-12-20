@@ -64,7 +64,7 @@ func load(path string, adapters Adapters) (configDTO, error) {
 	if err != nil {
 		return configDTO{}, err
 	}
-	c = c.normalized(adapters)
+	c = c.normalized()
 	// Validate before touching any instructions file, so that a path
 	// escaping the manifest directory is never opened.
 	var errs Errors

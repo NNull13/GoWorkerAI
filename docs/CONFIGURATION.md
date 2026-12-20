@@ -47,8 +47,28 @@ This document defines the operator manifest, the task request, and the publish a
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
 | `isolation` | no | Defaults to `none`, for manual, trusted runs. |
 | `timeout` | no | Duration for the agent process. Defaults to `30m`. |
-| `native.shell` | no | Defaults to `none` for fake and `read-only` for Codex and Claude Code. For Codex, `workspace` selects its `workspace-write` sandbox. Claude Code accepts only `read-only`. |
+| `access` | no | What the agent may do in the workspace: `read_only` (default; read files, no writes, no commands), `edit` (read and write files, no commands), or `edit_and_run` (also run commands, confined to the workspace as far as the CLI can enforce). See [Access and network](#access-and-network). |
+| `network` | no | `false` (default) gives the agent's own tools and commands no network. `true` allows it. |
 | `native.mcp` | no | Reserved list of MCP servers. Omit it or leave it empty. |
+
+`native.shell` no longer exists. A manifest that sets it fails validation with `UNSUPPORTED` at `profiles.ID.native.shell` and a message that names `access`. Publishing an existing manifest therefore needs the new fields, and the authority hash of every workflow that runs an agent step changes once: `config apply` asks for `--yes`.
+
+### Access and network
+
+One setting means the same thing for every adapter. Each adapter maps it to its own CLI controls, and validation rejects a pair the adapter cannot enforce, naming the adapter at `profiles.ID.access` or `profiles.ID.network`. No setting selects a broad bypass mode (Claude Code `bypassPermissions`, Codex `danger-full-access`).
+
+| `access`, `network` | `fake` | `codex` | `claude` |
+| --- | --- | --- | --- |
+| `read_only`, `false` | yes | `--sandbox read-only` | `Read`, `Grep`, `Glob` |
+| `read_only`, `true` | yes | rejected: its read-only sandbox has no network switch | adds `WebFetch`, `WebSearch` |
+| `edit`, `false` | yes | rejected: Codex cannot write files without also running commands | adds `Edit`, `Write` |
+| `edit`, `true` | yes | rejected | adds `Edit`, `Write`, `WebFetch`, `WebSearch` |
+| `edit_and_run`, `false` | yes | `--sandbox workspace-write` | adds `Bash` inside Claude Code's command sandbox: writes only in the workspace, no network |
+| `edit_and_run`, `true` | yes | `--sandbox workspace-write -c sandbox_workspace_write.network_access=true` | same sandbox with network allowed, plus `WebFetch`, `WebSearch` |
+
+`goworker doctor` prints each profile's `access`, `network`, and the `flags` that enforce them.
+
+Limits to know: Codex and the Claude Code command sandbox confine writes and network, not reads, so a command may read files outside the workspace. Codex reads your `~/.codex/config.toml`, even though the daemon clears the environment, and MCP servers configured there join the run; this release cannot remove them (`-c mcp_servers={}` drops only some, and `--ignore-user-config` leaves account-level connectors), so keep sensitive MCP servers out of the Codex configuration that GoWorkerAI uses.
 
 ### `workflows`
 
@@ -102,7 +122,8 @@ profiles:
     instructions: "Simulated run for smoke testing."
     isolation: none
     timeout: 1m
-    native: {shell: none, mcp: []}
+    access: edit
+    network: false
 workflows:
   demo:
     projects: [sandbox]
@@ -116,9 +137,9 @@ approvals:
   timeout: 24h
 ```
 
-## Claude Code (read-only)
+## Claude Code
 
-The `claude` adapter runs the Claude Code CLI for steps that only read, such as a reviewer. It accepts only `native.shell: read-only` (the default); `workspace` and `none` fail validation until edit access is supported.
+The `claude` adapter runs the Claude Code CLI. It supports every `access` and `network` pair; `read_only` (the default) suits a reviewer.
 
 ```yaml
 executables:
@@ -129,9 +150,11 @@ profiles:
     adapter: claude
     model: sonnet                       # optional
     instructions: "Review the change in the assigned workspace. Do not edit files."
+    access: read_only
+    network: false
 ```
 
-The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. Only `Read`, `Grep`, and `Glob` are allowed; `--strict-mcp-config` keeps your own MCP servers out of the run. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. `Read` can open any file your user can read, not only files in the workspace.
+The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` keeps your own MCP servers out of the run. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
 
 Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 
@@ -139,7 +162,7 @@ Reported usage counts cache reads and cache writes as input tokens, and includes
 
 Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline.
 
-The adapter runs `codex -a never -c approval_policy="never" exec --json --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
+The adapter runs `codex -a never -c approval_policy="never" exec --json --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
 
 The adapter reports each command Codex runs as a tool call with its result (exit code and clipped output), and file changes when Codex reports them as such. Edits made through shell commands appear only as commands. At the end of a turn it reports token usage: input, cached input, output, and reasoning tokens. Codex reports no cost, so cost stays unknown.
 
@@ -164,9 +187,8 @@ profiles:
     instructions: "Investigate the reported issue in the assigned workspace."
     isolation: none
     timeout: 20m
-    native:
-      shell: read-only
-      mcp: []
+    access: read_only
+    network: false
 
 workflows:
   investigate:
@@ -220,7 +242,7 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, native controls, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 ## Approval commands

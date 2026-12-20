@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // idPattern restricts project, profile, workflow, step and input IDs.
@@ -18,7 +20,7 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // omitted defaults are valid. Instructions files are only checked to be
 // local paths; reading them is Load's job. c itself is not modified.
 func (c configDTO) Validate(adapters Adapters) error {
-	n := c.normalized(adapters)
+	n := c.normalized()
 	var errs Errors
 	n.validate(&errs, adapters)
 	return errs.err()
@@ -135,23 +137,27 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	}
 
 	nativePath := joinPath(path, "native")
-	if knownAdapter {
-		shellPath := joinPath(nativePath, "shell")
-		switch p.Native.Shell {
-		case ShellNone, ShellReadOnly, ShellWorkspace:
-			if !adapter.allows(p.Native.Shell) {
-				if p.Native.Shell == ShellNone {
-					errs.add(CodeUnsupported, shellPath, "adapter %q cannot run without a shell; use %s",
-						p.Adapter, adapter.shellList())
-					break
-				}
-				errs.add(CodeUnsupported, shellPath, "adapter %q does not support shell mode %q; use %s",
-					p.Adapter, p.Native.Shell, adapter.shellList())
-			}
+	if p.Native.Shell != "" {
+		errs.add(CodeUnsupported, joinPath(nativePath, "shell"),
+			"native.shell was replaced by access (read_only, edit or edit_and_run) and network; remove native.shell")
+	}
+	accessPath := joinPath(path, "access")
+	switch p.Access {
+	case AccessReadOnly, AccessEdit, AccessEditAndRun:
+		policy := workflows.Policy{Access: p.Access, Network: p.Network}
+		switch {
+		case !knownAdapter || adapter.allows(policy):
+		case adapter.allowsAccess(p.Access):
+			errs.add(CodeUnsupported, joinPath(path, "network"),
+				"adapter %q cannot enforce access %q with network %t; it supports: %s",
+				p.Adapter, p.Access, p.Network, adapter.policyList())
 		default:
-			errs.add(CodeInvalidValue, shellPath, "unknown shell mode %q, want %q, %q or %q",
-				p.Native.Shell, ShellNone, ShellReadOnly, ShellWorkspace)
+			errs.add(CodeUnsupported, accessPath,
+				"adapter %q cannot enforce access %q; it supports: %s", p.Adapter, p.Access, adapter.policyList())
 		}
+	default:
+		errs.add(CodeInvalidValue, accessPath, "unknown access %q, want %q, %q or %q",
+			p.Access, AccessReadOnly, AccessEdit, AccessEditAndRun)
 	}
 	if len(p.Native.MCP) > 0 {
 		errs.add(CodeUnsupported, joinPath(nativePath, "mcp"), "native MCP servers are not supported yet")
