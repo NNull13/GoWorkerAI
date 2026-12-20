@@ -198,12 +198,19 @@ func (s *Store) SetCommitNotifier(notify func()) {
 }
 
 func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
+		return true, update(tx)
+	})
+}
+
+func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error)) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := update(tx); err != nil {
+	changed, err := update(tx)
+	if err != nil || !changed {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

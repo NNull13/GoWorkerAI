@@ -261,14 +261,20 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	return printJSON(response)
 }
 
+type adapterProbe struct {
+	version string
+	auth    string
+}
+
 func doctor(ctx context.Context, c *client.Client, args []string) error {
 	cfg, err := loadDoctorCatalog(ctx, c, args)
 	if err != nil {
 		return err
 	}
 	registry := newRegistry()
+	probes := make(map[string]adapterProbe, len(cfg.Profiles))
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
-		line, err := doctorProfileRow(ctx, registry, cfg, name, cfg.Profiles[name])
+		line, err := doctorProfileRow(ctx, registry, cfg, name, cfg.Profiles[name], probes)
 		if err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
@@ -290,26 +296,29 @@ func loadDoctorCatalog(ctx context.Context, c *client.Client, args []string) (wo
 	return manifest.Parse(active.Data, manifestAdapters())
 }
 
-func doctorProfileRow(ctx context.Context, registry *agents.Registry, cfg workflows.Catalog, name string, profile workflows.Profile) (map[string]string, error) {
-	version := "built-in"
-	var err error
-	if entry, ok := registry.Lookup(profile.Adapter); ok && entry.Version != nil {
-		version, err = entry.Version(ctx, cfg.Executables[profile.Adapter])
+func doctorProfileRow(ctx context.Context, registry *agents.Registry, cfg workflows.Catalog, name string, profile workflows.Profile, probes map[string]adapterProbe) (map[string]string, error) {
+	probe, ok := probes[profile.Adapter]
+	if !ok {
+		var err error
+		probe, err = probeAdapter(ctx, registry, profile.Adapter, cfg.Executables[profile.Adapter])
 		if err != nil {
 			return nil, err
 		}
+		probes[profile.Adapter] = probe
 	}
 	line := map[string]string{
-		"profile": name, "adapter": profile.Adapter, "version": version,
+		"profile": name, "adapter": profile.Adapter, "version": probe.version,
 		"access": profile.Access, "network": strconv.FormatBool(profile.Network),
 	}
+	if probe.auth != "" {
+		line["auth"] = probe.auth
+	}
 	var flags []string
+	var err error
 	switch profile.Adapter {
 	case agents.Codex:
-		line["auth"] = codexAuth(ctx, cfg.Executables[agents.Codex])
 		flags, err = codex.Flags(profile.Access, profile.Network)
 	case claude.Name:
-		line["auth"] = claudeAuth(ctx, cfg.Executables[claude.Name])
 		flags, err = claude.Flags(profile.Access, profile.Network)
 	}
 	if err != nil {
@@ -317,6 +326,24 @@ func doctorProfileRow(ctx context.Context, registry *agents.Registry, cfg workfl
 	}
 	line["flags"] = strings.Join(flags, " ")
 	return line, nil
+}
+
+func probeAdapter(ctx context.Context, registry *agents.Registry, adapter, executable string) (adapterProbe, error) {
+	probe := adapterProbe{version: "built-in"}
+	if entry, ok := registry.Lookup(adapter); ok && entry.Version != nil {
+		version, err := entry.Version(ctx, executable)
+		if err != nil {
+			return adapterProbe{}, err
+		}
+		probe.version = version
+	}
+	switch adapter {
+	case agents.Codex:
+		probe.auth = codexAuth(ctx, executable)
+	case claude.Name:
+		probe.auth = claudeAuth(ctx, executable)
+	}
+	return probe, nil
 }
 
 // codexAuth reports the login state without spending tokens. A failed probe

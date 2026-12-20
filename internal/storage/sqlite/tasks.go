@@ -39,21 +39,24 @@ func existing(ctx context.Context, db taskQueryer, key, signature string) (tasks
 // Submit deduplicates before checking the active revision and queues a new request atomically.
 func (s *Store) Submit(ctx context.Context, revision string, request storage.Request) (tasks.Task, error) {
 	var task tasks.Task
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
 		var err error
 		task, err = existing(ctx, tx, request.Key, request.Signature)
+		if err == nil {
+			return false, nil
+		}
 		if !errors.Is(err, storage.ErrNotFound) {
-			return err
+			return false, err
 		}
 		var active sql.NullString
 		if err := tx.QueryRowContext(ctx, "SELECT revision FROM hub").Scan(&active); err != nil {
-			return err
+			return false, err
 		}
 		if !active.Valid {
-			return fmt.Errorf("%w: no active configuration", storage.ErrNotFound)
+			return false, fmt.Errorf("%w: no active configuration", storage.ErrNotFound)
 		}
 		if active.String != revision {
-			return fmt.Errorf("%w: active revision changed", storage.ErrConflict)
+			return false, fmt.Errorf("%w: active revision changed", storage.ErrConflict)
 		}
 		inputs := request.Inputs
 		if len(inputs) == 0 {
@@ -64,9 +67,9 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?)
 			RETURNING `+taskColumns, revision, request.Workflow, request.Project, inputs, request.Key, request.Signature))
 		if err != nil {
-			return err
+			return false, err
 		}
-		return record(ctx, tx, task, tasks.EventKind(tasks.Queued), nil)
+		return true, record(ctx, tx, task, tasks.EventKind(tasks.Queued), nil)
 	})
 	if err != nil {
 		return tasks.Task{}, err
@@ -277,30 +280,30 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 // Recover interrupts an orphaned attempt and durably pauses dispatch.
 // Call it only after taking the daemon lock.
 func (s *Store) Recover(ctx context.Context) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
 		task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks
 			WHERE status IN ('running', 'cancelling')`))
 		if errors.Is(err, storage.ErrNotFound) {
-			return nil
+			return false, nil
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
-		return finish(ctx, tx, task, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{})
+		return true, finish(ctx, tx, task, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{})
 	})
 }
 
 // Resume lifts the dispatch pause after the operator has reconciled the process and workspace.
 func (s *Store) Resume(ctx context.Context) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
 		result, err := tx.ExecContext(ctx, "UPDATE hub SET paused = 0 WHERE paused = 1")
 		if err != nil {
-			return err
+			return false, err
 		}
 		changed, err := result.RowsAffected()
 		if err != nil || changed == 0 {
-			return err
+			return false, err
 		}
-		return record(ctx, tx, tasks.Task{}, tasks.HubResumed, nil)
+		return true, record(ctx, tx, tasks.Task{}, tasks.HubResumed, nil)
 	})
 }

@@ -384,3 +384,55 @@ func assertStatus(t *testing.T, s *Store, id string, status tasks.Status) tasks.
 	}
 	return task
 }
+
+func TestNoOpOperationsDoNotNotifyCommitSubscribers(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	var notifications int
+	s.SetCommitNotifier(func() { notifications++ })
+
+	revision := publishTestRevision(t, s, "none", "initial")
+	if notifications != 1 {
+		t.Fatalf("notifications after publish = %d, want 1", notifications)
+	}
+
+	req := storage.Request{Workflow: "demo", Project: "sandbox", Key: "idem", Signature: "sig-1"}
+	first, err := s.Submit(ctx, revision.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notifications != 2 {
+		t.Fatalf("notifications after first submit = %d, want 2", notifications)
+	}
+
+	// Deduplicated submit, idle expire, unpaused resume, and clean recover must not wake subscribers.
+	if _, err := s.Submit(ctx, revision.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Expire(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if notifications != 2 {
+		t.Fatalf("spurious notifications on no-op calls: got %d, want 2", notifications)
+	}
+
+	claimed, err := s.Claim(ctx)
+	if err != nil || claimed.ID != first.ID {
+		t.Fatalf("claim = %+v, %v", claimed, err)
+	}
+	if notifications != 3 {
+		t.Fatalf("notifications after claim = %d, want 3", notifications)
+	}
+	if err := s.RecordAgentEvents(ctx, claimed.ID, claimed.AttemptID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if notifications != 3 {
+		t.Fatalf("empty agent event batch notified subscribers: got %d, want 3", notifications)
+	}
+}

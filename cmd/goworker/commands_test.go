@@ -207,3 +207,44 @@ func TestDoctorPrintsPolicyAndFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
+	root := t.TempDir()
+	counter := filepath.Join(root, "invocations")
+	exe := filepath.Join(root, "claude")
+	script := fmt.Sprintf("#!/bin/sh\necho x >> %q\nif [ \"$1\" = --version ]; then echo '2.1.0'; else echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'; fi\n", counter)
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestData := fmt.Appendf(nil, `{
+		"apiVersion":"goworker/v1",
+		"executables":{"claude":%q},
+		"projects":{"repo":{"root":%q}},
+		"profiles":{
+			"implementer":{"adapter":"claude","access":"edit"},
+			"reviewer":{"adapter":"claude","access":"read_only"},
+			"tester":{"adapter":"claude","access":"edit_and_run"}
+		},
+		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"s","type":"agent","profile":"reviewer"}]}}
+	}`, exe, root)
+	manifestPath := filepath.Join(root, "config.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() {
+		if err := run(context.Background(), []string{"--state-dir", root, "doctor", manifestPath}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := len(strings.Split(strings.TrimSpace(out), "\n")); got != 3 {
+		t.Fatalf("doctor rows = %d, want 3:\n%s", got, out)
+	}
+	calls, err := os.ReadFile(counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One --version probe + one auth status probe across all 3 claude profiles.
+	if got := strings.Count(string(calls), "x"); got != 2 {
+		t.Fatalf("claude subprocess invocations = %d, want 2", got)
+	}
+}
