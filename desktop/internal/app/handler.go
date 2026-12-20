@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -74,7 +75,14 @@ func (e *apiError) Error() string {
 	return e.Code + ": " + e.Message
 }
 
+type configView struct {
+	Revision string          `json:"revision"`
+	Config   json.RawMessage `json:"config"`
+}
+
 type backend interface {
+	Config(context.Context) (configView, error)
+	PublishConfig(context.Context, client.PublishConfigRequest) (configView, error)
 	Snapshot(context.Context) (snapshot, error)
 	Feed(context.Context, int64) (client.EventsPage, error)
 	Submit(context.Context, client.SubmitTaskRequest) (task, error)
@@ -95,6 +103,46 @@ type backend interface {
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
 func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bool) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+		v, err := data.Config(r.Context())
+		writeResult(w, v, err)
+	})
+	mux.HandleFunc("POST /config", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, client.MaxPublishConfigBytes)
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		var req client.PublishConfigRequest
+		err := dec.Decode(&req)
+		if err == nil {
+			var extra any
+			err = dec.Decode(&extra)
+			if errors.Is(err, io.EOF) {
+				err = nil
+			} else if err == nil {
+				err = errors.New("expected a single JSON request")
+			}
+		}
+		if err != nil {
+			var large *http.MaxBytesError
+			if errors.As(err, &large) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, apiError{Code: "TOO_LARGE", Message: err.Error()})
+			} else {
+				writeJSON(w, http.StatusBadRequest, apiError{Code: "BAD_REQUEST", Message: err.Error()})
+			}
+			return
+		}
+		raw := bytes.TrimSpace(req.Config)
+		if len(raw) == 0 || raw[0] != '{' {
+			writeJSON(w, http.StatusBadRequest, apiError{Code: "BAD_REQUEST", Message: "config must be an object"})
+			return
+		}
+		v, err := data.PublishConfig(r.Context(), req)
+		writeResult(w, v, err)
+	})
+	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	})
 	mux.HandleFunc("GET /snapshot.json", func(w http.ResponseWriter, r *http.Request) {
 		view, err := data.Snapshot(r.Context())
 		if err != nil {

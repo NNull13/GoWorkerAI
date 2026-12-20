@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Add desktop endpoints for reading and publishing configuration.
+
 - Reorganized the desktop home into Home, Team and Usage & Settings, with a New task dialog and tasks grouped by what needs attention; task detail now shows step progress, a plain summary in local time, a colored diff, and collapsed technical details.
 - Added `fresh_session` to workflows and agent steps so a step starts a fresh provider session.
 - Fixed a requested change continuing another profile's provider session.
