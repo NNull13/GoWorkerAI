@@ -43,8 +43,17 @@ func TestPoliciesAndArgv(t *testing.T) {
 		t.Fatal("invalid access accepted")
 	}
 	var v map[string]any
-	if err := json.Unmarshal([]byte(promptMessage("hello")), &v); err != nil || v["type"] != "user" {
+	if err := json.Unmarshal([]byte(promptMessage("hello")), &v); err != nil || v["event"] != "user" {
 		t.Fatal(v, err)
+	}
+	if m := promptMessage("hello"); !strings.Contains(m, `"content":"hello"`) || !strings.HasSuffix(m, "\n") {
+		t.Fatal(m)
+	}
+	if flags, _ := Flags(workflows.AccessReadOnly, false); !strings.Contains(strings.Join(flags, " "), `"mcp(*)","run_command","command(*)","read_url_content","search_web"`) {
+		t.Fatal(flags)
+	}
+	if flags, _ := Flags(workflows.AccessEditAndRun, true); !strings.Contains(strings.Join(flags, " "), `"allow":["command(*)"]`) {
+		t.Fatal(flags)
 	}
 	if runtime.GOOS != "darwin" {
 		if _, err := New(""); err == nil {

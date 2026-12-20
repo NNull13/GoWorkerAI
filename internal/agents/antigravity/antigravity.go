@@ -22,7 +22,7 @@ import (
 
 // Name is the manifest adapter name.
 const Name = "antigravity"
-const commandAllow = "command"
+const commandAllow = "command(*)"
 const baseProfile = `(version 1)
 (allow default)
 (deny file-write*)
@@ -65,12 +65,12 @@ func Flags(access string, network bool) ([]string, error) {
 	if !slices.Contains(Policies(), workflows.Policy{Access: access, Network: network}) {
 		return nil, fmt.Errorf("antigravity: unsupported access %q with network %t", access, network)
 	}
-	deny := []string{"call_mcp_tool", "run_workflow"}
+	deny := []string{"call_mcp_tool", "run_workflow", "mcp(*)"}
 	if access != workflows.AccessEditAndRun {
-		deny = append(deny, "run_command")
+		deny = append(deny, "run_command", "command(*)")
 	}
 	if !network {
-		deny = append(deny, "read_url_content", "search_web")
+		deny = append(deny, "read_url_content", "search_web", "read_url(*)", "execute_url(*)")
 	}
 	permissions := map[string][]string{"deny": deny}
 	if access == workflows.AccessEditAndRun {
@@ -101,9 +101,10 @@ func profile(access, executable, home string) string {
 	return fmt.Sprintf(baseProfile, write, extra, pty)
 }
 
-// promptMessage returns the stdin message shape, verified by the coordinator.
+// promptMessage returns the stdin message shape, verified against agy 1.6.1:
+// the "event" field is required and the user text is a plain string.
 func promptMessage(prompt string) string {
-	b, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]string{"type": "text", "text": prompt}}}})
+	b, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"role": "user", "content": prompt}})
 	return string(b) + "\n"
 }
 func resolve(path string) (string, error) {
