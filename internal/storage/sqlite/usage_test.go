@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -325,5 +326,151 @@ func TestTaskStepsOrderAndNulls(t *testing.T) {
 	}
 	if got[1].TokensIn != nil || got[1].TokensOut != nil || got[1].CostMicroUSD != nil {
 		t.Errorf("step 1 expected nil counts, got %+v", got[1])
+	}
+}
+
+func TestActiveProviderQuotas(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	task := claimTestTask(t, s)
+	deadline := time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
+	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, deadline, "", "limit", storage.QuotaNotice{Provider: "codex", Reason: "provider_limit"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ActiveProviderQuotas(ctx, deadline.Add(-time.Millisecond))
+	if err != nil || len(got) != 1 || got[0].Provider != "codex" || got[0].Reason != "provider_limit" || !got[0].RenewsAt.Equal(deadline) || got[0].ExhaustedAt.IsZero() {
+		t.Fatalf("projection = %+v, %v", got, err)
+	}
+	got, err = s.ActiveProviderQuotas(ctx, deadline)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("expired projection = %+v, %v", got, err)
+	}
+	if err := s.Requeue(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.ActiveProviderQuotas(ctx, deadline.Add(-time.Millisecond))
+	if err != nil || len(got) != 0 {
+		t.Fatalf("requeued projection = %+v, %v", got, err)
+	}
+}
+
+func TestActiveProviderQuotasLegacy(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	task := claimTestTask(t, s)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	deadline := now.Add(time.Hour)
+	if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, storage.StepUsage{Step: 0, Profile: "p", Provider: "claude", StartedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, deadline, "", "limit"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ActiveProviderQuotas(ctx, now)
+	if err != nil || len(rows) != 1 || rows[0].Provider != "claude" || rows[0].Reason != "quota_limit" || !rows[0].RenewsAt.Equal(deadline) {
+		t.Fatalf("legacy = %+v, %v", rows, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE step_usage SET step=1`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.ActiveProviderQuotas(ctx, now)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("mismatched usage = %+v, %v", rows, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM step_usage`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.ActiveProviderQuotas(ctx, now)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("missing usage = %+v, %v", rows, err)
+	}
+}
+
+func TestActiveProviderQuotasReduction(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	first := claimTestTask(t, s)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	deadline := now.Add(time.Hour)
+	pause := func(task tasks.Task, provider, reason string, until time.Time) {
+		t.Helper()
+		if err := s.PauseQuota(ctx, task.ID, task.AttemptID, until, "", "limit", storage.QuotaNotice{Provider: provider, Reason: reason}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pause(first, "codex", "provider_limit", deadline)
+	revision := tasks.Revision{ID: mustActive(t, s)}
+	submitProjectTask(t, s, revision, "other")
+	second, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pause(second, "codex", "retry_window", deadline)
+	submitProjectTask(t, s, revision, "third")
+	third, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pause(third, "claude", "provider_limit", deadline.Add(time.Hour))
+	rows, err := s.ActiveProviderQuotas(ctx, now)
+	if err != nil || len(rows) != 2 || rows[0].Provider != "codex" || rows[0].Reason != "retry_window" || rows[1].Provider != "claude" {
+		t.Fatalf("tie and providers = %+v, %v", rows, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET resume_at = ? WHERE id = (SELECT task_id FROM attempts WHERE id = (SELECT MIN(id) FROM attempts))`, deadline.Add(2*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.ActiveProviderQuotas(ctx, now)
+	if err != nil || len(rows) != 2 || rows[0].Reason != "provider_limit" || !rows[0].RenewsAt.Equal(deadline.Add(2*time.Hour)) {
+		t.Fatalf("latest deadline = %+v, %v", rows, err)
+	}
+}
+
+func TestActiveProviderQuotasLegacyFix(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	task := claimTestTask(t, s)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, storage.StepUsage{Step: 1, Profile: "p", Provider: "fake", StartedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO events(task_id, attempt_id, step, kind, data, created_at) SELECT task_id, id, 1, 'fix_attempt_started', '{}', ? FROM attempts WHERE closed_at IS NULL`, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, now.Add(time.Hour), "", "limit"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ActiveProviderQuotas(ctx, now)
+	if err != nil || len(rows) != 1 || rows[0].Provider != "fake" {
+		t.Fatalf("legacy fix = %+v, %v", rows, err)
+	}
+}
+
+func TestActiveProviderQuotasReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := claimTestTask(t, s)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	deadline := now.Add(time.Hour)
+	if err := s.PauseQuota(t.Context(), task.ID, task.AttemptID, deadline, "session", "limit", storage.QuotaNotice{Provider: "codex", Reason: "provider_limit"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, err := s.Get(t.Context(), task.ID)
+	if err != nil || got.Status != tasks.PausedQuota || got.SessionID != "session" || !got.ResumeAt.Equal(deadline) {
+		t.Fatalf("reopened task = %+v, %v", got, err)
+	}
+	rows, err := s.ActiveProviderQuotas(t.Context(), now)
+	if err != nil || len(rows) != 1 || rows[0].Provider != "codex" || rows[0].Reason != "provider_limit" || !rows[0].RenewsAt.Equal(deadline) {
+		t.Fatalf("reopened quota = %+v, %v", rows, err)
 	}
 }

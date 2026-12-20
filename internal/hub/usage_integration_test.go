@@ -111,6 +111,7 @@ func TestQuotaPausesFreesSlotAndResumesWithSession(t *testing.T) {
 	if !paused.ResumeAt.Equal(spy.resumeAt) || paused.SessionID != "agent:sess-1" || !strings.Contains(paused.Reason, "weekly limit") {
 		t.Fatalf("paused task = %+v", paused)
 	}
+	assertQuotaProjection(t, db, clock.Now(), "provider_limit", spy.resumeAt)
 	// The slot is free: the next queued task runs while the first waits.
 	waitForStatus(t, db, second.ID, tasks.Succeeded)
 	if got, _ := db.Get(t.Context(), first.ID); got.Status != tasks.PausedQuota {
@@ -146,6 +147,7 @@ func TestQuotaWithoutResumeTimeWaitsFifteenMinutes(t *testing.T) {
 	h, db := startQuotaHub(t, clock, spy)
 	task := submitDemo(t, h)
 	paused := waitForStatus(t, db, task.ID, tasks.PausedQuota)
+	assertQuotaProjection(t, db, clock.Now(), "retry_window", clock.Now().Add(15*time.Minute))
 	if want := clock.Now().Add(15 * time.Minute); !paused.ResumeAt.Equal(want) {
 		t.Fatalf("resume at %v, want %v", paused.ResumeAt, want)
 	}
@@ -200,6 +202,10 @@ func TestCancelPausedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForStatus(t, db, task.ID, tasks.Cancelled)
+	rows, err := db.ActiveProviderQuotas(t.Context(), clock.Now())
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("cancelled projection = %+v, %v", rows, err)
+	}
 }
 
 func TestUsageReportKeepsUnknownDistinctAndClampsDays(t *testing.T) {
@@ -341,5 +347,37 @@ func TestFreshSessionQuotaResume(t *testing.T) {
 				t.Fatalf("sessions: %q", spy.sessions)
 			}
 		})
+	}
+}
+
+func assertQuotaProjection(t *testing.T, db storage.Store, now time.Time, reason string, deadline time.Time) {
+	t.Helper()
+	rows, err := db.ActiveProviderQuotas(t.Context(), now)
+	if err != nil || len(rows) != 1 || rows[0].Provider != "fake" || rows[0].Reason != reason || !rows[0].RenewsAt.Equal(deadline) {
+		t.Fatalf("quota projection = %+v, %v", rows, err)
+	}
+}
+
+func TestQuotaDuringFixAttributesAgent(t *testing.T) {
+	db := openTestStore(t)
+	runs := 0
+	h := New(Deps{Store: db, Workspace: deliveryWorkspace{stubWorkspace{diff: []byte("changed")}}, StateDir: t.TempDir(), Specs: testAdapters(), NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+		if name == checkAdapter {
+			return fake.New(fake.Config{ExitCode: 1, Message: "failed"}), nil
+		}
+		runs++
+		if runs == 2 {
+			return fake.New(fake.Config{Quota: &agents.QuotaError{Message: "limit"}}), nil
+		}
+		return fake.New(fake.Config{Message: "done"}), nil
+	}})
+	startHub(t, h)
+	cfg := strings.Replace(runConfig, `"profile":"agent"`, `"profile":"agent","max_fix_attempts":1`, 1)
+	publishConfig(t, h, cfg)
+	task := submitDemo(t, h)
+	paused := waitForStatus(t, db, task.ID, tasks.PausedQuota)
+	rows, err := db.ActiveProviderQuotas(t.Context(), time.Now())
+	if err != nil || len(rows) != 1 || rows[0].Provider != "fake" || rows[0].Reason != "retry_window" || paused.Step == 0 {
+		t.Fatalf("fix pause = %+v, quota = %+v, %v", paused, rows, err)
 	}
 }
