@@ -399,6 +399,866 @@
     return next;
   }
 
+  const yamlReservedWords = new Set([
+    "null", "~", "true", "false", "yes", "no", "on", "off", "y", "n",
+    ".nan", ".inf", "+.inf", "-.inf",
+  ]);
+
+  const manifestIdRegex = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+  function utf8ByteLength(value) {
+    const text = String(value ?? "");
+    if (typeof TextEncoder !== "undefined") {
+      return new TextEncoder().encode(text).byteLength;
+    }
+    if (typeof Buffer !== "undefined") {
+      return Buffer.byteLength(text, "utf8");
+    }
+    return text.length;
+  }
+
+  function needsYamlQuotes(str, isKey = false) {
+    if (str.length === 0) return true;
+    if (str.trim() !== str) return true;
+    if (/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(str)) return true;
+    if (yamlReservedWords.has(str.toLowerCase())) return true;
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(str)) return true;
+    if (/^[+-]?0[xXoObB][0-9a-fA-F_]+$/.test(str)) return true;
+    if (/^[+-]?[\d_]+(?:\.[\d_]+)?$/.test(str)) return true;
+    if (/^[+-]?[\d_]+(?::[0-5]?\d)+(?:\.[\d_]+)?$/.test(str)) return true;
+    if (/^\d{4}-\d{1,2}-\d{1,2}/.test(str)) return true;
+    if (/^[-?:,\[\]{}#&*!|>'"%@`]/.test(str)) return true;
+    if (str.includes(": ") || str.includes(" #") || str.endsWith(":")) return true;
+    if (/[\[\]{}"\\]/.test(str)) return true;
+    if (isKey && (str.includes(":") || str.includes("#") || str.includes(",") || /\s/.test(str))) {
+      return true;
+    }
+    return false;
+  }
+
+  function formatYamlKey(key) {
+    const text = String(key);
+    return needsYamlQuotes(text, true) ? JSON.stringify(text) : text;
+  }
+
+  function formatYamlScalar(value) {
+    if (value === null || value === undefined) return "null";
+    if (typeof value === "boolean") return value ? "true" : "false";
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) return "null";
+      return Object.is(value, -0) ? "0" : String(value);
+    }
+    if (typeof value === "string") {
+      return needsYamlQuotes(value, false) ? JSON.stringify(value) : value;
+    }
+    return JSON.stringify(String(value));
+  }
+
+  function definedEntries(obj) {
+    return Object.entries(obj).filter(([, v]) => v !== undefined);
+  }
+
+  function isYamlLeaf(value) {
+    if (value === null || value === undefined || typeof value !== "object") return true;
+    if (Array.isArray(value)) return value.length === 0;
+    return definedEntries(value).length === 0;
+  }
+
+  function formatYamlLeaf(value) {
+    if (Array.isArray(value)) return "[]";
+    if (value && typeof value === "object") return "{}";
+    return formatYamlScalar(value);
+  }
+
+  function emitYamlNode(value, indent) {
+    const pad = " ".repeat(indent);
+    if (isYamlLeaf(value)) {
+      return `${pad}${formatYamlLeaf(value)}`;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => {
+        if (isYamlLeaf(item)) {
+          return `${pad}- ${formatYamlLeaf(item)}`;
+        }
+        if (Array.isArray(item)) {
+          return `${pad}-\n${emitYamlNode(item, indent + 2)}`;
+        }
+        const entries = definedEntries(item);
+        const [firstKey, firstVal] = entries[0];
+        const firstFmtKey = formatYamlKey(firstKey);
+        const lines = [];
+        if (isYamlLeaf(firstVal)) {
+          lines.push(`${pad}- ${firstFmtKey}: ${formatYamlLeaf(firstVal)}`);
+        } else {
+          lines.push(`${pad}- ${firstFmtKey}:\n${emitYamlNode(firstVal, indent + 4)}`);
+        }
+        for (let i = 1; i < entries.length; i++) {
+          const [k, v] = entries[i];
+          const fk = formatYamlKey(k);
+          if (isYamlLeaf(v)) {
+            lines.push(`${pad}  ${fk}: ${formatYamlLeaf(v)}`);
+          } else {
+            lines.push(`${pad}  ${fk}:\n${emitYamlNode(v, indent + 4)}`);
+          }
+        }
+        return lines.join("\n");
+      }).join("\n");
+    }
+    return definedEntries(value).map(([k, v]) => {
+      const fk = formatYamlKey(k);
+      if (isYamlLeaf(v)) {
+        return `${pad}${fk}: ${formatYamlLeaf(v)}`;
+      }
+      return `${pad}${fk}:\n${emitYamlNode(v, indent + 2)}`;
+    }).join("\n");
+  }
+
+  function toYAML(value) {
+    return `${emitYamlNode(value, 0)}\n`;
+  }
+
+  function nextStepId(kind, existingSteps = []) {
+    const base = kind === "agent"
+      ? "agent"
+      : kind === "check"
+        ? "check"
+        : kind === "approval"
+          ? "review"
+          : "step";
+    const used = new Set();
+    if (existingSteps instanceof Set) {
+      for (const item of existingSteps) used.add(String(item));
+    } else if (Array.isArray(existingSteps)) {
+      for (const item of existingSteps) {
+        const id = typeof item === "string" ? item : item?.id;
+        if (id) used.add(String(id));
+      }
+    }
+    if (!used.has(base)) return base;
+    let n = 2;
+    while (used.has(`${base}-${n}`)) n++;
+    return `${base}-${n}`;
+  }
+
+  function moveStep(steps, index, delta) {
+    if (!Array.isArray(steps)) return [];
+    const copy = deepClone(steps);
+    if (!Number.isInteger(index) || !Number.isInteger(delta) || delta === 0) return copy;
+    if (index < 0 || index >= copy.length) return copy;
+    const target = index + delta;
+    if (target < 0 || target >= copy.length) return copy;
+    const [moved] = copy.splice(index, 1);
+    copy.splice(target, 0, moved);
+    return copy;
+  }
+
+  function catalogFirstProject(catalog) {
+    if (!catalog || typeof catalog !== "object") return "";
+    if (Array.isArray(catalog.projects)) {
+      for (const item of catalog.projects) {
+        if (typeof item === "string" && item.trim()) return item.trim();
+      }
+      return "";
+    }
+    if (catalog.projects && typeof catalog.projects === "object") {
+      const keys = Object.keys(catalog.projects);
+      return keys.length > 0 ? keys[0] : "";
+    }
+    return "";
+  }
+
+  function catalogProfileCandidates(catalog) {
+    const candidates = [];
+    const seen = new Set();
+    const profiles = catalog?.profiles && typeof catalog.profiles === "object" && !Array.isArray(catalog.profiles)
+      ? catalog.profiles
+      : null;
+    if (catalog?.team && typeof catalog.team === "object" && !Array.isArray(catalog.team)) {
+      for (const [memberName, member] of Object.entries(catalog.team)) {
+        const profileId = typeof member?.profile === "string" && member.profile.trim()
+          ? member.profile.trim()
+          : memberName;
+        if (!profileId || seen.has(profileId)) continue;
+        if (profiles && !Object.prototype.hasOwnProperty.call(profiles, profileId)) continue;
+        seen.add(profileId);
+        candidates.push({
+          profile: profileId,
+          access: profiles?.[profileId]?.access || "read_only",
+        });
+      }
+    }
+    if (profiles) {
+      for (const [profileId, prof] of Object.entries(profiles)) {
+        if (!profileId || seen.has(profileId)) continue;
+        seen.add(profileId);
+        candidates.push({
+          profile: profileId,
+          access: prof?.access || "read_only",
+        });
+      }
+    }
+    return candidates;
+  }
+
+  function uniqueWorkflowName(baseName, catalog) {
+    const existing = catalog?.workflows && typeof catalog.workflows === "object" && !Array.isArray(catalog.workflows)
+      ? catalog.workflows
+      : {};
+    if (!Object.prototype.hasOwnProperty.call(existing, baseName)) return baseName;
+    let n = 2;
+    while (Object.prototype.hasOwnProperty.call(existing, `${baseName}-${n}`)) n++;
+    return `${baseName}-${n}`;
+  }
+
+  function workflowTemplate(kind, catalog) {
+    const rawKind = typeof kind === "string" ? kind.trim() : "";
+    const firstProject = catalogFirstProject(catalog);
+    const projects = firstProject ? [firstProject] : [];
+    const candidates = catalogProfileCandidates(catalog);
+    const defaultProfile = candidates[0]?.profile ?? "";
+    const readOnlyProfile = (candidates.find((c) => c.access === "read_only") ?? candidates[0])?.profile ?? "";
+
+    switch (rawKind) {
+      case "fix":
+      case "fix-issue":
+        return {
+          name: uniqueWorkflowName("fix-issue", catalog),
+          projects,
+          inputs: {
+            issue: { type: "string", required: true, max_bytes: 8000 },
+          },
+          steps: [
+            {
+              id: "implement",
+              type: "agent",
+              profile: defaultProfile,
+              prompt: "Fix the reported issue with the smallest correct change.",
+            },
+            { id: "test", type: "check" },
+            { id: "review", type: "approval", of: ["implement", "test"] },
+          ],
+        };
+      case "tests":
+      case "write-tests":
+        return {
+          name: uniqueWorkflowName("write-tests", catalog),
+          projects,
+          inputs: {
+            target: { type: "string", required: true, max_bytes: 4000 },
+          },
+          steps: [
+            {
+              id: "write",
+              type: "agent",
+              profile: defaultProfile,
+              prompt: "Add tests for the named target. Do not change production code.",
+            },
+            { id: "test", type: "check" },
+            { id: "review", type: "approval", of: ["write", "test"] },
+          ],
+        };
+      case "review":
+      case "review-only":
+        return {
+          name: uniqueWorkflowName("review-only", catalog),
+          projects,
+          inputs: {
+            focus: { type: "string", required: true, max_bytes: 4000 },
+          },
+          steps: [
+            {
+              id: "review-code",
+              type: "agent",
+              profile: readOnlyProfile,
+              prompt: "Review the named focus area and report findings. Do not edit files.",
+            },
+            { id: "review", type: "approval", of: ["review-code"] },
+          ],
+        };
+      case "blank":
+        return {
+          name: "",
+          projects,
+          inputs: {},
+          steps: [],
+        };
+      default:
+        throw new Error(`unknown workflow template "${rawKind}"`);
+    }
+  }
+
+  function cleanEnumList(items) {
+    const list = Array.isArray(items)
+      ? items
+      : typeof items === "string"
+        ? items.split(",")
+        : [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of list) {
+      const value = raw === null || raw === undefined ? "" : String(raw).trim();
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      out.push(value);
+    }
+    return out;
+  }
+
+  function inputKindFromSchema(schema) {
+    const type = schema?.type || "string";
+    const hasEnum = Array.isArray(schema?.enum) && schema.enum.length > 0;
+    if (type === "boolean") return "yes-no";
+    if (type === "integer") return hasEnum ? "choice" : "number";
+    if (hasEnum) return "choice";
+    return "text";
+  }
+
+  function parseOptionalInt(raw) {
+    if (raw === undefined || raw === null || raw === "") return undefined;
+    if (typeof raw === "number") return raw;
+    const text = String(raw).trim();
+    if (text === "") return undefined;
+    return /^-?\d+$/.test(text) ? Number(text) : text;
+  }
+
+  const inputKnownKeys = new Set([
+    "name", "originalName", "kind", "type", "required",
+    "max_bytes", "maxBytes", "enum", "choices", "integerEnum",
+  ]);
+
+  function normalizeFieldDefinition(item, prevField, defaultMaxBytes = 4000) {
+    const extra = {};
+    if (prevField && typeof prevField === "object" && !Array.isArray(prevField)) {
+      for (const [k, v] of Object.entries(prevField)) {
+        if (!inputKnownKeys.has(k)) extra[k] = deepClone(v);
+      }
+    }
+    if (item && typeof item === "object" && !Array.isArray(item)) {
+      for (const [k, v] of Object.entries(item)) {
+        if (!inputKnownKeys.has(k)) extra[k] = deepClone(v);
+      }
+    }
+
+    const rawKind = String(item?.kind ?? item?.type ?? prevField?.type ?? "string").trim();
+    const rawEnum = item?.enum !== undefined
+      ? cleanEnumList(item.enum)
+      : item?.choices !== undefined
+        ? cleanEnumList(item.choices)
+        : undefined;
+    const prevEnum = Array.isArray(prevField?.enum) ? cleanEnumList(prevField.enum) : undefined;
+
+    let manifestType = "string";
+    let enumList;
+    if (rawKind === "text") {
+      manifestType = "string";
+      enumList = undefined;
+    } else if (rawKind === "choice" || rawKind === "enum") {
+      const keepInt = Boolean(item?.integerEnum) || (prevField?.type === "integer" && item?.integerEnum !== false && item?.type !== "string");
+      manifestType = keepInt ? "integer" : "string";
+      enumList = rawEnum ?? prevEnum ?? [];
+    } else if (rawKind === "yes-no" || rawKind === "boolean") {
+      manifestType = "boolean";
+      enumList = undefined;
+    } else if (rawKind === "number") {
+      manifestType = "integer";
+      enumList = undefined;
+    } else if (rawKind === "integer") {
+      manifestType = "integer";
+      const candidate = rawEnum !== undefined ? rawEnum : prevEnum;
+      enumList = candidate && candidate.length > 0 ? candidate : undefined;
+    } else if (rawKind === "string") {
+      manifestType = "string";
+      const candidate = rawEnum !== undefined ? rawEnum : prevEnum;
+      enumList = candidate && candidate.length > 0 ? candidate : undefined;
+    } else {
+      manifestType = rawKind;
+      enumList = rawEnum;
+    }
+
+    const required = item?.required !== undefined ? Boolean(item.required) : Boolean(prevField?.required);
+    const rawMax = item?.max_bytes !== undefined
+      ? item.max_bytes
+      : item?.maxBytes !== undefined
+        ? item.maxBytes
+        : undefined;
+    const parsedMax = parseOptionalInt(rawMax);
+
+    const out = { type: manifestType };
+    if (required) out.required = true;
+    if (manifestType === "string") {
+      if (parsedMax !== undefined) {
+        out.max_bytes = parsedMax;
+      } else if (typeof prevField?.max_bytes === "number" && prevField.max_bytes > 0) {
+        const minBytes = (enumList ?? []).reduce((m, v) => Math.max(m, utf8ByteLength(v)), 0);
+        out.max_bytes = Math.max(prevField.max_bytes, minBytes);
+      } else {
+        const minBytes = (enumList ?? []).reduce((m, v) => Math.max(m, utf8ByteLength(v)), 0);
+        out.max_bytes = Math.max(defaultMaxBytes, minBytes);
+      }
+    }
+    if (enumList !== undefined && manifestType !== "boolean") {
+      out.enum = enumList;
+    }
+    for (const [k, v] of Object.entries(extra)) {
+      out[k] = v;
+    }
+    return out;
+  }
+
+  function normalizeWorkflowInputs(rawInputs, prevInputsMap) {
+    const prev = prevInputsMap && typeof prevInputsMap === "object" && !Array.isArray(prevInputsMap)
+      ? prevInputsMap
+      : {};
+    const entries = [];
+    if (Array.isArray(rawInputs)) {
+      for (const item of rawInputs) {
+        if (!item || typeof item !== "object") continue;
+        const name = typeof item.name === "string" ? item.name.trim() : "";
+        if (!name) throw new Error("input name is required");
+        entries.push([name, item]);
+      }
+    } else if (rawInputs && typeof rawInputs === "object") {
+      for (const [rawName, item] of Object.entries(rawInputs)) {
+        const name = rawName.trim();
+        if (!name) throw new Error("input name is required");
+        entries.push([name, item ?? {}]);
+      }
+    }
+    const out = {};
+    for (const [name, item] of entries) {
+      if (Object.prototype.hasOwnProperty.call(out, name)) {
+        throw new Error(`duplicate input "${name}"`);
+      }
+      const lookupKey = typeof item.originalName === "string" && item.originalName.trim()
+        ? item.originalName.trim()
+        : name;
+      const prevField = Object.prototype.hasOwnProperty.call(prev, lookupKey) ? prev[lookupKey] : undefined;
+      out[name] = normalizeFieldDefinition(item, prevField, 4000);
+    }
+    return out;
+  }
+
+  function normalizeStepOutput(rawOutput, prevOutput) {
+    if (rawOutput === null || rawOutput === false) return undefined;
+    const rawFields = Array.isArray(rawOutput) ? rawOutput : rawOutput?.fields;
+    if (!Array.isArray(rawFields) || rawFields.length === 0) return undefined;
+
+    const prevFieldsByName = new Map();
+    for (const pf of prevOutput?.fields ?? []) {
+      if (pf && typeof pf.name === "string" && pf.name) {
+        prevFieldsByName.set(pf.name, pf);
+      }
+    }
+
+    const fields = [];
+    const seen = new Set();
+    for (const item of rawFields) {
+      if (!item || typeof item !== "object") continue;
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      if (!name) throw new Error("output field name is required");
+      if (seen.has(name)) throw new Error(`duplicate output field "${name}"`);
+      seen.add(name);
+      const lookup = typeof item.originalName === "string" && item.originalName.trim()
+        ? item.originalName.trim()
+        : name;
+      const normalized = normalizeFieldDefinition(item, prevFieldsByName.get(lookup), 2000);
+      fields.push({ name, ...normalized });
+    }
+    if (fields.length === 0) return undefined;
+
+    const out = { fields };
+    const rawMax = !Array.isArray(rawOutput)
+      ? (rawOutput.max_bytes !== undefined ? rawOutput.max_bytes : rawOutput.maxBytes)
+      : undefined;
+    if (rawMax !== undefined) {
+      const parsed = parseOptionalInt(rawMax);
+      if (parsed !== undefined) out.max_bytes = parsed;
+    } else if (typeof prevOutput?.max_bytes === "number" && prevOutput.max_bytes > 0) {
+      out.max_bytes = prevOutput.max_bytes;
+    }
+    if (prevOutput && typeof prevOutput === "object" && !Array.isArray(prevOutput)) {
+      for (const [k, v] of Object.entries(prevOutput)) {
+        if (k !== "fields" && k !== "max_bytes") out[k] = deepClone(v);
+      }
+    }
+    if (!Array.isArray(rawOutput) && rawOutput && typeof rawOutput === "object") {
+      for (const [k, v] of Object.entries(rawOutput)) {
+        if (k !== "fields" && k !== "max_bytes" && k !== "maxBytes") out[k] = deepClone(v);
+      }
+    }
+    return out;
+  }
+
+  const stepKnownKeys = new Set([
+    "id", "type", "profile", "member", "prompt", "from", "of",
+    "output", "max_fix_attempts", "maxFixAttempts",
+    "max_revisions", "maxRevisions", "fresh_session", "freshSession",
+  ]);
+
+  function normalizeWorkflowSteps(rawSteps, prevSteps, teamMap) {
+    if (!Array.isArray(rawSteps)) return [];
+    const prevById = new Map();
+    for (const ps of Array.isArray(prevSteps) ? prevSteps : []) {
+      if (ps && typeof ps.id === "string" && ps.id) {
+        prevById.set(ps.id, ps);
+      }
+    }
+    const usedIds = new Set();
+    for (const item of rawSteps) {
+      if (item && typeof item.id === "string" && item.id.trim()) {
+        usedIds.add(item.id.trim());
+      }
+    }
+
+    return rawSteps.map((raw) => {
+      const item = raw && typeof raw === "object" ? raw : {};
+      const type = typeof item.type === "string" && item.type.trim() ? item.type.trim() : "agent";
+      let id = typeof item.id === "string" ? item.id.trim() : "";
+      if (!id) {
+        id = nextStepId(type, usedIds);
+        usedIds.add(id);
+      }
+      const prev = prevById.get(id);
+      const extra = {};
+      if (prev && typeof prev === "object") {
+        for (const [k, v] of Object.entries(prev)) {
+          if (!stepKnownKeys.has(k)) extra[k] = deepClone(v);
+        }
+      }
+      for (const [k, v] of Object.entries(item)) {
+        if (!stepKnownKeys.has(k)) extra[k] = deepClone(v);
+      }
+
+      const step = { id, type };
+
+      if (type === "agent") {
+        let profile = "";
+        if (item.profile !== undefined) {
+          profile = String(item.profile ?? "").trim();
+        } else if (typeof item.member === "string" && item.member.trim()) {
+          const memberName = item.member.trim();
+          profile = teamMap?.[memberName]?.profile || memberName;
+        } else if (typeof prev?.profile === "string") {
+          profile = prev.profile;
+        }
+        step.profile = profile;
+
+        const prompt = item.prompt !== undefined ? item.prompt : prev?.prompt;
+        if (prompt !== undefined && prompt !== null && String(prompt) !== "") {
+          step.prompt = String(prompt);
+        }
+
+        const fromVal = item.from !== undefined ? item.from : prev?.from;
+        if (fromVal !== undefined) {
+          const fromList = cleanStringList(fromVal);
+          if (fromList.length > 0) step.from = fromList;
+        }
+
+        const outVal = item.output !== undefined
+          ? normalizeStepOutput(item.output, prev?.output)
+          : (prev?.output ? deepClone(prev.output) : undefined);
+        if (outVal !== undefined) {
+          step.output = outVal;
+        }
+
+        const rawFix = item.max_fix_attempts !== undefined
+          ? item.max_fix_attempts
+          : item.maxFixAttempts !== undefined
+            ? item.maxFixAttempts
+            : prev?.max_fix_attempts;
+        const parsedFix = parseOptionalInt(rawFix);
+        if (parsedFix !== undefined) {
+          step.max_fix_attempts = parsedFix;
+        }
+
+        const rawFresh = item.fresh_session !== undefined
+          ? item.fresh_session
+          : item.freshSession !== undefined
+            ? item.freshSession
+            : prev?.fresh_session;
+        if (rawFresh === true) {
+          step.fresh_session = true;
+        }
+      } else if (type === "approval") {
+        const ofVal = item.of !== undefined ? item.of : prev?.of;
+        const ofList = cleanStringList(ofVal);
+        if (ofList.length > 0) {
+          step.of = ofList;
+        }
+        const rawRev = item.max_revisions !== undefined
+          ? item.max_revisions
+          : item.maxRevisions !== undefined
+            ? item.maxRevisions
+            : prev?.max_revisions;
+        const parsedRev = parseOptionalInt(rawRev);
+        if (parsedRev !== undefined) {
+          step.max_revisions = parsedRev;
+        }
+      }
+
+      for (const [k, v] of Object.entries(extra)) {
+        step[k] = v;
+      }
+      return step;
+    });
+  }
+
+  function applyWorkflowEdit(config, edit) {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("config must be an object");
+    }
+    if (!edit || typeof edit !== "object" || Array.isArray(edit)) {
+      throw new Error("edit must be an object");
+    }
+    const rawName = typeof edit.name === "string" ? edit.name.trim() : "";
+    const origName = typeof edit.originalName === "string" ? edit.originalName.trim() : "";
+    if (origName && rawName && rawName !== origName) {
+      throw new Error("renaming a workflow is not allowed");
+    }
+    const name = origName || rawName;
+    if (!name) {
+      throw new Error("workflow name is required");
+    }
+
+    const existingWorkflows = config.workflows && typeof config.workflows === "object" && !Array.isArray(config.workflows)
+      ? config.workflows
+      : {};
+    const hasExisting = Object.prototype.hasOwnProperty.call(existingWorkflows, name);
+    const isEditMode = Boolean(origName) || edit.isNew === false || edit.mode === "edit";
+    const isAddMode = edit.isNew === true || edit.mode === "add";
+    if (isEditMode && !hasExisting) {
+      throw new Error("renaming a workflow is not allowed");
+    }
+    if (isAddMode && hasExisting) {
+      throw new Error(`workflow "${name}" already exists`);
+    }
+
+    const next = deepClone(config);
+    if (!next.workflows || typeof next.workflows !== "object" || Array.isArray(next.workflows)) {
+      next.workflows = {};
+    }
+
+    const prevWf = hasExisting && next.workflows[name] && typeof next.workflows[name] === "object" && !Array.isArray(next.workflows[name])
+      ? next.workflows[name]
+      : {};
+
+    const extraWf = {};
+    for (const [k, v] of Object.entries(prevWf)) {
+      if (!["projects", "inputs", "steps", "fresh_session"].includes(k)) {
+        extraWf[k] = v;
+      }
+    }
+
+    const wf = {};
+    const freshWf = edit.fresh_session !== undefined ? edit.fresh_session : prevWf.fresh_session;
+    if (freshWf === true) {
+      wf.fresh_session = true;
+    }
+
+    wf.projects = edit.projects !== undefined
+      ? cleanStringList(edit.projects)
+      : (Array.isArray(prevWf.projects) ? cleanStringList(prevWf.projects) : []);
+
+    const nextInputs = edit.inputs !== undefined
+      ? normalizeWorkflowInputs(edit.inputs, prevWf.inputs)
+      : (prevWf.inputs && typeof prevWf.inputs === "object" ? prevWf.inputs : {});
+    if (Object.keys(nextInputs).length > 0) {
+      wf.inputs = nextInputs;
+    }
+
+    wf.steps = edit.steps !== undefined
+      ? normalizeWorkflowSteps(edit.steps, prevWf.steps, next.team)
+      : (Array.isArray(prevWf.steps) ? prevWf.steps : []);
+
+    for (const [k, v] of Object.entries(extraWf)) {
+      wf[k] = v;
+    }
+
+    next.workflows[name] = wf;
+    return next;
+  }
+
+  function workflowFieldForPath(path, workflowName) {
+    if (!path || typeof path !== "string" || !workflowName) return null;
+    if (path === "workflows") return { section: "name" };
+    const prefix = `workflows.${workflowName}`;
+    if (path === prefix) return { section: "name" };
+    if (!path.startsWith(`${prefix}.`)) return null;
+    const rest = path.slice(prefix.length + 1);
+    if (rest === "projects" || rest.startsWith("projects[")) {
+      return { section: "projects" };
+    }
+    if (rest === "inputs") {
+      return { section: "inputs" };
+    }
+    if (rest.startsWith("inputs.")) {
+      const afterInputs = rest.slice("inputs.".length);
+      const dot = afterInputs.indexOf(".");
+      const inputName = dot < 0 ? afterInputs : afterInputs.slice(0, dot);
+      const sub = dot < 0 ? "name" : afterInputs.slice(dot + 1);
+      if (sub === "max_bytes") {
+        return { section: "input", inputName, field: "max_bytes", advanced: true };
+      }
+      if (sub === "enum" || sub.startsWith("enum[")) {
+        return { section: "input", inputName, field: "enum" };
+      }
+      if (sub === "type") {
+        return { section: "input", inputName, field: "type" };
+      }
+      return { section: "input", inputName, field: "name" };
+    }
+    if (rest === "steps") {
+      return { section: "steps" };
+    }
+    const stepMatch = /^steps\[(\d+)\](?:\.(.*))?$/.exec(rest);
+    if (stepMatch) {
+      const stepIndex = Number(stepMatch[1]);
+      const sub = stepMatch[2] || "";
+      if (!sub || sub === "id" || sub === "type") {
+        return { section: "step", stepIndex, field: "card", advanced: false };
+      }
+      if (sub === "profile") {
+        return { section: "step", stepIndex, field: "profile", advanced: false };
+      }
+      if (sub === "prompt") {
+        return { section: "step", stepIndex, field: "prompt", advanced: false };
+      }
+      if (sub === "of" || sub.startsWith("of[")) {
+        return { section: "step", stepIndex, field: "of", advanced: false };
+      }
+      if (sub === "from" || sub.startsWith("from[")) {
+        return { section: "step", stepIndex, field: "from", advanced: true };
+      }
+      if (sub === "output" || sub.startsWith("output.")) {
+        return { section: "step", stepIndex, field: "output", advanced: true };
+      }
+      if (sub === "max_fix_attempts") {
+        return { section: "step", stepIndex, field: "max_fix_attempts", advanced: true };
+      }
+      if (sub === "fresh_session") {
+        return { section: "step", stepIndex, field: "fresh_session", advanced: true };
+      }
+      if (sub === "max_revisions") {
+        return { section: "step", stepIndex, field: "max_revisions", advanced: true };
+      }
+      return { section: "step", stepIndex, field: "card", advanced: false };
+    }
+    return null;
+  }
+
+  function cleanProjectRoot(raw) {
+    if (typeof raw !== "string") return "";
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.includes("\0") || !trimmed.startsWith("/")) return "";
+    const collapsed = trimmed.replace(/\/+/g, "/");
+    const cleaned = collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
+    return cleaned === "/" ? "" : cleaned;
+  }
+
+  function isAbsoluteProjectPath(raw) {
+    return Boolean(cleanProjectRoot(raw));
+  }
+
+  function isValidManifestId(value) {
+    return typeof value === "string" && manifestIdRegex.test(value);
+  }
+
+  function projectIdFromPath(raw) {
+    const cleaned = cleanProjectRoot(raw) || String(raw ?? "").trim().replace(/\/+$/, "");
+    const base = cleaned.split("/").filter(Boolean).at(-1) ?? "";
+    let id = base.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[-_.]+|[-_.]+$/g, "");
+    if (!id) return "project";
+    if ((id[0] >= "0" && id[0] <= "9") || yamlReservedWords.has(id.toLowerCase())) {
+      id = `project-${id}`;
+    }
+    if (id.length > 64) {
+      id = id.slice(0, 64).replace(/[-_.]+$/, "") || "project";
+    }
+    return id;
+  }
+
+  function starterManifest(choice) {
+    if (!choice || typeof choice !== "object" || Array.isArray(choice)) {
+      throw new Error("choice must be an object");
+    }
+    const rawRoot = choice.projectRoot ?? choice.root ?? choice.path ?? "";
+    const root = cleanProjectRoot(rawRoot);
+    if (!root) {
+      throw new Error("project folder must be an absolute path");
+    }
+
+    const rawName = choice.projectName ?? choice.project ?? choice.name;
+    const projectId = rawName !== undefined && rawName !== null && String(rawName).trim() !== ""
+      ? String(rawName).trim()
+      : projectIdFromPath(root);
+    if (!isValidManifestId(projectId)) {
+      throw new Error(`invalid project name "${projectId}"`);
+    }
+
+    const rawAdapter = typeof (choice.adapter ?? choice.provider) === "string"
+      ? String(choice.adapter ?? choice.provider).trim()
+      : "";
+    const rawMode = typeof choice.mode === "string" ? choice.mode.trim() : "";
+    let adapter = rawAdapter || (rawMode === "cli" ? "codex" : "fake");
+    if (adapter === "simulated") adapter = "fake";
+    if (!["fake", "codex", "claude", "antigravity"].includes(adapter)) {
+      throw new Error(`unsupported adapter "${adapter}"`);
+    }
+
+    const checkArgv = Array.isArray(choice.checkArgv) && choice.checkArgv.length > 0
+      ? choice.checkArgv.map((arg) => String(arg))
+      : ["true"];
+
+    const manifest = {
+      apiVersion: "goworker/v1",
+    };
+    if (choice.language === "en" || choice.language === "es") {
+      manifest.language = choice.language;
+    }
+    manifest.projects = {
+      [projectId]: {
+        root,
+        check: {
+          argv: checkArgv,
+          timeout: "5m",
+        },
+      },
+    };
+    manifest.profiles = {
+      dev: {
+        adapter,
+        instructions: adapter === "fake"
+          ? "Simulated run for trying GoWorkerAI."
+          : "Work only inside the assigned workspace. Keep changes minimal.",
+        isolation: "none",
+        timeout: adapter === "fake" ? "5m" : "20m",
+        access: adapter === "fake" ? "edit" : "edit_and_run",
+        network: adapter === "antigravity",
+      },
+    };
+    manifest.team = {
+      dev: {
+        profile: "dev",
+        role: "Engineer",
+        description: adapter === "fake"
+          ? "Simulated teammate for trying workflows without spending tokens."
+          : "Implements changes inside the project workspace.",
+      },
+    };
+    const tpl = workflowTemplate("fix-issue", manifest);
+    manifest.workflows = {
+      "fix-issue": {
+        projects: tpl.projects,
+        inputs: tpl.inputs,
+        steps: tpl.steps,
+      },
+    };
+    manifest.approvals = {
+      timeout: "24h",
+    };
+    return manifest;
+  }
+
   const api = {
     stepProgress,
     parseDiff,
@@ -417,6 +1277,17 @@
     splitProfileGrants,
     memberFieldForPath,
     applyMemberEdit,
+    toYAML,
+    nextStepId,
+    moveStep,
+    workflowTemplate,
+    inputKindFromSchema,
+    applyWorkflowEdit,
+    workflowFieldForPath,
+    isAbsoluteProjectPath,
+    isValidManifestId,
+    projectIdFromPath,
+    starterManifest,
   };
 
   if (typeof module !== "undefined" && module.exports) {
