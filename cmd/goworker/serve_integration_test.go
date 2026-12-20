@@ -167,8 +167,12 @@ func startDaemonTest(t *testing.T) *daemonTestClient {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := t.TempDir()
-	// Use a short socket path on platforms with small Unix address limits.
-	state, err := os.MkdirTemp("/tmp", "gw-daemon-")
+	// Leave room for the random suffix and socket name within macOS's sun_path.
+	tempDir := os.TempDir()
+	if len(client.SocketPath(filepath.Join(tempDir, "gw-0123456789"))) >= 104 {
+		tempDir = "/tmp"
+	}
+	state, err := os.MkdirTemp(tempDir, "gw-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +210,7 @@ func (d *daemonTestClient) start(t *testing.T) {
 	done := make(chan struct{})
 	var serveErr error
 	go func() {
-		serveErr = serve(ctx, daemonDeps(d.state))
+		serveErr = run(ctx, []string{"--state-dir", d.state, "serve"})
 		close(done)
 	}()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

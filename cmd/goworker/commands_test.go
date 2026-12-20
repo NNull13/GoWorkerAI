@@ -156,19 +156,33 @@ func TestDoctorClaudeProfile(t *testing.T) {
 
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
+	return captureCLIStream(t, &os.Stdout, fn)
+}
+
+func captureCLIStream(t *testing.T, stream **os.File, fn func()) string {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := os.Stdout
-	os.Stdout = w
-	done := make(chan string)
-	go func() { b, _ := io.ReadAll(r); done <- string(b) }()
+	defer r.Close()
+	old := *stream
+	*stream = w
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { b, err := io.ReadAll(r); done <- result{b, err} }()
 	func() {
-		defer func() { os.Stdout = old; w.Close() }()
+		defer func() { *stream = old; w.Close() }()
 		fn()
 	}()
-	return <-done
+	output := <-done
+	if output.err != nil {
+		t.Fatal(output.err)
+	}
+	return string(output.data)
 }
 
 // Doctor prints the effective policy and the flags that enforce it.
