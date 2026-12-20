@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"io/fs"
 	"log"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -16,10 +18,20 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	data, err := loadFixture()
+	stateDir, err := client.DefaultStateDir()
 	if err != nil {
 		log.Fatal(err)
 	}
+	starter, err := newLauncher(stateDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	hint := ""
+	if err := starter.ensure(context.Background()); err != nil {
+		hint = starter.startupHint(err)
+		log.Print(hint)
+	}
+	data := newClientBackend(client.New(client.SocketPath(stateDir)), hint)
 	app := application.New(application.Options{
 		Name: "GoWorkerAI",
 		Assets: application.AssetOptions{

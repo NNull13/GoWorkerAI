@@ -4,8 +4,6 @@ go 1.27.0
 
 toolchain go1.27.5
 
-require github.com/wailsapp/wails/v3 v3.1.0
-
 require (
 	github.com/coder/websocket v1.8.17 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
@@ -14,3 +12,10 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
 )
+
+require (
+	github.com/NNull13/GoWorkerAI v0.0.0
+	github.com/wailsapp/wails/v3 v3.1.0
+)
+
+replace github.com/NNull13/GoWorkerAI => ../
