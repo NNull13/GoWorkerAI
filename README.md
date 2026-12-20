@@ -54,7 +54,7 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex is resolved from `PATH` when the manifest omits its executable override.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
-- `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval. Stdout stays the approval JSON.
+- `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON.
 - `submit` needs a running daemon. Without one it exits with code 5.
 
 ### Exit codes

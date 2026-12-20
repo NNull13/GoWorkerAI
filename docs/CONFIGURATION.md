@@ -159,7 +159,7 @@ approvals:
 
 ## Generated manifest: `goworker init`
 
-`goworker init [--dir DIR] [--force]` writes `goworker.yaml` at the Git root that contains `--dir` (default: the current directory). It fails outside a Git repository, and it fails if the file exists unless `--force` is set. It needs no daemon.
+`goworker init [--dir DIR] [--force]` writes `goworker.yaml` at the Git root that contains `--dir` (default: the current directory). It fails with Git's own message outside a Git repository, and it names a missing `--dir` separately. It fails if the file exists unless `--force` is set. `--force` replaces the file atomically (new file, then rename) and refuses a symbolic link or any non-regular file. It needs no daemon.
 
 - **Project.** The ID is the repository directory name, sanitized to the ID pattern, with a `project-` prefix when it starts with a digit or looks like a YAML scalar. `root` is the Git root.
 - **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
@@ -191,7 +191,7 @@ A failed validation stores nothing.
 3. Computes the digest of the normalized manifest.
 4. Inside one transaction, checks that the active revision equals `--expect` (`none` means no active revision), then stores the revision and makes it active.
 
-`--expect current` is resolved by the CLI: it reads the active revision and sends its ID as `expected` (or `none` when no revision is active). The daemon still compares inside the publish transaction, so a publish between the read and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
+`--expect current` is resolved by the CLI: it reads the active revision and sends its ID as `expected` (or `none` when the daemon answers `NOT_FOUND` because no revision is active; any other error aborts). The daemon still compares inside the publish transaction, so a publish between the read and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 

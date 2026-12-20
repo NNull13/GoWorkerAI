@@ -50,3 +50,20 @@ func (a Adapters) names() string {
 func (x Adapter) allows(shell string) bool {
 	return len(x.Shells) == 0 || slices.Contains(x.Shells, shell)
 }
+
+// shellList returns the shell modes the adapter accepts as a quoted list
+// joined with "or". An adapter without a restriction accepts every mode.
+func (x Adapter) shellList() string {
+	modes := x.Shells
+	if len(modes) == 0 {
+		modes = []string{ShellNone, ShellReadOnly, ShellWorkspace}
+	}
+	quoted := make([]string, len(modes))
+	for i, m := range modes {
+		quoted[i] = `"` + m + `"`
+	}
+	if len(quoted) == 1 {
+		return quoted[0]
+	}
+	return strings.Join(quoted[:len(quoted)-1], ", ") + " or " + quoted[len(quoted)-1]
+}

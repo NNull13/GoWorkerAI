@@ -7,17 +7,26 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/daemon"
 )
 
-func runCommand(ctx context.Context, c *client.Client, args []string) error {
+// Adapter names the CLI treats specially.
+const (
+	adapterFake  = "fake"
+	adapterCodex = "codex"
+)
+
+// runCommand dispatches one CLI command. globals holds the global flags the
+// user passed, rendered for shell reuse, so printed hints reach the same daemon.
+func runCommand(ctx context.Context, c *client.Client, args []string, globals string) error {
 	switch args[0] {
 	case "init":
 		return initCommand(ctx, args[1:])
@@ -31,7 +40,7 @@ func runCommand(ctx context.Context, c *client.Client, args []string) error {
 		}
 		return doctor(ctx, c, args[1:])
 	case "list", "status", "cancel", "resume", "approvals":
-		return control(ctx, c, args)
+		return control(ctx, c, args, globals)
 	case "approve", "reject":
 		return decide(ctx, c, args)
 	case "watch":
@@ -55,7 +64,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
 		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
 	}
-	cfg, err := config.Load(args[1], knownAdapters)
+	cfg, err := config.Load(args[1], daemon.Adapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -71,7 +80,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
 	}
-	payload, err := cfg.Canonical(knownAdapters)
+	payload, err := cfg.Canonical(daemon.Adapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -79,6 +88,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 		if *expect, err = currentRevision(ctx, c); err != nil {
 			return err
 		}
+		afterCurrentRevision()
 	}
 	rev, err := c.PublishConfig(ctx, client.PublishConfigRequest{
 		Config: json.RawMessage(payload), Expected: *expect, Confirm: *yes,
@@ -89,12 +99,20 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	return printJSON(map[string]string{"revision": rev.ID})
 }
 
+// afterCurrentRevision is a test seam called between reading the current
+// revision and publishing against it.
+var afterCurrentRevision = func() {}
+
+// codeNotFound is the API error code for a missing task, approval or
+// configuration.
+const codeNotFound = "NOT_FOUND"
+
 // currentRevision returns the active revision ID, or "none" when nothing is
 // active. The daemon still compares it atomically at publish time.
 func currentRevision(ctx context.Context, c *client.Client) (string, error) {
 	rev, err := c.GetConfig(ctx)
 	var api *client.APIError
-	if errors.As(err, &api) && api.StatusCode == http.StatusNotFound {
+	if errors.As(err, &api) && api.Code == codeNotFound {
 		return "none", nil
 	}
 	if err != nil {
@@ -152,7 +170,7 @@ func readInput(path string) ([]byte, error) {
 	return data, nil
 }
 
-func control(ctx context.Context, c *client.Client, args []string) error {
+func control(ctx context.Context, c *client.Client, args []string, globals string) error {
 	var response any
 	var err error
 	switch {
@@ -170,7 +188,7 @@ func control(ctx context.Context, c *client.Client, args []string) error {
 		var approval client.Approval
 		approval, err = c.GetApproval(ctx, args[2])
 		if err == nil && approval.State == client.ApprovalPending {
-			printDecisionHints(os.Stderr, approval)
+			printDecisionHints(os.Stderr, approval, globals)
 		}
 		response = approval
 	default:
@@ -184,8 +202,18 @@ func control(ctx context.Context, c *client.Client, args []string) error {
 
 // printDecisionHints writes the exact decision commands for a pending approval.
 // It writes to w (stderr) so the JSON on stdout stays machine-readable.
-func printDecisionHints(w io.Writer, a client.Approval) {
-	fmt.Fprintf(w, "approve: goworker approve %s --hash %s\nreject:  goworker reject %s --reason \"...\"\n", a.ID, a.Hash, a.ID)
+// globals is inserted after "goworker" and is empty or ends with a space.
+func printDecisionHints(w io.Writer, a client.Approval, globals string) {
+	fmt.Fprintf(w, "approve: goworker %sapprove %s --hash %s\nreject:  goworker %sreject %s --reason \"...\"\n",
+		globals, a.ID, a.Hash, globals, a.ID)
+}
+
+// shellQuote quotes s for a POSIX shell only when it needs quoting.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func decide(ctx context.Context, c *client.Client, args []string) error {
@@ -258,12 +286,12 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	var cfg config.Config
 	var err error
 	if len(args) == 1 {
-		cfg, err = config.Load(args[0], knownAdapters)
+		cfg, err = config.Load(args[0], daemon.Adapters())
 	} else {
 		var active client.Revision
 		active, err = c.GetConfig(ctx)
 		if err == nil {
-			cfg, err = config.Parse(active.Data, knownAdapters)
+			cfg, err = config.Parse(active.Data, daemon.Adapters())
 		}
 	}
 	if err != nil {

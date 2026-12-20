@@ -110,6 +110,10 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	case p.Adapter == "":
 		errs.add(CodeRequired, adapterPath, "adapter is required")
 	case !knownAdapter:
+		if len(adapters) == 0 {
+			errs.add(CodeUnknownAdapter, adapterPath, "unknown adapter %q: no adapters are configured", p.Adapter)
+			break
+		}
 		errs.add(CodeUnknownAdapter, adapterPath, "unknown adapter %q, want one of %s", p.Adapter, adapters.names())
 	}
 	checkText(errs, joinPath(path, "model"), p.Model, MaxModelBytes, true)
@@ -136,8 +140,13 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 		switch p.Native.Shell {
 		case ShellNone, ShellReadOnly, ShellWorkspace:
 			if !adapter.allows(p.Native.Shell) {
-				errs.add(CodeUnsupported, shellPath, "adapter %q does not support shell mode %q",
-					p.Adapter, p.Native.Shell)
+				if p.Native.Shell == ShellNone {
+					errs.add(CodeUnsupported, shellPath, "adapter %q cannot run without a shell; use %s",
+						p.Adapter, adapter.shellList())
+					break
+				}
+				errs.add(CodeUnsupported, shellPath, "adapter %q does not support shell mode %q; use %s",
+					p.Adapter, p.Native.Shell, adapter.shellList())
 			}
 		default:
 			errs.add(CodeInvalidValue, shellPath, "unknown shell mode %q, want %q, %q or %q",
