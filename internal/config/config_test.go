@@ -18,8 +18,8 @@ func validConfig() Config {
 			"docs":    {Root: "/work/docs"},
 		},
 		Profiles: map[string]Profile{
-			"dev":  {Adapter: AdapterCodex, Instructions: "Fix the bug."},
-			"fake": {Adapter: AdapterFake},
+			"dev":  {Adapter: adapterCodex, Instructions: "Fix the bug."},
+			"fake": {Adapter: adapterFake},
 		},
 		Workflows: map[string]Workflow{
 			"fix": {
@@ -78,7 +78,7 @@ func requireCode(t *testing.T, err error, code string) {
 
 func mustCanonical(t *testing.T, c Config) []byte {
 	t.Helper()
-	data, err := c.Canonical()
+	data, err := c.Canonical(testAdapters)
 	if err != nil {
 		t.Fatalf("Canonical: %v", err)
 	}
@@ -86,7 +86,7 @@ func mustCanonical(t *testing.T, c Config) []byte {
 }
 
 func TestValidConfig(t *testing.T) {
-	if err := validConfig().Validate(); err != nil {
+	if err := validConfig().Validate(testAdapters); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
 }
@@ -171,7 +171,7 @@ func TestValidateRejects(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := validConfig()
 			tt.mutate(&c)
-			requireCode(t, c.Validate(), tt.code)
+			requireCode(t, c.Validate(testAdapters), tt.code)
 		})
 	}
 }
@@ -179,7 +179,7 @@ func TestValidateRejects(t *testing.T) {
 func TestValidateReportsPaths(t *testing.T) {
 	c := validConfig()
 	editWorkflow(&c, func(w *Workflow) { w.Steps[2].From = []string{"implement", "review"} })
-	err := c.Validate()
+	err := c.Validate(testAdapters)
 	var e *Error
 	if !errors.As(err, &e) {
 		t.Fatalf("got %v, want *Error", err)
@@ -190,7 +190,7 @@ func TestValidateReportsPaths(t *testing.T) {
 }
 
 func TestNormalizationDefaults(t *testing.T) {
-	c, err := Parse(mustCanonical(t, validConfig()))
+	c, err := Parse(mustCanonical(t, validConfig()), testAdapters)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -214,11 +214,11 @@ func TestNormalizationDefaults(t *testing.T) {
 
 func TestCanonicalRoundTrip(t *testing.T) {
 	data := mustCanonical(t, validConfig())
-	c, err := Parse(data)
+	c, err := Parse(data, testAdapters)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if want := validConfig().normalized(); !reflect.DeepEqual(c, want) {
+	if want := validConfig().normalized(testAdapters); !reflect.DeepEqual(c, want) {
 		t.Errorf("Parse(Canonical()) =\n%+v\nwant\n%+v", c, want)
 	}
 	if again := mustCanonical(t, c); !bytes.Equal(again, data) {
@@ -242,7 +242,7 @@ func TestCanonicalIgnoresSpelling(t *testing.T) {
 func TestCanonicalDoesNotMutate(t *testing.T) {
 	c := validConfig()
 	mustCanonical(t, c)
-	if err := c.Validate(); err != nil {
+	if err := c.Validate(testAdapters); err != nil {
 		t.Fatal(err)
 	}
 	if p := c.Profiles["dev"]; p.Isolation != "" || p.Native.Shell != "" || p.Timeout != "" {
@@ -253,15 +253,15 @@ func TestCanonicalDoesNotMutate(t *testing.T) {
 func TestCanonicalRejectsInvalid(t *testing.T) {
 	c := validConfig()
 	c.APIVersion = ""
-	_, err := c.Canonical()
+	_, err := c.Canonical(testAdapters)
 	requireCode(t, err, CodeRequired)
 
 	c = validConfig()
 	editProfile(&c, "dev", func(p *Profile) { p.Instructions, p.InstructionsFile = "", "dev.md" })
-	if err := c.Validate(); err != nil {
+	if err := c.Validate(testAdapters); err != nil {
 		t.Fatalf("Validate accepts an unmaterialized manifest, got %v", err)
 	}
-	_, err = c.Canonical()
+	_, err = c.Canonical(testAdapters)
 	requireCode(t, err, CodeInvalidValue)
 }
 
@@ -283,7 +283,7 @@ func TestParseRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Parse([]byte(tt.data))
+			_, err := Parse([]byte(tt.data), testAdapters)
 			requireCode(t, err, tt.code)
 		})
 	}

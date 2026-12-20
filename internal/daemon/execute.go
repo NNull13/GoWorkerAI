@@ -49,7 +49,7 @@ func (s *server) run(parent context.Context, task domain.Task) {
 		s.complete(task, "", executionFailure(err), err)
 		return
 	}
-	cfg, err := config.Parse(revision.Data)
+	cfg, err := config.Parse(revision.Data, knownAdapters)
 	if err != nil {
 		s.complete(task, "", domain.Failed, err)
 		return
@@ -144,7 +144,7 @@ func executeStep(ctx context.Context, cfg config.Config, project config.Project,
 		spec.Executable = cfg.Executables[profile.Adapter]
 		spec.Model = profile.Model
 		spec.Shell = profile.Native.Shell
-		if profile.Adapter == config.AdapterCodex && spec.Shell == config.ShellWorkspace {
+		if profile.Adapter == adapterCodex && spec.Shell == config.ShellWorkspace {
 			spec.Shell = "workspace-write"
 		}
 		spec.Timeout = duration(profile.Timeout, 20*time.Minute)
@@ -297,7 +297,7 @@ func (s *server) cleanupTerminal(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			cfg, err := config.Parse(rev.Data)
+			cfg, err := config.Parse(rev.Data, knownAdapters)
 			if err != nil {
 				return err
 			}

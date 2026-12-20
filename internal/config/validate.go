@@ -17,15 +17,15 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // It checks the normalized form of c (see the package documentation), so
 // omitted defaults are valid. Instructions files are only checked to be
 // local paths; reading them is Load's job. c itself is not modified.
-func (c Config) Validate() error {
-	n := c.normalized()
+func (c Config) Validate(adapters Adapters) error {
+	n := c.normalized(adapters)
 	var errs Errors
-	n.validate(&errs)
+	n.validate(&errs, adapters)
 	return errs.err()
 }
 
 // validate checks a normalized config.
-func (c Config) validate(errs *Errors) {
+func (c Config) validate(errs *Errors, adapters Adapters) {
 	switch c.APIVersion {
 	case APIVersion:
 	case "":
@@ -36,7 +36,7 @@ func (c Config) validate(errs *Errors) {
 
 	for _, name := range sortedKeys(c.Executables) {
 		path := joinPath("executables", name)
-		if name != AdapterCodex {
+		if x, ok := adapters.lookup(name); !ok || !x.AcceptsExecutable {
 			errs.add(CodeUnknownAdapter, path, "adapter %q takes no executable binding", name)
 		}
 		checkAbsPath(errs, path, c.Executables[name])
@@ -56,7 +56,7 @@ func (c Config) validate(errs *Errors) {
 	for _, id := range sortedKeys(c.Profiles) {
 		path := joinPath("profiles", id)
 		checkID(errs, path, id)
-		c.Profiles[id].validate(errs, path)
+		c.Profiles[id].validate(errs, path, adapters)
 	}
 
 	if len(c.Workflows) == 0 {
@@ -103,16 +103,14 @@ func (cmd Command) validate(errs *Errors, path string) {
 	checkDuration(errs, timeoutPath, cmd.Timeout, MaxRunTimeout)
 }
 
-func (p Profile) validate(errs *Errors, path string) {
+func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	adapterPath := joinPath(path, "adapter")
-	knownAdapter := false
-	switch p.Adapter {
-	case AdapterFake, AdapterCodex:
-		knownAdapter = true
-	case "":
+	adapter, knownAdapter := adapters.lookup(p.Adapter)
+	switch {
+	case p.Adapter == "":
 		errs.add(CodeRequired, adapterPath, "adapter is required")
-	default:
-		errs.add(CodeUnknownAdapter, adapterPath, "unknown adapter %q, want %q or %q", p.Adapter, AdapterFake, AdapterCodex)
+	case !knownAdapter:
+		errs.add(CodeUnknownAdapter, adapterPath, "unknown adapter %q, want one of %s", p.Adapter, adapters.names())
 	}
 	checkText(errs, joinPath(path, "model"), p.Model, MaxModelBytes, true)
 
@@ -136,12 +134,10 @@ func (p Profile) validate(errs *Errors, path string) {
 	if knownAdapter {
 		shellPath := joinPath(nativePath, "shell")
 		switch p.Native.Shell {
-		case ShellReadOnly, ShellWorkspace:
-		case ShellNone:
-			// The fake adapter runs nothing, so it trivially honors any mode.
-			if p.Adapter == AdapterCodex {
-				errs.add(CodeUnsupported, shellPath, "adapter %q cannot run without a shell; use %q or %q",
-					p.Adapter, ShellReadOnly, ShellWorkspace)
+		case ShellNone, ShellReadOnly, ShellWorkspace:
+			if !adapter.allows(p.Native.Shell) {
+				errs.add(CodeUnsupported, shellPath, "adapter %q does not support shell mode %q",
+					p.Adapter, p.Native.Shell)
 			}
 		default:
 			errs.add(CodeInvalidValue, shellPath, "unknown shell mode %q, want %q, %q or %q",

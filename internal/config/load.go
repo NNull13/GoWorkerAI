@@ -22,7 +22,7 @@ import (
 // every symbolic link it traverses must stay inside that directory. Its
 // content, bounded by MaxInstructionsBytes, replaces InstructionsFile in
 // Profile.Instructions, so later edits to the file need another Load.
-func Load(path string) (Config, error) {
+func Load(path string, adapters Adapters) (Config, error) {
 	kind, err := formatOf(path)
 	if err != nil {
 		return Config{}, err
@@ -45,11 +45,11 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c = c.normalized()
+	c = c.normalized(adapters)
 	// Validate before touching any instructions file, so that a path
 	// escaping the manifest directory is never opened.
 	var errs Errors
-	c.validate(&errs)
+	c.validate(&errs, adapters)
 	if len(errs) > 0 {
 		return Config{}, errs
 	}
@@ -61,7 +61,7 @@ func Load(path string) (Config, error) {
 	if c, err = c.materialize(dir); err != nil {
 		return Config{}, err
 	}
-	if err := c.validateSnapshot(); err != nil {
+	if err := c.validateSnapshot(adapters); err != nil {
 		return Config{}, err
 	}
 	return c, nil

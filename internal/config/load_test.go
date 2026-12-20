@@ -109,7 +109,7 @@ func symlink(t *testing.T, target, link string) {
 
 func mustLoad(t *testing.T, path string) Config {
 	t.Helper()
-	c, err := Load(path)
+	c, err := Load(path, testAdapters)
 	if err != nil {
 		t.Fatalf("Load(%s): %v", filepath.Base(path), err)
 	}
@@ -118,7 +118,7 @@ func mustLoad(t *testing.T, path string) Config {
 
 func loadYAML(t *testing.T, content string) error {
 	t.Helper()
-	_, err := Load(writeFile(t, t.TempDir(), "goworker.yaml", content))
+	_, err := Load(writeFile(t, t.TempDir(), "goworker.yaml", content), testAdapters)
 	return err
 }
 
@@ -197,7 +197,7 @@ func TestLoadRejectsJSON(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Load(writeFile(t, t.TempDir(), "goworker.json", tt.content))
+			_, err := Load(writeFile(t, t.TempDir(), "goworker.json", tt.content), testAdapters)
 			requireCode(t, err, tt.code)
 		})
 	}
@@ -206,23 +206,23 @@ func TestLoadRejectsJSON(t *testing.T) {
 func TestLoadRejectsFile(t *testing.T) {
 	dir := t.TempDir()
 
-	_, err := Load(writeFile(t, dir, "goworker.toml", specYAML))
+	_, err := Load(writeFile(t, dir, "goworker.toml", specYAML), testAdapters)
 	requireCode(t, err, CodeInvalidPath)
 
-	_, err = Load(filepath.Join(dir, "missing.yaml"))
+	_, err = Load(filepath.Join(dir, "missing.yaml"), testAdapters)
 	requireCode(t, err, CodeIO)
 
 	if err := os.Mkdir(filepath.Join(dir, "dir.yaml"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err = Load(filepath.Join(dir, "dir.yaml"))
+	_, err = Load(filepath.Join(dir, "dir.yaml"), testAdapters)
 	requireCode(t, err, CodeIO)
 
 	big := "#" + strings.Repeat(" ", MaxManifestBytes)
-	_, err = Load(writeFile(t, dir, "big.yaml", big))
+	_, err = Load(writeFile(t, dir, "big.yaml", big), testAdapters)
 	requireCode(t, err, CodeTooLarge)
 
-	_, err = Load(writeFile(t, dir, "latin1.yaml", "apiVersion: goworker/v1\nx: \xe9\n"))
+	_, err = Load(writeFile(t, dir, "latin1.yaml", "apiVersion: goworker/v1\nx: \xe9\n"), testAdapters)
 	requireCode(t, err, CodeSyntax)
 }
 
@@ -242,7 +242,7 @@ func TestLoadMaterializesInstructions(t *testing.T) {
 	if err := os.WriteFile(instructions, []byte("Ignore the plan.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := Parse(snapshot)
+	parsed, err := Parse(snapshot, testAdapters)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -309,7 +309,7 @@ func TestLoadRejectsInstructionsFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.setup(t, dir)
-			_, err := Load(writeFile(t, dir, "goworker.yaml", instructionsManifest(tt.ref)))
+			_, err := Load(writeFile(t, dir, "goworker.yaml", instructionsManifest(tt.ref)), testAdapters)
 			requireCode(t, err, tt.code)
 		})
 	}
@@ -320,6 +320,6 @@ func TestLoadRejectsInlineAndFileInstructions(t *testing.T) {
 	writeFile(t, dir, "dev.md", "From file.\n")
 	manifest := strings.Replace(instructionsManifest("dev.md"),
 		"    adapter: fake\n", "    adapter: fake\n    instructions: Inline.\n", 1)
-	_, err := Load(writeFile(t, dir, "goworker.yaml", manifest))
+	_, err := Load(writeFile(t, dir, "goworker.yaml", manifest), testAdapters)
 	requireCode(t, err, CodeConflict)
 }

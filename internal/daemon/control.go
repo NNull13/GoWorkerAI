@@ -97,7 +97,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "EXPECT_REQUIRED", errors.New("provide the expected active revision or none"))
 		return
 	}
-	next, err := config.Parse(req.Config)
+	next, err := config.Parse(req.Config, knownAdapters)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "CONFIG_INVALID", err)
 		return
@@ -112,7 +112,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusConflict, "REVISION_CONFLICT", runtime.ErrConflict)
 			return
 		}
-		prior, err := config.Parse(active.Data)
+		prior, err := config.Parse(active.Data, knownAdapters)
 		if err != nil {
 			respond(w, nil, err)
 			return
@@ -130,7 +130,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	data, err := next.Canonical()
+	data, err := next.Canonical(knownAdapters)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "CONFIG_INVALID", err)
 		return
@@ -180,7 +180,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	cfg, err := config.Parse(active.Data)
+	cfg, err := config.Parse(active.Data, knownAdapters)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -277,7 +277,7 @@ func (s *server) activeConfig(ctx context.Context) (config.Config, error) {
 	if err != nil {
 		return config.Config{}, err
 	}
-	return config.Parse(revision.Data)
+	return config.Parse(revision.Data, knownAdapters)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
