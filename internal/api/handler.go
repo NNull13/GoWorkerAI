@@ -58,6 +58,8 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 	})
 	mux.HandleFunc("POST /approvals/{id}", s.handleDecide)
 	mux.HandleFunc("GET /usage", s.handleUsage)
+	mux.HandleFunc("GET /storage", s.handleStorageStats)
+	mux.HandleFunc("POST /storage/prune", s.handleStoragePrune)
 	mux.HandleFunc("POST /resume", s.handleResume)
 	return mux
 }

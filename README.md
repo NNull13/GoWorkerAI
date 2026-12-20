@@ -41,6 +41,8 @@ go run ./cmd/goworker --state-dir DIR watch TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK
 go run ./cmd/goworker --state-dir DIR resume
 go run ./cmd/goworker --state-dir DIR usage [--days N]
+go run ./cmd/goworker --state-dir DIR storage stats
+go run ./cmd/goworker --state-dir DIR storage prune [--older-than DURATION] [--max-bytes N] [--dry-run]
 go run ./cmd/goworker --state-dir DIR doctor [FILE]
 go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
@@ -58,6 +60,7 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON.
 - `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
+- `storage stats` reports artifact disk usage (total bytes, file count, eligible bytes, protected bytes) as JSON. `storage prune` deletes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `--older-than` first, then the oldest remaining eligible files until total bytes do not exceed `--max-bytes`. Pass `--dry-run` to preview deletions without modifying files or audit events. See [Storage retention](docs/API.md#storage-retention).
 - A provider usage limit pauses the task as `paused_quota` instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
 - `submit` needs a running daemon. Without one it exits with code 5.
 

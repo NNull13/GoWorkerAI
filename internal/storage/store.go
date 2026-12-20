@@ -111,4 +111,6 @@ type Store interface {
 	SetCommitNotifier(notify func())
 	// RecordAgentEvents appends observations under the owning attempt without changing task state.
 	RecordAgentEvents(ctx context.Context, id, attempt string, events []tasks.Event) error
+	// RecordTaskEvent appends an audit event on an existing task without changing task state.
+	RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error
 }

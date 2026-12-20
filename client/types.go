@@ -186,3 +186,36 @@ type UsageReport struct {
 	Attempts []UsageAttempt `json:"attempts"`
 	Totals   []UsageTotal   `json:"totals"`
 }
+
+// StorageStats reports artifact disk usage under the daemon's state directory.
+type StorageStats struct {
+	TotalBytes     int64 `json:"total_bytes"`
+	FileCount      int   `json:"file_count"`
+	EligibleBytes  int64 `json:"eligible_bytes"`
+	ProtectedBytes int64 `json:"protected_bytes"`
+}
+
+// PruneRequest configures a storage prune operation. Zero limits are not applied.
+type PruneRequest struct {
+	OlderThan string `json:"older_than,omitempty"` // Go duration string such as "720h".
+	MaxBytes  int64  `json:"max_bytes,omitempty"`
+	DryRun    bool   `json:"dry_run,omitempty"`
+}
+
+// PrunedFile describes one artifact file removed (or selected during a dry run).
+type PrunedFile struct {
+	TaskID string `json:"task_id"`
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Reason string `json:"reason"`
+}
+
+// PruneResult summarizes a storage prune operation.
+type PruneResult struct {
+	DryRun         bool         `json:"dry_run"`
+	Pruned         []PrunedFile `json:"pruned"`
+	PrunedBytes    int64        `json:"pruned_bytes"`
+	PrunedCount    int          `json:"pruned_count"`
+	RemainingBytes int64        `json:"remaining_bytes"`
+}
