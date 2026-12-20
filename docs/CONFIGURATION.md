@@ -23,6 +23,7 @@ This document defines the operator manifest, the task request, and the publish a
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `apiVersion` | yes | Must be `goworker/v1`. |
+| `language` | no | Language of agent replies: `en` (default) or `es`. Every agent prompt ends its instructions with a line asking for replies, summaries, and reports in that language. It does not change tools or approvals, so changing it does not need authority confirmation. |
 | `executables` | no | Optional absolute path overrides, keyed by adapter: `codex` and `claude`. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
