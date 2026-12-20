@@ -4,23 +4,31 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 )
 
-func TestLedgerSumsKnownStepsAndKeepsUnknown(t *testing.T) {
+func TestLedgerCapturesStepUsageAndKeepsUnknown(t *testing.T) {
 	var l attemptLedger
-	l.endStep(agents.Result{}, "a", "fake")
-	if l.total.Known {
-		t.Fatal("a step with no usage made the total known")
+	started := time.Unix(100, 0).UTC()
+	u0 := l.endStep(agents.Result{}, 0, "plan", "a", "fake", started, time.Second)
+	if u0.TokensIn != nil || u0.CostMicroUSD != nil || u0.Member != "a" || u0.Step != 0 || u0.StepID != "plan" {
+		t.Fatalf("unknown step usage = %+v", u0)
 	}
 	l.observe(agents.Event{Kind: agents.EventUsage, Usage: agents.Usage{Known: true, TokensIn: 3, TokensOut: 1}})
 	l.observe(agents.Event{Kind: agents.EventUsage, Usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2}})
-	l.endStep(agents.Result{}, "a", "fake")
-	l.endStep(agents.Result{Usage: agents.Usage{Known: true, TokensIn: 7, Cost: agents.Cost{Known: true, MicroUSD: 9}}}, "a", "fake")
-	got := l.total
-	if !got.Known || got.TokensIn != 12 || got.TokensOut != 2 || !got.Cost.Known || got.Cost.MicroUSD != 9 {
-		t.Fatalf("total = %+v", got)
+	u1 := l.endStep(agents.Result{}, 1, "impl", "a", "fake", started.Add(time.Second), 2*time.Second)
+	if u1.TokensIn == nil || *u1.TokensIn != 5 || u1.TokensOut == nil || *u1.TokensOut != 2 || u1.CostMicroUSD != nil {
+		t.Fatalf("streamed step usage = %+v", u1)
+	}
+	u2 := l.endStep(agents.Result{Usage: agents.Usage{Known: true, TokensIn: 7, Cost: agents.Cost{Known: true, MicroUSD: 9}}}, 2, "review", "b", "fake", started.Add(3*time.Second), 3*time.Second)
+	if u2.Member != "b" || u2.TokensIn == nil || *u2.TokensIn != 7 || u2.CostMicroUSD == nil || *u2.CostMicroUSD != 9 {
+		t.Fatalf("result step usage = %+v", u2)
+	}
+	pending := l.takePendingUsage()
+	if len(pending) != 3 || len(l.takePendingUsage()) != 0 {
+		t.Fatalf("pending = %+v", pending)
 	}
 }
 
@@ -36,7 +44,7 @@ func TestLedgerSessions(t *testing.T) {
 	if l.sessionToKeep() != "new" {
 		t.Fatalf("kept %q, want the newest session", l.sessionToKeep())
 	}
-	l.endStep(agents.Result{SessionID: "final"}, "a", "fake")
+	l.endStep(agents.Result{SessionID: "final"}, 0, "impl", "a", "fake", time.Unix(1, 0), time.Second)
 	if l.sessionToKeep() != "final" {
 		t.Fatalf("kept %q, want the result session", l.sessionToKeep())
 	}

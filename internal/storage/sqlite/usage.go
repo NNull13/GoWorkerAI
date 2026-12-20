@@ -10,9 +10,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-// RecordUsage appends one step_usage row for an attempt. Rows without profile or
-// provider are skipped so attempts that never ran an agent step still finish cleanly.
-func (s *Store) RecordUsage(ctx context.Context, id, attempt string, usage storage.AttemptUsage) error {
+// RecordStepUsage appends one step_usage row for an attempt. Rows without profile or
+// provider are skipped so callers that never ran an agent step finish cleanly.
+func (s *Store) RecordStepUsage(ctx context.Context, id, attempt string, usage storage.StepUsage) error {
 	if usage.Profile == "" || usage.Provider == "" {
 		return nil
 	}
@@ -25,30 +25,38 @@ func (s *Store) RecordUsage(ctx context.Context, id, attempt string, usage stora
 		return fmt.Errorf("%w: attempt does not belong to task %s", storage.ErrConflict, id)
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		var step int
-		if err := tx.QueryRowContext(ctx, `SELECT t.step FROM attempts a
-			JOIN tasks t ON t.id = a.task_id
-			WHERE a.id = ? AND a.task_id = ?`, attemptNum, taskNum).Scan(&step); err != nil {
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM attempts WHERE id = ? AND task_id = ?`, attemptNum, taskNum).Scan(&exists); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Errorf("%w: attempt does not belong to task %s", storage.ErrConflict, id)
 			}
 			return err
 		}
-		var seq int
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM step_usage WHERE attempt_id = ?`, attemptNum).Scan(&seq); err != nil {
-			return err
-		}
-		durationMS := max(int64(0), usage.Duration.Milliseconds())
-		stepID := fmt.Sprintf("step_%d", step)
-		_, err := tx.ExecContext(ctx, `INSERT INTO step_usage
-			(attempt_id, seq, task_id, step, step_id, member, profile, provider,
-			 started_at, duration_ms, tokens_in, tokens_out, cached, reasoning, cost_micro_usd)
-			VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			attemptNum, seq, taskNum, step, stepID, usage.Profile, usage.Provider,
-			usage.StartedAt.UTC().UnixMilli(), durationMS,
-			usage.TokensIn, usage.TokensOut, usage.Cached, usage.Reasoning, usage.CostMicroUSD)
-		return err
+		return insertStepUsage(ctx, tx, taskNum, attemptNum, usage)
 	})
+}
+
+func insertStepUsage(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64, usage storage.StepUsage) error {
+	if usage.Profile == "" || usage.Provider == "" {
+		return nil
+	}
+	stepID := usage.StepID
+	if stepID == "" {
+		stepID = fmt.Sprintf("step_%d", usage.Step)
+	}
+	var seq int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM step_usage WHERE attempt_id = ?`, attemptNum).Scan(&seq); err != nil {
+		return err
+	}
+	durationMS := max(int64(0), usage.Duration.Milliseconds())
+	_, err := tx.ExecContext(ctx, `INSERT INTO step_usage
+		(attempt_id, seq, task_id, step, step_id, member, profile, provider,
+		 started_at, duration_ms, tokens_in, tokens_out, cached, reasoning, cost_micro_usd)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		attemptNum, seq, taskNum, usage.Step, stepID, usage.Member, usage.Profile, usage.Provider,
+		usage.StartedAt.UTC().UnixMilli(), durationMS,
+		usage.TokensIn, usage.TokensOut, usage.Cached, usage.Reasoning, usage.CostMicroUSD)
+	return err
 }
 
 // UsageSince returns usage aggregated per (task, attempt_no, profile, provider)
@@ -66,7 +74,7 @@ func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.Atte
 		JOIN attempts a ON a.id = u.attempt_id
 		WHERE u.started_at >= ?
 		GROUP BY u.task_id, a.attempt_no, u.profile, u.provider
-		ORDER BY started_at, u.task_id, a.attempt_no`, since.UTC().UnixMilli())
+		ORDER BY started_at, u.task_id, a.attempt_no, u.profile, u.provider`, since.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,14 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - Added the informational `team:` manifest section, operator `GET /team` and `goworker team [--json]`, minimal agent `GET /agent/v1/team` and `goworker agent team` (`{name, role, description}` only), and a read-only Team tab in the desktop app (EN/ES).
+- `POST /storage/prune` and `goworker storage prune` now also delete ephemeral stream events of terminal tasks (`succeeded`, `failed`, `cancelled`) using the same age and byte-budget limits, run `PRAGMA incremental_vacuum`, record one summary `artifact_pruned` milestone event per prune, and report `events_deleted`.
+
+- Store step log and diff paths in events, evidence, approval subjects, and failure reasons as slash-separated paths relative to the state directory.
+
+- Enforce agent follow-up limits atomically when admitting tasks.
+
+- Batch streamed agent observations at 200 ms intervals.
+
 - Baseline SQLite schema v1 (ADR 0007): `STRICT` tables, integer primary keys formatted as `t_%04d`/`ap_%04d`/`at_%04d` at the boundary, UTC Unix millisecond timestamps, `slots`-based execution leases, `step_usage` rows, ephemeral event classification, `0600` database creation, and `application_id = 0x47574149` / `user_version = 1` with no migrations from older schemas.
 - Deliver manifest-defined skills to Codex and Claude Code from revision snapshots.
 - Add workflow evaluation against local golden Go repositories.

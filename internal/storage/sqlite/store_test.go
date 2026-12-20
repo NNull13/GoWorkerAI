@@ -547,3 +547,31 @@ func TestAuditFixesScopedNotificationsAndTaskStatuses(t *testing.T) {
 		t.Fatalf("notifications %q", notified)
 	}
 }
+
+func TestConcurrentFollowUpLimit(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	rev := publishTestRevision(t, s, "none", "{}")
+	parent := submitProjectTask(t, s, rev, "parent")
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := s.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "child", Signature: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Source: "agent", ParentTaskID: parent.ID, FollowUpLimit: 1})
+			results <- err
+		}()
+	}
+	successes, limits := 0, 0
+	for range 2 {
+		err := <-results
+		if err == nil {
+			successes++
+		} else if errors.Is(err, storage.ErrFollowUpLimit) {
+			limits++
+		} else {
+			t.Fatal(err)
+		}
+	}
+	if successes != 1 || limits != 1 {
+		t.Fatalf("successes=%d limits=%d", successes, limits)
+	}
+}

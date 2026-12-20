@@ -116,7 +116,18 @@ func TestCheckFixLoopReachesApprovalWithOrderedEvidence(t *testing.T) {
 			t.Fatalf("evidence[%d] = %+v", i, event)
 		}
 		logs[event.Log] = true
-		report, err := os.ReadFile(event.Report)
+		if filepath.IsAbs(event.Report) || filepath.IsAbs(event.Log) {
+			t.Fatalf("evidence[%d] paths must be state-relative: %+v", i, event)
+		}
+		reportPath, err := h.absState(event.Report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logPath, err := h.absState(event.Log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := os.ReadFile(reportPath)
 		want := "broken\n"
 		if i >= 2 {
 			want = "fixed\n"
@@ -124,7 +135,7 @@ func TestCheckFixLoopReachesApprovalWithOrderedEvidence(t *testing.T) {
 		if err != nil || string(report) != want {
 			t.Fatalf("evidence[%d] report = %q, %v, want %q", i, report, err, want)
 		}
-		if _, err := os.Stat(event.Log); err != nil {
+		if _, err := os.Stat(logPath); err != nil {
 			t.Fatal(err)
 		}
 	}

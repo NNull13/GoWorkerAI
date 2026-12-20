@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
@@ -56,6 +57,7 @@ type PruneResult struct {
 	Pruned         []PrunedFile
 	PrunedBytes    int64
 	PrunedCount    int
+	EventsDeleted  int64
 	RemainingBytes int64
 }
 
@@ -170,11 +172,18 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		digest, err := fileSHA256(item.file.absPath)
+		absPath := item.file.absPath
+		if resolved, err := s.absState(item.file.relPath); err == nil {
+			absPath = resolved
+		} else if absPath == "" {
+			return result, fmt.Errorf("resolve artifact %s: %w", item.file.relPath, err)
+		}
+		digest, err := fileSHA256(absPath)
 		if err != nil {
 			return result, fmt.Errorf("hash artifact %s: %w", item.file.relPath, err)
 		}
 		if !opts.DryRun {
+			item.file.absPath = absPath
 			if err := s.removeArtifact(ctx, item.file, digest, item.reason); err != nil {
 				return result, err
 			}
@@ -189,6 +198,15 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		result.PrunedBytes += item.file.size
 		result.PrunedCount++
 	}
+	eventsDeleted, err := s.db.PruneEvents(ctx, storage.EventPruneOptions{
+		OlderThan: opts.OlderThan,
+		MaxBytes:  opts.MaxBytes,
+		DryRun:    opts.DryRun,
+	})
+	if err != nil {
+		return result, fmt.Errorf("prune ephemeral events: %w", err)
+	}
+	result.EventsDeleted = eventsDeleted
 	result.RemainingBytes = remaining
 	return result, nil
 }
@@ -253,17 +271,18 @@ func (s *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
 			if err != nil {
 				return err
 			}
-			rel, err := filepath.Rel(s.stateDir, path)
-			if err != nil || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+			rel, err := s.relState(path)
+			if err != nil {
 				rel, err = filepath.Rel(s.artifactsDir, path)
 				if err != nil {
 					return err
 				}
+				rel = filepath.ToSlash(rel)
 			}
 			files = append(files, artifactFile{
 				taskID:   taskID,
 				absPath:  path,
-				relPath:  filepath.ToSlash(rel),
+				relPath:  rel,
 				size:     info.Size(),
 				modTime:  info.ModTime(),
 				eligible: eligible,

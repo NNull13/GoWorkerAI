@@ -17,6 +17,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrConflict reports a stale revision, attempt, approval hash, key mismatch, or invalid transition.
 	ErrConflict = errors.New("state conflict")
+	// ErrFollowUpLimit reports that a parent has reached its follow-up limit.
+	ErrFollowUpLimit = fmt.Errorf("%w: follow-up task limit reached", ErrConflict)
 	// ErrPaused reports that task dispatch is paused until operator recovery completes.
 	ErrPaused = errors.New("hub is paused")
 	// ErrRevisionLimit reports that a gate has no revisions left. It is a conflict:
@@ -28,11 +30,14 @@ var (
 
 // Request describes a validated task admission request.
 type Request struct {
-	Workflow  string
-	Project   string
-	Inputs    json.RawMessage
-	Key       string
-	Signature string
+	Workflow      string
+	Project       string
+	Inputs        json.RawMessage
+	Key           string
+	Signature     string
+	Source        string
+	ParentTaskID  string
+	FollowUpLimit int
 }
 
 // Gate describes an approval a task pauses on.
@@ -64,8 +69,25 @@ type HubStatus struct {
 	Revision   *string
 }
 
-// AttemptUsage is what one attempt consumed. A nil count or cost is unknown,
+// StepUsage is what one agent step consumed. A nil count or cost is unknown,
 // which is not the same as zero.
+type StepUsage struct {
+	Step         int
+	StepID       string
+	Member       string
+	Profile      string
+	Provider     string
+	StartedAt    time.Time
+	Duration     time.Duration
+	TokensIn     *int64
+	TokensOut    *int64
+	Cached       *int64
+	Reasoning    *int64
+	CostMicroUSD *int64
+}
+
+// AttemptUsage is what one attempt consumed per (task, attempt, profile, provider).
+// A nil count or cost is unknown, which is not the same as zero.
 type AttemptUsage struct {
 	TaskID       string
 	Attempt      int // 1-based position of the attempt among the task's attempts
@@ -78,6 +100,14 @@ type AttemptUsage struct {
 	Cached       *int64
 	Reasoning    *int64
 	CostMicroUSD *int64
+}
+
+// EventPruneOptions configures retention of ephemeral stream events.
+// Zero limits are not applied.
+type EventPruneOptions struct {
+	OlderThan time.Duration
+	MaxBytes  int64
+	DryRun    bool
 }
 
 // Reader provides configuration, task, and approval queries to the HTTP adapter.
@@ -104,8 +134,8 @@ type Store interface {
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
 	Claim(ctx context.Context) (tasks.Task, error)
-	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage) error
-	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery) error
+	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage, usage ...StepUsage) error
+	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error
@@ -122,8 +152,8 @@ type Store interface {
 	RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
-	// RecordUsage stores what the attempt consumed. It works after the attempt closed.
-	RecordUsage(ctx context.Context, id, attempt string, usage AttemptUsage) error
+	// RecordStepUsage stores what one agent step consumed. It works after the attempt closed.
+	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
 	// PauseQuota moves a running attempt's task to paused_quota until resumeAt,
 	// keeping the provider session so the work can continue.
 	PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string) error
@@ -139,4 +169,9 @@ type Store interface {
 	RecordAgentEvents(ctx context.Context, id, attempt string, events []tasks.Event) error
 	// RecordTaskEvent appends an audit event on an existing task without changing task state.
 	RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error
+	// PruneEvents deletes ephemeral events belonging to succeeded, failed, or
+	// cancelled tasks according to opts, records one summary milestone event
+	// when rows are removed, and runs PRAGMA incremental_vacuum. It returns the
+	// number of deleted rows (or matching rows when opts.DryRun is true).
+	PruneEvents(ctx context.Context, opts EventPruneOptions) (int64, error)
 }

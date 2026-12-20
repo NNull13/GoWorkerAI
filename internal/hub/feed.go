@@ -110,7 +110,7 @@ const (
 	agentToolLimit      = 100
 	agentSampleLimit    = 50
 	agentSampleInterval = 20
-	agentFlushInterval  = 40 * time.Millisecond
+	agentFlushInterval  = 200 * time.Millisecond
 )
 
 // attemptOutput carries the budget across steps. Usage has its own slot and

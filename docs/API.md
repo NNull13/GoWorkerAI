@@ -57,7 +57,7 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 
 - `policy_revision` is the digest of the selected project's checkout and check command, the approval timeout, the ordered workflow step IDs, types, profile references and evidence references, fix attempt and revision limits, and the referenced profiles' adapters, executable bindings, access and network settings, and isolation modes.
 - `snapshot` is the digest of the workspace base commit and captured diff at the gate.
-- `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the diff path in `report`, the log path in `log`, and an optional bounded `output` excerpt.
+- `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the state-relative diff path in `report`, the state-relative log path in `log` (slash-separated, such as `artifacts/t_0001/implement.log`), and an optional bounded `output` excerpt.
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created.
 
@@ -148,7 +148,7 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
  "totals":[{"day":"2026-12-20","profile":"agent","provider":"codex","attempts":1,"unknown_attempts":0,"unknown_cost_attempts":1,"tokens_in":1200,"tokens_out":340,"cached":0,"reasoning":0,"cost_micro_usd":0,"duration_ms":4200}]}
 ```
 
-`attempt` is the 1-based position among the task's attempts. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group attempts by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts attempts with no token usage and `unknown_cost_attempts` counts attempts with no cost, so a total of `0` with a nonzero unknown count means no data, not free. An attempt that used several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
+`attempt` is the 1-based position among the task's attempts. Usage rows are aggregated per `(task, attempt, profile, provider)`, so an attempt that used two profiles yields two rows. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group rows by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts rows with no token usage and `unknown_cost_attempts` counts rows with no cost, so a total of `0` with a nonzero unknown count means no data, not free. Within a single profile and provider, an attempt that ran several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
 
 ### Storage retention
 
@@ -158,13 +158,13 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 {"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
 ```
 
-`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible files until total artifact bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, the SQLite database, socket, lock, and worktrees are never modified.
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
 
 ```json
-{"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"remaining_bytes":3072}
+{"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"events_deleted":0,"remaining_bytes":3072}
 ```
 
-Each deleted file records an `artifact_pruned` event on its task with `path` (relative to the state directory), `size`, `sha256` (computed before deletion), and `reason` (`"older_than"` or `"max_bytes"`). Negative limits or invalid durations return `INVALID_REQUEST` / `INPUT_INVALID`.
+Each deleted file records an `artifact_pruned` event on its task with `path` (relative to the state directory), `size`, `sha256` (computed before deletion), and `reason` (`"older_than"` or `"max_bytes"`). `events_deleted` reports the count of ephemeral stream event rows deleted (or matched when `dry_run` is `true`, leaving rows and events untouched). Negative limits or invalid durations return `INVALID_REQUEST` / `INPUT_INVALID`.
 
 ### Hub status
 
