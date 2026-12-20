@@ -34,35 +34,31 @@ function renderFilters(tasks) {
   };
 }
 
-function renderQueue(tasks, approvals) {
+let doneOpen = false;
+
+function renderQueue(tasks) {
   renderFilters(tasks);
+  document.querySelector(".queue-filters").hidden = !GoWorkerLogic.showFilters(tasks.length, filterProject, filterStatus);
   const filtered = GoWorkerLogic.filterTasks(tasks, filterProject, filterStatus);
   $("queue-empty").hidden = tasks.length > 0;
   $("queue-filtered-empty").hidden = tasks.length === 0 || filtered.length > 0;
-  $("task-count").textContent = tn("queue.count", { count: filtered.length });
-  const key = JSON.stringify([filtered, approvals.map((item) => item.id), filterProject, filterStatus, usageByTask, language]);
-  if (key !== queueKey) {
-    queueKey = key;
-    renderTaskList(filtered);
-    const inbox = $("approval-inbox");
-    $("inbox-empty").hidden = approvals.length > 0;
-    inbox.replaceChildren();
-    for (const approval of approvals) {
-      const row = element("li");
-      const button = element("button", "task-button");
-      button.type = "button";
-      button.dataset.task = approval.task_id;
-      button.append(element("strong", "", `${approval.id} · ${approval.task_id}`),
-        element("span", "inbox-expiry", t("inbox.expires")), timestamp(approval.expires), " UTC");
-      button.onclick = () => selectTask(approval.task_id);
-      row.append(button);
-      inbox.append(row);
-    }
-  }
+  $("task-count").textContent = tn("queue.count", {count: filtered.length});
+  const groups = GoWorkerLogic.groupTasks(filtered);
+  const attention = $("group-attention");
+  attention.hidden = groups.attention.length === 0;
+  attention.classList.toggle("group-urgent", groups.attention.length > 0);
+  $("active-empty").hidden = groups.active.length > 0;
+  const details = $("group-done-details");
+  details.ontoggle = () => { doneOpen = details.open; };
+  if (groups.done.some((task) => task.id === selectedTaskId)) doneOpen = true;
+  details.open = doneOpen;
+  $("group-done-summary").textContent = `${t("group.done")} (${groups.done.length})`;
+  renderTaskList(attention.querySelector("ol"), groups.attention);
+  renderTaskList($("group-active").querySelector("ol"), groups.active);
+  renderTaskList($("group-done"), groups.done);
 }
 
-function renderTaskList(tasks) {
-  const list = $("task-list");
+function renderTaskList(list, tasks) {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   list.replaceChildren();
   const buttons = tasks.map((task) => {
@@ -72,12 +68,7 @@ function renderTaskList(tasks) {
     button.dataset.task = task.id;
     const top = element("span", "queue-task-top");
     top.append(element("code", "", task.id), badge(task.status));
-    const taskUsage = usageByTask[task.id];
-    const tokenText = GoWorkerLogic.formatTokenPair(taskUsage, formatNumber);
-    const costText = GoWorkerLogic.formatCost(taskUsage?.cost_micro_usd, formatDecimal);
-    const usageRow = element("span", "queue-usage numeric", `${t("usage.task_label")}: ${tokenText} · ${costText}`);
-    button.append(top, element("strong", "queue-task-title", taskTitle(task)),
-      element("span", "queue-project", task.project), usageRow);
+    button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", task.project));
     item.append(button);
     list.append(item);
     return button;
@@ -97,6 +88,6 @@ function renderTaskList(tasks) {
       buttons[destination].focus();
       selectTask(tasks[destination].id);
     };
-    if (button.dataset.task === focused) button.focus({ preventScroll: true });
+    if (button.dataset.task === focused) button.focus({preventScroll: true});
   });
 }

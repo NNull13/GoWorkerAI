@@ -19,6 +19,7 @@ function appendEvents(events, reset = false) {
   $("transcript-empty").hidden = transcript.childElementCount > 0;
   $("event-count").textContent = tn("events.count", { count: audit.childElementCount });
   if (follow) transcript.scrollTop = transcript.scrollHeight;
+  updateSummaryTimes(taskEvents.get(shownTaskId) ?? []);
 }
 
 function appendTranscript(list, event) {
@@ -40,8 +41,6 @@ function appendAuditEvent(list, event) {
   const header = element("div", "event-header");
   const title = label(event.kind);
   const time = timestamp(event.at, formatTime);
-  time.title = `${formatDate(event.at)} UTC`;
-  time.setAttribute("aria-label", `${time.textContent} UTC`);
   header.append(element("strong", "", title), time);
   row.append(header);
   const subject = event.data?.step ?? event.data?.approval_id ?? event.data?.reason;
@@ -55,6 +54,15 @@ function appendAuditEvent(list, event) {
     row.append(element("p", "event-index", t("events.index", { seq: event.seq, step: event.step })));
   }
   list.append(row);
+}
+
+function updateSummaryTimes(events) {
+  const fields = $("task-summary-times");
+  if (!fields) return;
+  fields.replaceChildren();
+  const created = events.find((event) => event.kind === "queued");
+  if (created) appendField(fields, t("task.created"), timestamp(created.at));
+  if (events.length) appendField(fields, t("task.last_event"), timestamp(events.at(-1).at));
 }
 
 function renderTask(task, approval) {
@@ -76,10 +84,40 @@ function renderTask(task, approval) {
   const meta = $("task-meta");
   meta.replaceChildren();
   appendField(meta, t("task.workflow"), task.workflow, "mono");
-  appendField(meta, t("task.step_index"), String(task.step), "mono");
+  const steps = currentSnapshot.workflows?.[task.workflow]?.steps;
+  const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status);
+  const list = $("task-steps");
+  list.replaceChildren();
+  for (const [index, step] of progress.entries()) {
+    const marker = {done: "✓ ", current: "● ", failed: "✕ ", pending: ""}[step.state];
+    const item = element("li", `step-${step.state}`, `${marker}${index + 1}. ${t(`task.kind.${step.type}`)}`);
+    item.title = step.id;
+    list.append(item);
+  }
+  const stepText = !progress.length ? t("task.progress_short", { n: task.step + 1 })
+    : task.step >= steps.length ? t("task.progress_done", { total: steps.length })
+    : t("task.progress", { n: task.step + 1, total: steps.length, kind: t(`task.kind.${steps[task.step].type}`) });
+  appendField(meta, t("task.step"), stepText);
+  const summary = $("task-summary");
+  const previousDiffSummary = shownTaskId === task.id ? $("task-diff-summary")?.textContent ?? "" : "";
+  summary.replaceChildren();
+  const fields = element("dl");
+  for (const [name, value] of Object.entries(task.inputs ?? {})) {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    appendField(fields, name, text.length > 200 ? text.slice(0, 200) + "…" : text);
+  }
+  const times = element("dl");
+  times.id = "task-summary-times";
+  summary.append(fields, times, element("p", "", ""));
+  updateSummaryTimes(taskEvents.get(task.id) ?? []);
+  summary.lastChild.id = "task-diff-summary";
+  summary.lastChild.textContent = previousDiffSummary;
   const revision = element("code", "", task.revision.slice(0, 12));
   revision.title = task.revision;
-  appendField(meta, t("task.config_revision"), revision);
+  const technical = $("task-technical-fields");
+  technical.replaceChildren();
+  appendField(technical, t("task.config_revision"), revision);
+  if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
   const reason = $("task-reason");
   reason.hidden = !task.reason;
   reason.textContent = task.reason ? t("task.reason", { reason: task.reason }) : "";
@@ -90,9 +128,6 @@ function renderTask(task, approval) {
     $("delivery-branch").title = task.delivery.commit;
     $("copy-checkout").onclick = () => sendAction(
       `./tasks/${encodeURIComponent(task.id)}/copy-checkout`, undefined, t("task.checkout_copied")
-    );
-    $("open-editor").onclick = () => sendAction(
-      `./tasks/${encodeURIComponent(task.id)}/copy-checkout`, undefined, t("task.editor_copied")
     );
   }
 
@@ -120,7 +155,7 @@ function selectTask(id, clearFeedback = true) {
   if (!task) return;
   if (clearFeedback) setFeedback("");
   renderTask(task, currentSnapshot.approvals.find((item) => item.task_id === id));
-  for (const button of document.querySelectorAll("#task-list button, #approval-inbox button")) {
+  for (const button of document.querySelectorAll(".task-list button")) {
     if (button.dataset.task === id) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");
   }

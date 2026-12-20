@@ -15,6 +15,39 @@ func TestFrontendLogicHelpers(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 
+assert.deepEqual(logic.statusSummary({paused: false}), {tone: "green", parts: [{key: "summary.ready"}]});
+assert.equal(logic.statusSummary({paused: true}).tone, "amber");
+assert.equal(logic.statusSummary({paused: true, interrupted: 1}).tone, "red");
+assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3, waiting: 4}), {
+  tone: "amber", parts: [{key: "summary.ready"}, {key: "summary.needs_review", count: 2},
+    {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
+});
+const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused_quota", "succeeded", "failed", "cancelled", "unknown"];
+const grouped = logic.groupTasks(statuses.map((status) => ({status})));
+assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval", "interrupted"]);
+assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota"]);
+assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded", "failed", "cancelled", "unknown"]);
+assert.equal(logic.showFilters(3, "", ""), false);
+assert.equal(logic.showFilters(4, "", ""), true);
+assert.equal(logic.showFilters(1, "project", ""), true);
+assert.equal(logic.showFilters(1, "", "running"), true);
+
+const steps = [{id: "a", type: "agent"}, {id: "b", type: "check"}, {id: "c", type: "approval"}];
+const states = (index, status) => logic.stepProgress(steps, index, status).map((step) => step.state);
+assert.deepEqual(states(0, "running"), ["current", "pending", "pending"]);
+assert.deepEqual(states(2, "awaiting_approval"), ["done", "done", "current"]);
+assert.deepEqual(states(2, "succeeded"), ["done", "done", "done"]);
+assert.deepEqual(states(1, "failed"), ["done", "failed", "pending"]);
+assert.deepEqual(logic.stepProgress(null, 0, "running"), []);
+assert.deepEqual(logic.stepProgress(steps, 3, "running"), []);
+assert.deepEqual(states(3, "succeeded"), ["done", "done", "done"]);
+assert.deepEqual(logic.stepProgress(steps, 4, "succeeded"), []);
+const patch = ["diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -1 +1 @@", "-old", "+new", " context", "diff --git a/b b/b", "new file mode 100644", "--- /dev/null", "+++ b/b", "+added"].join("\n");
+const parsed = logic.parseDiff(patch);
+assert.deepEqual([parsed.files, parsed.added, parsed.removed], [2, 2, 1]);
+assert.deepEqual(parsed.lines.map((line) => line.kind), ["file", "file", "file", "hunk", "del", "add", "ctx", "file", "file", "file", "file", "add"]);
+assert.deepEqual(logic.parseDiff(""), {lines: [], files: 0, added: 0, removed: 0});
+
 // canRequestChanges
 assert.equal(logic.canRequestChanges(null), false);
 assert.equal(logic.canRequestChanges({ state: "approved", max_revisions: 2, revisions: 0 }), false);

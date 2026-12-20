@@ -25,6 +25,7 @@
       <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
       <div class="masthead-tools">
         <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span><span data-i18n="header.live">Live</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
+        <button id="new-task-button" type="button" class="action-button action-primary" data-i18n="new.button">+ New task</button>
         <div class="lang-switch" role="group" data-i18n-aria-label="lang.group">
           <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
           <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
@@ -32,23 +33,15 @@
       </div>
     </header>
     <main>
-      <div class="overview-heading">
-        <h1 data-i18n="overview.title">Worker hub</h1>
-        <p id="snapshot-time"></p>
-      </div>
       <p class="load-status" id="load-status" role="status" data-i18n="load.connecting">Connecting to the daemon…</p>
       <div id="workspace" hidden>
         <nav class="view-tabs" role="tablist" data-i18n-aria-label="tabs.label">
-          <button type="button" id="tab-work" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-work" data-i18n="tabs.work">Work</button>
+          <button type="button" id="tab-home" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-home" data-i18n="tabs.home">Home</button>
           <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
+          <button type="button" id="tab-settings" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-settings" data-i18n="tabs.settings">Usage &amp; Settings</button>
         </nav>
-        <div id="panel-work" role="tabpanel" aria-labelledby="tab-work">
-        <dl class="hub-stats" data-i18n-aria-label="hub.state">
-          <div class="stat"><dt data-i18n="hub.state">Hub state</dt><dd id="hub-state"></dd><dd class="stat-note" id="hub-revision"></dd><dd class="stat-actions"><button type="button" id="resume-button" class="action-button action-primary" hidden data-i18n="hub.resume">Resume hub</button></dd></div>
-          <div class="stat"><dt data-i18n="worker.slot">Worker slot</dt><dd id="worker-slot"></dd><dd class="stat-note" id="worker-note"></dd></div>
-          <div class="stat"><dt data-i18n="queue.stat">FIFO queue</dt><dd id="queue-count"></dd><dd class="stat-note" id="queue-note"></dd></div>
-          <div class="stat"><dt data-i18n="approvals.stat">Pending approvals</dt><dd id="approval-count"></dd><dd class="stat-note" id="approval-note"></dd></div>
-        </dl>
+        <div id="panel-home" role="tabpanel" aria-labelledby="tab-home">
+        <section id="status-bar" class="status-bar" role="status"><span id="status-text"></span><button type="button" id="resume-button" class="action-button action-primary" hidden data-i18n="hub.resume">Resume hub</button></section>
 
         <section id="recovery-banner" class="recovery-banner panel" role="alert" hidden>
           <div class="recovery-header">
@@ -65,25 +58,19 @@
           <ul id="recovery-list" class="recovery-list"></ul>
         </section>
 
-        <section id="usage-strip" class="usage-strip panel" aria-labelledby="usage-daily-heading" hidden>
-          <h2 id="usage-daily-heading" data-i18n="usage.daily_heading">Daily usage (last 7 days)</h2>
-          <ol id="usage-daily-list" class="usage-daily-list"></ol>
-          <p id="usage-daily-empty" class="empty" data-i18n="usage.daily_empty" hidden>No usage recorded in the last 7 days.</p>
-        </section>
-
-        <details class="submit-panel panel" open>
-          <summary data-i18n="submit.title">Submit work</summary>
+        <dialog id="new-task-dialog">
+          <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" data-i18n-aria-label="new.close">×</button></div>
           <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
           <form id="submit-form" hidden>
             <div class="submit-selectors">
               <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow"></select></label>
               <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
-              <label class="form-field"><span data-i18n="submit.key">Idempotency key (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label>
             </div>
+            <details class="advanced"><summary data-i18n="new.advanced">Advanced options</summary><label class="form-field"><span data-i18n="new.request">Request ID (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label></details>
             <div id="submit-inputs" class="submit-fields"></div>
             <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button" data-i18n="submit.button">Submit task</button><p id="submit-feedback" role="status"></p></div>
           </form>
-        </details>
+        </dialog>
 
         <p id="action-feedback" class="action-feedback" role="status" aria-live="polite" hidden></p>
         <div class="workspace-grid">
@@ -94,14 +81,10 @@
               <select id="filter-project" data-i18n-aria-label="filters.project"></select>
               <select id="filter-status" data-i18n-aria-label="filters.status"></select>
             </div>
-            <ol id="task-list" class="task-list"></ol>
-            <p class="empty queue-empty" id="queue-empty" data-i18n="queue.empty" hidden>No tasks in this snapshot.</p>
-            <p class="empty queue-empty" id="queue-filtered-empty" data-i18n="queue.filtered_empty" hidden>No tasks match the current filters.</p>
-          </nav>
-          <nav class="queue panel" aria-labelledby="inbox-heading">
-            <div class="queue-heading"><h2 id="inbox-heading" data-i18n="inbox.heading">Approval inbox</h2></div>
-            <ol id="approval-inbox" class="task-list"></ol>
-            <p class="empty queue-empty" id="inbox-empty" data-i18n="inbox.empty" hidden>No pending approvals.</p>
+            <div id="group-attention"><h3 data-i18n="group.attention">Needs your attention</h3><ol class="task-list"></ol></div>
+            <div id="group-active"><h3 data-i18n="group.active">In progress &amp; waiting</h3><ol class="task-list"></ol><p id="active-empty" data-i18n="group.empty">Nothing running.</p></div>
+            <details id="group-done-details"><summary id="group-done-summary"></summary><ol id="group-done" class="task-list"></ol></details>
+            <p class="empty queue-empty" id="queue-empty" data-i18n="queue.empty" hidden></p><p class="empty queue-empty" id="queue-filtered-empty" data-i18n="queue.filtered_empty" hidden></p>
           </nav>
           </aside>
 
@@ -109,30 +92,33 @@
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
               <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button></div>
+              <ol id="task-steps" class="step-progress"></ol>
+              <section id="task-summary" class="summary-card"></section>
               <dl id="task-meta" class="task-meta"></dl>
               <p id="task-reason" class="task-reason" hidden></p>
               <div id="failed-step"></div>
               <div class="task-delivery" id="task-delivery" hidden>
                 <span data-i18n="task.delivered_branch">Delivered branch</span> <code id="delivery-branch"></code>
                 <button type="button" id="copy-checkout" class="action-button" data-i18n="task.copy_checkout">Copy checkout command</button>
-                <button type="button" id="open-editor" class="action-button" data-i18n="task.open_editor">Open in editor</button>
               </div>
             </header>
             <div class="task-body">
               <section class="timeline-section" aria-labelledby="timeline-heading">
-                <div class="section-heading"><h3 id="timeline-heading" data-i18n="transcript.heading">Agent transcript</h3></div>
+                <div class="section-heading"><h3 id="timeline-heading" data-i18n="transcript.heading">Agent activity</h3></div>
                 <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
                 <p class="empty" id="transcript-empty" data-i18n="transcript.empty">No agent output yet.</p>
-                <details class="audit">
-                  <summary><span data-i18n="events.summary">Event timeline</span> <span id="event-count"></span></summary>
-                  <ol class="timeline" id="event-list"></ol>
-                  <p class="empty" id="events-empty" data-i18n="events.empty" hidden>No events recorded for this task.</p>
-                </details>
               </section>
               <section class="approval-section" aria-labelledby="approval-heading">
                 <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Approval</h3><span id="approval-status"></span></div>
                 <div id="approval-detail"></div>
               </section>
+              <details id="task-technical" class="technical"><summary data-i18n="task.technical">Technical details</summary><dl id="task-technical-fields"></dl><div id="approval-subject"></div>
+                <details class="audit">
+                  <summary><span data-i18n="events.summary">Event timeline</span> <span id="event-count"></span></summary>
+                  <ol class="timeline" id="event-list"></ol>
+                  <p class="empty" id="events-empty" data-i18n="events.empty" hidden>No events recorded for this task.</p>
+                </details>
+              </details>
             </div>
           </section>
         </div>
@@ -163,6 +149,28 @@
               <tbody id="team-body"></tbody>
             </table>
           </div>
+        </section>
+        <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+          <section id="usage-strip" class="usage-strip panel" aria-labelledby="usage-daily-heading" hidden>
+            <h2 id="usage-daily-heading" data-i18n="usage.daily_heading">Daily usage (last 7 days)</h2>
+            <ol id="usage-daily-list" class="usage-daily-list"></ol>
+            <p id="usage-daily-empty" class="empty" data-i18n="usage.daily_empty" hidden>No usage recorded in the last 7 days.</p>
+          </section>
+          <section class="panel">
+            <h2 data-i18n="settings.hub">Hub</h2>
+            <dl>
+              <dt data-i18n="settings.daemon">Daemon</dt><dd id="settings-daemon"></dd>
+              <dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code></dd>
+              <dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd>
+            </dl>
+          </section>
+          <section class="panel">
+            <h2 data-i18n="settings.language">Language</h2>
+            <div class="lang-switch" role="group" data-i18n-aria-label="lang.group">
+              <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
+              <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
+            </div>
+          </section>
         </section>
       </div>
     </main>
