@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/antigravity"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
@@ -96,6 +97,12 @@ func newRegistry() *agents.Registry {
 			},
 			Version: claude.Version,
 		},
+		agents.Entry{Spec: agents.Spec{Name: antigravity.Name, Manifest: true, Policies: antigravity.Policies(), AcceptsExecutable: true}, New: func(o agents.Options) (agents.Agent, error) {
+			if len(o.Argv) > 0 {
+				return nil, errors.New("antigravity: argv is fixed; Argv must be empty")
+			}
+			return antigravity.New(o.Executable)
+		}, Version: antigravity.Version},
 	)
 }
 

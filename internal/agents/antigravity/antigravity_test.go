@@ -1,0 +1,80 @@
+package antigravity
+
+import (
+	"context"
+	"encoding/json"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
+)
+
+func TestPoliciesAndArgv(t *testing.T) {
+	for _, p := range Policies() {
+		t.Run(p.Access+map[bool]string{true: "-network", false: "-offline"}[p.Network], func(t *testing.T) {
+			flags, err := Flags(p.Access, p.Network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args, err := (&Agent{}).argv(agents.Step{Prompt: "secret", Model: "model", Access: p.Access, Network: p.Network, Session: "session"}, "/workspace", "/home/test", "/tmp/attempt", "/home/test/.local/bin/agy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if args[0] != "/usr/bin/sandbox-exec" || args[1] != "-p" || args[2] != profile(p.Access, "/home/test/.local/bin/agy", "/home/test") || strings.Contains(strings.Join(args, " "), "secret") {
+				t.Fatal(args)
+			}
+			if !strings.Contains(strings.Join(flags, " "), "call_mcp_tool") {
+				t.Fatal(flags)
+			}
+			if (p.Access == workflows.AccessReadOnly) == strings.Contains(args[2], "(allow file-write*\n  (subpath (param \"WORKSPACE\"))") {
+				t.Fatal(args[2])
+			}
+			if (p.Access == workflows.AccessEditAndRun) != strings.Contains(args[2], "pseudo-tty") {
+				t.Fatal(args[2])
+			}
+		})
+	}
+	if _, err := Flags(workflows.AccessEditAndRun, false); err == nil {
+		t.Fatal("offline commands accepted")
+	}
+	if _, err := Flags("invalid", true); err == nil {
+		t.Fatal("invalid access accepted")
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(promptMessage("hello")), &v); err != nil || v["event"] != "user" {
+		t.Fatal(v, err)
+	}
+	if m := promptMessage("hello"); !strings.Contains(m, `"content":"hello"`) || !strings.HasSuffix(m, "\n") {
+		t.Fatal(m)
+	}
+	if flags, _ := Flags(workflows.AccessReadOnly, true); !strings.Contains(strings.Join(flags, " "), `"mcp(*)","run_command","command(*)"`) {
+		t.Fatal(flags)
+	}
+	// agy's web search cannot be removed, so network: false is refused at every level.
+	for _, access := range []string{workflows.AccessReadOnly, workflows.AccessEdit, workflows.AccessEditAndRun} {
+		if _, err := Flags(access, false); err == nil {
+			t.Fatalf("%s with network false accepted", access)
+		}
+	}
+	if flags, _ := Flags(workflows.AccessEditAndRun, true); !strings.Contains(strings.Join(flags, " "), `"allow":["command(*)"]`) {
+		t.Fatal(flags)
+	}
+	if runtime.GOOS != "darwin" {
+		if _, err := New(""); err == nil {
+			t.Fatal("non-macOS accepted")
+		}
+	}
+	if !inside("/tmp/a", "/tmp") || inside("/tmp-other/a", "/tmp") {
+		t.Fatal("path containment")
+	}
+}
+
+func TestRefusesTemporaryWorkspace(t *testing.T) {
+	a := &Agent{}
+	_, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "hello"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "system temporary directory") {
+		t.Fatalf("got %v", err)
+	}
+}

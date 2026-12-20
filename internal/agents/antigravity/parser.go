@@ -1,0 +1,194 @@
+package antigravity
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+)
+
+type parser struct {
+	lines                                *process.Lines
+	sink                                 func(agents.Event)
+	workspace, session, message, failure string
+	usage                                agents.Usage
+	result                               bool
+	calls                                map[int]bool
+	texts                                map[int]string
+}
+
+// streamEvent is one NDJSON line of agy 1.6.1 stream-json output. Init lines
+// carry the conversation id at the top level; step and result payloads are
+// nested under a key named after their event.
+type streamEvent struct {
+	Event        string     `json:"event"`
+	Conversation string     `json:"conversation_id"`
+	Step         stepUpdate `json:"step_update"`
+	Result       struct {
+		Status   string          `json:"status"`
+		Response string          `json:"response"`
+		Error    json.RawMessage `json:"error"`
+		Denied   []deniedAction  `json:"denied_actions"`
+		Usage    *tokenUsage     `json:"usage"`
+	} `json:"result"`
+}
+type stepUpdate struct {
+	Index     int    `json:"step_index"`
+	StepType  string `json:"step_type"`
+	State     string `json:"state"`
+	TextDelta string `json:"text_delta"`
+	Tool      string `json:"tool_name"`
+	ToolInfo  struct {
+		Parameters map[string]any  `json:"parameters"`
+		Output     string          `json:"output"`
+		Error      json.RawMessage `json:"error"`
+	} `json:"tool_info"`
+}
+type deniedAction struct {
+	Action  string `json:"action"`
+	Display string `json:"display_name"`
+}
+type tokenUsage struct {
+	In       int64 `json:"input_tokens"`
+	Out      int64 `json:"output_tokens"`
+	Thinking int64 `json:"thinking_tokens"`
+	Cached   int64 `json:"cache_read_tokens"`
+}
+
+func newParser(ws string, sink func(agents.Event)) *parser {
+	p := &parser{workspace: ws, sink: sink, calls: map[int]bool{}, texts: map[int]string{}}
+	p.lines = process.NewLines(p.line)
+	return p
+}
+func (p *parser) emit(e agents.Event) {
+	if p.sink != nil {
+		p.sink(e)
+	}
+}
+func (p *parser) line(b []byte, long bool) {
+	if long {
+		return
+	}
+	var e streamEvent
+	if json.Unmarshal(b, &e) != nil || e.Event == "" {
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: process.Clip(string(b), process.TailLimit)})
+		return
+	}
+	switch e.Event {
+	case "init":
+		if e.Conversation != "" {
+			p.session = e.Conversation
+			p.emit(agents.Event{Kind: agents.EventSession, SessionID: p.session})
+		}
+	case "step_update":
+		p.step(e.Step)
+	case "result":
+		p.finish(e)
+	default:
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: process.Clip(string(b), process.TailLimit)})
+	}
+}
+func (p *parser) step(u stepUpdate) {
+	switch u.StepType {
+	case "agent_response":
+		// Text arrives as deltas; the message is complete when the step is done.
+		p.texts[u.Index] += u.TextDelta
+		if u.State == "DONE" {
+			if text := strings.TrimSpace(p.texts[u.Index]); text != "" {
+				p.message = text
+				p.emit(agents.Event{Kind: agents.EventMessage, Text: text})
+			}
+			delete(p.texts, u.Index)
+		}
+	case "error_message":
+		p.emit(agents.Event{Kind: agents.EventError, Text: cmpText(jsonText(u.ToolInfo.Error), u.TextDelta)})
+	case "tool":
+		id := strconv.Itoa(u.Index)
+		if !p.calls[u.Index] {
+			p.calls[u.Index] = true
+			raw, _ := json.Marshal(u.ToolInfo.Parameters)
+			p.emit(agents.Event{Kind: agents.EventToolCall, Tool: u.Tool, CallID: id, Text: string(raw)})
+		}
+		if u.State != "DONE" && u.State != "ERROR" {
+			return
+		}
+		failed := jsonText(u.ToolInfo.Error)
+		p.emit(agents.Event{Kind: agents.EventToolResult, Tool: u.Tool, CallID: id, Text: cmpText(failed, u.ToolInfo.Output)})
+		if u.State == "DONE" && failed == "" && isWrite(u.Tool) {
+			if path, ok := u.ToolInfo.Parameters["Path"].(string); ok && inside(path, p.workspace) {
+				rel, _ := filepath.Rel(p.workspace, path)
+				p.emit(agents.Event{Kind: agents.EventFileChange, Path: rel, Change: "modified"})
+			}
+		}
+	}
+}
+func isWrite(tool string) bool {
+	return strings.Contains(tool, "write") || strings.Contains(tool, "edit") || strings.Contains(tool, "replace")
+}
+func (p *parser) finish(e streamEvent) {
+	r := e.Result
+	p.result = true
+	if r.Response != "" {
+		p.message = r.Response
+	}
+	if r.Status == "ERROR" {
+		p.failure = cmpText(jsonText(r.Error), "result reported an error")
+		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
+	}
+	if len(r.Denied) > 0 {
+		names := make([]string, len(r.Denied))
+		for i, d := range r.Denied {
+			names[i] = cmpText(d.Action, d.Display)
+		}
+		p.failure = "policy blocked actions: " + strings.Join(names, ", ")
+		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
+	}
+	if u := r.Usage; u != nil {
+		p.usage = agents.Usage{Known: true, TokensIn: u.In, TokensOut: u.Out, Cached: u.Cached, Reasoning: u.Thinking}
+		p.emit(agents.Event{Kind: agents.EventUsage, Usage: p.usage})
+	}
+}
+func cmpText(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+func jsonText(b json.RawMessage) string {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		return s
+	}
+	var o struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(b, &o) == nil && o.Message != "" {
+		return o.Message
+	}
+	if string(b) == "null" {
+		return ""
+	}
+	return string(b)
+}
+
+var resetPattern = regexp.MustCompile(`(?i)resets in\s+(?:(\d+)h\s*)?(?:(\d+)m)?`)
+
+func quota(text string, now time.Time) *agents.QuotaError {
+	lower := strings.ToLower(text)
+	if !strings.Contains(lower, "resource_exhausted") && !strings.Contains(lower, "429") && !strings.Contains(lower, "quota reached") && !strings.Contains(lower, "usage limit reached") {
+		return nil
+	}
+	q := &agents.QuotaError{Message: process.Clip(strings.TrimSpace(text), 300)}
+	m := resetPattern.FindStringSubmatch(text)
+	if len(m) > 0 && (m[1] != "" || m[2] != "") {
+		h, _ := strconv.Atoi(m[1])
+		min, _ := strconv.Atoi(m[2])
+		q.ResumeAt = now.Add(time.Duration(h)*time.Hour + time.Duration(min)*time.Minute)
+	}
+	return q
+}

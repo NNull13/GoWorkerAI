@@ -15,6 +15,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/antigravity"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
@@ -412,6 +413,9 @@ func doctorProfileRow(ctx context.Context, registry *agents.Registry, cfg workfl
 		flags, err = codex.Flags(profile.Access, profile.Network)
 	case claude.Name:
 		flags, err = claude.Flags(profile.Access, profile.Network)
+	case antigravity.Name:
+		flags, err = antigravity.Flags(profile.Access, profile.Network)
+		line["warning"] = "Sandbox permits reading keychain files; Antigravity CLI state is shared across runs"
 	}
 	if err != nil {
 		return nil, err

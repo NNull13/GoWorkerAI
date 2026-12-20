@@ -12,6 +12,7 @@ The MVP is in progress on `develop`.
 | Configuration and revisions | Implemented | See [Configuration](docs/CONFIGURATION.md). |
 | Fake agent and approval gates | Implemented | The smoke flow below runs without credentials. |
 | Codex CLI adapter | Smoke-tested | Reports commands and token usage. A fix task with the installed CLI ran through check, approval, and delivery. |
+| Antigravity adapter | macOS | Runs agy under the macOS sandbox. Checked against agy 1.6.1. |
 | Claude Code adapter | Smoke-tested | Runs steps under the profile's `access` and `network`: reviews with `Read`, `Grep`, and `Glob`, edits with `Edit` and `Write`, and commands inside Claude Code's command sandbox. |
 | Desktop | Live view of the daemon: queue, events, approvals, and operator actions | See the [macOS desktop guide](desktop/README.md). |
 
@@ -59,7 +60,7 @@ go run ./cmd/goworker --state-dir DIR request-changes ID --hash HASH (--feedback
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
 - `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
-- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex and Claude Code are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
+- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex, Claude Code and Antigravity are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
 - `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).

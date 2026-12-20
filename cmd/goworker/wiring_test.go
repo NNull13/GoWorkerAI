@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/antigravity"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
@@ -17,7 +19,7 @@ import (
 )
 
 func TestRegistryNames(t *testing.T) {
-	if got := newRegistry().Names(); !slices.Equal(got, []string{"claude", "codex", "command", "fake"}) {
+	if got := newRegistry().Names(); !slices.Equal(got, []string{"antigravity", "claude", "codex", "command", "fake"}) {
 		t.Fatalf("names = %v", got)
 	}
 }
@@ -65,7 +67,7 @@ func TestManifestAdaptersExcludeInternalAgents(t *testing.T) {
 	for _, a := range manifestAdapters() {
 		names = append(names, a.Name)
 	}
-	if !slices.Equal(names, []string{agents.Fake, agents.Codex, claude.Name}) {
+	if !slices.Equal(names, []string{agents.Fake, agents.Codex, claude.Name, antigravity.Name}) {
 		t.Fatalf("manifest adapters = %v, want fake, codex and claude (command stays internal)", names)
 	}
 	adapters := manifestAdapters()
@@ -140,5 +142,13 @@ func TestManifestsRejectNativeShell(t *testing.T) {
 	if !errors.As(err, &errs) || len(errs) != 1 || errs[0].Path != "profiles.reviewer.native.shell" ||
 		errs[0].Code != manifest.CodeUnsupported || !strings.Contains(errs[0].Message, "access") {
 		t.Fatalf("err = %v, want unsupported native.shell naming access", err)
+	}
+}
+
+func TestAntigravityDoctorRow(t *testing.T) {
+	probes := map[string]adapterProbe{antigravity.Name: {version: "agy 1.6.1"}}
+	row, err := doctorProfileRow(context.Background(), newRegistry(), workflows.Catalog{}, "review", workflows.Profile{Adapter: antigravity.Name, Access: workflows.AccessReadOnly, Network: true}, probes)
+	if err != nil || row["version"] != "agy 1.6.1" || !strings.Contains(row["warning"], "keychain") || !strings.Contains(row["flags"], "run_command") {
+		t.Fatalf("row %v, error %v", row, err)
 	}
 }

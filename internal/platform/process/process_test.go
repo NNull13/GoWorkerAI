@@ -369,3 +369,12 @@ func TestPathPrepend(t *testing.T) {
 		t.Fatalf("PATH = %q, want %q", got, want)
 	}
 }
+
+func TestTempDirOverride(t *testing.T) {
+	t.Setenv("TMPDIR", "/parent-tmp")
+	var out strings.Builder
+	o, err := Run(context.Background(), Spec{Argv: []string{"/bin/sh", "-c", "printf %s \"$TMPDIR\""}, TempDir: "/child-tmp", Stdout: &out})
+	if err != nil || o.ExitCode() != 0 || out.String() != "/child-tmp" {
+		t.Fatalf("output %q, exit %d, error %v", out.String(), o.ExitCode(), err)
+	}
+}
