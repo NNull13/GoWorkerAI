@@ -4,7 +4,7 @@ GoWorkerAI v2 runs one task at a time through local agent CLIs. The daemon owns 
 
 ## Package boundaries
 
-The root module also contains the legacy entry point and `app/` packages. Keep v2 independent of the legacy application. The desktop preview builds as a separate Go module with embedded fixtures.
+The desktop preview builds as a separate Go module with embedded fixtures.
 
 | Package | Responsibility |
 | --- | --- |

@@ -13,7 +13,6 @@ The MVP is in progress on `develop`.
 | Fake agent and approval gates | Implemented | The smoke flow below runs without credentials. |
 | Codex CLI adapter | Fixture-tested | A smoke run with the installed CLI is pending. |
 | Desktop | Read-only fixture preview | See the [macOS desktop guide](desktop/README.md). |
-| Legacy v1 (repository root) | Preserved | Separate from the v2 CLI. |
 
 ## Scope and trust model
 
@@ -127,7 +126,7 @@ The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and 
   go install ./cmd/goworker
   ```
 
-- **`go install` without a checkout.** `go install github.com/NNull13/GoWorkerAI/cmd/goworker@develop` installs the current `develop` branch. `@latest` does not work yet: the repository has no release tags, and the default branch `master` holds the legacy v1 code. It will work after the first tagged release.
+- **`go install` without a checkout.** `go install github.com/NNull13/GoWorkerAI/cmd/goworker@develop` installs the current `develop` branch. `@latest` does not work yet: the repository has no release tags. It will work after the first tagged release.
 
 Releases do not include the desktop app. Build it from source as described in the [desktop guide](desktop/README.md). The resulting `.app` is unsigned and not notarized, so macOS Gatekeeper blocks the first launch. Right-click the app and choose **Open**, or remove the quarantine attribute: `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
 
@@ -140,3 +139,5 @@ Releases do not include the desktop app. Build it from source as described in th
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): manifest, inputs, approvals, error codes.
 - [docs/STATE.md](docs/STATE.md): durable state and recovery.
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md): workflow and commit rules.
+
+The v1 application was removed from `develop`. It remains in the `master` branch history and will be tagged `legacy/v1`.
