@@ -134,18 +134,19 @@ func TestUsageKeepsUnknownDistinctFromZero(t *testing.T) {
 	task := claimTestTask(t, s)
 	started := time.Unix(500, 0).UTC()
 	zero := int64(0)
-	if err := s.RecordUsage(ctx, task.ID, "wrong", storage.AttemptUsage{Profile: "agent", Provider: "fake", StartedAt: started}); !errors.Is(err, storage.ErrConflict) {
+	if err := s.RecordStepUsage(ctx, task.ID, "wrong", storage.StepUsage{Step: 0, StepID: "implement", Member: "agent", Profile: "agent", Provider: "fake", StartedAt: started}); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("foreign attempt error = %v", err)
 	}
 	// Empty profile/provider is skipped without error.
-	if err := s.RecordUsage(ctx, task.ID, task.AttemptID, storage.AttemptUsage{StartedAt: started}); err != nil {
+	if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, storage.StepUsage{StartedAt: started}); err != nil {
 		t.Fatalf("empty profile/provider error = %v", err)
 	}
-	known := storage.AttemptUsage{
-		Profile: "agent", Provider: "fake", StartedAt: started, Duration: 1500 * time.Millisecond,
+	known := storage.StepUsage{
+		Step: 0, StepID: "implement", Member: "agent", Profile: "agent", Provider: "fake",
+		StartedAt: started, Duration: 1500 * time.Millisecond,
 		TokensIn: &zero, TokensOut: &zero, Cached: &zero, Reasoning: &zero, CostMicroUSD: &zero,
 	}
-	if err := s.RecordUsage(ctx, task.ID, task.AttemptID, known); err != nil {
+	if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, known); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, time.Unix(1, 0), "", "limit"); err != nil {
@@ -158,12 +159,12 @@ func TestUsageKeepsUnknownDistinctFromZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unknown := storage.AttemptUsage{Profile: "agent", Provider: "fake", StartedAt: started.Add(time.Minute)}
-	if err := s.RecordUsage(ctx, task.ID, second.AttemptID, unknown); err != nil {
+	unknown := storage.StepUsage{Step: 0, StepID: "implement", Member: "agent", Profile: "agent", Provider: "fake", StartedAt: started.Add(time.Minute)}
+	if err := s.RecordStepUsage(ctx, task.ID, second.AttemptID, unknown); err != nil {
 		t.Fatal(err)
 	}
 	// Multiple step_usage rows for one attempt aggregate cleanly.
-	if err := s.RecordUsage(ctx, task.ID, second.AttemptID, unknown); err != nil {
+	if err := s.RecordStepUsage(ctx, task.ID, second.AttemptID, unknown); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.UsageSince(ctx, started)
@@ -185,5 +186,91 @@ func TestUsageKeepsUnknownDistinctFromZero(t *testing.T) {
 	}
 	if later, err := s.UsageSince(ctx, started.Add(time.Second)); err != nil || len(later) != 1 {
 		t.Fatalf("filtered usage = %+v, %v", later, err)
+	}
+}
+
+func TestStepUsageAtomicWithAdvanceAndFinishAndSplitsByProfile(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	started := time.Unix(700, 0).UTC()
+	in1, in2 := int64(10), int64(25)
+
+	u1 := storage.StepUsage{
+		Step: 0, StepID: "implement", Member: "writer", Profile: "writer", Provider: "fake",
+		StartedAt: started, Duration: time.Second, TokensIn: &in1,
+	}
+	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`), u1); err != nil {
+		t.Fatal(err)
+	}
+	u2 := storage.StepUsage{
+		Step: 1, StepID: "review", Member: "reviewer", Profile: "reviewer", Provider: "fake",
+		StartedAt: started.Add(time.Second), Duration: 2 * time.Second, TokensIn: &in2,
+	}
+	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}, u2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify exact step_usage rows persisted with step, step_id, and member.
+	rows, err := s.readDB.QueryContext(ctx, `SELECT step, step_id, member, profile, provider, tokens_in FROM step_usage ORDER BY seq`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type row struct {
+		step     int
+		stepID   string
+		member   string
+		profile  string
+		provider string
+		tokensIn int64
+	}
+	var gotRows []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.step, &r.stepID, &r.member, &r.profile, &r.provider, &r.tokensIn); err != nil {
+			t.Fatal(err)
+		}
+		gotRows = append(gotRows, r)
+	}
+	if len(gotRows) != 2 {
+		t.Fatalf("step_usage rows = %+v, want 2", gotRows)
+	}
+	if gotRows[0] != (row{0, "implement", "writer", "writer", "fake", 10}) ||
+		gotRows[1] != (row{1, "review", "reviewer", "reviewer", "fake", 25}) {
+		t.Fatalf("step_usage rows = %+v", gotRows)
+	}
+
+	// UsageSince aggregates per (task, attempt, profile, provider), yielding two rows.
+	agg, err := s.UsageSince(ctx, started)
+	if err != nil || len(agg) != 2 {
+		t.Fatalf("UsageSince = %+v, %v", agg, err)
+	}
+	if agg[0].Profile != "writer" || *agg[0].TokensIn != 10 || agg[1].Profile != "reviewer" || *agg[1].TokensIn != 25 {
+		t.Fatalf("aggregated usage = %+v", agg)
+	}
+}
+
+func TestAdvanceRollbackDropsStepUsageOnCancel(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	if err := s.Cancel(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	in := int64(42)
+	u := storage.StepUsage{
+		Step: 0, StepID: "implement", Member: "writer", Profile: "writer", Provider: "fake",
+		StartedAt: time.Unix(800, 0).UTC(), Duration: time.Second, TokensIn: &in,
+	}
+	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`), u); !errors.Is(err, storage.ErrCancelRequested) {
+		t.Fatalf("Advance error = %v, want ErrCancelRequested", err)
+	}
+	var count int
+	if err := s.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM step_usage`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("rolled-back Advance persisted %d step_usage rows", count)
 	}
 }

@@ -24,17 +24,14 @@ const (
 	maxUsageDays     = 90
 )
 
-// attemptLedger collects what one attempt consumed and the provider session
-// it can continue from. Steps run one at a time, so it needs no locking.
+// attemptLedger collects pending per-step usage rows and the provider session
+// an attempt can continue from. Steps run one at a time, so it needs no locking.
 type attemptLedger struct {
-	started  time.Time
-	profile  string
-	provider string
-	total    agents.Usage
-	step     *agents.Usage // last usage reported during the running step
-	resume   string        // session handed to the first agent step of a resumed attempt
-	taken    string
-	session  string // latest session reported by the provider
+	step    *agents.Usage       // last usage reported during the running step
+	pending []storage.StepUsage // agent step usage waiting for Advance, Finish, or direct flush
+	resume  string              // session handed to the first agent step of a resumed attempt
+	taken   string
+	session string // latest session reported by the provider
 }
 
 // observe keeps the provider session and the running step's cumulative usage.
@@ -57,9 +54,9 @@ func (l *attemptLedger) takeSession() string {
 	return session
 }
 
-// endStep folds the finished step into the attempt total. The adapter's result
-// wins over streamed usage when it knows the numbers.
-func (l *attemptLedger) endStep(result agents.Result, profile, provider string) {
+// endStep captures one finished agent step as a StepUsage row. The adapter's
+// result wins over streamed usage when it knows the numbers.
+func (l *attemptLedger) endStep(result agents.Result, step int, stepID, profile, provider string, started time.Time, duration time.Duration) storage.StepUsage {
 	usage := result.Usage
 	if !usage.Known && l.step != nil {
 		usage = *l.step
@@ -68,39 +65,46 @@ func (l *attemptLedger) endStep(result agents.Result, profile, provider string) 
 	if result.SessionID != "" {
 		l.session = result.SessionID
 	}
-	l.profile, l.provider = profile, provider
-	if !usage.Known {
-		return
+	row := storage.StepUsage{
+		Step: step, StepID: stepID, Member: profile, Profile: profile, Provider: provider,
+		StartedAt: started, Duration: duration,
 	}
-	l.total.Known = true
-	l.total.TokensIn += usage.TokensIn
-	l.total.TokensOut += usage.TokensOut
-	l.total.Cached += usage.Cached
-	l.total.Reasoning += usage.Reasoning
-	if usage.Cost.Known {
-		l.total.Cost.Known = true
-		l.total.Cost.MicroUSD += usage.Cost.MicroUSD
+	if usage.Known {
+		tokensIn, tokensOut, cached, reasoning := usage.TokensIn, usage.TokensOut, usage.Cached, usage.Reasoning
+		row.TokensIn, row.TokensOut, row.Cached, row.Reasoning = &tokensIn, &tokensOut, &cached, &reasoning
+		if usage.Cost.Known {
+			cost := usage.Cost.MicroUSD
+			row.CostMicroUSD = &cost
+		}
 	}
+	l.pending = append(l.pending, row)
+	return row
+}
+
+// takePendingUsage returns and clears buffered agent step usage rows.
+func (l *attemptLedger) takePendingUsage() []storage.StepUsage {
+	if len(l.pending) == 0 {
+		return nil
+	}
+	rows := l.pending
+	l.pending = nil
+	return rows
 }
 
 // sessionToKeep is the provider session a paused task continues from.
 func (l *attemptLedger) sessionToKeep() string { return cmp.Or(l.session, l.taken) }
 
-func (s *Hub) recordUsage(task tasks.Task, ledger *attemptLedger) {
-	row := storage.AttemptUsage{
-		TaskID: task.ID, Profile: ledger.profile, Provider: ledger.provider,
-		StartedAt: ledger.started, Duration: s.now().Sub(ledger.started),
-	}
-	if u := ledger.total; u.Known {
-		row.TokensIn, row.TokensOut, row.Cached, row.Reasoning = &u.TokensIn, &u.TokensOut, &u.Cached, &u.Reasoning
-		if u.Cost.Known {
-			row.CostMicroUSD = &u.Cost.MicroUSD
-		}
+func (s *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
+	rows := ledger.takePendingUsage()
+	if len(rows) == 0 {
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.db.RecordUsage(ctx, task.ID, task.AttemptID, row); err != nil {
-		log.Printf("record usage for task %s: %v", task.ID, err)
+	for _, row := range rows {
+		if err := s.db.RecordStepUsage(ctx, task.ID, task.AttemptID, row); err != nil {
+			log.Printf("record step usage for task %s step %s: %v", task.ID, row.StepID, err)
+		}
 	}
 }
 

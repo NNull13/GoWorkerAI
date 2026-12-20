@@ -146,7 +146,7 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
  "totals":[{"day":"2026-12-20","profile":"agent","provider":"codex","attempts":1,"unknown_attempts":0,"unknown_cost_attempts":1,"tokens_in":1200,"tokens_out":340,"cached":0,"reasoning":0,"cost_micro_usd":0,"duration_ms":4200}]}
 ```
 
-`attempt` is the 1-based position among the task's attempts. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group attempts by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts attempts with no token usage and `unknown_cost_attempts` counts attempts with no cost, so a total of `0` with a nonzero unknown count means no data, not free. An attempt that used several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
+`attempt` is the 1-based position among the task's attempts. Usage rows are aggregated per `(task, attempt, profile, provider)`, so an attempt that used two profiles yields two rows. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group rows by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts rows with no token usage and `unknown_cost_attempts` counts rows with no cost, so a total of `0` with a nonzero unknown count means no data, not free. Within a single profile and provider, an attempt that ran several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
 
 ### Storage retention
 

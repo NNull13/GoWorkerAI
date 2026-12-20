@@ -219,11 +219,11 @@ func TestUsageReportKeepsUnknownDistinctAndClampsDays(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		row := storage.AttemptUsage{Profile: "agent", Provider: "fake", StartedAt: started, Duration: time.Second, TokensIn: in, CostMicroUSD: cost}
+		row := storage.StepUsage{Step: 0, StepID: "implement", Member: "agent", Profile: "agent", Provider: "fake", StartedAt: started, Duration: time.Second, TokensIn: in, CostMicroUSD: cost}
 		if in != nil {
 			row.TokensOut = in
 		}
-		if err := db.RecordUsage(t.Context(), task.ID, task.AttemptID, row); err != nil {
+		if err := db.RecordStepUsage(t.Context(), task.ID, task.AttemptID, row); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.Finish(t.Context(), task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
@@ -249,5 +249,68 @@ func TestUsageReportKeepsUnknownDistinctAndClampsDays(t *testing.T) {
 	}
 	if wide, err := h.Usage(t.Context(), 1000); err != nil || wide.Days != 90 || len(wide.Attempts) != 4 {
 		t.Fatalf("wide report = %+v, %v", wide, err)
+	}
+}
+
+func TestPerStepUsageSkipsCheckAndApprovalAndSplitsProfiles(t *testing.T) {
+	const cfgJSON = `{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo","check":{"argv":["fake-check"]}}},
+		"profiles":{
+			"writer":{"adapter":"fake"},
+			"reviewer":{"adapter":"fake"}
+		},
+		"workflows":{"two":{"projects":["repo"],"steps":[
+			{"id":"write","type":"agent","profile":"writer"},
+			{"id":"verify","type":"check"},
+			{"id":"review","type":"agent","profile":"reviewer"},
+			{"id":"gate","type":"approval","of":["write","verify","review"]}
+		]}},
+		"approvals":{"timeout":"1h"}
+	}`
+	clock := &testClock{now: time.Date(2026, 3, 2, 10, 0, 0, 0, time.UTC)}
+	db := openTestStore(t)
+	factory := func(name string, _ agents.Options) (agents.Agent, error) {
+		if name == checkAdapter {
+			return fake.New(fake.Config{Message: "check ok"}), nil
+		}
+		return fake.New(fake.Config{Message: "agent ok"}), nil
+	}
+	h := New(Deps{
+		Store: db, Workspace: deliveryWorkspace{stubWorkspace{diff: []byte("changed")}},
+		StateDir: t.TempDir(), Specs: testAdapters(), NewAgent: factory, Now: clock.Now,
+	})
+	startHub(t, h)
+	if _, err := h.Publish(t.Context(), []byte(cfgJSON), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "two", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+
+	report, err := h.Usage(t.Context(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Attempts) != 2 {
+		t.Fatalf("usage attempts = %+v, want 2 (one per profile)", report.Attempts)
+	}
+	got := map[string]storage.AttemptUsage{}
+	for _, row := range report.Attempts {
+		if row.TaskID != task.ID || row.Attempt != 1 || row.Provider != "fake" {
+			t.Errorf("unexpected row metadata: %+v", row)
+		}
+		got[row.Profile] = row
+	}
+	if _, ok := got["writer"]; !ok {
+		t.Errorf("missing writer row: %+v", report.Attempts)
+	}
+	if _, ok := got["reviewer"]; !ok {
+		t.Errorf("missing reviewer row: %+v", report.Attempts)
+	}
+	if _, ok := got[""]; ok {
+		t.Errorf("unexpected empty-profile row: %+v", report.Attempts)
 	}
 }

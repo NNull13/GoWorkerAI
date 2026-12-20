@@ -69,8 +69,25 @@ type HubStatus struct {
 	Revision   *string
 }
 
-// AttemptUsage is what one attempt consumed. A nil count or cost is unknown,
+// StepUsage is what one agent step consumed. A nil count or cost is unknown,
 // which is not the same as zero.
+type StepUsage struct {
+	Step         int
+	StepID       string
+	Member       string
+	Profile      string
+	Provider     string
+	StartedAt    time.Time
+	Duration     time.Duration
+	TokensIn     *int64
+	TokensOut    *int64
+	Cached       *int64
+	Reasoning    *int64
+	CostMicroUSD *int64
+}
+
+// AttemptUsage is what one attempt consumed per (task, attempt, profile, provider).
+// A nil count or cost is unknown, which is not the same as zero.
 type AttemptUsage struct {
 	TaskID       string
 	Attempt      int // 1-based position of the attempt among the task's attempts
@@ -109,8 +126,8 @@ type Store interface {
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
 	Claim(ctx context.Context) (tasks.Task, error)
-	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage) error
-	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery) error
+	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage, usage ...StepUsage) error
+	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error
@@ -127,8 +144,8 @@ type Store interface {
 	RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
-	// RecordUsage stores what the attempt consumed. It works after the attempt closed.
-	RecordUsage(ctx context.Context, id, attempt string, usage AttemptUsage) error
+	// RecordStepUsage stores what one agent step consumed. It works after the attempt closed.
+	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
 	// PauseQuota moves a running attempt's task to paused_quota until resumeAt,
 	// keeping the provider session so the work can continue.
 	PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string) error

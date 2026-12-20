@@ -240,7 +240,8 @@ func ownedTask(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64) (task
 }
 
 // Advance records evidence for the current step under the owning attempt.
-func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.RawMessage) error {
+// Any usage entries are written in the same transaction.
+func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.RawMessage, usage ...storage.StepUsage) error {
 	if len(evidence) > maxEvidenceBytes {
 		return errors.New("step evidence exceeds 64 KiB")
 	}
@@ -266,12 +267,21 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.R
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET step = step + 1 WHERE id = ?", taskNum); err != nil {
 			return err
 		}
-		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.StepCompleted, evidence, s.nowMillis())
+		if err := record(ctx, tx, taskNum, attemptNum, task.Step, tasks.StepCompleted, evidence, s.nowMillis()); err != nil {
+			return err
+		}
+		for _, u := range usage {
+			if err := insertStepUsage(ctx, tx, taskNum, attemptNum, u); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
 // Finish closes an attempt after the caller reconciles the process and workspace.
-func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery) error {
+// Any usage entries are written in the same transaction.
+func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...storage.StepUsage) error {
 	if !status.Terminal() {
 		return fmt.Errorf("%w: %s is not terminal", storage.ErrConflict, status)
 	}
@@ -290,6 +300,11 @@ func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Sta
 		}
 		if task.Status == tasks.Cancelling && status != tasks.Interrupted && status != tasks.Cancelled {
 			status, reason = tasks.Cancelled, "cancel_requested"
+		}
+		for _, u := range usage {
+			if err := insertStepUsage(ctx, tx, taskNum, attemptNum, u); err != nil {
+				return err
+			}
 		}
 		return s.finish(ctx, tx, task, attemptNum, status, reason, delivery)
 	})

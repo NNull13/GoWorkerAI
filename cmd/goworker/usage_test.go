@@ -47,8 +47,8 @@ func TestUsageReportsAttemptsAndKeepsUnknownDistinct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordUsage(t.Context(), claimed.ID, claimed.AttemptID, storage.AttemptUsage{
-		Profile: "fake", Provider: "fake", StartedAt: time.Now(), Duration: time.Second,
+	if err := store.RecordStepUsage(t.Context(), claimed.ID, claimed.AttemptID, storage.StepUsage{
+		Step: 0, StepID: "implement", Member: "fake", Profile: "fake", Provider: "fake", StartedAt: time.Now(), Duration: time.Second,
 	}); err != nil {
 		t.Fatal(err)
 	}
