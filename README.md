@@ -118,8 +118,16 @@ To use a real agent, uncomment the `codex` profile in the generated manifest and
 
 The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and arm64). Windows is not supported yet.
 
-- **Release binary.** When a release is published, download the archive for your platform and `checksums.txt` from the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases), verify it with `shasum -a 256 -c checksums.txt --ignore-missing`, extract it, and move `goworker` onto your `PATH`.
-- **`go install`.** With Go 1.27 or later: `go install github.com/NNull13/GoWorkerAI/cmd/goworker@latest`.
+- **Release binary.** After the first release is published, download the archive for your platform and `checksums.txt` from the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases). Verify the archive with `shasum -a 256 -c checksums.txt --ignore-missing` (macOS) or `sha256sum --ignore-missing -c checksums.txt` (Linux). Extract it and move `goworker` onto your `PATH`. The binary is unsigned and not notarized, so macOS Gatekeeper quarantines a downloaded copy. Remove the attribute before the first run: `xattr -d com.apple.quarantine goworker`.
+- **From source.** With Go 1.27 or later, install from a checkout of `develop`:
+
+  ```sh
+  git clone --branch develop https://github.com/NNull13/GoWorkerAI.git
+  cd GoWorkerAI
+  go install ./cmd/goworker
+  ```
+
+- **`go install` without a checkout.** `go install github.com/NNull13/GoWorkerAI/cmd/goworker@develop` installs the current `develop` branch. `@latest` does not work yet: the repository has no release tags, and the default branch `master` holds the legacy v1 code. It will work after the first tagged release.
 
 Releases do not include the desktop app. Build it from source as described in the [desktop guide](desktop/README.md). The resulting `.app` is unsigned and not notarized, so macOS Gatekeeper blocks the first launch. Right-click the app and choose **Open**, or remove the quarantine attribute: `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
 

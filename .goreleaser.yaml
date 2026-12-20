@@ -40,6 +40,12 @@ changelog:
   disable: true
 
 release:
+  github:
+    owner: NNull13
+    name: GoWorkerAI
+  # Releases stay drafts so the maintainer can review them before publishing.
+  # Cask URLs point at the release assets, which are not downloadable while the
+  # release is a draft. Set `draft: false` together with enabling the cask.
   draft: true
   prerelease: auto
 
@@ -52,6 +58,11 @@ homebrew_casks:
     # The binary is unsigned and not notarized. The cask leaves the macOS
     # quarantine flag in place, so Gatekeeper asks the user on first run.
     binaries: [goworker]
+    # Disabled until the tap exists: with the placeholders below, the first `v*`
+    # tag would fail while pushing the cask. To enable it, set the tap owner and
+    # name, add the HOMEBREW_TAP_GITHUB_TOKEN repository secret, remove
+    # `skip_upload`, and set `release.draft: false` so the cask URLs resolve.
+    skip_upload: true
     repository:
       owner: TAP_OWNER  # TODO(maintainer): GitHub user or org that owns the tap.
       name: homebrew-TAP_NAME  # TODO(maintainer): tap repository, for example homebrew-goworker.

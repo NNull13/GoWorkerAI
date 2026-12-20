@@ -6,7 +6,7 @@ Read [AGENTS.md](../AGENTS.md) for repository rules, Go style, and commit author
 
 - Install the Go toolchain declared in `go.mod`.
 - Install the agent CLI you want to test when testing Codex. The fake adapter needs only Go and Git.
-- Never place credentials in the repository or in example manifests. Use secret references (`env:NAME`).
+- Never place credentials in the repository or in example manifests. Manifests do not hold secrets and have no secret references. Provider CLIs keep their own authentication, so sign in with the provider's tool.
 
 The core module path is `github.com/NNull13/GoWorkerAI`. Build the CLI with `go build ./cmd/goworker` from a checkout. The module path also lets independent clients import public packages from this repository.
 
@@ -33,7 +33,7 @@ go test -race -coverprofile="$coverage_dir/coverage.out" ./...
 go tool cover -func="$coverage_dir/coverage.out"
 ```
 
-Review coverage of the changed functions. Use `go tool cover -html="$coverage_dir/coverage.out"` to inspect uncovered statements. Check branches against test assertions, since Go reports statement coverage. Run the [fake smoke flow](../README.md#quickstart-fake-smoke) for CLI and runtime changes. Core CI runs from the root module. The [desktop guide](../desktop/README.md#verify) covers preview verification.
+Review coverage of the changed functions. Use `go tool cover -html="$coverage_dir/coverage.out"` to inspect uncovered statements. Check branches against test assertions, since Go reports statement coverage. Run the [fake smoke flow](../README.md#quickstart-fake-smoke) for CLI and runtime changes. CI (`.github/workflows/go.yml`) runs these jobs: core build, vet and `go test -race` on ubuntu and macOS, `govulncheck` for the core module, and a macOS desktop job that builds, vets, tests, and runs `govulncheck` in `desktop/`. The tag-only release workflow (`release.yml`) repeats vet, race tests, and `govulncheck` before GoReleaser publishes. CI uses the toolchain pinned in each `go.mod`; bump it there. The [desktop guide](../desktop/README.md#verify) covers preview verification.
 
 ## Extension checks
 
