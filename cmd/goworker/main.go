@@ -55,13 +55,20 @@ func run(ctx context.Context, args []string) error {
 	}
 	connection := client.New(daemon.SocketPath(stateDir))
 	defer connection.CloseIdleConnections()
-	var globals string
-	flags.Visit(func(f *flag.Flag) {
-		if f.Name == "state-dir" {
-			globals = "--state-dir " + shellQuote(stateDir) + " "
-		}
-	})
-	return runCommand(ctx, connection, args, globals)
+	return runCommand(ctx, connection, args, globalArgs(flags, stateDir))
 }
 
 func usage(message string) error { return exitError{code: 2, message: message} }
+
+// globalArgs renders the global flags the user passed that change which
+// daemon a command reaches, so a printed command can be pasted as is. The
+// result is empty or ends with a space.
+func globalArgs(flags *flag.FlagSet, stateDir string) string {
+	var out string
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "state-dir" {
+			out += "--state-dir " + shellQuote(stateDir) + " "
+		}
+	})
+	return out
+}

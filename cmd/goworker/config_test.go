@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+func TestApplyExpectCurrent(t *testing.T) {
+	repo := gitRepo(t, "go.mod")
+	if err := initCommand(context.Background(), []string{"--dir", repo}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(repo, defaultManifestName)
+	ctx, c := startDaemon(t)
+
+	if id, err := currentRevision(ctx, c); err != nil || id != "none" {
+		t.Fatalf("currentRevision with no config = %q, %v", id, err)
+	}
+	if err := configCommand(ctx, c, []string{"apply", manifest, "--expect", "current"}); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	first, err := c.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := currentRevision(ctx, c); err != nil || id != first.ID {
+		t.Fatalf("currentRevision = %q, %v; want %q", id, err, first.ID)
+	}
+	// A stale explicit revision still conflicts: compare-and-set is unchanged.
+	err = configCommand(ctx, c, []string{"apply", manifest, "--expect", "rev_stale"})
+	var api *client.APIError
+	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
+		t.Fatalf("stale expect err = %v, want REVISION_CONFLICT", err)
+	}
+}
+
+func TestCurrentRevisionOnlyTreatsNotFoundAsNone(t *testing.T) {
+	ctx, c := startDaemon(t)
+	// A transport failure is not "no active revision".
+	broken := client.New(filepath.Join(t.TempDir(), "missing.sock"))
+	if id, err := currentRevision(ctx, broken); err == nil {
+		t.Fatalf("currentRevision on a dead socket = %q, nil; want an error", id)
+	}
+	if id, err := currentRevision(ctx, c); err != nil || id != "none" {
+		t.Fatalf("currentRevision = %q, %v; want none", id, err)
+	}
+}
+
+func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
+	repo := gitRepo(t, "go.mod")
+	if err := initCommand(context.Background(), []string{"--dir", repo}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(repo, defaultManifestName)
+	ctx, c := startDaemon(t)
+	if err := configCommand(ctx, c, []string{"apply", manifest, "--expect", "none"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another operator publishes a different revision after the CLI read the
+	// current one and before it writes.
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(repo, "other.yaml")
+	changed := strings.Replace(string(data), "timeout: 24h", "timeout: 12h", 1)
+	if changed == string(data) {
+		t.Fatal("test manifest edit did not apply")
+	}
+	if err := os.WriteFile(other, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { afterCurrentRevision = func() {} })
+	afterCurrentRevision = func() {
+		afterCurrentRevision = func() {}
+		if err := configCommand(ctx, c, []string{"apply", other, "--expect", "current", "--yes"}); err != nil {
+			t.Errorf("concurrent publish: %v", err)
+		}
+	}
+
+	err = configCommand(ctx, c, []string{"apply", manifest, "--expect", "current"})
+	var api *client.APIError
+	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
+		t.Fatalf("err = %v, want REVISION_CONFLICT", err)
+	}
+	if got := exitStatus(err); got != 4 {
+		t.Fatalf("exit status = %d, want 4", got)
+	}
+}

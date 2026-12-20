@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/config"
@@ -147,62 +147,52 @@ func TestExamplesValidate(t *testing.T) {
 }
 
 func TestPrintDecisionHints(t *testing.T) {
-	var buf bytes.Buffer
-	printDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, "")
-	for _, want := range []string{"goworker approve a_1 --hash abc123", `goworker reject a_1 --reason "..."`} {
-		if !strings.Contains(buf.String(), want) {
-			t.Errorf("hints missing %q: %s", want, buf.String())
-		}
+	for _, tc := range []struct {
+		name    string
+		globals string
+		want    []string
+	}{
+		{"default daemon", "", []string{"goworker approve a_1 --hash abc123", `goworker reject a_1 --reason "..."`}},
+		{"explicit state dir", "--state-dir /s/dir ", []string{
+			"goworker --state-dir /s/dir approve a_1 --hash abc123",
+			`goworker --state-dir /s/dir reject a_1 --reason "..."`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			printDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, tc.globals)
+			for _, want := range tc.want {
+				if !strings.Contains(buf.String(), want) {
+					t.Errorf("hints missing %q: %s", want, buf.String())
+				}
+			}
+		})
 	}
 }
 
-func TestApplyExpectCurrent(t *testing.T) {
-	repo := gitRepo(t, "go.mod")
-	if err := initCommand(context.Background(), []string{"--dir", repo}); err != nil {
-		t.Fatal(err)
-	}
-	manifest := filepath.Join(repo, defaultManifestName)
-	state, err := os.MkdirTemp("/tmp", "gws-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(state) })
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- daemon.Serve(ctx, state) }()
-	t.Cleanup(func() { cancel(); <-done })
-	c := client.New(daemon.SocketPath(state))
-	defer c.CloseIdleConnections()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(daemon.SocketPath(state)); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("daemon did not start")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
-	if id, err := currentRevision(ctx, c); err != nil || id != "none" {
-		t.Fatalf("currentRevision with no config = %q, %v", id, err)
-	}
-	apply := []string{"config", "apply", manifest, "--expect", "current"}
-	if err := configCommand(ctx, c, apply[1:]); err != nil {
-		t.Fatalf("first apply: %v", err)
-	}
-	first, err := c.GetConfig(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id, err := currentRevision(ctx, c); err != nil || id != first.ID {
-		t.Fatalf("currentRevision = %q, %v; want %q", id, err, first.ID)
-	}
-	// A stale explicit revision still conflicts: compare-and-set is unchanged.
-	err = configCommand(ctx, c, []string{"apply", manifest, "--expect", "rev_stale"})
-	var api *client.APIError
-	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
-		t.Fatalf("stale expect err = %v, want REVISION_CONFLICT", err)
+func TestGlobalArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"not passed", nil, ""},
+		{"plain", []string{"--state-dir", "/var/gw"}, "--state-dir /var/gw "},
+		{"spaces and quote", []string{"--state-dir", "/a b/it's"}, `--state-dir '/a b/it'\''s' `},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flags := flag.NewFlagSet("goworker", flag.ContinueOnError)
+			flags.String("state-dir", "", "")
+			if err := flags.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			state := "/default"
+			if len(tc.args) == 2 {
+				state = tc.args[1]
+			}
+			if got := globalArgs(flags, state); got != tc.want {
+				t.Fatalf("globalArgs = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
