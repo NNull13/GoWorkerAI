@@ -27,13 +27,14 @@ const (
 // attemptLedger collects pending per-step usage rows and the provider session
 // an attempt can continue from. Steps run one at a time, so it needs no locking.
 type attemptLedger struct {
-	step    *agents.Usage       // last usage reported during the running step
-	pending []storage.StepUsage // agent step usage waiting for Advance, Finish, or direct flush
-	resume  sessionRef          // session handed to the first agent step of a resumed attempt
-	taken   sessionRef
-	session sessionRef // latest session reported by the provider
-	profile string
-	fresh   bool
+	step          *agents.Usage       // last usage reported during the running step
+	pending       []storage.StepUsage // agent step usage waiting for Advance, Finish, or direct flush
+	resume        sessionRef          // session handed to the first agent step of a resumed attempt
+	taken         sessionRef
+	session       sessionRef // latest session reported by the provider
+	profile       string
+	quotaProvider string
+	fresh         bool
 }
 
 // observe keeps the provider session and the running step's cumulative usage.
@@ -122,13 +123,15 @@ func (s *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
 // if the pause could not be stored, so the caller can fail the task instead.
 func (s *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bool {
 	resumeAt := s.now().Add(defaultQuotaPause)
+	reason := "retry_window"
 	var quota *agents.QuotaError
 	if errors.As(cause, &quota) && !quota.ResumeAt.IsZero() {
 		resumeAt = quota.ResumeAt
+		reason = "provider_limit"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, ledger.sessionToKeep(), cause.Error()); err != nil {
+	if err := s.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, ledger.sessionToKeep(), cause.Error(), storage.QuotaNotice{Provider: ledger.quotaProvider, Reason: reason}); err != nil {
 		log.Printf("pause task %s for usage limit: %v", task.ID, err)
 		return false
 	}
