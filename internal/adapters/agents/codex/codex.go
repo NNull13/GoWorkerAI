@@ -57,7 +57,7 @@ func New(executable string) (*Agent, error) {
 }
 
 // Run executes one Codex turn. Sandbox is "read-only" (default) or
-// "workspace-write".
+// "workspace-write"; "workspace" is accepted as an alias for the latter.
 func (a *Agent) Run(ctx context.Context, step runtime.AgentStep, sink func(runtime.AgentEvent)) (res runtime.Result, err error) {
 	res.ExitCode = -1
 	argv, err := a.argv(step)
@@ -111,6 +111,9 @@ func summary(p *parser, errs, status string) string {
 
 func (a *Agent) argv(s runtime.AgentStep) ([]string, error) {
 	sandbox := cmp.Or(s.Sandbox, "read-only")
+	if sandbox == "workspace" { // the manifest's native shell mode
+		sandbox = "workspace-write"
+	}
 	switch {
 	case s.Timeout < 0:
 		return nil, errors.New("codex: negative timeout")

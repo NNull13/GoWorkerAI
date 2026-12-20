@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
 )
@@ -195,13 +196,13 @@ printf '%s\n' '{"type":"turn.completed"}'
 	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Parse(d.manifest(t, "demo", "Implement the request."), knownAdapters)
+	cfg, err := config.Parse(d.manifest(t, "demo", "Implement the request."), agents.Specs())
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Executables = map[string]string{adapterCodex: executable}
-	cfg.Profiles["fake"] = config.Profile{Adapter: adapterCodex, Native: config.Native{Shell: config.ShellWorkspace}}
-	manifest, err := cfg.Canonical(knownAdapters)
+	cfg.Executables = map[string]string{agents.Codex: executable}
+	cfg.Profiles["fake"] = config.Profile{Adapter: agents.Codex, Native: config.Native{Shell: config.ShellWorkspace}}
+	manifest, err := cfg.Canonical(agents.Specs())
 	if err != nil {
 		t.Fatal(err)
 	}

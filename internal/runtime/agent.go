@@ -95,3 +95,12 @@ type Result struct {
 type Agent interface {
 	Run(ctx context.Context, step AgentStep, sink func(AgentEvent)) (Result, error)
 }
+
+// AgentOptions carries the per-use settings an agent adapter may need at construction.
+type AgentOptions struct {
+	Executable string   // path of the agent CLI; empty means the adapter's default lookup
+	Argv       []string // adapters that run a fixed command: Argv[0] is an absolute path or a PATH name
+}
+
+// AgentFactory builds the agent registered under name.
+type AgentFactory func(name string, opts AgentOptions) (Agent, error)

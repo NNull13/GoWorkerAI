@@ -8,7 +8,6 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
-	"github.com/NNull13/GoWorkerAI/internal/daemon"
 )
 
 func TestDoctorResolvesCodexExecutable(t *testing.T) {
@@ -38,7 +37,7 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 					Projects: []string{"repo"},
 					Steps:    []config.Step{{ID: "agent", Type: config.StepAgent, Profile: "agent"}},
 				}},
-			}).Canonical(daemon.Adapters())
+			}).Canonical(agents.Specs())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +65,7 @@ func TestDoctorSkipsAdaptersWithoutVersion(t *testing.T) {
 			Projects: []string{"repo"},
 			Steps:    []config.Step{{ID: "agent", Type: config.StepAgent, Profile: "agent"}},
 		}},
-	}).Canonical(daemon.Adapters())
+	}).Canonical(agents.Specs())
 	if err != nil {
 		t.Fatal(err)
 	}

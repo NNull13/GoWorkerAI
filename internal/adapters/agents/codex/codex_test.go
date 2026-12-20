@@ -43,6 +43,13 @@ func TestArgvAndPrompt(t *testing.T) {
 	}
 	mustContain(t, res.Output, "-a never exec --json --sandbox read-only -", "[codex] turn.completed")
 
+	step.Sandbox = "workspace" // the manifest's name for workspace-write
+	res, err = agent(t, "codex-args").Run(context.Background(), step, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, res.Output, "--sandbox workspace-write -")
+
 	step.Sandbox, step.Model = "workspace-write", "gpt-x"
 	res, err = agent(t, "codex-args").Run(context.Background(), step, nil)
 	if err != nil {

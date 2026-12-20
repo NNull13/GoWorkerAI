@@ -51,7 +51,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if args[0] == "serve" && len(args) == 1 {
-		return daemon.Serve(ctx, stateDir)
+		return daemon.Serve(ctx, daemonDeps(stateDir))
 	}
 	connection := client.New(daemon.SocketPath(stateDir))
 	defer connection.CloseIdleConnections()

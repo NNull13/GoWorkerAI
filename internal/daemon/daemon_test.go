@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/storage/sqlite"
+	gitworkspace "github.com/NNull13/GoWorkerAI/internal/adapters/workspace/git"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
 )
 
@@ -201,7 +204,7 @@ func (d *daemonTestClient) start(t *testing.T) {
 	done := make(chan struct{})
 	var serveErr error
 	go func() {
-		serveErr = Serve(ctx, d.state)
+		serveErr = Serve(ctx, testDeps(d.state))
 		close(done)
 	}()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -372,5 +375,30 @@ func (d *daemonTestClient) call(t *testing.T, method, path string, body any, sta
 		if err := json.Unmarshal(payload, result); err != nil {
 			t.Fatalf("decode %s %s: %v\n%s", method, path, err, payload)
 		}
+	}
+}
+
+// testDeps wires the daemon to the real adapters, as cmd/goworker does.
+func testDeps(dir string) Deps {
+	return Deps{
+		Dir: dir,
+		OpenStore: func(path string) (Store, error) {
+			store, err := sqlite.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			return store, nil
+		},
+		Workspace: gitworkspace.New(),
+		NewAgent:  agents.New,
+		Specs:     agents.Specs(),
+	}
+}
+
+func TestServeRequiresDependencies(t *testing.T) {
+	deps := testDeps(t.TempDir())
+	deps.NewAgent = nil
+	if err := Serve(context.Background(), deps); err == nil {
+		t.Fatal("Serve accepted missing dependencies")
 	}
 }

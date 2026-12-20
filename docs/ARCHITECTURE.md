@@ -8,9 +8,9 @@ The root module also contains the legacy entry point and `app/` packages. Keep v
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/goworker` | Starts the daemon, runs local configuration checks, and translates operator requests into client calls and exit codes. |
+| `cmd/goworker` | Composition root: builds `daemon.Deps` (store opener, Git workspace, agent registry, adapter specs) and starts the daemon. Runs local configuration checks, and translates operator requests into client calls and exit codes. |
 | `client` | Typed Go client for the Unix control socket. |
-| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. |
+| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. `Serve` takes its store opener, workspace, agent factory, and adapter specs as `Deps` and imports no adapter package. |
 | `internal/config` | Strict YAML and JSON loading, validation against caller-supplied adapters, snapshots, input validation, and mapping to `internal/domain/workflow`. |
 | `internal/domain/workflow` | Pure workflow, step, profile, and project types. |
 | `internal/domain` | Durable task, approval, revision, and event records and task statuses. |

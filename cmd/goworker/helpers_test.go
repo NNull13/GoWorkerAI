@@ -20,7 +20,7 @@ func startDaemon(t *testing.T) (context.Context, *client.Client) {
 	t.Cleanup(func() { os.RemoveAll(state) })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- daemon.Serve(ctx, state) }()
+	go func() { done <- daemon.Serve(ctx, daemonDeps(state)) }()
 	t.Cleanup(func() { cancel(); <-done })
 	c := client.New(daemon.SocketPath(state))
 	t.Cleanup(c.CloseIdleConnections)

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
 )
@@ -24,7 +25,7 @@ func goldenConfig(t *testing.T) config.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Parse(data, knownAdapters)
+	cfg, err := config.Parse(data, agents.Specs())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +90,8 @@ func (w stubWorkspace) Evidence(context.Context, string, string, string) ([]byte
 }
 
 func TestGoldenSnapshotHash(t *testing.T) {
-	prior := workspaces
-	workspaces = stubWorkspace{diff: []byte("diff --git a/README.md b/README.md\n+changed\n")}
-	t.Cleanup(func() { workspaces = prior })
-	snapshot, diff, err := workspaceEvidence(context.Background(), "/ws", "/art", "0123abc")
+	ws := stubWorkspace{diff: []byte("diff --git a/README.md b/README.md\n+changed\n")}
+	snapshot, diff, err := workspaceEvidence(context.Background(), ws, "/ws", "/art", "0123abc")
 	if err != nil {
 		t.Fatal(err)
 	}

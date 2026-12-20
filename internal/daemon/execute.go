@@ -12,11 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
 	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
+
+// checkAdapter names the agent that runs a project check command.
+const checkAdapter = "command"
 
 type stepEvidence struct {
 	Step     string `json:"step"`
@@ -49,7 +51,7 @@ func (s *server) run(parent context.Context, task domain.Task) {
 		s.complete(task, "", executionFailure(err), err)
 		return
 	}
-	cfg, err := config.Parse(revision.Data, knownAdapters)
+	cfg, err := config.Parse(revision.Data, s.specs)
 	if err != nil {
 		s.complete(task, "", domain.Failed, err)
 		return
@@ -74,14 +76,14 @@ func (s *server) execute(ctx context.Context, task domain.Task, cfg config.Confi
 	if err := s.requirePolicy(ctx, task, policy); err != nil {
 		return executionFailure(err), err
 	}
-	if err := ensureWorkspace(ctx, project.Root, workspace); err != nil {
+	if err := s.ws.Ensure(ctx, project.Root, workspace); err != nil {
 		return executionFailure(err), err
 	}
 	artifacts := filepath.Join(s.dir, "artifacts", task.ID)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return domain.Failed, err
 	}
-	base, err := baseCommit(ctx, workspace, artifacts, task.Step == 0)
+	base, err := s.ws.Base(ctx, workspace, artifacts, task.Step == 0)
 	if err != nil {
 		return executionFailure(err), err
 	}
@@ -90,7 +92,7 @@ func (s *server) execute(ctx context.Context, task domain.Task, cfg config.Confi
 		return executionFailure(err), err
 	}
 	if approved != nil {
-		snapshot, _, err := workspaceEvidence(ctx, workspace, artifacts, base)
+		snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
 		if err != nil || snapshot != approved.Snapshot || approved.Policy != policy {
 			return domain.Failed, errors.New("approved workspace or authority changed")
 		}
@@ -118,7 +120,7 @@ func (s *server) execute(ctx context.Context, task domain.Task, cfg config.Confi
 				}
 			}
 		}
-		data, err := executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence)
+		data, err := s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence)
 		if err != nil {
 			return executionFailure(err), err
 		}
@@ -134,12 +136,12 @@ func (s *server) execute(ctx context.Context, task domain.Task, cfg config.Confi
 	return domain.Succeeded, nil
 }
 
-func executeStep(ctx context.Context, cfg config.Config, project config.Project, task domain.Task, step config.Step, workspace, artifacts, base string, prior map[string]stepEvidence) (stepEvidence, error) {
+func (s *server) executeStep(ctx context.Context, cfg config.Config, project config.Project, task domain.Task, step config.Step, workspace, artifacts, base string, prior map[string]stepEvidence) (stepEvidence, error) {
 	logPath := filepath.Join(artifacts, step.ID+".log")
 	agentStep := runtime.AgentStep{Workspace: workspace, LogPath: logPath}
 	var (
 		name string
-		opts agents.Options
+		opts runtime.AgentOptions
 	)
 	switch step.Type {
 	case "agent":
@@ -148,19 +150,16 @@ func executeStep(ctx context.Context, cfg config.Config, project config.Project,
 		opts.Executable = cfg.Executables[profile.Adapter]
 		agentStep.Model = profile.Model
 		agentStep.Sandbox = profile.Native.Shell
-		if profile.Adapter == adapterCodex && agentStep.Sandbox == config.ShellWorkspace {
-			agentStep.Sandbox = "workspace-write"
-		}
 		agentStep.Timeout = duration(profile.Timeout, 20*time.Minute)
 		agentStep.Prompt = prompt(profile.Instructions, step, task.Inputs, prior)
 	case "check":
-		name = agents.Command
+		name = checkAdapter
 		opts.Argv = project.Check.Argv
 		agentStep.Timeout = duration(project.Check.Timeout, 5*time.Minute)
 	default:
 		return stepEvidence{}, fmt.Errorf("unsupported step type %q", step.Type)
 	}
-	agent, err := agents.New(name, opts)
+	agent, err := s.newAgent(name, opts)
 	if err != nil {
 		return stepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
@@ -171,7 +170,7 @@ func executeStep(ctx context.Context, cfg config.Config, project config.Project,
 	if result.ExitCode != 0 {
 		return stepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logPath)
 	}
-	snapshot, report, err := workspaceEvidence(ctx, workspace, artifacts, base)
+	snapshot, report, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
 	if err != nil {
 		return stepEvidence{}, fmt.Errorf("capture workspace: %w", err)
 	}
@@ -200,7 +199,7 @@ func prompt(instructions string, step config.Step, inputs json.RawMessage, evide
 }
 
 func (s *server) gate(ctx context.Context, task domain.Task, step config.Step, timeout, workspace, artifacts, base, policy string, observed map[string]stepEvidence) error {
-	snapshot, _, err := workspaceEvidence(ctx, workspace, artifacts, base)
+	snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
 	if err != nil {
 		return err
 	}
@@ -268,7 +267,7 @@ func (s *server) complete(task domain.Task, project, status string, cause error)
 	defer cancel()
 	if status != domain.Interrupted && project != "" {
 		workspace := filepath.Join(s.dir, "workspaces", task.ID)
-		if err := removeWorkspace(ctx, project, workspace); err != nil {
+		if err := s.ws.Remove(ctx, project, workspace); err != nil {
 			status = domain.Interrupted
 			cause = errors.Join(cause, fmt.Errorf("cleanup workspace: %w", err))
 		}
@@ -305,11 +304,11 @@ func (s *server) cleanupTerminal(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			cfg, err := config.Parse(rev.Data, knownAdapters)
+			cfg, err := config.Parse(rev.Data, s.specs)
 			if err != nil {
 				return err
 			}
-			if err := removeWorkspace(ctx, cfg.Projects[task.Project].Root, filepath.Join(dir, task.ID)); err != nil {
+			if err := s.ws.Remove(ctx, cfg.Projects[task.Project].Root, filepath.Join(dir, task.ID)); err != nil {
 				return err
 			}
 		}

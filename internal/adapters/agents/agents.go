@@ -26,10 +26,9 @@ const (
 )
 
 // Options carries the per-use settings an adapter may need at construction.
-type Options struct {
-	Executable string   // codex: absolute path; empty means codex from PATH
-	Argv       []string // command: Argv[0] is an absolute path or a PATH name
-}
+// Executable is codex: an absolute path, empty meaning codex from PATH. Argv is
+// command: Argv[0] is an absolute path or a PATH name.
+type Options = runtime.AgentOptions
 
 // Constructor builds an agent from opts.
 type Constructor func(opts Options) (runtime.Agent, error)

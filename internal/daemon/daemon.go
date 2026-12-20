@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -14,26 +15,54 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/adapters/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
+// Store is the persistence the daemon opens once it owns the state directory.
+type Store interface {
+	runtime.Store
+	io.Closer
+}
+
+// Deps carries everything Serve needs from the composition root. The daemon
+// imports no adapter package: cmd/goworker builds each field.
+type Deps struct {
+	// Dir is the private state directory the daemon owns.
+	Dir string
+	// OpenStore opens the durable store at path, inside Dir.
+	OpenStore func(path string) (Store, error)
+	// Workspace isolates and captures the files each task changes.
+	Workspace runtime.Workspace
+	// NewAgent builds the agent adapter registered under a name.
+	NewAgent runtime.AgentFactory
+	// Specs lists the adapters manifests may reference. The CLI validates
+	// manifests with the same list.
+	Specs config.Adapters
+}
+
 type server struct {
-	dir    string
-	db     runtime.Store
-	wake   chan struct{}
-	policy sync.Mutex
-	mu     sync.Mutex
-	id     string
-	stop   context.CancelFunc
+	dir      string
+	db       runtime.Store
+	ws       runtime.Workspace
+	newAgent runtime.AgentFactory
+	specs    config.Adapters
+	wake     chan struct{}
+	policy   sync.Mutex
+	mu       sync.Mutex
+	id       string
+	stop     context.CancelFunc
 }
 
 // SocketPath returns the local control socket for a state directory.
 func SocketPath(dir string) string { return filepath.Join(dir, "hub.sock") }
 
 // Serve runs the daemon until ctx is cancelled.
-func Serve(ctx context.Context, dir string) error {
-	dir, err := filepath.Abs(dir)
+func Serve(ctx context.Context, deps Deps) error {
+	if deps.OpenStore == nil || deps.Workspace == nil || deps.NewAgent == nil {
+		return errors.New("daemon: OpenStore, Workspace, and NewAgent are required")
+	}
+	dir, err := filepath.Abs(deps.Dir)
 	if err != nil {
 		return err
 	}
@@ -56,7 +85,7 @@ func Serve(ctx context.Context, dir string) error {
 		return fmt.Errorf("state directory is already owned by a daemon: %w", err)
 	}
 
-	db, err := sqlite.Open(filepath.Join(dir, "state.sqlite"))
+	db, err := deps.OpenStore(filepath.Join(dir, "state.sqlite"))
 	if err != nil {
 		return err
 	}
@@ -84,7 +113,7 @@ func Serve(ctx context.Context, dir string) error {
 		return err
 	}
 
-	s := &server{dir: dir, db: db, wake: make(chan struct{}, 1)}
+	s := &server{dir: dir, db: db, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs, wake: make(chan struct{}, 1)}
 	httpServer := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
