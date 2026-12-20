@@ -4,7 +4,7 @@ The Wails desktop app runs against an embedded, in-memory fixture snapshot of th
 
 ## Run on macOS
 
-Install Go 1.26 or later and the Xcode Command Line Tools. From the repository root, run:
+Install Go 1.27 or later and the Xcode Command Line Tools. From the repository root, run:
 
 ```sh
 cd desktop

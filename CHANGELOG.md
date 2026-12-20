@@ -12,3 +12,4 @@ User-visible changes on `develop`.
 - Added approval gates bound to the reviewed workspace evidence, plus task inspection, cancellation, and recovery.
 - Added a no-credentials fake runner and a Codex CLI adapter. The adapter has fixture coverage. A smoke run with the installed Codex CLI is still pending.
 - Fixed Codex workspace-mode selection and executable lookup in `doctor`.
+- Raised the minimum Go version to 1.27 and upgraded dependencies, including `modernc.org/sqlite` 1.64 and `golang.org/x/crypto` 0.62.
