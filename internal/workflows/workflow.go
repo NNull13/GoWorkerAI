@@ -3,7 +3,10 @@
 // the manifest format.
 package workflows
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // IsolationNone runs agents directly in the task workspace.
 const IsolationNone = "none"
@@ -138,10 +141,5 @@ func (w Workflow) Step(id string) (Step, int, bool) {
 
 // AllowsProject reports whether the workflow may run on the project.
 func (w Workflow) AllowsProject(id string) bool {
-	for _, p := range w.Projects {
-		if p == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(w.Projects, id)
 }

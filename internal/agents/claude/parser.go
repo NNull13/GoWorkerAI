@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
@@ -137,16 +138,16 @@ func toolText(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &bs) != nil {
 		return string(raw)
 	}
-	var out string
+	var out strings.Builder
 	for _, b := range bs {
 		if b.Text != "" {
-			if out != "" {
-				out += "\n"
+			if out.Len() > 0 {
+				out.WriteByte('\n')
 			}
-			out += b.Text
+			out.WriteString(b.Text)
 		}
 	}
-	return out
+	return out.String()
 }
 
 func (p *parser) final(ev event) {

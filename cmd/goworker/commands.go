@@ -7,8 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -261,56 +262,61 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 }
 
 func doctor(ctx context.Context, c *client.Client, args []string) error {
-	var cfg workflows.Catalog
-	var err error
-	if len(args) == 1 {
-		cfg, err = manifest.Load(args[0], manifestAdapters())
-	} else {
-		var active client.Revision
-		active, err = c.GetConfig(ctx)
-		if err == nil {
-			cfg, err = manifest.Parse(active.Data, manifestAdapters())
-		}
-	}
+	cfg, err := loadDoctorCatalog(ctx, c, args)
 	if err != nil {
 		return err
 	}
-	profiles := make([]string, 0, len(cfg.Profiles))
-	for name := range cfg.Profiles {
-		profiles = append(profiles, name)
-	}
-	sort.Strings(profiles)
-	for _, name := range profiles {
-		profile := cfg.Profiles[name]
-		version := "built-in"
-		if entry, ok := newRegistry().Lookup(profile.Adapter); ok && entry.Version != nil {
-			version, err = entry.Version(ctx, cfg.Executables[profile.Adapter])
-			if err != nil {
-				return fmt.Errorf("profile %s: %w", name, err)
-			}
-		}
-		line := map[string]string{
-			"profile": name, "adapter": profile.Adapter, "version": version,
-			"access": profile.Access, "network": strconv.FormatBool(profile.Network),
-		}
-		var flags []string
-		switch profile.Adapter {
-		case agents.Codex:
-			line["auth"] = codexAuth(ctx, cfg.Executables[agents.Codex])
-			flags, err = codex.Flags(profile.Access, profile.Network)
-		case claude.Name:
-			line["auth"] = claudeAuth(ctx, cfg.Executables[claude.Name])
-			flags, err = claude.Flags(profile.Access, profile.Network)
-		}
+	registry := newRegistry()
+	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
+		line, err := doctorProfileRow(ctx, registry, cfg, name, cfg.Profiles[name])
 		if err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
-		line["flags"] = strings.Join(flags, " ")
 		if err := printJSON(line); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func loadDoctorCatalog(ctx context.Context, c *client.Client, args []string) (workflows.Catalog, error) {
+	if len(args) == 1 {
+		return manifest.Load(args[0], manifestAdapters())
+	}
+	active, err := c.GetConfig(ctx)
+	if err != nil {
+		return workflows.Catalog{}, err
+	}
+	return manifest.Parse(active.Data, manifestAdapters())
+}
+
+func doctorProfileRow(ctx context.Context, registry *agents.Registry, cfg workflows.Catalog, name string, profile workflows.Profile) (map[string]string, error) {
+	version := "built-in"
+	var err error
+	if entry, ok := registry.Lookup(profile.Adapter); ok && entry.Version != nil {
+		version, err = entry.Version(ctx, cfg.Executables[profile.Adapter])
+		if err != nil {
+			return nil, err
+		}
+	}
+	line := map[string]string{
+		"profile": name, "adapter": profile.Adapter, "version": version,
+		"access": profile.Access, "network": strconv.FormatBool(profile.Network),
+	}
+	var flags []string
+	switch profile.Adapter {
+	case agents.Codex:
+		line["auth"] = codexAuth(ctx, cfg.Executables[agents.Codex])
+		flags, err = codex.Flags(profile.Access, profile.Network)
+	case claude.Name:
+		line["auth"] = claudeAuth(ctx, cfg.Executables[claude.Name])
+		flags, err = claude.Flags(profile.Access, profile.Network)
+	}
+	if err != nil {
+		return nil, err
+	}
+	line["flags"] = strings.Join(flags, " ")
+	return line, nil
 }
 
 // codexAuth reports the login state without spending tokens. A failed probe
