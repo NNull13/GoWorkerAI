@@ -41,6 +41,9 @@ func TestReplayFixtures(t *testing.T) {
 		session string
 		failure string // text that must reach Result.Output
 		kinds   map[agents.EventKind]int
+		message string       // final message, success runs only
+		usage   agents.Usage // zero for failed runs
+		calls   []string     // commands of the tool_call events, in order
 	}{
 		{
 			name: "edit-usage-limit", exit: 1, session: "01a29116-d32f-7c53-8c0e-39f79efdba23",
@@ -62,15 +65,25 @@ func TestReplayFixtures(t *testing.T) {
 			failure: "401 Unauthorized",
 			kinds:   map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 1, agents.EventError: 11},
 		},
-		// Success runs: command items and usage are still reported as raw
-		// messages until the parser maps them to tool and usage events.
 		{
 			name: "edit-success", exit: 0, session: "01a29357-7d31-7690-838c-a4a21dd85455",
-			kinds: map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 4},
+			kinds: map[agents.EventKind]int{
+				agents.EventSession: 1, agents.EventMessage: 2, agents.EventToolCall: 1,
+				agents.EventToolResult: 1, agents.EventUsage: 1,
+			},
+			message: "Created `hello.txt`.",
+			usage:   agents.Usage{Known: true, TokensIn: 43819, Cached: 29020, TokensOut: 64},
+			calls:   []string{`/bin/zsh -lc "printf '%s\\n' 'hello from goworker' > hello.txt"`},
 		},
 		{
 			name: "readonly-success", exit: 0, session: "01a29357-9958-7ba3-bcf1-685b4304c9c1",
-			kinds: map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 6},
+			kinds: map[agents.EventKind]int{
+				agents.EventSession: 1, agents.EventMessage: 2, agents.EventToolCall: 2,
+				agents.EventToolResult: 2, agents.EventUsage: 1,
+			},
+			message: "README.md\nhello.txt",
+			usage:   agents.Usage{Known: true, TokensIn: 65159, Cached: 43263, TokensOut: 128},
+			calls:   []string{"/bin/zsh -lc 'ls -A1'", "/bin/zsh -lc 'ls -ld .git README.md hello.txt'"},
 		},
 	}
 
@@ -93,9 +106,18 @@ func TestReplayFixtures(t *testing.T) {
 				t.Fatal(err)
 			}
 			kinds := map[agents.EventKind]int{}
+			var calls, results []agents.Event
 			step := agents.Step{Workspace: t.TempDir(), Prompt: "replay"}
 			res, err := fixtureAgent(t, abs, tc.exit).Run(context.Background(), step,
-				func(e agents.Event) { kinds[e.Kind]++ })
+				func(e agents.Event) {
+					kinds[e.Kind]++
+					switch e.Kind {
+					case agents.EventToolCall:
+						calls = append(calls, e)
+					case agents.EventToolResult:
+						results = append(results, e)
+					}
+				})
 			if err != nil {
 				t.Fatalf("err = %v", err)
 			}
@@ -103,6 +125,17 @@ func TestReplayFixtures(t *testing.T) {
 				t.Fatalf("exit %d session %q, want %d %q", res.ExitCode, res.SessionID, tc.exit, tc.session)
 			}
 			mustContain(t, res.Output, tc.failure)
+			if res.Message != tc.message || res.Usage != tc.usage {
+				t.Fatalf("message %q usage %+v, want %q %+v", res.Message, res.Usage, tc.message, tc.usage)
+			}
+			if len(calls) != len(tc.calls) || len(results) != len(tc.calls) {
+				t.Fatalf("%d calls, %d results, want %d", len(calls), len(results), len(tc.calls))
+			}
+			for i, c := range calls {
+				if c.Text != tc.calls[i] || results[i].CallID != c.CallID || !strings.HasPrefix(results[i].Text, "exit 0") {
+					t.Fatalf("call %+v result %+v", c, results[i])
+				}
+			}
 			if len(kinds) != len(tc.kinds) {
 				t.Fatalf("event kinds %v, want %v", kinds, tc.kinds)
 			}

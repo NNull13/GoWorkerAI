@@ -118,7 +118,13 @@ approvals:
 
 ## Example: Codex profile
 
-The adapter has fixture coverage. Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline.
+Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline.
+
+The adapter runs `codex -a never -c approval_policy="never" exec --json --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
+
+The adapter reports each command Codex runs as a tool call with its result (exit code and clipped output), and file changes when Codex reports them as such. Edits made through shell commands appear only as commands. At the end of a turn it reports token usage: input, cached input, output, and reasoning tokens. Codex reports no cost, so cost stays unknown.
+
+`goworker doctor` prints the Codex version and an `auth` field: `authenticated`, `not authenticated`, or `unknown (reason)` when `codex login status` cannot answer. The check spends no tokens.
 
 ```yaml
 apiVersion: goworker/v1
