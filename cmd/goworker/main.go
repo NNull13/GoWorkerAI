@@ -37,7 +37,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage("usage: goworker [--state-dir DIR] serve|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|resume")
+		return usage("usage: goworker [--state-dir DIR] serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|resume")
 	}
 	if *state == "" {
 		dir, err := client.DefaultStateDir()
@@ -55,6 +55,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	connection := client.New(daemon.SocketPath(stateDir))
 	defer connection.CloseIdleConnections()
+	if args[0] == "service" {
+		return serviceCommand(ctx, connection, args[1:], stateDir, os.Stdout, userServiceManager)
+	}
 	return runCommand(ctx, connection, args, globalArgs(flags, stateDir))
 }
 
