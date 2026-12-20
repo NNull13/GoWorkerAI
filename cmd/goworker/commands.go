@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 )
 
@@ -334,8 +335,25 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 		if err := printJSON(map[string]string{"profile": name, "adapter": profile.Adapter, "version": version}); err != nil {
 			return err
 		}
+		if profile.Adapter == claude.Name {
+			if err := printJSON(claudeAuth(ctx, name, cfg.Executables[claude.Name])); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// claudeAuth reports the sign-in state of the Claude CLI for one profile. A
+// failed check is reported, not fatal: the version check already proved the
+// executable runs.
+func claudeAuth(ctx context.Context, profile, executable string) map[string]string {
+	auth, err := claude.AuthStatus(ctx, executable)
+	row := map[string]string{"profile": profile, "adapter": claude.Name, "auth": auth}
+	if err != nil {
+		row["detail"] = err.Error()
+	}
+	return row
 }
 
 func printJSON(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
