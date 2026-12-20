@@ -47,6 +47,8 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 		errs.add(CodeUnsupportedVersion, "apiVersion", "unsupported apiVersion %q, want %q", c.APIVersion, APIVersion)
 	}
 
+	validateDispatchLimit(errs, "max_slots", c.MaxSlots)
+
 	switch c.Language {
 	case "", workflows.LanguageEnglish, workflows.LanguageSpanish:
 	default:
@@ -150,7 +152,14 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 	checkDuration(errs, "approvals.timeout", c.Approvals.Timeout, MaxApprovalTimeout)
 }
 
+func validateDispatchLimit(errs *Errors, path string, limit *int) {
+	if limit != nil && (*limit < 1 || *limit > 64) {
+		errs.add(CodeInvalidValue, path, "must be between 1 and 64")
+	}
+}
+
 func (p Project) validate(errs *Errors, path string) {
+	validateDispatchLimit(errs, joinPath(path, "max_parallel"), p.MaxParallel)
 	rootPath := joinPath(path, "root")
 	checkAbsPath(errs, rootPath, p.Root)
 	if filepath.IsAbs(p.Root) && filepath.Dir(p.Root) == p.Root {

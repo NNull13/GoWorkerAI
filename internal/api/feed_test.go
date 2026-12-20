@@ -38,7 +38,7 @@ func TestEventsLongPollWakesAfterCommit(t *testing.T) {
 	store := observedFeedStore{Store: db, empty: make(chan struct{}, 1)}
 	h := hub.New(hub.Deps{Store: store})
 	handler := NewHandler(h, store)
-	revision, err := db.Publish(t.Context(), "none", []byte("{}"))
+	revision, err := db.Publish(t.Context(), "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestEventsLongPollWakesAfterCommit(t *testing.T) {
 		}
 	}
 	emptyRead()
-	if _, err := db.Publish(ctx, revision.ID, []byte(`{"changed":true}`)); err != nil {
+	if _, err := db.Publish(ctx, revision.ID, []byte(`{"changed":true}`), storage.DispatchLimits{MaxSlots: 1}); err != nil {
 		t.Fatal(err)
 	}
 	emptyRead() // The publication wakes the query but does not match its task filter.
@@ -155,7 +155,7 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 		t.Fatalf("initial hub = %+v", empty)
 	}
 	ctx := t.Context()
-	revision, err := db.Publish(ctx, "none", []byte("{}"))
+	revision, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

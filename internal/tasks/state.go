@@ -105,7 +105,7 @@ func CanTransition(from, to Status) bool {
 	case Running:
 		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted || to == PausedQuota
 	case PausedQuota:
-		return to == Queued || to == Cancelled || to == Failed
+		return to == Ready || to == Cancelled || to == Failed
 	case Cancelling:
 		return to == Cancelled || to == Interrupted
 	case AwaitingApproval:

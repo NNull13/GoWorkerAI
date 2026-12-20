@@ -171,7 +171,7 @@ func (s *Store) List(ctx context.Context) ([]tasks.Task, error) {
 }
 
 // Claim opens an attempt for the next task if a slot in 1..max_slots is free:
-// ready work first, then the oldest queued task whose project has no unfinished work.
+// the oldest eligible ready or queued task.
 func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
 	var task tasks.Task
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -193,10 +193,11 @@ func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
 		var err error
 		task, err = scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` `+taskFrom+`
 			WHERE t.status IN ('ready', 'queued')
-			AND (t.status = 'ready' OR NOT EXISTS (
-				SELECT 1 FROM tasks unfinished WHERE unfinished.project = t.project
+			AND (t.status = 'ready' OR (
+				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project
 				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
-			)) ORDER BY t.status = 'ready' DESC, t.id LIMIT 1`))
+			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1))
+			ORDER BY t.id LIMIT 1`))
 		if err != nil {
 			return err
 		}

@@ -176,7 +176,7 @@ func (s *Hub) resumePaused(ctx context.Context, task tasks.Task) error {
 	if !ok {
 		err = s.db.FailPaused(ctx, task.ID, ReasonPolicyChanged)
 	} else {
-		err = s.db.Requeue(ctx, task.ID)
+		err = s.db.ReadyQuota(ctx, task.ID)
 	}
 	if err == nil {
 		s.notify.signal()

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -135,19 +136,19 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	}
 	s.policy.Lock()
 	defer s.policy.Unlock()
+	var prior workflows.Catalog
+	var changed []string
 	active, err := s.db.Active(ctx)
 	switch {
 	case err == nil:
 		if active.ID != expect {
 			return tasks.Revision{}, &Error{RevisionConflict, storage.ErrConflict}
 		}
-		prior, err := s.catalog(active)
+		prior, err = s.catalog(active)
 		if err != nil {
 			return tasks.Revision{}, err
 		}
-		if changed := workflows.AuthorityChanges(prior, next); len(changed) > 0 && !confirm {
-			return tasks.Revision{}, &Error{AuthorityConfirmation, fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", "))}
-		}
+		changed = workflows.AuthorityChanges(prior, next)
 	case errors.Is(err, storage.ErrNotFound):
 		if expect != "none" {
 			return tasks.Revision{}, &Error{RevisionConflict, storage.ErrConflict}
@@ -155,11 +156,34 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	default:
 		return tasks.Revision{}, err
 	}
+	if !confirm {
+		changed = append(changed, dispatchIncreases(prior, next)...)
+		if len(changed) > 0 {
+			return tasks.Revision{}, &Error{AuthorityConfirmation, fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", "))}
+		}
+	}
 	revision, err := s.publishCatalog(ctx, expect, data, next)
 	if errors.Is(err, storage.ErrConflict) {
 		return tasks.Revision{}, &Error{RevisionConflict, err}
 	}
+	if err == nil {
+		s.notify.signal()
+	}
 	return revision, err
+}
+
+func dispatchIncreases(prior, next workflows.Catalog) []string {
+	var changed []string
+	if next.MaxSlots > max(1, prior.MaxSlots) {
+		changed = append(changed, "dispatch/max_slots")
+	}
+	for id, project := range next.Projects {
+		if project.MaxParallel > max(1, prior.Projects[id].MaxParallel) {
+			changed = append(changed, "dispatch/project/"+id)
+		}
+	}
+	slices.Sort(changed)
+	return changed
 }
 
 // Submit validates a request against the active catalog or returns its prior admission.

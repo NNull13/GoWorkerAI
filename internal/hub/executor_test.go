@@ -30,7 +30,7 @@ func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			rev, err := db.Publish(ctx, "none", []byte("{}"))
+			rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -138,10 +138,17 @@ type ProviderQuota struct {
 	Reason                string
 }
 
+// DispatchLimits sets the global slot limit and the project reservation limits.
+// Projects absent from MaxParallel use a limit of one.
+type DispatchLimits struct {
+	MaxSlots    int
+	MaxParallel map[string]int
+}
+
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
 type Store interface {
 	Reader
-	Publish(ctx context.Context, expected string, data []byte) (tasks.Revision, error)
+	Publish(ctx context.Context, expected string, data []byte, limits DispatchLimits) (tasks.Revision, error)
 	Revision(ctx context.Context, id string) (tasks.Revision, error)
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
@@ -173,8 +180,8 @@ type Store interface {
 	ActiveProviderQuotas(ctx context.Context, now time.Time) ([]ProviderQuota, error)
 	// DuePaused returns paused_quota tasks whose resume time is at or before now.
 	DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error)
-	// Requeue moves a paused_quota task back to the queue.
-	Requeue(ctx context.Context, id string) error
+	// ReadyQuota moves a paused_quota task to ready.
+	ReadyQuota(ctx context.Context, id string) error
 	// FailPaused ends a paused_quota task as failed.
 	FailPaused(ctx context.Context, id, reason string) error
 	// SetCommitNotifier installs the hub's wake function for successful commits.

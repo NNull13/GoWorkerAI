@@ -198,8 +198,8 @@ func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, err
 	return due, rows.Err()
 }
 
-// Requeue puts a paused_quota task back in the queue, keeping its session and step.
-func (s *Store) Requeue(ctx context.Context, id string) error {
+// ReadyQuota moves a paused_quota task to ready, keeping its session and step.
+func (s *Store) ReadyQuota(ctx context.Context, id string) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -212,10 +212,10 @@ func (s *Store) Requeue(ctx context.Context, id string) error {
 		if task.Status != tasks.PausedQuota {
 			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'queued', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
 			return err
 		}
-		return record(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Queued), nil, s.nowMillis())
+		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": "quota_elapsed"}, s.nowMillis())
 	})
 }
 

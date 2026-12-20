@@ -25,7 +25,7 @@ func newRetentionHub(t *testing.T, now time.Time) (*Hub, *sqlite.Store, string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Publish(t.Context(), "none", []byte("{}")); err != nil {
+	if _, err := db.Publish(t.Context(), "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1}); err != nil {
 		t.Fatal(err)
 	}
 	h := New(Deps{
@@ -494,7 +494,7 @@ func TestPruneDeletesEphemeralEventsAndReportsCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.Publish(ctx, "none", []byte("{}")); err != nil {
+	if _, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1}); err != nil {
 		t.Fatal(err)
 	}
 	h := New(Deps{

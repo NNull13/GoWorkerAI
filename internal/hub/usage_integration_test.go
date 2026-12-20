@@ -212,7 +212,7 @@ func TestUsageReportKeepsUnknownDistinctAndClampsDays(t *testing.T) {
 	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	db := openTestStore(t)
 	h := New(Deps{Store: db, Now: func() time.Time { return now }})
-	if _, err := db.Publish(t.Context(), "none", []byte("{}")); err != nil {
+	if _, err := db.Publish(t.Context(), "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1}); err != nil {
 		t.Fatal(err)
 	}
 	rev, _ := db.Active(t.Context())

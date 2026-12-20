@@ -36,7 +36,7 @@ func openCapTestTask(t *testing.T) (*sqlite.Store, *Hub, tasks.Task) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	rev, err := db.Publish(ctx, "none", []byte("{}"))
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

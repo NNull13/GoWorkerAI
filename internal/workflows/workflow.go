@@ -60,7 +60,9 @@ type Command struct {
 
 // Project is an authorized repository.
 type Project struct {
-	ID string
+	// MaxParallel is the project reservation limit.
+	MaxParallel int
+	ID          string
 	// Root is the absolute path of the project.
 	Root string
 	// Check is the command run by check steps; zero if the project has none.
@@ -180,6 +182,8 @@ type Workflow struct {
 // Catalog is the complete operator configuration in domain terms. Projects,
 // Profiles and Workflows are keyed by ID.
 type Catalog struct {
+	// MaxSlots is the maximum number of dispatch slots.
+	MaxSlots        int
 	Tools           []Tool
 	Executables     map[string]string
 	Projects        map[string]Project

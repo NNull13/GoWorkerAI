@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
@@ -64,7 +65,14 @@ func (s *Hub) publishCatalog(ctx context.Context, expected string, data []byte, 
 	m := &s.catalogs
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	revision, err := s.db.Publish(ctx, expected, data)
+	limits := storage.DispatchLimits{
+		MaxSlots:    cat.MaxSlots,
+		MaxParallel: make(map[string]int, len(cat.Projects)),
+	}
+	for id, project := range cat.Projects {
+		limits.MaxParallel[id] = project.MaxParallel
+	}
+	revision, err := s.db.Publish(ctx, expected, data, limits)
 	if err == nil {
 		m.remember(revision.ID, cat)
 	}

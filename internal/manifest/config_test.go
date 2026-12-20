@@ -350,3 +350,24 @@ func TestLanguageErrorPath(t *testing.T) {
 		t.Fatalf("Validate = %v, want an error at path language", err)
 	}
 }
+
+func TestCanonicalDispatchLimits(t *testing.T) {
+	c := validConfig()
+	for _, key := range []string{`"max_slots"`, `"max_parallel"`} {
+		if bytes.Contains(mustCanonical(t, c), []byte(key)) {
+			t.Fatalf("canonical snapshot contains omitted key %s", key)
+		}
+	}
+	c.MaxSlots = new(64)
+	p := c.Projects["backend"]
+	p.MaxParallel = new(1)
+	c.Projects["backend"] = p
+	data := mustCanonical(t, c)
+	parsed, err := parse(data, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(parsed, c.normalized()) || !bytes.Equal(mustCanonical(t, parsed), data) {
+		t.Fatalf("dispatch limits did not round trip: %s", data)
+	}
+}

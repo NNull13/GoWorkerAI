@@ -14,7 +14,7 @@ import (
 func TestRecoveryRoutes(t *testing.T) {
 	db := openFeedStore(t)
 	ctx := t.Context()
-	rev, err := db.Publish(ctx, "none", []byte(`{}`))
+	rev, err := db.Publish(ctx, "none", []byte(`{}`), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

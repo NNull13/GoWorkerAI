@@ -17,6 +17,7 @@ import (
 // timeouts take their defaults, as in normalization. c is not modified.
 func (c configDTO) Catalog() (workflows.Catalog, error) {
 	cat := workflows.Catalog{
+		MaxSlots:    dispatchLimit(c.MaxSlots),
 		Language:    c.Language,
 		Tools:       make([]workflows.Tool, 0, len(c.Tools)),
 		Executables: maps.Clone(c.Executables),
@@ -43,7 +44,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		if err != nil {
 			return workflows.Catalog{}, err
 		}
-		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, Check: check}
+		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, Check: check, MaxParallel: dispatchLimit(p.MaxParallel)}
 	}
 
 	for _, id := range sortedKeys(c.Profiles) {
@@ -176,4 +177,11 @@ func parseDuration(path, s string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("config: %s: %w", path, err)
 	}
 	return d, nil
+}
+
+func dispatchLimit(limit *int) int {
+	if limit == nil {
+		return 1
+	}
+	return *limit
 }

@@ -90,7 +90,7 @@ func TestClaimSerializesProjectsAndPrefersReadyWork(t *testing.T) {
 	}
 }
 
-func TestClaimRunsReadyWorkBeforeOlderQueuedTasks(t *testing.T) {
+func TestClaimRunsOldestEligibleTask(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
 	revision := publishTestRevision(t, s, "none", "{}")
@@ -127,8 +127,8 @@ func TestClaimRunsReadyWorkBeforeOlderQueuedTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, err := s.Claim(ctx)
-	if err != nil || next.ID != two.ID {
-		t.Fatalf("claim = %+v, want ready task %s before queued %s", next, two.ID, queued.ID)
+	if err != nil || next.ID != queued.ID {
+		t.Fatalf("claim = %+v, want queued task %s before ready %s", next, queued.ID, two.ID)
 	}
 }
 
@@ -270,5 +270,77 @@ func TestHubStatusReportsTheRunningTaskBeforeWaitingOnes(t *testing.T) {
 	status, err = s.HubStatus(ctx)
 	if err != nil || status.ActiveTask == nil || *status.ActiveTask != running.ID || status.Queued != 0 {
 		t.Fatalf("status with a running task = %+v, %v", status, err)
+	}
+}
+
+func TestConcurrentClaimsRespectProjectReservation(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	rev := publishTestRevision(t, s, "none", "{}")
+	if _, err := s.db.ExecContext(ctx, `UPDATE hub_state SET max_slots = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO project_dispatch_limits(project, max_parallel) VALUES ('a', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		submitProjectTask(t, s, rev, "a")
+	}
+	submitProjectTask(t, s, rev, "b")
+	results := make(chan tasks.Task, 32)
+	errs := make(chan error, 32)
+	for range 32 {
+		go func() {
+			task, err := s.Claim(ctx)
+			if err != nil {
+				errs <- err
+				return
+			}
+			results <- task
+		}()
+	}
+	var claimed []tasks.Task
+	for range 32 {
+		select {
+		case task := <-results:
+			claimed = append(claimed, task)
+		case err := <-errs:
+			if !errors.Is(err, storage.ErrNotFound) {
+				t.Fatal(err)
+			}
+		}
+	}
+	var leases, distinctSlots, distinctAttempts int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*), count(DISTINCT slot_id), count(DISTINCT attempt_id) FROM slots").Scan(&leases, &distinctSlots, &distinctAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if leases != 3 || distinctSlots != 3 || distinctAttempts != 3 {
+		t.Fatalf("leases = %d, distinct slots = %d, distinct attempts = %d", leases, distinctSlots, distinctAttempts)
+	}
+	seen := map[string]bool{}
+	var a int
+	for _, task := range claimed {
+		if seen[task.ID] {
+			t.Fatalf("duplicate claim %s", task.ID)
+		}
+		seen[task.ID] = true
+		if task.Project == "a" {
+			a++
+		}
+	}
+	if len(claimed) != 3 || a != 2 {
+		t.Fatalf("claims = %+v", claimed)
+	}
+	for _, task := range claimed {
+		if task.Project == "a" {
+			if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	next, err := s.Claim(ctx)
+	if err != nil || next.Project != "a" || seen[next.ID] {
+		t.Fatalf("next = %+v, %v", next, err)
 	}
 }

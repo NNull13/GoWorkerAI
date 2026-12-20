@@ -11,7 +11,7 @@ import (
 func TestRunRecoversOrphanBeforeReady(t *testing.T) {
 	ctx := t.Context()
 	db := openTestStore(t)
-	rev, err := db.Publish(ctx, "none", []byte("{}"))
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -71,6 +71,7 @@ const (
 // by their IDs.
 type configDTO struct {
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
+	MaxSlots   *int   `json:"max_slots,omitempty" yaml:"max_slots,omitempty"`
 
 	// Language is the language of agent replies: en (default) or es. It does
 	// not change tools or approvals, so it is not part of workflow authority.
@@ -112,6 +113,8 @@ type SkillFile struct {
 
 // Project is an authorized repository.
 type Project struct {
+	MaxParallel *int `json:"max_parallel,omitempty" yaml:"max_parallel,omitempty"`
+
 	// Root is the absolute path of the project.
 	Root string `json:"root" yaml:"root"`
 
@@ -325,6 +328,9 @@ func (c configDTO) normalized() configDTO {
 		Language:   c.Language,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
 	}
+	if c.MaxSlots != nil {
+		n.MaxSlots = new(*c.MaxSlots)
+	}
 	if len(c.Skills) > 0 {
 		n.Skills = maps.Clone(c.Skills)
 	}
@@ -359,7 +365,12 @@ func (c configDTO) normalized() configDTO {
 }
 
 func (p Project) normalized() Project {
-	return Project{Root: cleanPath(p.Root), Check: p.Check.normalized()}
+	p.Root = cleanPath(p.Root)
+	p.Check = p.Check.normalized()
+	if p.MaxParallel != nil {
+		p.MaxParallel = new(*p.MaxParallel)
+	}
+	return p
 }
 
 func (cmd Command) normalized() Command {
