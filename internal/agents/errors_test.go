@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
 )
@@ -21,5 +22,23 @@ func TestFromProcess(t *testing.T) {
 	plain := errors.New("plain")
 	if FromProcess(plain) != plain || FromProcess(nil) != nil {
 		t.Fatal("non-uncertain errors must pass through")
+	}
+}
+
+func TestQuotaError(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	err := fmt.Errorf("step: %w", &QuotaError{ResumeAt: at, Message: "try later"})
+	var quota *QuotaError
+	if !errors.Is(err, ErrQuota) || !errors.As(err, &quota) || !quota.ResumeAt.Equal(at) {
+		t.Fatalf("quota error lost its identity: %v", err)
+	}
+	if got := quota.Error(); got != "provider usage limit reached: try later" {
+		t.Fatalf("message = %q", got)
+	}
+	if got := (&QuotaError{}).Error(); got != ErrQuota.Error() {
+		t.Fatalf("empty message = %q", got)
+	}
+	if errors.Is(errors.New("other"), ErrQuota) {
+		t.Fatal("unrelated error matched ErrQuota")
 	}
 }

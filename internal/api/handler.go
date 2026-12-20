@@ -4,8 +4,11 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
@@ -53,6 +56,7 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 		respond(w, wireApproval(value), err)
 	})
 	mux.HandleFunc("POST /approvals/{id}", s.handleDecide)
+	mux.HandleFunc("GET /usage", s.handleUsage)
 	mux.HandleFunc("POST /resume", s.handleResume)
 	return mux
 }
@@ -95,6 +99,37 @@ func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	err := s.hub.Cancel(r.Context(), r.PathValue("id"))
 	respond(w, client.Acceptance{Accepted: err == nil}, err)
+}
+
+func (s *server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	days, err := usageDays(r.URL.Query())
+	if err != nil {
+		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
+		return
+	}
+	report, err := s.hub.Usage(r.Context(), days)
+	respond(w, wireUsage(report), err)
+}
+
+// usageDays reads the optional days parameter. Zero means the hub default.
+func usageDays(query url.Values) (int, error) {
+	for key := range query {
+		if key != "days" {
+			return 0, fmt.Errorf("unknown query parameter %q", key)
+		}
+	}
+	values := query["days"]
+	if len(values) == 0 {
+		return 0, nil
+	}
+	if len(values) != 1 {
+		return 0, errors.New(`duplicate query parameter "days"`)
+	}
+	days, err := strconv.Atoi(values[0])
+	if err != nil || days < 1 {
+		return 0, errors.New("days must be a positive integer")
+	}
+	return days, nil
 }
 
 func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {

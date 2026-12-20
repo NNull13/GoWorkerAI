@@ -36,6 +36,7 @@ func (s *Hub) schedule(ctx context.Context) {
 		if err := s.db.Expire(ctx, s.now()); err != nil && ctx.Err() == nil {
 			log.Printf("expire approvals: %v", err)
 		}
+		s.resumeQuota(ctx)
 		if err := s.cleanupTerminal(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("cleanup terminal workspaces: %v", err)
 			select {

@@ -80,6 +80,10 @@ stateDiagram-v2
   running --> failed: step failed or authority changed
   running --> cancelling: cancel
   cancelling --> cancelled: process and cleanup complete
+  running --> paused_quota: provider usage limit
+  paused_quota --> queued: resume time reached
+  paused_quota --> cancelled: cancel
+  paused_quota --> failed: authority changed while paused
   running --> interrupted: recovery or uncertain outcome
   cancelling --> interrupted: termination or cleanup uncertain
 ```
@@ -93,6 +97,10 @@ Admission pins the active immutable revision and assigns a FIFO sequence. The hu
 Each task uses a detached Git worktree created from the configured project. Agent adapters start commands with an argument vector and an allowlisted environment. Each command runs in its own process group with bounded output, a deadline, and signal escalation. Git runs with the same allowlisted environment and process-group handling, so hooks never see daemon secrets. The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB, and a larger diff fails the task. The daemon cleans up the worktree as part of completing an active attempt, or before subsequent dispatch when a waiting task terminates. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
 
 An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The hub checks the workspace before taking the policy lock for the active-policy check and decision. Execution restores step evidence and approval state from the relevant audit events and rechecks the workspace and active policy before continuing approved work. A stale hash or changed workspace returns a conflict on approval. A policy mismatch can supersede an unconsumed decision. The hub also checks active policy before launching a task and between steps. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
+
+## Usage limits
+
+When an agent reports that the provider usage limit is reached, the attempt ends and the task becomes `paused_quota` with a `resume_at` time. The provider's own time is used when it gives one; otherwise the task waits 15 minutes. The task keeps its workspace and the provider session ID, releases the slot, and the next queued task runs. On each tick the scheduler queues paused tasks whose `resume_at` has passed, keeping their original FIFO position. The retried attempt restarts the interrupted step and passes the stored session ID to the agent. If the workflow's authority changed while the task was paused, the task ends `failed` with the reason `policy_changed` instead. Cancel works on a paused task. The daemon records what each attempt consumed; see [Usage](API.md#usage).
 
 ## Recovery and trust
 

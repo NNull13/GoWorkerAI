@@ -23,12 +23,13 @@ const defaultTimeout = 30 * time.Minute
 // Config scripts the fake agent. The zero value emits a deterministic message
 // and usage event derived from the prompt.
 type Config struct {
-	Events    []agents.Event // emitted in order; nil means the default script
-	Message   string         // final message; empty derives one from the prompt
-	Usage     *agents.Usage  // reported in the Result; nil derives it from the prompt
-	SessionID string         // reported in the Result
-	ExitCode  int            // reported in the Result
-	Hang      bool           // block after the events until the context ends
+	Events    []agents.Event     // emitted in order; nil means the default script
+	Message   string             // final message; empty derives one from the prompt
+	Usage     *agents.Usage      // reported in the Result; nil derives it from the prompt
+	SessionID string             // reported in the Result
+	ExitCode  int                // reported in the Result
+	Hang      bool               // block after the events until the context ends
+	Quota     *agents.QuotaError // end the step with this usage-limit error after the events
 }
 
 // Agent is the fake adapter.
@@ -103,8 +104,13 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		return res, fmt.Errorf("fake: stopped: %w", context.Cause(ctx))
 	}
 	log.Close(fmt.Sprintf("exit status %d", a.cfg.ExitCode))
-	return agents.Result{
+	res = agents.Result{
 		Message: process.Clip(message, process.TailLimit), Output: process.Clip(message, process.OutputLimit),
 		Usage: usage, SessionID: a.cfg.SessionID, ExitCode: a.cfg.ExitCode,
-	}, nil
+	}
+	if a.cfg.Quota != nil {
+		quota := *a.cfg.Quota
+		return res, &quota
+	}
+	return res, nil
 }

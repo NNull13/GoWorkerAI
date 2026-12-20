@@ -48,6 +48,22 @@ type HubStatus struct {
 	Revision   *string
 }
 
+// AttemptUsage is what one attempt consumed. A nil count or cost is unknown,
+// which is not the same as zero.
+type AttemptUsage struct {
+	TaskID       string
+	Attempt      int // 1-based position of the attempt among the task's attempts
+	Profile      string
+	Provider     string
+	StartedAt    time.Time
+	Duration     time.Duration
+	TokensIn     *int64
+	TokensOut    *int64
+	Cached       *int64
+	Reasoning    *int64
+	CostMicroUSD *int64
+}
+
 // Reader provides configuration, task, and approval queries to the HTTP adapter.
 type Reader interface {
 	Active(ctx context.Context) (tasks.Revision, error)
@@ -59,6 +75,8 @@ type Reader interface {
 	Events(ctx context.Context, id string, kinds ...tasks.EventKind) ([]tasks.Event, error)
 	EventsAfter(ctx context.Context, after int64, limit int, taskID string) ([]FeedEvent, error)
 	HubStatus(ctx context.Context) (HubStatus, error)
+	// UsageSince returns the attempts that started at or after since, oldest first.
+	UsageSince(ctx context.Context, since time.Time) ([]AttemptUsage, error)
 }
 
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
@@ -78,6 +96,17 @@ type Store interface {
 	Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
+	// RecordUsage stores what the attempt consumed. It works after the attempt closed.
+	RecordUsage(ctx context.Context, id, attempt string, usage AttemptUsage) error
+	// PauseQuota moves a running attempt's task to paused_quota until resumeAt,
+	// keeping the provider session so the work can continue.
+	PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string) error
+	// DuePaused returns paused_quota tasks whose resume time is at or before now.
+	DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error)
+	// Requeue moves a paused_quota task back to the queue.
+	Requeue(ctx context.Context, id string) error
+	// FailPaused ends a paused_quota task as failed.
+	FailPaused(ctx context.Context, id, reason string) error
 	// SetCommitNotifier installs the hub's wake function for successful commits.
 	SetCommitNotifier(notify func())
 	// RecordAgentEvents appends observations under the owning attempt without changing task state.

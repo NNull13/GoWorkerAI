@@ -46,3 +46,24 @@ func TestEventsUsesRequestSpecificTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUsageRequestsAndDecodesUnknownAsNull(t *testing.T) {
+	var got string
+	c := &Client{http: &http.Client{Timeout: time.Second}}
+	c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		got = r.URL.RequestURI()
+		body := `{"days":3,"attempts":[{"task_id":"t_0001","attempt":1,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":5,"tokens_in":0,"tokens_out":null,"cached":null,"reasoning":null,"cost_micro_usd":null}],"totals":[]}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	report, err := c.Usage(t.Context(), 3)
+	if err != nil || got != "/usage?days=3" || report.Days != 3 || len(report.Attempts) != 1 {
+		t.Fatalf("report = %+v, %v, request %s", report, err, got)
+	}
+	a := report.Attempts[0]
+	if a.TokensIn == nil || *a.TokensIn != 0 || a.TokensOut != nil || a.CostMicroUSD != nil {
+		t.Fatalf("unknown and zero not kept apart: %+v", a)
+	}
+	if _, err := c.Usage(t.Context(), 0); err != nil || got != "/usage" {
+		t.Fatalf("default request = %s, %v", got, err)
+	}
+}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
@@ -15,7 +16,36 @@ func wireTask(value tasks.Task) client.Task {
 	if value.Delivery != nil {
 		result.Delivery = &client.Delivery{Branch: value.Delivery.Branch, Commit: value.Delivery.Commit}
 	}
+	if !value.ResumeAt.IsZero() {
+		at := value.ResumeAt
+		result.ResumeAt = &at
+	}
 	return result
+}
+
+func wireUsage(report hub.UsageReport) client.UsageReport {
+	out := client.UsageReport{
+		Days:     report.Days,
+		Attempts: make([]client.UsageAttempt, 0, len(report.Attempts)),
+		Totals:   make([]client.UsageTotal, 0, len(report.Totals)),
+	}
+	for _, a := range report.Attempts {
+		out.Attempts = append(out.Attempts, client.UsageAttempt{
+			TaskID: a.TaskID, Attempt: a.Attempt, Profile: a.Profile, Provider: a.Provider,
+			StartedAt: a.StartedAt, DurationMS: a.Duration.Milliseconds(),
+			TokensIn: a.TokensIn, TokensOut: a.TokensOut, Cached: a.Cached, Reasoning: a.Reasoning,
+			CostMicroUSD: a.CostMicroUSD,
+		})
+	}
+	for _, d := range report.Totals {
+		out.Totals = append(out.Totals, client.UsageTotal{
+			Day: d.Day, Profile: d.Profile, Provider: d.Provider, Attempts: d.Attempts,
+			UnknownAttempts: d.UnknownAttempts, UnknownCostAttempts: d.UnknownCostAttempts,
+			TokensIn: d.TokensIn, TokensOut: d.TokensOut, Cached: d.Cached, Reasoning: d.Reasoning,
+			CostMicroUSD: d.CostMicroUSD, DurationMS: d.Duration.Milliseconds(),
+		})
+	}
+	return out
 }
 
 func wireRevision(value tasks.Revision) client.Revision {

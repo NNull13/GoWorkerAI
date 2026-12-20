@@ -9,7 +9,7 @@ import (
 func TestStatusTransitions(t *testing.T) {
 	all := []tasks.Status{
 		tasks.Queued, tasks.Running, tasks.Cancelling, tasks.AwaitingApproval,
-		tasks.Ready, tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted, "unknown",
+		tasks.Ready, tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted, tasks.PausedQuota, "unknown",
 	}
 	allowed := map[[2]tasks.Status]bool{
 		{tasks.Queued, tasks.Running}:             true,
@@ -24,6 +24,10 @@ func TestStatusTransitions(t *testing.T) {
 		{tasks.AwaitingApproval, tasks.Cancelled}: true,
 		{tasks.Ready, tasks.Running}:              true,
 		{tasks.Ready, tasks.Cancelled}:            true,
+		{tasks.Running, tasks.PausedQuota}:        true,
+		{tasks.PausedQuota, tasks.Queued}:         true,
+		{tasks.PausedQuota, tasks.Cancelled}:      true,
+		{tasks.PausedQuota, tasks.Failed}:         true,
 		{tasks.Cancelling, tasks.Cancelled}:       true,
 		{tasks.Cancelling, tasks.Interrupted}:     true,
 	}

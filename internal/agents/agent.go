@@ -63,6 +63,7 @@ type Step struct {
 	Network   bool          // whether the agent's own tools and commands may use the network
 	LogPath   string        // optional raw log, created exclusively with mode 0600 and capped
 	Timeout   time.Duration // zero means the adapter default (30 minutes)
+	Session   string        // provider session to continue after a pause; empty starts a new one
 }
 
 // Result is how an agent step ended.

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
@@ -72,4 +74,25 @@ func assertJSONRoundTrip[T any](t *testing.T, value T, wire string) {
 	if !reflect.DeepEqual(decoded, value) {
 		t.Fatalf("decoded %#v, want %#v", decoded, value)
 	}
+}
+
+func TestWirePausedTaskAndUsage(t *testing.T) {
+	at := time.Date(2026, 12, 19, 12, 30, 0, 0, time.UTC)
+	task := tasks.Task{ID: "t_0001", Seq: 1, Inputs: json.RawMessage(`{}`), Status: tasks.PausedQuota, ResumeAt: at, Reason: "limit"}
+	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0001","seq":1,"revision":"","workflow":"","project":"","inputs":{},"status":"paused_quota","step":0,"reason":"limit","resume_at":"2026-12-19T12:30:00Z","deduplicated":false}`)
+
+	zero := int64(0)
+	report := hub.UsageReport{
+		Days: 7,
+		Attempts: []storage.AttemptUsage{
+			{TaskID: "t_0001", Attempt: 1, Profile: "p", Provider: "fake", StartedAt: at, Duration: 1500 * time.Millisecond, TokensIn: &zero, TokensOut: &zero, Cached: &zero, Reasoning: &zero},
+			{TaskID: "t_0001", Attempt: 2, Profile: "p", Provider: "fake", StartedAt: at},
+		},
+		Totals: []hub.UsageDay{{Day: "2026-12-19", Profile: "p", Provider: "fake", Attempts: 2, UnknownAttempts: 1, UnknownCostAttempts: 2, Duration: time.Second}},
+	}
+	assertJSONRoundTrip(t, wireUsage(report), `{"days":7,"attempts":[`+
+		`{"task_id":"t_0001","attempt":1,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":1500,"tokens_in":0,"tokens_out":0,"cached":0,"reasoning":0,"cost_micro_usd":null},`+
+		`{"task_id":"t_0001","attempt":2,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":0,"tokens_in":null,"tokens_out":null,"cached":null,"reasoning":null,"cost_micro_usd":null}],`+
+		`"totals":[{"day":"2026-12-19","profile":"p","provider":"fake","attempts":2,"unknown_attempts":1,"unknown_cost_attempts":2,"tokens_in":0,"tokens_out":0,"cached":0,"reasoning":0,"cost_micro_usd":0,"duration_ms":1000}]}`)
+	assertJSONRoundTrip(t, wireUsage(hub.UsageReport{Days: 7}), `{"days":7,"attempts":[],"totals":[]}`)
 }
