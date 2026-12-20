@@ -6,6 +6,16 @@ import (
 	"testing"
 )
 
+func TestFixPromptPreservesOriginalAndQuotesCheckOutput(t *testing.T) {
+	original := "Original prompt\n\n{\"inputs\":{}}"
+	got := FixPrompt(original, "failure\nnext line")
+	if !strings.HasPrefix(got, original+"\n\n") ||
+		!strings.Contains(got, "Fix the failure without making unrelated changes.") ||
+		!strings.HasSuffix(got, `"failure\nnext line"`) {
+		t.Fatalf("fix prompt = %q", got)
+	}
+}
+
 func TestPromptSelectsEvidenceInStepOrder(t *testing.T) {
 	step := Step{Prompt: "Fix the issue.", From: []string{"second", "missing", "first"}}
 	evidence := map[string]StepEvidence{

@@ -151,8 +151,8 @@ type Input struct {
 
 // Step is one stage of a workflow.
 //
-// Agent steps need Profile and may set Prompt and From, the earlier steps
-// whose handoff they receive. Check steps run the project check command.
+// Agent steps need Profile and may set Prompt, From (earlier steps whose
+// handoff they receive), and MaxFixAttempts. Check steps run the project check command.
 // Approval steps need Of, the earlier steps whose evidence is reviewed.
 type Step struct {
 	ID      string   `json:"id" yaml:"id"`
@@ -161,6 +161,8 @@ type Step struct {
 	Prompt  string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	From    []string `json:"from,omitempty" yaml:"from,omitempty"`
 	Of      []string `json:"of,omitempty" yaml:"of,omitempty"`
+	// MaxFixAttempts limits retries when the immediately following check fails.
+	MaxFixAttempts *int `json:"max_fix_attempts,omitempty" yaml:"max_fix_attempts,omitempty"`
 }
 
 // Approvals holds global approval settings.
@@ -317,6 +319,9 @@ func (w Workflow) normalized() Workflow {
 		for i, s := range w.Steps {
 			s.From = cloneStrings(s.From)
 			s.Of = cloneStrings(s.Of)
+			if s.MaxFixAttempts != nil {
+				s.MaxFixAttempts = new(*s.MaxFixAttempts)
+			}
 			n.Steps[i] = s
 		}
 	}

@@ -82,9 +82,11 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, `profile`, optional `prompt` and `from` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
+| `agent` | `id`, `profile`, optional `prompt`, `from`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
+
+`max_fix_attempts` accepts an integer from 1 through 5 on an agent step immediately followed by a check step. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output, then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
 
 
 ### Input definitions
@@ -242,7 +244,7 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, fix attempt limits, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 ## Approval commands

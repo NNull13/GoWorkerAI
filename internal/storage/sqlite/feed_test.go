@@ -121,3 +121,38 @@ func TestRecordAgentEventsFencesAndRollsBack(t *testing.T) {
 	}
 	assertStatus(t, s, task.ID, tasks.Running)
 }
+
+func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "none", "{}")
+	submitTestTask(t, s, revision)
+	task, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	events := []tasks.Event{
+		{Kind: storage.CheckFailed, Step: 1, Data: []byte(`{"step":"check"}`)},
+		{Kind: storage.FixAttemptStarted, Step: 0, Data: []byte(`{"step":"implement","attempt":1}`)},
+		{Kind: storage.FixAttemptCompleted, Step: 0, Data: []byte(`{"step":"implement"}`)},
+	}
+	if err := s.RecordAgentEvents(ctx, task.ID, task.AttemptID, events); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.Get(ctx, task.ID)
+	if err != nil || stored.Status != tasks.Running || stored.Step != 1 {
+		t.Fatalf("task after observations = %+v, %v", stored, err)
+	}
+	recorded, err := s.Events(ctx, task.ID, storage.CheckFailed, storage.FixAttemptStarted, storage.FixAttemptCompleted)
+	if err != nil || len(recorded) != len(events) {
+		t.Fatalf("recorded observations = %+v, %v", recorded, err)
+	}
+	for i, event := range recorded {
+		if event.Kind != events[i].Kind || event.Step != events[i].Step || string(event.Data) != string(events[i].Data) {
+			t.Errorf("observation %d = %+v, want %+v", i, event, events[i])
+		}
+	}
+}

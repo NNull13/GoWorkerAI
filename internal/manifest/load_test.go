@@ -71,6 +71,67 @@ const specJSON = `{
   "apiVersion": "goworker/v1"
 }`
 
+func TestMaxFixAttempts(t *testing.T) {
+	for _, tt := range []struct {
+		name, field, insertAfter, path, code, message string
+	}{
+		{"zero", "0", `"id": "implement"`, "steps[0]", CodeInvalidValue, "from 1 to 5"},
+		{"negative", "-1", `"id": "implement"`, "steps[0]", CodeInvalidValue, "from 1 to 5"},
+		{"too many", "6", `"id": "implement"`, "steps[0]", CodeInvalidValue, "from 1 to 5"},
+		{"fraction", "1.5", `"id": "implement"`, "steps[0]", CodeInvalidType, "integer"},
+		{"check step", "1", `"id": "test"`, "steps[1]", CodeInvalidValue, "agent step immediately followed by a check step"},
+		{"approval step", "1", `"id": "review"`, "steps[2]", CodeInvalidValue, "agent step immediately followed by a check step"},
+		{"valid", "5", `"id": "implement"`, "", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := strings.Replace(specJSON, tt.insertAfter, tt.insertAfter+`, "max_fix_attempts": `+tt.field, 1)
+			cat, _, err := ParseSnapshot([]byte(data), testAdapters)
+			if tt.code == "" {
+				if err != nil || cat.Workflows["fix"].Steps[0].MaxFixAttempts != 5 {
+					t.Fatalf("catalog = %+v, %v", cat, err)
+				}
+				return
+			}
+			requireFixAttemptsError(t, err, tt.path, tt.code, tt.message)
+		})
+	}
+}
+
+func TestMaxFixAttemptsYAMLPlacement(t *testing.T) {
+	dir := t.TempDir()
+	manifest := strings.Replace(specYAML, "profile: senior-dev}", "profile: senior-dev, max_fix_attempts: 2}", 1)
+	path := writeFile(t, dir, "valid.yaml", manifest)
+	snapshot, err := LoadSnapshot(path, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := Parse(snapshot, testAdapters)
+	if err != nil || cat.Workflows["fix"].Steps[0].MaxFixAttempts != 2 {
+		t.Fatalf("snapshot catalog = %+v, %v", cat, err)
+	}
+	path = writeFile(t, dir, "invalid.yaml", strings.Replace(manifest, "      - {id: test, type: check}\n", "", 1))
+	_, err = Load(path, testAdapters)
+	requireFixAttemptsError(t, err, "steps[0]", CodeInvalidValue, "agent step immediately followed by a check step")
+
+	manifest = strings.Replace(instructionsManifest("instructions.txt"), "profile: dev}", "profile: dev, max_fix_attempts: 1}", 1)
+	writeFile(t, dir, "instructions.txt", "Test instructions.")
+	_, err = Load(writeFile(t, dir, "last.yaml", manifest), testAdapters)
+	requireFixAttemptsError(t, err, "steps[0]", CodeInvalidValue, "agent step immediately followed by a check step")
+}
+
+func requireFixAttemptsError(t *testing.T, err error, stepPath, code, message string) {
+	t.Helper()
+	if problems, ok := err.(Errors); ok {
+		for _, problem := range problems {
+			if problem.Path == "workflows.fix."+stepPath+".max_fix_attempts" &&
+				problem.Code == code && strings.Contains(problem.Message, message) {
+				return
+			}
+		}
+	}
+	t.Fatalf("error = %v, want %s at %s containing %q", err, code, stepPath, message)
+}
+
 // instructionsManifest returns a minimal manifest whose only profile reads
 // its instructions from ref.
 func instructionsManifest(ref string) string {

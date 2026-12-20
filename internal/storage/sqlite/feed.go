@@ -55,14 +55,22 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 			return err
 		}
 		for _, event := range events {
+			limit := storage.MaxAgentEventBytes
 			switch event.Kind {
 			case tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange,
 				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession:
+			case storage.FixAttemptStarted:
+				if task.Status == tasks.Cancelling {
+					return storage.ErrCancelRequested
+				}
+			case storage.CheckFailed, storage.FixAttemptCompleted:
+				// Evidence includes artifact paths and a summary that can expand during JSON escaping.
+				limit = 64 << 10
 			default:
 				return fmt.Errorf("invalid agent event kind %q", event.Kind)
 			}
-			if len(event.Data) > storage.MaxAgentEventBytes || !json.Valid(event.Data) {
-				return fmt.Errorf("agent event must contain valid JSON up to %d bytes", storage.MaxAgentEventBytes)
+			if len(event.Data) > limit || !json.Valid(event.Data) {
+				return fmt.Errorf("agent event must contain valid JSON up to %d bytes", limit)
 			}
 			task.Step = event.Step
 			if err := record(ctx, tx, task, event.Kind, event.Data); err != nil {
