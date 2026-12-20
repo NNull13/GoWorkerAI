@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added a resumable audit feed and a hub status endpoint. `goworker watch` now streams task events and live output as JSON lines.
 - Profiles now set `access` (`read_only`, `edit`, or `edit_and_run`; default `read_only`) and `network` (default `false`) instead of `native.shell`, and each adapter maps them to its own CLI controls or rejects the pair it cannot enforce. A manifest that still sets `native.shell` fails validation, so publishing an existing manifest needs the new fields. The authority hash changed, so `config apply` asks for confirmation once for workflows that run agent steps. `doctor` prints each profile's access, network, and flags.
 - The Claude Code adapter now supports `edit` and `edit_and_run` (inside Claude Code's command sandbox) and confines its file tools to the workspace.
 - Added a Claude Code adapter (`adapter: claude`). `doctor` reports its version and sign-in state. Its tests replay recorded Claude Code runs.

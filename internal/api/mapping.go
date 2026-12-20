@@ -22,8 +22,8 @@ func wireRevision(value tasks.Revision) client.Revision {
 	return client.Revision{ID: value.ID, Data: value.Data}
 }
 
-func wireEvent(value tasks.Event) client.Event {
-	return client.Event{Seq: value.Seq, Kind: string(value.Kind), Step: value.Step, Data: value.Data, At: value.At}
+func wireEvent(value tasks.Event, taskID *string) client.Event {
+	return client.Event{Seq: value.Seq, TaskID: taskID, Kind: string(value.Kind), Step: value.Step, Data: value.Data, At: value.At}
 }
 
 func wireApproval(value tasks.Approval) client.Approval {

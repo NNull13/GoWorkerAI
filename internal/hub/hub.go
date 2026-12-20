@@ -42,6 +42,7 @@ type Hub struct {
 	now          func() time.Time
 	catalogs     catalogMemo
 	notify       notifier
+	feed         Feed
 	policy       sync.Mutex
 	runOnce      sync.Once
 	ready        chan struct{}
@@ -56,11 +57,20 @@ func New(deps Deps) *Hub {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	return &Hub{
+	h := &Hub{
 		db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
 		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, now: deps.Now,
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 	}
+	if h.db != nil {
+		h.db.SetCommitNotifier(h.feed.signal)
+	}
+	return h
+}
+
+// Status returns the durable dispatch state and active configuration.
+func (s *Hub) Status(ctx context.Context) (storage.HubStatus, error) {
+	return s.db.HubStatus(ctx)
 }
 
 // ErrorKind identifies use-case failures that require specific handling by callers.

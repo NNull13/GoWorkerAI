@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -22,7 +23,8 @@ import (
 
 // Store implements storage.Store on top of SQLite.
 type Store struct {
-	db *sql.DB
+	db     *sql.DB
+	notify atomic.Pointer[func()]
 }
 
 var _ storage.Store = (*Store)(nil)
@@ -146,8 +148,34 @@ func Open(path string) (*Store, error) {
 			`); err != nil {
 				return err
 			}
-			return nil
+			fallthrough
 		case 2:
+			// Keep sequence numbers and the allocation high-water mark across the
+			// table rebuild, including stores with no remaining audit rows.
+			_, err := tx.ExecContext(ctx, `
+				ALTER TABLE events RENAME TO events_v2;
+				CREATE TABLE events (
+					seq INTEGER PRIMARY KEY AUTOINCREMENT,
+					task_id TEXT REFERENCES tasks(id),
+					kind TEXT NOT NULL,
+					step INTEGER NOT NULL,
+					data BLOB NOT NULL,
+					created_at INTEGER NOT NULL
+				);
+				INSERT INTO events SELECT * FROM events_v2;
+				INSERT INTO sqlite_sequence (name, seq)
+					SELECT 'events', seq FROM sqlite_sequence WHERE name = 'events_v2'
+					AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'events');
+				UPDATE sqlite_sequence SET seq = MAX(seq, (
+					SELECT seq FROM sqlite_sequence WHERE name = 'events_v2'
+				)) WHERE name = 'events'
+					AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'events_v2');
+				DROP TABLE events_v2;
+				CREATE INDEX task_events ON events (task_id, seq);
+				PRAGMA user_version = 3;
+			`)
+			return err
+		case 3:
 			return nil
 		default:
 			return fmt.Errorf("unsupported store schema version %d", version)
@@ -164,6 +192,11 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+// SetCommitNotifier installs a callback invoked after each successful write transaction.
+func (s *Store) SetCommitNotifier(notify func()) {
+	s.notify.Store(&notify)
+}
+
 func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -173,7 +206,13 @@ func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
 	if err := update(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if notify := s.notify.Load(); notify != nil && *notify != nil {
+		(*notify)()
+	}
+	return nil
 }
 
 // Publish activates an immutable snapshot if the current revision matches expected.
@@ -196,8 +235,10 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (task
 			VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`, revision.ID, data, timestamp()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE hub SET revision = ?", revision.ID)
-		return err
+		if _, err := tx.ExecContext(ctx, "UPDATE hub SET revision = ?", revision.ID); err != nil {
+			return err
+		}
+		return recordFields(ctx, tx, tasks.Task{}, tasks.ConfigPublished, map[string]string{"revision": revision.ID})
 	})
 	if err != nil {
 		return tasks.Revision{}, err
@@ -246,7 +287,7 @@ func record(ctx context.Context, tx *sql.Tx, task tasks.Task, kind tasks.EventKi
 		data = json.RawMessage("{}")
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO events (task_id, kind, step, data, created_at)
-		VALUES (?, ?, ?, ?, ?)`, task.ID, kind, task.Step, data, timestamp())
+		VALUES (NULLIF(?, ''), ?, ?, ?, ?)`, task.ID, kind, task.Step, data, timestamp())
 	return err
 }
 

@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -259,48 +258,6 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	return printJSON(response)
-}
-
-func watch(ctx context.Context, c *client.Client, id string) error {
-	var last int64
-	ticker := time.NewTicker(300 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		task, err := c.GetTask(ctx, id)
-		if err != nil {
-			return err
-		}
-		events, err := c.TaskEvents(ctx, id)
-		if err != nil {
-			return err
-		}
-		for _, event := range events {
-			if event.Seq > last {
-				if err := printJSON(event); err != nil {
-					return err
-				}
-				last = event.Seq
-			}
-		}
-		if task.Status == client.TaskSucceeded || task.Status == client.TaskInterrupted || task.Status == client.TaskCancelled {
-			printDelivery(ctx, c, task)
-		}
-		switch task.Status {
-		case client.TaskSucceeded:
-			return nil
-		case client.TaskFailed:
-			return exitError{10, task.Reason}
-		case client.TaskCancelled:
-			return exitError{11, task.Reason}
-		case client.TaskInterrupted:
-			return exitError{12, task.Reason}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 func doctor(ctx context.Context, c *client.Client, args []string) error {

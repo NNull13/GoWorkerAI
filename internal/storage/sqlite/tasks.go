@@ -216,6 +216,9 @@ func finish(ctx context.Context, tx *sql.Tx, task tasks.Task, status tasks.Statu
 		if _, err := tx.ExecContext(ctx, "UPDATE hub SET paused = 1"); err != nil {
 			return err
 		}
+		if err := record(ctx, tx, tasks.Task{}, tasks.HubPaused, nil); err != nil {
+			return err
+		}
 	}
 	fields := map[string]string{"reason": reason}
 	if task.AttemptID != "" {
@@ -290,7 +293,14 @@ func (s *Store) Recover(ctx context.Context) error {
 // Resume lifts the dispatch pause after the operator has reconciled the process and workspace.
 func (s *Store) Resume(ctx context.Context) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE hub SET paused = 0")
-		return err
+		result, err := tx.ExecContext(ctx, "UPDATE hub SET paused = 0 WHERE paused = 1")
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil || changed == 0 {
+			return err
+		}
+		return record(ctx, tx, tasks.Task{}, tasks.HubResumed, nil)
 	})
 }

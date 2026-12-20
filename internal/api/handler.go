@@ -27,6 +27,8 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 		respond(w, wireRevision(value), err)
 	})
 	mux.HandleFunc("POST /config", s.handlePublish)
+	mux.HandleFunc("GET /events", s.handleEvents)
+	mux.HandleFunc("GET /hub", s.handleHub)
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.List(r.Context())
 		respond(w, wireList(value, wireTask), err)
@@ -37,8 +39,9 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 		respond(w, wireTask(value), err)
 	})
 	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
-		value, err := s.reader.Events(r.Context(), r.PathValue("id"))
-		respond(w, wireList(value, wireEvent), err)
+		id := r.PathValue("id")
+		value, err := s.reader.Events(r.Context(), id)
+		respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", s.handleCancel)
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, r *http.Request) {

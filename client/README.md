@@ -35,3 +35,9 @@ The package covers the routes in the [control socket API](../docs/API.md).
 Request methods enforce the daemon's JSON size limits. The client accepts
 response bodies of up to 8 MiB. Requests have a 12-second timeout and honor
 earlier context deadlines.
+
+`Events` reads pages from the daemon's durable event feed. After processing a page,
+pass its `Next` cursor to the next call. `EventsOptions` controls the task filter,
+page size, and long-poll wait. The timeout for this call allows up to five seconds
+beyond the requested server wait, which is capped at 60 seconds. `Hub` returns the
+current pause, active task, queue size, and configuration revision.

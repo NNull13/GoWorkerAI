@@ -71,13 +71,36 @@ type Delivery struct {
 	Commit string `json:"commit"`
 }
 
-// Event records a daemon action associated with a task.
+// Event records a daemon action in global sequence order.
 type Event struct {
-	Seq  int64           `json:"seq"`
-	Kind string          `json:"kind"`
-	Step int             `json:"step"`
-	Data json.RawMessage `json:"data"`
-	At   time.Time       `json:"at"`
+	Seq    int64           `json:"seq"`
+	TaskID *string         `json:"task_id"`
+	Kind   string          `json:"kind"`
+	Step   int             `json:"step"`
+	Data   json.RawMessage `json:"data"`
+	At     time.Time       `json:"at"`
+}
+
+// EventsOptions controls an event feed request. Zero values use the default
+// page size, return immediately, and include events from all tasks and the hub.
+type EventsOptions struct {
+	Limit int
+	Wait  time.Duration
+	Task  string
+}
+
+// EventsPage contains one page and the cursor to pass to the next request.
+type EventsPage struct {
+	Events []Event `json:"events"`
+	Next   int64   `json:"next"`
+}
+
+// HubStatus reports dispatch state and the active configuration revision.
+type HubStatus struct {
+	Paused     bool    `json:"paused"`
+	ActiveTask *string `json:"active_task"`
+	Queued     int     `json:"queued"`
+	Revision   *string `json:"revision"`
 }
 
 // ApprovalState identifies the state of an approval request.

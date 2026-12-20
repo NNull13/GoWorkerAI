@@ -20,7 +20,7 @@ import (
 func TestEndpoints(t *testing.T) {
 	const revision = `{"id":"rev1","data":"e30="}`
 	const task = `{"id":"t_0001","seq":1,"revision":"rev1","workflow":"plan","project":"demo","inputs":{"active":true},"status":"queued","step":0,"attempt_id":"a1","reason":"example","deduplicated":true}`
-	const event = `{"seq":1,"kind":"submitted","step":0,"data":{"action":"queue"},"at":"2026-12-19T12:00:00Z"}`
+	const event = `{"seq":1,"task_id":"t_0001","kind":"submitted","step":0,"data":{"action":"queue"},"at":"2026-12-19T12:00:00Z"}`
 	const approval = `{"id":"ap1","task_id":"t_0001","attempt_id":"a1","step":2,"hash":"full-hash","subject":{"step":2},"state":"pending","expires":"2026-12-19T12:00:00Z"}`
 
 	tests := []struct {
