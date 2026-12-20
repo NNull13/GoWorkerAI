@@ -81,7 +81,7 @@ func (a *Agent) Run(ctx context.Context, step runtime.AgentStep, sink func(runti
 	}
 	out, errs := c.Finish(o.Status(), lines.Flush)
 	res.ExitCode = o.ExitCode()
-	res.Message = strings.TrimSpace(out)
+	res.Message = process.Clip(strings.TrimSpace(out), process.TailLimit)
 	res.Output = summary(out, errs, o.Status())
 	return res, o.Err()
 }
