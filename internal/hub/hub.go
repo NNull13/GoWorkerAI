@@ -1,0 +1,262 @@
+// Package hub coordinates task admission, approvals, and execution.
+package hub
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+)
+
+// Deps supplies the ports and paths used by the hub.
+type Deps struct {
+	Store        storage.Store
+	Workspace    workspaces.Workspace
+	NewAgent     agents.Factory
+	Specs        manifest.Adapters
+	StateDir     string
+	ArtifactsDir string
+	Now          func() time.Time
+}
+
+// Hub owns the use cases and the single task scheduler for a state directory.
+type Hub struct {
+	db           storage.Store
+	ws           workspaces.Workspace
+	newAgent     agents.Factory
+	specs        manifest.Adapters
+	stateDir     string
+	artifactsDir string
+	now          func() time.Time
+	catalogs     catalogMemo
+	notify       notifier
+	policy       sync.Mutex
+	runOnce      sync.Once
+	ready        chan struct{}
+}
+
+// New builds a Hub. ArtifactsDir defaults to the artifacts subdirectory of
+// StateDir, and Now defaults to the system clock.
+func New(deps Deps) *Hub {
+	if deps.ArtifactsDir == "" {
+		deps.ArtifactsDir = filepath.Join(deps.StateDir, "artifacts")
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	return &Hub{
+		db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
+		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, now: deps.Now,
+		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
+	}
+}
+
+// ErrorKind identifies use-case failures that require specific handling by callers.
+type ErrorKind uint8
+
+// These kinds distinguish validation failures and conflicts at the hub boundary.
+const (
+	ExpectRequired ErrorKind = iota + 1
+	ConfigInvalid
+	RevisionConflict
+	AuthorityConfirmation
+	InputInvalid
+	IdempotencyConflict
+	NoActiveConfig
+	ReasonRequired
+	EvidenceChanged
+	PolicyChanged
+)
+
+// Error classifies a use-case failure while preserving its original error.
+type Error struct {
+	Kind ErrorKind
+	Err  error
+}
+
+func (e *Error) Error() string { return e.Err.Error() }
+func (e *Error) Unwrap() error { return e.Err }
+
+// Publish validates and activates an immutable revision after checking authority.
+func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm bool) (tasks.Revision, error) {
+	if expect == "" {
+		return tasks.Revision{}, &Error{ExpectRequired, errors.New("provide the expected active revision or none")}
+	}
+	next, data, err := manifest.ParseSnapshot(data, s.specs)
+	if err != nil {
+		return tasks.Revision{}, &Error{ConfigInvalid, err}
+	}
+	s.policy.Lock()
+	defer s.policy.Unlock()
+	active, err := s.db.Active(ctx)
+	switch {
+	case err == nil:
+		if active.ID != expect {
+			return tasks.Revision{}, &Error{RevisionConflict, storage.ErrConflict}
+		}
+		prior, err := s.catalog(active)
+		if err != nil {
+			return tasks.Revision{}, err
+		}
+		if changed := workflows.AuthorityChanges(prior, next); len(changed) > 0 && !confirm {
+			return tasks.Revision{}, &Error{AuthorityConfirmation, fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", "))}
+		}
+	case errors.Is(err, storage.ErrNotFound):
+		if expect != "none" {
+			return tasks.Revision{}, &Error{RevisionConflict, storage.ErrConflict}
+		}
+	default:
+		return tasks.Revision{}, err
+	}
+	revision, err := s.publishCatalog(ctx, expect, data, next)
+	if errors.Is(err, storage.ErrConflict) {
+		return tasks.Revision{}, &Error{RevisionConflict, err}
+	}
+	return revision, err
+}
+
+// Submit validates a request against the active catalog or returns its prior admission.
+func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
+	if req.Workflow == "" || req.Project == "" || len(req.Key) > 128 {
+		return tasks.Task{}, false, &Error{InputInvalid, errors.New("workflow and project are required and key must be at most 128 bytes")}
+	}
+	inputs, err := workflows.CanonicalInputs(req.Inputs)
+	if err != nil {
+		return tasks.Task{}, false, &Error{InputInvalid, err}
+	}
+	req.Signature = hashJSON([]any{req.Workflow, req.Project, inputs})
+	if req.Key != "" {
+		value, err := s.db.Existing(ctx, req.Key, req.Signature)
+		if err == nil {
+			return value, true, nil
+		}
+		if !errors.Is(err, storage.ErrNotFound) {
+			return tasks.Task{}, false, &Error{IdempotencyConflict, err}
+		}
+	}
+	active, err := s.db.Active(ctx)
+	if errors.Is(err, storage.ErrNotFound) {
+		return tasks.Task{}, false, &Error{NoActiveConfig, err}
+	}
+	if err != nil {
+		return tasks.Task{}, false, err
+	}
+	cfg, err := s.catalog(active)
+	if err != nil {
+		return tasks.Task{}, false, err
+	}
+	workflow, ok := cfg.Workflows[req.Workflow]
+	if !ok || !workflow.AllowsProject(req.Project) {
+		return tasks.Task{}, false, &Error{InputInvalid, errors.New("workflow or allowed project not found")}
+	}
+	req.Inputs, err = workflow.ValidateInputs(inputs)
+	if err != nil {
+		return tasks.Task{}, false, &Error{InputInvalid, err}
+	}
+	value, err := s.db.Submit(ctx, active.ID, req)
+	if err == nil {
+		s.notify.signal()
+	}
+	return value, value.Deduplicated, err
+}
+
+// Decide commits an approval or rejection and returns the decided approval.
+func (s *Hub) Decide(ctx context.Context, approvalID, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
+	if decision == tasks.Reject && strings.TrimSpace(reason) == "" {
+		return tasks.Approval{}, &Error{ReasonRequired, errors.New("give a reason to reject an approval")}
+	}
+	if decision == tasks.Approve {
+		return s.approve(ctx, approvalID, hash, reason)
+	}
+	return s.recordDecision(ctx, approvalID, hash, decision, reason)
+}
+
+func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {
+	item, err := s.db.Approval(ctx, id)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	if item.Hash != hash {
+		return tasks.Approval{}, &Error{EvidenceChanged, storage.ErrConflict}
+	}
+	var subject tasks.Subject[workflows.StepEvidence]
+	if err := json.Unmarshal(item.Subject, &subject); err != nil {
+		return tasks.Approval{}, err
+	}
+	task, err := s.db.Get(ctx, item.TaskID)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+
+	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)
+	artifacts := filepath.Join(s.artifactsDir, task.ID)
+	base, baseErr := s.ws.Base(ctx, workspace, artifacts, false)
+	snapshotMatches := baseErr == nil && s.checkSnapshot(ctx, workspace, artifacts, base, subject.Snapshot)
+
+	// Keep publication out of the policy check and decision transaction.
+	// Workspace I/O finishes first, but a changed policy still takes precedence.
+	s.policy.Lock()
+	defer s.policy.Unlock()
+	ok, err := s.policyMatches(ctx, task, subject.Policy)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	if !ok {
+		if err := s.db.Supersede(ctx, id, item.Hash); err != nil {
+			return tasks.Approval{}, err
+		}
+		s.notify.signal()
+		return tasks.Approval{}, &Error{PolicyChanged, errors.New("approval superseded because authority changed")}
+	}
+	if baseErr != nil {
+		return tasks.Approval{}, baseErr
+	}
+	if !snapshotMatches {
+		return tasks.Approval{}, &Error{EvidenceChanged, errors.New("workspace no longer matches the approval evidence; cancel and submit again")}
+	}
+	return s.recordDecision(ctx, id, hash, tasks.Approve, reason)
+}
+
+func (s *Hub) recordDecision(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
+	approval, err := s.db.Decide(ctx, id, hash, decision, reason)
+	if err == nil {
+		s.notify.signal()
+	}
+	return approval, err
+}
+
+// Cancel durably requests cancellation and signals the owning attempt, if any.
+func (s *Hub) Cancel(ctx context.Context, taskID string) error {
+	if err := s.db.Cancel(ctx, taskID); err != nil {
+		return err
+	}
+	s.notify.stopTask(taskID)
+	s.notify.signal()
+	return nil
+}
+
+// Resume lifts the durable pause on dispatch.
+func (s *Hub) Resume(ctx context.Context) error {
+	if err := s.db.Resume(ctx); err != nil {
+		return err
+	}
+	s.notify.signal()
+	return nil
+}
+
+func hashJSON(value any) string {
+	data, _ := json.Marshal(value)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}

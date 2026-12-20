@@ -1,4 +1,4 @@
-package daemon
+package hub
 
 import (
 	"context"
@@ -23,7 +23,7 @@ type catalogMemo struct {
 	parse   func([]byte, manifest.Adapters) (workflows.Catalog, error)
 }
 
-func (s *server) catalog(revision tasks.Revision) (workflows.Catalog, error) {
+func (s *Hub) catalog(revision tasks.Revision) (workflows.Catalog, error) {
 	m := &s.catalogs
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -58,7 +58,7 @@ func (m *catalogMemo) remember(id string, cat workflows.Catalog) {
 	m.entries[len(m.entries)-1] = entry
 }
 
-func (s *server) publishCatalog(ctx context.Context, expected string, data []byte, cat workflows.Catalog) (tasks.Revision, error) {
+func (s *Hub) publishCatalog(ctx context.Context, expected string, data []byte, cat workflows.Catalog) (tasks.Revision, error) {
 	// Hold the memo lock across publication so readers of the new revision
 	// reuse the catalog already validated by the publish request.
 	m := &s.catalogs
@@ -71,7 +71,7 @@ func (s *server) publishCatalog(ctx context.Context, expected string, data []byt
 	return revision, err
 }
 
-func (s *server) activeCatalog(ctx context.Context) (workflows.Catalog, error) {
+func (s *Hub) activeCatalog(ctx context.Context) (workflows.Catalog, error) {
 	revision, err := s.db.Active(ctx)
 	if err != nil {
 		return workflows.Catalog{}, err

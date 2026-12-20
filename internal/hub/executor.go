@@ -1,4 +1,4 @@
-package daemon
+package hub
 
 import (
 	"context"
@@ -20,16 +20,12 @@ import (
 // checkAdapter names the agent that runs a project check command.
 const checkAdapter = "command"
 
-func (s *server) run(parent context.Context, task tasks.Task) {
+func (s *Hub) run(parent context.Context, task tasks.Task) {
 	ctx, cancel := context.WithCancel(parent)
-	s.mu.Lock()
-	s.id, s.stop = task.ID, cancel
-	s.mu.Unlock()
+	s.notify.start(task.ID, cancel)
 	defer func() {
 		cancel()
-		s.mu.Lock()
-		s.id, s.stop = "", nil
-		s.mu.Unlock()
+		s.notify.clear()
 	}()
 
 	revision, err := s.db.Revision(ctx, task.Revision)
@@ -44,14 +40,14 @@ func (s *server) run(parent context.Context, task tasks.Task) {
 	}
 	project := cfg.Projects[task.Project]
 	workflow := cfg.Workflows[task.Workflow]
-	workspace := filepath.Join(s.dir, "workspaces", task.ID)
+	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)
 	status, err := s.execute(ctx, task, cfg, project, workflow, workspace)
 	if status != tasks.AwaitingApproval {
 		s.complete(task, project.Root, status, err)
 	}
 }
 
-func (s *server) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalog, project workflows.Project, workflow workflows.Workflow, workspace string) (tasks.Status, error) {
+func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalog, project workflows.Project, workflow workflows.Workflow, workspace string) (tasks.Status, error) {
 	if err := s.checkCancellation(ctx, task.ID); err != nil {
 		return executionFailure(err), err
 	}
@@ -65,7 +61,7 @@ func (s *server) execute(ctx context.Context, task tasks.Task, cfg workflows.Cat
 	if err := s.ws.Ensure(ctx, project.Root, workspace); err != nil {
 		return executionFailure(err), err
 	}
-	artifacts := filepath.Join(s.dir, "artifacts", task.ID)
+	artifacts := filepath.Join(s.artifactsDir, task.ID)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return tasks.Failed, err
 	}
@@ -78,8 +74,7 @@ func (s *server) execute(ctx context.Context, task tasks.Task, cfg workflows.Cat
 		return executionFailure(err), err
 	}
 	if approved != nil {
-		snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
-		if err != nil || snapshot != approved.Snapshot || approved.Policy != policy {
+		if !s.checkSnapshot(ctx, workspace, artifacts, base, approved.Snapshot) || approved.Policy != policy {
 			return tasks.Failed, errors.New("approved workspace or authority changed")
 		}
 	}
@@ -122,7 +117,7 @@ func (s *server) execute(ctx context.Context, task tasks.Task, cfg workflows.Cat
 	return tasks.Succeeded, nil
 }
 
-func (s *server) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence) (workflows.StepEvidence, error) {
+func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence) (workflows.StepEvidence, error) {
 	logPath := filepath.Join(artifacts, step.ID+".log")
 	agentStep := agents.Step{Workspace: workspace, LogPath: logPath}
 	var (
@@ -169,7 +164,7 @@ func (s *server) executeStep(ctx context.Context, cfg workflows.Catalog, project
 	}, nil
 }
 
-func (s *server) gate(ctx context.Context, task tasks.Task, step workflows.Step, timeout time.Duration, workspace, artifacts, base, policy string, observed map[string]workflows.StepEvidence) error {
+func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, timeout time.Duration, workspace, artifacts, base, policy string, observed map[string]workflows.StepEvidence) error {
 	snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
 	if err != nil {
 		return err
@@ -189,11 +184,11 @@ func (s *server) gate(ctx context.Context, task tasks.Task, step workflows.Step,
 	if err != nil {
 		return err
 	}
-	return s.db.PauseApproval(ctx, task.ID, task.AttemptID, hashJSON(subject), value, time.Now().Add(timeout))
+	return s.db.PauseApproval(ctx, task.ID, task.AttemptID, hashJSON(subject), value, s.now().Add(timeout))
 }
 
-func (s *server) restore(ctx context.Context, id string) (map[string]workflows.StepEvidence, *tasks.Subject[workflows.StepEvidence], error) {
-	events, err := s.db.Events(ctx, id)
+func (s *Hub) restore(ctx context.Context, id string) (map[string]workflows.StepEvidence, *tasks.Subject[workflows.StepEvidence], error) {
+	events, err := s.db.Events(ctx, id, tasks.StepCompleted, tasks.ApprovalApproved, tasks.ApprovalSuperseded)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -233,8 +228,8 @@ func (s *server) restore(ctx context.Context, id string) (map[string]workflows.S
 	return evidence, approved, nil
 }
 
-func (s *server) complete(task tasks.Task, project string, status tasks.Status, cause error) {
-	workspace := filepath.Join(s.dir, "workspaces", task.ID)
+func (s *Hub) complete(task tasks.Task, project string, status tasks.Status, cause error) {
+	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)
 	var delivery tasks.Delivery
 	if status == tasks.Succeeded {
 		var err error
@@ -265,13 +260,13 @@ func (s *server) complete(task tasks.Task, project string, status tasks.Status, 
 	}
 }
 
-func (s *server) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {
+func (s *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	if err := s.checkCancellation(ctx, task.ID); err != nil {
 		return tasks.Delivery{}, err
 	}
-	artifacts := filepath.Join(s.dir, "artifacts", task.ID)
+	artifacts := filepath.Join(s.artifactsDir, task.ID)
 	base, err := s.ws.Base(ctx, workspace, artifacts, false)
 	if err != nil {
 		return tasks.Delivery{}, err
@@ -284,8 +279,8 @@ func (s *server) deliver(task tasks.Task, project, workspace string) (tasks.Deli
 	return tasks.Delivery{Branch: branch, Commit: commit}, nil
 }
 
-func (s *server) cleanupTerminal(ctx context.Context) error {
-	dir := filepath.Join(s.dir, "workspaces")
+func (s *Hub) cleanupTerminal(ctx context.Context) error {
+	dir := filepath.Join(s.stateDir, "workspaces")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -318,7 +313,7 @@ func (s *server) cleanupTerminal(ctx context.Context) error {
 	return nil
 }
 
-func (s *server) checkCancellation(ctx context.Context, id string) error {
+func (s *Hub) checkCancellation(ctx context.Context, id string) error {
 	task, err := s.db.Get(ctx, id)
 	if err != nil {
 		return err
@@ -329,7 +324,7 @@ func (s *server) checkCancellation(ctx context.Context, id string) error {
 	return nil
 }
 
-func (s *server) requirePolicy(ctx context.Context, task tasks.Task, pinned string) error {
+func (s *Hub) requirePolicy(ctx context.Context, task tasks.Task, pinned string) error {
 	if err := s.checkCancellation(ctx, task.ID); err != nil {
 		return err
 	}
@@ -343,7 +338,7 @@ func (s *server) requirePolicy(ctx context.Context, task tasks.Task, pinned stri
 	return nil
 }
 
-func (s *server) policyMatches(ctx context.Context, task tasks.Task, pinned string) (bool, error) {
+func (s *Hub) policyMatches(ctx context.Context, task tasks.Task, pinned string) (bool, error) {
 	cfg, err := s.activeCatalog(ctx)
 	if err != nil {
 		return false, err
@@ -361,4 +356,31 @@ func executionFailure(err error) tasks.Status {
 	default:
 		return tasks.Failed
 	}
+}
+
+// workspaceEvidence returns the snapshot hash and the diff of the workspace against base.
+func workspaceEvidence(ctx context.Context, ws workspaces.Workspace, workspace, artifacts, base string) (string, []byte, error) {
+	diff, err := ws.Evidence(ctx, workspace, artifacts, base)
+	if err != nil {
+		return "", nil, err
+	}
+	return hashJSON([]string{base, string(diff)}), diff, nil
+}
+
+func (s *Hub) checkSnapshot(ctx context.Context, workspace, artifacts, base, expected string) bool {
+	snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
+	return err == nil && snapshot == expected
+}
+
+func writeArtifact(path string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".artifact-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }

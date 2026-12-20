@@ -85,10 +85,12 @@ func scanApproval(row scanner) (tasks.Approval, error) {
 	return approval, findError(err)
 }
 
-// Decide requires the complete hash of the pending subject.
-func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		approval, err := getApproval(ctx, tx, id)
+// Decide requires the complete hash of the pending subject and returns the committed decision.
+func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
+	var approval tasks.Approval
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		var err error
+		approval, err = getApproval(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -101,16 +103,24 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 		}
 		switch decision {
 		case tasks.Approve:
-			return endApproval(ctx, tx, task, approval, tasks.Approved, tasks.Ready, reason)
+			err = endApproval(ctx, tx, task, approval, tasks.Approved, tasks.Ready, reason)
+			approval.State = tasks.Approved
+			return err
 		case tasks.Reject:
 			if reason == "" {
 				reason = "approval_rejected"
 			}
-			return endApproval(ctx, tx, task, approval, tasks.Rejected, tasks.Failed, reason)
+			err = endApproval(ctx, tx, task, approval, tasks.Rejected, tasks.Failed, reason)
+			approval.State = tasks.Rejected
+			return err
 		default:
 			return fmt.Errorf("%w: unknown approval decision %q", storage.ErrConflict, decision)
 		}
 	})
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	return approval, nil
 }
 
 // Supersede invalidates an unconsumed decision and prepares the task to rebuild its gate.

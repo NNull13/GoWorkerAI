@@ -1,4 +1,4 @@
-// Package daemon serves the local control socket and owns the task scheduler.
+// Package daemon serves the local control socket and wires the hub.
 package daemon
 
 import (
@@ -6,17 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
@@ -42,20 +41,6 @@ type Deps struct {
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
 	Specs manifest.Adapters
-}
-
-type server struct {
-	dir      string
-	db       storage.Store
-	ws       workspaces.Workspace
-	newAgent agents.Factory
-	specs    manifest.Adapters
-	catalogs catalogMemo
-	wake     chan struct{}
-	policy   sync.Mutex
-	mu       sync.Mutex
-	id       string
-	stop     context.CancelFunc
 }
 
 // SocketPath returns the local control socket for a state directory.
@@ -94,9 +79,6 @@ func Serve(ctx context.Context, deps Deps) error {
 		return err
 	}
 	defer db.Close()
-	if err := db.Recover(ctx); err != nil {
-		return fmt.Errorf("recover task state: %w", err)
-	}
 	socket := SocketPath(dir)
 	if info, err := os.Lstat(socket); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
@@ -117,14 +99,20 @@ func Serve(ctx context.Context, deps Deps) error {
 		return err
 	}
 
-	s := &server{dir: dir, db: db, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs, wake: make(chan struct{}, 1)}
+	app := hub.New(hub.Deps{
+		StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
+	})
+	s := &server{hub: app, reader: db}
 	httpServer := &http.Server{Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
 	workerCtx, stopWorker := context.WithCancel(ctx)
-	workerDone := make(chan struct{})
-	go func() {
-		defer close(workerDone)
-		s.schedule(workerCtx)
-	}()
+	defer stopWorker()
+	workerDone := make(chan error, 1)
+	go func() { workerDone <- app.Run(workerCtx) }()
+	select {
+	case <-app.Ready():
+	case err := <-workerDone:
+		return err
+	}
 	httpDone := make(chan error, 1)
 	go func() { httpDone <- httpServer.Serve(listener) }()
 	select {
@@ -142,50 +130,4 @@ func Serve(ctx context.Context, deps Deps) error {
 		return nil
 	}
 	return err
-}
-
-func (s *server) signal() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (s *server) schedule(ctx context.Context) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		if err := s.db.Expire(ctx, time.Now()); err != nil && ctx.Err() == nil {
-			log.Printf("expire approvals: %v", err)
-		}
-		if err := s.cleanupTerminal(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("cleanup terminal workspaces: %v", err)
-			select {
-			case <-ctx.Done():
-			case <-tick.C:
-			}
-			continue
-		}
-		task, err := s.db.Claim(ctx)
-		if err == nil {
-			s.run(ctx, task)
-			continue
-		}
-		if !errors.Is(err, storage.ErrNotFound) && !errors.Is(err, storage.ErrPaused) && ctx.Err() == nil {
-			log.Printf("claim task: %v", err)
-		}
-		select {
-		case <-ctx.Done():
-		case <-s.wake:
-		case <-tick.C:
-		}
-	}
-}
-
-func (s *server) stopTask(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.id == id && s.stop != nil {
-		s.stop()
-	}
 }
