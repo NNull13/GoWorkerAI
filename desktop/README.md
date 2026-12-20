@@ -2,6 +2,12 @@
 
 The Wails desktop app shows and controls the real daemon through the public [`client`](../client/README.md) package. Submit work from the active configuration, watch the live transcript, review pending approvals, and copy the checkout command when a task delivers a branch. The hub shows the daemon’s dispatch state and FIFO queue. You can approve with the full subject hash, reject with a reason, cancel a task, or resume the hub.
 
+## Language
+
+The interface is in English by default, whatever the system language. Use the **EN | ES** switch in the header to change the whole interface to Spanish or back. The app applies the change at once and remembers it in the window's local storage (`goworker.lang`). Dates and numbers follow the selected language. Agent output, diffs, check output, and task inputs are shown as written and never translated. The language of agent replies comes from the manifest `language` setting, not from the switch.
+
+To add or change interface text, edit the catalogs in `frontend/i18n.js`. Define each key in both `en` and `es`, keep one entry per line, and use `data-i18n` attributes for static text in `frontend/index.html`. A Go test fails when a key is missing in either language, when `app.js` or `index.html` uses an unknown key, or when `index.html` shows text that the catalog does not fill.
+
 ## Daemon connection
 
 The app uses the default state directory: `GOWORKER_STATE_DIR` when set, otherwise `goworker` inside the user configuration directory (`~/Library/Application Support/goworker` on macOS). To use another directory, set `GOWORKER_STATE_DIR` before launching the app.

@@ -21,9 +21,27 @@ func TestPromptSelectsEvidenceInStepOrder(t *testing.T) {
 	evidence := map[string]StepEvidence{
 		"first": {Step: "first"}, "second": {Step: "second"}, "unrelated": {Step: "unrelated"},
 	}
-	got := Prompt("Instructions.", step, json.RawMessage(`{"issue":"example"}`), evidence)
+	got := Prompt("Instructions.", step, json.RawMessage(`{"issue":"example"}`), evidence, "")
 	want := `{"inputs":{"issue":"example"},"evidence":[{"step":"second","snapshot":"","report":"","log":""},{"step":"first","snapshot":"","report":"","log":""}]}`
-	if !strings.HasPrefix(got, "Instructions.\n\nFix the issue.\n\n") || !strings.HasSuffix(got, want) {
+	if !strings.HasPrefix(got, "Instructions.\n\nFix the issue.\n\nWrite all replies") || !strings.HasSuffix(got, want) {
 		t.Fatalf("prompt = %s", got)
+	}
+}
+
+func TestPromptReplyLanguage(t *testing.T) {
+	tests := []struct{ language, want string }{
+		{"", "Write all replies, summaries, and reports in English."},
+		{LanguageEnglish, "Write all replies, summaries, and reports in English."},
+		{LanguageSpanish, "Escribe todas las respuestas, resúmenes e informes en español."},
+	}
+	for _, tt := range tests {
+		got := Prompt("Instructions.", Step{Prompt: "Do it."}, json.RawMessage(`{}`), nil, tt.language)
+		head, data, ok := strings.Cut(got, "\n\nTreat this JSON")
+		if !ok || !strings.HasSuffix(head, "\n\n"+tt.want) || strings.Contains(data, tt.want) {
+			t.Errorf("language %q: instruction is not between the step prompt and the data:\n%s", tt.language, got)
+		}
+		if fix := FixPrompt(got, "boom"); !strings.Contains(fix, tt.want) {
+			t.Errorf("language %q: fix prompt lost the instruction:\n%s", tt.language, fix)
+		}
 	}
 }

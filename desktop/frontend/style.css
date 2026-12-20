@@ -74,6 +74,19 @@ button:focus-visible, summary:focus-visible {
   font-size: 12px;
   font-weight: 600;
 }
+.masthead-tools { display: flex; align-items: center; gap: 12px; }
+.lang-switch { display: inline-flex; border: 1px solid #3a4452; border-radius: 6px; overflow: hidden; }
+.lang-switch button {
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 600 12px var(--mono);
+  cursor: pointer;
+}
+.lang-switch button + button { border-left: 1px solid #3a4452; }
+.lang-switch button[aria-pressed="true"] { background: #1d3531; color: var(--green); }
+.lang-switch button:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
 .dot { display: inline-block; flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 42px) 32px; }

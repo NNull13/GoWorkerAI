@@ -36,6 +36,12 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 		errs.add(CodeUnsupportedVersion, "apiVersion", "unsupported apiVersion %q, want %q", c.APIVersion, APIVersion)
 	}
 
+	switch c.Language {
+	case "", workflows.LanguageEnglish, workflows.LanguageSpanish:
+	default:
+		errs.add(CodeInvalidValue, "language", "unsupported language %q, want %q or %q", c.Language, workflows.LanguageEnglish, workflows.LanguageSpanish)
+	}
+
 	for _, name := range sortedKeys(c.Executables) {
 		path := joinPath("executables", name)
 		if x, ok := adapters.lookup(name); !ok || !x.AcceptsExecutable {

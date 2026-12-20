@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The desktop app is now in English by default and has an EN | ES switch in the header that changes the whole interface without a reload. The choice is remembered, and dates and numbers follow it. Agent output, diffs, and check output are shown as written.
+- Manifests accept an optional top-level `language` (`en` or `es`, default `en`). Agent prompts ask for replies in that language. `goworker init` writes a commented `language` line.
 - Workflows can set `max_fix_attempts` to retry a failed project check with a new turn informed by the check output. Approvals include the attempts in execution order.
 - The desktop app now submits work from workflow forms, streams the transcript, shows approval diffs and check results, and copies the checkout command for delivered branches.
 - Added a resumable audit feed and a hub status endpoint. `goworker watch` now streams task events and live output as JSON lines.

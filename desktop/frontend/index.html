@@ -4,40 +4,47 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
-    <title>GoWorkerAI</title>
+    <title data-i18n="doc.title">GoWorkerAI</title>
     <link rel="stylesheet" href="./style.css">
+    <script defer src="./i18n.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>
     <header class="masthead">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
-      <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span>Live <span aria-hidden="true">·</span> Daemon</span>
+      <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
+      <div class="masthead-tools">
+        <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span><span data-i18n="header.live">Live</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
+        <div class="lang-switch" role="group" data-i18n-aria-label="lang.group">
+          <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
+          <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
+        </div>
+      </div>
     </header>
     <main>
       <div class="overview-heading">
-        <h1>Worker hub</h1>
+        <h1 data-i18n="overview.title">Worker hub</h1>
         <p id="snapshot-time"></p>
       </div>
-      <p class="load-status" id="load-status" role="status">Connecting to the daemon…</p>
+      <p class="load-status" id="load-status" role="status" data-i18n="load.connecting">Connecting to the daemon…</p>
       <div id="workspace" hidden>
-        <dl class="hub-stats" aria-label="Hub state">
-          <div class="stat"><dt>Hub state</dt><dd id="hub-state"></dd><dd class="stat-note" id="hub-revision"></dd><dd class="stat-actions"><button type="button" id="resume-button" class="action-button action-primary" hidden>Resume hub</button></dd></div>
-          <div class="stat"><dt>Worker slot</dt><dd id="worker-slot"></dd><dd class="stat-note" id="worker-note"></dd></div>
-          <div class="stat"><dt>FIFO queue</dt><dd id="queue-count"></dd><dd class="stat-note" id="queue-note"></dd></div>
-          <div class="stat"><dt>Pending approvals</dt><dd id="approval-count"></dd><dd class="stat-note" id="approval-note"></dd></div>
+        <dl class="hub-stats" data-i18n-aria-label="hub.state">
+          <div class="stat"><dt data-i18n="hub.state">Hub state</dt><dd id="hub-state"></dd><dd class="stat-note" id="hub-revision"></dd><dd class="stat-actions"><button type="button" id="resume-button" class="action-button action-primary" hidden data-i18n="hub.resume">Resume hub</button></dd></div>
+          <div class="stat"><dt data-i18n="worker.slot">Worker slot</dt><dd id="worker-slot"></dd><dd class="stat-note" id="worker-note"></dd></div>
+          <div class="stat"><dt data-i18n="queue.stat">FIFO queue</dt><dd id="queue-count"></dd><dd class="stat-note" id="queue-note"></dd></div>
+          <div class="stat"><dt data-i18n="approvals.stat">Pending approvals</dt><dd id="approval-count"></dd><dd class="stat-note" id="approval-note"></dd></div>
         </dl>
 
         <details class="submit-panel panel" open>
-          <summary>Submit work</summary>
-          <p class="empty" id="submit-empty" hidden>Publish a configuration to submit work.</p>
+          <summary data-i18n="submit.title">Submit work</summary>
+          <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
           <form id="submit-form" hidden>
             <div class="submit-selectors">
-              <label class="form-field"><span>Workflow</span><select id="submit-workflow"></select></label>
-              <label class="form-field"><span>Project</span><select id="submit-project"></select></label>
-              <label class="form-field"><span>Idempotency key (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label>
+              <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow"></select></label>
+              <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
+              <label class="form-field"><span data-i18n="submit.key">Idempotency key (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label>
             </div>
             <div id="submit-inputs" class="submit-fields"></div>
-            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button">Submit task</button><p id="submit-feedback" role="status"></p></div>
+            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button" data-i18n="submit.button">Submit task</button><p id="submit-feedback" role="status"></p></div>
           </form>
         </details>
 
@@ -45,42 +52,42 @@
         <div class="workspace-grid">
           <aside class="work-lists">
           <nav class="queue panel" aria-labelledby="queue-heading">
-            <div class="queue-heading"><h2 id="queue-heading">Task queue</h2><p id="task-count"></p></div>
+            <div class="queue-heading"><h2 id="queue-heading" data-i18n="queue.heading">Task queue</h2><p id="task-count"></p></div>
             <ol id="task-list" class="task-list"></ol>
-            <p class="empty queue-empty" id="queue-empty" hidden>No tasks in this snapshot.</p>
+            <p class="empty queue-empty" id="queue-empty" data-i18n="queue.empty" hidden>No tasks in this snapshot.</p>
           </nav>
           <nav class="queue panel" aria-labelledby="inbox-heading">
-            <div class="queue-heading"><h2 id="inbox-heading">Approval inbox</h2></div>
+            <div class="queue-heading"><h2 id="inbox-heading" data-i18n="inbox.heading">Approval inbox</h2></div>
             <ol id="approval-inbox" class="task-list"></ol>
-            <p class="empty queue-empty" id="inbox-empty" hidden>No pending approvals.</p>
+            <p class="empty queue-empty" id="inbox-empty" data-i18n="inbox.empty" hidden>No pending approvals.</p>
           </nav>
           </aside>
 
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
-              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden>Cancel task</button></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button></div>
               <dl id="task-meta" class="task-meta"></dl>
               <p id="task-reason" class="task-reason" hidden></p>
               <div id="failed-step"></div>
               <div class="task-delivery" id="task-delivery" hidden>
-                <span>Delivered branch</span> <code id="delivery-branch"></code>
-                <button type="button" id="copy-checkout" class="action-button">Copy checkout command</button>
+                <span data-i18n="task.delivered_branch">Delivered branch</span> <code id="delivery-branch"></code>
+                <button type="button" id="copy-checkout" class="action-button" data-i18n="task.copy_checkout">Copy checkout command</button>
               </div>
             </header>
             <div class="task-body">
               <section class="timeline-section" aria-labelledby="timeline-heading">
-                <div class="section-heading"><h3 id="timeline-heading">Agent transcript</h3></div>
-                <ol class="transcript" id="transcript-list" tabindex="0" aria-label="Agent transcript"></ol>
-                <p class="empty" id="transcript-empty">No agent output yet.</p>
+                <div class="section-heading"><h3 id="timeline-heading" data-i18n="transcript.heading">Agent transcript</h3></div>
+                <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
+                <p class="empty" id="transcript-empty" data-i18n="transcript.empty">No agent output yet.</p>
                 <details class="audit">
-                  <summary>Event timeline <span id="event-count"></span></summary>
+                  <summary><span data-i18n="events.summary">Event timeline</span> <span id="event-count"></span></summary>
                   <ol class="timeline" id="event-list"></ol>
-                  <p class="empty" id="events-empty" hidden>No events recorded for this task.</p>
+                  <p class="empty" id="events-empty" data-i18n="events.empty" hidden>No events recorded for this task.</p>
                 </details>
               </section>
               <section class="approval-section" aria-labelledby="approval-heading">
-                <div class="section-heading"><h3 id="approval-heading">Approval</h3><span id="approval-status"></span></div>
+                <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Approval</h3><span id="approval-status"></span></div>
                 <div id="approval-detail"></div>
               </section>
             </div>

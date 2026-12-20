@@ -14,6 +14,7 @@ import (
 // timeouts take their defaults, as in normalization. c is not modified.
 func (c configDTO) Catalog() (workflows.Catalog, error) {
 	cat := workflows.Catalog{
+		Language:    c.Language,
 		Executables: maps.Clone(c.Executables),
 		Projects:    make(map[string]workflows.Project, len(c.Projects)),
 		Profiles:    make(map[string]workflows.Profile, len(c.Profiles)),
