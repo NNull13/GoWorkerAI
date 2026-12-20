@@ -11,10 +11,11 @@ Argv, as built by the `codex` adapter (`internal/adapters/agents/codex`):
     codex -a never exec --json --sandbox {read-only|workspace-write} -
 
 The prompt was piped on stdin. The environment was cleared (`env -i`) and only
-PATH, HOME, USER, LOGNAME, LANG and TMPDIR were set, matching the runner's
+PATH, HOME, USER, LOGNAME, LANG and TMPDIR were set, matching the environment
+allowlist of `internal/platform/process`; these six are a subset of that
 allowlist. The working directory was a scratch Git repository holding a Go
 module with a failing test (`Add` returns `a - b`). Secrets, request and ray
-ids, timestamps and home paths were scrubbed.
+ids, timestamps, quota reset times (`<RESET_TIME>`) and home paths were scrubbed.
 
 ## Fixtures
 

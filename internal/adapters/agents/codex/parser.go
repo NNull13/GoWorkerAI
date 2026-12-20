@@ -57,7 +57,7 @@ func (p *parser) line(line []byte, tooLong bool) {
 	var ev event
 	if json.Unmarshal(line, &ev) != nil || ev.Type == "" {
 		p.bad++
-		p.emit(runtime.AgentEvent{Kind: runtime.EventMessage, Text: string(line)})
+		p.emit(runtime.AgentEvent{Kind: runtime.EventMessage, Text: raw(line)})
 		return
 	}
 	p.events++
@@ -73,7 +73,7 @@ func (p *parser) line(line []byte, tooLong bool) {
 			p.emit(runtime.AgentEvent{Kind: runtime.EventMessage, Text: ev.Item.Text})
 			return
 		}
-		p.emit(runtime.AgentEvent{Kind: runtime.EventMessage, Text: string(line)})
+		p.emit(runtime.AgentEvent{Kind: runtime.EventMessage, Text: raw(line)})
 	case "turn.started":
 	case "turn.completed":
 		p.completed, p.failure = true, ""
@@ -84,14 +84,22 @@ func (p *parser) line(line []byte, tooLong bool) {
 		}
 		p.emit(runtime.AgentEvent{Kind: runtime.EventError, Text: p.failure})
 	case "error":
+		// T-004.2 decides whether "Reconnecting… n/5" errors and item.type
+		// "error" items count as failures; today every error event does.
 		p.failure = "error event"
 		if ev.Message != "" {
 			p.failure = ev.Message
 		}
 		p.emit(runtime.AgentEvent{Kind: runtime.EventError, Text: p.failure})
 	default:
-		p.emit(runtime.AgentEvent{Kind: runtime.EventMessage, Text: string(line)})
+		p.emit(runtime.AgentEvent{Kind: runtime.EventMessage, Text: raw(line)})
 	}
+}
+
+// raw returns line as event text, bounded so one event cannot carry a whole
+// 256 KiB line.
+func raw(line []byte) string {
+	return process.Clip(string(line), process.TailLimit)
 }
 
 func (p *parser) ok() bool { return p.completed && p.failure == "" }

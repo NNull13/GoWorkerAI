@@ -31,6 +31,18 @@ func TestTailAndClip(t *testing.T) {
 	}
 }
 
+func TestClipSmallLimits(t *testing.T) {
+	for _, n := range []int{-5, 0, 1, 2, 3, 4} {
+		got := Clip(strings.Repeat("é", 10), n)
+		if len(got) > max(n, 0) || !utf8.ValidString(got) {
+			t.Errorf("Clip(n=%d) = %q", n, got)
+		}
+	}
+	if got := Clip("abcdef", 2); got != "ef" {
+		t.Errorf("Clip(abcdef, 2) = %q", got)
+	}
+}
+
 func TestLinesChunkedAndLong(t *testing.T) {
 	var got []string
 	long := 0

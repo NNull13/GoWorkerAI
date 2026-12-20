@@ -61,6 +61,9 @@ func TestRegistry(t *testing.T) {
 // that succeeds, one that runs until stopped, and one with large output.
 type harness struct {
 	ok, hang, big func(t *testing.T) runtime.Agent
+	events        int  // events the ok agent emits
+	process       bool // runs a child process, so the raw log is capped
+	noUsage       bool // reports no usage: no usage event and Usage.Known false
 }
 
 func mustCommand(t *testing.T, mode string) runtime.Agent {
@@ -81,6 +84,7 @@ func mustCodex(t *testing.T, mode string) runtime.Agent {
 
 var harnesses = map[string]harness{
 	Fake: {
+		events: len(fake.FullScript()),
 		ok: func(*testing.T) runtime.Agent {
 			return fake.New(fake.Config{Events: fake.FullScript(), SessionID: "fake-session"})
 		},
@@ -90,11 +94,13 @@ var harnesses = map[string]harness{
 		},
 	},
 	Command: {
+		events: 1, process: true, noUsage: true,
 		ok:   func(t *testing.T) runtime.Agent { return mustCommand(t, "echo") },
 		hang: func(t *testing.T) runtime.Agent { return mustCommand(t, "sleep") },
 		big:  func(t *testing.T) runtime.Agent { return mustCommand(t, "spam-big") },
 	},
 	Codex: {
+		events: 3, process: true, noUsage: true,
 		ok:   func(t *testing.T) runtime.Agent { return mustCodex(t, "codex-ok") },
 		hang: func(t *testing.T) runtime.Agent { return mustCodex(t, "sleep") },
 		big:  func(t *testing.T) runtime.Agent { return mustCodex(t, "spam-big") },
@@ -109,7 +115,7 @@ func TestContract(t *testing.T) {
 			t.Fatalf("adapter %q has no contract harness", name)
 		}
 		t.Run(name, func(t *testing.T) {
-			t.Run("events and result", func(t *testing.T) { contractEvents(t, h.ok(t)) })
+			t.Run("events and result", func(t *testing.T) { contractEvents(t, h, h.ok(t)) })
 			t.Run("nil sink", func(t *testing.T) {
 				if _, err := h.ok(t).Run(context.Background(), step(t), nil); err != nil {
 					t.Fatal(err)
@@ -128,7 +134,8 @@ func TestContract(t *testing.T) {
 				time.AfterFunc(300*time.Millisecond, cancel)
 				start := time.Now()
 				_, err := h.hang(t).Run(ctx, step(t), nil)
-				if !errors.Is(err, context.Canceled) || errors.Is(err, runtime.ErrUncertain) {
+				if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+					errors.Is(err, runtime.ErrUncertain) {
 					t.Fatalf("err = %v", err)
 				}
 				if d := time.Since(start); d > 10*time.Second {
@@ -139,7 +146,8 @@ func TestContract(t *testing.T) {
 				s := step(t)
 				s.Timeout = 300 * time.Millisecond
 				_, err := h.hang(t).Run(context.Background(), s, nil)
-				if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrUncertain) {
+				if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+					errors.Is(err, runtime.ErrUncertain) {
 					t.Fatalf("err = %v", err)
 				}
 			})
@@ -148,8 +156,9 @@ func TestContract(t *testing.T) {
 				s.LogPath = filepath.Join(t.TempDir(), "run.log")
 				events := 0
 				res, _ := h.big(t).Run(context.Background(), s, func(runtime.AgentEvent) { events++ })
-				if len(res.Output) > process.OutputLimit || len(res.Message) > process.OutputLimit {
-					t.Fatalf("output %d bytes, message %d bytes", len(res.Output), len(res.Message))
+				if res.Output == "" || len(res.Output) > process.OutputLimit || len(res.Message) > process.TailLimit {
+					t.Fatalf("output %d bytes (limit %d), message %d bytes (limit %d)",
+						len(res.Output), process.OutputLimit, len(res.Message), process.TailLimit)
 				}
 				info, err := os.Stat(s.LogPath)
 				if err != nil {
@@ -157,6 +166,15 @@ func TestContract(t *testing.T) {
 				}
 				if info.Mode().Perm() != 0o600 || info.Size() > process.DefaultLogLimit+512 {
 					t.Fatalf("log mode %v, %d bytes", info.Mode().Perm(), info.Size())
+				}
+				if h.process {
+					log, err := os.ReadFile(s.LogPath)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(string(log), "[log truncated]") {
+						t.Fatal("capped log lacks the truncation marker")
+					}
 				}
 			})
 		})
@@ -167,7 +185,7 @@ func step(t *testing.T) runtime.AgentStep {
 	return runtime.AgentStep{Workspace: t.TempDir(), Prompt: "contract"}
 }
 
-func contractEvents(t *testing.T, a runtime.Agent) {
+func contractEvents(t *testing.T, h harness, a runtime.Agent) {
 	var (
 		events   []runtime.AgentEvent
 		returned atomic.Bool
@@ -194,8 +212,8 @@ func contractEvents(t *testing.T, a runtime.Agent) {
 	if late.Load() != 0 || overlap.Load() {
 		t.Fatalf("sink called after return (%d) or concurrently (%v)", late.Load(), overlap.Load())
 	}
-	if len(events) == 0 || res.Message == "" {
-		t.Fatalf("no events or message: %+v", res)
+	if len(events) != h.events || res.Message == "" || res.Output == "" {
+		t.Fatalf("%d events (want %d), message %q, output %q", len(events), h.events, res.Message, res.Output)
 	}
 
 	valid := runtime.AgentEventKinds()
@@ -206,6 +224,10 @@ func contractEvents(t *testing.T, a runtime.Agent) {
 			t.Fatalf("unknown kind %q", e.Kind)
 		}
 		switch e.Kind {
+		case runtime.EventUsage:
+			if h.noUsage && e.Usage.Known {
+				t.Errorf("adapter reports no usage but emitted %+v", e.Usage)
+			}
 		case runtime.EventSession:
 			if sawOther {
 				t.Errorf("session event after other events")
@@ -223,6 +245,9 @@ func contractEvents(t *testing.T, a runtime.Agent) {
 	}
 	if res.SessionID != "" && !sawSession {
 		t.Errorf("session %q not announced by a session event", res.SessionID)
+	}
+	if h.noUsage && res.Usage.Known {
+		t.Errorf("adapter reports no usage but returned %+v", res.Usage)
 	}
 	if u := res.Usage; !u.Known && (u != runtime.Usage{}) {
 		t.Errorf("unknown usage carries values: %+v", u)

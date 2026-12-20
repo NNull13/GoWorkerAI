@@ -111,7 +111,13 @@ type result struct {
 func run(t *testing.T, ctx context.Context, s Spec) (result, error) {
 	t.Helper()
 	if s.TermGrace == 0 {
-		s.TermGrace, s.KillWait, s.PipeDelay = 200*time.Millisecond, 3*time.Second, 200*time.Millisecond
+		s.TermGrace = 200 * time.Millisecond
+	}
+	if s.KillWait == 0 {
+		s.KillWait = 3 * time.Second
+	}
+	if s.PipeDelay == 0 {
+		s.PipeDelay = 200 * time.Millisecond
 	}
 	c := NewCapture(nil, nil)
 	s.Stdout, s.Stderr = c.Stdout(), c.Stderr()

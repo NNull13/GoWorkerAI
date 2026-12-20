@@ -58,10 +58,18 @@ func (t *Tail) String() string {
 	return s
 }
 
-// Clip keeps the last bytes of s so that the result fits in n bytes.
+// Clip keeps the last bytes of s so that the result fits in n bytes. When n
+// cannot hold the ellipsis, it keeps only the last n bytes without it; a
+// non-positive n yields an empty string.
 func Clip(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	if n <= 0 {
+		return ""
+	}
+	if n < len(ellipsis) {
+		return strings.ToValidUTF8(s[len(s)-n:], "")
 	}
 	return ellipsis + strings.ToValidUTF8(s[len(s)-(n-len(ellipsis)):], "")
 }
@@ -92,6 +100,7 @@ func OpenLog(path string, limit int64) (*Log, error) {
 }
 
 // Write appends p until the limit, then records a single truncation marker.
+// A nil *Log discards p.
 func (l *Log) Write(p []byte) {
 	if l == nil || l.cut {
 		return
@@ -106,7 +115,7 @@ func (l *Log) Write(p []byte) {
 	}
 }
 
-// Close appends the final status and closes the file.
+// Close appends the final status and closes the file. A nil *Log is a no-op.
 func (l *Log) Close(status string) {
 	if l == nil {
 		return
@@ -158,6 +167,8 @@ type stream struct {
 	stderr bool
 }
 
+// Write records p under the Capture's lock. It never fails and reports
+// len(p), even after Finish, when p is discarded.
 func (s stream) Write(p []byte) (int, error) {
 	c := s.c
 	c.mu.Lock()
@@ -214,7 +225,7 @@ type Lines struct {
 // surrounding white space trimmed. The slice is only valid during the call.
 func NewLines(fn func(line []byte, tooLong bool)) *Lines { return &Lines{fn: fn} }
 
-// Write consumes b.
+// Write consumes b and reports each completed line to the splitter's callback.
 func (l *Lines) Write(b []byte) {
 	for len(b) > 0 {
 		i := bytes.IndexByte(b, '\n')
