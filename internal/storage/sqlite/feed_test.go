@@ -135,9 +135,9 @@ func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := []tasks.Event{
-		{Kind: storage.CheckFailed, Step: 1, Data: []byte(`{"step":"check"}`)},
-		{Kind: storage.FixAttemptStarted, Step: 0, Data: []byte(`{"step":"implement","attempt":1}`)},
-		{Kind: storage.FixAttemptCompleted, Step: 0, Data: []byte(`{"step":"implement"}`)},
+		{Kind: tasks.CheckFailed, Step: 1, Data: []byte(`{"step":"check"}`)},
+		{Kind: tasks.FixAttemptStarted, Step: 0, Data: []byte(`{"step":"implement","attempt":1}`)},
+		{Kind: tasks.FixAttemptCompleted, Step: 0, Data: []byte(`{"step":"implement"}`)},
 	}
 	if err := s.RecordAgentEvents(ctx, task.ID, task.AttemptID, events); err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
 	if err != nil || stored.Status != tasks.Running || stored.Step != 1 {
 		t.Fatalf("task after observations = %+v, %v", stored, err)
 	}
-	recorded, err := s.Events(ctx, task.ID, storage.CheckFailed, storage.FixAttemptStarted, storage.FixAttemptCompleted)
+	recorded, err := s.Events(ctx, task.ID, tasks.CheckFailed, tasks.FixAttemptStarted, tasks.FixAttemptCompleted)
 	if err != nil || len(recorded) != len(events) {
 		t.Fatalf("recorded observations = %+v, %v", recorded, err)
 	}

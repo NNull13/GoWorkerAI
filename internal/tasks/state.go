@@ -138,7 +138,14 @@ type EventKind string
 
 // Audit events other than task status changes.
 const (
-	StepCompleted      EventKind = "step_completed"
+	StepCompleted EventKind = "step_completed"
+	// CheckFailed records a failed check without advancing the step cursor.
+	CheckFailed EventKind = "check_failed"
+	// FixAttemptStarted records a retry of the preceding step without advancing the cursor.
+	FixAttemptStarted EventKind = "fix_attempt_started"
+	// FixAttemptCompleted records a finished retry without advancing the step cursor.
+	FixAttemptCompleted EventKind = "fix_attempt_completed"
+
 	ApprovalApproved   EventKind = "approval_approved"
 	ApprovalRejected   EventKind = "approval_rejected"
 	ApprovalExpired    EventKind = "approval_expired"

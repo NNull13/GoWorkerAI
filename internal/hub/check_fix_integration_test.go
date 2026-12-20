@@ -128,8 +128,8 @@ func TestCheckFixLoopReachesApprovalWithOrderedEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	events, err := db.Events(ctx, task.ID, tasks.StepCompleted, storage.CheckFailed, storage.FixAttemptStarted, storage.FixAttemptCompleted)
-	wantKinds := []tasks.EventKind{tasks.StepCompleted, storage.CheckFailed, storage.FixAttemptStarted, storage.FixAttemptCompleted, tasks.StepCompleted}
+	events, err := db.Events(ctx, task.ID, tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptStarted, tasks.FixAttemptCompleted)
+	wantKinds := []tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptStarted, tasks.FixAttemptCompleted, tasks.StepCompleted}
 	if err != nil || len(events) != len(wantKinds) {
 		t.Fatalf("step events = %+v, %v", events, err)
 	}
@@ -158,9 +158,9 @@ func TestCheckFixLoopExhaustionReportsLastCheck(t *testing.T) {
 		!strings.Contains(failed.Reason, "check: still broken") || strings.Contains(failed.Reason, "check: broken") {
 		t.Fatalf("failed task = %+v", failed)
 	}
-	events, err := db.Events(t.Context(), task.ID, storage.CheckFailed, storage.FixAttemptStarted)
-	if err != nil || len(events) != 3 || events[0].Kind != storage.CheckFailed ||
-		events[1].Kind != storage.FixAttemptStarted || events[2].Kind != storage.CheckFailed {
+	events, err := db.Events(t.Context(), task.ID, tasks.CheckFailed, tasks.FixAttemptStarted)
+	if err != nil || len(events) != 3 || events[0].Kind != tasks.CheckFailed ||
+		events[1].Kind != tasks.FixAttemptStarted || events[2].Kind != tasks.CheckFailed {
 		t.Fatalf("retry observations = %+v, %v", events, err)
 	}
 	if approvals, err := db.Approvals(t.Context()); err != nil || len(approvals) != 0 {
@@ -182,8 +182,8 @@ func TestCancelDuringCheckFixLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForStatus(t, db, task.ID, tasks.Cancelled)
-	events, err := db.Events(ctx, task.ID, storage.CheckFailed, storage.FixAttemptStarted, storage.FixAttemptCompleted)
-	if err != nil || len(events) != 2 || events[0].Kind != storage.CheckFailed || events[1].Kind != storage.FixAttemptStarted {
+	events, err := db.Events(ctx, task.ID, tasks.CheckFailed, tasks.FixAttemptStarted, tasks.FixAttemptCompleted)
+	if err != nil || len(events) != 2 || events[0].Kind != tasks.CheckFailed || events[1].Kind != tasks.FixAttemptStarted {
 		t.Fatalf("retry observations = %+v, %v", events, err)
 	}
 }

@@ -59,11 +59,11 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 			switch event.Kind {
 			case tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange,
 				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession:
-			case storage.FixAttemptStarted:
+			case tasks.FixAttemptStarted:
 				if task.Status == tasks.Cancelling {
 					return storage.ErrCancelRequested
 				}
-			case storage.CheckFailed, storage.FixAttemptCompleted:
+			case tasks.CheckFailed, tasks.FixAttemptCompleted:
 				// Evidence includes artifact paths and a summary that can expand during JSON escaping.
 				limit = 64 << 10
 			default:

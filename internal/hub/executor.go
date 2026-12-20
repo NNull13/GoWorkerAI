@@ -127,7 +127,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 					return executionFailure(err), err
 				}
 			}
-			if err := s.recordStepObservation(ctx, task, storage.CheckFailed, index, failed); err != nil {
+			if err := s.recordStepObservation(ctx, task, tasks.CheckFailed, index, failed); err != nil {
 				return executionFailure(err), err
 			}
 			if !retry {
@@ -141,14 +141,14 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				Step    string `json:"step"`
 				Attempt int    `json:"attempt"`
 			}{fixStep.ID, attempt}
-			if err := s.recordStepObservation(ctx, task, storage.FixAttemptStarted, index-1, started); err != nil {
+			if err := s.recordStepObservation(ctx, task, tasks.FixAttemptStarted, index-1, started); err != nil {
 				return executionFailure(err), err
 			}
 			fix, fixErr := runStep(fixStep, index-1, attempt, failed.Output)
 			if fixErr != nil {
 				return executionFailure(fixErr), fixErr
 			}
-			if err := s.recordStepObservation(ctx, task, storage.FixAttemptCompleted, index-1, fix); err != nil {
+			if err := s.recordStepObservation(ctx, task, tasks.FixAttemptCompleted, index-1, fix); err != nil {
 				return executionFailure(err), err
 			}
 			evidence.add(fix)
@@ -327,7 +327,7 @@ func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, ti
 }
 
 func (s *Hub) restore(ctx context.Context, id string) (executionEvidence, *tasks.Subject[workflows.StepEvidence], error) {
-	events, err := s.db.Events(ctx, id, tasks.StepCompleted, storage.CheckFailed, storage.FixAttemptCompleted, tasks.ApprovalApproved, tasks.ApprovalSuperseded)
+	events, err := s.db.Events(ctx, id, tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted, tasks.ApprovalApproved, tasks.ApprovalSuperseded)
 	if err != nil {
 		return executionEvidence{}, nil, err
 	}
@@ -335,7 +335,7 @@ func (s *Hub) restore(ctx context.Context, id string) (executionEvidence, *tasks
 	var approved *tasks.Subject[workflows.StepEvidence]
 	for _, event := range events {
 		switch event.Kind {
-		case tasks.StepCompleted, storage.CheckFailed, storage.FixAttemptCompleted:
+		case tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted:
 			var step workflows.StepEvidence
 			if err := json.Unmarshal(event.Data, &step); err != nil {
 				return executionEvidence{}, nil, err
