@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/NNull13/GoWorkerAI/internal/runtime"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
 // workspaceEvidence returns the snapshot hash and the diff of the workspace against base.
-func workspaceEvidence(ctx context.Context, ws runtime.Workspace, workspace, artifacts, base string) (string, []byte, error) {
+func workspaceEvidence(ctx context.Context, ws workspaces.Workspace, workspace, artifacts, base string) (string, []byte, error) {
 	diff, err := ws.Evidence(ctx, workspace, artifacts, base)
 	if err != nil {
 		return "", nil, err

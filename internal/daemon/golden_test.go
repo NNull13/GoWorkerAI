@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
 )
@@ -25,7 +24,7 @@ func goldenConfig(t *testing.T) config.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Parse(data, agents.Specs())
+	cfg, err := config.Parse(data, testAdapters())
 	if err != nil {
 		t.Fatal(err)
 	}

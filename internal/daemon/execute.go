@@ -11,9 +11,10 @@ import (
 	"sort"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
-	"github.com/NNull13/GoWorkerAI/internal/runtime"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 )
 
 // checkAdapter names the agent that runs a project check command.
@@ -137,10 +138,10 @@ func (s *server) execute(ctx context.Context, task domain.Task, cfg config.Confi
 
 func (s *server) executeStep(ctx context.Context, cfg config.Config, project config.Project, task domain.Task, step config.Step, workspace, artifacts, base string, prior map[string]stepEvidence) (stepEvidence, error) {
 	logPath := filepath.Join(artifacts, step.ID+".log")
-	agentStep := runtime.AgentStep{Workspace: workspace, LogPath: logPath}
+	agentStep := agents.Step{Workspace: workspace, LogPath: logPath}
 	var (
 		name string
-		opts runtime.AgentOptions
+		opts agents.Options
 		err  error
 	)
 	switch step.Type {
@@ -300,7 +301,7 @@ func (s *server) cleanupTerminal(ctx context.Context) error {
 	}
 	for _, entry := range entries {
 		task, err := s.db.Get(ctx, entry.Name())
-		if errors.Is(err, runtime.ErrNotFound) {
+		if errors.Is(err, storage.ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -330,7 +331,7 @@ func (s *server) checkCancellation(ctx context.Context, id string) error {
 		return err
 	}
 	if task.Status == domain.Cancelling {
-		return runtime.ErrCancelRequested
+		return storage.ErrCancelRequested
 	}
 	return nil
 }
@@ -413,9 +414,9 @@ func authorityChanges(prior, next config.Config) []string {
 
 func executionFailure(err error) string {
 	switch {
-	case errors.Is(err, runtime.ErrUncertain):
+	case errors.Is(err, agents.ErrUncertain):
 		return domain.Interrupted
-	case errors.Is(err, context.Canceled), errors.Is(err, runtime.ErrCancelRequested):
+	case errors.Is(err, context.Canceled), errors.Is(err, storage.ErrCancelRequested):
 		return domain.Cancelled
 	default:
 		return domain.Failed

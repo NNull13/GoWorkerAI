@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 )
 
@@ -19,7 +18,7 @@ func initAndLoad(t *testing.T, root string) config.Config {
 	if err := initCommand(context.Background(), []string{"--dir", root}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	cfg, err := config.Load(filepath.Join(root, defaultManifestName), agents.Specs())
+	cfg, err := config.Load(filepath.Join(root, defaultManifestName), manifestAdapters())
 	if err != nil {
 		t.Fatalf("generated manifest does not validate: %v", err)
 	}
@@ -132,7 +131,7 @@ func TestInitForceReplacesAtomically(t *testing.T) {
 	if after.Mode().Perm() != before.Mode().Perm() {
 		t.Errorf("mode = %v, want preserved %v", after.Mode().Perm(), before.Mode().Perm())
 	}
-	if _, err := config.Load(path, agents.Specs()); err != nil {
+	if _, err := config.Load(path, manifestAdapters()); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(root)

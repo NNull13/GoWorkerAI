@@ -48,7 +48,7 @@ const (
 )
 
 // ErrUncertain means termination of a process group could not be verified.
-// Adapters translate it to runtime.ErrUncertain.
+// Adapters translate it to agents.ErrUncertain.
 var ErrUncertain = errors.New("termination could not be verified")
 
 // groupGone reports whether no process remains in the group. Tests replace it.

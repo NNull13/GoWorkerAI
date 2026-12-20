@@ -13,10 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
-	"github.com/NNull13/GoWorkerAI/internal/adapters/storage/sqlite"
-	gitworkspace "github.com/NNull13/GoWorkerAI/internal/adapters/workspace/git"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	gitworkspace "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
 )
 
 func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
@@ -390,8 +389,8 @@ func testDeps(dir string) Deps {
 			return store, nil
 		},
 		Workspace: gitworkspace.New(),
-		NewAgent:  agents.New,
-		Specs:     agents.Specs(),
+		NewAgent:  testRegistry().New,
+		Specs:     testAdapters(),
 	}
 }
 

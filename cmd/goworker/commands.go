@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 )
 
@@ -57,7 +56,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
 		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
 	}
-	cfg, err := config.Load(args[1], agents.Specs())
+	cfg, err := config.Load(args[1], manifestAdapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -73,7 +72,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
 	}
-	payload, err := cfg.Canonical(agents.Specs())
+	payload, err := cfg.Canonical(manifestAdapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -279,12 +278,12 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	var cfg config.Config
 	var err error
 	if len(args) == 1 {
-		cfg, err = config.Load(args[0], agents.Specs())
+		cfg, err = config.Load(args[0], manifestAdapters())
 	} else {
 		var active client.Revision
 		active, err = c.GetConfig(ctx)
 		if err == nil {
-			cfg, err = config.Parse(active.Data, agents.Specs())
+			cfg, err = config.Parse(active.Data, manifestAdapters())
 		}
 	}
 	if err != nil {
@@ -298,7 +297,7 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	for _, name := range profiles {
 		profile := cfg.Profiles[name]
 		version := "built-in"
-		if entry, ok := agents.Lookup(profile.Adapter); ok && entry.Version != nil {
+		if entry, ok := newRegistry().Lookup(profile.Adapter); ok && entry.Version != nil {
 			version, err = entry.Version(ctx, cfg.Executables[profile.Adapter])
 			if err != nil {
 				return fmt.Errorf("profile %s: %w", name, err)
