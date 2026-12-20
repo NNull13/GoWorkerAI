@@ -5,7 +5,7 @@ Read [AGENTS.md](../AGENTS.md) for repository rules, Go style, and commit author
 ## Setup
 
 - Install the Go toolchain declared in `go.mod`.
-- Install the agent CLI you want to test when testing Codex. The fake runner needs only Go and Git.
+- Install the agent CLI you want to test when testing Codex. The fake adapter needs only Go and Git.
 - Never place credentials in the repository or in example manifests. Use secret references (`env:NAME`).
 
 The core module path is `github.com/NNull13/GoWorkerAI`. Build the CLI with `go build ./cmd/goworker` from a checkout. The module path also lets independent clients import public packages from this repository.

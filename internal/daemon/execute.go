@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
-	"github.com/NNull13/GoWorkerAI/internal/runner"
 	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
@@ -136,27 +136,35 @@ func (s *server) execute(ctx context.Context, task domain.Task, cfg config.Confi
 
 func executeStep(ctx context.Context, cfg config.Config, project config.Project, task domain.Task, step config.Step, workspace, artifacts, base string, prior map[string]stepEvidence) (stepEvidence, error) {
 	logPath := filepath.Join(artifacts, step.ID+".log")
-	spec := runner.Spec{Workspace: workspace, LogPath: logPath}
+	agentStep := runtime.AgentStep{Workspace: workspace, LogPath: logPath}
+	var (
+		name string
+		opts agents.Options
+	)
 	switch step.Type {
 	case "agent":
 		profile := cfg.Profiles[step.Profile]
-		spec.Adapter = profile.Adapter
-		spec.Executable = cfg.Executables[profile.Adapter]
-		spec.Model = profile.Model
-		spec.Shell = profile.Native.Shell
-		if profile.Adapter == config.AdapterCodex && spec.Shell == config.ShellWorkspace {
-			spec.Shell = "workspace-write"
+		name = profile.Adapter
+		opts.Executable = cfg.Executables[profile.Adapter]
+		agentStep.Model = profile.Model
+		agentStep.Sandbox = profile.Native.Shell
+		if profile.Adapter == config.AdapterCodex && agentStep.Sandbox == config.ShellWorkspace {
+			agentStep.Sandbox = "workspace-write"
 		}
-		spec.Timeout = duration(profile.Timeout, 20*time.Minute)
-		spec.Prompt = prompt(profile.Instructions, step, task.Inputs, prior)
+		agentStep.Timeout = duration(profile.Timeout, 20*time.Minute)
+		agentStep.Prompt = prompt(profile.Instructions, step, task.Inputs, prior)
 	case "check":
-		spec.Adapter = "command"
-		spec.Argv = project.Check.Argv
-		spec.Timeout = duration(project.Check.Timeout, 5*time.Minute)
+		name = agents.Command
+		opts.Argv = project.Check.Argv
+		agentStep.Timeout = duration(project.Check.Timeout, 5*time.Minute)
 	default:
 		return stepEvidence{}, fmt.Errorf("unsupported step type %q", step.Type)
 	}
-	result, err := runner.Run(ctx, spec)
+	agent, err := agents.New(name, opts)
+	if err != nil {
+		return stepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
+	}
+	result, err := agent.Run(ctx, agentStep, nil)
 	if err != nil {
 		return stepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
@@ -398,7 +406,7 @@ func authorityChanges(prior, next config.Config) []string {
 
 func executionFailure(err error) string {
 	switch {
-	case errors.Is(err, runner.ErrUncertain):
+	case errors.Is(err, runtime.ErrUncertain):
 		return domain.Interrupted
 	case errors.Is(err, context.Canceled), errors.Is(err, runtime.ErrCancelRequested):
 		return domain.Cancelled

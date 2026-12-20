@@ -13,9 +13,10 @@ The root module also contains the legacy entry point and `app/` packages. Keep v
 | `internal/daemon` | Socket handlers, scheduler, execution, policy checks, Git workspaces, and recovery. |
 | `internal/config` | Strict YAML and JSON loading, validation, snapshots, and input validation. |
 | `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
-| `internal/runtime` | Consumer-owned runtime ports and sentinel errors. |
+| `internal/runtime` | Consumer-owned runtime ports (including `Agent` and its normalized `AgentEvent` stream) and sentinel errors. |
 | `internal/adapters/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |
-| `internal/runner` | Fake runner, configured checks, Codex CLI, process supervision, and bounded output. |
+| `internal/adapters/agents` | Agent registry plus one adapter per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. |
+| `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist, and bounded output and logs shared by adapters. |
 | `desktop` | Fixture hub preview with queue, events, approval evidence, and in-memory operator actions. |
 
 - Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The daemon coordinates transitions and their side effects.
@@ -28,7 +29,7 @@ A daemon owns its private state directory through an exclusive process lock. The
 
 Apply these rules when extending the runtime.
 
-- Agent adapters launch configured local CLIs and report bounded results. Keep provider flags and output parsing in the adapter. Keep workflow decisions in the runtime. The operator CLI exposes hub commands and can expose internal actions through runtime policy.
+- Agent adapters launch configured local CLIs, stream normalized events, and report bounded results. Keep provider flags and output parsing in the adapter. Add an adapter as a folder under `internal/adapters/agents` plus one registry entry. Keep workflow decisions in the runtime. The operator CLI exposes hub commands and can expose internal actions through runtime policy.
 - Keep capabilities and context explicit per profile and step. Pass validated inputs and required prior evidence. Keep external tool and MCP access behind the configured capability boundary.
 - Route external events through normal, idempotent task admission. Keep effect payloads and results auditable. Apply the configured approval policy before dispatching protected effects and surface uncertain outcomes for reconciliation.
 
@@ -59,7 +60,7 @@ Running, cancelling, awaiting approval, and ready each occupy the single slot. A
 
 Admission pins the active immutable revision and assigns a FIFO sequence. Retrying the same normalized request with the same local idempotency key returns the original task. Reusing the key with different inputs returns a conflict.
 
-Each task uses a detached Git worktree created from the configured project. The runner starts commands with an argument vector and an allowlisted environment. It uses process groups, bounded output, deadlines, and signal escalation. The daemon keeps bounded logs and diff evidence under its state directory. It cleans up the worktree as part of completing an active attempt, or before subsequent dispatch when a waiting task terminates. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
+Each task uses a detached Git worktree created from the configured project. Agent adapters start commands with an argument vector and an allowlisted environment. It uses process groups, bounded output, deadlines, and signal escalation. The daemon keeps bounded logs and diff evidence under its state directory. It cleans up the worktree as part of completing an active attempt, or before subsequent dispatch when a waiting task terminates. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
 
 An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The daemon checks the workspace and active policy before accepting approval and rechecks both before approved work resumes. A stale hash or changed workspace returns a conflict on approval. A policy mismatch can supersede an unconsumed decision. The daemon also checks active policy before launching a task and between steps. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
 

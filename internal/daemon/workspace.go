@@ -8,7 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/runner"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 func ensureWorkspace(ctx context.Context, project, workspace string) error {
@@ -33,10 +34,11 @@ func removeWorkspace(ctx context.Context, project, workspace string) error {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) error {
-	result, err := runner.Run(ctx, runner.Spec{
-		Adapter: "command", Argv: append([]string{"git"}, args...),
-		Workspace: dir, Timeout: 30 * time.Second,
-	})
+	agent, err := agents.New(agents.Command, agents.Options{Argv: append([]string{"git"}, args...)})
+	if err != nil {
+		return fmt.Errorf("git %s: %w", args[0], err)
+	}
+	result, err := agent.Run(ctx, runtime.AgentStep{Workspace: dir, Timeout: 30 * time.Second}, nil)
 	if err != nil {
 		return fmt.Errorf("git %s: %w", args[0], err)
 	}

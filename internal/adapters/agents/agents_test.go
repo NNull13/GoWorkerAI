@@ -1,0 +1,232 @@
+//go:build unix
+
+package agents
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/agenttest"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/codex"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/command"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/fake"
+	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
+)
+
+func TestHelperProcess(t *testing.T) { agenttest.Main() }
+
+func TestRegistry(t *testing.T) {
+	if got := Names(); !slices.Equal(got, []string{"codex", "command", "fake"}) {
+		t.Fatalf("names = %v", got)
+	}
+	exe := agenttest.FakeCodex(t, "codex-ok")
+	argv := agenttest.Argv(t, "echo")
+	for _, name := range Names() {
+		opts := Options{}
+		switch name {
+		case Codex:
+			opts.Executable = exe
+		case Command:
+			opts.Argv = argv
+		}
+		if a, err := New(name, opts); err != nil || a == nil {
+			t.Errorf("New(%q) = %v, %v", name, a, err)
+		}
+	}
+	for name, opts := range map[string]Options{"shell": {}, Command: {}} {
+		if _, err := New(name, opts); err == nil {
+			t.Errorf("New(%q) accepted", name)
+		}
+	}
+	if _, err := New(Command, Options{Argv: argv, Executable: exe}); err == nil {
+		t.Error("command accepted an executable")
+	}
+	if _, err := New(Codex, Options{Argv: argv}); err == nil {
+		t.Error("codex accepted argv")
+	}
+	if _, err := New(Codex, Options{Executable: "relative"}); err == nil {
+		t.Error("codex accepted a relative executable")
+	}
+}
+
+// harness builds the three agents the contract needs from one adapter: one
+// that succeeds, one that runs until stopped, and one with large output.
+type harness struct {
+	ok, hang, big func(t *testing.T) runtime.Agent
+}
+
+func mustCommand(t *testing.T, mode string) runtime.Agent {
+	a, err := command.New(agenttest.Argv(t, mode))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func mustCodex(t *testing.T, mode string) runtime.Agent {
+	a, err := codex.New(agenttest.FakeCodex(t, mode))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+var harnesses = map[string]harness{
+	Fake: {
+		ok: func(*testing.T) runtime.Agent {
+			return fake.New(fake.Config{Events: fake.FullScript(), SessionID: "fake-session"})
+		},
+		hang: func(*testing.T) runtime.Agent { return fake.New(fake.Config{Hang: true}) },
+		big: func(*testing.T) runtime.Agent {
+			return fake.New(fake.Config{Message: strings.Repeat("x", 1<<20)})
+		},
+	},
+	Command: {
+		ok:   func(t *testing.T) runtime.Agent { return mustCommand(t, "echo") },
+		hang: func(t *testing.T) runtime.Agent { return mustCommand(t, "sleep") },
+		big:  func(t *testing.T) runtime.Agent { return mustCommand(t, "spam-big") },
+	},
+	Codex: {
+		ok:   func(t *testing.T) runtime.Agent { return mustCodex(t, "codex-ok") },
+		hang: func(t *testing.T) runtime.Agent { return mustCodex(t, "sleep") },
+		big:  func(t *testing.T) runtime.Agent { return mustCodex(t, "spam-big") },
+	},
+}
+
+// TestContract runs the same expectations against every registered adapter.
+func TestContract(t *testing.T) {
+	for _, name := range Names() {
+		h, ok := harnesses[name]
+		if !ok {
+			t.Fatalf("adapter %q has no contract harness", name)
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Run("events and result", func(t *testing.T) { contractEvents(t, h.ok(t)) })
+			t.Run("nil sink", func(t *testing.T) {
+				if _, err := h.ok(t).Run(context.Background(), step(t), nil); err != nil {
+					t.Fatal(err)
+				}
+			})
+			t.Run("canceled before start", func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				res, err := h.hang(t).Run(ctx, step(t), nil)
+				if !errors.Is(err, context.Canceled) || res.ExitCode != -1 {
+					t.Fatalf("%+v, %v", res, err)
+				}
+			})
+			t.Run("canceled while running", func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				time.AfterFunc(300*time.Millisecond, cancel)
+				start := time.Now()
+				_, err := h.hang(t).Run(ctx, step(t), nil)
+				if !errors.Is(err, context.Canceled) || errors.Is(err, runtime.ErrUncertain) {
+					t.Fatalf("err = %v", err)
+				}
+				if d := time.Since(start); d > 10*time.Second {
+					t.Fatalf("took %s", d)
+				}
+			})
+			t.Run("timeout", func(t *testing.T) {
+				s := step(t)
+				s.Timeout = 300 * time.Millisecond
+				_, err := h.hang(t).Run(context.Background(), s, nil)
+				if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, runtime.ErrUncertain) {
+					t.Fatalf("err = %v", err)
+				}
+			})
+			t.Run("output limits", func(t *testing.T) {
+				s := step(t)
+				s.LogPath = filepath.Join(t.TempDir(), "run.log")
+				events := 0
+				res, _ := h.big(t).Run(context.Background(), s, func(runtime.AgentEvent) { events++ })
+				if len(res.Output) > process.OutputLimit || len(res.Message) > process.OutputLimit {
+					t.Fatalf("output %d bytes, message %d bytes", len(res.Output), len(res.Message))
+				}
+				info, err := os.Stat(s.LogPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != 0o600 || info.Size() > process.DefaultLogLimit+512 {
+					t.Fatalf("log mode %v, %d bytes", info.Mode().Perm(), info.Size())
+				}
+			})
+		})
+	}
+}
+
+func step(t *testing.T) runtime.AgentStep {
+	return runtime.AgentStep{Workspace: t.TempDir(), Prompt: "contract"}
+}
+
+func contractEvents(t *testing.T, a runtime.Agent) {
+	var (
+		events   []runtime.AgentEvent
+		returned atomic.Bool
+		late     atomic.Int32
+		running  atomic.Int32
+		overlap  atomic.Bool
+	)
+	sink := func(e runtime.AgentEvent) {
+		if returned.Load() {
+			late.Add(1)
+		}
+		if running.Add(1) != 1 {
+			overlap.Store(true)
+		}
+		events = append(events, e) // unsynchronized on purpose: the race detector checks serialization
+		running.Add(-1)
+	}
+	res, err := a.Run(context.Background(), step(t), sink)
+	returned.Store(true)
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if late.Load() != 0 || overlap.Load() {
+		t.Fatalf("sink called after return (%d) or concurrently (%v)", late.Load(), overlap.Load())
+	}
+	if len(events) == 0 || res.Message == "" {
+		t.Fatalf("no events or message: %+v", res)
+	}
+
+	valid := runtime.AgentEventKinds()
+	calls := map[string]bool{}
+	sawOther, sawSession := false, false
+	for _, e := range events {
+		if !slices.Contains(valid, e.Kind) {
+			t.Fatalf("unknown kind %q", e.Kind)
+		}
+		switch e.Kind {
+		case runtime.EventSession:
+			if sawOther {
+				t.Errorf("session event after other events")
+			}
+			sawSession = sawSession || e.SessionID == res.SessionID
+			continue
+		case runtime.EventToolCall:
+			calls[e.CallID] = true
+		case runtime.EventToolResult:
+			if !calls[e.CallID] {
+				t.Errorf("tool_result %q without a tool_call", e.CallID)
+			}
+		}
+		sawOther = true
+	}
+	if res.SessionID != "" && !sawSession {
+		t.Errorf("session %q not announced by a session event", res.SessionID)
+	}
+	if u := res.Usage; !u.Known && (u != runtime.Usage{}) {
+		t.Errorf("unknown usage carries values: %+v", u)
+	} else if !u.Cost.Known && u.Cost.MicroUSD != 0 {
+		t.Errorf("unknown cost carries a value: %+v", u)
+	}
+}
