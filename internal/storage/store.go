@@ -124,6 +124,8 @@ type Reader interface {
 	HubStatus(ctx context.Context) (HubStatus, error)
 	// UsageSince returns the attempts that started at or after since, oldest first.
 	UsageSince(ctx context.Context, since time.Time) ([]AttemptUsage, error)
+	// TaskSteps returns per-step usage rows for one task in execution order.
+	TaskSteps(ctx context.Context, id string) ([]StepUsage, error)
 }
 
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.

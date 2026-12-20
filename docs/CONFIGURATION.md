@@ -129,11 +129,14 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
 | `isolation` | no | Defaults to `none`, for manual, trusted runs. |
 | `timeout` | no | Duration for the agent process. Defaults to `30m`. |
+| `max_turns` | no | Maximum turns for one agent step (`1` to `500`). Part of the workflow authority hash. Supported only on `claude` (passes `--max-turns N` and fails the step with `turn limit reached (N)` when exceeded); rejected on `codex`, `antigravity`, and `fake` with `UNSUPPORTED` at `profiles.ID.max_turns`. |
 | `access` | no | What the agent may do in the workspace: `read_only` (default; read files, no writes, no commands), `edit` (read and write files, no commands), or `edit_and_run` (also run commands, confined to the workspace as far as the CLI can enforce). See [Access and network](#access-and-network). |
 | `network` | no | `false` (default) gives the agent's own tools and commands no network. `true` allows it. |
 | `native.mcp` | no | Reserved list of MCP servers. Omit it or leave it empty. |
 
 `native.shell` no longer exists. A manifest that sets it fails validation with `UNSUPPORTED` at `profiles.ID.native.shell` and a message that names `access`. Publishing an existing manifest therefore needs the new fields, and the authority hash of every workflow that runs an agent step changes once: `config apply` asks for `--yes`.
+
+The hub enforces a default 4 MiB output cap per agent step across all adapters. When a step's captured event stream exceeds the cap, capture stops, the process group is terminated, and the step fails with `output limit reached (N bytes)`.
 
 ### Access and network
 

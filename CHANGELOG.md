@@ -4,6 +4,9 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Exposed per-step measurement rows in `GET /tasks/{id}` as `steps` (`step`, `step_id`, `profile`, `provider`, `duration_ms`, `tokens_in`, `tokens_out`, `cost_micro_usd`, preserving `null` for unknown values) and added `TaskStep` / `Task.Steps` to the Go client.
+- Added the `max_turns` profile key (`1` to `500`, part of workflow authority) for `claude` profiles (`--max-turns N`, failing with `turn limit reached (N)` when reached); rejected with `UNSUPPORTED` at `profiles.ID.max_turns` on `codex`, `antigravity`, and `fake`.
+- Enforced a default 4 MiB per-step output cap across all adapters in the hub, stopping capture, terminating the process group, and failing the step with `output limit reached (N bytes)` when exceeded.
 - Added the informational `team:` manifest section, operator `GET /team` and `goworker team [--json]`, minimal agent `GET /agent/v1/team` and `goworker agent team` (`{name, role, description}` only), and a read-only Team tab in the desktop app (EN/ES).
 - `POST /storage/prune` and `goworker storage prune` now also delete ephemeral stream events of terminal tasks (`succeeded`, `failed`, `cancelled`) using the same age and byte-budget limits, run `PRAGMA incremental_vacuum`, record one summary `artifact_pruned` milestone event per prune, and report `events_deleted`.
 
