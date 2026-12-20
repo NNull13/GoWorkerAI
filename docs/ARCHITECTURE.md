@@ -18,7 +18,7 @@ The root module also contains the legacy entry point and `app/` packages. Keep v
 | `internal/adapters/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |
 | `internal/adapters/workspace/git` | Git worktrees, base commit, and diff evidence behind `runtime.Workspace`. |
 | `internal/adapters/agents` | Agent registry plus one adapter per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. |
-| `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist, and bounded output and logs shared by adapters. |
+| `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `runtime.ErrUncertain`, and bounded output and logs shared by adapters. It imports only the standard library. |
 | `desktop` | Fixture hub preview with queue, events, approval evidence, and in-memory operator actions. |
 
 - Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The daemon coordinates transitions and their side effects.

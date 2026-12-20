@@ -16,8 +16,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 func TestMain(m *testing.M) {
@@ -180,7 +178,10 @@ func TestEnvAllowlist(t *testing.T) {
 	t.Setenv("GH_TOKEN", "secret")
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("LC_ALL", "C")
-	r, err := run(t, context.Background(), spec(t, "env"))
+	t.Setenv("ADAPTER_HOME", t.TempDir())
+	sp := spec(t, "env")
+	sp.EnvKeys = []string{"ADAPTER_HOME"}
+	r, err := run(t, context.Background(), sp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,12 +189,12 @@ func TestEnvAllowlist(t *testing.T) {
 	for _, k := range strings.Split(r.out, "\n") {
 		keys[k] = true
 	}
-	for _, k := range []string{"PATH", "CODEX_HOME", "LC_ALL"} {
+	for _, k := range []string{"PATH", "ADAPTER_HOME", "LC_ALL"} {
 		if !keys[k] {
 			t.Errorf("missing %s in child env:\n%s", k, r.out)
 		}
 	}
-	for _, k := range []string{"OPENAI_API_KEY", "GH_TOKEN"} {
+	for _, k := range []string{"OPENAI_API_KEY", "GH_TOKEN", "CODEX_HOME"} {
 		if keys[k] {
 			t.Errorf("leaked %s to child", k)
 		}
@@ -243,7 +244,7 @@ func TestTimeoutEscalatesToKill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e := r.o.Err(); !errors.Is(e, context.DeadlineExceeded) || errors.Is(e, runtime.ErrUncertain) {
+	if e := r.o.Err(); !errors.Is(e, context.DeadlineExceeded) || errors.Is(e, ErrUncertain) {
 		t.Fatalf("err = %v", e)
 	}
 	if r.o.ExitCode() != -1 {
@@ -263,7 +264,7 @@ func TestCancelTerminatesGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e := r.o.Err(); !errors.Is(e, context.Canceled) || errors.Is(e, runtime.ErrUncertain) {
+	if e := r.o.Err(); !errors.Is(e, context.Canceled) || errors.Is(e, ErrUncertain) {
 		t.Fatalf("err = %v", e)
 	}
 	mustContain(t, r.o.Status(), "signal: terminated")
@@ -302,7 +303,7 @@ func TestUncertainWhenGroupPersists(t *testing.T) {
 	s := spec(t, "echo")
 	s.KillWait = 300 * time.Millisecond
 	r, err := run(t, context.Background(), s)
-	if err != nil || !errors.Is(r.o.Err(), runtime.ErrUncertain) {
+	if err != nil || !errors.Is(r.o.Err(), ErrUncertain) {
 		t.Fatalf("err = %v, %v", err, r.o.Err())
 	}
 	mustContain(t, r.o.Status(), "termination could not be verified")

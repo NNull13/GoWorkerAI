@@ -183,3 +183,22 @@ func TestVersion(t *testing.T) {
 		t.Fatal("--version with exit 99 accepted")
 	}
 }
+
+func TestCodexHomeReachesChildOnly(t *testing.T) {
+	t.Setenv("CODEX_HOME", "/opt/codex-home")
+	t.Setenv("OPENAI_API_KEY", "sk-test")
+	exe := filepath.Join(t.TempDir(), "codex")
+	script := "#!/bin/sh\n[ \"$CODEX_HOME\" = /opt/codex-home ] || exit 1\n[ -z \"$OPENAI_API_KEY\" ] || exit 1\n" +
+		"printf '%s\\n' '{\"type\":\"turn.completed\"}'\n"
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.Run(context.Background(), runtime.AgentStep{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+}
