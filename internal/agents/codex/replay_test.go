@@ -62,6 +62,16 @@ func TestReplayFixtures(t *testing.T) {
 			failure: "401 Unauthorized",
 			kinds:   map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 1, agents.EventError: 11},
 		},
+		// Success runs: command items and usage are still reported as raw
+		// messages until the parser maps them to tool and usage events.
+		{
+			name: "edit-success", exit: 0, session: "01a29357-7d31-7690-838c-a4a21dd85455",
+			kinds: map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 4},
+		},
+		{
+			name: "readonly-success", exit: 0, session: "01a29357-9958-7ba3-bcf1-685b4304c9c1",
+			kinds: map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 6},
+		},
 	}
 
 	files, err := filepath.Glob(prefix + "*.jsonl")
