@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
@@ -56,5 +57,21 @@ func TestExecuteStepDirectMCPMissingEnvironment(t *testing.T) {
 	_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, "", "")
 	if err == nil || !strings.Contains(err.Error(), source) || strings.Contains(err.Error(), "temporary") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestExecuteStepSkillsResolution(t *testing.T) {
+	for _, withSkill := range []bool{false, true} {
+		capture := &mcpCaptureAgent{}
+		h := New(Deps{NewAgent: func(string, agents.Options) (agents.Agent, error) { return capture, nil }})
+		profile := workflows.Profile{Adapter: "fake"}
+		if withSkill {
+			profile.Skills = []skills.Skill{{Name: "review"}}
+		}
+		cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": profile}}
+		_, _ = h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, "", "")
+		if !reflect.DeepEqual(capture.step.Skills, profile.Skills) {
+			t.Fatalf("skills: %#v", capture.step.Skills)
+		}
 	}
 }

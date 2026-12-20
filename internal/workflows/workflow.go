@@ -6,6 +6,8 @@ package workflows
 import (
 	"slices"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 )
 
 // IsolationNone runs agents directly in the task workspace.
@@ -82,6 +84,7 @@ type Profile struct {
 	// Executable is the optional absolute path bound to the adapter.
 	Executable string
 	Tools      []string
+	Skills     []skills.Skill
 }
 
 // Input declares a primitive field of a task's input payload.

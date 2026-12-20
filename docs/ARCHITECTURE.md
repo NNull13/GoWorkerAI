@@ -14,6 +14,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and single-task scheduling and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
+| `internal/skills` | Skill values, front matter validation, and private installation. |
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
 | `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, and the `Registry` that maps agent names to constructors. It imports no implementation. |
 | `internal/agents/{fake,command,codex}` | One agent per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
@@ -36,7 +37,7 @@ A daemon owns its private state directory through an exclusive process lock. It 
 
 For imports between GoWorkerAI packages, apply these rules to production code.
 
-1. Domain packages (`internal/tasks` and `internal/workflows`) may import only the Go standard library.
+1. Domain packages (`internal/tasks` and `internal/workflows`) may import only the Go standard library, except that workflows uses skill values from `internal/skills`. The skills package uses YAML for front matter.
 2. Capability packages (`internal/agents`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
 3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.

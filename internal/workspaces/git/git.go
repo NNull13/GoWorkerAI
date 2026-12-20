@@ -97,7 +97,7 @@ func (*Workspace) Evidence(ctx context.Context, path, artifacts, base string) ([
 		return nil, err
 	}
 	defer cleanup()
-	return run(ctx, path, index, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--")
+	return run(ctx, path, index, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
 }
 
 // Deliver commits the same content staged for evidence and creates a local branch.
@@ -198,7 +198,13 @@ func workspaceIndex(ctx context.Context, path, artifacts, base string) (string, 
 		cleanup()
 		return "", nil, err
 	}
-	if _, err := run(ctx, path, index, "add", "--all", "--"); err != nil {
+	if _, err := run(ctx, path, index, "add", "--all", "--", "."); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	// Restore the skill path in the temporary index even if it was tracked or
+	// the worktree exclude configuration changed during the agent run.
+	if _, err := run(ctx, path, index, "reset", "-q", base, "--", ".agents/skills"); err != nil {
 		cleanup()
 		return "", nil, err
 	}

@@ -270,6 +270,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			}
 			agentStep.MCPServers = append(agentStep.MCPServers, server)
 		}
+		agentStep.Skills = profile.Skills
 		agentStep.Model = profile.Model
 		agentStep.Access = profile.Access
 		agentStep.Network = profile.Network

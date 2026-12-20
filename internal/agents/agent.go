@@ -7,6 +7,8 @@ package agents
 import (
 	"context"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 )
 
 // EventKind names a normalized agent event.
@@ -62,17 +64,18 @@ type MCPServer struct {
 
 // Step is one unit of work for an agent.
 type Step struct {
-	Env         []string      // explicit extra environment values
-	PathPrepend []string      // directories placed first in PATH
-	MCPServers  []MCPServer   // directly granted servers
-	Workspace   string        // absolute working directory
-	Prompt      string        // instructions and task data
-	Model       string        // optional provider model name
-	Access      string        // workflows.Access* level; empty means workflows.AccessReadOnly
-	Network     bool          // whether the agent's own tools and commands may use the network
-	LogPath     string        // optional raw log, created exclusively with mode 0600 and capped
-	Timeout     time.Duration // zero means the adapter default (30 minutes)
-	Session     string        // provider session to continue after a pause; empty starts a new one
+	Env         []string       // explicit extra environment values
+	PathPrepend []string       // directories placed first in PATH
+	Skills      []skills.Skill // skills resolved from the pinned revision
+	MCPServers  []MCPServer    // directly granted servers
+	Workspace   string         // absolute working directory
+	Prompt      string         // instructions and task data
+	Model       string         // optional provider model name
+	Access      string         // workflows.Access* level; empty means workflows.AccessReadOnly
+	Network     bool           // whether the agent's own tools and commands may use the network
+	LogPath     string         // optional raw log, created exclusively with mode 0600 and capped
+	Timeout     time.Duration  // zero means the adapter default (30 minutes)
+	Session     string         // provider session to continue after a pause; empty starts a new one
 }
 
 // Result is how an agent step ended.

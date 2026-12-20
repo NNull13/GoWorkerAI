@@ -26,6 +26,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `language` | no | Language of agent replies: `en` (default) or `es`. Every agent prompt ends its instructions with a line asking for replies, summaries, and reports in that language. It does not change tools or approvals, so changing it does not need authority confirmation. |
 | `executables` | no | Optional absolute path overrides, keyed by adapter: `codex`, `claude`, and `antigravity`. |
 | `tools` | no | Tool definitions recorded with the revision. |
+| `skills` | no | Named skill folders recorded with the revision. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
@@ -62,6 +63,44 @@ profiles:
 
 Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters. Hub names are `task.submit`, `task.status`, and `task.note`. Scripts require an absolute executable, an object input schema, and an explicit `effect`; timeout defaults to 30 seconds and cannot exceed 10 minutes. Environment values must be `env:VAR` references. MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
 
+### Skills
+
+Skills are folders relative to the manifest directory. Each folder needs a
+`SKILL.md` with YAML front matter containing a `name` matching the manifest
+key and a nonempty `description` of at most 1024 characters. Names use
+lowercase letters, digits and hyphens, begin with a letter or digit, and have
+at most 64 characters. A skill can contain at most 64 regular files totaling
+256 KiB; symlinks and `..` path components are not allowed.
+
+```yaml
+skills:
+  review: {path: skills/review}
+profiles:
+  reviewer:
+    adapter: claude
+    skills: [review]
+```
+
+For example, `skills/review/SKILL.md` can contain:
+
+```markdown
+---
+name: review
+description: Review the proposed change
+---
+Check the change for correctness and report findings.
+```
+
+The CLI copies the files into the revision when applying the manifest. Later
+edits take effect only after the next apply and change workflow authority for
+profiles that use the skill. Claude Code receives a temporary plugin outside
+the workspace; Codex receives temporary files under `.agents/skills` in the
+worktree. These files are removed after the step and omitted from Git evidence.
+For Codex, Git's `extensions.worktreeConfig` is enabled when needed, and the
+step uses a temporary per-worktree excludes file. An existing worktree skill
+with the same name causes the step to fail rather than being overwritten. Skills are not delivered to
+antigravity, command, or fake providers.
+
 ### Direct MCP servers
 
 A profile grant for a `direct` MCP server configures the server in Codex or Claude Code. A grant for the server, `server.*`, or an individual `server.tool` grants the entire server; the agent CLI cannot enforce per-tool filtering. Direct calls bypass the broker and are not checked or audited by GoWorkerAI, although the agent event stream may report them. Use direct mode only for trusted servers. Config validation and apply print these warnings to stderr and include them in the JSON response without failing validation.
@@ -84,6 +123,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | --- | --- | --- |
 | `adapter` | yes | `fake`, `codex`, `claude`, or `antigravity`. The daemon supplies the accepted adapter names; the manifest format does not list them. |
 | `model` | no | Passed to Codex or Claude Code as `--model`. Omit to use the installed CLI's default. |
+| `skills` | no | Names of top-level skills granted to this profile. |
 | `instructions` | no | Inline text. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
 | `isolation` | no | Defaults to `none`, for manual, trusted runs. |
@@ -292,7 +332,7 @@ A failed validation stores nothing.
 `goworker config apply FILE --expect REVISION|none|current`:
 
 1. Validates the manifest.
-2. Reads `instructions_file` contents and stores them in the revision.
+2. Reads `instructions_file` and skill folder contents and stores them in the revision.
 3. Computes the digest of the normalized manifest.
 4. Inside one transaction, checks that the active revision equals `--expect` (`none` means no active revision), then stores the revision and makes it active.
 
@@ -300,7 +340,7 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, fix attempt limits, revision limits, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, fix attempt limits, revision limits, and approval timeout. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 ## Approval commands

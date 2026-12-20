@@ -1,7 +1,10 @@
 package manifest
 
 import (
+	"encoding/base64"
 	"path/filepath"
+
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"regexp"
 	"slices"
 	"strconv"
@@ -61,6 +64,35 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 		c.Projects[id].validate(errs, path)
 	}
 
+	checkEntries(errs, "skills", len(c.Skills))
+	for _, id := range sortedKeys(c.Skills) {
+		item := c.Skills[id]
+		path := joinPath("skills", id)
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`).MatchString(id) {
+			errs.add(CodeInvalidID, path, "invalid skill name %q", id)
+		}
+		if item.Path != "" {
+			if !filepath.IsLocal(item.Path) || strings.Contains("/"+filepath.ToSlash(item.Path)+"/", "/../") {
+				errs.add(CodeInvalidPath, path+".path", "skill path must be local and contain no ..")
+			}
+			if len(item.Files) > 0 || item.Description != "" {
+				errs.add(CodeConflict, path, "skill path and snapshot files are mutually exclusive")
+			}
+		} else {
+			value := skills.Skill{Name: id, Description: item.Description}
+			for _, f := range item.Files {
+				data, err := base64.StdEncoding.DecodeString(f.Data)
+				if err != nil {
+					errs.add(CodeInvalidValue, path, "invalid file data")
+					continue
+				}
+				value.Files = append(value.Files, skills.File{Path: f.Path, Data: data})
+			}
+			if err := skills.Validate(value); err != nil {
+				errs.add(CodeInvalidValue, path, "%v", err)
+			}
+		}
+	}
 	c.validateTools(errs)
 	checkEntries(errs, "profiles", len(c.Profiles))
 	for _, id := range sortedKeys(c.Profiles) {
@@ -79,6 +111,16 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 					}
 				}
 			}
+		}
+		seenSkills := map[string]bool{}
+		for i, name := range c.Profiles[id].Skills {
+			skillPath := indexPath(joinPath(path, "skills"), i)
+			if _, ok := c.Skills[name]; !ok {
+				errs.add(CodeInvalidValue, skillPath, "unknown skill %q", name)
+			} else if seenSkills[name] {
+				errs.add(CodeInvalidValue, skillPath, "skill %q is listed more than once", name)
+			}
+			seenSkills[name] = true
 		}
 		for i, grant := range c.Profiles[id].Tools {
 			if !c.hasGrant(grant) {
