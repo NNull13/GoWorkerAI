@@ -82,14 +82,18 @@ func (w Workflow) domain(id string) workflows.Workflow {
 		})
 	}
 	for _, s := range w.Steps {
-		out.Steps = append(out.Steps, workflows.Step{
+		step := workflows.Step{
 			ID:      s.ID,
 			Kind:    workflows.StepKind(s.Type),
 			Profile: s.Profile,
 			Prompt:  s.Prompt,
 			From:    cloneStrings(s.From),
 			Of:      cloneStrings(s.Of),
-		})
+		}
+		if s.MaxFixAttempts != nil {
+			step.MaxFixAttempts = *s.MaxFixAttempts
+		}
+		out.Steps = append(out.Steps, step)
 	}
 	return out
 }

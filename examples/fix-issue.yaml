@@ -34,7 +34,7 @@ workflows:
     inputs:
       issue: {type: string, required: true, max_bytes: 8000}
     steps:
-      - {id: implement, type: agent, profile: fake, prompt: "Fix the reported issue with the smallest correct change."}
+      - {id: implement, type: agent, profile: fake, prompt: "Fix the reported issue with the smallest correct change.", max_fix_attempts: 2}
       - {id: test, type: check}
       - {id: review, type: approval, of: [implement, test]}
 

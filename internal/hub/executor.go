@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
@@ -83,29 +84,79 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	}
 	output := attemptOutput{hub: s, task: task}
 	defer output.flushUsage(ctx)
-	for index, step := range workflow.Steps[task.Step:] {
-		if err := s.requirePolicy(ctx, task, policy); err != nil {
-			return executionFailure(err), err
-		}
-		if step.Kind == workflows.StepApproval {
-			output.flushUsage(ctx)
-			err := s.gate(ctx, task, step, cfg.ApprovalTimeout, workspace, artifacts, base, policy, evidence)
-			if err != nil {
-				return executionFailure(err), err
-			}
-			return tasks.AwaitingApproval, nil
-		}
+	runStep := func(step workflows.Step, index, fixAttempt int, checkOutput string) (workflows.StepEvidence, error) {
 		if step.From == nil {
-			for prior := task.Step + index - 1; prior >= 0; prior-- {
+			for prior := index - 1; prior >= 0; prior-- {
 				id := workflow.Steps[prior].ID
-				if _, ok := evidence[id]; ok {
+				if _, ok := evidence.latest[id]; ok {
 					step.From = []string{id}
 					break
 				}
 			}
 		}
-		stream := stepOutput{attempt: &output, id: step.ID, index: task.Step + index}
-		data, err := s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence, &stream)
+		stream := stepOutput{attempt: &output, id: step.ID, index: index}
+		return s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, checkOutput)
+	}
+	for index := task.Step; index < len(workflow.Steps); index++ {
+		step := workflow.Steps[index]
+		if err := s.requirePolicy(ctx, task, policy); err != nil {
+			return executionFailure(err), err
+		}
+		if step.Kind == workflows.StepApproval {
+			output.flushUsage(ctx)
+			err := s.gate(ctx, task, step, cfg.ApprovalTimeout, workspace, artifacts, base, policy, workflow, evidence)
+			if err != nil {
+				return executionFailure(err), err
+			}
+			return tasks.AwaitingApproval, nil
+		}
+		data, err := runStep(step, index, 0, "")
+		var fixStep workflows.Step
+		if step.Kind == workflows.StepCheck && index > 0 {
+			fixStep = workflow.Steps[index-1]
+		}
+		for attempt := 1; err != nil; attempt++ {
+			var failed *checkFailure
+			if !errors.As(err, &failed) {
+				break
+			}
+			retry := attempt <= fixStep.MaxFixAttempts
+			if retry {
+				// Keep the failed check's snapshot before the agent can change it.
+				if err := s.captureStepEvidence(ctx, workspace, artifacts, base, &failed.StepEvidence); err != nil {
+					return executionFailure(err), err
+				}
+			}
+			if err := s.recordStepObservation(ctx, task, storage.CheckFailed, index, failed); err != nil {
+				return executionFailure(err), err
+			}
+			if !retry {
+				break
+			}
+			evidence.add(failed.StepEvidence)
+			if err := s.requirePolicy(ctx, task, policy); err != nil {
+				return executionFailure(err), err
+			}
+			started := struct {
+				Step    string `json:"step"`
+				Attempt int    `json:"attempt"`
+			}{fixStep.ID, attempt}
+			if err := s.recordStepObservation(ctx, task, storage.FixAttemptStarted, index-1, started); err != nil {
+				return executionFailure(err), err
+			}
+			fix, fixErr := runStep(fixStep, index-1, attempt, failed.Output)
+			if fixErr != nil {
+				return executionFailure(fixErr), fixErr
+			}
+			if err := s.recordStepObservation(ctx, task, storage.FixAttemptCompleted, index-1, fix); err != nil {
+				return executionFailure(err), err
+			}
+			evidence.add(fix)
+			if err := s.requirePolicy(ctx, task, policy); err != nil {
+				return executionFailure(err), err
+			}
+			data, err = runStep(step, index, attempt, "")
+		}
 		if err != nil {
 			return executionFailure(err), err
 		}
@@ -116,13 +167,39 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		if err := s.db.Advance(ctx, task.ID, task.AttemptID, payload); err != nil {
 			return executionFailure(err), err
 		}
-		evidence[step.ID] = data
+		evidence.add(data)
 	}
 	return tasks.Succeeded, nil
 }
 
-func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput) (workflows.StepEvidence, error) {
-	logPath := filepath.Join(artifacts, step.ID+".log")
+type checkFailure struct {
+	workflows.StepEvidence
+	ExitCode int `json:"exit_code"`
+}
+
+func (e *checkFailure) Error() string {
+	return fmt.Sprintf("check_failed: step %s failed with exit status %d; see %s\n%s", e.Step, e.ExitCode, e.Log, e.Output)
+}
+
+func (s *Hub) recordStepObservation(ctx context.Context, task tasks.Task, kind tasks.EventKind, index int, data any) error {
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	return s.db.RecordAgentEvents(ctx, task.ID, task.AttemptID, []tasks.Event{{Kind: kind, Step: index, Data: payload}})
+}
+
+func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, checkOutput string) (workflows.StepEvidence, error) {
+	stepArtifacts := artifacts
+	if fixAttempt > 0 {
+		// A separate directory keeps retries from overwriting the original artifacts
+		// or colliding with another step ID.
+		stepArtifacts = filepath.Join(artifacts, fmt.Sprintf(".fix-%d", fixAttempt))
+		if err := os.MkdirAll(stepArtifacts, 0o700); err != nil {
+			return workflows.StepEvidence{}, err
+		}
+	}
+	logPath := filepath.Join(stepArtifacts, step.ID+".log")
 	agentStep := agents.Step{Workspace: workspace, LogPath: logPath}
 	var (
 		name string
@@ -138,6 +215,9 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
 		agentStep.Prompt = workflows.Prompt(profile.Instructions, step, task.Inputs, prior)
+		if fixAttempt > 0 {
+			agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, checkOutput)
+		}
 	case workflows.StepCheck:
 		name = checkAdapter
 		opts.Argv = project.Check.Argv
@@ -153,30 +233,83 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
+	data := workflows.StepEvidence{Step: step.ID, Log: logPath, Output: result.Output}
 	if result.ExitCode != 0 {
+		if step.Kind == workflows.StepCheck {
+			data.Output = process.Clip(data.Output, process.OutputLimit)
+			return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
+		}
 		return workflows.StepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logPath)
 	}
-	snapshot, report, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
-	if err != nil {
-		return workflows.StepEvidence{}, fmt.Errorf("capture workspace: %w", err)
-	}
-	reportPath := filepath.Join(artifacts, step.ID+".diff")
-	if err := writeArtifact(reportPath, report); err != nil {
+	if err := s.captureStepEvidence(ctx, workspace, artifacts, base, &data); err != nil {
 		return workflows.StepEvidence{}, err
 	}
-	return workflows.StepEvidence{
-		Step: step.ID, Snapshot: snapshot, Report: reportPath, Log: logPath, Output: result.Output,
-	}, nil
+	return data, nil
 }
 
-func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, timeout time.Duration, workspace, artifacts, base, policy string, observed map[string]workflows.StepEvidence) error {
+func (s *Hub) captureStepEvidence(ctx context.Context, workspace, artifacts, base string, data *workflows.StepEvidence) error {
+	snapshot, report, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
+	if err != nil {
+		return fmt.Errorf("capture workspace: %w", err)
+	}
+	reportPath := filepath.Join(filepath.Dir(data.Log), data.Step+".diff")
+	if err := writeArtifact(reportPath, report); err != nil {
+		return err
+	}
+	data.Snapshot, data.Report = snapshot, reportPath
+	return nil
+}
+
+type executionEvidence struct {
+	latest  map[string]workflows.StepEvidence
+	ordered []workflows.StepEvidence
+}
+
+func (e *executionEvidence) add(step workflows.StepEvidence) {
+	e.latest[step.Step] = step
+	e.ordered = append(e.ordered, step)
+}
+
+func (e executionEvidence) forApproval(workflow workflows.Workflow, selected []workflows.StepEvidence) []workflows.StepEvidence {
+	wanted := make(map[string]bool, len(selected))
+	for _, item := range selected {
+		wanted[item.Step] = true
+	}
+	counts := make(map[string]int)
+	for _, item := range e.ordered {
+		counts[item.Step]++
+	}
+	retried := false
+	for i, step := range workflow.Steps {
+		if step.MaxFixAttempts == 0 || counts[step.ID] < 2 {
+			continue
+		}
+		check := workflow.Steps[i+1].ID
+		if wanted[step.ID] || wanted[check] {
+			wanted[step.ID], wanted[check] = true, true
+			retried = true
+		}
+	}
+	if !retried {
+		return selected
+	}
+	var history []workflows.StepEvidence
+	for _, item := range e.ordered {
+		if wanted[item.Step] {
+			history = append(history, item)
+		}
+	}
+	return history
+}
+
+func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, timeout time.Duration, workspace, artifacts, base, policy string, workflow workflows.Workflow, observed executionEvidence) error {
 	snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
 	if err != nil {
 		return err
 	}
 	subject := tasks.Subject[workflows.StepEvidence]{Policy: policy, Snapshot: snapshot}
 	for _, id := range step.Of {
-		item, ok := observed[id]
+		item, ok := observed.latest[id]
 		if !ok {
 			return fmt.Errorf("approval evidence for step %q is missing", id)
 		}
@@ -185,6 +318,7 @@ func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, ti
 	if len(subject.Evidence) == 0 || subject.Evidence[len(subject.Evidence)-1].Snapshot != snapshot {
 		return errors.New("workspace changed after the last reviewed step; submit a new run")
 	}
+	subject.Evidence = observed.forApproval(workflow, subject.Evidence)
 	value, err := json.Marshal(subject)
 	if err != nil {
 		return err
@@ -192,37 +326,37 @@ func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, ti
 	return s.db.PauseApproval(ctx, task.ID, task.AttemptID, hashJSON(subject), value, s.now().Add(timeout))
 }
 
-func (s *Hub) restore(ctx context.Context, id string) (map[string]workflows.StepEvidence, *tasks.Subject[workflows.StepEvidence], error) {
-	events, err := s.db.Events(ctx, id, tasks.StepCompleted, tasks.ApprovalApproved, tasks.ApprovalSuperseded)
+func (s *Hub) restore(ctx context.Context, id string) (executionEvidence, *tasks.Subject[workflows.StepEvidence], error) {
+	events, err := s.db.Events(ctx, id, tasks.StepCompleted, storage.CheckFailed, storage.FixAttemptCompleted, tasks.ApprovalApproved, tasks.ApprovalSuperseded)
 	if err != nil {
-		return nil, nil, err
+		return executionEvidence{}, nil, err
 	}
-	evidence := make(map[string]workflows.StepEvidence)
+	evidence := executionEvidence{latest: make(map[string]workflows.StepEvidence)}
 	var approved *tasks.Subject[workflows.StepEvidence]
 	for _, event := range events {
 		switch event.Kind {
-		case tasks.StepCompleted:
+		case tasks.StepCompleted, storage.CheckFailed, storage.FixAttemptCompleted:
 			var step workflows.StepEvidence
 			if err := json.Unmarshal(event.Data, &step); err != nil {
-				return nil, nil, err
+				return executionEvidence{}, nil, err
 			}
-			evidence[step.Step] = step
+			evidence.add(step)
 			approved = nil
 		case tasks.ApprovalApproved:
 			var data struct {
 				ID string `json:"approval_id"`
 			}
 			if err := json.Unmarshal(event.Data, &data); err != nil {
-				return nil, nil, err
+				return executionEvidence{}, nil, err
 			}
 			row, err := s.db.Approval(ctx, data.ID)
 			if err != nil {
-				return nil, nil, err
+				return executionEvidence{}, nil, err
 			}
 			if row.State == tasks.Approved {
 				var subject tasks.Subject[workflows.StepEvidence]
 				if err := json.Unmarshal(row.Subject, &subject); err != nil {
-					return nil, nil, err
+					return executionEvidence{}, nil, err
 				}
 				approved = &subject
 			}

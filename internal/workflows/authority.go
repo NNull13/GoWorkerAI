@@ -24,6 +24,11 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 	}{cat.ApprovalTimeout.String()}}
 	for _, step := range w.Steps {
 		fields = append(fields, step.ID, step.Kind, step.Profile, step.From, step.Of)
+		if step.MaxFixAttempts != 0 {
+			fields = append(fields, struct {
+				MaxFixAttempts int `json:"max_fix_attempts,omitempty"`
+			}{step.MaxFixAttempts})
+		}
 		if step.Profile != "" {
 			profile, ok := cat.Profiles[step.Profile]
 			if !ok {

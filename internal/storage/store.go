@@ -40,6 +40,13 @@ type FeedEvent struct {
 // MaxAgentEventBytes bounds the JSON payload of a recorded agent event.
 const MaxAgentEventBytes = 4 << 10
 
+// Workflow observations written through RecordAgentEvents do not advance the cursor.
+const (
+	FixAttemptStarted   tasks.EventKind = "fix_attempt_started"
+	FixAttemptCompleted tasks.EventKind = "fix_attempt_completed"
+	CheckFailed         tasks.EventKind = "check_failed"
+)
+
 // HubStatus is a snapshot of dispatch state and the active configuration.
 type HubStatus struct {
 	Paused     bool

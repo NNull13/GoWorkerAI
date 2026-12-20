@@ -92,8 +92,8 @@ type Input struct {
 	Enum []string
 }
 
-// Step is one stage of a workflow. Agent steps use Profile, Prompt and
-// From; approval steps use Of.
+// Step is one stage of a workflow. Agent steps use Profile, Prompt, From
+// and MaxFixAttempts. Approval steps use Of.
 type Step struct {
 	ID      string
 	Kind    StepKind
@@ -103,6 +103,8 @@ type Step struct {
 	From []string
 	// Of lists earlier steps whose evidence an approval step reviews.
 	Of []string
+	// MaxFixAttempts limits retries after the next check fails. Zero disables retries.
+	MaxFixAttempts int
 }
 
 // Workflow is an ordered list of steps that may run on the listed projects.

@@ -42,6 +42,20 @@ func TestAuthorityChangesOnNetwork(t *testing.T) {
 	}
 }
 
+func TestAuthorityChangesOnMaxFixAttempts(t *testing.T) {
+	cat := authorityFixture()
+	cat.Workflows["flow"].Steps[1] = Step{ID: "check", Kind: StepCheck}
+	hashes := make(map[string]bool)
+	for _, attempts := range []int{0, 1, 2} {
+		cat.Workflows["flow"].Steps[0].MaxFixAttempts = attempts
+		hash, ok := Authority(cat, "repo", "flow")
+		if !ok || hashes[hash] {
+			t.Fatalf("authority with max_fix_attempts=%d = %q, %t", attempts, hash, ok)
+		}
+		hashes[hash] = true
+	}
+}
+
 func TestAuthorityRequiresConfiguredWorkflowProjectAndProfile(t *testing.T) {
 	cat := authorityFixture()
 	cat.Projects["other"] = Project{Root: "/other"}
