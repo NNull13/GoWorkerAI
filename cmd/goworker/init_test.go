@@ -87,7 +87,7 @@ func TestInitWritesValidManifest(t *testing.T) {
 			if err := initCommand(context.Background(), []string{"--dir", sub}); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := config.Load(filepath.Join(root, defaultManifestName))
+			cfg, err := config.Load(filepath.Join(root, defaultManifestName), knownAdapters)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +140,7 @@ func TestExamplesValidate(t *testing.T) {
 		t.Fatalf("examples = %v, %v", files, err)
 	}
 	for _, f := range files {
-		if _, err := config.Load(f); err != nil {
+		if _, err := config.Load(f, knownAdapters); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
 	}
