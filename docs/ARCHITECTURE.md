@@ -10,15 +10,17 @@ The desktop preview builds as a separate Go module with embedded fixtures.
 | --- | --- |
 | `cmd/goworker` | Composition root: builds `daemon.Deps` (store opener, Git workspace, agent registry, adapter specs) and starts the daemon. Runs local configuration checks, and translates operator requests into client calls and exit codes. |
 | `client` | Typed Go client for the Unix control socket. |
-| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. `Serve` takes its store opener, workspace, agent factory, and adapter specs as `Deps` and imports no adapter package. |
+| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. `Serve` takes its store opener, workspace, agent factory, and adapter specs as `Deps` and imports no implementation package. |
 | `internal/config` | Strict YAML and JSON loading, validation against caller-supplied adapters, snapshots, input validation, and mapping to `internal/domain/workflow`. |
 | `internal/domain/workflow` | Pure workflow, step, profile, and project types. |
 | `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
-| `internal/runtime` | Consumer-owned runtime ports (`Agent` with its normalized `AgentEvent` stream, and `Workspace`) and sentinel errors. |
-| `internal/adapters/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |
-| `internal/adapters/workspace/git` | Git worktrees, base commit, and diff evidence behind `runtime.Workspace`. |
-| `internal/adapters/agents` | Agent registry plus one adapter per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. |
-| `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `runtime.ErrUncertain`, and bounded output and logs shared by adapters. It imports only the standard library. |
+| `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, and the `Registry` that maps agent names to constructors. It imports no implementation. |
+| `internal/agents/{fake,command,codex}` | One agent per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
+| `internal/workspaces` | The `Workspace` port: isolated task files and diff evidence. |
+| `internal/workspaces/git` | Git worktrees, base commit, and diff evidence behind `workspaces.Workspace`. |
+| `internal/storage` | The `Store` port, task `Request`, and the store sentinel errors. |
+| `internal/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events behind `storage.Store`. |
+| `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `agents.ErrUncertain`, and bounded output and logs shared by adapters. It imports only the standard library. |
 | `desktop` | Fixture hub preview with queue, events, approval evidence, and in-memory operator actions. |
 
 - Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The daemon coordinates transitions and their side effects.
@@ -33,9 +35,15 @@ A daemon owns its private state directory through an exclusive process lock. The
 
 Apply these rules when extending the runtime.
 
-- Agent adapters launch configured local CLIs, stream normalized events, and report bounded results. Keep provider flags and output parsing in the adapter. Add an adapter as a folder under `internal/adapters/agents` plus one `Entry` in that package's list. The entry holds the manifest descriptor, the constructor, an optional `Version` for `doctor`, and whether manifests may name the adapter (`command` stays internal). Keep workflow decisions in the runtime. The operator CLI exposes hub commands and can expose internal actions through runtime policy.
+- Agent adapters launch configured local CLIs, stream normalized events, and report bounded results. Keep provider flags and output parsing in the adapter. Add an adapter as described in [How to add an agent](#how-to-add-an-agent). The entry holds the manifest spec, the constructor, an optional `Version` for `doctor`, and whether manifests may name the adapter (`command` stays internal). Keep workflow decisions in the runtime. The operator CLI exposes hub commands and can expose internal actions through runtime policy.
 - Keep capabilities and context explicit per profile and step. Pass validated inputs and required prior evidence. Keep external tool and MCP access behind the configured capability boundary.
 - Route external events through normal, idempotent task admission. Keep effect payloads and results auditable. Apply the configured approval policy before dispatching protected effects and surface uncertain outcomes for reconciliation.
+
+## How to add an agent
+
+1. Create a package under `internal/agents`, for example `internal/agents/mycli`. Implement `agents.Agent`: report progress as normalized `agents.Event` values, put a non-zero exit in `Result.ExitCode`, and wrap `process` errors with `agents.FromProcess`.
+2. Add one `agents.Entry` to `newRegistry` in `cmd/goworker/wiring.go`. Its `Spec` names the agent, says whether manifests may use it, and lists its shell modes. `New` builds the agent and `Version` is optional.
+3. Add the agent to the contract harness in `internal/agents/contract_test.go`. It runs the same expectations against every agent, using the fake CLIs in `internal/agents/internal/agenttest`.
 
 ## Task flow
 
