@@ -355,3 +355,34 @@ func TestHubStatusReportsTheRunningTaskBeforeWaitingOnes(t *testing.T) {
 		t.Fatalf("status with a running task = %+v, %v", status, err)
 	}
 }
+
+func TestMigrationFromVersionFourRequeuesPausedTasksThatShareAProject(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "v4.sqlite")
+	v4Store(t, path)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Schema 4 allowed paused tasks next to other open work on the same project.
+	if _, err := db.ExecContext(ctx, `INSERT INTO tasks (revision, workflow, project, inputs, signature, status, resume_at, session_id) VALUES
+		('r', 'demo', 'repo', x'7b7d', '', 'paused_quota', 1, 's3'),
+		('r', 'demo', 'solo', x'7b7d', '', 'paused_quota', 1, 's4'),
+		('r', 'demo', 'solo', x'7b7d', '', 'paused_quota', 1, 's5')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s := openTestStore(t, path)
+	want := map[string]tasks.Status{"t_0002": tasks.AwaitingApproval, "t_0003": tasks.Queued, "t_0004": tasks.PausedQuota, "t_0005": tasks.Queued}
+	for id, status := range want {
+		task, err := s.Get(ctx, id)
+		if err != nil || task.Status != status {
+			t.Errorf("%s = %s, %v; want %s", id, task.Status, err, status)
+		}
+	}
+	var session string
+	if err := s.db.QueryRowContext(ctx, "SELECT session_id FROM tasks WHERE id = 't_0003'").Scan(&session); err != nil || session != "s3" {
+		t.Errorf("requeued task session = %q, %v", session, err)
+	}
+}

@@ -204,6 +204,13 @@ CREATE UNIQUE INDEX one_pending_approval ON approvals (task_id)
 	WHERE state = 'pending';
 
 DROP INDEX one_active_task;
+-- Schema 4 let paused tasks share a project with other open work. Requeue the
+-- newer ones (they keep their session) so the per-project index can be built.
+UPDATE tasks SET status = 'queued', resume_at = NULL
+	WHERE status = 'paused_quota' AND EXISTS (
+		SELECT 1 FROM tasks other WHERE other.project = tasks.project AND other.seq <> tasks.seq
+			AND (other.status IN ('running', 'cancelling', 'awaiting_approval', 'ready')
+				OR (other.status = 'paused_quota' AND other.seq < tasks.seq)));
 CREATE UNIQUE INDEX one_running_task ON tasks ((1))
 	WHERE status IN ('running', 'cancelling');
 CREATE UNIQUE INDEX one_open_task_per_project ON tasks (project)
