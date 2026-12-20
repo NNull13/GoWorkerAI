@@ -25,10 +25,17 @@ ids, timestamps, quota reset times (`<RESET_TIME>`) and home paths were scrubbed
 | `*-readonly-usage-limit.*` | Read-only task, `read-only`. Same usage-limit failure. | 1 |
 | `*-cancel-sigterm.*` | `workspace-write` run sent SIGTERM after 2 s. Only `thread.started` and `turn.started` were emitted. | 143 |
 | `*-auth-failure.*` | `read-only`, HOME pointed at an empty directory with no credentials. Codex retries and ends with 401. | 1 |
+| `*-edit-success.*` | Edit task, `workspace-write`, in a scratch repository with one commit: create `hello.txt`. Codex edits through a shell command, so there is a `command_execution` item and no `file_change` item. | 0 |
+| `*-readonly-success.*` | Read-only task, `read-only`: list the files. Two `command_execution` items. | 0 |
 
-## Gaps
+## Success runs
 
-The ChatGPT account used for the spike was out of quota, so no run reached a
-model response. These fixtures contain no `item.*` events with real work
-(command execution, file changes, agent messages), no `turn.completed`, and no
-usage block. Re-record the edit and read-only cases when quota is available.
+The success runs were recorded later with the same argv and environment, in a
+scratch repository holding one `README.md` commit. The user name in `ls -l`
+output was replaced with `user`. They show the success path: `thread.started`
+(`thread_id`), `turn.started`, `item.started` and `item.completed` for
+`agent_message` and `command_execution` items, and `turn.completed` with
+`usage` (`input_tokens`, `cached_input_tokens`, `cache_write_input_tokens`,
+`output_tokens`, `reasoning_output_tokens`). There is no cost field. Stderr
+carries a warning that the thread asks a human for approval, even with
+`-a never`.
