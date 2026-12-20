@@ -255,3 +255,24 @@ func contractEvents(t *testing.T, h harness, a runtime.Agent) {
 		t.Errorf("unknown cost carries a value: %+v", u)
 	}
 }
+
+func TestSpecsListManifestAdaptersOnly(t *testing.T) {
+	var names []string
+	for _, spec := range Specs() {
+		names = append(names, spec.Name)
+	}
+	if !slices.Equal(names, []string{Fake, Codex}) {
+		t.Fatalf("manifest adapters = %v, want fake and codex (command stays internal)", names)
+	}
+	specs := Specs()
+	specs[1].Shells[0] = "mutated"
+	if Specs()[1].Shells[0] == "mutated" {
+		t.Fatal("Specs shares its shell slices with the registry")
+	}
+	for name, wantVersion := range map[string]bool{Fake: false, Command: false, Codex: true} {
+		e, ok := Lookup(name)
+		if !ok || (e.Version != nil) != wantVersion {
+			t.Errorf("Lookup(%q): ok=%v, has Version=%v, want %v", name, ok, e.Version != nil, wantVersion)
+		}
+	}
+}

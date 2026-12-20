@@ -13,15 +13,9 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/codex"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/daemon"
-)
-
-// Adapter names the CLI treats specially.
-const (
-	adapterFake  = "fake"
-	adapterCodex = "codex"
 )
 
 // runCommand dispatches one CLI command. globals holds the global flags the
@@ -305,8 +299,8 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	for _, name := range profiles {
 		profile := cfg.Profiles[name]
 		version := "built-in"
-		if profile.Adapter != adapterFake {
-			version, err = codex.Version(ctx, cfg.Executables[profile.Adapter])
+		if entry, ok := agents.Lookup(profile.Adapter); ok && entry.Version != nil {
+			version, err = entry.Version(ctx, cfg.Executables[profile.Adapter])
 			if err != nil {
 				return fmt.Errorf("profile %s: %w", name, err)
 			}

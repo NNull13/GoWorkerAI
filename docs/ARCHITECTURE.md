@@ -31,7 +31,7 @@ A daemon owns its private state directory through an exclusive process lock. The
 
 Apply these rules when extending the runtime.
 
-- Agent adapters launch configured local CLIs, stream normalized events, and report bounded results. Keep provider flags and output parsing in the adapter. Add an adapter as a folder under `internal/adapters/agents` plus one registry entry. Keep workflow decisions in the runtime. The operator CLI exposes hub commands and can expose internal actions through runtime policy.
+- Agent adapters launch configured local CLIs, stream normalized events, and report bounded results. Keep provider flags and output parsing in the adapter. Add an adapter as a folder under `internal/adapters/agents` plus one `Entry` in that package's list. The entry holds the manifest descriptor, the constructor, an optional `Version` for `doctor`, and whether manifests may name the adapter (`command` stays internal). Keep workflow decisions in the runtime. The operator CLI exposes hub commands and can expose internal actions through runtime policy.
 - Keep capabilities and context explicit per profile and step. Pass validated inputs and required prior evidence. Keep external tool and MCP access behind the configured capability boundary.
 - Route external events through normal, idempotent task admission. Keep effect payloads and results auditable. Apply the configured approval policy before dispatching protected effects and surface uncertain outcomes for reconciliation.
 
