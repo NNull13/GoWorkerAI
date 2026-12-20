@@ -10,11 +10,12 @@ The root module also contains the legacy entry point and `app/` packages. Keep v
 | --- | --- |
 | `cmd/goworker` | Starts the daemon, runs local configuration checks, and translates operator requests into client calls and exit codes. |
 | `client` | Typed Go client for the Unix control socket. |
-| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, Git workspaces, and recovery. |
+| `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. |
 | `internal/config` | Strict YAML and JSON loading, validation, snapshots, and input validation. |
 | `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
-| `internal/runtime` | Consumer-owned runtime ports and sentinel errors. |
+| `internal/runtime` | Consumer-owned runtime ports (including `Workspace`) and sentinel errors. |
 | `internal/adapters/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |
+| `internal/adapters/workspace/git` | Git worktrees, base commit, and diff evidence behind `runtime.Workspace`. |
 | `internal/runner` | Fake runner, configured checks, Codex CLI, process supervision, and bounded output. |
 | `desktop` | Fixture hub preview with queue, events, approval evidence, and in-memory operator actions. |
 
