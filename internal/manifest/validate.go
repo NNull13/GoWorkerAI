@@ -307,6 +307,10 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		checkID(errs, idPath, s.ID)
 	}
 
+	if s.FreshSession != nil && s.Type != StepAgent {
+		errs.add(CodeInvalidValue, joinPath(path, "fresh_session"), "fresh_session is only valid on an agent step")
+	}
+
 	if s.MaxFixAttempts != nil {
 		fixPath := joinPath(path, "max_fix_attempts")
 		if *s.MaxFixAttempts < 1 || *s.MaxFixAttempts > 5 {

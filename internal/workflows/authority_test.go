@@ -136,3 +136,16 @@ func TestAuthorityChangesOnSkills(t *testing.T) {
 		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
 	}
 }
+
+func TestAuthorityIgnoresFreshSession(t *testing.T) {
+	a, b := authorityFixture(), authorityFixture()
+	w := b.Workflows["flow"]
+	w.FreshSession = true
+	w.Steps[0].FreshSession = true
+	b.Workflows["flow"] = w
+	before, _ := Authority(a, "repo", "flow")
+	after, _ := Authority(b, "repo", "flow")
+	if before != after {
+		t.Fatal("fresh session changed authority")
+	}
+}

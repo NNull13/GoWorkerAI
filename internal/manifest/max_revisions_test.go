@@ -60,3 +60,31 @@ func TestMaxRevisionsYAML(t *testing.T) {
 		t.Fatalf("catalog = %+v, %v", cat, err)
 	}
 }
+
+func TestFreshSessionManifest(t *testing.T) {
+	data := strings.Replace(specJSON, `"id": "implement"`, `"id": "implement", "fresh_session": true`, 1)
+	data = strings.Replace(data, `"workflows": {"fix": {`, `"workflows": {"fix": {"fresh_session": true,`, 1)
+	cat, _, err := ParseSnapshot([]byte(data), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := cat.Workflows["fix"]
+	if !w.FreshSession || !w.Steps[0].FreshSession {
+		t.Fatalf("workflow = %+v", w)
+	}
+	for _, tc := range []struct{ id, path string }{{"test", "steps[1]"}, {"review", "steps[2]"}} {
+		data := strings.Replace(specJSON, `"id": "`+tc.id+`"`, `"id": "`+tc.id+`", "fresh_session": false`, 1)
+		_, _, err := ParseSnapshot([]byte(data), testAdapters)
+		found := false
+		if problems, ok := err.(Errors); ok {
+			for _, p := range problems {
+				if p.Path == "workflows.fix."+tc.path+".fresh_session" && p.Code == CodeInvalidValue {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: %v", tc.id, err)
+		}
+	}
+}

@@ -60,7 +60,7 @@ func (s *Hub) run(parent context.Context, task tasks.Task) {
 	workflow := cfg.Workflows[task.Workflow]
 	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)
 	output := &attemptOutput{hub: s, task: task}
-	output.resume = task.SessionID
+	output.resume = parseSessionRef(task.SessionID)
 	status, err := s.execute(ctx, task, cfg, project, workflow, workspace, output)
 	switch {
 	case status == tasks.AwaitingApproval:
@@ -281,7 +281,11 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
 		agentStep.MaxTurns = profile.MaxTurns
-		agentStep.Session = stream.attempt.takeSession()
+		stream.attempt.profile = step.Profile
+		stream.attempt.fresh = cfg.Workflows[task.Workflow].Fresh(step)
+		if !stream.attempt.fresh && fixAttempt == 0 {
+			agentStep.Session = stream.attempt.takeSession(step.Profile)
+		}
 		provider = profile.Adapter
 		profileName = step.Profile
 		s.setAgentSessionProfile(task.ID, step.Profile)

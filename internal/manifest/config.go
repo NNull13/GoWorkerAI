@@ -168,9 +168,10 @@ type Native struct {
 
 // Workflow is an ordered list of steps that may run on the listed projects.
 type Workflow struct {
-	Projects []string         `json:"projects,omitempty" yaml:"projects,omitempty"`
-	Inputs   map[string]Input `json:"inputs,omitempty" yaml:"inputs,omitempty"`
-	Steps    []Step           `json:"steps,omitempty" yaml:"steps,omitempty"`
+	FreshSession bool             `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
+	Projects     []string         `json:"projects,omitempty" yaml:"projects,omitempty"`
+	Inputs       map[string]Input `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+	Steps        []Step           `json:"steps,omitempty" yaml:"steps,omitempty"`
 }
 
 // Input declares a primitive field of a task's input payload.
@@ -192,12 +193,13 @@ type Input struct {
 // handoff they receive), and MaxFixAttempts. Check steps run the project check command.
 // Approval steps need Of, the earlier steps whose evidence is reviewed.
 type Step struct {
-	ID      string   `json:"id" yaml:"id"`
-	Type    string   `json:"type" yaml:"type"`
-	Profile string   `json:"profile,omitempty" yaml:"profile,omitempty"`
-	Prompt  string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
-	From    []string `json:"from,omitempty" yaml:"from,omitempty"`
-	Of      []string `json:"of,omitempty" yaml:"of,omitempty"`
+	FreshSession *bool    `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
+	ID           string   `json:"id" yaml:"id"`
+	Type         string   `json:"type" yaml:"type"`
+	Profile      string   `json:"profile,omitempty" yaml:"profile,omitempty"`
+	Prompt       string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
+	From         []string `json:"from,omitempty" yaml:"from,omitempty"`
+	Of           []string `json:"of,omitempty" yaml:"of,omitempty"`
 	// Output declares the typed handoff an agent step returns to later steps.
 	Output *Output `json:"output,omitempty" yaml:"output,omitempty"`
 	// MaxFixAttempts limits retries when the immediately following check fails.
@@ -384,7 +386,7 @@ func (p Profile) normalized() Profile {
 }
 
 func (w Workflow) normalized() Workflow {
-	n := Workflow{Projects: cloneStrings(w.Projects)}
+	n := Workflow{Projects: cloneStrings(w.Projects), FreshSession: w.FreshSession}
 	if len(w.Inputs) > 0 {
 		n.Inputs = make(map[string]Input, len(w.Inputs))
 		for name, in := range w.Inputs {
@@ -404,6 +406,9 @@ func (w Workflow) normalized() Workflow {
 					out.Fields[j].Enum = cloneStrings(out.Fields[j].Enum)
 				}
 				s.Output = &out
+			}
+			if s.FreshSession != nil {
+				s.FreshSession = new(*s.FreshSession)
 			}
 			if s.MaxFixAttempts != nil {
 				s.MaxFixAttempts = new(*s.MaxFixAttempts)
