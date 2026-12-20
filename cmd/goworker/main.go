@@ -38,7 +38,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|request-changes|resume|usage")
+		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|request-changes|resume|usage|agent")
 	}
 	if isOfflineCommand(args) {
 		return runCommand(ctx, nil, args, "")
@@ -70,7 +70,7 @@ func run(ctx context.Context, args []string) error {
 
 func isOfflineCommand(args []string) bool {
 	switch args[0] {
-	case "init":
+	case "init", "agent":
 		return true
 	case "config":
 		return len(args) >= 2 && args[1] == "validate"

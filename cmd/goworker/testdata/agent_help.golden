@@ -1,0 +1,13 @@
+member: reviewer (task t_0001)
+tools:
+  echo - echo input
+  read_diff
+commands:
+  goworker agent help
+  goworker agent tools [query]
+  goworker agent describe <tool>
+  goworker agent call <tool> --json <json|->
+  goworker agent task submit --workflow W --inputs <json|->
+  goworker agent task status <id>
+  goworker agent note <text|->
+  goworker agent mcp

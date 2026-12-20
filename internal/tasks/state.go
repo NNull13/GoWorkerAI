@@ -185,6 +185,8 @@ const (
 	AgentUsage               EventKind = "agent_usage"
 	AgentError               EventKind = "agent_error"
 	AgentSession             EventKind = "agent_session"
+	AgentNote                EventKind = "agent_note"
+	AgentFollowUp            EventKind = "agent_followup"
 	// ArtifactPruned records deletion of a terminal task's artifact file by retention.
 	ArtifactPruned EventKind = "artifact_pruned"
 )

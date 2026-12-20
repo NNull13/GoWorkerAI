@@ -1,0 +1,46 @@
+# Agent CLI
+
+`goworker agent` lets an agent step interact with the hub through a single command limited to the active profile's grants.
+
+## Environment and token
+
+For every agent step, the daemon:
+
+- Creates a random per-attempt bearer token, keeps only its SHA-256 hash in memory, and writes the raw token to `agent.token` (mode `0600`) inside the task's artifacts directory.
+- Passes `GOWORKER_SOCKET` (Unix socket path) and `GOWORKER_AGENT_TOKEN_FILE` (path to `agent.token`) to the agent process. The token itself is never placed in `argv` or environment variables.
+- Prepends the directory of the running `goworker` binary to the child's `PATH` and adds a short preamble naming `goworker agent help` to the prompt instructions section.
+- Revokes the token hash and deletes `agent.token` when the attempt ends.
+
+Missing `GOWORKER_SOCKET` or `GOWORKER_AGENT_TOKEN_FILE` exits with code 2.
+
+## Subcommands
+
+```text
+goworker agent help
+goworker agent tools [query]
+goworker agent describe <tool>
+goworker agent call <tool> --json <json|->
+goworker agent task submit --workflow W --inputs <json|->
+goworker agent task status <id>
+goworker agent note <text|->
+goworker agent mcp
+goworker agent skill   # prints "not available yet" and exits 0
+goworker agent team    # prints "not available yet" and exits 0
+```
+
+- `help` prints a compact summary of the member profile, granted tools, and available commands (at most 20 lines).
+- `tools` and `describe` only show tools granted to the caller's profile.
+- `call` runs through the tool broker under the caller's task and profile grants. Denied calls exit 6 and are audited as `broker_call` with result `denied`.
+- `task submit` queues a follow-up task in the same project with `source: agent/<task_id>` (limit 3 follow-ups per task; 409 beyond).
+- `task status` returns status for the agent's own task or its follow-ups only (404 otherwise).
+- `note` appends an `agent_note` event (max 4 KiB) to the agent's task.
+- `mcp` serves newline-delimited JSON-RPC 2.0 MCP over stdio (`initialize`, `tools/list`, `tools/call`) backed by `/agent/v1/`.
+
+## Adapter integration
+
+- **Codex:** when agent env vars are present, configures `mcp_servers.goworker` running `goworker agent mcp` with the two path variables.
+- **Claude:** when agent env vars are present, adds `Bash` to `--tools`, appends `Bash(goworker agent:*)` to `--allowedTools`, removes `Bash` from `--disallowedTools`, and keeps `--permission-mode dontAsk` so no other Bash command is allowed on `read_only` or `edit` profiles.
+
+## Isolation
+
+Agent bearer tokens are rejected with `403 FORBIDDEN_AGENT` on every operator route. Agents cannot decide approvals, publish configuration, cancel tasks, or resume the hub.

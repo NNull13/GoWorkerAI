@@ -48,6 +48,7 @@ go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
 go run ./cmd/goworker --state-dir DIR approve ID --hash HASH [--reason REASON]
 go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
+go run ./cmd/goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|->|task status <id>|note <text|->|mcp
 go run ./cmd/goworker --state-dir DIR request-changes ID --hash HASH (--feedback TEXT | --feedback-file FILE|-)
 ```
 
@@ -78,7 +79,7 @@ These are the exit codes of the built `goworker` binary. The `go run` wrapper re
 | 3 | Task, approval, or active configuration missing. |
 | 4 | Revision conflict, authority confirmation required, key conflict, invalid transition, stale approval evidence or policy, or no revisions left at an approval. |
 | 5 | Daemon not available. |
-| 6 | Reserved: denied by policy. The current daemon does not return it. |
+| 6 | Not allowed (unauthorized agent token, agent token on an operator route, or tool denied by policy). |
 | 10 | `watch` ended in `failed`. |
 | 11 | `watch` ended in `cancelled`. |
 | 12 | `watch` ended in `interrupted`. |

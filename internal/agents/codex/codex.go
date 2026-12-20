@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -85,6 +86,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 
 	o, err := process.Run(ctx, process.Spec{
 		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
+		Env: step.Env, PathPrepend: step.PathPrepend,
 		Stdout: c.Stdout(), Stderr: c.Stderr(), EnvKeys: envKeys,
 	})
 	if err != nil {
@@ -134,6 +136,19 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		return nil, err
 	}
 	argv := append([]string{path, "-a", "never", "-c", `approval_policy="never"`}, config...)
+	values := map[string]string{}
+	for _, entry := range s.Env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && (k == "GOWORKER_SOCKET" || k == "GOWORKER_AGENT_TOKEN_FILE") {
+			values[k] = v
+		}
+	}
+	if values["GOWORKER_SOCKET"] != "" && values["GOWORKER_AGENT_TOKEN_FILE"] != "" {
+		if len(s.PathPrepend) == 0 || !filepath.IsAbs(s.PathPrepend[0]) {
+			return nil, errors.New("codex: agent command directory must be absolute")
+		}
+		argv = append(argv, "-c", "mcp_servers.goworker.command="+strconv.Quote(filepath.Join(s.PathPrepend[0], "goworker")), "-c", `mcp_servers.goworker.args=["agent","mcp"]`, "-c", "mcp_servers.goworker.env={GOWORKER_SOCKET="+strconv.Quote(values["GOWORKER_SOCKET"])+",GOWORKER_AGENT_TOKEN_FILE="+strconv.Quote(values["GOWORKER_AGENT_TOKEN_FILE"])+"}", "-c", `mcp_servers.goworker.default_tools_approval_mode="approve"`)
+	}
 	for _, server := range s.MCPServers {
 		if len(server.Env) > 0 {
 			return nil, fmt.Errorf("codex: direct MCP server %s declares env, which is not supported", server.Name)

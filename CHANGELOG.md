@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added `goworker agent` (including `help`, `tools`, `describe`, `call`, `task submit/status`, `note`, and `mcp`) backed by per-attempt bearer tokens and `/agent/v1/` routes, wired `kind: hub` tools, and isolated operator routes from agent tokens with `403 FORBIDDEN_AGENT`. See [Agent CLI](docs/AGENT_CLI.md).
 - A task waiting for approval no longer holds the execution slot. Tasks on other projects run while it waits, and a project has at most one unfinished task, so later tasks for it stay queued. Approvals still expire and paused tasks still resume while another task runs.
 - Reviewers can request changes at an approval. `goworker request-changes ID --hash HASH --feedback TEXT` (or `--feedback-file`) and `POST /approvals/{id}` with `decision: request_changes` run the reviewed agent step again with the feedback and open a new approval. Approval steps accept `max_revisions` (1 to 5, default 2). The desktop app labels the new `changes_requested` state.
 - Profiles can grant direct MCP servers to Codex and Claude Code, bypassing broker checks.

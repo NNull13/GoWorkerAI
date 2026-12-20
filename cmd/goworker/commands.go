@@ -28,6 +28,8 @@ func runCommand(ctx context.Context, c *client.Client, args []string, globals st
 	switch args[0] {
 	case "init":
 		return initCommand(ctx, args[1:])
+	case "agent":
+		return agentCommand(ctx, args[1:])
 	case "config":
 		return configCommand(ctx, c, args[1:])
 	case "submit":

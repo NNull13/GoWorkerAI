@@ -190,7 +190,10 @@ func TestDaemonRunsCodexWithEditAndRunAccess(t *testing.T) {
 	d := startDaemonTest(t)
 	executable := filepath.Join(t.TempDir(), "codex")
 	script := `#!/bin/sh
-[ "$*" = '-a never -c approval_policy="never" exec --json --sandbox workspace-write -' ] || exit 1
+case "$*" in
+  '-a never -c approval_policy="never" '*'mcp_servers.goworker.args=["agent","mcp"]'*'mcp_servers.goworker.default_tools_approval_mode="approve" exec --json --sandbox workspace-write -') ;;
+  *) exit 1 ;;
+esac
 [ -f README.md ] || exit 1
 printf '%s\n' '{"type":"turn.completed"}'
 `

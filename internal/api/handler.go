@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
@@ -61,7 +63,26 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 	mux.HandleFunc("GET /storage", s.handleStorageStats)
 	mux.HandleFunc("POST /storage/prune", s.handleStoragePrune)
 	mux.HandleFunc("POST /resume", s.handleResume)
-	return mux
+	s.registerAgentRoutes(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Judge the cleaned path: a raw "/agent/v1/../approvals" must not pass as an agent route.
+		if !strings.HasPrefix(path.Clean(r.URL.Path), "/agent/v1/") && hasBearer(r.Header.Values("Authorization")) {
+			problem(w, http.StatusForbidden, "FORBIDDEN_AGENT", errors.New("agent credentials cannot access operator routes"))
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// hasBearer checks every authorization header before any operator handler runs.
+func hasBearer(headers []string) bool {
+	for _, header := range headers {
+		fields := strings.Fields(header)
+		if len(fields) > 0 && strings.EqualFold(fields[0], "bearer") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *server) handlePublish(w http.ResponseWriter, r *http.Request) {

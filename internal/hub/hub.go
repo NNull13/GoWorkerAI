@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -30,6 +31,7 @@ type Deps struct {
 	Specs        manifest.Adapters
 	StateDir     string
 	ArtifactsDir string
+	SocketPath   string
 	Now          func() time.Time
 }
 
@@ -37,6 +39,9 @@ type Deps struct {
 type Hub struct {
 	brokerMu     sync.Mutex
 	broker       *attemptBroker
+	sessionsMu   sync.Mutex
+	sessions     map[[32]byte]AgentSession
+	sessionFiles map[string]string
 	newBroker    func(workflows.Catalog, tools.Auditor) *tools.Broker
 	db           storage.Store
 	ws           workspaces.Workspace
@@ -44,6 +49,7 @@ type Hub struct {
 	specs        manifest.Adapters
 	stateDir     string
 	artifactsDir string
+	socketPath   string
 	now          func() time.Time
 	catalogs     catalogMemo
 	notify       notifier
@@ -59,12 +65,16 @@ func New(deps Deps) *Hub {
 	if deps.ArtifactsDir == "" {
 		deps.ArtifactsDir = filepath.Join(deps.StateDir, "artifacts")
 	}
+	if deps.SocketPath == "" && deps.StateDir != "" {
+		deps.SocketPath = client.SocketPath(deps.StateDir)
+	}
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
 	h := &Hub{
 		newBroker: deps.NewBroker, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
-		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, now: deps.Now,
+		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now,
+		sessions: make(map[[32]byte]AgentSession), sessionFiles: make(map[string]string),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 	}
 	if h.db != nil {
