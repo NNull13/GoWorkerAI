@@ -40,6 +40,8 @@ func runCommand(ctx context.Context, c *client.Client, args []string, globals st
 		return control(ctx, c, args, globals)
 	case "approve", "reject":
 		return decide(ctx, c, args)
+	case "usage":
+		return usageReport(ctx, c, args[1:])
 	case "watch":
 		if len(args) != 2 {
 			return usage("usage: goworker watch TASK")
