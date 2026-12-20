@@ -16,6 +16,7 @@ For maintainer work, use `.dev/HANDOFF.md` when present. Keep plans, unreleased 
 - Update the affected English docs in the same commit. Record user-visible changes in [CHANGELOG.md](CHANGELOG.md). Keep credentials, personal paths, runtime artifacts, and private context out of commits.
 - Make each commit buildable and reversible. Separate refactors from behavior changes. Work with the maintainer on `develop` and get explicit authorization before rewriting a shared branch.
 - Use the maintainer's configured Git identity when committing on their behalf. Verify author and committer with `git var GIT_AUTHOR_IDENT` and `git var GIT_COMMITTER_IDENT`. Preserve human attribution and omit AI co-author trailers.
+- The interface is English by default and ships in English and Spanish. Every user-facing desktop string goes through the message catalog (`desktop/frontend/i18n.js`) with both `en` and `es` entries in the same change. CLI output, API messages, logs, code, and docs stay English. Agent output, diffs, and repository content are shown as-is.
 - Give delegates an outcome, owned files, relevant contracts, and checks. Agree on shared contracts first. The coordinator integrates and verifies the combined result.
 
 ## Go style

@@ -45,12 +45,14 @@ See [Architecture](ARCHITECTURE.md#extension-boundaries) for ownership and depen
 | Input or workflow field | Type rules in [Configuration](CONFIGURATION.md), validation codes, and invalid-input fixtures. |
 | Event source | Normalization, retry and deduplication through the admission contract. |
 | Effect | Approval subject, idempotency, and reconciliation when the outcome is uncertain. |
+| Desktop text | An `en` and an `es` entry for every new catalog key. The catalog test fails on a key missing in either language or used but not defined. Dates and numbers use the selected language, never the system locale. |
 
 ## Code review checklist
 
 - [ ] The normal entry point exercises the change and existing callers remain compatible where the contract is unchanged.
 - [ ] Package dependencies follow [Architecture](ARCHITECTURE.md#package-boundaries) and code follows [Go style](../AGENTS.md#go-style).
 - [ ] Evidence covers the acceptance criteria, including relevant failures and changed code paths.
+- [ ] New or changed desktop text exists in English and Spanish, and the app reads correctly in both.
 - [ ] Public docs match the behavior and the diff follows the [working rules](../AGENTS.md#working-rules).
 
 ## Reporting security issues
