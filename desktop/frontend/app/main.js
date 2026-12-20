@@ -12,6 +12,7 @@ function setTab(next) {
 
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (activeTab !== "home" || document.querySelector("dialog[open]")) return;
   const tag = event.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
   if ((event.key === "c" || event.key === "C") && GoWorkerLogic.canRequestChanges(activeApproval)) {
@@ -25,6 +26,7 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+initTeamView();
 $("tab-home").addEventListener("click", () => setTab("home"));
 $("tab-settings").addEventListener("click", () => setTab("settings"));
 $("new-task-button").onclick = () => $("new-task-dialog").showModal();
@@ -43,7 +45,7 @@ onLanguageChange(() => {
   $("submit-feedback").textContent = "";
   renderConnection();
   renderUsageStrip(currentUsage);
-  if (currentTeam) renderTeam(currentTeam);
+  refreshTeamLanguage();
   if (currentSnapshot) renderSnapshot(currentSnapshot);
 });
 

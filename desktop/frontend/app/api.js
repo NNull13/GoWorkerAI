@@ -49,12 +49,20 @@ async function loadUsage(force = false) {
 }
 
 async function loadTeam() {
+  const errNode = $("team-error");
   try {
-    const data = await request("./team");
-    currentTeam = data;
-    renderTeam(data);
+    const [teamData, configData] = await Promise.all([
+      request("./team"),
+      request("./config"),
+    ]);
+    currentTeam = teamData;
+    currentConfigRevision = configData?.revision ?? "";
+    currentConfig = configData?.config ?? null;
+    teamConfigLoaded = true;
+    errNode.hidden = true;
+    errNode.textContent = "";
+    renderTeam();
   } catch (error) {
-    const errNode = $("team-error");
     errNode.hidden = false;
     errNode.textContent = errorText(error, "team.load_failed");
   }
@@ -73,16 +81,21 @@ async function watchFeed() {
       const page = await request(`./api/feed?after=${after}`);
       connectionStatus(null);
       const selected = [];
+      let configPublished = false;
       for (const event of page.events ?? []) {
         if (event.seq <= after) continue;
         after = event.seq;
         if (stateKinds.has(event.kind)) refresh = true;
+        if (event.kind === "config_published") configPublished = true;
         if (!event.task_id) continue;
         if (!taskEvents.has(event.task_id)) taskEvents.set(event.task_id, []);
         taskEvents.get(event.task_id).push(event);
         if (event.task_id === shownTaskId) selected.push(event);
       }
       if (selected.length) appendEvents(selected);
+      if (configPublished && activeTab === "team" && !$("team-drawer")?.open) {
+        loadTeam();
+      }
     } catch (error) {
       connectionStatus(error);
       await new Promise((resolve) => setTimeout(resolve, 1000));
