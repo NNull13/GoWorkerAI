@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
@@ -49,6 +50,33 @@ func mustCodex(t *testing.T, mode string) agents.Agent {
 	return a
 }
 
+// mustClaude builds a Claude agent whose executable is a /bin/sh script: ok
+// replays a recorded run, hang sleeps, big prints 2 MiB of lines.
+func mustClaude(t *testing.T, mode string) agents.Agent {
+	body := map[string]string{
+		"ok":   "cat >/dev/null; cat '" + claudeFixture(t) + "'",
+		"hang": "cat >/dev/null; exec sleep 60",
+		"big":  "cat >/dev/null; yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -c 2097152",
+	}[mode]
+	path := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, err := claude.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func claudeFixture(t *testing.T) string {
+	p, err := filepath.Abs("claude/testdata/claude/v2.1.353-readonly-success.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 var harnesses = map[string]harness{
 	agents.Fake: {
 		events: len(fake.FullScript()),
@@ -65,6 +93,12 @@ var harnesses = map[string]harness{
 		ok:   func(t *testing.T) agents.Agent { return mustCommand(t, "echo") },
 		hang: func(t *testing.T) agents.Agent { return mustCommand(t, "sleep") },
 		big:  func(t *testing.T) agents.Agent { return mustCommand(t, "spam-big") },
+	},
+	claude.Name: {
+		events: 5, process: true,
+		ok:   func(t *testing.T) agents.Agent { return mustClaude(t, "ok") },
+		hang: func(t *testing.T) agents.Agent { return mustClaude(t, "hang") },
+		big:  func(t *testing.T) agents.Agent { return mustClaude(t, "big") },
 	},
 	agents.Codex: {
 		events: 5, process: true,

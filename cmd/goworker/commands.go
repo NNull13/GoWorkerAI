@@ -14,6 +14,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 )
@@ -334,8 +335,11 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 			}
 		}
 		line := map[string]string{"profile": name, "adapter": profile.Adapter, "version": version}
-		if profile.Adapter == agents.Codex {
+		switch profile.Adapter {
+		case agents.Codex:
 			line["auth"] = codexAuth(ctx, cfg.Executables[agents.Codex])
+		case claude.Name:
+			line["auth"] = claudeAuth(ctx, cfg.Executables[claude.Name])
 		}
 		if err := printJSON(line); err != nil {
 			return err
@@ -348,6 +352,17 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 // is not a failed doctor run: the state is "unknown" with the reason.
 func codexAuth(ctx context.Context, executable string) string {
 	state, err := codex.Auth(ctx, executable)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return state
+}
+
+// claudeAuth reports the sign-in state of the Claude CLI without the account.
+// A failed probe is not a failed doctor run: the state is "unknown" with the
+// reason.
+func claudeAuth(ctx context.Context, executable string) string {
+	state, err := claude.AuthStatus(ctx, executable)
 	if err != nil {
 		return "unknown (" + err.Error() + ")"
 	}

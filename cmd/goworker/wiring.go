@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
@@ -64,6 +65,22 @@ func newRegistry() *agents.Registry {
 				return codex.New(o.Executable)
 			},
 			Version: codex.Version,
+		},
+		agents.Entry{
+			Spec: agents.Spec{
+				Name:              claude.Name,
+				Manifest:          true,
+				DefaultShell:      config.ShellReadOnly,
+				Shells:            []string{config.ShellReadOnly},
+				AcceptsExecutable: true,
+			},
+			New: func(o agents.Options) (agents.Agent, error) {
+				if len(o.Argv) > 0 {
+					return nil, errors.New("claude: argv is fixed; Argv must be empty")
+				}
+				return claude.New(o.Executable)
+			},
+			Version: claude.Version,
 		},
 	)
 }
