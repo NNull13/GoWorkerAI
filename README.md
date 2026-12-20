@@ -1,6 +1,13 @@
 # GoWorkerAI
 
-GoWorkerAI is a local Go daemon that runs agent CLIs one task at a time. You submit work with the `goworker` CLI. The daemon stores tasks, configuration revisions, approvals, and audit records in SQLite, runs them in order, and reports results. Model inference always happens inside the provider's own CLI. GoWorkerAI does not call inference APIs itself.
+GoWorkerAI is a local, provider-neutral hub for coordinating multi-agent teams (`Codex`, `Claude Code`, `Antigravity`, and a credential-free `fake` runner) through declarative text-and-config workflows, strict guardrails, and full SQLite audit trails. Model inference always happens inside each provider's own CLI—GoWorkerAI does not call inference APIs itself. Instead, it gives the human pilot one place to define agent teams and workflows, supervise progress, review gated evidence, and survive single-provider blind spots or token/quota limits.
+
+## Why GoWorkerAI
+
+- **Provider-neutral multi-agent teams.** Combine different agent CLIs in one workflow (for example, implement with one provider and review with another) without locking your process to a single vendor.
+- **Human-on-the-Loop supervision.** Agents work autonomously inside isolated Git worktrees and capability boundaries, pausing at explicit approval gates with diff and check evidence before delivering results.
+- **Token-frugal & quota-resilient.** Tasks run with isolated context (no cross-task memory bleed), exchange bounded handoffs rather than free-form agent chat, and pause as `paused_quota` with an automatic `resume_at` schedule instead of failing when a subscription window runs out.
+- **Declarative & auditable.** Workflows, permissions, and team roles live in versioned configuration revisions, and every state transition, tool call, usage figure, and approval decision is recorded in SQLite.
 
 ## Status
 

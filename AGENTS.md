@@ -1,6 +1,12 @@
 # AGENTS.md
 
-GoWorkerAI runs agent CLIs for a trusted local operator. The daemon owns task transitions and commits state and audit events to SQLite before confirming changes over the Unix socket. It runs one task at a time in FIFO order, and at most one unfinished task per project. A task waiting for approval or a usage limit releases the execution slot.
+GoWorkerAI is a local, provider-neutral control plane for orchestrating multi-agent teams (`Codex`, `Claude Code`, `Antigravity`, plus `fake`) through declarative workflows, strict guardrails, and an auditable SQLite event log. Model inference stays inside each provider's CLI; GoWorkerAI owns coordination, token/quota resilience, workspace isolation, and Human-on-the-Loop supervision. The daemon commits state and audit events to SQLite before confirming changes over the Unix socket, runs one task at a time in FIFO order (at most one unfinished task per project), and frees the execution slot while a task waits for approval or quota renewal.
+
+## Product principles (keep every change aligned)
+
+- **Human as Pilot (Human-on-the-Loop).** Agents work autonomously inside policy, while the user has live visibility (current step, progress, recent human-readable actions, quota/renewal status) and decisive intervention controls (approve, request changes, reject, cancel, step/task rollback, and provider hotswap).
+- **Simple by default, powerful on demand.** Design the desktop UI (dark-mode only) for any human—not just daemon engineers. Lead with plain language, visual workflows/teams, and clear primary actions; tuck hashes, raw JSON, and low-level diagnostics under progressive disclosure.
+- **Neutral multi-provider & token-frugal.** Combine multiple providers for independent viewpoints and quota resilience. Never waste tokens on unbounded agent chat: isolate memory between tasks, pass bounded structured handoffs and Git workspace artifacts instead of raw transcripts, and pause/resume or hotswap cleanly when a provider runs out of quota.
 
 ## Read only what the change needs
 
