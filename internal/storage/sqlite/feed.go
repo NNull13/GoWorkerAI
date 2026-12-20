@@ -19,7 +19,7 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID 
 		query += " AND task_id = ?"
 		args = append(args, taskID)
 	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY seq LIMIT ?", append(args, limit)...)
+	rows, err := s.readDB.QueryContext(ctx, query+" ORDER BY seq LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID 
 // HubStatus reads queue and dispatch state in one SQLite snapshot.
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
-	err := s.db.QueryRowContext(ctx, `SELECT paused,
+	err := s.readDB.QueryRowContext(ctx, `SELECT paused,
 		(SELECT id FROM tasks WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready')
 			ORDER BY status IN ('running', 'cancelling') DESC, seq LIMIT 1),
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), revision

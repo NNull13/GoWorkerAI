@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -414,4 +415,72 @@ func assertPrunedEvent(t *testing.T, db *sqlite.Store, taskID, wantPath string, 
 		}
 	}
 	t.Errorf("missing artifact_pruned event for %s on task %s (got %d events)", wantPath, taskID, len(events))
+}
+
+func TestRemoveArtifactRecordsAfterRemovalAndMissingFile(t *testing.T) {
+	now := time.Now()
+	h, db, dir := newRetentionHub(t, now)
+	task, _ := submitTaskInStatus(t, db, tasks.Succeeded)
+	path, digest := writeArtifactFile(t, dir, task.ID, "gone.log", []byte("content"), now)
+	file := artifactFile{taskID: task.ID, absPath: path, relPath: "artifacts/" + task.ID + "/gone.log", size: 7}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.removeArtifact(t.Context(), file, digest, PruneReasonOlderThan); err != nil {
+		t.Fatal(err)
+	}
+	assertPrunedEvent(t, db, task.ID, file.relPath, 7, digest, PruneReasonOlderThan)
+}
+
+type removalCheckingStore struct {
+	storage.Store
+	path       string
+	sawMissing bool
+}
+
+func (s *removalCheckingStore) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
+	_, err := os.Stat(s.path)
+	s.sawMissing = errors.Is(err, os.ErrNotExist)
+	return s.Store.RecordTaskEvent(ctx, id, event)
+}
+func TestRemoveArtifactDeletesBeforeRecording(t *testing.T) {
+	now := time.Now()
+	h, db, dir := newRetentionHub(t, now)
+	task, _ := submitTaskInStatus(t, db, tasks.Succeeded)
+	path, digest := writeArtifactFile(t, dir, task.ID, "order.log", []byte("data"), now)
+	check := &removalCheckingStore{Store: db, path: path}
+	h.db = check
+	if err := h.removeArtifact(t.Context(), artifactFile{taskID: task.ID, absPath: path, relPath: "order.log", size: 4}, digest, PruneReasonMaxBytes); err != nil {
+		t.Fatal(err)
+	}
+	if !check.sawMissing {
+		t.Fatal("event was recorded before removal")
+	}
+}
+
+func TestHubClockControlsApprovalExpiry(t *testing.T) {
+	now := time.Unix(100, 0)
+	h, db, _ := newRetentionHub(t, now)
+	task, _ := submitTaskInStatus(t, db, tasks.Running)
+	if err := db.PauseApproval(t.Context(), task.ID, task.AttemptID, storage.Gate{Hash: "h", Subject: []byte(`{}`), Expires: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	approvals, err := db.Approvals(t.Context())
+	if err != nil || len(approvals) != 1 {
+		t.Fatalf("approvals: %v, %v", approvals, err)
+	}
+	if _, err := db.Decide(t.Context(), approvals[0].ID, "h", tasks.Reject, ""); err != nil {
+		t.Fatalf("decision under hub clock: %v", err)
+	}
+	task, _ = submitTaskInStatus(t, db, tasks.Running)
+	if err := db.PauseApproval(t.Context(), task.ID, task.AttemptID, storage.Gate{Hash: "h", Subject: []byte(`{}`), Expires: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Expire(t.Context(), h.now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	approvals, err = db.Approvals(t.Context())
+	if err != nil || len(approvals) != 0 {
+		t.Fatalf("expired approvals: %v, %v", approvals, err)
+	}
 }

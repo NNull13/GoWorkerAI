@@ -175,23 +175,8 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 			return result, fmt.Errorf("hash artifact %s: %w", item.file.relPath, err)
 		}
 		if !opts.DryRun {
-			payload, err := json.Marshal(artifactPrunedData{
-				Path:   item.file.relPath,
-				Size:   item.file.size,
-				SHA256: digest,
-				Reason: item.reason,
-			})
-			if err != nil {
+			if err := s.removeArtifact(ctx, item.file, digest, item.reason); err != nil {
 				return result, err
-			}
-			if err := s.db.RecordTaskEvent(ctx, item.file.taskID, tasks.Event{
-				Kind: tasks.ArtifactPruned,
-				Data: payload,
-			}); err != nil {
-				return result, fmt.Errorf("record artifact_pruned for %s: %w", item.file.relPath, err)
-			}
-			if err := os.Remove(item.file.absPath); err != nil {
-				return result, fmt.Errorf("remove artifact %s: %w", item.file.relPath, err)
 			}
 		}
 		result.Pruned = append(result.Pruned, PrunedFile{
@@ -208,6 +193,20 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 	return result, nil
 }
 
+func (s *Hub) removeArtifact(ctx context.Context, file artifactFile, digest, reason string) error {
+	payload, err := json.Marshal(artifactPrunedData{Path: file.relPath, Size: file.size, SHA256: digest, Reason: reason})
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(file.absPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove artifact %s: %w", file.relPath, err)
+	}
+	if err := s.db.RecordTaskEvent(ctx, file.taskID, tasks.Event{Kind: tasks.ArtifactPruned, Data: payload}); err != nil {
+		return fmt.Errorf("record artifact_pruned for %s: %w", file.relPath, err)
+	}
+	return nil
+}
+
 func (s *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
 	entries, err := os.ReadDir(s.artifactsDir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -216,13 +215,9 @@ func (s *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	taskList, err := s.db.List(ctx)
+	statuses, err := s.db.TaskStatuses(ctx)
 	if err != nil {
 		return nil, err
-	}
-	statuses := make(map[string]tasks.Status, len(taskList))
-	for _, t := range taskList {
-		statuses[t.ID] = t.Status
 	}
 
 	var files []artifactFile

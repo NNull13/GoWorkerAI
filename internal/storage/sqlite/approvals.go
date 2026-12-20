@@ -21,6 +21,9 @@ const approvalColumns = `id, task_id, attempt_id, step, subject_hash, subject, s
 // PauseApproval closes the owning attempt and frees the execution slot while
 // the task waits for a decision.
 func (s *Store) PauseApproval(ctx context.Context, id, attempt string, gate storage.Gate) error {
+	if len(gate.Subject) > 256<<10 {
+		return errors.New("approval subject exceeds 256 KiB")
+	}
 	if gate.Hash == "" || !json.Valid(gate.Subject) || gate.Expires.IsZero() || gate.MaxRevisions < 0 {
 		return errors.New("approval requires a hash, JSON subject, and expiry")
 	}
@@ -53,12 +56,12 @@ func (s *Store) PauseApproval(ctx context.Context, id, attempt string, gate stor
 
 // Approval returns an approval record by ID.
 func (s *Store) Approval(ctx context.Context, id string) (tasks.Approval, error) {
-	return getApproval(ctx, s.db, id)
+	return getApproval(ctx, s.readDB, id)
 }
 
 // Approvals lists pending decisions in the order they were created.
 func (s *Store) Approvals(ctx context.Context) ([]tasks.Approval, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+approvalColumns+" FROM approvals WHERE state = 'pending' ORDER BY seq")
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+approvalColumns+" FROM approvals WHERE state = 'pending' ORDER BY seq")
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +103,7 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 		if err != nil {
 			return err
 		}
-		if approval.State != tasks.Pending || hash != approval.Hash || approval.Expires.UnixNano() <= timestamp() {
+		if approval.State != tasks.Pending || hash != approval.Hash || approval.Expires.UnixNano() <= s.now().UnixNano() {
 			return fmt.Errorf("%w: approval %s is stale or does not match its subject", storage.ErrConflict, id)
 		}
 		task, err := getTask(ctx, tx, approval.TaskID)
@@ -142,7 +145,7 @@ func (s *Store) RequestChanges(ctx context.Context, id, hash, feedback string, s
 		if err != nil {
 			return err
 		}
-		if approval.State != tasks.Pending || hash != approval.Hash || approval.Expires.UnixNano() <= timestamp() {
+		if approval.State != tasks.Pending || hash != approval.Hash || approval.Expires.UnixNano() <= s.now().UnixNano() {
 			return fmt.Errorf("%w: approval %s is stale or does not match its subject", storage.ErrConflict, id)
 		}
 		task, err := getTask(ctx, tx, approval.TaskID)
@@ -225,25 +228,40 @@ func (s *Store) Supersede(ctx context.Context, id, hash string) error {
 func (s *Store) Expire(ctx context.Context, now time.Time) error {
 	deadline := now.UnixNano()
 	var hasExpired bool
-	if err := s.db.QueryRowContext(ctx,
+	if err := s.readDB.QueryRowContext(ctx,
 		"SELECT EXISTS(SELECT 1 FROM approvals WHERE state = 'pending' AND expires_at <= ?)",
 		deadline).Scan(&hasExpired); err != nil || !hasExpired {
 		return err
 	}
 	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
-		approval, err := scanApproval(tx.QueryRowContext(ctx, "SELECT "+approvalColumns+
-			" FROM approvals WHERE state = 'pending' AND expires_at <= ?", deadline))
-		if errors.Is(err, storage.ErrNotFound) {
-			return false, nil
-		}
+		rows, err := tx.QueryContext(ctx, "SELECT "+approvalColumns+" FROM approvals WHERE state = 'pending' AND expires_at <= ?", deadline)
 		if err != nil {
 			return false, err
 		}
-		task, err := getTask(ctx, tx, approval.TaskID)
-		if err != nil {
+		var approvals []tasks.Approval
+		for rows.Next() {
+			approval, err := scanApproval(rows)
+			if err != nil {
+				rows.Close()
+				return false, err
+			}
+			approvals = append(approvals, approval)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
 			return false, err
 		}
-		return true, endApproval(ctx, tx, task, approval, tasks.Expired, tasks.Failed, "approval_expired")
+		rows.Close()
+		for _, approval := range approvals {
+			task, err := getTask(ctx, tx, approval.TaskID)
+			if err != nil {
+				return false, err
+			}
+			if err := endApproval(ctx, tx, task, approval, tasks.Expired, tasks.Failed, "approval_expired"); err != nil {
+				return false, err
+			}
+		}
+		return len(approvals) > 0, nil
 	})
 }
 

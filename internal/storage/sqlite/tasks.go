@@ -18,7 +18,7 @@ const taskColumns = "id, seq, revision, workflow, project, inputs, status, step,
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
 func (s *Store) Existing(ctx context.Context, key, signature string) (tasks.Task, error) {
-	return existing(ctx, s.db, key, signature)
+	return existing(ctx, s.readDB, key, signature)
 }
 
 func existing(ctx context.Context, db taskQueryer, key, signature string) (tasks.Task, error) {
@@ -39,6 +39,9 @@ func existing(ctx context.Context, db taskQueryer, key, signature string) (tasks
 
 // Submit deduplicates before checking the active revision and queues a new request atomically.
 func (s *Store) Submit(ctx context.Context, revision string, request storage.Request) (tasks.Task, error) {
+	if len(request.Inputs) > 128<<10 {
+		return tasks.Task{}, errors.New("task inputs exceed 128 KiB")
+	}
 	var task tasks.Task
 	err := s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
 		var err error
@@ -80,7 +83,7 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 
 // Get returns a task by ID.
 func (s *Store) Get(ctx context.Context, id string) (tasks.Task, error) {
-	return getTask(ctx, s.db, id)
+	return getTask(ctx, s.readDB, id)
 }
 
 func getTask(ctx context.Context, db taskQueryer, id string) (tasks.Task, error) {
@@ -105,7 +108,7 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 
 // List returns all tasks ordered by FIFO sequence number.
 func (s *Store) List(ctx context.Context) ([]tasks.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks ORDER BY seq")
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks ORDER BY seq")
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +158,7 @@ func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
 			return err
 		}
 		// The session belongs to this attempt only; a later step must not inherit it.
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'running', attempt_id = ?, session_id = NULL WHERE id = ?", task.AttemptID, task.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'running', attempt_id = ?, session_id = NULL, resume_at = NULL WHERE id = ?", task.AttemptID, task.ID); err != nil {
 			return err
 		}
 		task.Status = tasks.Running
@@ -180,6 +183,9 @@ func ownedTask(ctx context.Context, tx *sql.Tx, id, attempt string) (tasks.Task,
 
 // Advance records evidence for the current step under the owning attempt.
 func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.RawMessage) error {
+	if len(evidence) > 64<<10 {
+		return errors.New("step evidence exceeds 64 KiB")
+	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		task, err := ownedTask(ctx, tx, id, attempt)
 		if err != nil {
@@ -222,7 +228,7 @@ func finish(ctx context.Context, tx *sql.Tx, task tasks.Task, status tasks.Statu
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks
-		SET status = ?, reason = ?, attempt_id = NULL, delivered_branch = NULLIF(?, ''), delivered_commit = NULLIF(?, '')
+		SET status = ?, reason = ?, attempt_id = NULL, resume_at = NULL, session_id = NULL, delivered_branch = NULLIF(?, ''), delivered_commit = NULLIF(?, '')
 		WHERE id = ?`, status, reason, delivery.Branch, delivery.Commit, task.ID); err != nil {
 		return err
 	}
@@ -292,15 +298,30 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 // Call it only after taking the daemon lock.
 func (s *Store) Recover(ctx context.Context) error {
 	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
-		task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks
-			WHERE status IN ('running', 'cancelling')`))
-		if errors.Is(err, storage.ErrNotFound) {
-			return false, nil
-		}
+		rows, err := tx.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE status IN ('running', 'cancelling')`)
 		if err != nil {
 			return false, err
 		}
-		return true, finish(ctx, tx, task, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{})
+		var found []tasks.Task
+		for rows.Next() {
+			task, err := scanTask(rows)
+			if err != nil {
+				rows.Close()
+				return false, err
+			}
+			found = append(found, task)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return false, err
+		}
+		rows.Close()
+		for _, task := range found {
+			if err := finish(ctx, tx, task, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{}); err != nil {
+				return false, err
+			}
+		}
+		return len(found) > 0, nil
 	})
 }
 
@@ -317,4 +338,23 @@ func (s *Store) Resume(ctx context.Context) error {
 		}
 		return true, record(ctx, tx, tasks.Task{}, tasks.HubResumed, nil)
 	})
+}
+
+// TaskStatuses returns task IDs and states without loading task inputs.
+func (s *Store) TaskStatuses(ctx context.Context) (map[string]tasks.Status, error) {
+	rows, err := s.readDB.QueryContext(ctx, "SELECT id, status FROM tasks")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]tasks.Status)
+	for rows.Next() {
+		var id string
+		var status tasks.Status
+		if err := rows.Scan(&id, &status); err != nil {
+			return nil, err
+		}
+		result[id] = status
+	}
+	return result, rows.Err()
 }
