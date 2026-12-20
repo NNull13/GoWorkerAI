@@ -130,6 +130,20 @@ The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and 
 
 Releases do not include the desktop app. Build it from source as described in the [desktop guide](desktop/README.md). The resulting `.app` is unsigned and not notarized, so macOS Gatekeeper blocks the first launch. Right-click the app and choose **Open**, or remove the quarantine attribute: `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
 
+## Run as a service
+
+Use an installed `goworker` binary at a stable path. The service manager starts the daemon in your user session and keeps it running after you close the terminal. Stop any foreground instance using the same state directory before installing.
+
+```sh
+goworker service install
+goworker service status
+goworker service uninstall
+```
+
+Install starts the service and enables it for future user sessions. macOS uses a launchd LaunchAgent and Linux uses the systemd user manager. Status reports whether the service file is installed, whether the service manager reports it running, and whether the selected daemon socket answers.
+
+To use a custom state directory, pass `--state-dir DIR` before `service install` and use the same directory for status and other daemon commands. Standard output and errors go to `logs/daemon.log` inside that directory. Run `service uninstall` to stop the daemon and remove the service definition. The state directory and logs are kept.
+
 ## Documentation
 
 - [AGENTS.md](AGENTS.md): rules for agents and contributors.

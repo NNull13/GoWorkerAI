@@ -1,0 +1,11 @@
+[Unit]
+Description=GoWorkerAI daemon
+
+[Service]
+ExecStart=:"/opt/goworker/bin/goworker" --state-dir "/var/goworker/state" serve
+Restart=on-failure
+StandardOutput=append:/var/goworker/state/logs/daemon.log
+StandardError=append:/var/goworker/state/logs/daemon.log
+
+[Install]
+WantedBy=default.target

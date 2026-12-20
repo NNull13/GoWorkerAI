@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added `goworker service` to install, inspect, and remove the background daemon on macOS and Linux.
+
 - Added the local `goworker` daemon and CLI, with a durable FIFO queue and one active task at a time.
 - Added a public Go client for the daemon's Unix socket. The CLI shares that implementation.
 - Added a macOS desktop fixture preview for the task queue, event timeline, approval evidence, and hub state.
