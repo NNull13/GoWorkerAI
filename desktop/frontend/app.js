@@ -22,6 +22,8 @@ const statusTones = {
 
 let currentSnapshot = null;
 let currentUsage = null;
+let currentTeam = null;
+let activeTab = "work";
 let usageByTask = {};
 let filterProject = "";
 let filterStatus = "";
@@ -1011,6 +1013,64 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+function renderTeam(data) {
+  const wrap = $("team-table-wrap");
+  const body = $("team-body");
+  const empty = $("team-empty");
+  const count = $("team-count");
+  const errNode = $("team-error");
+  errNode.hidden = true;
+  errNode.textContent = "";
+  const members = data?.members ?? [];
+  count.textContent = tn("team.count", { count: members.length });
+  empty.hidden = members.length > 0;
+  wrap.hidden = members.length === 0;
+  body.replaceChildren();
+  for (const m of members) {
+    const row = element("tr");
+    const nameCell = element("td", "mono");
+    nameCell.textContent = m.name;
+    if (m.description) nameCell.title = m.description;
+    row.append(
+      nameCell,
+      element("td", "", m.role || "-"),
+      element("td", "mono", m.adapter || "-"),
+      element("td", "mono", m.model || "-"),
+      element("td", "mono", m.access || "-"),
+      element("td", "mono", m.tools?.length ? m.tools.join(", ") : "-"),
+      element("td", "mono", m.mcp?.length ? m.mcp.join(", ") : "-"),
+      element("td", "mono", m.skills?.length ? m.skills.join(", ") : "-"),
+      element("td", "mono numeric", m.tokens_7d || "-"),
+    );
+    body.append(row);
+  }
+}
+
+async function loadTeam() {
+  try {
+    const data = await request("./team");
+    currentTeam = data;
+    renderTeam(data);
+  } catch (error) {
+    const errNode = $("team-error");
+    errNode.hidden = false;
+    errNode.textContent = errorText(error, "team.load_failed");
+  }
+}
+
+function setTab(next) {
+  activeTab = next === "team" ? "team" : "work";
+  const isTeam = activeTab === "team";
+  $("tab-work").setAttribute("aria-selected", String(!isTeam));
+  $("tab-team").setAttribute("aria-selected", String(isTeam));
+  $("panel-work").hidden = isTeam;
+  $("panel-team").hidden = !isTeam;
+  if (isTeam) loadTeam();
+}
+
+$("tab-work").addEventListener("click", () => setTab("work"));
+$("tab-team").addEventListener("click", () => setTab("team"));
+
 // Language changes redraw everything from the cached snapshot and events without a reload.
 onLanguageChange(() => {
   shownApprovalKey = null;
@@ -1023,6 +1083,7 @@ onLanguageChange(() => {
   $("submit-feedback").textContent = "";
   renderConnection();
   renderUsageStrip(currentUsage);
+  if (currentTeam) renderTeam(currentTeam);
   if (currentSnapshot) renderSnapshot(currentSnapshot);
 });
 

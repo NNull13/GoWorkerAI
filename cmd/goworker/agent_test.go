@@ -45,6 +45,7 @@ func TestAgentHelpGolden(t *testing.T) {
 			"task status <id>",
 			"note <text|->",
 			"mcp",
+			"team",
 		},
 	}
 	got := formatAgentHelp(info)
@@ -70,7 +71,7 @@ func TestAgentMissingEnvExits2(t *testing.T) {
 }
 
 func TestAgentPlaceholders(t *testing.T) {
-	for _, sub := range []string{"skill", "team"} {
+	for _, sub := range []string{"skill"} {
 		t.Run(sub, func(t *testing.T) {
 			old := os.Stdout
 			r, w, err := os.Pipe()

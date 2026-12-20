@@ -266,3 +266,32 @@ type RecoveryResult struct {
 	Branch   string `json:"branch,omitempty"`
 	Commit   string `json:"commit,omitempty"`
 }
+
+// TeamUsage summarizes the last 7 days of usage for a team member's profile.
+// A nil field means no attempt reported that value.
+type TeamUsage struct {
+	TokensIn     *int64 `json:"tokens_in"`
+	TokensOut    *int64 `json:"tokens_out"`
+	CostMicroUSD *int64 `json:"cost_micro_usd"`
+}
+
+// TeamMember describes a member of the active configuration's team roster.
+type TeamMember struct {
+	Name        string    `json:"name"`
+	Role        string    `json:"role"`
+	Description string    `json:"description"`
+	Profile     string    `json:"profile"`
+	Adapter     string    `json:"adapter"`
+	Model       string    `json:"model"`
+	Access      string    `json:"access"`
+	Network     bool      `json:"network"`
+	Tools       []string  `json:"tools"`
+	MCP         []string  `json:"mcp"`
+	Skills      []string  `json:"skills"`
+	Usage7d     TeamUsage `json:"usage_7d"`
+}
+
+// TeamResponse is the JSON body returned by GET /team.
+type TeamResponse struct {
+	Members []TeamMember `json:"members"`
+}

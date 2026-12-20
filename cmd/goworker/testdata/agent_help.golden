@@ -11,3 +11,4 @@ commands:
   goworker agent task status <id>
   goworker agent note <text|->
   goworker agent mcp
+  goworker agent team

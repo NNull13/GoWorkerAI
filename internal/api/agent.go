@@ -48,6 +48,7 @@ func (s *server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /agent/v1/tasks", s.withAgent(s.handleAgentSubmitTask))
 	mux.HandleFunc("GET /agent/v1/tasks/{id}", s.withAgent(s.handleAgentTaskStatus))
 	mux.HandleFunc("POST /agent/v1/notes", s.withAgent(s.handleAgentNote))
+	mux.HandleFunc("GET /agent/v1/team", s.withAgent(s.handleAgentTeam))
 }
 
 func (s *server) withAgent(next func(http.ResponseWriter, *http.Request, hub.AgentSession)) http.HandlerFunc {

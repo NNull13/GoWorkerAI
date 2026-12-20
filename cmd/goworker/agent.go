@@ -107,7 +107,7 @@ func agentCommand(ctx context.Context, args []string) error {
 		return usage(agentUsage)
 	}
 	switch args[0] {
-	case "skill", "team":
+	case "skill":
 		_, err := fmt.Fprintln(os.Stdout, "not available yet")
 		return err
 	}
@@ -156,6 +156,15 @@ func agentCommand(ctx context.Context, args []string) error {
 		return agentTaskCommand(ctx, ac, args[1:])
 	case "note":
 		return agentNoteCommand(ctx, ac, args[1:])
+	case "team":
+		if len(args) != 1 {
+			return usage("usage: goworker agent team")
+		}
+		var resp json.RawMessage
+		if err := ac.do(ctx, http.MethodGet, "/agent/v1/team", nil, &resp); err != nil {
+			return err
+		}
+		return printJSON(resp)
 	case "mcp":
 		if len(args) != 1 {
 			return usage("usage: goworker agent mcp")

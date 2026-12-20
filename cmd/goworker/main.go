@@ -38,7 +38,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|request-changes|recover|resume|usage|agent")
+		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|request-changes|recover|resume|usage|team|agent")
 	}
 	if args[0] == "eval" && len(args) > 1 && args[1] == "list" {
 		return evalCommand(ctx, nil, "", args[1:], os.Stdout)

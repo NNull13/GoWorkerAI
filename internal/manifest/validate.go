@@ -128,6 +128,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 			}
 		}
 	}
+	c.validateTeam(errs)
 
 	if len(c.Workflows) == 0 {
 		errs.add(CodeRequired, "workflows", "at least one workflow is required")

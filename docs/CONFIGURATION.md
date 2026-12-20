@@ -29,6 +29,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `skills` | no | Named skill folders recorded with the revision. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
+| `team` | no | Optional map from member name to `{profile, role, description}`. Informational only; not part of workflow authority. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `approvals` | no | `timeout` for pending approvals. Default: `24h`. |
 
@@ -158,6 +159,27 @@ Antigravity requires macOS and `agy`. Its mapping is:
 The macOS sandbox restricts writes to the workspace (except in `read_only`), a per-attempt temporary directory, and shared `~/.gemini/antigravity-cli` state. It permits reading the user's keychain files and `~/.gemini` for sign-in, and `~/.local` for the executable. Other paths outside the home directory remain readable. MCP tools and workflows are denied in CLI settings, so the user's own MCP servers are unreachable. Profiles for this adapter must set `network: true`: its web search tool runs through the model API and no CLI setting removes it, so `network: false` cannot be enforced and is rejected. A workspace under the system temporary directory is rejected. The per-attempt directory is created beside the log, under home and outside the workspace.
 
 `goworker doctor` prints each profile's `access`, `network`, and the `flags` that enforce them.
+
+### Team
+
+The optional `team` section maps a member name to a profile, a role, and a short single-line description. It is stored in the revision snapshot so operators and the desktop app can inspect the roster with `goworker team` and `GET /team`, and it is not part of any workflow's authority hash (it describes members and grants nothing).
+
+- Member names must match `^[a-z][a-z0-9-]{0,31}$`.
+- `profile` must reference a profile defined in `profiles`. Two members may share the same profile.
+- `role` must be 1 to 64 characters on a single line.
+- `description` must be 1 to 200 characters on a single line.
+
+```yaml
+team:
+  ada:
+    profile: senior-dev
+    role: Engineer
+    description: Implements backend changes and fixes.
+  grace:
+    profile: reviewer
+    role: Reviewer
+    description: Reviews diffs and test evidence.
+```
 
 Limits to know: Codex and the Claude Code command sandbox confine writes and network, not reads, so a command may read files outside the workspace. Codex reads your `~/.codex/config.toml`, even though the daemon clears the environment, and MCP servers configured there join the run; this release cannot remove them (`-c mcp_servers={}` drops only some, and `--ignore-user-config` leaves account-level connectors), so keep sensitive MCP servers out of the Codex configuration that GoWorkerAI uses.
 

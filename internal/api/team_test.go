@@ -1,0 +1,235 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
+)
+
+func TestTeamOperatorAndAgentRoutes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stateDir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(stateDir, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	skillDir := filepath.Join(t.TempDir(), "skills", "review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: review\ndescription: Review changes\n---\nCheck carefully.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	gate := gateAgent{started: make(chan agents.Step, 4), release: make(chan struct{})}
+	h := hub.New(hub.Deps{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "hub.sock"),
+		Store:      db,
+		Workspace:  stubWorkspace{},
+		Specs:      manifest.Adapters{{Name: agents.Fake}},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return gate, nil
+		},
+		NewBroker: func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
+			return tools.New(c, map[string]tools.Runner{"script": stubRunner{}}, a)
+		},
+	})
+	handler := NewHandler(h, db)
+
+	manifestYAML := `
+apiVersion: goworker/v1
+projects:
+  app:
+    root: /tmp/app
+tools:
+  - name: task.status
+    kind: hub
+  - name: docs
+    kind: mcp
+    command: /usr/bin/docs-mcp
+    args: [--secret-arg, super-secret-value]
+    protocol_version: "2025-03-26"
+    mode: brokered
+    expose: [search]
+    effect: false
+    env:
+      API_TOKEN: "env:SECRET_ENV_NAME"
+skills:
+  review:
+    path: skills/review
+profiles:
+  dev:
+    adapter: fake
+    model: fake-model-1
+    access: edit
+    network: false
+    tools: [task.status, docs.search]
+    skills: [review]
+  ops:
+    adapter: fake
+    access: read_only
+    network: true
+team:
+  zoe:
+    profile: ops
+    role: Observer
+    description: Watches checks and summarizes.
+  ada:
+    profile: dev
+    role: Engineer
+    description: Implements requested changes.
+workflows:
+  wf:
+    projects: [app]
+    steps:
+      - id: s1
+        type: agent
+        profile: dev
+`
+	manifestFile := filepath.Join(filepath.Dir(filepath.Dir(skillDir)), "goworker.yaml")
+	if err := os.WriteFile(manifestFile, []byte(manifestYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := manifest.LoadSnapshot(manifestFile, manifest.Adapters{{Name: agents.Fake}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := h.Publish(ctx, snap, "none", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Operator route: GET /team returns members sorted by name without MCP env/args.
+	req := httptest.NewRequest(http.MethodGet, "/team", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /team = %d %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, forbidden := range []string{"secret-arg", "super-secret-value", "API_TOKEN", "SECRET_ENV_NAME", "docs-mcp"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("GET /team leaked %q in %s", forbidden, body)
+		}
+	}
+	var resp client.TeamResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Members) != 2 {
+		t.Fatalf("members = %d, want 2", len(resp.Members))
+	}
+	ada := resp.Members[0]
+	if ada.Name != "ada" || ada.Role != "Engineer" || ada.Profile != "dev" ||
+		ada.Adapter != "fake" || ada.Model != "fake-model-1" ||
+		ada.Access != "edit" || ada.Network != false ||
+		!slices.Equal(ada.Tools, []string{"task.status"}) ||
+		!slices.Equal(ada.MCP, []string{"docs"}) ||
+		!slices.Equal(ada.Skills, []string{"review"}) {
+		t.Fatalf("unexpected ada member: %+v", ada)
+	}
+	if ada.Usage7d.TokensIn != nil || ada.Usage7d.TokensOut != nil || ada.Usage7d.CostMicroUSD != nil {
+		t.Fatalf("expected null usage for ada, got %+v", ada.Usage7d)
+	}
+	if resp.Members[1].Name != "zoe" || resp.Members[1].Network != true {
+		t.Fatalf("unexpected zoe member: %+v", resp.Members[1])
+	}
+
+	// Unauthenticated agent route returns 401.
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agent/v1/team", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth GET /agent/v1/team = %d %s", w.Code, w.Body.String())
+	}
+
+	// Start a live attempt to get a valid agent bearer token.
+	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "app", Inputs: json.RawMessage(`{}`), Signature: testSignature}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	<-h.Ready()
+
+	var step agents.Step
+	select {
+	case step = <-gate.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent step did not start")
+	}
+	defer close(gate.release)
+
+	var tokenFile string
+	for _, entry := range step.Env {
+		if v, ok := strings.CutPrefix(entry, "GOWORKER_AGENT_TOKEN_FILE="); ok {
+			tokenFile = v
+		}
+	}
+	rawToken, err := os.ReadFile(tokenFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := string(rawToken)
+
+	// Agent bearer token is rejected on operator /team.
+	opReq := httptest.NewRequest(http.MethodGet, "/team", nil)
+	opReq.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, opReq)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("agent on GET /team = %d %s, want 403", w.Code, w.Body.String())
+	}
+
+	// Agent route returns exactly {name, role, description} per member.
+	agReq := httptest.NewRequest(http.MethodGet, "/agent/v1/team", nil)
+	agReq.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, agReq)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /agent/v1/team = %d %s", w.Code, w.Body.String())
+	}
+	var raw struct {
+		Members []map[string]any `json:"members"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw.Members) != 2 {
+		t.Fatalf("agent team members = %d, want 2", len(raw.Members))
+	}
+	wantKeys := []string{"description", "name", "role"}
+	for _, m := range raw.Members {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		if !slices.Equal(keys, wantKeys) {
+			t.Fatalf("agent team member keys = %v, want %v (member=%v)", keys, wantKeys, m)
+		}
+	}
+	if raw.Members[0]["name"] != "ada" || raw.Members[1]["name"] != "zoe" {
+		t.Fatalf("agent team order = %v", raw.Members)
+	}
+}

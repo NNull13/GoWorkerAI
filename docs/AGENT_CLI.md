@@ -25,7 +25,7 @@ goworker agent task status <id>
 goworker agent note <text|->
 goworker agent mcp
 goworker agent skill   # prints "not available yet" and exits 0
-goworker agent team    # prints "not available yet" and exits 0
+goworker agent team
 ```
 
 - `help` prints a compact summary of the member profile, granted tools, and available commands (at most 20 lines).
@@ -35,6 +35,7 @@ goworker agent team    # prints "not available yet" and exits 0
 - `task status` returns status for the agent's own task or its follow-ups only (404 otherwise).
 - `note` appends an `agent_note` event (max 4 KiB) to the agent's task.
 - `mcp` serves newline-delimited JSON-RPC 2.0 MCP over stdio (`initialize`, `tools/list`, `tools/call`) backed by `/agent/v1/`.
+- `team` returns the team roster containing only `{name, role, description}` for each member.
 
 ## Adapter integration
 

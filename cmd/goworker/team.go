@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+const teamSyntax = "usage: goworker team [--json]"
+
+func teamCommand(ctx context.Context, c *client.Client, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("team", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	asJSON := flags.Bool("json", false, "print JSON response")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return usage(teamSyntax)
+	}
+	resp, err := c.Team(ctx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(resp)
+	}
+	_, err = io.WriteString(out, formatTeamTable(resp))
+	return err
+}
+
+func formatTeamTable(resp client.TeamResponse) string {
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "NAME\tROLE\tPROVIDER\tMODEL\tACCESS\tTOOLS\tMCP\tSKILLS\tTOKENS-7D")
+	for _, m := range resp.Members {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			dashEmpty(m.Name),
+			dashEmpty(m.Role),
+			dashEmpty(m.Adapter),
+			dashEmpty(m.Model),
+			dashEmpty(m.Access),
+			joinOrDash(m.Tools),
+			joinOrDash(m.MCP),
+			joinOrDash(m.Skills),
+			formatTeamTokens(m.Usage7d),
+		)
+	}
+	_ = w.Flush()
+	return b.String()
+}
+
+func dashEmpty(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func joinOrDash(items []string) string {
+	if len(items) == 0 {
+		return "-"
+	}
+	return strings.Join(items, ",")
+}
+
+func formatTeamTokens(u client.TeamUsage) string {
+	if u.TokensIn == nil && u.TokensOut == nil {
+		return "-"
+	}
+	in := "-"
+	if u.TokensIn != nil {
+		in = strconv.FormatInt(*u.TokensIn, 10)
+	}
+	out := "-"
+	if u.TokensOut != nil {
+		out = strconv.FormatInt(*u.TokensOut, 10)
+	}
+	return in + "/" + out
+}

@@ -89,6 +89,7 @@ type backend interface {
 	Recovery(context.Context, string) (client.Recovery, error)
 	Recover(context.Context, string, string) (client.RecoveryResult, error)
 	Usage(context.Context, int) (client.UsageReport, error)
+	Team(context.Context) (teamView, error)
 }
 
 func newAssetHandler(assets http.Handler, data backend, copyText func(string) bool) http.Handler {
@@ -174,6 +175,10 @@ func newAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		}
 		report, err := data.Usage(r.Context(), days)
 		writeResult(w, report, err)
+	})
+	mux.HandleFunc("GET /team", func(w http.ResponseWriter, r *http.Request) {
+		view, err := data.Team(r.Context())
+		writeResult(w, view, err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		err := data.CancelTask(r.Context(), r.PathValue("id"))

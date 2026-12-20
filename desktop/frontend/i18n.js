@@ -197,7 +197,24 @@ const messages = {
     "errors.action_failed": "Action failed (HTTP {status}).",
     "errors.backend_unreachable": "Could not reach the desktop backend.",
     "errors.review_failed": "Could not load the review.",
-    "errors.failed_step": "Could not load the failed step."
+    "errors.failed_step": "Could not load the failed step.",
+    "tabs.label": "Views",
+    "tabs.work": "Work",
+    "tabs.team": "Team",
+    "team.heading": "Team roster",
+    "team.count.one": "{count} member",
+    "team.count.other": "{count} members",
+    "team.empty": "No team members defined in the active configuration.",
+    "team.load_failed": "Could not load the team roster.",
+    "team.col.name": "Name",
+    "team.col.role": "Role",
+    "team.col.provider": "Provider",
+    "team.col.model": "Model",
+    "team.col.access": "Access",
+    "team.col.tools": "Tools",
+    "team.col.mcp": "MCP",
+    "team.col.skills": "Skills",
+    "team.col.tokens_7d": "Tokens (7d)"
   },
   es: {
     "doc.title": "GoWorkerAI",
@@ -393,7 +410,24 @@ const messages = {
     "errors.action_failed": "La acción falló (HTTP {status}).",
     "errors.backend_unreachable": "No se pudo conectar con el backend de escritorio.",
     "errors.review_failed": "No se pudo cargar la revisión.",
-    "errors.failed_step": "No se pudo cargar el paso fallido."
+    "errors.failed_step": "No se pudo cargar el paso fallido.",
+    "tabs.label": "Vistas",
+    "tabs.work": "Trabajo",
+    "tabs.team": "Equipo",
+    "team.heading": "Equipo",
+    "team.count.one": "{count} miembro",
+    "team.count.other": "{count} miembros",
+    "team.empty": "No hay miembros del equipo definidos en la configuración activa.",
+    "team.load_failed": "No se pudo cargar el equipo.",
+    "team.col.name": "Nombre",
+    "team.col.role": "Rol",
+    "team.col.provider": "Proveedor",
+    "team.col.model": "Modelo",
+    "team.col.access": "Acceso",
+    "team.col.tools": "Herramientas",
+    "team.col.mcp": "MCP",
+    "team.col.skills": "Habilidades",
+    "team.col.tokens_7d": "Tokens (7 días)"
   }
 };
 

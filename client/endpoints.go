@@ -172,3 +172,8 @@ func (c *Client) Recover(ctx context.Context, id, action string) (RecoveryResult
 func (c *Client) ResumeForce(ctx context.Context) (ResumeResult, error) {
 	return call[ResumeResult](ctx, c, http.MethodPost, "/resume?force=true", nil, 0)
 }
+
+// Team returns the operator team roster derived from the active configuration.
+func (c *Client) Team(ctx context.Context) (TeamResponse, error) {
+	return call[TeamResponse](ctx, c, http.MethodGet, "/team", nil, 0)
+}

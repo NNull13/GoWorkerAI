@@ -50,6 +50,8 @@ func runCommand(ctx context.Context, c *client.Client, args []string, globals st
 		return recoverCommand(ctx, c, args[1:])
 	case "usage":
 		return usageReport(ctx, c, args[1:])
+	case "team":
+		return teamCommand(ctx, c, args[1:], os.Stdout)
 	case "storage":
 		return storageCommand(ctx, c, args[1:])
 	case "watch":

@@ -80,12 +80,21 @@ type configDTO struct {
 	// path. Without a binding the adapter resolves its default executable.
 	Executables map[string]string `json:"executables,omitempty" yaml:"executables,omitempty"`
 
-	Skills    map[string]Skill    `json:"skills,omitempty" yaml:"skills,omitempty"`
-	Tools     []Tool              `json:"tools,omitempty" yaml:"tools,omitempty"`
-	Projects  map[string]Project  `json:"projects,omitempty" yaml:"projects,omitempty"`
-	Profiles  map[string]Profile  `json:"profiles,omitempty" yaml:"profiles,omitempty"`
-	Workflows map[string]Workflow `json:"workflows,omitempty" yaml:"workflows,omitempty"`
-	Approvals Approvals           `json:"approvals,omitzero" yaml:"approvals,omitempty"`
+	Skills    map[string]Skill      `json:"skills,omitempty" yaml:"skills,omitempty"`
+	Tools     []Tool                `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Projects  map[string]Project    `json:"projects,omitempty" yaml:"projects,omitempty"`
+	Profiles  map[string]Profile    `json:"profiles,omitempty" yaml:"profiles,omitempty"`
+	Team      map[string]TeamMember `json:"team,omitempty" yaml:"team,omitempty"`
+	Workflows map[string]Workflow   `json:"workflows,omitempty" yaml:"workflows,omitempty"`
+	Approvals Approvals             `json:"approvals,omitzero" yaml:"approvals,omitempty"`
+}
+
+// TeamMember describes a named member of the team roster mapped to a profile.
+// It is informational only and is not part of workflow authority.
+type TeamMember struct {
+	Profile     string `json:"profile" yaml:"profile"`
+	Role        string `json:"role" yaml:"role"`
+	Description string `json:"description" yaml:"description"`
 }
 
 // Skill stores either an operator path or materialized snapshot files.
@@ -329,6 +338,9 @@ func (c configDTO) normalized() configDTO {
 		for id, p := range c.Profiles {
 			n.Profiles[id] = p.normalized()
 		}
+	}
+	if len(c.Team) > 0 {
+		n.Team = maps.Clone(c.Team)
 	}
 	if len(c.Workflows) > 0 {
 		n.Workflows = make(map[string]Workflow, len(c.Workflows))
