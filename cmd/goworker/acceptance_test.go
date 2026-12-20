@@ -1,4 +1,4 @@
-package daemon
+package main
 
 import (
 	"bytes"
@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
@@ -20,7 +20,7 @@ func TestDaemonRestartKeepsAdmittedTask(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Implement the request.")
 	first := d.submit(t, "restart", "survive a restart")
-	d.awaitTask(t, first.ID, tasks.AwaitingApproval)
+	d.awaitTask(t, first.ID, client.TaskAwaitingApproval)
 
 	d.restart(t)
 
@@ -28,12 +28,12 @@ func TestDaemonRestartKeepsAdmittedTask(t *testing.T) {
 	if retry.ID != first.ID || retry.Seq != first.Seq || !retry.Deduplicated {
 		t.Fatalf("retry after restart = %+v, original = %+v", retry, first)
 	}
-	var listed []tasks.Task
+	var listed []client.Task
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &listed)
 	if len(listed) != 1 {
 		t.Fatalf("tasks after restart = %+v", listed)
 	}
-	d.awaitTask(t, first.ID, tasks.AwaitingApproval)
+	d.awaitTask(t, first.ID, client.TaskAwaitingApproval)
 	d.pendingApproval(t, first.ID)
 }
 
@@ -41,8 +41,8 @@ func TestDaemonRejectsInvalidConfigAndInputs(t *testing.T) {
 	d := startDaemonTest(t)
 	invalid := bytes.Replace(d.manifest(t, "demo", "Implement the request."),
 		[]byte(`"profile":"fake"`), []byte(`"profile":"missing"`), 1)
-	var problem apiError
-	d.call(t, http.MethodPost, "/config", publishRequest{Expected: "none", Confirm: true, Config: invalid},
+	var problem client.ErrorResponse
+	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{Expected: "none", Confirm: true, Config: invalid},
 		http.StatusBadRequest, &problem)
 	if problem.Code != "CONFIG_INVALID" || !strings.Contains(problem.Message, manifest.CodeUnknownProfile) {
 		t.Fatalf("invalid manifest problem = %+v", problem)
@@ -50,13 +50,13 @@ func TestDaemonRejectsInvalidConfigAndInputs(t *testing.T) {
 	d.call(t, http.MethodGet, "/config", nil, http.StatusNotFound, nil)
 
 	d.publish(t, "none", "demo", "Implement the request.")
-	d.call(t, http.MethodPost, "/tasks", submitRequest{
+	d.call(t, http.MethodPost, "/tasks", client.SubmitTaskRequest{
 		Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":5}`), Key: "typed",
 	}, http.StatusBadRequest, &problem)
 	if problem.Code != "INPUT_INVALID" {
 		t.Fatalf("wrong input type code = %q", problem.Code)
 	}
-	var listed []tasks.Task
+	var listed []client.Task
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &listed)
 	if len(listed) != 0 {
 		t.Fatalf("rejected input stored tasks: %+v", listed)
@@ -80,8 +80,8 @@ func TestDaemonCancelKillsStubbornStepAndRunsNext(t *testing.T) {
 	if err := os.Remove(hang); err != nil {
 		t.Fatal(err)
 	}
-	d.awaitTask(t, first.ID, tasks.Cancelled)
-	d.awaitTask(t, second.ID, tasks.AwaitingApproval)
+	d.awaitTask(t, first.ID, client.TaskCancelled)
+	d.awaitTask(t, second.ID, client.TaskAwaitingApproval)
 	workspace := filepath.Join(d.state, "workspaces", first.ID)
 	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
 		t.Fatalf("cancelled task workspace still exists: %v", err)
@@ -96,14 +96,14 @@ func TestDaemonCleanupFailureInterruptsAndPauses(t *testing.T) {
 	first := d.submit(t, "broken", "breaks its own workspace")
 	second := d.submit(t, "blocked", "must not run")
 
-	first = d.awaitTask(t, first.ID, tasks.Interrupted)
+	first = d.awaitTask(t, first.ID, client.TaskInterrupted)
 	if !strings.Contains(first.Reason, "cleanup workspace") {
 		t.Fatalf("interrupted reason = %q", first.Reason)
 	}
 	time.Sleep(1500 * time.Millisecond)
-	var task tasks.Task
+	var task client.Task
 	d.call(t, http.MethodGet, "/tasks/"+second.ID, nil, http.StatusOK, &task)
-	if task.Status != tasks.Queued {
+	if task.Status != client.TaskQueued {
 		t.Fatalf("task dispatched while the hub is paused: %+v", task)
 	}
 	if _, err := os.Stat(filepath.Join(d.state, "workspaces", first.ID)); err != nil {
@@ -111,7 +111,7 @@ func TestDaemonCleanupFailureInterruptsAndPauses(t *testing.T) {
 	}
 	// Only the pause held the second task: resuming dispatches it, and it breaks the same way.
 	d.call(t, http.MethodPost, "/resume", nil, http.StatusOK, nil)
-	d.awaitTask(t, second.ID, tasks.Interrupted)
+	d.awaitTask(t, second.ID, client.TaskInterrupted)
 }
 
 func TestPromptKeepsInputsInDataSection(t *testing.T) {
@@ -144,9 +144,9 @@ func (d *daemonTestClient) awaitStep(t *testing.T, id string, step int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		var task tasks.Task
+		var task client.Task
 		d.call(t, http.MethodGet, "/tasks/"+id, nil, http.StatusOK, &task)
-		if task.Status == tasks.Running && task.Step == step {
+		if task.Status == client.TaskRunning && task.Step == step {
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -158,23 +158,23 @@ func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 	d := startDaemonTest(t)
 	initial := d.publish(t, "none", "demo", "Initial instructions.")
 
-	var same tasks.Revision
+	var same client.Revision
 	d.call(t, http.MethodPost, "/config",
-		publishRequest{Expected: initial.ID, Config: d.manifest(t, "demo", "Reworded instructions.")},
+		client.PublishConfigRequest{Expected: initial.ID, Config: d.manifest(t, "demo", "Reworded instructions.")},
 		http.StatusOK, &same)
 	if same.ID == initial.ID {
 		t.Fatal("instruction change did not publish a new revision")
 	}
 
 	d.check = []string{"/bin/test", "-d", ".git"}
-	var problem apiError
+	var problem client.ErrorResponse
 	d.call(t, http.MethodPost, "/config",
-		publishRequest{Expected: same.ID, Config: d.manifest(t, "demo", "Reworded instructions.")},
+		client.PublishConfigRequest{Expected: same.ID, Config: d.manifest(t, "demo", "Reworded instructions.")},
 		http.StatusConflict, &problem)
 	if problem.Code != "AUTHORITY_CONFIRMATION" || !strings.Contains(problem.Message, "project/sandbox") {
 		t.Fatalf("unconfirmed authority change = %+v", problem)
 	}
-	var active tasks.Revision
+	var active client.Revision
 	d.call(t, http.MethodGet, "/config", nil, http.StatusOK, &active)
 	if active.ID != same.ID {
 		t.Fatalf("active revision = %q, want %q", active.ID, same.ID)
@@ -211,11 +211,11 @@ printf '%s\n' '{"type":"turn.completed"}'
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.call(t, http.MethodPost, "/config", publishRequest{Expected: "none", Config: data}, http.StatusOK, nil)
+	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{Expected: "none", Config: data}, http.StatusOK, nil)
 	task := d.submit(t, "codex-workspace", "workspace profile")
-	d.awaitTask(t, task.ID, tasks.AwaitingApproval)
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 	approval := d.pendingApproval(t, task.ID)
 	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
-		decisionRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
-	d.awaitTask(t, task.ID, tasks.Succeeded)
+		client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+	d.awaitTask(t, task.ID, client.TaskSucceeded)
 }

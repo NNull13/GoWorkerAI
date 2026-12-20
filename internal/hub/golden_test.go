@@ -21,7 +21,7 @@ var updateGolden = flag.Bool("update", false, "rewrite golden files in testdata"
 
 func goldenConfig(t *testing.T) workflows.Catalog {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "daemon", "testdata", "manifest.json"))
+	data, err := os.ReadFile(filepath.Join("testdata", "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func goldenConfig(t *testing.T) workflows.Catalog {
 
 func checkGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("..", "daemon", "testdata", name)
+	path := filepath.Join("testdata", name)
 	if *updateGolden {
 		if err := os.WriteFile(path, []byte(got+"\n"), 0o644); err != nil {
 			t.Fatal(err)

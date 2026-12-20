@@ -1,6 +1,5 @@
 // Package tasks defines the durable runtime records shared by the daemon
-// and its run store. Record fields and JSON tags form part of the control
-// socket contract.
+// and its run store.
 package tasks
 
 import (
@@ -28,53 +27,53 @@ const (
 // Seq orders admissions. Deduplicated indicates an idempotent submission
 // that returned an existing task.
 type Task struct {
-	ID           string          `json:"id"`
-	Seq          int64           `json:"seq"`
-	Revision     string          `json:"revision"`
-	Workflow     string          `json:"workflow"`
-	Project      string          `json:"project"`
-	Inputs       json.RawMessage `json:"inputs"`
-	Status       Status          `json:"status"`
-	Step         int             `json:"step"`
-	AttemptID    string          `json:"attempt_id,omitempty"`
-	Reason       string          `json:"reason,omitempty"`
-	Delivery     *Delivery       `json:"delivery,omitempty"`
-	Deduplicated bool            `json:"deduplicated"`
+	ID           string
+	Seq          int64
+	Revision     string
+	Workflow     string
+	Project      string
+	Inputs       json.RawMessage
+	Status       Status
+	Step         int
+	AttemptID    string
+	Reason       string
+	Delivery     *Delivery
+	Deduplicated bool
 }
 
 // Delivery identifies the local branch created for a task and its original tip.
 type Delivery struct {
-	Branch string `json:"branch"`
-	Commit string `json:"commit"`
+	Branch string
+	Commit string
 }
 
 // Approval records the subject and decision state for one task step.
 // Hash identifies the exact subject that the operator reviews.
 type Approval struct {
-	ID        string          `json:"id"`
-	TaskID    string          `json:"task_id"`
-	AttemptID string          `json:"attempt_id"`
-	Step      int             `json:"step"`
-	Hash      string          `json:"hash"`
-	Subject   json.RawMessage `json:"subject"`
-	State     ApprovalState   `json:"state"`
-	Expires   time.Time       `json:"expires"`
+	ID        string
+	TaskID    string
+	AttemptID string
+	Step      int
+	Hash      string
+	Subject   json.RawMessage
+	State     ApprovalState
+	Expires   time.Time
 }
 
 // Revision identifies an immutable configuration snapshot.
-// Data contains the canonical JSON bytes and encodes as base64 in JSON responses.
+// Data contains the canonical JSON bytes.
 type Revision struct {
-	ID   string `json:"id"`
-	Data []byte `json:"data"`
+	ID   string
+	Data []byte
 }
 
 // Event is an audit record associated with a task and ordered by Seq.
 type Event struct {
-	Seq  int64           `json:"seq"`
-	Kind EventKind       `json:"kind"`
-	Step int             `json:"step"`
-	Data json.RawMessage `json:"data"`
-	At   time.Time       `json:"at"`
+	Seq  int64
+	Kind EventKind
+	Step int
+	Data json.RawMessage
+	At   time.Time
 }
 
 // Terminal reports whether the task has left the queue with a final outcome.
@@ -127,6 +126,7 @@ const (
 
 // Subject binds the execution authority and workspace snapshot to ordered
 // evidence. E is the runtime's step evidence record.
+// JSON tags define the canonical bytes of the approval subject; changing them changes the stored subject and its hash.
 type Subject[E any] struct {
 	Policy   string `json:"policy_revision"`
 	Snapshot string `json:"snapshot"`

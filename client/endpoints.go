@@ -13,7 +13,7 @@ func (c *Client) GetConfig(ctx context.Context) (Revision, error) {
 
 // PublishConfig publishes a configuration if the expected revision matches.
 func (c *Client) PublishConfig(ctx context.Context, req PublishConfigRequest) (Revision, error) {
-	return call[Revision](ctx, c, http.MethodPost, "/config", req, 2<<20)
+	return call[Revision](ctx, c, http.MethodPost, "/config", req, MaxPublishConfigBytes)
 }
 
 // ListTasks returns all tasks in ascending sequence order.
@@ -26,7 +26,7 @@ func (c *Client) SubmitTask(ctx context.Context, req SubmitTaskRequest) (Task, e
 	if len(req.Inputs) == 0 {
 		req.Inputs = json.RawMessage("{}")
 	}
-	return call[Task](ctx, c, http.MethodPost, "/tasks", req, 128<<10)
+	return call[Task](ctx, c, http.MethodPost, "/tasks", req, MaxSubmitTaskBytes)
 }
 
 // GetTask returns the task with the specified ID.
@@ -76,7 +76,7 @@ func (c *Client) DecideApproval(ctx context.Context, id string, req DecideApprov
 	if err != nil {
 		return Acceptance{}, err
 	}
-	return call[Acceptance](ctx, c, http.MethodPost, path, req, 32<<10)
+	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
 }
 
 // Resume unpauses the daemon after recovery.

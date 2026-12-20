@@ -1,10 +1,10 @@
-package daemon
+package main
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/client"
 )
 
 // A step whose workspace diff exceeds the evidence capture limit must fail the
@@ -16,7 +16,7 @@ func TestDaemonFailsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 	d.publish(t, "none", "demo", "Implement the request.")
 	task := d.submit(t, "oversize", "produces oversized evidence")
 
-	failed := d.awaitTask(t, task.ID, tasks.Failed)
+	failed := d.awaitTask(t, task.ID, client.TaskFailed)
 	for _, want := range []string{"capture workspace", "capture limit"} {
 		if !strings.Contains(failed.Reason, want) {
 			t.Errorf("failure reason %q lacks %q", failed.Reason, want)

@@ -52,7 +52,7 @@ func classify(path string) packageRole {
 		{"internal/workspaces", capability},
 		{"internal/storage", capability},
 		{"internal/manifest", config},
-		{"internal/daemon", app},
+		{"internal/api", app},
 		{"internal/hub", app},
 		{"internal/platform", platform},
 		{"internal/archtest", testHelper},
@@ -99,7 +99,7 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 	case config:
 		return to.class == domain || to.class == capability
 	case app:
-		if source == modulePrefix+"internal/daemon" && target == modulePrefix+"internal/hub" {
+		if source == modulePrefix+"internal/api" && target == modulePrefix+"internal/hub" {
 			return true
 		}
 		return to.class == domain || to.class == config || to.class == capability || to.class == platform || to.class == public

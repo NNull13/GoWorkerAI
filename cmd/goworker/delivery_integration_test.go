@@ -1,4 +1,4 @@
-package daemon
+package main
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
@@ -25,7 +26,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			d.check = []string{"/bin/sh", "-c", "echo approved > approved.txt"}
 			d.publish(t, "none", "demo", "Implement the request.")
 			task := d.submit(t, "delivery", "deliver the result")
-			d.awaitTask(t, task.ID, tasks.AwaitingApproval)
+			d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 			approval := d.pendingApproval(t, task.ID)
 			branch := "goworker/" + task.ID
 			git := func(args ...string) []byte {
@@ -42,10 +43,10 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				git("branch", branch)
 			}
 			d.call(t, http.MethodPost, "/approvals/"+approval.ID,
-				decisionRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+				client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
 			workspace := filepath.Join(d.state, "workspaces", task.ID)
 			if collision {
-				finished := d.awaitTask(t, task.ID, tasks.Interrupted)
+				finished := d.awaitTask(t, task.ID, client.TaskInterrupted)
 				if finished.Delivery != nil || !strings.Contains(finished.Reason, "deliver: git update-ref") {
 					t.Fatalf("interrupted task = %+v", finished)
 				}
@@ -57,7 +58,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				}
 				return
 			}
-			finished := d.awaitTask(t, task.ID, tasks.Succeeded)
+			finished := d.awaitTask(t, task.ID, client.TaskSucceeded)
 			if finished.Delivery == nil || finished.Delivery.Branch != branch ||
 				finished.Delivery.Commit != strings.TrimSpace(string(git("rev-parse", branch))) {
 				t.Fatalf("successful task delivery = %+v", finished.Delivery)

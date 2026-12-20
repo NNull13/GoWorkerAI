@@ -114,3 +114,9 @@ type Acceptance struct {
 type ResumeResult struct {
 	Resumed bool `json:"resumed"`
 }
+
+// ErrorResponse is the JSON body returned when an endpoint fails.
+type ErrorResponse struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}

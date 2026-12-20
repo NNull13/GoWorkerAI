@@ -14,7 +14,16 @@ import (
 	"time"
 )
 
-const maxResponseBytes = 8 << 20
+const (
+	// MaxPublishConfigBytes limits a configuration publication request body.
+	MaxPublishConfigBytes = 2 << 20
+	// MaxSubmitTaskBytes limits a task submission request body.
+	MaxSubmitTaskBytes = 128 << 10
+	// MaxDecideApprovalBytes limits an approval decision request body.
+	MaxDecideApprovalBytes = 32 << 10
+	// MaxResponseBytes limits the response body the client will read.
+	MaxResponseBytes = 8 << 20
+)
 
 var (
 	// ErrInvalidID indicates an empty task or approval ID.
@@ -113,21 +122,18 @@ func call[T any](ctx context.Context, c *Client, method, path string, data any, 
 		return out, &TransportError{Err: err}
 	}
 	defer res.Body.Close()
-	if res.ContentLength > maxResponseBytes {
+	if res.ContentLength > MaxResponseBytes {
 		return out, ErrResponseTooLarge
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, MaxResponseBytes+1))
 	if err != nil {
 		return out, fmt.Errorf("read daemon response: %w", err)
 	}
-	if len(raw) > maxResponseBytes {
+	if len(raw) > MaxResponseBytes {
 		return out, ErrResponseTooLarge
 	}
 	if res.StatusCode != http.StatusOK {
-		var problem struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}
+		var problem ErrorResponse
 		if err := json.Unmarshal(raw, &problem); err != nil || problem.Code == "" {
 			return out, fmt.Errorf("daemon returned %s", res.Status)
 		}
