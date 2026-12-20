@@ -119,7 +119,7 @@ func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, b
 		return "", err
 	}
 	if bytes.Equal(tree, baseTree) {
-		return "", runtime.ErrNoChanges
+		return "", workspaces.ErrNoChanges
 	}
 	commit, err := run(ctx, project, "", "commit-tree", strings.TrimSpace(string(tree)), "-p", base,
 		"--no-gpg-sign", "-m", "goworker: task "+strings.TrimPrefix(branch, "goworker/"))

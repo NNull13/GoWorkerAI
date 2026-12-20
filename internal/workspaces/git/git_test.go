@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/runtime"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -194,13 +194,13 @@ func TestDeliverRejectsEmptyAndInvalidBranches(t *testing.T) {
 	project, artifacts := repo(t), t.TempDir()
 	base := gitIn(t, project, "rev-parse", "HEAD")
 	w := New()
-	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/empty"); !errors.Is(err, runtime.ErrNoChanges) {
+	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/empty"); !errors.Is(err, workspaces.ErrNoChanges) {
 		t.Fatalf("empty delivery = %v", err)
 	}
 	if got := gitIn(t, project, "branch", "--list", "goworker/*"); got != "" {
 		t.Errorf("empty delivery created %q", got)
 	}
-	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/.."); err == nil || errors.Is(err, runtime.ErrNoChanges) {
+	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/.."); err == nil || errors.Is(err, workspaces.ErrNoChanges) {
 		t.Fatalf("invalid branch = %v", err)
 	}
 	canceled, cancel := context.WithCancel(ctx)

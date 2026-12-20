@@ -15,6 +15,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
 // checkAdapter names the agent that runs a project check command.
@@ -278,9 +279,9 @@ func (s *server) complete(task domain.Task, project, status string, cause error)
 		var err error
 		delivery, err = s.deliver(task, project, workspace)
 		switch {
-		case errors.Is(err, runtime.ErrNoChanges):
-			cause = runtime.ErrNoChanges
-		case errors.Is(err, runtime.ErrCancelRequested):
+		case errors.Is(err, workspaces.ErrNoChanges):
+			cause = workspaces.ErrNoChanges
+		case errors.Is(err, storage.ErrCancelRequested):
 			status, cause = domain.Cancelled, err
 		case err != nil:
 			status, cause = domain.Interrupted, fmt.Errorf("deliver: %w", err)

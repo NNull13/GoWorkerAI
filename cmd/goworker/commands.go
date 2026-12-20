@@ -224,7 +224,7 @@ func printDelivery(ctx context.Context, c *client.Client, task client.Task) {
 	if err != nil || revision.ID != task.Revision {
 		return
 	}
-	cfg, err := config.Parse(revision.Data, agents.Specs())
+	cfg, err := config.Parse(revision.Data, manifestAdapters())
 	if err != nil {
 		return
 	}

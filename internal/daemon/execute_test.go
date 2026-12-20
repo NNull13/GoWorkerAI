@@ -5,13 +5,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/adapters/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/domain"
-	"github.com/NNull13/GoWorkerAI/internal/runtime"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
 type completionWorkspace struct {
-	runtime.Workspace
+	workspaces.Workspace
 	removed bool
 }
 
@@ -33,7 +34,7 @@ func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = db.Submit(ctx, rev.ID, runtime.Request{}); err != nil {
+			if _, err = db.Submit(ctx, rev.ID, storage.Request{}); err != nil {
 				t.Fatal(err)
 			}
 			task, err := db.Claim(ctx)
