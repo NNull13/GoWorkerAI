@@ -88,6 +88,9 @@ func (stubWorkspace) Base(context.Context, string, string, bool) (string, error)
 func (w stubWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
 	return w.diff, nil
 }
+func (stubWorkspace) Deliver(context.Context, string, string, string, string, string) (string, error) {
+	panic("unexpected delivery in snapshot test")
+}
 
 func TestGoldenSnapshotHash(t *testing.T) {
 	ws := stubWorkspace{diff: []byte("diff --git a/README.md b/README.md\n+changed\n")}

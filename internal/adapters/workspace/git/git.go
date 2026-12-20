@@ -86,20 +86,71 @@ func (*Workspace) Base(ctx context.Context, path, artifacts string, first bool) 
 
 // Evidence returns the patch from base to the workspace, untracked files included.
 func (*Workspace) Evidence(ctx context.Context, path, artifacts, base string) ([]byte, error) {
-	dir, err := os.MkdirTemp(artifacts, ".git-index-")
+	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer cleanup()
+	return run(ctx, path, index, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--")
+}
+
+// Deliver commits the same content staged for evidence and creates a local branch.
+func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, branch string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	name, err := run(ctx, project, "", "check-ref-format", "--branch", branch)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSuffix(string(name), "\n") != branch {
+		return "", fmt.Errorf("expected a literal branch name: %q", branch)
+	}
+	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	tree, err := run(ctx, path, index, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	baseTree, err := run(ctx, path, index, "rev-parse", base+"^{tree}")
+	if err != nil {
+		return "", err
+	}
+	if bytes.Equal(tree, baseTree) {
+		return "", runtime.ErrNoChanges
+	}
+	commit, err := run(ctx, project, "", "commit-tree", strings.TrimSpace(string(tree)), "-p", base,
+		"--no-gpg-sign", "-m", "goworker: task "+strings.TrimPrefix(branch, "goworker/"))
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(commit))
+	// An empty old value makes concurrent branch creation fail without moving the ref.
+	if _, err := run(ctx, project, "", "update-ref", "--no-deref", "refs/heads/"+branch, id, ""); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func workspaceIndex(ctx context.Context, path, artifacts, base string) (string, func(), error) {
+	dir, err := os.MkdirTemp(artifacts, ".git-index-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
 	index := filepath.Join(dir, "index")
-	// An independent index includes new files without staging changes in the worktree.
-	if _, err := run(ctx, path, index, "read-tree", "HEAD"); err != nil {
-		return nil, err
+	// A shared staging path keeps the evidence and delivery Git trees consistent.
+	if _, err := run(ctx, path, index, "read-tree", base); err != nil {
+		cleanup()
+		return "", nil, err
 	}
 	if _, err := run(ctx, path, index, "add", "--all", "--"); err != nil {
-		return nil, err
+		cleanup()
+		return "", nil, err
 	}
-	return run(ctx, path, index, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--")
+	return index, cleanup, nil
 }
 
 // boundedBuffer keeps at most maxEvidence bytes. It wraps the buffer in a
@@ -125,11 +176,20 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 // SIGKILL after termGrace, and stragglers are killed once git exits.
 func run(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
 	var stdout, stderr boundedBuffer
-	cmd := exec.CommandContext(ctx, "git", args...)
+	gitArgs := args
+	if args[0] == "update-ref" {
+		// Ref transactions can trigger repository hooks.
+		gitArgs = append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", gitArgs...)
 	cmd.Dir = dir
 	cmd.Env = process.Environ()
 	if index != "" {
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+	}
+	if args[0] == "commit-tree" {
+		cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME=goworker", "GIT_AUTHOR_EMAIL=goworker@localhost",
+			"GIT_COMMITTER_NAME=goworker", "GIT_COMMITTER_EMAIL=goworker@localhost")
 	}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

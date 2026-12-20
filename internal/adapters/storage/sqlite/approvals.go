@@ -181,5 +181,5 @@ func endApproval(ctx context.Context, tx *sql.Tx, task domain.Task, approval dom
 		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = step + 1 WHERE id = ?", task.ID)
 		return err
 	}
-	return finish(ctx, tx, task, status, reason)
+	return finish(ctx, tx, task, status, reason, domain.Delivery{})
 }

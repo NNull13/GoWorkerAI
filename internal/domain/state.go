@@ -35,7 +35,14 @@ type Task struct {
 	Step         int             `json:"step"`
 	AttemptID    string          `json:"attempt_id,omitempty"`
 	Reason       string          `json:"reason,omitempty"`
+	Delivery     *Delivery       `json:"delivery,omitempty"`
 	Deduplicated bool            `json:"deduplicated"`
+}
+
+// Delivery identifies the local branch created for a task and its original tip.
+type Delivery struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
 }
 
 // Approval records the subject and decision state for one task step.

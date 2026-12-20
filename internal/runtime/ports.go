@@ -42,7 +42,7 @@ type Store interface {
 	List(ctx context.Context) ([]domain.Task, error)
 	Claim(ctx context.Context) (domain.Task, error)
 	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage) error
-	Finish(ctx context.Context, id, attempt, status, reason string) error
+	Finish(ctx context.Context, id, attempt, status, reason string, delivery domain.Delivery) error
 	Cancel(ctx context.Context, id string) error
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error

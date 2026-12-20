@@ -36,7 +36,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, deduplicated}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, delivery?, deduplicated}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires}
 Revision  {id, data}
 Event     {seq, kind, step, data, at}
@@ -44,6 +44,8 @@ Event     {seq, kind, step, data, at}
 
 
 Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`.
+
+Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created.
 
 Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `data` is a JSON object whose fields depend on the event `kind`. Step completion events can include a bounded output excerpt and paths to the log and diff.
 

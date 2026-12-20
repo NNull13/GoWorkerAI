@@ -48,7 +48,10 @@ func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 
 	d.call(t, http.MethodPost, "/approvals/"+pending.ID,
 		decisionRequest{Approve: true, Hash: pending.Hash}, http.StatusOK, nil)
-	d.awaitTask(t, first.ID, domain.Succeeded)
+	done := d.awaitTask(t, first.ID, domain.Succeeded)
+	if done.Delivery != nil || done.Reason != "no changes to deliver" {
+		t.Fatalf("unchanged task = %+v", done)
+	}
 	d.awaitTask(t, second.ID, domain.AwaitingApproval)
 	events = d.events(t, first.ID)
 	var firstSucceeded int64

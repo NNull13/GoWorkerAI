@@ -170,7 +170,12 @@ func control(ctx context.Context, c *client.Client, args []string, globals strin
 	case args[0] == "list" && len(args) == 1:
 		response, err = c.ListTasks(ctx)
 	case args[0] == "status" && len(args) == 2:
-		response, err = c.GetTask(ctx, args[1])
+		task, err := c.GetTask(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		printDelivery(ctx, c, task)
+		return printJSON(task)
 	case args[0] == "cancel" && len(args) == 2:
 		response, err = c.CancelTask(ctx, args[1])
 	case args[0] == "resume" && len(args) == 1:
@@ -207,6 +212,26 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// printDelivery writes checkout hints to stderr so stdout stays machine-readable.
+func printDelivery(ctx context.Context, c *client.Client, task client.Task) {
+	if task.Delivery == nil {
+		return
+	}
+	delivery := task.Delivery
+	fmt.Fprintf(os.Stderr, "branch: %s (commit %.7s)\n", delivery.Branch, delivery.Commit)
+	revision, err := c.GetConfig(ctx)
+	if err != nil || revision.ID != task.Revision {
+		return
+	}
+	cfg, err := config.Parse(revision.Data, agents.Specs())
+	if err != nil {
+		return
+	}
+	if root := cfg.Projects[task.Project].Root; root != "" {
+		fmt.Fprintf(os.Stderr, "checkout: git -C %s switch %s\n", shellQuote(root), shellQuote(delivery.Branch))
+	}
 }
 
 func decide(ctx context.Context, c *client.Client, args []string) error {
@@ -256,6 +281,9 @@ func watch(ctx context.Context, c *client.Client, id string) error {
 				}
 				last = event.Seq
 			}
+		}
+		if task.Status == client.TaskSucceeded || task.Status == client.TaskInterrupted || task.Status == client.TaskCancelled {
+			printDelivery(ctx, c, task)
 		}
 		switch task.Status {
 		case client.TaskSucceeded:
