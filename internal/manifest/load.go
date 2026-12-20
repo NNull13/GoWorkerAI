@@ -80,9 +80,6 @@ func load(path string, adapters Adapters) (configDTO, error) {
 	if c, err = c.materialize(dir); err != nil {
 		return configDTO{}, err
 	}
-	if err := c.validateSnapshot(adapters); err != nil {
-		return configDTO{}, err
-	}
 	return c, nil
 }
 
@@ -147,6 +144,9 @@ func readInstructions(root *os.Root, name, path string) (string, *Error) {
 	}
 	if !utf8.Valid(data) {
 		return "", errorf(CodeInvalidValue, path, "instructions file %q is not valid UTF-8", name)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", errorf(CodeInvalidValue, path, "instructions file %q contains a NUL byte", name)
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return "", errorf(CodeInvalidValue, path, "instructions file %q is empty", name)

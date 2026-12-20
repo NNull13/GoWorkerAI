@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,7 +38,7 @@ func New(argv []string) (*Agent, error) {
 	case !filepath.IsAbs(argv[0]) && strings.ContainsRune(argv[0], '/'):
 		return nil, fmt.Errorf("command: program %q must be absolute or a PATH name", argv[0])
 	}
-	return &Agent{argv: append([]string(nil), argv...)}, nil
+	return &Agent{argv: slices.Clone(argv)}, nil
 }
 
 // Run executes the command once. Model, Access and Network must be empty.

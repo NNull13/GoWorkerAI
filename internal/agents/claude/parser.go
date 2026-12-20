@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
@@ -137,16 +138,16 @@ func toolText(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &bs) != nil {
 		return string(raw)
 	}
-	var out string
+	var out strings.Builder
 	for _, b := range bs {
 		if b.Text != "" {
-			if out != "" {
-				out += "\n"
+			if out.Len() > 0 {
+				out.WriteByte('\n')
 			}
-			out += b.Text
+			out.WriteString(b.Text)
 		}
 	}
-	return out
+	return out.String()
 }
 
 func (p *parser) final(ev event) {
@@ -171,11 +172,21 @@ func (p *parser) final(ev event) {
 			TokensOut: u.Out,
 			Cached:    u.CacheRead,
 		}
-		if ev.TotalCost != nil && *ev.TotalCost >= 0 {
-			p.usage.Cost = agents.Cost{Known: true, MicroUSD: int64(math.Round(*ev.TotalCost * 1e6))}
+		if ev.TotalCost != nil {
+			if micro, ok := microUSD(*ev.TotalCost); ok {
+				p.usage.Cost = agents.Cost{Known: true, MicroUSD: micro}
+			}
 		}
 		p.emit(agents.Event{Kind: agents.EventUsage, Usage: p.usage})
 	}
+}
+
+func microUSD(usd float64) (int64, bool) {
+	scaled := math.Round(usd * 1e6)
+	if math.IsNaN(scaled) || math.IsInf(scaled, 0) || scaled < 0 || scaled >= float64(math.MaxInt64) {
+		return 0, false
+	}
+	return int64(scaled), true
 }
 
 // raw returns line as event text, bounded so one event cannot carry a whole

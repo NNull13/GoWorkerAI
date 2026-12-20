@@ -215,7 +215,7 @@ func writeUnit(path string, data []byte) error {
 	}
 	defer os.Remove(f.Name())
 	_, writeErr := f.Write(data)
-	if err := errors.Join(writeErr, f.Close()); err != nil {
+	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), path)

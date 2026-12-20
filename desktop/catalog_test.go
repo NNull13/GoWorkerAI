@@ -52,3 +52,36 @@ func TestCheckoutCommandQuotesShellArguments(t *testing.T) {
 		t.Errorf("checkout without root = %q", got)
 	}
 }
+
+func TestConfigTreatsNotFoundAsUnconfiguredAndCachesRevision(t *testing.T) {
+	var calls int
+	configured := false
+	dir := stubDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if !configured {
+			reply(w, http.StatusNotFound, client.ErrorResponse{Code: "NOT_FOUND", Message: "not found"})
+			return
+		}
+		reply(w, http.StatusOK, client.Revision{
+			ID:   "rev-1",
+			Data: []byte(`{"projects":{"repo":{"root":"/tmp/repo"}},"workflows":{"fix":{"projects":["repo"]}}}`),
+		})
+	}))
+	b := newClientBackend(client.New(client.SocketPath(dir)), dir, "")
+	cfg, err := b.config(t.Context())
+	if err != nil || len(cfg.Workflows) != 0 {
+		t.Fatalf("unconfigured daemon config = %+v, %v", cfg, err)
+	}
+	configured = true
+	first, err := b.configForRevision(t.Context(), "rev-1")
+	if err != nil || len(first.Workflows) != 1 {
+		t.Fatalf("first configured read = %+v, %v", first, err)
+	}
+	second, err := b.configForRevision(t.Context(), "rev-1")
+	if err != nil || len(second.Workflows) != 1 {
+		t.Fatalf("cached configured read = %+v, %v", second, err)
+	}
+	if calls != 2 {
+		t.Fatalf("GET /config calls = %d, want 2 (1 before apply + 1 cached)", calls)
+	}
+}

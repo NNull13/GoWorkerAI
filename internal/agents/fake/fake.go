@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -36,7 +37,14 @@ type Agent struct{ cfg Config }
 var _ agents.Agent = (*Agent)(nil)
 
 // New returns a fake agent that follows cfg.
-func New(cfg Config) *Agent { return &Agent{cfg: cfg} }
+func New(cfg Config) *Agent {
+	cfg.Events = slices.Clone(cfg.Events)
+	if cfg.Usage != nil {
+		u := *cfg.Usage
+		cfg.Usage = &u
+	}
+	return &Agent{cfg: cfg}
+}
 
 // FullScript returns events that cover every agents.EventKind,
 // with each tool_result paired to its tool_call and the session first.

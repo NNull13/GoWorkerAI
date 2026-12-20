@@ -47,58 +47,34 @@ func serve(ctx context.Context, deps serveDeps) error {
 	if deps.OpenStore == nil || deps.Workspace == nil || deps.NewAgent == nil {
 		return errors.New("daemon: OpenStore, Workspace, and NewAgent are required")
 	}
-	dir, err := filepath.Abs(deps.Dir)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("state directory must be private: %s", dir)
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	dir, lock, err := lockStateDir(deps.Dir)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("state directory is already owned by a daemon: %w", err)
-	}
 
 	db, err := deps.OpenStore(filepath.Join(dir, "state.sqlite"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	socket := client.SocketPath(dir)
-	if info, err := os.Lstat(socket); err == nil {
-		if info.Mode()&os.ModeSocket == 0 {
-			return fmt.Errorf("control path is not a socket: %s", socket)
-		}
-		if err := os.Remove(socket); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	listener, err := net.Listen("unix", socket)
+
+	listener, err := listenControlSocket(client.SocketPath(dir))
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	if err := os.Chmod(socket, 0o600); err != nil {
-		return err
-	}
 
 	app := hub.New(hub.Deps{
 		StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
-	httpServer := &http.Server{Handler: api.NewHandler(app, db), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
+	httpServer := &http.Server{
+		Handler:           api.NewHandler(app, db),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	defer stopWorker()
 	workerDone := make(chan error, 1)
@@ -125,4 +101,52 @@ func serve(ctx context.Context, deps serveDeps) error {
 		return nil
 	}
 	return err
+}
+
+func lockStateDir(rawDir string) (string, *os.File, error) {
+	dir, err := filepath.Abs(rawDir)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return "", nil, fmt.Errorf("state directory must be private: %s", dir)
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = lock.Close()
+		return "", nil, fmt.Errorf("state directory is already owned by a daemon: %w", err)
+	}
+	return dir, lock, nil
+}
+
+func listenControlSocket(socket string) (net.Listener, error) {
+	if info, err := os.Lstat(socket); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("control path is not a socket: %s", socket)
+		}
+		if err := os.Remove(socket); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
 }

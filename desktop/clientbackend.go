@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
@@ -18,6 +19,10 @@ type clientBackend struct {
 	stateDir string
 	// hint is appended to connection errors so the user can start the daemon by hand.
 	hint string
+
+	catalogMu  sync.Mutex
+	cachedRev  string
+	cachedForm activeCatalog
 }
 
 func newClientBackend(api *client.Client, stateDir, hint string) *clientBackend {
@@ -37,9 +42,12 @@ func (b *clientBackend) Snapshot(ctx context.Context) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, b.mapError(err)
 	}
-	cfg, err := b.config(ctx)
-	if err != nil {
-		return snapshot{}, err
+	var cfg activeCatalog
+	if status.Revision != nil {
+		cfg, err = b.configForRevision(ctx, *status.Revision)
+		if err != nil {
+			return snapshot{}, err
+		}
 	}
 	// ListApprovals returns age order. Preserve it for equal expiry times.
 	slices.SortStableFunc(approvals, func(a, b client.Approval) int { return a.Expires.Compare(b.Expires) })

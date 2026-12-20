@@ -172,18 +172,28 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	return argv, nil
 }
 
+var supportedPolicies = []workflows.Policy{
+	{Access: workflows.AccessReadOnly},
+	{Access: workflows.AccessReadOnly, Network: true},
+	{Access: workflows.AccessEdit},
+	{Access: workflows.AccessEdit, Network: true},
+	{Access: workflows.AccessEditAndRun},
+	{Access: workflows.AccessEditAndRun, Network: true},
+}
+
 // Flags returns the tool and sandbox flags the adapter passes for the access
 // and network pair, or an error if it cannot enforce the pair. No pair
 // reaches bypassPermissions.
 func Flags(access string, network bool) ([]string, error) {
 	policy := workflows.Policy{Access: cmp.Or(access, workflows.AccessReadOnly), Network: network}
-	if !slices.Contains(Policies(), policy) {
+	if !slices.Contains(supportedPolicies, policy) {
 		return nil, fmt.Errorf("claude: unsupported access %q with network %t", policy.Access, policy.Network)
 	}
 	allowed := allowedTools(policy)
+	joinedAllowed := strings.Join(allowed, ",")
 	flags := []string{
-		"--tools", strings.Join(allowed, ","),
-		"--allowedTools", strings.Join(allowed, ","),
+		"--tools", joinedAllowed,
+		"--allowedTools", joinedAllowed,
 		"--disallowedTools", strings.Join(disallowedTools(allowed), ","),
 	}
 	if policy.Access == workflows.AccessEditAndRun {
@@ -194,11 +204,7 @@ func Flags(access string, network bool) ([]string, error) {
 
 // Policies returns the access and network pairs the adapter can enforce.
 func Policies() []workflows.Policy {
-	var out []workflows.Policy
-	for _, access := range []string{workflows.AccessReadOnly, workflows.AccessEdit, workflows.AccessEditAndRun} {
-		out = append(out, workflows.Policy{Access: access}, workflows.Policy{Access: access, Network: true})
-	}
-	return out
+	return slices.Clone(supportedPolicies)
 }
 
 // allTools are the built-in tools a policy may allow; everything else is

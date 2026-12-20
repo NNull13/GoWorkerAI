@@ -24,7 +24,7 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID 
 		return nil, err
 	}
 	defer rows.Close()
-	result := []storage.FeedEvent{}
+	result := make([]storage.FeedEvent, 0, min(max(limit, 0), 64))
 	for rows.Next() {
 		var event storage.FeedEvent
 		var createdAt int64
@@ -49,10 +49,10 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 
 // RecordAgentEvents appends one batch of observations for an active attempt.
 func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, events []tasks.Event) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
 		task, err := ownedTask(ctx, tx, id, attempt)
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, event := range events {
 			limit := storage.MaxAgentEventBytes
@@ -61,22 +61,22 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession:
 			case tasks.FixAttemptStarted:
 				if task.Status == tasks.Cancelling {
-					return storage.ErrCancelRequested
+					return false, storage.ErrCancelRequested
 				}
 			case tasks.CheckFailed, tasks.FixAttemptCompleted:
 				// Evidence includes artifact paths and a summary that can expand during JSON escaping.
 				limit = 64 << 10
 			default:
-				return fmt.Errorf("invalid agent event kind %q", event.Kind)
+				return false, fmt.Errorf("invalid agent event kind %q", event.Kind)
 			}
 			if len(event.Data) > limit || !json.Valid(event.Data) {
-				return fmt.Errorf("agent event must contain valid JSON up to %d bytes", limit)
+				return false, fmt.Errorf("agent event must contain valid JSON up to %d bytes", limit)
 			}
 			task.Step = event.Step
 			if err := record(ctx, tx, task, event.Kind, event.Data); err != nil {
-				return err
+				return false, err
 			}
 		}
-		return nil
+		return len(events) > 0, nil
 	})
 }

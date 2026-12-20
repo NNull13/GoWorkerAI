@@ -157,20 +157,27 @@ func (s *Store) Supersede(ctx context.Context, id, hash string) error {
 
 // Expire marks a pending approval expired once its deadline is reached.
 func (s *Store) Expire(ctx context.Context, now time.Time) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
+	deadline := now.UnixNano()
+	var hasExpired bool
+	if err := s.db.QueryRowContext(ctx,
+		"SELECT EXISTS(SELECT 1 FROM approvals WHERE state = 'pending' AND expires_at <= ?)",
+		deadline).Scan(&hasExpired); err != nil || !hasExpired {
+		return err
+	}
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
 		approval, err := scanApproval(tx.QueryRowContext(ctx, "SELECT "+approvalColumns+
-			" FROM approvals WHERE state = 'pending' AND expires_at <= ?", now.UnixNano()))
+			" FROM approvals WHERE state = 'pending' AND expires_at <= ?", deadline))
 		if errors.Is(err, storage.ErrNotFound) {
-			return nil
+			return false, nil
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		task, err := getTask(ctx, tx, approval.TaskID)
 		if err != nil {
-			return err
+			return false, err
 		}
-		return endApproval(ctx, tx, task, approval, tasks.Expired, tasks.Failed, "approval_expired")
+		return true, endApproval(ctx, tx, task, approval, tasks.Expired, tasks.Failed, "approval_expired")
 	})
 }
 

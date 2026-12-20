@@ -96,7 +96,12 @@ func TestEventsLongPollWakesAfterCommit(t *testing.T) {
 }
 
 func TestEventsQueryValidationAndTimeout(t *testing.T) {
-	for _, query := range []string{"after=-1", "after=broken", "wait=-5s", "wait=broken", "limit=0", "limit=broken", "task=%ZZ"} {
+	for _, query := range []string{
+		"after=-1", "after=broken", "after=1&after=2",
+		"wait=-5s", "wait=broken", "wait=1s&wait=2s",
+		"limit=0", "limit=broken", "limit=1&limit=2",
+		"task=%ZZ", "task=a&task=b", "task_id=t_0001", "unknown=1",
+	} {
 		handler := NewHandler(nil, nil)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/events?"+query, nil))

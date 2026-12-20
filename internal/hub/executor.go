@@ -428,6 +428,9 @@ func (s *Hub) cleanupTerminal(ctx context.Context) error {
 		return err
 	}
 	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
 		task, err := s.db.Get(ctx, entry.Name())
 		if errors.Is(err, storage.ErrNotFound) {
 			continue

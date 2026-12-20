@@ -71,7 +71,12 @@ func (cmd Command) domain(path string) (workflows.Command, error) {
 }
 
 func (w Workflow) domain(id string) workflows.Workflow {
-	out := workflows.Workflow{ID: id, Projects: cloneStrings(w.Projects)}
+	out := workflows.Workflow{
+		ID:       id,
+		Projects: cloneStrings(w.Projects),
+		Inputs:   make([]workflows.Input, 0, len(w.Inputs)),
+		Steps:    make([]workflows.Step, 0, len(w.Steps)),
+	}
 	for _, name := range sortedKeys(w.Inputs) {
 		in := w.Inputs[name]
 		out.Inputs = append(out.Inputs, workflows.Input{

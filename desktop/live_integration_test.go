@@ -88,9 +88,16 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	runSmokeCommand(t, cli("config", "apply", manifest, "--expect", "current"))
-
 	backend := newClientBackend(api, state, "")
+	// A fresh daemon with no published config must still serve a clean empty snapshot.
+	if emptySnap, err := backend.Snapshot(ctx); err != nil || emptySnap.Hub.Revision != nil || len(emptySnap.Workflows) != 0 {
+		t.Fatalf("fresh unconfigured snapshot = %+v, %v", emptySnap, err)
+	}
+	if emptyCfg, err := backend.config(ctx); err != nil || len(emptyCfg.Workflows) != 0 {
+		t.Fatalf("fresh unconfigured catalog = %+v, %v", emptyCfg, err)
+	}
+
+	runSmokeCommand(t, cli("config", "apply", manifest, "--expect", "current"))
 	feedCtx, stopFeed := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {

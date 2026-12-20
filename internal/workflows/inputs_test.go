@@ -126,7 +126,13 @@ func TestCanonicalInputs(t *testing.T) {
 	if want := `{"flag":true,"issue":"\u003cx\u003e","n":0}`; err != nil || string(got) != want {
 		t.Fatalf("CanonicalInputs = %s, %v, want %s", got, err, want)
 	}
-	for _, raw := range []string{`[]`, `{"x":1,"x":2}`, `{"x":1e0}`, `{"x":null}`, `{}{}`} {
+	if empty, err := CanonicalInputs(json.RawMessage(" \n\t ")); err != nil || string(empty) != "{}" {
+		t.Fatalf("CanonicalInputs(whitespace) = %s, %v", empty, err)
+	}
+	for _, raw := range []string{
+		`[]`, `{"x":1,"x":2}`, `{"x":1e0}`, `{"x":null}`, `{}{}`,
+		"{\"x\":\"\xff\"}", strings.Repeat(" ", MaxInputsPayloadBytes+1),
+	} {
 		if _, err := CanonicalInputs(json.RawMessage(raw)); err == nil {
 			t.Errorf("CanonicalInputs(%q) accepted invalid input", raw)
 		}
