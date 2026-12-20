@@ -1,0 +1,4 @@
+{"event":"init","conversation_id":"session-1"}
+{"event":"step_update","step_index":1,"step_type":"tool","state":"ACTIVE","tool_name":"write_file","tool_info":{"parameters":{"Path":"/workspace/hello.txt"}}}
+{"event":"step_update","step_index":1,"step_type":"tool","state":"DONE","tool_name":"write_file","tool_info":{"parameters":{"Path":"/workspace/hello.txt"}}}
+{"event":"result","status":"SUCCESS","response":"Written"}

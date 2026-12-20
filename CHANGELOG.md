@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added a macOS Antigravity adapter with sandboxed workspace access and quota reporting.
+
 - Approving after workspace evidence changes now supersedes the pending approval and reports stale evidence.
 
 - A provider usage limit now pauses a task as `paused_quota` instead of failing it. The task frees the slot, queues again at the provider's resume time (15 minutes if unknown), and ends `failed` with `policy_changed` if its authority changed meanwhile.

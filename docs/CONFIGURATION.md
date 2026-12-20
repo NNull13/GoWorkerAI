@@ -24,7 +24,7 @@ This document defines the operator manifest, the task request, and the publish a
 | --- | --- | --- |
 | `apiVersion` | yes | Must be `goworker/v1`. |
 | `language` | no | Language of agent replies: `en` (default) or `es`. Every agent prompt ends its instructions with a line asking for replies, summaries, and reports in that language. It does not change tools or approvals, so changing it does not need authority confirmation. |
-| `executables` | no | Optional absolute path overrides, keyed by adapter: `codex` and `claude`. |
+| `executables` | no | Optional absolute path overrides, keyed by adapter: `codex`, `claude`, and `antigravity`. |
 | `tools` | no | Tool definitions recorded with the revision. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
@@ -76,7 +76,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `adapter` | yes | `fake`, `codex`, or `claude`. The daemon supplies the accepted adapter names; the manifest format does not list them. |
+| `adapter` | yes | `fake`, `codex`, `claude`, or `antigravity`. The daemon supplies the accepted adapter names; the manifest format does not list them. |
 | `model` | no | Passed to Codex or Claude Code as `--model`. Omit to use the installed CLI's default. |
 | `instructions` | no | Inline text. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
@@ -100,6 +100,16 @@ One setting means the same thing for every adapter. Each adapter maps it to its 
 | `edit`, `true` | yes | rejected | adds `Edit`, `Write`, `WebFetch`, `WebSearch` |
 | `edit_and_run`, `false` | yes | `--sandbox workspace-write` | adds `Bash` inside Claude Code's command sandbox: writes only in the workspace, no network |
 | `edit_and_run`, `true` | yes | `--sandbox workspace-write -c sandbox_workspace_write.network_access=true` | same sandbox with network allowed, plus `WebFetch`, `WebSearch` |
+
+Antigravity requires macOS and `agy`. Its mapping is:
+
+| Access | Network false | Network true |
+| --- | --- | --- |
+| `read_only` | Read only; web and commands denied | Read only; web allowed, commands denied |
+| `edit` | Workspace writes; web and commands denied | Workspace writes and web; commands denied |
+| `edit_and_run` | Rejected: command children could reach the network | Workspace writes, commands and web allowed |
+
+The macOS sandbox restricts writes to the workspace (except in `read_only`), a per-attempt temporary directory, and shared `~/.gemini/antigravity-cli` state. It permits reading the user's keychain files and `~/.gemini` for sign-in, and `~/.local` for the executable. Other paths outside the home directory remain readable. MCP tools and workflows are denied in CLI settings. A workspace under the system temporary directory is rejected. The per-attempt directory is created beside the log, under home and outside the workspace. These CLI settings and sandbox behavior require verification against the installed CLI.
 
 `goworker doctor` prints each profile's `access`, `network`, and the `flags` that enforce them.
 
@@ -331,7 +341,7 @@ Task and approval IDs in examples are illustrative.
 | `CONFLICT` | Mutually exclusive fields, such as `instructions` and `instructions_file`. |
 | `UNSUPPORTED` | A setting the MVP does not support, such as native MCP or `container` isolation. |
 | `UNSUPPORTED_API_VERSION` | `apiVersion` is not `goworker/v1`. |
-| `UNKNOWN_ADAPTER` | A profile names an adapter the daemon does not support (`fake`, `codex`, and `claude` today), or an executable override targets an adapter that takes none. |
+| `UNKNOWN_ADAPTER` | A profile names an adapter the daemon does not support (`fake`, `codex`, `claude`, and `antigravity` today), or an executable override targets an adapter that takes none. |
 | `UNKNOWN_PROJECT` | A workflow references a project that does not exist. |
 | `UNKNOWN_PROFILE` | A step references a profile that does not exist. |
 | `UNKNOWN_STEP` | A step references a step ID that does not exist. |

@@ -12,6 +12,7 @@ The MVP is in progress on `develop`.
 | Configuration and revisions | Implemented | See [Configuration](docs/CONFIGURATION.md). |
 | Fake agent and approval gates | Implemented | The smoke flow below runs without credentials. |
 | Codex CLI adapter | Smoke-tested | Reports commands and token usage. A fix task with the installed CLI ran through check, approval, and delivery. |
+| Antigravity adapter | macOS | Runs agy under the macOS sandbox; real CLI verification is pending. |
 | Claude Code adapter | Smoke-tested | Runs steps under the profile's `access` and `network`: reviews with `Read`, `Grep`, and `Glob`, edits with `Edit` and `Write`, and commands inside Claude Code's command sandbox. |
 | Desktop | Live view of the daemon: queue, events, approvals, and operator actions | See the [macOS desktop guide](desktop/README.md). |
 
@@ -54,7 +55,7 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
 - `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
-- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex and Claude Code are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
+- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex, Claude Code and Antigravity are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON.
 - `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
