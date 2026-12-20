@@ -1,0 +1,174 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+)
+
+const (
+	maxAgentCallBytes = 64 << 10
+	maxAgentTaskBytes = 64 << 10
+	maxAgentNoteBytes = (hub.MaxAgentNoteBytes) + 1024
+)
+
+type agentSubmitRequest struct {
+	Workflow string          `json:"workflow"`
+	Inputs   json.RawMessage `json:"inputs"`
+}
+
+type agentNoteRequest struct {
+	Text string `json:"text"`
+}
+
+type agentToolCallResponse struct {
+	Output    json.RawMessage `json:"output"`
+	Truncated bool            `json:"truncated"`
+}
+
+type agentTaskResponse struct {
+	ID       string `json:"id"`
+	Workflow string `json:"workflow"`
+	Project  string `json:"project"`
+	Status   string `json:"status"`
+	Step     int    `json:"step"`
+	Source   string `json:"source,omitempty"`
+}
+
+func (s *server) registerAgentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /agent/v1/help", s.withAgent(s.handleAgentHelp))
+	mux.HandleFunc("GET /agent/v1/tools", s.withAgent(s.handleAgentTools))
+	mux.HandleFunc("GET /agent/v1/tools/{name}", s.withAgent(s.handleAgentDescribeTool))
+	mux.HandleFunc("POST /agent/v1/tools/{name}/call", s.withAgent(s.handleAgentCallTool))
+	mux.HandleFunc("POST /agent/v1/tasks", s.withAgent(s.handleAgentSubmitTask))
+	mux.HandleFunc("GET /agent/v1/tasks/{id}", s.withAgent(s.handleAgentTaskStatus))
+	mux.HandleFunc("POST /agent/v1/notes", s.withAgent(s.handleAgentNote))
+}
+
+func (s *server) withAgent(next func(http.ResponseWriter, *http.Request, hub.AgentSession)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerToken(r.Header.Values("Authorization"))
+		if !ok || s.hub == nil {
+			problem(w, http.StatusUnauthorized, "UNAUTHORIZED", errors.New("missing or invalid agent bearer token"))
+			return
+		}
+		session, ok := s.hub.AgentSession(token)
+		if !ok {
+			problem(w, http.StatusUnauthorized, "UNAUTHORIZED", errors.New("unknown or revoked agent bearer token"))
+			return
+		}
+		next(w, r, session)
+	}
+}
+
+func bearerToken(headers []string) (string, bool) {
+	if len(headers) != 1 {
+		return "", false
+	}
+	fields := strings.Fields(headers[0])
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") || fields[1] == "" {
+		return "", false
+	}
+	return fields[1], true
+}
+
+func (s *server) handleAgentHelp(w http.ResponseWriter, _ *http.Request, session hub.AgentSession) {
+	info, err := s.hub.AgentHelp(session)
+	respond(w, info, err)
+}
+
+func (s *server) handleAgentTools(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+	list, err := s.hub.AgentTools(session, r.URL.Query().Get("query"))
+	respond(w, map[string]any{"tools": list}, err)
+}
+
+func (s *server) handleAgentDescribeTool(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+	tool, err := s.hub.AgentDescribeTool(session, r.PathValue("name"))
+	if errors.Is(err, tools.ErrNotGranted) {
+		problem(w, http.StatusNotFound, "TOOL_NOT_FOUND", errors.New("tool not found"))
+		return
+	}
+	respond(w, tool, err)
+}
+
+func (s *server) handleAgentCallTool(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+	var raw json.RawMessage
+	if !decode(w, r, &raw, maxAgentCallBytes) {
+		return
+	}
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	res, err := s.hub.CallTool(r.Context(), tools.Request{
+		TaskID: session.TaskID,
+		Member: session.Profile,
+		Tool:   r.PathValue("name"),
+		Input:  raw,
+	})
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	out := json.RawMessage(res.Output)
+	if !json.Valid(out) {
+		out, _ = json.Marshal(string(res.Output))
+	}
+	writeJSON(w, http.StatusOK, agentToolCallResponse{Output: out, Truncated: res.Truncated})
+}
+
+func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+	var req agentSubmitRequest
+	if !decode(w, r, &req, maxAgentTaskBytes) {
+		return
+	}
+	task, err := s.hub.AgentSubmitTask(r.Context(), session, req.Workflow, req.Inputs)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agentTaskResponse{
+		ID:       task.ID,
+		Workflow: task.Workflow,
+		Project:  task.Project,
+		Status:   string(task.Status),
+		Step:     task.Step,
+		Source:   "agent/" + session.TaskID,
+	})
+}
+
+func (s *server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+	task, source, err := s.hub.AgentTaskStatus(r.Context(), session, r.PathValue("id"))
+	if errors.Is(err, storage.ErrNotFound) {
+		problem(w, http.StatusNotFound, "NOT_FOUND", errors.New("task not found"))
+		return
+	}
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agentTaskResponse{
+		ID:       task.ID,
+		Workflow: task.Workflow,
+		Project:  task.Project,
+		Status:   string(task.Status),
+		Step:     task.Step,
+		Source:   source,
+	})
+}
+
+func (s *server) handleAgentNote(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+	var req agentNoteRequest
+	if !decode(w, r, &req, maxAgentNoteBytes) {
+		return
+	}
+	if err := s.hub.AgentAddNote(r.Context(), session, req.Text); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+}

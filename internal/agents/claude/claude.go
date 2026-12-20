@@ -102,6 +102,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 
 	o, err := process.Run(ctx, process.Spec{
 		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
+		Env: step.Env, PathPrepend: step.PathPrepend,
 		Stdout: c.Stdout(), Stderr: c.Stderr(),
 	})
 	if err != nil {
@@ -156,6 +157,32 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		// --restricted confines Read, Grep, Glob, Edit and Write to the
 		// workspace; plain dontAsk lets Read reach any file the user can.
 		"--restricted",
+	}
+	hasSocket, hasToken := false, false
+	for _, entry := range s.Env {
+		hasSocket = hasSocket || strings.HasPrefix(entry, "GOWORKER_SOCKET=")
+		hasToken = hasToken || strings.HasPrefix(entry, "GOWORKER_AGENT_TOKEN_FILE=")
+	}
+	if hasSocket && hasToken {
+		for i := 0; i < len(flags)-1; i++ {
+			switch flags[i] {
+			case "--tools":
+				tools := strings.Split(flags[i+1], ",")
+				if !slices.Contains(tools, "Bash") {
+					flags[i+1] += ",Bash"
+				}
+			case "--allowedTools":
+				flags[i+1] += ",Bash(goworker agent:*)"
+			case "--disallowedTools":
+				var kept []string
+				for _, t := range strings.Split(flags[i+1], ",") {
+					if t != "" && t != "Bash" {
+						kept = append(kept, t)
+					}
+				}
+				flags[i+1] = strings.Join(kept, ",")
+			}
+		}
 	}
 	argv = append(argv, flags...)
 	argv = append(argv,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -272,5 +273,46 @@ func TestAuthStatus(t *testing.T) {
 	}
 	if got, err := AuthStatus(context.Background(), "/nonexistent/claude"); err == nil || got != "unknown" {
 		t.Fatalf("%q, %v", got, err)
+	}
+}
+
+func TestAgentAllowedTool(t *testing.T) {
+	a := script(t, "exit 0")
+	agentEnv := []string{"GOWORKER_SOCKET=/tmp/socket", "GOWORKER_AGENT_TOKEN_FILE=/tmp/token"}
+
+	flagValue := func(argv []string, flag string) string {
+		for i := 0; i < len(argv)-1; i++ {
+			if argv[i] == flag {
+				return argv[i+1]
+			}
+		}
+		return ""
+	}
+
+	for _, access := range []string{"read_only", "edit"} {
+		t.Run(access, func(t *testing.T) {
+			argv, err := a.argv(agents.Step{Prompt: "x", Access: access, Env: agentEnv})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := flagValue(argv, "--permission-mode"); got != "dontAsk" {
+				t.Fatalf("permission-mode = %q, want dontAsk", got)
+			}
+			tools := strings.Split(flagValue(argv, "--tools"), ",")
+			if !slices.Contains(tools, "Bash") {
+				t.Fatalf("--tools missing Bash: %v", tools)
+			}
+			allowed := strings.Split(flagValue(argv, "--allowedTools"), ",")
+			if !slices.Contains(allowed, "Bash(goworker agent:*)") {
+				t.Fatalf("--allowedTools missing Bash(goworker agent:*): %v", allowed)
+			}
+			if slices.Contains(allowed, "Bash") {
+				t.Fatalf("--allowedTools must not allow bare Bash for %s: %v", access, allowed)
+			}
+			disallowed := strings.Split(flagValue(argv, "--disallowedTools"), ",")
+			if slices.Contains(disallowed, "Bash") {
+				t.Fatalf("--disallowedTools must not block Bash for %s: %v", access, disallowed)
+			}
+		})
 	}
 }

@@ -46,6 +46,7 @@ go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
 go run ./cmd/goworker --state-dir DIR approve ID --hash HASH [--reason REASON]
 go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
+go run ./cmd/goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|->|task status <id>|note <text|->|mcp
 ```
 
 - `init` writes `goworker.yaml` at the Git root of `--dir` (default: the current directory) and never overwrites it without `--force`. It works offline and needs no daemon. See [Configuration](docs/CONFIGURATION.md#generated-manifest-goworker-init).
@@ -73,7 +74,7 @@ These are the exit codes of the built `goworker` binary. The `go run` wrapper re
 | 3 | Task, approval, or active configuration missing. |
 | 4 | Revision conflict, authority confirmation required, key conflict, invalid transition, or stale approval evidence or policy. |
 | 5 | Daemon not available. |
-| 6 | Reserved: denied by policy. The current daemon does not return it. |
+| 6 | Not allowed (unauthorized agent token, agent token on an operator route, or tool denied by policy). |
 | 10 | `watch` ended in `failed`. |
 | 11 | `watch` ended in `cancelled`. |
 | 12 | `watch` ended in `interrupted`. |

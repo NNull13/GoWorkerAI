@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added `goworker agent` (including `help`, `tools`, `describe`, `call`, `task submit/status`, `note`, and `mcp`) backed by per-attempt bearer tokens and `/agent/v1/` routes, wired `kind: hub` tools, and isolated operator routes from agent tokens with `403 FORBIDDEN_AGENT`. See [Agent CLI](docs/AGENT_CLI.md).
 - Approving after workspace evidence changes now supersedes the pending approval and reports stale evidence.
 
 - A provider usage limit now pauses a task as `paused_quota` instead of failing it. The task frees the slot, queues again at the provider's resume time (15 minutes if unknown), and ends `failed` with `policy_changed` if its authority changed meanwhile.

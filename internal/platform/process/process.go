@@ -87,6 +87,7 @@ type Spec struct {
 	EnvKeys     []string  // extra parent environment keys the child may see, such as an adapter's home variable
 	// Env contains secrets resolved by the caller. Process never logs or reports their values.
 	Env            []string
+	PathPrepend    []string      // directories placed first in the child PATH
 	Stdout, Stderr io.Writer     // optional sinks; must tolerate use until Run returns or longer
 	Timeout        time.Duration // zero means none; the context cause names the timeout
 	TermGrace      time.Duration // zero means DefaultTermGrace
@@ -207,6 +208,14 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 
 	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
 	cmd.Dir, cmd.Env = s.Dir, append(Environ(s.EnvKeys...), s.Env...)
+	if len(s.PathPrepend) > 0 {
+		for i, entry := range cmd.Env {
+			if strings.HasPrefix(entry, "PATH=") {
+				cmd.Env[i] = "PATH=" + strings.Join(s.PathPrepend, string(os.PathListSeparator)) + string(os.PathListSeparator) + strings.TrimPrefix(entry, "PATH=")
+				break
+			}
+		}
+	}
 	cmd.Stdout, cmd.Stderr = s.Stdout, s.Stderr
 	if s.Stdin != "" {
 		cmd.Stdin = strings.NewReader(s.Stdin)

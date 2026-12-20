@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -8,9 +10,11 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/tools"
+	hubtool "github.com/NNull13/GoWorkerAI/internal/tools/hub"
 	"github.com/NNull13/GoWorkerAI/internal/tools/mcp"
 	"github.com/NNull13/GoWorkerAI/internal/tools/script"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
@@ -22,8 +26,14 @@ func daemonDeps(stateDir string) serveDeps {
 	registry := newRegistry()
 	return serveDeps{
 		Dir: stateDir,
-		NewBroker: func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
-			return tools.New(c, map[string]tools.Runner{"mcp": &mcp.Runner{}, "script": script.Runner{}}, a)
+		NewBrokerForHub: func(getHub func() *hub.Hub) func(workflows.Catalog, tools.Auditor) *tools.Broker {
+			return func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
+				return tools.New(c, map[string]tools.Runner{
+					"hub":    hubtool.Runner{Tasks: hubTasks{getHub: getHub}},
+					"mcp":    &mcp.Runner{},
+					"script": script.Runner{},
+				}, a)
+			}
 		},
 		OpenStore: func(path string) (daemonStore, error) {
 			store, err := sqlite.Open(path)
@@ -101,4 +111,89 @@ func manifestAdapters() manifest.Adapters {
 		})
 	}
 	return out
+}
+
+// hubTasks adapts the hub's agent task operations to internal/tools/hub.Tasks.
+type hubTasks struct {
+	getHub func() *hub.Hub
+}
+
+func (t hubTasks) session() (*hub.Hub, hub.AgentSession, error) {
+	h := t.getHub()
+	if h == nil {
+		return nil, hub.AgentSession{}, errors.New("hub unavailable")
+	}
+	sess, ok := h.ActiveAgentSession()
+	if !ok {
+		return nil, hub.AgentSession{}, errors.New("no active agent session")
+	}
+	return h, sess, nil
+}
+
+func (t hubTasks) Submit(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
+	h, sess, err := t.session()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Workflow string          `json:"workflow"`
+		Inputs   json.RawMessage `json:"inputs"`
+	}
+	if err := json.Unmarshal(input, &req); err != nil {
+		return nil, err
+	}
+	task, err := h.AgentSubmitTask(ctx, sess, req.Workflow, req.Inputs)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"id":       task.ID,
+		"workflow": task.Workflow,
+		"project":  task.Project,
+		"status":   string(task.Status),
+		"step":     task.Step,
+		"source":   "agent/" + sess.TaskID,
+	})
+}
+
+func (t hubTasks) Status(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
+	h, sess, err := t.session()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(input, &req); err != nil {
+		return nil, err
+	}
+	task, source, err := h.AgentTaskStatus(ctx, sess, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"id":       task.ID,
+		"workflow": task.Workflow,
+		"project":  task.Project,
+		"status":   string(task.Status),
+		"step":     task.Step,
+		"source":   source,
+	})
+}
+
+func (t hubTasks) Note(ctx context.Context, input json.RawMessage) (json.RawMessage, error) {
+	h, sess, err := t.session()
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(input, &req); err != nil {
+		return nil, err
+	}
+	if err := h.AgentAddNote(ctx, sess, req.Text); err != nil {
+		return nil, err
+	}
+	return json.RawMessage(`{"accepted":true}`), nil
 }

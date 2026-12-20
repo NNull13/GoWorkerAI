@@ -31,6 +31,12 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. A changed workspace supersedes the pending approval. |
 | `POLICY_CHANGED` | 409 | 4 | Execution authority changed and the approval was superseded. |
 | `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
+| `UNAUTHORIZED` | 401 | 6 | Missing, malformed, unknown, or revoked agent bearer token on `/agent/v1/`. |
+| `FORBIDDEN_AGENT` | 403 | 6 | Agent bearer token sent to an operator route. |
+| `TOOL_DENIED` | 403 | 6 | Tool is not granted to the caller's profile or requires approval. |
+| `TOOL_INVALID_INPUT` | 400 | 2 | Tool input failed schema validation. |
+| `TOOL_NOT_FOUND` | 404 | 3 | Tool is unknown or not granted to the caller's profile. |
+| `TOOL_TIMEOUT` | 504 | 1 | Tool execution timed out. |
 | `INTERNAL` | 500 | 1 | Unexpected server error. |
 
 ## Resources
@@ -75,6 +81,13 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}`. Send the full subject hash for either decision and a reason when rejecting. Body limit 32 KiB. | Implemented |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
 | `POST /resume` | Unpause the hub after recovery. | Implemented |
+| `GET /agent/v1/help` | Agent profile, granted tools summary, and available commands. Requires `Authorization: Bearer`. | Implemented |
+| `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Implemented |
+| `GET /agent/v1/tools/{name}` | Tool description and input schema (404 if not granted). | Implemented |
+| `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. | Implemented |
+| `POST /agent/v1/tasks` | Submit a follow-up task in the same project (`source: agent/<task_id>`, limit 3). | Implemented |
+| `GET /agent/v1/tasks/{id}` | Status of the calling task or its follow-ups (404 otherwise). | Implemented |
+| `POST /agent/v1/notes` | Append `{text}` (max 4 KiB) as an `agent_note` event on the calling task. | Implemented |
 
 ### Event feed
 
@@ -95,7 +108,7 @@ Each item in `events` has the Event shape above. `next` is the last returned `se
 
 Hub events include `config_published`, with `data.revision`, and `hub_paused` and `hub_resumed`, each with `data: {}`.
 
-Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `agent_file_change`, `agent_usage`, `agent_error`, and `agent_session`. Their `data` contains `attempt_id` and `step_id` plus fields for the observation.
+Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `agent_file_change`, `agent_usage`, `agent_error`, `agent_session`, `agent_note`, and `agent_followup`. Their `data` contains `attempt_id` and `step_id` plus fields for the observation.
 
 | Kind | Additional data fields |
 | --- | --- |

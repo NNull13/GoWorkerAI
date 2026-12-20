@@ -31,7 +31,8 @@ type daemonStore interface {
 
 // serveDeps supplies the adapters needed to serve a state directory.
 type serveDeps struct {
-	NewBroker func(workflows.Catalog, tools.Auditor) *tools.Broker
+	NewBroker       func(workflows.Catalog, tools.Auditor) *tools.Broker
+	NewBrokerForHub func(func() *hub.Hub) func(workflows.Catalog, tools.Auditor) *tools.Broker
 	// Dir is the private state directory the daemon owns.
 	Dir string
 	// OpenStore opens the durable store at path, inside Dir.
@@ -68,8 +69,13 @@ func serve(ctx context.Context, deps serveDeps) error {
 	}
 	defer listener.Close()
 
-	app := hub.New(hub.Deps{
-		NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
+	var app *hub.Hub
+	newBroker := deps.NewBroker
+	if newBroker == nil && deps.NewBrokerForHub != nil {
+		newBroker = deps.NewBrokerForHub(func() *hub.Hub { return app })
+	}
+	app = hub.New(hub.Deps{
+		NewBroker: newBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
 	httpServer := &http.Server{
 		Handler:           api.NewHandler(app, db),

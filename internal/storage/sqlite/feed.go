@@ -58,7 +58,7 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 			limit := storage.MaxAgentEventBytes
 			switch event.Kind {
 			case tasks.BrokerCall, tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange,
-				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession:
+				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession, tasks.AgentNote, tasks.AgentFollowUp:
 			case tasks.FixAttemptStarted:
 				if task.Status == tasks.Cancelling {
 					return false, storage.ErrCancelRequested

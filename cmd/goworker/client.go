@@ -32,7 +32,7 @@ func exitStatus(err error) int {
 			return 3
 		case http.StatusConflict:
 			return 4
-		case http.StatusForbidden:
+		case http.StatusUnauthorized, http.StatusForbidden:
 			return 6
 		}
 	}

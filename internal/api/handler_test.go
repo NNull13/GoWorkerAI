@@ -60,3 +60,38 @@ func TestUsageDaysQuery(t *testing.T) {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestOperatorRoutesRejectBearer(t *testing.T) {
+	routes := []struct{ method, path string }{
+		{"GET", "/config"}, {"POST", "/config"}, {"GET", "/events"},
+		{"GET", "/hub"}, {"GET", "/tasks"}, {"POST", "/tasks"},
+		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"POST", "/tasks/id/cancel"},
+		{"GET", "/approvals"}, {"GET", "/approvals/id"}, {"POST", "/approvals/id"},
+		{"GET", "/usage"}, {"POST", "/resume"},
+	}
+	handler := NewHandler(nil, nil)
+	for _, route := range routes {
+		t.Run(route.method+" "+route.path, func(t *testing.T) {
+			r := httptest.NewRequest(route.method, route.path, nil)
+			r.Header.Set("Authorization", "Bearer token")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"FORBIDDEN_AGENT"`) {
+				t.Fatalf("response = %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestOperatorGuardJudgesTheCleanedPath(t *testing.T) {
+	handler := NewHandler(nil, nil)
+	for _, target := range []string{"/agent/v1/../approvals", "/agent/v1/./../hub", "/agent/v1/x/../../tasks"} {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"FORBIDDEN_AGENT"`) {
+			t.Errorf("%s: status %d, body %s", target, w.Code, w.Body.String())
+		}
+	}
+}

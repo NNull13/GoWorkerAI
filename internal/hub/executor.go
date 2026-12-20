@@ -39,6 +39,13 @@ func (s *Hub) run(parent context.Context, task tasks.Task) {
 		s.complete(task, "", tasks.Failed, err)
 		return
 	}
+	artifacts := filepath.Join(s.artifactsDir, task.ID)
+	if _, _, cleanupSession, err := s.startAgentSession(task, artifacts); err != nil {
+		s.complete(task, "", tasks.Failed, err)
+		return
+	} else {
+		defer cleanupSession()
+	}
 	if s.newBroker != nil {
 		broker := s.newBroker(cfg, brokerAuditor{store: s.db, task: task})
 		s.brokerMu.Lock()
@@ -233,7 +240,26 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Session = stream.attempt.takeSession()
 		provider = profile.Adapter
 		profileName = step.Profile
-		agentStep.Prompt = workflows.Prompt(profile.Instructions, step, task.Inputs, prior, cfg.Language)
+		s.setAgentSessionProfile(task.ID, step.Profile)
+		instructions := profile.Instructions
+		if tokenFile := s.agentTokenFile(task.ID); tokenFile != "" && s.socketPath != "" {
+			agentStep.Env = append(agentStep.Env,
+				"GOWORKER_SOCKET="+s.socketPath,
+				"GOWORKER_AGENT_TOKEN_FILE="+tokenFile,
+			)
+			if exe, err := os.Executable(); err == nil {
+				if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+					exe = resolved
+				}
+				agentStep.PathPrepend = append(agentStep.PathPrepend, filepath.Dir(exe))
+			}
+			if instructions != "" {
+				instructions = agentPreamble() + "\n\n" + instructions
+			} else {
+				instructions = agentPreamble()
+			}
+		}
+		agentStep.Prompt = workflows.Prompt(instructions, step, task.Inputs, prior, cfg.Language)
 		if fixAttempt > 0 {
 			agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, checkOutput)
 		}

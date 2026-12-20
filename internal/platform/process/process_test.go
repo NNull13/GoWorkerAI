@@ -357,3 +357,15 @@ func TestWithTimeoutAndCheckDir(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPathPrepend(t *testing.T) {
+	t.Setenv("PATH", "/original")
+	var output strings.Builder
+	result, err := Run(context.Background(), Spec{Argv: []string{"/bin/sh", "-c", "printf %s \"$PATH\""}, PathPrepend: []string{"/first", "/second"}, Stdout: &output})
+	if err != nil || result.Err() != nil || result.ExitCode() != 0 {
+		t.Fatalf("run: %v %v %d", err, result.Err(), result.ExitCode())
+	}
+	if got, want := output.String(), "/first"+string(os.PathListSeparator)+"/second"+string(os.PathListSeparator)+"/original"; got != want {
+		t.Fatalf("PATH = %q, want %q", got, want)
+	}
+}

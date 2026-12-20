@@ -290,3 +290,20 @@ func TestPoliciesMatchFlags(t *testing.T) {
 		t.Errorf("Flags = %v, %v", got, err)
 	}
 }
+
+func TestAgentMCPArgv(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "agent.token")
+	if err := os.WriteFile(token, []byte("secret-token-value"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	step := agents.Step{Prompt: "x", Env: []string{"GOWORKER_SOCKET=/tmp/socket", "GOWORKER_AGENT_TOKEN_FILE=" + token}, PathPrepend: []string{"/opt/bin"}}
+	argv, err := agent(t, "codex-ok").argv(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	mustContain(t, joined, `mcp_servers.goworker.command="/opt/bin/goworker"`, `mcp_servers.goworker.args=["agent","mcp"]`, `GOWORKER_SOCKET="/tmp/socket"`, `GOWORKER_AGENT_TOKEN_FILE="`+token+`"`, `default_tools_approval_mode="approve"`)
+	if strings.Contains(joined, "secret-token-value") {
+		t.Fatal("token in argv")
+	}
+}
