@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
-	"github.com/NNull13/GoWorkerAI/internal/daemon"
 )
 
 func gitRepo(t *testing.T, files ...string) string {
@@ -87,7 +87,7 @@ func TestInitWritesValidManifest(t *testing.T) {
 			if err := initCommand(context.Background(), []string{"--dir", sub}); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := config.Load(filepath.Join(root, defaultManifestName), daemon.Adapters())
+			cfg, err := config.Load(filepath.Join(root, defaultManifestName), agents.Specs())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +140,7 @@ func TestExamplesValidate(t *testing.T) {
 		t.Fatalf("examples = %v, %v", files, err)
 	}
 	for _, f := range files {
-		if _, err := config.Load(f, daemon.Adapters()); err != nil {
+		if _, err := config.Load(f, agents.Specs()); err != nil {
 			t.Errorf("%s: %v", f, err)
 		}
 	}

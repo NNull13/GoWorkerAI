@@ -97,7 +97,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "EXPECT_REQUIRED", errors.New("provide the expected active revision or none"))
 		return
 	}
-	next, err := config.Parse(req.Config, knownAdapters)
+	next, err := config.Parse(req.Config, s.specs)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "CONFIG_INVALID", err)
 		return
@@ -112,7 +112,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusConflict, "REVISION_CONFLICT", runtime.ErrConflict)
 			return
 		}
-		prior, err := config.Parse(active.Data, knownAdapters)
+		prior, err := config.Parse(active.Data, s.specs)
 		if err != nil {
 			respond(w, nil, err)
 			return
@@ -130,7 +130,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	data, err := next.Canonical(knownAdapters)
+	data, err := next.Canonical(s.specs)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "CONFIG_INVALID", err)
 		return
@@ -180,7 +180,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	cfg, err := config.Parse(active.Data, knownAdapters)
+	cfg, err := config.Parse(active.Data, s.specs)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -254,12 +254,12 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		}
 		workspace := filepath.Join(s.dir, "workspaces", task.ID)
 		artifacts := filepath.Join(s.dir, "artifacts", task.ID)
-		base, err := baseCommit(ctx, workspace, artifacts, false)
+		base, err := s.ws.Base(ctx, workspace, artifacts, false)
 		if err != nil {
 			respond(w, nil, err)
 			return
 		}
-		snapshot, _, err := workspaceEvidence(ctx, workspace, artifacts, base)
+		snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
 		if err != nil || snapshot != subject.Snapshot {
 			problem(w, http.StatusConflict, "EVIDENCE_CHANGED", errors.New("workspace no longer matches the approval evidence; cancel and submit again"))
 			return
@@ -277,7 +277,7 @@ func (s *server) activeConfig(ctx context.Context) (config.Config, error) {
 	if err != nil {
 		return config.Config{}, err
 	}
-	return config.Parse(revision.Data, knownAdapters)
+	return config.Parse(revision.Data, s.specs)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {

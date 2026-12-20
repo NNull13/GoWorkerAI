@@ -6,27 +6,12 @@ import (
 	"os"
 	"path/filepath"
 
-	gitworkspace "github.com/NNull13/GoWorkerAI/internal/adapters/workspace/git"
 	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
-// workspaces is the only route from the daemon to Git.
-var workspaces runtime.Workspace = gitworkspace.New()
-
-func ensureWorkspace(ctx context.Context, project, workspace string) error {
-	return workspaces.Ensure(ctx, project, workspace)
-}
-
-func removeWorkspace(ctx context.Context, project, workspace string) error {
-	return workspaces.Remove(ctx, project, workspace)
-}
-
-func baseCommit(ctx context.Context, workspace, artifacts string, first bool) (string, error) {
-	return workspaces.Base(ctx, workspace, artifacts, first)
-}
-
-func workspaceEvidence(ctx context.Context, workspace, artifacts, base string) (string, []byte, error) {
-	diff, err := workspaces.Evidence(ctx, workspace, artifacts, base)
+// workspaceEvidence returns the snapshot hash and the diff of the workspace against base.
+func workspaceEvidence(ctx context.Context, ws runtime.Workspace, workspace, artifacts, base string) (string, []byte, error) {
+	diff, err := ws.Evidence(ctx, workspace, artifacts, base)
 	if err != nil {
 		return "", nil, err
 	}

@@ -5,7 +5,8 @@
 // workspace with the prompt on standard input. No shell is involved.
 //
 // Codex must be authenticated through its own config under CODEX_HOME or HOME:
-// the child gets only the environment allowlist of package process. The
+// the child gets only the environment allowlist of package process plus
+// CODEX_HOME. The
 // sandbox is enforced by Codex, not by this package.
 //
 // Event mapping: thread.started becomes a session event, a completed
@@ -25,6 +26,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/agenterr"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
@@ -36,6 +38,9 @@ const (
 	defaultTimeout = 30 * time.Minute
 	versionTimeout = 10 * time.Second
 )
+
+// envKeys are the extra parent environment keys the codex child may see.
+var envKeys = []string{"CODEX_HOME"}
 
 // Agent is the Codex adapter.
 type Agent struct{ executable string }
@@ -52,7 +57,7 @@ func New(executable string) (*Agent, error) {
 }
 
 // Run executes one Codex turn. Sandbox is "read-only" (default) or
-// "workspace-write".
+// "workspace-write"; "workspace" is accepted as an alias for the latter.
 func (a *Agent) Run(ctx context.Context, step runtime.AgentStep, sink func(runtime.AgentEvent)) (res runtime.Result, err error) {
 	res.ExitCode = -1
 	argv, err := a.argv(step)
@@ -74,7 +79,7 @@ func (a *Agent) Run(ctx context.Context, step runtime.AgentStep, sink func(runti
 
 	o, err := process.Run(ctx, process.Spec{
 		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
-		Stdout: c.Stdout(), Stderr: c.Stderr(),
+		Stdout: c.Stdout(), Stderr: c.Stderr(), EnvKeys: envKeys,
 	})
 	if err != nil {
 		c.Finish(err.Error(), nil)
@@ -85,7 +90,7 @@ func (a *Agent) Run(ctx context.Context, step runtime.AgentStep, sink func(runti
 	res.Message = process.Clip(strings.TrimSpace(p.message), process.TailLimit)
 	res.SessionID = p.session
 	res.Output = summary(p, errs, o.Status())
-	if err = o.Err(); err == nil && res.ExitCode == 0 && !p.ok() {
+	if err = agenterr.FromProcess(o.Err()); err == nil && res.ExitCode == 0 && !p.ok() {
 		err = ErrIncomplete
 	}
 	return res, err
@@ -106,6 +111,9 @@ func summary(p *parser, errs, status string) string {
 
 func (a *Agent) argv(s runtime.AgentStep) ([]string, error) {
 	sandbox := cmp.Or(s.Sandbox, "read-only")
+	if sandbox == "workspace" { // the manifest's native shell mode
+		sandbox = "workspace-write"
+	}
 	switch {
 	case s.Timeout < 0:
 		return nil, errors.New("codex: negative timeout")
@@ -160,13 +168,13 @@ func Version(ctx context.Context, executable string) (v string, err error) {
 	c := process.NewCapture(nil, nil)
 	o, err := process.Run(ctx, process.Spec{
 		Argv: []string{path, "--version"}, Timeout: versionTimeout,
-		Stdout: c.Stdout(), Stderr: c.Stderr(),
+		Stdout: c.Stdout(), Stderr: c.Stderr(), EnvKeys: envKeys,
 	})
 	if err != nil {
 		return "", err
 	}
 	out, errs := c.Finish(o.Status(), nil)
-	if err = o.Err(); err != nil {
+	if err = agenterr.FromProcess(o.Err()); err != nil {
 		return "", err
 	}
 	if o.ExitCode() != 0 {

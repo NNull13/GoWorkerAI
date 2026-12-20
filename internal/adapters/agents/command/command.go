@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/agenterr"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
@@ -83,7 +84,7 @@ func (a *Agent) Run(ctx context.Context, step runtime.AgentStep, sink func(runti
 	res.ExitCode = o.ExitCode()
 	res.Message = process.Clip(strings.TrimSpace(out), process.TailLimit)
 	res.Output = summary(out, errs, o.Status())
-	return res, o.Err()
+	return res, agenterr.FromProcess(o.Err())
 }
 
 func summary(out, errs, status string) string {

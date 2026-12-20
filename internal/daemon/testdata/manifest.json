@@ -1,0 +1,22 @@
+{
+  "apiVersion": "goworker/v1",
+  "executables": {"codex": "/opt/tools/codex"},
+  "projects": {"sandbox": {"root": "/srv/sandbox", "check": {"argv": ["/usr/bin/test", "-f", "README.md"], "timeout": "20s"}}},
+  "profiles": {
+    "dev": {"adapter": "codex", "instructions": "Implement the request.", "model": "gpt-fixture", "timeout": "30s",
+      "native": {"shell": "workspace", "mcp": []}},
+    "scribe": {"adapter": "fake", "instructions": "Write notes.", "isolation": "none", "timeout": "10s",
+      "native": {"shell": "none", "mcp": []}}
+  },
+  "workflows": {"demo": {
+    "projects": ["sandbox"],
+    "inputs": {"issue": {"type": "string", "required": true, "max_bytes": 1000}},
+    "steps": [
+      {"id": "implement", "type": "agent", "profile": "dev"},
+      {"id": "notes", "type": "agent", "profile": "scribe", "from": ["implement"]},
+      {"id": "check", "type": "check"},
+      {"id": "review", "type": "approval", "of": ["implement", "check"]}
+    ]
+  }},
+  "approvals": {"timeout": "1h"}
+}

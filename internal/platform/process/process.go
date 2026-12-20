@@ -3,8 +3,9 @@
 // Package process supervises child processes for agent adapters.
 //
 // Children get only an allowlisted environment: PATH, HOME, USER, LOGNAME,
-// LANG, LC_*, TMPDIR, CODEX_HOME, GOCACHE, GOMODCACHE and GOPATH. Keys and
-// tokens in the parent environment are not passed. This is meant for trusted
+// LANG, LC_*, TMPDIR, GOCACHE, GOMODCACHE and GOPATH, plus the extra keys a
+// caller names in Spec.EnvKeys. Keys and tokens in the parent environment are
+// not passed. This is meant for trusted
 // local use. The child runs with the caller's UID and can read the user's
 // files. Sandboxing is the responsibility of the agent CLI, not this package.
 //
@@ -12,7 +13,7 @@
 // gets SIGTERM, then SIGKILL after a grace period. Group members that outlive
 // the leader, including ones that keep its output pipes open, are stopped the
 // same way. All waits are bounded. If the leader cannot be reaped or the group
-// still exists afterwards, Run returns runtime.ErrUncertain and may leave a
+// still exists afterwards, Outcome.Err reports ErrUncertain and Run may leave a
 // goroutine waiting on the leader. Processes that leave the group (setsid,
 // setpgid, daemonizing) are not tracked.
 //
@@ -28,11 +29,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 // Default escalation timings. Spec fields override them.
@@ -47,21 +47,26 @@ const (
 	defaultPath  = "/usr/bin:/bin:/usr/sbin:/sbin"
 )
 
+// ErrUncertain means termination of a process group could not be verified.
+// Adapters translate it to runtime.ErrUncertain.
+var ErrUncertain = errors.New("termination could not be verified")
+
 // groupGone reports whether no process remains in the group. Tests replace it.
 var groupGone = func(pgid int) bool { return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) }
 
 var envKeys = map[string]bool{
 	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "LANG": true, "TMPDIR": true,
-	"CODEX_HOME": true, "GOCACHE": true, "GOMODCACHE": true, "GOPATH": true,
+	"GOCACHE": true, "GOMODCACHE": true, "GOPATH": true,
 }
 
-// Environ returns the allowlisted environment passed to children. PATH falls
-// back to a system default when the parent has none.
-func Environ() (env []string) {
+// Environ returns the allowlisted environment passed to children, plus the
+// parent's values for the extra keys. PATH falls back to a system default when
+// the parent has none.
+func Environ(extra ...string) (env []string) {
 	hasPath := false
 	for _, kv := range os.Environ() {
 		k, _, ok := strings.Cut(kv, "=")
-		if !ok || !envKeys[k] && !strings.HasPrefix(k, "LC_") {
+		if !ok || !envKeys[k] && !strings.HasPrefix(k, "LC_") && !slices.Contains(extra, k) {
 			continue
 		}
 		hasPath = hasPath || k == "PATH"
@@ -78,6 +83,7 @@ type Spec struct {
 	Argv           []string      // Argv[0] is the executable path; no shell is involved
 	Dir            string        // working directory; empty means the parent's
 	Stdin          string        // optional standard input
+	EnvKeys        []string      // extra parent environment keys the child may see, such as an adapter's home variable
 	Stdout, Stderr io.Writer     // optional sinks; must tolerate use until Run returns or longer
 	Timeout        time.Duration // zero means none; the context cause names the timeout
 	TermGrace      time.Duration // zero means DefaultTermGrace
@@ -130,11 +136,11 @@ func (o Outcome) Status() string {
 }
 
 // Err reports cancellation or timeout (wrapping the context cause) and
-// runtime.ErrUncertain. A non-zero exit status is not an error here.
+// ErrUncertain. A non-zero exit status is not an error here.
 func (o Outcome) Err() error {
 	var errs []error
 	if o.uncertain {
-		errs = append(errs, runtime.ErrUncertain)
+		errs = append(errs, ErrUncertain)
 	}
 	if o.stopped != nil {
 		errs = append(errs, fmt.Errorf("process: stopped: %w", o.stopped))
@@ -186,7 +192,7 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 		orDefault(s.KillWait, DefaultKillWait), orDefault(s.PipeDelay, DefaultPipeDelay)
 
 	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
-	cmd.Dir, cmd.Env = s.Dir, Environ()
+	cmd.Dir, cmd.Env = s.Dir, Environ(s.EnvKeys...)
 	cmd.Stdout, cmd.Stderr = s.Stdout, s.Stderr
 	if s.Stdin != "" {
 		cmd.Stdin = strings.NewReader(s.Stdin)
