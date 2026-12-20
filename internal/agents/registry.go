@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // Adapter names.
@@ -22,10 +24,9 @@ type Spec struct {
 	// Manifest reports whether manifests may name the agent. The command
 	// agent is internal: it runs project checks only.
 	Manifest bool
-	// DefaultShell is the native shell mode applied when a profile omits one.
-	DefaultShell string
-	// Shells lists the native shell modes the agent can honor. Empty accepts every mode.
-	Shells []string
+	// Policies lists the access and network pairs the agent can enforce.
+	// Empty accepts every pair.
+	Policies []workflows.Policy
 	// AcceptsExecutable reports whether a manifest may bind an executable path.
 	AcceptsExecutable bool
 }
@@ -69,7 +70,7 @@ func (r *Registry) Specs() []Spec {
 	for _, e := range r.entries {
 		if e.Spec.Manifest {
 			s := e.Spec
-			s.Shells = slices.Clone(s.Shells)
+			s.Policies = slices.Clone(s.Policies)
 			out = append(out, s)
 		}
 	}

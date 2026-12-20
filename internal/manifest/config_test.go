@@ -112,8 +112,10 @@ func TestValidateRejects(t *testing.T) {
 		}, CodeInvalidValue},
 		{"unknown adapter", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Adapter = "claude" }) }, CodeUnknownAdapter},
 		{"missing adapter", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Adapter = "" }) }, CodeRequired},
-		{"codex without shell", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = ShellNone }) }, CodeUnsupported},
-		{"unknown shell", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = "full" }) }, CodeInvalidValue},
+		{"native shell", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = "workspace" }) }, CodeUnsupported},
+		{"codex edit", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Access = AccessEdit }) }, CodeUnsupported},
+		{"codex read-only network", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Network = true }) }, CodeUnsupported},
+		{"unknown access", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Access = "full" }) }, CodeInvalidValue},
 		{"native mcp", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.MCP = []string{"github"} }) }, CodeUnsupported},
 		{"container isolation", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Isolation = "container" }) }, CodeUnsupported},
 		{"both instructions", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.InstructionsFile = "dev.md" }) }, CodeConflict},
@@ -195,11 +197,11 @@ func TestNormalizationDefaults(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 	dev := c.Profiles["dev"]
-	if dev.Isolation != IsolationNone || dev.Native.Shell != ShellReadOnly || dev.Timeout != DefaultProfileTimeout.String() {
+	if dev.Isolation != IsolationNone || dev.Access != AccessReadOnly || dev.Network || dev.Timeout != DefaultProfileTimeout.String() {
 		t.Errorf("codex profile defaults = %+v", dev)
 	}
-	if got := c.Profiles["fake"].Native.Shell; got != ShellNone {
-		t.Errorf("fake shell = %q, want %q", got, ShellNone)
+	if got := c.Profiles["fake"].Access; got != AccessReadOnly {
+		t.Errorf("fake access = %q, want %q", got, AccessReadOnly)
 	}
 	if got := c.Projects["backend"].Check.Timeout; got != DefaultCheckTimeout.String() {
 		t.Errorf("check timeout = %q, want %q", got, DefaultCheckTimeout)
@@ -218,7 +220,7 @@ func TestCanonicalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if want := validConfig().normalized(testAdapters); !reflect.DeepEqual(c, want) {
+	if want := validConfig().normalized(); !reflect.DeepEqual(c, want) {
 		t.Errorf("Parse(Canonical()) =\n%+v\nwant\n%+v", c, want)
 	}
 	if again := mustCanonical(t, c); !bytes.Equal(again, data) {
@@ -231,7 +233,7 @@ func TestCanonicalIgnoresSpelling(t *testing.T) {
 	b := validConfig()
 	b.Projects["backend"] = Project{Root: "/work/./backend/", Check: Command{Argv: []string{"go", "test", "./..."}, Timeout: "600s"}}
 	editProfile(&b, "dev", func(p *Profile) {
-		p.Isolation, p.Native.Shell, p.Native.MCP, p.Timeout = IsolationNone, ShellReadOnly, []string{}, "1800s"
+		p.Isolation, p.Access, p.Native.MCP, p.Timeout = IsolationNone, AccessReadOnly, []string{}, "1800s"
 	})
 	b.Approvals.Timeout = "1440m"
 	if x, y := mustCanonical(t, a), mustCanonical(t, b); !bytes.Equal(x, y) {
@@ -245,7 +247,7 @@ func TestCanonicalDoesNotMutate(t *testing.T) {
 	if err := c.Validate(testAdapters); err != nil {
 		t.Fatal(err)
 	}
-	if p := c.Profiles["dev"]; p.Isolation != "" || p.Native.Shell != "" || p.Timeout != "" {
+	if p := c.Profiles["dev"]; p.Isolation != "" || p.Access != "" || p.Timeout != "" {
 		t.Errorf("profile was modified: %+v", p)
 	}
 }

@@ -249,3 +249,46 @@ func waitForStatus(t *testing.T, reader storage.Reader, id string, status tasks.
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// recordingAgent keeps the steps it is asked to run.
+type recordingAgent struct {
+	steps chan agents.Step
+}
+
+func (r recordingAgent) Run(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+	r.steps <- step
+	return agents.Result{Message: "ok"}, nil
+}
+
+func TestExecutorPassesTheProfilePolicyToTheAgent(t *testing.T) {
+	ctx := t.Context()
+	db := openTestStore(t)
+	rec := recordingAgent{steps: make(chan agents.Step, 4)}
+	h := New(Deps{
+		Store: db, Workspace: stubWorkspace{}, StateDir: t.TempDir(), Specs: testAdapters(),
+		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+			if name == agents.Fake || name == checkAdapter {
+				return rec, nil
+			}
+			return nil, fmt.Errorf("unexpected agent %q", name)
+		},
+	})
+	startHub(t, h)
+	config := strings.Replace(runConfig, `"profiles":{"agent":{"adapter":"fake"}}`,
+		`"profiles":{"agent":{"adapter":"fake","access":"edit_and_run","network":true}}`, 1)
+	if _, err := h.Publish(ctx, []byte(config), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := h.Submit(ctx, storage.Request{Workflow: "demo", Project: "repo", Key: "policy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	agent, check := <-rec.steps, <-rec.steps
+	if agent.Access != workflows.AccessEditAndRun || !agent.Network {
+		t.Errorf("agent step = access %q network %t, want edit_and_run with network", agent.Access, agent.Network)
+	}
+	if check.Access != "" || check.Network {
+		t.Errorf("check step carries a policy: %+v", check)
+	}
+}

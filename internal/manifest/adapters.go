@@ -1,8 +1,11 @@
 package manifest
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // Adapter describes an agent adapter the caller can run. The package knows
@@ -12,13 +15,9 @@ type Adapter struct {
 	// Name is the value profiles use in their adapter field.
 	Name string
 
-	// DefaultShell is the native shell mode applied when a profile omits
-	// native.shell. Leave it empty when the adapter has no default.
-	DefaultShell string
-
-	// Shells lists the native shell modes the adapter can honor. An empty
-	// list accepts every mode.
-	Shells []string
+	// Policies lists the access and network combinations the adapter can
+	// enforce. An empty list accepts every combination.
+	Policies []workflows.Policy
 
 	// AcceptsExecutable reports whether the manifest may bind an executable
 	// path to the adapter in its executables map.
@@ -46,24 +45,25 @@ func (a Adapters) names() string {
 	return strings.Join(quoted, ", ")
 }
 
-// allows reports whether the adapter can honor the shell mode.
-func (x Adapter) allows(shell string) bool {
-	return len(x.Shells) == 0 || slices.Contains(x.Shells, shell)
+// allows reports whether the adapter can enforce the access and network pair.
+func (x Adapter) allows(p workflows.Policy) bool {
+	return len(x.Policies) == 0 || slices.Contains(x.Policies, p)
 }
 
-// shellList returns the shell modes the adapter accepts as a quoted list
-// joined with "or". An adapter without a restriction accepts every mode.
-func (x Adapter) shellList() string {
-	modes := x.Shells
-	if len(modes) == 0 {
-		modes = []string{ShellNone, ShellReadOnly, ShellWorkspace}
+// allowsAccess reports whether any supported pair uses the access level.
+func (x Adapter) allowsAccess(access string) bool {
+	return len(x.Policies) == 0 || slices.ContainsFunc(x.Policies, func(p workflows.Policy) bool { return p.Access == access })
+}
+
+// policyList describes the supported pairs, such as `access "edit" with
+// network false`. An adapter without a restriction supports every pair.
+func (x Adapter) policyList() string {
+	if len(x.Policies) == 0 {
+		return "every combination"
 	}
-	quoted := make([]string, len(modes))
-	for i, m := range modes {
-		quoted[i] = `"` + m + `"`
+	parts := make([]string, len(x.Policies))
+	for i, p := range x.Policies {
+		parts[i] = fmt.Sprintf("%s with network %t", p.Access, p.Network)
 	}
-	if len(quoted) == 1 {
-		return quoted[0]
-	}
-	return strings.Join(quoted[:len(quoted)-1], ", ") + " or " + quoted[len(quoted)-1]
+	return strings.Join(parts, "; ")
 }

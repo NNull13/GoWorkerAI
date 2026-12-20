@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -331,13 +332,23 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 				return fmt.Errorf("profile %s: %w", name, err)
 			}
 		}
-		line := map[string]string{"profile": name, "adapter": profile.Adapter, "version": version}
+		line := map[string]string{
+			"profile": name, "adapter": profile.Adapter, "version": version,
+			"access": profile.Access, "network": strconv.FormatBool(profile.Network),
+		}
+		var flags []string
 		switch profile.Adapter {
 		case agents.Codex:
 			line["auth"] = codexAuth(ctx, cfg.Executables[agents.Codex])
+			flags, err = codex.Flags(profile.Access, profile.Network)
 		case claude.Name:
 			line["auth"] = claudeAuth(ctx, cfg.Executables[claude.Name])
+			flags, err = claude.Flags(profile.Access, profile.Network)
 		}
+		if err != nil {
+			return fmt.Errorf("profile %s: %w", name, err)
+		}
+		line["flags"] = strings.Join(flags, " ")
 		if err := printJSON(line); err != nil {
 			return err
 		}

@@ -54,27 +54,67 @@ func mustContain(t *testing.T, out string, subs ...string) {
 
 func TestArgv(t *testing.T) {
 	// The script echoes its argv and stdin in the result text.
-	a := script(t, `in=$(cat); printf '{"type":"result","subtype":"success","result":"%s|%s"}\n' "$*" "$in"`)
+	a := script(t, `in=$(cat); args=$(printf '%s' "$*" | sed 's/"/\\"/g'); printf '{"type":"result","subtype":"success","result":"%s|%s"}\n' "$args" "$in"`)
+	const head = "-p --output-format stream-json --verbose --permission-mode dontAsk --restricted "
+	const tail = " --strict-mcp-config --setting-sources user --no-session-persistence"
+	const sandbox = `--settings {"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true`
 	tests := []struct {
 		name string
 		step agents.Step
-		want string
+		want string // empty means the policy is rejected
 	}{
 		{"default", agents.Step{Prompt: "review it"},
-			"-p --output-format stream-json --verbose --permission-mode dontAsk --allowedTools Read,Grep,Glob " +
-				"--disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config --setting-sources user --no-session-persistence|review it"},
-		{"read-only shell with model", agents.Step{Prompt: "p", Sandbox: "read-only", Model: "sonnet"},
-			"--strict-mcp-config --setting-sources user --no-session-persistence --model sonnet|p"},
+			head + "--tools Read,Grep,Glob --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch" + tail + "|review it"},
+		{"read_only with model", agents.Step{Prompt: "p", Access: "read_only", Model: "sonnet"},
+			tail + " --model sonnet|p"},
+		{"read_only with network", agents.Step{Prompt: "p", Access: "read_only", Network: true},
+			head + "--tools Read,Grep,Glob,WebFetch,WebSearch --allowedTools Read,Grep,Glob,WebFetch,WebSearch --disallowedTools Bash,Edit,Write,NotebookEdit" + tail},
+		{"edit", agents.Step{Prompt: "p", Access: "edit"},
+			head + "--tools Read,Grep,Glob,Edit,Write --allowedTools Read,Grep,Glob,Edit,Write --disallowedTools Bash,NotebookEdit,WebFetch,WebSearch" + tail},
+		{"edit with network", agents.Step{Prompt: "p", Access: "edit", Network: true},
+			"--allowedTools Read,Grep,Glob,Edit,Write,WebFetch,WebSearch --disallowedTools Bash,NotebookEdit" + tail},
+		{"edit_and_run", agents.Step{Prompt: "p", Access: "edit_and_run"},
+			"--allowedTools Read,Grep,Glob,Edit,Write,Bash --disallowedTools NotebookEdit,WebFetch,WebSearch " + sandbox + `}}` + tail},
+		{"edit_and_run with network", agents.Step{Prompt: "p", Access: "edit_and_run", Network: true},
+			"--allowedTools Read,Grep,Glob,Edit,Write,Bash,WebFetch,WebSearch --disallowedTools NotebookEdit " + sandbox + `,"network":{"allowedDomains":["*"]}}}` + tail},
+		{"unknown access", agents.Step{Prompt: "p", Access: "workspace"}, ""},
+		{"bypass name", agents.Step{Prompt: "p", Access: "bypassPermissions"}, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.step.Workspace = t.TempDir()
 			res, err := a.Run(context.Background(), tc.step, nil)
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "unsupported access") || res.ExitCode != -1 {
+					t.Fatalf("%+v, %v; want unsupported access", res, err)
+				}
+				return
+			}
 			if err != nil || res.ExitCode != 0 {
 				t.Fatalf("%+v, %v", res, err)
 			}
 			mustContain(t, res.Message, tc.want)
+			if strings.Contains(res.Message, "bypassPermissions") || strings.Contains(res.Message, "dangerously") {
+				t.Errorf("broad bypass in argv: %s", res.Message)
+			}
 		})
+	}
+}
+
+func TestPoliciesMatchFlags(t *testing.T) {
+	if got := len(Policies()); got != 6 {
+		t.Fatalf("Policies = %d pairs, want 6", got)
+	}
+	for _, p := range Policies() {
+		if _, err := Flags(p.Access, p.Network); err != nil {
+			t.Errorf("Policies lists %+v but Flags rejects it: %v", p, err)
+		}
+	}
+	if _, err := Flags("edit", false); err != nil {
+		t.Error(err)
+	}
+	if _, err := Flags("root", false); err == nil {
+		t.Error("Flags accepted an unknown access")
 	}
 }
 
@@ -85,8 +125,6 @@ func TestInvalidSteps(t *testing.T) {
 		step agents.Step
 		want string
 	}{
-		{"workspace shell", agents.Step{Prompt: "p", Sandbox: "workspace"}, "edit access arrives with the access policy"},
-		{"workspace-write", agents.Step{Prompt: "p", Sandbox: "workspace-write"}, "edit access arrives"},
 		{"no prompt", agents.Step{}, "needs a prompt"},
 		{"negative timeout", agents.Step{Prompt: "p", Timeout: -time.Second}, "negative timeout"},
 		{"model flag", agents.Step{Prompt: "p", Model: "--dangerously-skip-permissions"}, "invalid model"},

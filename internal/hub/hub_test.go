@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -13,11 +14,8 @@ import (
 
 func testAdapters() manifest.Adapters {
 	return manifest.Adapters{
-		{Name: agents.Fake, DefaultShell: manifest.ShellNone},
-		{
-			Name: agents.Codex, DefaultShell: manifest.ShellReadOnly, AcceptsExecutable: true,
-			Shells: []string{manifest.ShellReadOnly, manifest.ShellWorkspace},
-		},
+		{Name: agents.Fake},
+		{Name: agents.Codex, AcceptsExecutable: true, Policies: codex.Policies()},
 	}
 }
 

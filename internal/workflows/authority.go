@@ -54,10 +54,11 @@ func projectAuthority(p Project) any {
 }
 
 func profileAuthority(p Profile) []any {
-	native := struct {
-		Shell string `json:"shell,omitempty"`
-	}{p.Shell}
-	return []any{p.Adapter, p.Executable, native, p.Isolation}
+	policy := struct {
+		Access  string `json:"access"`
+		Network bool   `json:"network"`
+	}{p.Access, p.Network}
+	return []any{p.Adapter, p.Executable, policy, p.Isolation}
 }
 
 // AuthorityChanges lists new or changed project, profile, and workflow authority.
@@ -71,7 +72,7 @@ func AuthorityChanges(prior, next Catalog) []string {
 	}
 	for id, p := range next.Profiles {
 		old, ok := prior.Profiles[id]
-		if !ok || old.Adapter != p.Adapter || old.Executable != p.Executable || old.Shell != p.Shell || old.Isolation != p.Isolation {
+		if !ok || old.Adapter != p.Adapter || old.Executable != p.Executable || old.Access != p.Access || old.Network != p.Network || old.Isolation != p.Isolation {
 			changes = append(changes, "profile/"+id)
 		}
 	}

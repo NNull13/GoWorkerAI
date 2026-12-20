@@ -53,6 +53,11 @@ func TestDoctorSkipsAdaptersWithoutVersion(t *testing.T) {
 
 func writeDoctorManifest(t *testing.T, root, adapter string, binding map[string]string) string {
 	t.Helper()
+	return writeDoctorPolicyManifest(t, root, adapter, binding, "", false)
+}
+
+func writeDoctorPolicyManifest(t *testing.T, root, adapter string, binding map[string]string, access string, network bool) string {
+	t.Helper()
 	executables := ""
 	if binding != nil {
 		data, err := json.Marshal(binding)
@@ -65,9 +70,9 @@ func writeDoctorManifest(t *testing.T, root, adapter string, binding map[string]
 		"apiVersion":"goworker/v1",
 		%s
 		"projects":{"repo":{"root":%q}},
-		"profiles":{"agent":{"adapter":%q}},
+		"profiles":{"agent":{"adapter":%q,"access":%q,"network":%t}},
 		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"agent","type":"agent","profile":"agent"}]}}
-	}`, executables, root, adapter)
+	}`, executables, root, adapter, access, network)
 	path := filepath.Join(root, "config.json")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
@@ -164,4 +169,41 @@ func captureStdout(t *testing.T, fn func()) string {
 		fn()
 	}()
 	return <-done
+}
+
+// Doctor prints the effective policy and the flags that enforce it.
+func TestDoctorPrintsPolicyAndFlags(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "tool")
+	body := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '1.0.0'; else exit 1; fi\n"
+	if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		adapter, access string
+		network         bool
+		want            []string
+	}{
+		{agents.Codex, "edit_and_run", false, []string{`"access":"edit_and_run"`, `"network":"false"`, `"flags":"--sandbox workspace-write"`}},
+		{agents.Codex, "edit_and_run", true, []string{`"network":"true"`, `"flags":"--sandbox workspace-write -c sandbox_workspace_write.network_access=true"`}},
+		{claude.Name, "edit", false, []string{`"access":"edit"`, `--tools Read,Grep,Glob,Edit,Write`, `--disallowedTools Bash,NotebookEdit,WebFetch,WebSearch`}},
+		{agents.Fake, "edit", true, []string{`"access":"edit"`, `"network":"true"`, `"flags":""`}},
+	} {
+		t.Run(tc.adapter+"/"+tc.access, func(t *testing.T) {
+			root := t.TempDir()
+			path := writeDoctorPolicyManifest(t, root, tc.adapter, map[string]string{tc.adapter: exe}, tc.access, tc.network)
+			if tc.adapter == agents.Fake {
+				path = writeDoctorPolicyManifest(t, root, tc.adapter, nil, tc.access, tc.network)
+			}
+			out := captureStdout(t, func() {
+				if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("doctor output missing %s:\n%s", want, out)
+				}
+			}
+		})
+	}
 }

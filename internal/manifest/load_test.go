@@ -28,8 +28,9 @@ profiles:
     instructions: "Fix the problem in the assigned workspace."
     isolation: none
     timeout: 20m
+    access: edit_and_run
+    network: false
     native:
-      shell: workspace
       mcp: []
 
 workflows:
@@ -60,7 +61,7 @@ const specJSON = `{
   }},
   "approvals": {"timeout": "1440m"},
   "profiles": {"senior-dev": {
-    "native": {"shell": "workspace"},
+    "access": "edit_and_run",
     "timeout": "1200s",
     "adapter": "codex",
     "instructions": "Fix the problem in the assigned workspace."
