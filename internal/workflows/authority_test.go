@@ -69,3 +69,16 @@ func TestAuthorityRequiresConfiguredWorkflowProjectAndProfile(t *testing.T) {
 		t.Errorf("Authority with a missing profile = %q, %t", hash, ok)
 	}
 }
+
+func TestAuthorityIgnoresLanguage(t *testing.T) {
+	prior, next := authorityFixture(), authorityFixture()
+	next.Language = LanguageSpanish
+	if got := AuthorityChanges(prior, next); len(got) != 0 {
+		t.Fatalf("language changed authority: %v", got)
+	}
+	before, _ := Authority(prior, "repo", "flow")
+	after, _ := Authority(next, "repo", "flow")
+	if before != after {
+		t.Fatalf("authority hash changed with language: %s != %s", before, after)
+	}
+}

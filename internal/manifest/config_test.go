@@ -99,6 +99,7 @@ func TestValidateRejects(t *testing.T) {
 	}{
 		{"missing api version", func(c *configDTO) { c.APIVersion = "" }, CodeRequired},
 		{"unsupported api version", func(c *configDTO) { c.APIVersion = "goworker/v2" }, CodeUnsupportedVersion},
+		{"unsupported language", func(c *configDTO) { c.Language = "fr" }, CodeInvalidValue},
 		{"no projects", func(c *configDTO) { c.Projects = nil }, CodeRequired},
 		{"no workflows", func(c *configDTO) { c.Workflows = nil }, CodeRequired},
 		{"invalid id", func(c *configDTO) { c.Projects["bad id"] = Project{Root: "/x"} }, CodeInvalidID},
@@ -318,4 +319,34 @@ func TestParseSnapshotPreservesCanonicalBytes(t *testing.T) {
 	}
 	_, _, err = ParseSnapshot([]byte(`{"apiVersion":"bad"}`), testAdapters)
 	requireCode(t, err, CodeUnsupportedVersion)
+}
+
+func TestLanguageIsOptionalAndOmittedWhenAbsent(t *testing.T) {
+	if data := mustCanonical(t, validConfig()); bytes.Contains(data, []byte(`"language"`)) {
+		t.Fatalf("canonical form without a language contains it: %s", data)
+	}
+	for _, language := range []string{"en", "es"} {
+		c := validConfig()
+		c.Language = language
+		data := mustCanonical(t, c)
+		if !bytes.Contains(data, []byte(`"language":"`+language+`"`)) {
+			t.Fatalf("canonical form lost language %q: %s", language, data)
+		}
+		cat, err := Parse(data, testAdapters)
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if cat.Language != language {
+			t.Errorf("catalog language = %q, want %q", cat.Language, language)
+		}
+	}
+}
+
+func TestLanguageErrorPath(t *testing.T) {
+	c := validConfig()
+	c.Language = "fr"
+	var e *Error
+	if err := c.Validate(testAdapters); !errors.As(err, &e) || e.Path != "language" {
+		t.Fatalf("Validate = %v, want an error at path language", err)
+	}
 }

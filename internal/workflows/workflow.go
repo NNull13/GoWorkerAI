@@ -124,6 +124,9 @@ type Catalog struct {
 	Profiles        map[string]Profile
 	Workflows       map[string]Workflow
 	ApprovalTimeout time.Duration
+	// Language is the language of agent replies, en or es. Empty means en. It
+	// does not grant authority, so Authority ignores it.
+	Language string
 }
 
 // Step returns the step with the given ID and its position.

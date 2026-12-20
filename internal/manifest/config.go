@@ -70,6 +70,10 @@ const (
 type configDTO struct {
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
 
+	// Language is the language of agent replies: en (default) or es. It does
+	// not change tools or approvals, so it is not part of workflow authority.
+	Language string `json:"language,omitempty" yaml:"language,omitempty"`
+
 	// Executables optionally binds an adapter type to an absolute executable
 	// path. Without a binding the adapter resolves its default executable.
 	Executables map[string]string `json:"executables,omitempty" yaml:"executables,omitempty"`
@@ -251,6 +255,7 @@ func marshalCanonical(v any) ([]byte, error) {
 func (c configDTO) normalized() configDTO {
 	n := configDTO{
 		APIVersion: c.APIVersion,
+		Language:   c.Language,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
 	}
 	if len(c.Executables) > 0 {

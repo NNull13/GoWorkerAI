@@ -214,7 +214,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Access = profile.Access
 		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
-		agentStep.Prompt = workflows.Prompt(profile.Instructions, step, task.Inputs, prior)
+		agentStep.Prompt = workflows.Prompt(profile.Instructions, step, task.Inputs, prior, cfg.Language)
 		if fixAttempt > 0 {
 			agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, checkOutput)
 		}
