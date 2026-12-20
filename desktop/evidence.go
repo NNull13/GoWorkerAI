@@ -23,10 +23,20 @@ type approvalDetail struct {
 	Checks          []checkResult   `json:"checks"`
 }
 
+// Check status values are stable codes. The window translates them.
+const (
+	checkPassed = "passed"
+	checkFailed = "failed"
+)
+
+// checkResult carries no display text: the window localizes Status and the
+// Truncated and Unavailable flags.
 type checkResult struct {
-	Step   string `json:"step,omitempty"`
-	Status string `json:"status,omitempty"`
-	Output string `json:"output,omitempty"`
+	Step        string `json:"step,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Output      string `json:"output,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
 }
 
 type diffFile struct {
@@ -67,7 +77,7 @@ func (b *clientBackend) Approval(ctx context.Context, id string) (approvalDetail
 	if n := len(subject.Evidence); n > 0 {
 		// Step reports are cumulative. The last report is bound to the gate snapshot.
 		last := subject.Evidence[n-1]
-		patch, err := readArtifact(b.stateDir, task.ID, last.Step, ".diff", last.Report, 4<<20, false)
+		patch, _, err := readArtifact(b.stateDir, task.ID, last.Step, ".diff", last.Report, 4<<20, false)
 		out.DiffUnavailable = err != nil
 		out.Files = parseDiff(patch)
 	}
@@ -79,7 +89,7 @@ func (b *clientBackend) Approval(ctx context.Context, id string) (approvalDetail
 		step := workflow.Steps[event.Step]
 		var completed stepEvidence
 		if step.Kind == "check" && json.Unmarshal(event.Data, &completed) == nil && completed.Step == step.ID {
-			out.Checks = append(out.Checks, checkResult{Step: step.ID, Status: "Passed", Output: completed.Output})
+			out.Checks = append(out.Checks, checkResult{Step: step.ID, Status: checkPassed, Output: completed.Output})
 		}
 	}
 	out.Summary, out.Usage = approvalObservations(events, value)
@@ -133,11 +143,8 @@ func (b *clientBackend) TaskCheck(ctx context.Context, id string) (checkResult, 
 	if !ok {
 		return checkResult{}, nil
 	}
-	output, err := readArtifact(b.stateDir, task.ID, step, ".log", log, 16<<10, true)
-	if err != nil {
-		output = "Step output is unavailable."
-	}
-	return checkResult{Step: step, Status: "Failed", Output: output}, nil
+	output, truncated, err := readArtifact(b.stateDir, task.ID, step, ".log", log, 16<<10, true)
+	return checkResult{Step: step, Status: checkFailed, Output: output, Truncated: truncated, Unavailable: err != nil}, nil
 }
 
 func failedStep(reason string) (step, log string, ok bool) {
@@ -157,47 +164,48 @@ func failedStep(reason string) (step, log string, ok bool) {
 	return step, log, ok && err == nil
 }
 
-func readArtifact(stateDir, taskID, step, ext, recordedPath string, limit int64, tail bool) (string, error) {
+// readArtifact reads a task artifact named by its recorded path. With tail,
+// it keeps the last limit bytes and reports truncated when it dropped some.
+func readArtifact(stateDir, taskID, step, ext, recordedPath string, limit int64, tail bool) (content string, truncated bool, err error) {
 	if !singlePathSegment(taskID) || !singlePathSegment(step) {
-		return "", errors.New("invalid artifact name")
+		return "", false, errors.New("invalid artifact name")
 	}
 	dir := filepath.Join(stateDir, "artifacts", taskID)
 	name := step + ext
 	if filepath.Clean(recordedPath) != filepath.Join(dir, name) {
-		return "", errors.New("artifact path does not match the task")
+		return "", false, errors.New("artifact path does not match the task")
 	}
 	root, err := os.OpenRoot(stateDir)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer root.Close()
 	file, err := root.OpenFile(filepath.Join("artifacts", taskID, name), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if !info.Mode().IsRegular() {
-		return "", errors.New("artifact is not a regular file")
+		return "", false, errors.New("artifact is not a regular file")
 	}
-	prefix := ""
 	if tail && info.Size() > limit {
 		if _, err := file.Seek(info.Size()-limit, io.SeekStart); err != nil {
-			return "", err
+			return "", false, err
 		}
-		prefix = "[Earlier output omitted]\n"
+		truncated = true
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if int64(len(raw)) > limit {
-		return "", errors.New("artifact exceeds the display limit")
+		return "", false, errors.New("artifact exceeds the display limit")
 	}
-	return prefix + string(raw), nil
+	return string(raw), truncated, nil
 }
 
 func singlePathSegment(name string) bool {

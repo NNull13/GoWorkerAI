@@ -151,7 +151,8 @@ func TestSnapshotUsesHubPauseEvenWithInterruptedTasks(t *testing.T) {
 		})
 	})
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, 404, client.ErrorResponse{Code: "NO_ACTIVE_CONFIG", Message: "none"})
+		// The daemon reports an unpublished configuration as NOT_FOUND.
+		reply(w, 404, client.ErrorResponse{Code: "NOT_FOUND", Message: "not found"})
 	})
 	mux.HandleFunc("GET /hub", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.HubStatus{Paused: false})

@@ -45,7 +45,7 @@ func TestReadArtifactRejectsOutsidePathsAndSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{outside, log} {
-		if _, err := readArtifact(dir, "t1", "verify", ".log", path, 20, true); err == nil {
+		if _, _, err := readArtifact(dir, "t1", "verify", ".log", path, 20, true); err == nil {
 			t.Fatalf("read disallowed path %s", path)
 		}
 	}
@@ -55,8 +55,12 @@ func TestReadArtifactRejectsOutsidePathsAndSymlinks(t *testing.T) {
 	if err := os.WriteFile(log, []byte("discarded\nfailed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	output, err := readArtifact(dir, "t1", "verify", ".log", log, 6, true)
-	if err != nil || output != "[Earlier output omitted]\nfailed" {
-		t.Fatalf("tail = %q, %v", output, err)
+	output, truncated, err := readArtifact(dir, "t1", "verify", ".log", log, 6, true)
+	if err != nil || output != "failed" || !truncated {
+		t.Fatalf("tail = %q, truncated %v, %v", output, truncated, err)
+	}
+	output, truncated, err = readArtifact(dir, "t1", "verify", ".log", log, 64, true)
+	if err != nil || output != "discarded\nfailed" || truncated {
+		t.Fatalf("whole log = %q, truncated %v, %v", output, truncated, err)
 	}
 }

@@ -324,9 +324,13 @@ function retryButton(retry) {
   return button;
 }
 
+// Check status arrives as a stable code ("passed" or "failed").
 function renderCheck(parent, check) {
-  const status = check.status === "Passed" ? t("check.passed") : check.status === "Failed" ? t("check.failed") : check.status;
-  parent.append(element("p", check.status === "Failed" ? "task-reason" : "", `${check.step} · ${status}`));
+  const failed = check.status === "failed";
+  const status = failed ? t("check.failed") : check.status === "passed" ? t("check.passed") : check.status;
+  parent.append(element("p", failed ? "task-reason" : "", `${check.step} · ${status}`));
+  if (check.unavailable) parent.append(element("p", "empty", t("check.output_unavailable")));
+  if (check.truncated) parent.append(element("p", "empty", t("check.output_truncated")));
   if (check.output) parent.append(element("pre", "review-output", check.output));
 }
 

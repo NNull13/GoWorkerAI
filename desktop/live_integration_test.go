@@ -175,7 +175,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 	call("GET", route, "", &detail)
 	if len(detail.Files) != 1 || detail.Files[0].Path != "smoke-result.txt" ||
 		!strings.Contains(detail.Files[0].Patch, "+Smoke test passed.") ||
-		len(detail.Checks) != 1 || detail.Checks[0].Status != "Passed" ||
+		len(detail.Checks) != 1 || detail.Checks[0].Status != checkPassed ||
 		!strings.Contains(detail.Summary, "fake: ok") || len(detail.Usage) == 0 {
 		t.Fatalf("approval review: %+v", detail)
 	}
@@ -208,7 +208,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 	watch(failing.ID, "failed")
 	var failed checkResult
 	call("GET", "/tasks/"+failing.ID+"/check", "", &failed)
-	if failed.Status != "Failed" || !strings.Contains(failed.Output, "Smoke test failed.") {
+	if failed.Status != checkFailed || failed.Unavailable || !strings.Contains(failed.Output, "Smoke test failed.") {
 		t.Fatalf("failing check: %+v", failed)
 	}
 }
