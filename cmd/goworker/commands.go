@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/config"
-	"github.com/NNull13/GoWorkerAI/internal/runner"
 )
 
 func runCommand(ctx context.Context, c *client.Client, args []string) error {
@@ -278,7 +278,7 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 		profile := cfg.Profiles[name]
 		version := "built-in"
 		if profile.Adapter != adapterFake {
-			version, err = runner.Version(ctx, cfg.Executables[profile.Adapter])
+			version, err = codex.Version(ctx, cfg.Executables[profile.Adapter])
 			if err != nil {
 				return fmt.Errorf("profile %s: %w", name, err)
 			}

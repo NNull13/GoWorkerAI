@@ -1,0 +1,322 @@
+//go:build unix
+
+package process
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(m.Run())
+}
+
+// TestHelperProcess is a child process only when invoked with "-- mode".
+// The environment allowlist strips custom variables, so the mode travels in argv.
+func TestHelperProcess(t *testing.T) {
+	args := os.Args
+	for len(args) > 0 && args[0] != "--" {
+		args = args[1:]
+	}
+	if len(args) < 2 {
+		return
+	}
+	os.Exit(helper(args[1], args[2:]))
+}
+
+func helper(mode string, args []string) int {
+	switch mode {
+	case "echo":
+		fmt.Println("hello")
+		fmt.Fprintln(os.Stderr, "warn")
+	case "exit3":
+		return 3
+	case "stdin":
+		io.Copy(os.Stdout, os.Stdin)
+	case "pwd":
+		wd, _ := os.Getwd()
+		fmt.Println("cwd=" + wd)
+	case "env":
+		for _, kv := range os.Environ() {
+			k, _, _ := strings.Cut(kv, "=")
+			fmt.Println(k)
+		}
+	case "touch":
+		os.WriteFile("launched", nil, 0o600)
+	case "spam":
+		fmt.Print(strings.Repeat("x", 100_000))
+		fmt.Println("END")
+	case "sleep":
+		time.Sleep(time.Minute)
+	case "stubborn":
+		signal.Ignore(syscall.SIGTERM)
+		fmt.Println("ready")
+		time.Sleep(time.Minute)
+	case "stubborn-quiet":
+		signal.Ignore(syscall.SIGTERM)
+		time.Sleep(time.Minute)
+	case "orphan", "orphan-stubborn":
+		child := "sleep"
+		if mode == "orphan-stubborn" {
+			child = "stubborn-quiet"
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$", "--", child)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Start(); err != nil {
+			return 9
+		}
+		fmt.Printf("child=%d\n", cmd.Process.Pid)
+	default:
+		return 99
+	}
+	return 0
+}
+
+func testBin(t *testing.T) string {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func helperArgv(t *testing.T, mode string) []string {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{bin, "-test.run=^TestHelperProcess$", "--", mode}
+}
+
+type result struct {
+	o         Outcome
+	out, errs string
+}
+
+func run(t *testing.T, ctx context.Context, s Spec) (result, error) {
+	t.Helper()
+	if s.TermGrace == 0 {
+		s.TermGrace, s.KillWait, s.PipeDelay = 200*time.Millisecond, 3*time.Second, 200*time.Millisecond
+	}
+	c := NewCapture(nil, nil)
+	s.Stdout, s.Stderr = c.Stdout(), c.Stderr()
+	o, err := Run(ctx, s)
+	out, errs := c.Finish(o.Status(), nil)
+	return result{o, out, errs}, err
+}
+
+func spec(t *testing.T, mode string) Spec {
+	return Spec{Argv: helperArgv(t, mode), Dir: t.TempDir()}
+}
+
+func mustContain(t *testing.T, out string, subs ...string) {
+	t.Helper()
+	for _, s := range subs {
+		if !strings.Contains(out, s) {
+			t.Fatalf("output missing %q:\n%s", s, out)
+		}
+	}
+}
+
+func TestOutputAndExit(t *testing.T) {
+	r, err := run(t, context.Background(), spec(t, "echo"))
+	if err != nil || r.o.ExitCode() != 0 || r.o.Err() != nil {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	mustContain(t, r.out, "hello")
+	mustContain(t, r.errs, "warn")
+
+	r, err = run(t, context.Background(), spec(t, "exit3"))
+	if err != nil || r.o.ExitCode() != 3 || r.o.Err() != nil {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	mustContain(t, r.o.Status(), "exit status 3")
+}
+
+func TestStdinAndDir(t *testing.T) {
+	s := spec(t, "stdin")
+	s.Stdin = "ping-123"
+	r, err := run(t, context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, r.out, "ping-123")
+
+	s = spec(t, "pwd")
+	want, err := filepath.EvalSymlinks(s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = run(t, context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, r.out, "cwd="+want)
+}
+
+func TestEnvAllowlist(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-test")
+	t.Setenv("GH_TOKEN", "secret")
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("LC_ALL", "C")
+	r, err := run(t, context.Background(), spec(t, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	for _, k := range strings.Split(r.out, "\n") {
+		keys[k] = true
+	}
+	for _, k := range []string{"PATH", "CODEX_HOME", "LC_ALL"} {
+		if !keys[k] {
+			t.Errorf("missing %s in child env:\n%s", k, r.out)
+		}
+	}
+	for _, k := range []string{"OPENAI_API_KEY", "GH_TOKEN"} {
+		if keys[k] {
+			t.Errorf("leaked %s to child", k)
+		}
+	}
+
+	t.Setenv("PATH", "unused")
+	os.Unsetenv("PATH")
+	if env := strings.Join(Environ(), "\n"); !strings.Contains(env, "PATH="+defaultPath) {
+		t.Errorf("no default PATH: %s", env)
+	}
+}
+
+func TestNotStartedWhenCanceled(t *testing.T) {
+	s := spec(t, "touch")
+	marker := filepath.Join(s.Dir, "launched")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r, err := run(t, ctx, s)
+	if !errors.Is(err, context.Canceled) || r.o.ExitCode() != -1 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("process launched despite canceled context")
+	}
+	if _, err := run(t, context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("helper did not run:", err)
+	}
+}
+
+func TestStartFailures(t *testing.T) {
+	if _, err := Run(context.Background(), Spec{}); err == nil {
+		t.Fatal("empty argv accepted")
+	}
+	if _, err := Run(context.Background(), Spec{Argv: []string{"/nonexistent/prog"}}); err == nil {
+		t.Fatal("missing program started")
+	}
+}
+
+func TestTimeoutEscalatesToKill(t *testing.T) {
+	s := spec(t, "stubborn")
+	s.Timeout = time.Second
+	start := time.Now()
+	r, err := run(t, context.Background(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := r.o.Err(); !errors.Is(e, context.DeadlineExceeded) || errors.Is(e, runtime.ErrUncertain) {
+		t.Fatalf("err = %v", e)
+	}
+	if r.o.ExitCode() != -1 {
+		t.Fatalf("exit = %d", r.o.ExitCode())
+	}
+	mustContain(t, r.out, "ready")
+	mustContain(t, r.o.Status(), "signal: killed", "timeout after 1s")
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("took %s", d)
+	}
+}
+
+func TestCancelTerminatesGroup(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	r, err := run(t, ctx, spec(t, "sleep"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := r.o.Err(); !errors.Is(e, context.Canceled) || errors.Is(e, runtime.ErrUncertain) {
+		t.Fatalf("err = %v", e)
+	}
+	mustContain(t, r.o.Status(), "signal: terminated")
+}
+
+func TestDescendantsHoldingPipes(t *testing.T) {
+	for _, mode := range []string{"orphan", "orphan-stubborn"} {
+		t.Run(mode, func(t *testing.T) {
+			start := time.Now()
+			r, err := run(t, context.Background(), spec(t, mode))
+			if err != nil || r.o.ExitCode() != 0 {
+				t.Fatalf("%+v, %v", r, err)
+			}
+			mustContain(t, r.o.Status(), "outlived the leader")
+			_, rest, _ := strings.Cut(r.out, "child=")
+			line, _, _ := strings.Cut(rest, "\n")
+			pid, err := strconv.Atoi(strings.TrimSpace(line))
+			if err != nil {
+				t.Fatalf("no child pid in output:\n%s", r.out)
+			}
+			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+				t.Fatalf("child %d still exists: %v", pid, err)
+			}
+			if d := time.Since(start); d > 10*time.Second {
+				t.Fatalf("took %s", d)
+			}
+		})
+	}
+}
+
+func TestUncertainWhenGroupPersists(t *testing.T) {
+	old := groupGone
+	groupGone = func(int) bool { return false }
+	defer func() { groupGone = old }()
+
+	s := spec(t, "echo")
+	s.KillWait = 300 * time.Millisecond
+	r, err := run(t, context.Background(), s)
+	if err != nil || !errors.Is(r.o.Err(), runtime.ErrUncertain) {
+		t.Fatalf("err = %v, %v", err, r.o.Err())
+	}
+	mustContain(t, r.o.Status(), "termination could not be verified")
+}
+
+func TestWithTimeoutAndCheckDir(t *testing.T) {
+	ctx, cancel := WithTimeout(context.Background(), 0)
+	defer cancel()
+	if ctx.Err() != nil {
+		t.Fatal("zero timeout ended the context")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	os.WriteFile(file, nil, 0o600)
+	for _, bad := range []string{"rel", filepath.Join(dir, "nope"), file} {
+		if CheckDir(bad) == nil {
+			t.Errorf("CheckDir(%q) accepted", bad)
+		}
+	}
+	if err := CheckDir(dir); err != nil {
+		t.Fatal(err)
+	}
+}

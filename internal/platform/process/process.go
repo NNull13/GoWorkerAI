@@ -1,0 +1,245 @@
+//go:build unix
+
+// Package process supervises child processes for agent adapters.
+//
+// Children get only an allowlisted environment: PATH, HOME, USER, LOGNAME,
+// LANG, LC_*, TMPDIR, CODEX_HOME, GOCACHE, GOMODCACHE and GOPATH. Keys and
+// tokens in the parent environment are not passed. This is meant for trusted
+// local use. The child runs with the caller's UID and can read the user's
+// files. Sandboxing is the responsibility of the agent CLI, not this package.
+//
+// Each child leads a new process group. On timeout or cancellation the group
+// gets SIGTERM, then SIGKILL after a grace period. Group members that outlive
+// the leader, including ones that keep its output pipes open, are stopped the
+// same way. All waits are bounded. If the leader cannot be reaped or the group
+// still exists afterwards, Run returns runtime.ErrUncertain and may leave a
+// goroutine waiting on the leader. Processes that leave the group (setsid,
+// setpgid, daemonizing) are not tracked.
+//
+// The package also bounds what a child can make the daemon keep: Tail, Clip,
+// Log and Capture limit memory, summaries and log files.
+package process
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
+)
+
+// Default escalation timings. Spec fields override them.
+const (
+	DefaultTermGrace = 5 * time.Second // SIGTERM to SIGKILL
+	DefaultKillWait  = 5 * time.Second // SIGKILL to giving up
+	DefaultPipeDelay = 2 * time.Second // how long output pipes may outlive the leader
+)
+
+const (
+	pollInterval = 10 * time.Millisecond
+	defaultPath  = "/usr/bin:/bin:/usr/sbin:/sbin"
+)
+
+// groupGone reports whether no process remains in the group. Tests replace it.
+var groupGone = func(pgid int) bool { return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) }
+
+var envKeys = map[string]bool{
+	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "LANG": true, "TMPDIR": true,
+	"CODEX_HOME": true, "GOCACHE": true, "GOMODCACHE": true, "GOPATH": true,
+}
+
+// Environ returns the allowlisted environment passed to children. PATH falls
+// back to a system default when the parent has none.
+func Environ() (env []string) {
+	hasPath := false
+	for _, kv := range os.Environ() {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || !envKeys[k] && !strings.HasPrefix(k, "LC_") {
+			continue
+		}
+		hasPath = hasPath || k == "PATH"
+		env = append(env, kv)
+	}
+	if !hasPath {
+		env = append(env, "PATH="+defaultPath)
+	}
+	return
+}
+
+// Spec describes one supervised process.
+type Spec struct {
+	Argv           []string      // Argv[0] is the executable path; no shell is involved
+	Dir            string        // working directory; empty means the parent's
+	Stdin          string        // optional standard input
+	Stdout, Stderr io.Writer     // optional sinks; must tolerate use until Run returns or longer
+	Timeout        time.Duration // zero means none; the context cause names the timeout
+	TermGrace      time.Duration // zero means DefaultTermGrace
+	KillWait       time.Duration // zero means DefaultKillWait
+	PipeDelay      time.Duration // zero means DefaultPipeDelay
+}
+
+// WithTimeout derives a context that ends after d with a cause that says so.
+// A non-positive d returns ctx unchanged.
+func WithTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if d <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeoutCause(ctx, d, fmt.Errorf("timeout after %s: %w", d, context.DeadlineExceeded))
+}
+
+// Outcome describes how a process ended.
+type Outcome struct {
+	state     *os.ProcessState // nil if the leader was not reaped
+	stopped   error            // context cause when stopped by cancellation or timeout
+	stray     bool             // group members outlived the leader
+	uncertain bool
+}
+
+// ExitCode returns the exit status, or -1 if the leader was killed by a
+// signal or not reaped.
+func (o Outcome) ExitCode() int {
+	if o.state == nil {
+		return -1
+	}
+	return o.state.ExitCode()
+}
+
+// Status returns a one-line description of how the process ended.
+func (o Outcome) Status() string {
+	s := "process not reaped"
+	if o.state != nil {
+		s = o.state.String()
+	}
+	if o.stopped != nil {
+		s += "; stopped: " + o.stopped.Error()
+	}
+	if o.stray {
+		s += "; group processes outlived the leader and were signaled"
+	}
+	if o.uncertain {
+		s += "; termination could not be verified"
+	}
+	return s
+}
+
+// Err reports cancellation or timeout (wrapping the context cause) and
+// runtime.ErrUncertain. A non-zero exit status is not an error here.
+func (o Outcome) Err() error {
+	var errs []error
+	if o.uncertain {
+		errs = append(errs, runtime.ErrUncertain)
+	}
+	if o.stopped != nil {
+		errs = append(errs, fmt.Errorf("process: stopped: %w", o.stopped))
+	}
+	return errors.Join(errs...)
+}
+
+type waiter struct {
+	done   <-chan error
+	err    error
+	reaped bool
+}
+
+// settle polls until the leader is reaped and the group is gone, or d elapses.
+func (w *waiter) settle(pgid int, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if !w.reaped {
+			select {
+			case w.err = <-w.done:
+				w.reaped = true
+			default:
+			}
+		}
+		if w.reaped && groupGone(pgid) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(pollInterval)
+	}
+}
+
+// Run executes s as the leader of a new process group and returns once the
+// leader is reaped and the group is gone, or once the bounded waits run out.
+// The returned error covers start failures and a context that ended before
+// the start. After the start, inspect Outcome.Err.
+func Run(ctx context.Context, s Spec) (o Outcome, err error) {
+	if len(s.Argv) == 0 {
+		return o, errors.New("process: empty argv")
+	}
+	ctx, cancel := WithTimeout(ctx, s.Timeout)
+	defer cancel()
+	if ctx.Err() != nil {
+		return o, fmt.Errorf("process: not started: %w", context.Cause(ctx))
+	}
+	termGrace, killWait, pipeDelay := orDefault(s.TermGrace, DefaultTermGrace),
+		orDefault(s.KillWait, DefaultKillWait), orDefault(s.PipeDelay, DefaultPipeDelay)
+
+	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
+	cmd.Dir, cmd.Env = s.Dir, Environ()
+	cmd.Stdout, cmd.Stderr = s.Stdout, s.Stderr
+	if s.Stdin != "" {
+		cmd.Stdin = strings.NewReader(s.Stdin)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = pipeDelay
+	if err = cmd.Start(); err != nil {
+		return o, fmt.Errorf("process: start: %w", err)
+	}
+	pgid := cmd.Process.Pid
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	w := &waiter{done: done}
+
+	select {
+	case w.err = <-done:
+		w.reaped = true
+	case <-ctx.Done():
+		o.stopped = context.Cause(ctx)
+	}
+	if !w.reaped || !groupGone(pgid) {
+		o.stray = w.reaped
+		_ = syscall.Kill(-pgid, syscall.SIGTERM)
+		if !w.settle(pgid, termGrace) {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			o.uncertain = !w.settle(pgid, killWait)
+		}
+	}
+	if w.reaped {
+		o.state = cmd.ProcessState
+		o.stray = o.stray || errors.Is(w.err, exec.ErrWaitDelay)
+	}
+	return o, nil
+}
+
+func orDefault(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
+// CheckDir verifies that dir is an absolute path to an existing directory.
+func CheckDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("process: workspace %q must be an absolute path", dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("process: workspace: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("process: workspace %s is not a directory", dir)
+	}
+	return nil
+}

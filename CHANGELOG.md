@@ -13,3 +13,8 @@ User-visible changes on `develop`.
 - Added a no-credentials fake runner and a Codex CLI adapter. The adapter has fixture coverage. A smoke run with the installed Codex CLI is still pending.
 - Fixed Codex workspace-mode selection and executable lookup in `doctor`.
 - Raised the minimum Go version to 1.27 and upgraded dependencies, including `modernc.org/sqlite` 1.64 and `golang.org/x/crypto` 0.62.
+- Added `goworker init`, which writes a starter manifest for the current Git repository with `fix-issue`, `write-tests`, and `review-only` workflows. Example workflows are in `examples/`.
+- Added `config apply --expect current`. `approvals show` now prints the exact `approve` and `reject` commands on stderr.
+- Workspace evidence now enforces its 4 MiB capture limit. A larger diff fails the step instead of being stored in full.
+- Error messages from agent runs now start with the adapter name (`codex:`, `command:`) instead of `runner:`.
+- CI now runs `govulncheck` and builds and tests the desktop app on macOS. Added a GoReleaser configuration for macOS and Linux release archives with checksums.

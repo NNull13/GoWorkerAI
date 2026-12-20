@@ -178,7 +178,7 @@ The output passes `goworker config validate`. The same workflows exist as standa
 - Referenced profiles and projects exist.
 - Input definitions and `max_bytes`.
 - Path containment for `instructions_file`.
-- Supported manifest values for adapter controls. Runtime checks also verify that the runner accepts the settings and can find the configured executable.
+- Supported manifest values for adapter controls. Runtime checks also verify that the adapter accepts the settings and can find the configured executable.
 
 A failed validation stores nothing.
 
@@ -261,4 +261,4 @@ See the [socket API](API.md#errors) for daemon errors and their CLI exit codes.
 
 ## Secrets
 
-Keep credentials out of manifests and task inputs. The daemon stores normalized manifests, including materialized instructions, and task inputs. The fake runner needs no credentials. For Codex, use the CLI's own authentication under `CODEX_HOME` or `HOME`. Child processes receive a limited environment.
+Keep credentials out of manifests and task inputs. The daemon stores normalized manifests, including materialized instructions, and task inputs. The fake adapter needs no credentials. For Codex, use the CLI's own authentication under `CODEX_HOME` or `HOME`. Child processes receive a limited environment.

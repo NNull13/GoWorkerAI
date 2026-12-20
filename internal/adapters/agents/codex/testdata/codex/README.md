@@ -6,7 +6,7 @@ desktop app; the Homebrew `codex` fails with `spawn ... ENOENT`). Each case has
 
 ## How they were produced
 
-Argv, as built by `internal/runner`:
+Argv, as built by the `codex` adapter (`internal/adapters/agents/codex`):
 
     codex -a never exec --json --sandbox {read-only|workspace-write} -
 
