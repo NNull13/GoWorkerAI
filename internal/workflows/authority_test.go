@@ -82,3 +82,16 @@ func TestAuthorityIgnoresLanguage(t *testing.T) {
 		t.Fatalf("authority hash changed with language: %s != %s", before, after)
 	}
 }
+
+func TestAuthorityChangesOnMaxRevisions(t *testing.T) {
+	cat := authorityFixture()
+	hashes := make(map[string]bool)
+	for _, limit := range []int{0, 1, 2} {
+		cat.Workflows["flow"].Steps[1].MaxRevisions = limit
+		hash, ok := Authority(cat, "repo", "flow")
+		if !ok || hashes[hash] {
+			t.Fatalf("authority with max_revisions=%d = %q, %t", limit, hash, ok)
+		}
+		hashes[hash] = true
+	}
+}

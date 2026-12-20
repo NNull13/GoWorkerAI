@@ -12,11 +12,16 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-const approvalColumns = "id, task_id, attempt_id, step, subject_hash, subject, state, expires_at"
+// approvalColumns ends with the revisions requested at the same gate before the approval.
+const approvalColumns = `id, task_id, attempt_id, step, subject_hash, subject, state, expires_at,
+	COALESCE(feedback, ''), max_revisions,
+	(SELECT COUNT(*) FROM approvals earlier WHERE earlier.task_id = approvals.task_id
+		AND earlier.step = approvals.step AND earlier.state = 'changes_requested' AND earlier.seq < approvals.seq)`
 
-// PauseApproval closes the owning attempt and retains the task slot for a decision.
-func (s *Store) PauseApproval(ctx context.Context, id, attempt, hash string, subject json.RawMessage, expires time.Time) error {
-	if hash == "" || !json.Valid(subject) || expires.IsZero() {
+// PauseApproval closes the owning attempt and frees the execution slot while
+// the task waits for a decision.
+func (s *Store) PauseApproval(ctx context.Context, id, attempt string, gate storage.Gate) error {
+	if gate.Hash == "" || !json.Valid(gate.Subject) || gate.Expires.IsZero() || gate.MaxRevisions < 0 {
 		return errors.New("approval requires a hash, JSON subject, and expiry")
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
@@ -27,10 +32,11 @@ func (s *Store) PauseApproval(ctx context.Context, id, attempt, hash string, sub
 		if task.Status == tasks.Cancelling {
 			return storage.ErrCancelRequested
 		}
-		approval, err := scanApproval(tx.QueryRowContext(ctx, `INSERT INTO approvals
-			(task_id, attempt_id, step, subject_hash, subject, expires_at) VALUES (?, ?, ?, ?, ?, ?)
-			RETURNING `+approvalColumns, id, attempt, task.Step, hash, subject, expires.UnixNano()))
-		if err != nil {
+		var approvalID string
+		if err := tx.QueryRowContext(ctx, `INSERT INTO approvals
+			(task_id, attempt_id, step, subject_hash, subject, expires_at, session_id, max_revisions)
+			VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?) RETURNING id`,
+			id, attempt, task.Step, gate.Hash, gate.Subject, gate.Expires.UnixNano(), gate.Session, gate.MaxRevisions).Scan(&approvalID); err != nil {
 			return err
 		}
 		if err := closeAttempt(ctx, tx, task, tasks.AwaitingApproval); err != nil {
@@ -40,7 +46,7 @@ func (s *Store) PauseApproval(ctx context.Context, id, attempt, hash string, sub
 			return err
 		}
 		return recordFields(ctx, tx, task, tasks.EventKind(tasks.AwaitingApproval), map[string]string{
-			"approval_id": approval.ID, "subject_hash": hash, "attempt_id": attempt,
+			"approval_id": approvalID, "subject_hash": gate.Hash, "attempt_id": attempt,
 		})
 	})
 }
@@ -80,7 +86,7 @@ func scanApproval(row scanner) (tasks.Approval, error) {
 	var approval tasks.Approval
 	var expires int64
 	err := row.Scan(&approval.ID, &approval.TaskID, &approval.AttemptID, &approval.Step, &approval.Hash,
-		&approval.Subject, &approval.State, &expires)
+		&approval.Subject, &approval.State, &expires, &approval.Feedback, &approval.MaxRevisions, &approval.Revisions)
 	approval.Expires = time.Unix(0, expires).UTC()
 	return approval, findError(err)
 }
@@ -116,6 +122,66 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 		default:
 			return fmt.Errorf("%w: unknown approval decision %q", storage.ErrConflict, decision)
 		}
+	})
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	return approval, nil
+}
+
+// RequestChanges ends a pending approval with feedback and readies the task to
+// run its step again, resuming the provider session stored with the gate.
+func (s *Store) RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error) {
+	if feedback == "" || len(feedback) > tasks.MaxFeedbackBytes || step < 0 {
+		return tasks.Approval{}, fmt.Errorf("%w: invalid request for changes", storage.ErrConflict)
+	}
+	var approval tasks.Approval
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		var err error
+		approval, err = getApproval(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if approval.State != tasks.Pending || hash != approval.Hash || approval.Expires.UnixNano() <= timestamp() {
+			return fmt.Errorf("%w: approval %s is stale or does not match its subject", storage.ErrConflict, id)
+		}
+		task, err := getTask(ctx, tx, approval.TaskID)
+		if err != nil {
+			return err
+		}
+		if task.Status != tasks.AwaitingApproval || task.Step != approval.Step || step >= approval.Step {
+			return fmt.Errorf("%w: task %s no longer awaits this approval", storage.ErrConflict, task.ID)
+		}
+		if approval.Revisions >= approval.MaxRevisions {
+			return fmt.Errorf("%w: approval %s allows %d revisions", storage.ErrRevisionLimit, id, approval.MaxRevisions)
+		}
+		var session sql.NullString
+		if err := tx.QueryRowContext(ctx, "SELECT session_id FROM approvals WHERE id = ?", id).Scan(&session); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'changes_requested', feedback = ?
+			WHERE id = ? AND state = 'pending' AND subject_hash = ?`, feedback, id, hash)
+		if err != nil {
+			return err
+		}
+		if err := requireChange(result); err != nil {
+			return err
+		}
+		// The reviewed work runs again from its agent step in the stored session.
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = ?, session_id = ? WHERE id = ?", step, session, task.ID); err != nil {
+			return err
+		}
+		data, err := json.Marshal(struct {
+			ApprovalID     string `json:"approval_id"`
+			SubjectHash    string `json:"subject_hash"`
+			Revision       int    `json:"revision"`
+			FeedbackLength int    `json:"feedback_length"`
+		}{id, hash, approval.Revisions + 1, len(feedback)})
+		if err != nil {
+			return err
+		}
+		approval.State, approval.Feedback = tasks.ChangesRequested, feedback
+		return record(ctx, tx, task, tasks.ApprovalChangesRequested, data)
 	})
 	if err != nil {
 		return tasks.Approval{}, err

@@ -109,6 +109,32 @@ type Step struct {
 	Of []string
 	// MaxFixAttempts limits retries after the next check fails. Zero disables retries.
 	MaxFixAttempts int
+	// MaxRevisions limits the revisions a reviewer can request at an approval
+	// step. Zero means DefaultMaxRevisions.
+	MaxRevisions int
+}
+
+// DefaultMaxRevisions applies to approval steps that set no limit.
+const DefaultMaxRevisions = 2
+
+// RevisionLimit returns how many revisions an approval step allows.
+func (s Step) RevisionLimit() int {
+	if s.MaxRevisions == 0 {
+		return DefaultMaxRevisions
+	}
+	return s.MaxRevisions
+}
+
+// RevisedStep returns the position of the agent step that runs again when a
+// reviewer asks for changes at the approval step at position gate: the last
+// agent step before it. It reports false if no agent step precedes the gate.
+func (w Workflow) RevisedStep(gate int) (int, bool) {
+	for i := min(gate, len(w.Steps)) - 1; i >= 0; i-- {
+		if w.Steps[i].Kind == StepAgent {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // Workflow is an ordered list of steps that may run on the listed projects.

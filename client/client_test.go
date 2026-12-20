@@ -62,6 +62,10 @@ func TestEndpoints(t *testing.T) {
 			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
 				return c.DecideApproval(ctx, "ap1", client.DecideApprovalRequest{Hash: "full-hash", Reason: "declined"})
 			})},
+		{"request changes", http.MethodPost, "/approvals/ap1", `{"decision":"request_changes","hash":"full-hash","feedback":"rename it"}`, `{"accepted":true}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
+				return c.Decide(ctx, "ap1", client.DecisionRequest{Decision: client.DecisionRequestChanges, Hash: "full-hash", Feedback: "rename it"})
+			})},
 		{"resume", http.MethodPost, "/resume", "", `{"resumed":true}`, asAny((*client.Client).Resume)},
 	}
 

@@ -61,6 +61,7 @@ func wireApproval(value tasks.Approval) client.Approval {
 		ID: value.ID, TaskID: value.TaskID, AttemptID: value.AttemptID,
 		Step: value.Step, Hash: value.Hash, Subject: value.Subject,
 		State: client.ApprovalState(value.State), Expires: value.Expires,
+		Revisions: value.Revisions, MaxRevisions: value.MaxRevisions, Feedback: value.Feedback,
 	}
 }
 

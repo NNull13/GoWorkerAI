@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
@@ -18,6 +19,9 @@ var (
 	ErrConflict = errors.New("state conflict")
 	// ErrPaused reports that task dispatch is paused until operator recovery completes.
 	ErrPaused = errors.New("hub is paused")
+	// ErrRevisionLimit reports that a gate has no revisions left. It is a conflict:
+	// the approval stays pending and can still be approved or rejected.
+	ErrRevisionLimit = fmt.Errorf("%w: revision limit reached", ErrConflict)
 	// ErrCancelRequested reports that an active attempt was interrupted by cancellation.
 	ErrCancelRequested = errors.New("cancellation requested")
 )
@@ -29,6 +33,18 @@ type Request struct {
 	Inputs    json.RawMessage
 	Key       string
 	Signature string
+}
+
+// Gate describes an approval a task pauses on.
+type Gate struct {
+	Hash    string
+	Subject json.RawMessage
+	Expires time.Time
+	// Session is the provider session of the reviewed work. A request for
+	// changes resumes it. It may be empty.
+	Session string
+	// MaxRevisions is the number of revisions a reviewer can request here.
+	MaxRevisions int
 }
 
 // FeedEvent pairs a sequenced audit event with its task, if any.
@@ -92,8 +108,13 @@ type Store interface {
 	Cancel(ctx context.Context, id string) error
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error
-	PauseApproval(ctx context.Context, id, attempt, hash string, subject json.RawMessage, expires time.Time) error
+	// PauseApproval closes the attempt and frees the execution slot while the gate waits for a decision.
+	PauseApproval(ctx context.Context, id, attempt string, gate Gate) error
 	Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error)
+	// RequestChanges ends a pending approval with the reviewer's feedback and
+	// readies the task to run step again. It returns ErrRevisionLimit, leaving
+	// the approval pending, when the gate has no revisions left.
+	RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
 	// RecordUsage stores what the attempt consumed. It works after the attempt closed.

@@ -243,6 +243,16 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		}
 	}
 
+	if s.MaxRevisions != nil {
+		revisionsPath := joinPath(path, "max_revisions")
+		if *s.MaxRevisions < 1 || *s.MaxRevisions > 5 {
+			errs.add(CodeInvalidValue, revisionsPath, "max_revisions must be from 1 to 5")
+		}
+		if s.Type != StepApproval {
+			errs.add(CodeInvalidValue, revisionsPath, "max_revisions is only valid on an approval step")
+		}
+	}
+
 	switch s.Type {
 	case StepAgent:
 		profilePath := joinPath(path, "profile")
