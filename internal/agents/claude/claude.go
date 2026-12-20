@@ -40,6 +40,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -171,6 +172,9 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	res.SessionID = p.session
 	res.Usage = p.usage
 	res.Output = summary(p, errs, o.Status())
+	if p.turnLimit && step.MaxTurns > 0 {
+		return res, fmt.Errorf("turn limit reached (%d)", step.MaxTurns)
+	}
 	if err = agents.FromProcess(o.Err()); err == nil && res.ExitCode == 0 && !p.ok() {
 		err = fmt.Errorf("%w: %s", ErrIncomplete, cmp.Or(process.Clip(p.failure, 300), "missing result"))
 	}
@@ -194,6 +198,8 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	switch {
 	case s.Timeout < 0:
 		return nil, errors.New("claude: negative timeout")
+	case s.MaxTurns < 0:
+		return nil, errors.New("claude: negative turn limit")
 	case s.Prompt == "":
 		return nil, errors.New("claude: needs a prompt")
 	case s.Model != "" && !validModel(s.Model):
@@ -267,6 +273,9 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	)
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
+	}
+	if s.MaxTurns > 0 {
+		argv = append(argv, "--max-turns", strconv.Itoa(s.MaxTurns))
 	}
 	return argv, nil
 }

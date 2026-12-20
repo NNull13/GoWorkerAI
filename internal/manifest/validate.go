@@ -199,6 +199,13 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	}
 
 	checkDuration(errs, joinPath(path, "timeout"), p.Timeout, MaxRunTimeout)
+	if p.MaxTurns != nil {
+		if *p.MaxTurns < 1 || *p.MaxTurns > 500 {
+			errs.add(CodeInvalidValue, joinPath(path, "max_turns"), "must be between 1 and 500")
+		} else if knownAdapter && !adapter.MaxTurns {
+			errs.add(CodeUnsupported, joinPath(path, "max_turns"), "adapter %q cannot enforce a turn limit", p.Adapter)
+		}
+	}
 
 	if p.Isolation != IsolationNone {
 		errs.add(CodeUnsupported, joinPath(path, "isolation"),

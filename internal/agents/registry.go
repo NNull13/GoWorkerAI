@@ -29,6 +29,8 @@ type Spec struct {
 	Policies []workflows.Policy
 	// AcceptsExecutable reports whether a manifest may bind an executable path.
 	AcceptsExecutable bool
+	// MaxTurns reports whether the adapter can enforce a turn limit.
+	MaxTurns bool
 }
 
 // Constructor builds an agent from opts.

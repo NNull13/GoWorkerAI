@@ -34,6 +34,14 @@ func script(t *testing.T, body string) *Agent {
 const successResult = `{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.5,` +
 	`"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}`
 
+func TestTurnLimitFailure(t *testing.T) {
+	a := script(t, emit(0, `{"type":"result","subtype":"error_max_turns","is_error":true}`))
+	_, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p", MaxTurns: 3}, nil)
+	if err == nil || !strings.Contains(err.Error(), "turn limit reached (3)") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 // emit returns a script body that drains stdin and prints lines.
 func emit(exit int, lines ...string) string {
 	var b strings.Builder
@@ -69,6 +77,7 @@ func TestArgv(t *testing.T) {
 			head + "--tools Read,Grep,Glob --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch" + tail + "|review it"},
 		{"read_only with model", agents.Step{Prompt: "p", Access: "read_only", Model: "sonnet"},
 			tail + " --model sonnet|p"},
+		{"turn limit", agents.Step{Prompt: "p", MaxTurns: 7}, tail + " --max-turns 7|p"},
 		{"read_only with network", agents.Step{Prompt: "p", Access: "read_only", Network: true},
 			head + "--tools Read,Grep,Glob,WebFetch,WebSearch --allowedTools Read,Grep,Glob,WebFetch,WebSearch --disallowedTools Bash,Edit,Write,NotebookEdit" + tail},
 		{"edit", agents.Step{Prompt: "p", Access: "edit"},

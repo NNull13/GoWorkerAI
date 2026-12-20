@@ -86,6 +86,7 @@ func newRegistry() *agents.Registry {
 			Spec: agents.Spec{
 				Name:              claude.Name,
 				Manifest:          true,
+				MaxTurns:          true,
 				Policies:          claude.Policies(),
 				AcceptsExecutable: true,
 			},
@@ -112,6 +113,7 @@ func manifestAdapters() manifest.Adapters {
 	var out manifest.Adapters
 	for _, s := range newRegistry().Specs() {
 		out = append(out, manifest.Adapter{
+			MaxTurns:          s.MaxTurns,
 			Name:              s.Name,
 			Policies:          s.Policies,
 			AcceptsExecutable: s.AcceptsExecutable,

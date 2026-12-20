@@ -280,6 +280,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Access = profile.Access
 		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
+		agentStep.MaxTurns = profile.MaxTurns
 		agentStep.Session = stream.attempt.takeSession()
 		provider = profile.Adapter
 		profileName = step.Profile

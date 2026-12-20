@@ -93,6 +93,9 @@ func profileAuthority(p Profile) []any {
 		Network bool   `json:"network"`
 	}{p.Access, p.Network}
 	fields := []any{p.Adapter, p.Executable, policy, p.Isolation, p.Tools}
+	if p.MaxTurns != 0 {
+		fields = append(fields, p.MaxTurns)
+	}
 	if len(p.Skills) > 0 {
 		fields = append(fields, p.Skills)
 	}

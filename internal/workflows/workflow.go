@@ -69,7 +69,8 @@ type Project struct {
 
 // Profile describes how an agent step runs.
 type Profile struct {
-	ID string
+	MaxTurns int
+	ID       string
 	// Adapter names the agent adapter that runs the profile.
 	Adapter string
 	// Model is optional; the adapter default applies when empty.

@@ -128,9 +128,10 @@ type Command struct {
 
 // Profile describes how an agent step runs.
 type Profile struct {
-	Adapter string   `json:"adapter" yaml:"adapter"`
-	Tools   []string `json:"tools,omitempty" yaml:"tools,omitempty"`
-	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
+	MaxTurns *int     `json:"max_turns,omitempty" yaml:"max_turns,omitempty"`
+	Adapter  string   `json:"adapter" yaml:"adapter"`
+	Tools    []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Skills   []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 
 	// Model is optional; the adapter default applies when empty.
 	Model string `json:"model,omitempty" yaml:"model,omitempty"`
