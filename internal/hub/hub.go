@@ -78,7 +78,14 @@ func New(deps Deps) *Hub {
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 	}
 	if h.db != nil {
-		h.db.SetCommitNotifier(h.feed.signal)
+		if clock, ok := h.db.(interface{ SetClock(func() time.Time) }); ok {
+			clock.SetClock(h.now)
+		}
+		if scoped, ok := h.db.(interface{ SetScopedCommitNotifier(func([]string)) }); ok {
+			scoped.SetScopedCommitNotifier(h.feed.signalTasks)
+		} else {
+			h.db.SetCommitNotifier(h.feed.signal)
+		}
 	}
 	return h
 }

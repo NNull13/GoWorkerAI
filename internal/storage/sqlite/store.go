@@ -17,14 +17,18 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/google/uuid"
 
 	_ "modernc.org/sqlite"
 )
 
 // Store implements storage.Store on top of SQLite.
 type Store struct {
-	db     *sql.DB
-	notify atomic.Pointer[func()]
+	db           *sql.DB
+	readDB       *sql.DB
+	now          func() time.Time
+	notify       atomic.Pointer[func()]
+	scopedNotify atomic.Pointer[func([]string)]
 }
 
 var _ storage.Store = (*Store)(nil)
@@ -219,12 +223,12 @@ PRAGMA user_version = 5;
 `
 
 // Open initializes a SQLite run store. The caller owns the daemon lock for path.
-func Open(path string) (*Store, error) {
+func Open(path string, clocks ...func() time.Time) (*Store, error) {
 	options := url.Values{
 		"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "synchronous(FULL)"},
 		"_txlock": {"immediate"},
 	}
-	dsn := "file::memory:?" + options.Encode()
+	dsn := "file:" + uuid.NewString() + "?mode=memory&cache=shared&" + options.Encode()
 	if path != ":memory:" {
 		absolute, err := filepath.Abs(path)
 		if err != nil {
@@ -238,7 +242,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, now: time.Now}
+	if len(clocks) > 0 && clocks[0] != nil {
+		s.now = clocks[0]
+	}
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
 		db.Close()
@@ -304,8 +311,17 @@ func Open(path string) (*Store, error) {
 			if _, err := tx.ExecContext(ctx, migrateV5); err != nil {
 				return err
 			}
-			return nil
+			fallthrough
 		case 5:
+			if _, err := tx.ExecContext(ctx, `CREATE INDEX approval_gate ON approvals (task_id, step, seq);
+ CREATE INDEX approval_expiry ON approvals (expires_at) WHERE state = 'pending';
+ CREATE INDEX attempt_task ON attempts (task_id);
+ CREATE INDEX task_due_paused ON tasks (resume_at, seq) WHERE status = 'paused_quota';
+ PRAGMA user_version = 6;`); err != nil {
+				return err
+			}
+			return nil
+		case 6:
 			return nil
 		default:
 			return fmt.Errorf("unsupported store schema version %d", version)
@@ -314,12 +330,24 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize run store: %w", err)
 	}
+	readOptions := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "query_only(1)"}}
+	readDSN := "file:" + strings.Split(strings.TrimPrefix(dsn, "file:"), "?")[0] + "?mode=memory&cache=shared&" + readOptions.Encode()
+	if path != ":memory:" {
+		absolute, _ := filepath.Abs(path)
+		readDSN = (&url.URL{Scheme: "file", Path: absolute, RawQuery: readOptions.Encode()}).String()
+	}
+	s.readDB, err = sql.Open("sqlite", readDSN)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	s.readDB.SetMaxOpenConns(4)
 	return s, nil
 }
 
 // Close closes the underlying SQLite database handle.
 func (s *Store) Close() error {
-	return s.db.Close()
+	return errors.Join(s.readDB.Close(), s.db.Close())
 }
 
 // SetCommitNotifier installs a callback invoked after each successful write transaction.
@@ -339,12 +367,42 @@ func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error))
 		return err
 	}
 	defer tx.Rollback()
+	scoped := s.scopedNotify.Load()
+	var before int64
+	if scoped != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(seq), 0) FROM events").Scan(&before); err != nil {
+			return err
+		}
+	}
 	changed, err := update(tx)
 	if err != nil || !changed {
 		return err
 	}
+	var taskIDs []string
+	if scoped != nil {
+		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT COALESCE(task_id, '') FROM events WHERE seq > ?", before)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			taskIDs = append(taskIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	if scoped != nil && *scoped != nil {
+		(*scoped)(taskIDs)
 	}
 	if notify := s.notify.Load(); notify != nil && *notify != nil {
 		(*notify)()
@@ -385,13 +443,13 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (task
 
 // Active returns the currently active configuration revision.
 func (s *Store) Active(ctx context.Context) (tasks.Revision, error) {
-	return scanRevision(s.db.QueryRowContext(ctx, `SELECT revisions.id, revisions.data
+	return scanRevision(s.readDB.QueryRowContext(ctx, `SELECT revisions.id, revisions.data
 		FROM hub JOIN revisions ON revisions.id = hub.revision`))
 }
 
 // Revision returns a stored immutable configuration revision by ID.
 func (s *Store) Revision(ctx context.Context, id string) (tasks.Revision, error) {
-	return scanRevision(s.db.QueryRowContext(ctx, "SELECT id, data FROM revisions WHERE id = ?", id))
+	return scanRevision(s.readDB.QueryRowContext(ctx, "SELECT id, data FROM revisions WHERE id = ?", id))
 }
 
 func scanRevision(row *sql.Row) (tasks.Revision, error) {
@@ -449,7 +507,7 @@ func (s *Store) Events(ctx context.Context, id string, kinds ...tasks.EventKind)
 			args = append(args, kind)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY seq", args...)
+	rows, err := s.readDB.QueryContext(ctx, query+" ORDER BY seq", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -466,3 +524,13 @@ func (s *Store) Events(ctx context.Context, id string, kinds ...tasks.EventKind)
 	}
 	return events, rows.Err()
 }
+
+// SetClock sets the clock used to check approval deadlines.
+func (s *Store) SetClock(now func() time.Time) {
+	if now != nil {
+		s.now = now
+	}
+}
+
+// SetScopedCommitNotifier reports task IDs whose events were committed.
+func (s *Store) SetScopedCommitNotifier(notify func([]string)) { s.scopedNotify.Store(&notify) }

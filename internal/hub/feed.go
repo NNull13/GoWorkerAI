@@ -19,15 +19,47 @@ import (
 type Feed struct {
 	mu      sync.Mutex
 	changed chan struct{}
+	tasks   map[string]chan struct{}
 }
 
-func (f *Feed) watch() <-chan struct{} {
+func (f *Feed) watch(taskID string) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if taskID != "" {
+		if f.tasks == nil {
+			f.tasks = make(map[string]chan struct{})
+		}
+		if f.tasks[taskID] == nil {
+			f.tasks[taskID] = make(chan struct{})
+		}
+		return f.tasks[taskID]
+	}
 	if f.changed == nil {
 		f.changed = make(chan struct{})
 	}
 	return f.changed
+}
+
+func (f *Feed) signalTasks(ids []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.changed != nil {
+		close(f.changed)
+		f.changed = nil
+	}
+	for _, id := range ids {
+		if id == "" {
+			for task, ch := range f.tasks {
+				close(ch)
+				delete(f.tasks, task)
+			}
+			continue
+		}
+		if f.tasks[id] != nil {
+			close(f.tasks[id])
+			delete(f.tasks, id)
+		}
+	}
 }
 
 func (f *Feed) signal() {
@@ -36,6 +68,10 @@ func (f *Feed) signal() {
 	if f.changed != nil {
 		close(f.changed)
 		f.changed = nil
+	}
+	for id, ch := range f.tasks {
+		close(ch)
+		delete(f.tasks, id)
 	}
 }
 
@@ -54,7 +90,7 @@ func (s *Hub) Events(ctx context.Context, after int64, limit int, wait time.Dura
 	for {
 		// Subscribe before querying so a commit between the query and select
 		// cannot leave this request waiting on the next generation.
-		changed := s.feed.watch()
+		changed := s.feed.watch(taskID)
 		events, err := s.db.EventsAfter(ctx, after, limit, taskID)
 		if err != nil || len(events) != 0 {
 			return events, err

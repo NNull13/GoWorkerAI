@@ -34,7 +34,7 @@ func (s *Store) RecordUsage(ctx context.Context, id, attempt string, usage stora
 
 // UsageSince returns attempts that started at or after since, oldest first.
 func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.AttemptUsage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT task_id, attempt, profile, provider, started_at, duration_ms,
+	rows, err := s.readDB.QueryContext(ctx, `SELECT task_id, attempt, profile, provider, started_at, duration_ms,
 		tokens_in, tokens_out, cached, reasoning, cost_micro_usd
 		FROM usage WHERE started_at >= ? ORDER BY started_at, task_id, attempt`, since.UnixNano())
 	if err != nil {
@@ -92,7 +92,7 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 
 // DuePaused returns paused_quota tasks whose resume time has come, oldest first.
 func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks WHERE status = 'paused_quota' AND resume_at <= ? ORDER BY seq", now.UnixNano())
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks INDEXED BY task_due_paused WHERE status = 'paused_quota' AND resume_at <= ? ORDER BY seq", now.UnixNano())
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func (s *Store) Requeue(ctx context.Context, id string) error {
 		if task.Status != tasks.PausedQuota {
 			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'queued', reason = '' WHERE id = ?", id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'queued', reason = '', resume_at = NULL WHERE id = ?", id); err != nil {
 			return err
 		}
 		return record(ctx, tx, task, tasks.EventKind(tasks.Queued), nil)

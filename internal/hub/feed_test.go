@@ -13,7 +13,7 @@ import (
 func TestFeedBroadcastsToCurrentWaiters(t *testing.T) {
 	var feed Feed
 	feed.signal()
-	first, second := feed.watch(), feed.watch()
+	first, second := feed.watch(""), feed.watch("")
 	feed.signal()
 	for _, waiter := range []<-chan struct{}{first, second} {
 		select {
@@ -23,7 +23,7 @@ func TestFeedBroadcastsToCurrentWaiters(t *testing.T) {
 		}
 	}
 	select {
-	case <-feed.watch():
+	case <-feed.watch(""):
 		t.Fatal("new waiter saw an earlier signal")
 	default:
 	}
@@ -69,5 +69,26 @@ func TestAgentPayloadEventTerminatesOnOversizedMetadata(t *testing.T) {
 	}
 	if clipped.Text != "" || !clipped.Truncated {
 		t.Fatalf("expected observation text clipped to empty, got %+v", clipped)
+	}
+}
+
+func TestFeedSignalsOnlyMatchingTask(t *testing.T) {
+	var feed Feed
+	all, first, second := feed.watch(""), feed.watch("first"), feed.watch("second")
+	feed.signalTasks([]string{"first"})
+	select {
+	case <-all:
+	default:
+		t.Fatal("global waiter not signaled")
+	}
+	select {
+	case <-first:
+	default:
+		t.Fatal("matching waiter not signaled")
+	}
+	select {
+	case <-second:
+		t.Fatal("unrelated waiter signaled")
+	default:
 	}
 }

@@ -280,7 +280,7 @@ func TestMigrationFromVersionFourKeepsApprovalsAndSplitsTheSlotIndex(t *testing.
 
 	s := openTestStore(t, path)
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 5 {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 6 {
 		t.Fatalf("user_version = %d, %v", version, err)
 	}
 	rows, err := s.db.QueryContext(ctx, "PRAGMA foreign_key_check")

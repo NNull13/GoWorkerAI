@@ -85,6 +85,7 @@ type Reader interface {
 	Active(ctx context.Context) (tasks.Revision, error)
 	Get(ctx context.Context, id string) (tasks.Task, error)
 	List(ctx context.Context) ([]tasks.Task, error)
+	TaskStatuses(ctx context.Context) (map[string]tasks.Status, error)
 	Approval(ctx context.Context, id string) (tasks.Approval, error)
 	Approvals(ctx context.Context) ([]tasks.Approval, error)
 	// Events returns matching audit events in order, or all events when kinds is empty.

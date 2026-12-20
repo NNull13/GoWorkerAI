@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -439,5 +440,181 @@ func TestNoOpOperationsDoNotNotifyCommitSubscribers(t *testing.T) {
 	}
 	if notifications != 3 {
 		t.Fatalf("empty agent event batch notified subscribers: got %d, want 3", notifications)
+	}
+}
+
+func TestAuditFixesMigrationAndPlans(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "v5.sqlite")
+	v4Store(t, path)
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = raw.ExecContext(ctx, migrateV5); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	s := openTestStore(t, path)
+	var version int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 6 {
+		t.Fatalf("version %d: %v", version, err)
+	}
+	plans := []struct {
+		query, index string
+		args         []any
+	}{
+		{"SELECT " + approvalColumns + " FROM approvals WHERE id = ?", "approval_gate", []any{"ap_0002"}},
+		{"SELECT COUNT(*) FROM attempts WHERE task_id = ?", "attempt_task", []any{"t_0001"}},
+		{"SELECT " + approvalColumns + " FROM approvals WHERE state = 'pending' AND expires_at <= ?", "approval_expiry", []any{int64(10)}},
+		{"SELECT " + taskColumns + " FROM tasks INDEXED BY task_due_paused WHERE status = 'paused_quota' AND resume_at <= ? ORDER BY seq", "task_due_paused", []any{int64(10)}},
+	}
+	for _, p := range plans {
+		rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+p.query, p.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for rows.Next() {
+			var a, b, c int
+			var detail string
+			if err := rows.Scan(&a, &b, &c, &detail); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(detail, p.index) {
+				found = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		if !found {
+			t.Errorf("plan does not use %s", p.index)
+		}
+	}
+}
+
+func TestAuditFixesLimitsAndReadPool(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "db.sqlite"))
+	rev := publishTestRevision(t, s, "none", "{}")
+	if _, err := s.Submit(ctx, rev.ID, storage.Request{Inputs: make([]byte, (128<<10)+1)}); err == nil {
+		t.Fatal("oversized inputs accepted")
+	}
+	task := submitTestTask(t, s, rev)
+	task, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Advance(ctx, task.ID, task.AttemptID, make([]byte, (64<<10)+1)); err == nil {
+		t.Fatal("oversized evidence accepted")
+	}
+	if err = s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Subject: make([]byte, (256<<10)+1)}); err == nil {
+		t.Fatal("oversized subject accepted")
+	}
+	if _, err = s.readDB.ExecContext(ctx, "DELETE FROM tasks"); err == nil {
+		t.Fatal("reader accepted write")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = s.Get(ctx, task.ID); err != nil {
+		t.Fatalf("read during writer transaction: %v", err)
+	}
+}
+
+func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	now := time.Unix(100, 0)
+	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, now, "session", "quota"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Requeue(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertStatus(t, s, task.ID, tasks.Queued); !got.ResumeAt.IsZero() {
+		t.Fatal(got.ResumeAt)
+	}
+	task, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !task.ResumeAt.IsZero() {
+		t.Fatal(task.ResumeAt)
+	}
+	if err = s.PauseQuota(ctx, task.ID, task.AttemptID, now, "session", "quota"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.FailPaused(ctx, task.ID, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	got := assertStatus(t, s, task.ID, tasks.Failed)
+	if !got.ResumeAt.IsZero() || got.SessionID != "" {
+		t.Fatalf("terminal: %+v", got)
+	}
+	s.SetClock(func() time.Time { return now })
+	task = claimTestTask(t, s)
+	if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: "h", Subject: json.RawMessage(`{}`), Expires: now.Add(time.Minute), MaxRevisions: 2}); err != nil {
+		t.Fatal(err)
+	}
+	approvals, err := s.Approvals(ctx)
+	if err != nil || len(approvals) != 1 {
+		t.Fatalf("approvals %v %v", approvals, err)
+	}
+	if _, err = s.RequestChanges(ctx, approvals[0].ID, "h", "feedback", 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuditFixesRecoverAndExpireAll(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	rev := publishTestRevision(t, s, "none", "{}")
+	a := submitProjectTask(t, s, rev, "a")
+	b := submitProjectTask(t, s, rev, "b")
+	if _, err := s.db.ExecContext(ctx, `DROP INDEX one_running_task; INSERT INTO attempts VALUES ('a', ?, 0, 1, NULL, NULL), ('b', ?, 0, 1, NULL, NULL); UPDATE tasks SET status='running', attempt_id=CASE id WHEN ? THEN 'a' ELSE 'b' END`, a.ID, b.ID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, s, a.ID, tasks.Interrupted)
+	assertStatus(t, s, b.ID, tasks.Interrupted)
+	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET status='awaiting_approval'; INSERT INTO approvals (task_id,attempt_id,step,subject_hash,subject,expires_at) VALUES (?, 'a', 0, 'a', x'7b7d', 1), (?, 'b', 0, 'b', x'7b7d', 1)`, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Expire(ctx, time.Unix(2, 0)); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, s, a.ID, tasks.Failed)
+	assertStatus(t, s, b.ID, tasks.Failed)
+	for _, id := range []string{a.ID, b.ID} {
+		events, err := s.Events(ctx, id, tasks.ApprovalExpired)
+		if err != nil || len(events) != 1 {
+			t.Fatalf("%s events %v %v", id, events, err)
+		}
+	}
+}
+
+func TestAuditFixesScopedNotificationsAndTaskStatuses(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	var notified []string
+	s.SetScopedCommitNotifier(func(ids []string) { notified = append(notified, ids...) })
+	rev := publishTestRevision(t, s, "none", "{}")
+	task := submitTestTask(t, s, rev)
+	statuses, err := s.TaskStatuses(t.Context())
+	if err != nil || statuses[task.ID] != tasks.Queued {
+		t.Fatalf("statuses %v, %v", statuses, err)
+	}
+	if len(notified) != 2 || notified[0] != "" || notified[1] != task.ID {
+		t.Fatalf("notifications %q", notified)
 	}
 }
