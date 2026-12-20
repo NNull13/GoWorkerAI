@@ -12,12 +12,6 @@ import (
 // APIVersion is the only manifest version this package understands.
 const APIVersion = "goworker/v1"
 
-// Adapters that can run agent steps.
-const (
-	AdapterFake  = "fake"  // no-op runner used for tests and dry runs
-	AdapterCodex = "codex" // Codex CLI
-)
-
 // IsolationNone runs agents directly in the project workspace. It is the
 // only isolation mode in the MVP and is acceptable for trusted manual use.
 const IsolationNone = "none"
@@ -169,7 +163,7 @@ type Approvals struct {
 // Parse decodes a JSON snapshot, typically produced by Canonical, and
 // returns it normalized and validated. Unlike Load it never reads files, so
 // every instructions_file must already be materialized.
-func Parse(data []byte) (Config, error) {
+func Parse(data []byte, adapters Adapters) (Config, error) {
 	if len(data) > MaxSnapshotBytes {
 		return Config{}, newErrors(CodeTooLarge, "", "snapshot exceeds %d bytes", MaxSnapshotBytes)
 	}
@@ -177,8 +171,8 @@ func Parse(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c = c.normalized()
-	if err := c.validateSnapshot(); err != nil {
+	c = c.normalized(adapters)
+	if err := c.validateSnapshot(adapters); err != nil {
 		return Config{}, err
 	}
 	return c, nil
@@ -187,9 +181,9 @@ func Parse(data []byte) (Config, error) {
 // Canonical returns the canonical JSON snapshot of c, described in the
 // package documentation. It fails if c is invalid or still references an
 // instructions file. c itself is not modified.
-func (c Config) Canonical() ([]byte, error) {
-	n := c.normalized()
-	if err := n.validateSnapshot(); err != nil {
+func (c Config) Canonical(adapters Adapters) ([]byte, error) {
+	n := c.normalized(adapters)
+	if err := n.validateSnapshot(adapters); err != nil {
 		return nil, err
 	}
 	return marshalCanonical(n)
@@ -197,9 +191,9 @@ func (c Config) Canonical() ([]byte, error) {
 
 // validateSnapshot validates a normalized config that must be
 // self-contained.
-func (c Config) validateSnapshot() error {
+func (c Config) validateSnapshot(adapters Adapters) error {
 	var errs Errors
-	c.validate(&errs)
+	c.validate(&errs, adapters)
 	for _, id := range sortedKeys(c.Profiles) {
 		if c.Profiles[id].InstructionsFile != "" {
 			errs.add(CodeInvalidValue, joinPath(joinPath("profiles", id), "instructions_file"),
@@ -222,7 +216,7 @@ func marshalCanonical(v any) ([]byte, error) {
 // normalized returns a deep copy of c with defaults applied, durations and
 // paths in canonical form and empty collections dropped. Values that cannot
 // be normalized are kept as written so that validation reports them.
-func (c Config) normalized() Config {
+func (c Config) normalized(adapters Adapters) Config {
 	n := Config{
 		APIVersion: c.APIVersion,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
@@ -242,7 +236,7 @@ func (c Config) normalized() Config {
 	if len(c.Profiles) > 0 {
 		n.Profiles = make(map[string]Profile, len(c.Profiles))
 		for id, p := range c.Profiles {
-			n.Profiles[id] = p.normalized()
+			n.Profiles[id] = p.normalized(adapters)
 		}
 	}
 	if len(c.Workflows) > 0 {
@@ -266,13 +260,13 @@ func (cmd Command) normalized() Command {
 	return n
 }
 
-func (p Profile) normalized() Profile {
+func (p Profile) normalized(adapters Adapters) Profile {
 	p.InstructionsFile = cleanPath(p.InstructionsFile)
 	if p.Isolation == "" {
 		p.Isolation = IsolationNone
 	}
 	if p.Native.Shell == "" {
-		p.Native.Shell = defaultShell(p.Adapter)
+		p.Native.Shell = adapters.defaultShell(p.Adapter)
 	}
 	p.Native.MCP = cloneStrings(p.Native.MCP)
 	p.Timeout = normalizeDuration(p.Timeout, DefaultProfileTimeout)
@@ -299,15 +293,10 @@ func (w Workflow) normalized() Workflow {
 	return n
 }
 
-// defaultShell returns the least permissive shell mode the adapter supports.
-func defaultShell(adapter string) string {
-	switch adapter {
-	case AdapterCodex:
-		return ShellReadOnly
-	case AdapterFake:
-		return ShellNone
-	}
-	return ""
+// defaultShell returns the shell mode applied to a profile that omits one.
+func (a Adapters) defaultShell(name string) string {
+	x, _ := a.lookup(name)
+	return x.DefaultShell
 }
 
 func normalizeDuration(s string, def time.Duration) string {

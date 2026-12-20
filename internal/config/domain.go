@@ -1,0 +1,103 @@
+package config
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/domain/workflow"
+)
+
+// Catalog maps c to domain types. The Config must come from Load or Parse,
+// or have been checked with Validate, so durations are well formed; a
+// malformed duration is returned as an error rather than guessed. Missing
+// timeouts take their defaults, as in normalization. c is not modified.
+func (c Config) Catalog() (workflow.Catalog, error) {
+	cat := workflow.Catalog{
+		Projects:  make(map[string]workflow.Project, len(c.Projects)),
+		Profiles:  make(map[string]workflow.Profile, len(c.Profiles)),
+		Workflows: make(map[string]workflow.Workflow, len(c.Workflows)),
+	}
+	var err error
+	if cat.ApprovalTimeout, err = parseDuration("approvals.timeout", c.Approvals.Timeout, DefaultApprovalTimeout); err != nil {
+		return workflow.Catalog{}, err
+	}
+
+	for _, id := range sortedKeys(c.Projects) {
+		p := c.Projects[id]
+		check, err := p.Check.domain(joinPath(joinPath("projects", id), "check"))
+		if err != nil {
+			return workflow.Catalog{}, err
+		}
+		cat.Projects[id] = workflow.Project{ID: id, Root: p.Root, Check: check}
+	}
+
+	for _, id := range sortedKeys(c.Profiles) {
+		p := c.Profiles[id]
+		timeout, err := parseDuration(joinPath(joinPath("profiles", id), "timeout"), p.Timeout, DefaultProfileTimeout)
+		if err != nil {
+			return workflow.Catalog{}, err
+		}
+		cat.Profiles[id] = workflow.Profile{
+			ID:           id,
+			Adapter:      p.Adapter,
+			Model:        p.Model,
+			Instructions: p.Instructions,
+			Timeout:      timeout,
+			Isolation:    p.Isolation,
+			Shell:        p.Native.Shell,
+			Executable:   c.Executables[p.Adapter],
+		}
+	}
+
+	for _, id := range sortedKeys(c.Workflows) {
+		cat.Workflows[id] = c.Workflows[id].domain(id)
+	}
+	return cat, nil
+}
+
+func (cmd Command) domain(path string) (workflow.Command, error) {
+	if len(cmd.Argv) == 0 {
+		return workflow.Command{}, nil
+	}
+	timeout, err := parseDuration(joinPath(path, "timeout"), cmd.Timeout, DefaultCheckTimeout)
+	if err != nil {
+		return workflow.Command{}, err
+	}
+	return workflow.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout}, nil
+}
+
+func (w Workflow) domain(id string) workflow.Workflow {
+	out := workflow.Workflow{ID: id, Projects: cloneStrings(w.Projects)}
+	for _, name := range sortedKeys(w.Inputs) {
+		in := w.Inputs[name]
+		out.Inputs = append(out.Inputs, workflow.Input{
+			Name:     name,
+			Type:     workflow.InputType(in.Type),
+			Required: in.Required,
+			MaxBytes: in.MaxBytes,
+			Enum:     cloneStrings(in.Enum),
+		})
+	}
+	for _, s := range w.Steps {
+		out.Steps = append(out.Steps, workflow.Step{
+			ID:      s.ID,
+			Kind:    workflow.StepKind(s.Type),
+			Profile: s.Profile,
+			Prompt:  s.Prompt,
+			From:    cloneStrings(s.From),
+			Of:      cloneStrings(s.Of),
+		})
+	}
+	return out
+}
+
+func parseDuration(path, s string, def time.Duration) (time.Duration, error) {
+	if s == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s: %w", path, err)
+	}
+	return d, nil
+}

@@ -1,0 +1,122 @@
+// Package workflow defines the pure domain model of operator configuration:
+// projects, profiles and workflows. It performs no I/O and knows nothing of
+// the manifest format; internal/config validates a manifest and maps it to
+// these types.
+package workflow
+
+import "time"
+
+// StepKind is the type of a workflow step.
+type StepKind string
+
+// Step kinds.
+const (
+	StepAgent    StepKind = "agent"
+	StepCheck    StepKind = "check"
+	StepApproval StepKind = "approval"
+)
+
+// InputType is the primitive type of a task input field.
+type InputType string
+
+// Input types.
+const (
+	InputString  InputType = "string"
+	InputInteger InputType = "integer"
+	InputBoolean InputType = "boolean"
+)
+
+// Command is a fixed argv executed without a shell. A zero Command means
+// "not configured".
+type Command struct {
+	Argv    []string
+	Timeout time.Duration
+}
+
+// Project is an authorized repository.
+type Project struct {
+	ID string
+	// Root is the absolute path of the project.
+	Root string
+	// Check is the command run by check steps; zero if the project has none.
+	Check Command
+}
+
+// Profile describes how an agent step runs.
+type Profile struct {
+	ID string
+	// Adapter names the agent adapter that runs the profile.
+	Adapter string
+	// Model is optional; the adapter default applies when empty.
+	Model        string
+	Instructions string
+	Timeout      time.Duration
+	Isolation    string
+	// Shell is the native shell mode enforced by the adapter's own CLI.
+	Shell string
+	// Executable is the optional absolute path bound to the adapter.
+	Executable string
+}
+
+// Input declares a primitive field of a task's input payload.
+type Input struct {
+	Name     string
+	Type     InputType
+	Required bool
+	// MaxBytes bounds string inputs and is zero otherwise.
+	MaxBytes int
+	// Enum optionally restricts string and integer inputs; integers use
+	// canonical decimal form.
+	Enum []string
+}
+
+// Step is one stage of a workflow. Agent steps use Profile, Prompt and
+// From; approval steps use Of.
+type Step struct {
+	ID      string
+	Kind    StepKind
+	Profile string
+	Prompt  string
+	// From lists earlier steps whose handoff an agent step receives.
+	From []string
+	// Of lists earlier steps whose evidence an approval step reviews.
+	Of []string
+}
+
+// Workflow is an ordered list of steps that may run on the listed projects.
+type Workflow struct {
+	ID       string
+	Projects []string
+	// Inputs are sorted by name.
+	Inputs []Input
+	Steps  []Step
+}
+
+// Catalog is the complete operator configuration in domain terms. Projects,
+// Profiles and Workflows are keyed by ID.
+type Catalog struct {
+	Projects        map[string]Project
+	Profiles        map[string]Profile
+	Workflows       map[string]Workflow
+	ApprovalTimeout time.Duration
+}
+
+// Step returns the step with the given ID and its position.
+func (w Workflow) Step(id string) (Step, int, bool) {
+	for i, s := range w.Steps {
+		if s.ID == id {
+			return s, i, true
+		}
+	}
+	return Step{}, -1, false
+}
+
+// AllowsProject reports whether the workflow may run on the project.
+func (w Workflow) AllowsProject(id string) bool {
+	for _, p := range w.Projects {
+		if p == id {
+			return true
+		}
+	}
+	return false
+}

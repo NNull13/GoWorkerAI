@@ -1,0 +1,173 @@
+package config
+
+import (
+	"crypto/sha256"
+	"reflect"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/domain/workflow"
+)
+
+func TestCatalogMapsConfig(t *testing.T) {
+	c := validConfig()
+	c.Executables = map[string]string{adapterCodex: "/usr/local/bin/codex"}
+	c = c.normalized(testAdapters)
+
+	cat, err := c.Catalog()
+	if err != nil {
+		t.Fatalf("Catalog: %v", err)
+	}
+	if cat.ApprovalTimeout != DefaultApprovalTimeout {
+		t.Errorf("ApprovalTimeout = %s", cat.ApprovalTimeout)
+	}
+
+	backend := cat.Projects["backend"]
+	if backend.ID != "backend" || backend.Root != c.Projects["backend"].Root {
+		t.Errorf("project = %+v", backend)
+	}
+	if len(backend.Check.Argv) == 0 || backend.Check.Timeout <= 0 {
+		t.Errorf("check = %+v", backend.Check)
+	}
+
+	dev := cat.Profiles["dev"]
+	want := workflow.Profile{
+		ID: "dev", Adapter: adapterCodex, Instructions: "Fix the bug.",
+		Timeout: DefaultProfileTimeout, Isolation: IsolationNone, Shell: ShellReadOnly,
+		Executable: "/usr/local/bin/codex",
+	}
+	if !reflect.DeepEqual(dev, want) {
+		t.Errorf("profile = %+v, want %+v", dev, want)
+	}
+	if got := cat.Profiles["fake"]; got.Executable != "" || got.Shell != ShellNone {
+		t.Errorf("fake profile = %+v", got)
+	}
+
+	fix := cat.Workflows["fix"]
+	if fix.ID != "fix" || !fix.AllowsProject("backend") {
+		t.Errorf("workflow = %+v", fix)
+	}
+	names := make([]string, len(fix.Inputs))
+	for i, in := range fix.Inputs {
+		names[i] = in.Name
+	}
+	if !reflect.DeepEqual(names, []string{"dry_run", "issue", "mode", "priority"}) {
+		t.Errorf("inputs not sorted by name: %v", names)
+	}
+	if in := fix.Inputs[1]; in.Type != workflow.InputString || !in.Required || in.MaxBytes != 32 {
+		t.Errorf("issue input = %+v", in)
+	}
+	if len(fix.Steps) != 4 {
+		t.Fatalf("steps = %d", len(fix.Steps))
+	}
+	if s := fix.Steps[2]; s.Kind != workflow.StepAgent || s.Profile != "fake" || !reflect.DeepEqual(s.From, []string{"implement", "test"}) {
+		t.Errorf("step 2 = %+v", s)
+	}
+	if s, i, ok := fix.Step("review"); !ok || i != 3 || s.Kind != workflow.StepApproval || len(s.Of) != 2 {
+		t.Errorf("review step = %+v, %d, %v", s, i, ok)
+	}
+	if fix.Steps[1].Kind != workflow.StepCheck {
+		t.Errorf("step 1 kind = %q", fix.Steps[1].Kind)
+	}
+}
+
+func TestCatalogAppliesDefaultsAndDoesNotAlias(t *testing.T) {
+	c := validConfig() // not normalized: timeouts empty
+	cat, err := c.Catalog()
+	if err != nil {
+		t.Fatalf("Catalog: %v", err)
+	}
+	if cat.Profiles["dev"].Timeout != DefaultProfileTimeout || cat.Projects["backend"].Check.Timeout != DefaultCheckTimeout {
+		t.Errorf("defaults not applied: %+v %+v", cat.Profiles["dev"], cat.Projects["backend"])
+	}
+	cat.Workflows["fix"].Projects[0] = "changed"
+	cat.Projects["backend"].Check.Argv[0] = "changed"
+	if c.Workflows["fix"].Projects[0] != "backend" || c.Projects["backend"].Check.Argv[0] == "changed" {
+		t.Error("Catalog aliases the config")
+	}
+}
+
+func TestCatalogRejectsMalformedDurations(t *testing.T) {
+	tests := map[string]func(*Config){
+		"approvals": func(c *Config) { c.Approvals.Timeout = "soon" },
+		"profile":   func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "soon" }) },
+		"check": func(c *Config) {
+			p := c.Projects["backend"]
+			p.Check.Timeout = "soon"
+			c.Projects["backend"] = p
+		},
+	}
+	for name, edit := range tests {
+		t.Run(name, func(t *testing.T) {
+			c := validConfig()
+			edit(&c)
+			if _, err := c.Catalog(); err == nil {
+				t.Error("Catalog accepted a malformed duration")
+			}
+		})
+	}
+}
+
+func TestEquivalentYAMLAndJSONShareDigest(t *testing.T) {
+	dir := t.TempDir()
+	y := mustLoad(t, writeFile(t, dir, "goworker.yaml", specYAML))
+	j := mustLoad(t, writeFile(t, dir, "goworker.json", specJSON))
+	if a, b := sha256.Sum256(mustCanonical(t, y)), sha256.Sum256(mustCanonical(t, j)); a != b {
+		t.Errorf("digests differ: %x vs %x", a, b)
+	}
+	cy, err := y.Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cj, err := j.Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cy, cj) {
+		t.Error("catalogs differ for equivalent manifests")
+	}
+}
+
+func TestAdaptersComeFromTheCaller(t *testing.T) {
+	c := validConfig()
+	limited := Adapters{{Name: adapterFake, DefaultShell: ShellNone}}
+
+	err := c.Validate(limited)
+	requireCode(t, err, CodeUnknownAdapter)
+	errs, _ := err.(Errors)
+	if len(errs) != 1 || errs[0].Path != "profiles.dev.adapter" {
+		t.Errorf("errors = %v", err)
+	}
+
+	c = validConfig()
+	delete(c.Profiles, "dev")
+	c.Workflows["fix"] = Workflow{Projects: []string{"backend"}, Steps: []Step{{ID: "a", Type: StepAgent, Profile: "fake"}}}
+	if err := c.Validate(limited); err != nil {
+		t.Errorf("Validate(limited): %v", err)
+	}
+	requireCode(t, c.Validate(nil), CodeUnknownAdapter)
+
+	data := mustCanonical(t, c)
+	if _, err := Parse(data, limited); err != nil {
+		t.Errorf("Parse(limited): %v", err)
+	}
+	_, err = Parse(data, nil)
+	requireCode(t, err, CodeUnknownAdapter)
+}
+
+func TestAdapterCapabilities(t *testing.T) {
+	c := validConfig()
+	c.Executables = map[string]string{"command": "/bin/true"}
+	requireCode(t, c.Validate(testAdapters), CodeUnknownAdapter)
+
+	c = validConfig()
+	editProfile(&c, "fake", func(p *Profile) { p.Adapter = "command"; p.Native.Shell = ShellWorkspace })
+	requireCode(t, c.Validate(testAdapters), CodeUnsupported)
+
+	c = validConfig()
+	editProfile(&c, "dev", func(p *Profile) { p.Native.Shell = "bogus" })
+	requireCode(t, c.Validate(testAdapters), CodeInvalidValue)
+
+	if got := testAdapters.defaultShell("nope"); got != "" {
+		t.Errorf("defaultShell(nope) = %q", got)
+	}
+}

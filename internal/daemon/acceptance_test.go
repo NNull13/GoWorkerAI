@@ -195,13 +195,13 @@ printf '%s\n' '{"type":"turn.completed"}'
 	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Parse(d.manifest(t, "demo", "Implement the request."))
+	cfg, err := config.Parse(d.manifest(t, "demo", "Implement the request."), knownAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Executables = map[string]string{config.AdapterCodex: executable}
-	cfg.Profiles["fake"] = config.Profile{Adapter: config.AdapterCodex, Native: config.Native{Shell: config.ShellWorkspace}}
-	manifest, err := cfg.Canonical()
+	cfg.Executables = map[string]string{adapterCodex: executable}
+	cfg.Profiles["fake"] = config.Profile{Adapter: adapterCodex, Native: config.Native{Shell: config.ShellWorkspace}}
+	manifest, err := cfg.Canonical(knownAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}

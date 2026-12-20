@@ -8,6 +8,13 @@
 // snapshot stored as an immutable revision, and Parse reads such a snapshot
 // back without touching the file system.
 //
+// # Adapters and the domain
+//
+// The package knows no adapter by name. Callers pass the Adapters they can
+// run to Load, Parse, Validate and Canonical, which use them to validate
+// profiles and to default native.shell. Config.Catalog maps a loaded
+// manifest to the domain types in internal/domain/workflow.
+//
 // # Strict decoding
 //
 // YAML and JSON are decoded into the same model. Unknown fields (matched

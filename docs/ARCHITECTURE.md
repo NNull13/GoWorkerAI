@@ -11,7 +11,8 @@ The root module also contains the legacy entry point and `app/` packages. Keep v
 | `cmd/goworker` | Starts the daemon, runs local configuration checks, and translates operator requests into client calls and exit codes. |
 | `client` | Typed Go client for the Unix control socket. |
 | `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. |
-| `internal/config` | Strict YAML and JSON loading, validation, snapshots, and input validation. |
+| `internal/config` | Strict YAML and JSON loading, validation against caller-supplied adapters, snapshots, input validation, and mapping to `internal/domain/workflow`. |
+| `internal/domain/workflow` | Pure workflow, step, profile, and project types. |
 | `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
 | `internal/runtime` | Consumer-owned runtime ports (including `Workspace`) and sentinel errors. |
 | `internal/adapters/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |

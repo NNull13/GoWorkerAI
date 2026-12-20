@@ -41,7 +41,7 @@ This document defines the operator manifest, the task request, and the publish a
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `adapter` | yes | `fake` or `codex` in the MVP. |
+| `adapter` | yes | `fake` or `codex` in the MVP. The daemon supplies the accepted adapter names; the manifest format does not list them. |
 | `model` | no | Passed to Codex as `--model`. Omit to use the installed CLI's default. |
 | `instructions` | no | Inline text. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
@@ -230,7 +230,7 @@ Task and approval IDs in examples are illustrative.
 | `CONFLICT` | Mutually exclusive fields, such as `instructions` and `instructions_file`. |
 | `UNSUPPORTED` | A setting the MVP does not support, such as native MCP or `container` isolation. |
 | `UNSUPPORTED_API_VERSION` | `apiVersion` is not `goworker/v1`. |
-| `UNKNOWN_ADAPTER` | A profile names an adapter other than `fake` or `codex`, or an executable override targets an adapter other than `codex`. |
+| `UNKNOWN_ADAPTER` | A profile names an adapter the daemon does not support (`fake` and `codex` today), or an executable override targets an adapter other than `codex`. |
 | `UNKNOWN_PROJECT` | A workflow references a project that does not exist. |
 | `UNKNOWN_PROFILE` | A step references a profile that does not exist. |
 | `UNKNOWN_STEP` | A step references a step ID that does not exist. |

@@ -22,7 +22,7 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 		binding map[string]string
 	}{
 		{name: "PATH", path: filepath.Dir(executable)},
-		{name: "absolute path", path: t.TempDir(), binding: map[string]string{config.AdapterCodex: executable}},
+		{name: "absolute path", path: t.TempDir(), binding: map[string]string{adapterCodex: executable}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("PATH", tc.path)
@@ -31,12 +31,12 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 				APIVersion:  config.APIVersion,
 				Executables: tc.binding,
 				Projects:    map[string]config.Project{"repo": {Root: root}},
-				Profiles:    map[string]config.Profile{"agent": {Adapter: config.AdapterCodex}},
+				Profiles:    map[string]config.Profile{"agent": {Adapter: adapterCodex}},
 				Workflows: map[string]config.Workflow{"demo": {
 					Projects: []string{"repo"},
 					Steps:    []config.Step{{ID: "agent", Type: config.StepAgent, Profile: "agent"}},
 				}},
-			}).Canonical()
+			}).Canonical(knownAdapters)
 			if err != nil {
 				t.Fatal(err)
 			}

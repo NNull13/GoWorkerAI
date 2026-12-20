@@ -51,7 +51,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
 		return usage("usage: goworker config validate FILE | apply FILE --expect REV [--yes] | show")
 	}
-	cfg, err := config.Load(args[1])
+	cfg, err := config.Load(args[1], knownAdapters)
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -67,7 +67,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV [--yes]")
 	}
-	payload, err := cfg.Canonical()
+	payload, err := cfg.Canonical(knownAdapters)
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -224,12 +224,12 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	var cfg config.Config
 	var err error
 	if len(args) == 1 {
-		cfg, err = config.Load(args[0])
+		cfg, err = config.Load(args[0], knownAdapters)
 	} else {
 		var active client.Revision
 		active, err = c.GetConfig(ctx)
 		if err == nil {
-			cfg, err = config.Parse(active.Data)
+			cfg, err = config.Parse(active.Data, knownAdapters)
 		}
 	}
 	if err != nil {
@@ -243,7 +243,7 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 	for _, name := range profiles {
 		profile := cfg.Profiles[name]
 		version := "built-in"
-		if profile.Adapter != config.AdapterFake {
+		if profile.Adapter != adapterFake {
 			version, err = runner.Version(ctx, cfg.Executables[profile.Adapter])
 			if err != nil {
 				return fmt.Errorf("profile %s: %w", name, err)
