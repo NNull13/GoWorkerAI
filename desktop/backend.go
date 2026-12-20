@@ -38,14 +38,17 @@ type task struct {
 }
 
 type approval struct {
-	ID        string          `json:"id"`
-	TaskID    string          `json:"task_id"`
-	AttemptID string          `json:"attempt_id"`
-	Step      int             `json:"step"`
-	Hash      string          `json:"hash"`
-	Subject   json.RawMessage `json:"subject"`
-	State     string          `json:"state"`
-	Expires   time.Time       `json:"expires"`
+	ID           string          `json:"id"`
+	TaskID       string          `json:"task_id"`
+	AttemptID    string          `json:"attempt_id"`
+	Step         int             `json:"step"`
+	Hash         string          `json:"hash"`
+	Subject      json.RawMessage `json:"subject"`
+	State        string          `json:"state"`
+	Expires      time.Time       `json:"expires"`
+	Revisions    int             `json:"revisions,omitempty"`
+	MaxRevisions int             `json:"max_revisions,omitempty"`
+	Feedback     string          `json:"feedback,omitempty"`
 }
 
 type approvalDecision struct {
@@ -53,6 +56,11 @@ type approvalDecision struct {
 	Approve bool   `json:"approve"`
 	Hash    string `json:"hash"`
 	Reason  string `json:"reason,omitempty"`
+}
+
+type requestChangesInput struct {
+	Hash     string `json:"hash"`
+	Feedback string `json:"feedback"`
 }
 
 type apiError struct {
@@ -74,8 +82,13 @@ type backend interface {
 	TaskCheck(context.Context, string) (checkResult, error)
 	CheckoutCommand(context.Context, string) (string, error)
 	DecideApproval(context.Context, approvalDecision) error
+	RequestChanges(context.Context, string, string, string) error
 	CancelTask(context.Context, string) error
 	ResumeHub(context.Context) error
+	ResumeForce(context.Context) error
+	Recovery(context.Context, string) (client.Recovery, error)
+	Recover(context.Context, string, string) (client.RecoveryResult, error)
+	Usage(context.Context, int) (client.UsageReport, error)
 }
 
 func newAssetHandler(assets http.Handler, data backend, copyText func(string) bool) http.Handler {
@@ -133,12 +146,46 @@ func newAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		err := data.DecideApproval(r.Context(), decision)
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
+	mux.HandleFunc("POST /approvals/{id}/request-changes", func(w http.ResponseWriter, r *http.Request) {
+		var req requestChangesInput
+		if !decodeJSON(w, r, &req, 32<<10) {
+			return
+		}
+		err := data.RequestChanges(r.Context(), r.PathValue("id"), req.Hash, req.Feedback)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("GET /tasks/{id}/recovery", func(w http.ResponseWriter, r *http.Request) {
+		rec, err := data.Recovery(r.Context(), r.PathValue("id"))
+		writeResult(w, rec, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/recovery/{action}", func(w http.ResponseWriter, r *http.Request) {
+		res, err := data.Recover(r.Context(), r.PathValue("id"), r.PathValue("action"))
+		writeResult(w, res, err)
+	})
+	mux.HandleFunc("GET /usage", func(w http.ResponseWriter, r *http.Request) {
+		days := 0
+		if raw := r.URL.Query().Get("days"); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 0 || parsed > 90 {
+				writeResult(w, nil, &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "days must be between 0 and 90"})
+				return
+			}
+			days = parsed
+		}
+		report, err := data.Usage(r.Context(), days)
+		writeResult(w, report, err)
+	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		err := data.CancelTask(r.Context(), r.PathValue("id"))
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
 	mux.HandleFunc("POST /resume", func(w http.ResponseWriter, r *http.Request) {
-		err := data.ResumeHub(r.Context())
+		var err error
+		if r.URL.Query().Get("force") == "true" {
+			err = data.ResumeForce(r.Context())
+		} else {
+			err = data.ResumeHub(r.Context())
+		}
 		writeResult(w, map[string]bool{"resumed": err == nil}, err)
 	})
 	mux.Handle("/", assets)
