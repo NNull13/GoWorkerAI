@@ -62,9 +62,9 @@ func TestArgv(t *testing.T) {
 	}{
 		{"default", agents.Step{Prompt: "review it"},
 			"-p --output-format stream-json --verbose --permission-mode dontAsk --allowedTools Read,Grep,Glob " +
-				"--disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config|review it"},
+				"--disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config --setting-sources user --no-session-persistence|review it"},
 		{"read-only shell with model", agents.Step{Prompt: "p", Sandbox: "read-only", Model: "sonnet"},
-			"--strict-mcp-config --model sonnet|p"},
+			"--strict-mcp-config --setting-sources user --no-session-persistence --model sonnet|p"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

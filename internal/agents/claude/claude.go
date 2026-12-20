@@ -148,6 +148,11 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		"--allowedTools", "Read,Grep,Glob",
 		"--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
 		"--strict-mcp-config",
+		// Settings from the workspace (project and local) can define hooks
+		// and permission rules, and -p skips the workspace trust prompt, so
+		// only the operator's user settings load. Sessions are not saved.
+		"--setting-sources", "user",
+		"--no-session-persistence",
 	}
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)

@@ -131,7 +131,7 @@ profiles:
     instructions: "Review the change in the assigned workspace. Do not edit files."
 ```
 
-The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config`, with the prompt on standard input. Only `Read`, `Grep`, and `Glob` are allowed; `--strict-mcp-config` keeps your own MCP servers out of the run. `Read` can open any file your user can read, not only files in the workspace.
+The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. Only `Read`, `Grep`, and `Glob` are allowed; `--strict-mcp-config` keeps your own MCP servers out of the run. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. `Read` can open any file your user can read, not only files in the workspace.
 
 Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 

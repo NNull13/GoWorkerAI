@@ -12,6 +12,10 @@ Argv, as built by the `claude` adapter (`internal/agents/claude`):
       --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch \
       --strict-mcp-config
 
+The adapter now also passes `--setting-sources user --no-session-persistence`.
+Those flags change which settings load and whether the session is saved, not
+the stream format, so these recordings still describe its output.
+
 The prompt was piped on stdin. The environment was cleared (`env -i`) and only
 PATH, HOME, USER, LOGNAME, LANG and TMPDIR were set, a subset of the allowlist
 of `internal/platform/process`. No `ANTHROPIC_API_KEY` was set; the
