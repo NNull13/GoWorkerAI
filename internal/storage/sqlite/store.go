@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -20,6 +22,25 @@ import (
 	"github.com/google/uuid"
 
 	_ "modernc.org/sqlite"
+)
+
+const (
+	applicationID = 1196900681 // 'GWAI' (0x47574149)
+	schemaVersion = 1
+
+	taskPrefix     = "t"
+	approvalPrefix = "ap"
+	attemptPrefix  = "at"
+
+	maxRevisionBytes   = 2 << 20   // 2 MiB
+	maxInputsBytes     = 128 << 10 // 128 KiB
+	maxRequestKeyBytes = 128
+	maxEvidenceBytes   = 64 << 10  // 64 KiB
+	maxSubjectBytes    = 256 << 10 // 256 KiB
+	maxFeedbackBytes   = 8 << 10   // 8 KiB
+	maxEventDataBytes  = 64 << 10  // 64 KiB
+
+	errUnsupportedSchema = "state store schema is not supported: move the state directory aside and start again"
 )
 
 // Store implements storage.Store on top of SQLite.
@@ -34,204 +55,200 @@ type Store struct {
 var _ storage.Store = (*Store)(nil)
 
 const schema = `
-CREATE TABLE IF NOT EXISTS revisions (
-	id TEXT PRIMARY KEY,
-	data BLOB NOT NULL,
+CREATE TABLE revisions (
+	id         TEXT    PRIMARY KEY CHECK (length(id) = 64),
+	data       TEXT    NOT NULL CHECK (json_valid(data) AND octet_length(data) <= 2097152),
 	created_at INTEGER NOT NULL
-);
+) STRICT;
 
-CREATE TABLE IF NOT EXISTS hub (
-	id INTEGER PRIMARY KEY CHECK (id = 1),
-	revision TEXT REFERENCES revisions(id),
-	paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1))
-);
-INSERT OR IGNORE INTO hub (id) VALUES (1);
+CREATE TABLE hub_state (
+	id                 INTEGER PRIMARY KEY CHECK (id = 1),
+	active_revision_id TEXT    REFERENCES revisions(id),
+	paused             INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+	max_slots          INTEGER NOT NULL DEFAULT 1 CHECK (max_slots BETWEEN 1 AND 64),
+	updated_at         INTEGER NOT NULL
+) STRICT;
 
-CREATE TABLE IF NOT EXISTS tasks (
-	seq INTEGER PRIMARY KEY AUTOINCREMENT,
-	id TEXT GENERATED ALWAYS AS (printf('t_%04d', seq)) STORED UNIQUE,
-	revision TEXT NOT NULL REFERENCES revisions(id),
-	workflow TEXT NOT NULL,
-	project TEXT NOT NULL,
-	inputs BLOB NOT NULL,
-	request_key TEXT UNIQUE,
-	signature TEXT NOT NULL,
-	status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN (
-		'queued', 'running', 'cancelling', 'awaiting_approval', 'ready',
-		'succeeded', 'failed', 'cancelled', 'interrupted'
-	)),
-	step INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
-	attempt_id TEXT REFERENCES attempts(id),
-	reason TEXT NOT NULL DEFAULT '',
-	CHECK ((attempt_id IS NOT NULL) = (status IN ('running', 'cancelling')))
-);
-CREATE UNIQUE INDEX IF NOT EXISTS one_active_task ON tasks ((1))
-	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready');
-CREATE INDEX IF NOT EXISTS task_queue ON tasks (status, seq);
-
-CREATE TABLE IF NOT EXISTS attempts (
-	id TEXT PRIMARY KEY,
-	task_id TEXT NOT NULL REFERENCES tasks(id),
-	first_step INTEGER NOT NULL,
-	opened_at INTEGER NOT NULL,
-	closed_at INTEGER,
-	outcome TEXT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS one_open_attempt ON attempts (task_id)
-	WHERE closed_at IS NULL;
-
-CREATE TABLE IF NOT EXISTS approvals (
-	seq INTEGER PRIMARY KEY AUTOINCREMENT,
-	id TEXT GENERATED ALWAYS AS (printf('ap_%04d', seq)) STORED UNIQUE,
-	task_id TEXT NOT NULL REFERENCES tasks(id),
-	attempt_id TEXT NOT NULL REFERENCES attempts(id),
-	step INTEGER NOT NULL,
-	subject_hash TEXT NOT NULL,
-	subject BLOB NOT NULL,
-	state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN (
-		'pending', 'approved', 'rejected', 'expired', 'cancelled', 'superseded'
-	)),
-	expires_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS one_pending_approval ON approvals (task_id)
-	WHERE state = 'pending';
-
-CREATE TABLE IF NOT EXISTS events (
-	seq INTEGER PRIMARY KEY AUTOINCREMENT,
-	task_id TEXT NOT NULL REFERENCES tasks(id),
-	kind TEXT NOT NULL,
-	step INTEGER NOT NULL,
-	data BLOB NOT NULL,
-	created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS task_events ON events (task_id, seq);
-`
-
-// migrateV4 rebuilds tasks to add the paused_quota status with its resume time
-// and provider session, and creates the per-attempt usage table.
-const migrateV4 = `
-PRAGMA defer_foreign_keys = ON;
-CREATE TEMP TABLE tasks_saved AS SELECT * FROM tasks;
-CREATE TEMP TABLE tasks_sequence AS SELECT seq FROM sqlite_sequence WHERE name = 'tasks';
-DROP TABLE tasks;
 CREATE TABLE tasks (
-	seq INTEGER PRIMARY KEY AUTOINCREMENT,
-	id TEXT GENERATED ALWAYS AS (printf('t_%04d', seq)) STORED UNIQUE,
-	revision TEXT NOT NULL REFERENCES revisions(id),
-	workflow TEXT NOT NULL,
-	project TEXT NOT NULL,
-	inputs BLOB NOT NULL,
-	request_key TEXT UNIQUE,
-	signature TEXT NOT NULL,
-	status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN (
-		'queued', 'running', 'cancelling', 'awaiting_approval', 'ready',
-		'succeeded', 'failed', 'cancelled', 'interrupted', 'paused_quota'
-	)),
-	step INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
-	attempt_id TEXT REFERENCES attempts(id),
-	reason TEXT NOT NULL DEFAULT '',
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	revision_id      TEXT    NOT NULL REFERENCES revisions(id),
+	workflow         TEXT    NOT NULL CHECK (workflow <> ''),
+	project          TEXT    NOT NULL CHECK (project <> ''),
+	inputs           TEXT    NOT NULL CHECK (json_valid(inputs) AND json_type(inputs) = 'object' AND octet_length(inputs) <= 131072),
+	request_key      TEXT    UNIQUE CHECK (request_key IS NULL OR (request_key <> '' AND octet_length(request_key) <= 128)),
+	signature        TEXT    NOT NULL CHECK (length(signature) = 64),
+	source           TEXT    NOT NULL DEFAULT 'operator' CHECK (source <> ''),
+	parent_task_id   INTEGER REFERENCES tasks(id),
+	status           TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+	step             INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
+	reason           TEXT    NOT NULL DEFAULT '',
+	resume_at        INTEGER,
+	provider_session TEXT,
 	delivered_branch TEXT,
 	delivered_commit TEXT,
-	resume_at INTEGER,
-	session_id TEXT,
-	CHECK ((attempt_id IS NOT NULL) = (status IN ('running', 'cancelling')))
-);
-INSERT INTO tasks (seq, revision, workflow, project, inputs, request_key, signature,
-		status, step, attempt_id, reason, delivered_branch, delivered_commit)
-	SELECT seq, revision, workflow, project, inputs, request_key, signature,
-		status, step, attempt_id, reason, delivered_branch, delivered_commit
-	FROM tasks_saved ORDER BY seq;
-INSERT INTO sqlite_sequence (name, seq)
-	SELECT 'tasks', seq FROM tasks_sequence
-	WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'tasks');
-UPDATE sqlite_sequence SET seq = MAX(seq, (SELECT seq FROM tasks_sequence))
-	WHERE name = 'tasks' AND EXISTS (SELECT 1 FROM tasks_sequence);
-DROP TABLE tasks_saved;
-DROP TABLE tasks_sequence;
-CREATE UNIQUE INDEX one_active_task ON tasks ((1))
-	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready');
-CREATE INDEX task_queue ON tasks (status, seq);
-
-CREATE TABLE usage (
-	task_id TEXT NOT NULL REFERENCES tasks(id),
-	attempt INTEGER NOT NULL,
-	profile TEXT NOT NULL,
-	provider TEXT NOT NULL,
-	started_at INTEGER NOT NULL,
-	duration_ms INTEGER NOT NULL,
-	tokens_in INTEGER,
-	tokens_out INTEGER,
-	cached INTEGER,
-	reasoning INTEGER,
-	cost_micro_usd INTEGER,
-	PRIMARY KEY (task_id, attempt)
-);
-CREATE INDEX usage_started ON usage (started_at);
-PRAGMA user_version = 4;
-`
-
-// migrateV5 splits the single-active-task index into one running task overall
-// and one open task per project, and rebuilds approvals to add the
-// changes_requested state with the reviewer feedback, the provider session of
-// the reviewed work, and the gate's revision limit.
-const migrateV5 = `
-CREATE TEMP TABLE approvals_saved AS SELECT * FROM approvals;
-CREATE TEMP TABLE approvals_sequence AS SELECT seq FROM sqlite_sequence WHERE name = 'approvals';
-DROP TABLE approvals;
-CREATE TABLE approvals (
-	seq INTEGER PRIMARY KEY AUTOINCREMENT,
-	id TEXT GENERATED ALWAYS AS (printf('ap_%04d', seq)) STORED UNIQUE,
-	task_id TEXT NOT NULL REFERENCES tasks(id),
-	attempt_id TEXT NOT NULL REFERENCES attempts(id),
-	step INTEGER NOT NULL,
-	subject_hash TEXT NOT NULL,
-	subject BLOB NOT NULL,
-	state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN (
-		'pending', 'approved', 'rejected', 'expired', 'cancelled', 'superseded', 'changes_requested'
-	)),
-	expires_at INTEGER NOT NULL,
-	feedback TEXT,
-	session_id TEXT,
-	max_revisions INTEGER NOT NULL DEFAULT 2
-);
-INSERT INTO approvals (seq, task_id, attempt_id, step, subject_hash, subject, state, expires_at)
-	SELECT seq, task_id, attempt_id, step, subject_hash, subject, state, expires_at
-	FROM approvals_saved ORDER BY seq;
-INSERT INTO sqlite_sequence (name, seq)
-	SELECT 'approvals', seq FROM approvals_sequence
-	WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'approvals');
-UPDATE sqlite_sequence SET seq = MAX(seq, (SELECT seq FROM approvals_sequence))
-	WHERE name = 'approvals' AND EXISTS (SELECT 1 FROM approvals_sequence);
-DROP TABLE approvals_saved;
-DROP TABLE approvals_sequence;
-CREATE UNIQUE INDEX one_pending_approval ON approvals (task_id)
-	WHERE state = 'pending';
-
-DROP INDEX one_active_task;
--- Schema 4 let paused tasks share a project with other open work. Requeue the
--- newer ones (they keep their session) so the per-project index can be built.
-UPDATE tasks SET status = 'queued', resume_at = NULL
-	WHERE status = 'paused_quota' AND EXISTS (
-		SELECT 1 FROM tasks other WHERE other.project = tasks.project AND other.seq <> tasks.seq
-			AND (other.status IN ('running', 'cancelling', 'awaiting_approval', 'ready')
-				OR (other.status = 'paused_quota' AND other.seq < tasks.seq)));
-CREATE UNIQUE INDEX one_running_task ON tasks ((1))
-	WHERE status IN ('running', 'cancelling');
+	created_at       INTEGER NOT NULL,
+	finished_at      INTEGER,
+	reconciled_at    INTEGER,
+	CHECK ((resume_at IS NOT NULL) = (status = 'paused_quota')),
+	CHECK (provider_session IS NULL OR status IN ('paused_quota', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK ((delivered_branch IS NULL) = (delivered_commit IS NULL)),
+	CHECK (delivered_branch IS NULL OR status IN ('succeeded', 'interrupted')),
+	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted'))),
+	CHECK (reconciled_at IS NULL OR status = 'interrupted')
+) STRICT;
 CREATE UNIQUE INDEX one_open_task_per_project ON tasks (project)
 	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota');
-PRAGMA user_version = 5;
+CREATE INDEX tasks_dispatch     ON tasks (status, id);
+CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused_quota';
+CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND reconciled_at IS NULL;
+CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
+
+CREATE TABLE attempts (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	attempt_no INTEGER NOT NULL CHECK (attempt_no >= 1),
+	first_step INTEGER NOT NULL CHECK (first_step >= 0),
+	opened_at  INTEGER NOT NULL,
+	closed_at  INTEGER,
+	outcome    TEXT    CHECK (outcome IS NULL OR outcome IN ('awaiting_approval', 'paused_quota', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+	UNIQUE (task_id, attempt_no),
+	CHECK ((closed_at IS NULL) = (outcome IS NULL))
+) STRICT;
+CREATE UNIQUE INDEX one_open_attempt ON attempts (task_id) WHERE closed_at IS NULL;
+
+-- Execution leases: a running attempt holds one slot in 1..hub_state.max_slots.
+CREATE TABLE slots (
+	slot_id    INTEGER PRIMARY KEY CHECK (slot_id BETWEEN 1 AND 64),
+	attempt_id INTEGER NOT NULL UNIQUE REFERENCES attempts(id) ON DELETE CASCADE,
+	task_id    INTEGER NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+	claimed_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE step_usage (
+	attempt_id     INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+	seq            INTEGER NOT NULL CHECK (seq >= 1),
+	task_id        INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	step           INTEGER NOT NULL CHECK (step >= 0),
+	step_id        TEXT    NOT NULL CHECK (step_id <> ''),
+	member         TEXT    NOT NULL DEFAULT '',
+	profile        TEXT    NOT NULL CHECK (profile <> ''),
+	provider       TEXT    NOT NULL CHECK (provider <> ''),
+	started_at     INTEGER NOT NULL,
+	duration_ms    INTEGER NOT NULL CHECK (duration_ms >= 0),
+	tokens_in      INTEGER CHECK (tokens_in >= 0),
+	tokens_out     INTEGER CHECK (tokens_out >= 0),
+	cached         INTEGER CHECK (cached >= 0),
+	reasoning      INTEGER CHECK (reasoning >= 0),
+	cost_micro_usd INTEGER CHECK (cost_micro_usd >= 0),
+	PRIMARY KEY (attempt_id, seq)
+) STRICT;
+CREATE INDEX step_usage_started ON step_usage (started_at);
+CREATE INDEX step_usage_task    ON step_usage (task_id);
+
+CREATE TABLE approvals (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id       INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+	attempt_id    INTEGER NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+	step          INTEGER NOT NULL CHECK (step >= 0),
+	subject_hash  TEXT    NOT NULL CHECK (length(subject_hash) = 64),
+	subject       TEXT    NOT NULL CHECK (json_valid(subject) AND octet_length(subject) <= 262144),
+	state         TEXT    NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'rejected', 'expired', 'cancelled', 'superseded', 'changes_requested')),
+	reason        TEXT,
+	feedback      TEXT    CHECK (feedback IS NULL OR octet_length(feedback) <= 8192),
+	max_revisions INTEGER NOT NULL DEFAULT 2 CHECK (max_revisions BETWEEN 0 AND 5),
+	created_at    INTEGER NOT NULL,
+	expires_at    INTEGER NOT NULL,
+	decided_at    INTEGER,
+	CHECK ((feedback IS NOT NULL) = (state = 'changes_requested')),
+	CHECK ((decided_at IS NULL) = (state = 'pending'))
+) STRICT;
+CREATE UNIQUE INDEX one_pending_approval ON approvals (task_id) WHERE state = 'pending';
+CREATE INDEX approvals_gate     ON approvals (task_id, step, id);
+CREATE INDEX approvals_attempt  ON approvals (attempt_id);
+CREATE INDEX approvals_pending  ON approvals (id) WHERE state = 'pending';
+CREATE INDEX approvals_expiry   ON approvals (expires_at) WHERE state = 'pending';
+
+CREATE TABLE events (
+	seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id    INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+	attempt_id INTEGER REFERENCES attempts(id) ON DELETE CASCADE,
+	step       INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
+	kind       TEXT    NOT NULL CHECK (kind <> ''),
+	ephemeral  INTEGER NOT NULL DEFAULT 0 CHECK (ephemeral IN (0, 1)),
+	data       TEXT    NOT NULL CHECK (json_valid(data) AND octet_length(data) <= 65536),
+	created_at INTEGER NOT NULL,
+	CHECK (ephemeral = 0 OR attempt_id IS NOT NULL),
+	CHECK (task_id IS NOT NULL OR attempt_id IS NULL)
+) STRICT;
+CREATE INDEX events_task       ON events (task_id, seq);
+CREATE INDEX events_attempt    ON events (attempt_id, seq);
+CREATE INDEX events_milestones ON events (task_id, seq) WHERE ephemeral = 0;
 `
+
+func formatID(prefix string, n int64) string {
+	return fmt.Sprintf("%s_%04d", prefix, n)
+}
+
+func parseID(prefix, s string) (int64, error) {
+	full := prefix + "_"
+	if !strings.HasPrefix(s, full) {
+		return 0, fmt.Errorf("%w: invalid %s id %q", storage.ErrNotFound, prefix, s)
+	}
+	digits := s[len(full):]
+	if digits == "" {
+		return 0, fmt.Errorf("%w: invalid %s id %q", storage.ErrNotFound, prefix, s)
+	}
+	for i := range len(digits) {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, fmt.Errorf("%w: invalid %s id %q", storage.ErrNotFound, prefix, s)
+		}
+	}
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%w: invalid %s id %q", storage.ErrNotFound, prefix, s)
+	}
+	return n, nil
+}
+
+func isEphemeral(kind tasks.EventKind) int {
+	switch kind {
+	case tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange, tasks.AgentUsage:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func commonPragmas() []string {
+	return []string{
+		"busy_timeout(5000)",
+		"foreign_keys(1)",
+		"synchronous(NORMAL)",
+		"temp_store(MEMORY)",
+		"secure_delete(FAST)",
+		"journal_size_limit(67108864)",
+	}
+}
 
 // Open initializes a SQLite run store. The caller owns the daemon lock for path.
 func Open(path string, clocks ...func() time.Time) (*Store, error) {
 	options := url.Values{
-		"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "synchronous(FULL)"},
+		"_pragma": commonPragmas(),
 		"_txlock": {"immediate"},
 	}
 	dsn := "file:" + uuid.NewString() + "?mode=memory&cache=shared&" + options.Encode()
+	var absolute string
 	if path != ":memory:" {
-		absolute, err := filepath.Abs(path)
+		var err error
+		absolute, err = filepath.Abs(path)
 		if err != nil {
+			return nil, err
+		}
+		f, err := os.OpenFile(absolute, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("open store file: %w", err)
+		}
+		if err := f.Close(); err != nil {
 			return nil, err
 		}
 		uri := url.URL{Scheme: "file", Path: absolute, RawQuery: options.Encode()}
@@ -247,93 +264,64 @@ func Open(path string, clocks ...func() time.Time) (*Store, error) {
 		s.now = clocks[0]
 	}
 	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
+
+	var appID, version, tableCount int
+	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("set journal mode: %w", err)
+		return nil, fmt.Errorf("read application_id: %w", err)
 	}
-	if err := s.write(ctx, func(tx *sql.Tx) error {
-		var version int
-		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-			return err
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("read user_version: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").Scan(&tableCount); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("inspect schema: %w", err)
+	}
+
+	switch {
+	case tableCount == 0 && appID == 0 && version == 0:
+		// auto_vacuum and journal_mode must be set before creating any table.
+		if _, err := db.ExecContext(ctx, "PRAGMA auto_vacuum = INCREMENTAL"); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set auto_vacuum: %w", err)
 		}
-		switch version {
-		case 0:
+		if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set journal mode: %w", err)
+		}
+		if err := s.write(ctx, func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, schema); err != nil {
 				return err
 			}
-			fallthrough
-		case 1:
-			if _, err := tx.ExecContext(ctx, `
-				ALTER TABLE tasks ADD COLUMN delivered_branch TEXT;
-				ALTER TABLE tasks ADD COLUMN delivered_commit TEXT;
-				PRAGMA user_version = 2;
-			`); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO hub_state (id, updated_at) VALUES (1, ?)", s.nowMillis()); err != nil {
 				return err
 			}
-			fallthrough
-		case 2:
-			// Keep sequence numbers and the allocation high-water mark across the
-			// table rebuild, including stores with no remaining audit rows.
-			if _, err := tx.ExecContext(ctx, `
-				ALTER TABLE events RENAME TO events_v2;
-				CREATE TABLE events (
-					seq INTEGER PRIMARY KEY AUTOINCREMENT,
-					task_id TEXT REFERENCES tasks(id),
-					kind TEXT NOT NULL,
-					step INTEGER NOT NULL,
-					data BLOB NOT NULL,
-					created_at INTEGER NOT NULL
-				);
-				INSERT INTO events SELECT * FROM events_v2;
-				INSERT INTO sqlite_sequence (name, seq)
-					SELECT 'events', seq FROM sqlite_sequence WHERE name = 'events_v2'
-					AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'events');
-				UPDATE sqlite_sequence SET seq = MAX(seq, (
-					SELECT seq FROM sqlite_sequence WHERE name = 'events_v2'
-				)) WHERE name = 'events'
-					AND EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'events_v2');
-				DROP TABLE events_v2;
-				CREATE INDEX task_events ON events (task_id, seq);
-				PRAGMA user_version = 3;
-			`); err != nil {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 				return err
 			}
-			fallthrough
-		case 3:
-			// SQLite cannot change a CHECK constraint in place, so rebuild tasks.
-			// Deferred foreign keys let the drop pass inside the transaction;
-			// reinserting the rows resolves the references before commit.
-			if _, err := tx.ExecContext(ctx, migrateV4); err != nil {
-				return err
-			}
-			fallthrough
-		case 4:
-			if _, err := tx.ExecContext(ctx, migrateV5); err != nil {
-				return err
-			}
-			fallthrough
-		case 5:
-			if _, err := tx.ExecContext(ctx, `CREATE INDEX approval_gate ON approvals (task_id, step, seq);
- CREATE INDEX approval_expiry ON approvals (expires_at) WHERE state = 'pending';
- CREATE INDEX attempt_task ON attempts (task_id);
- CREATE INDEX task_due_paused ON tasks (resume_at, seq) WHERE status = 'paused_quota';
- PRAGMA user_version = 6;`); err != nil {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 				return err
 			}
 			return nil
-		case 6:
-			return nil
-		default:
-			return fmt.Errorf("unsupported store schema version %d", version)
+		}); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("initialize run store: %w", err)
 		}
-	}); err != nil {
+	case appID == applicationID && version == schemaVersion:
+		if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("set journal mode: %w", err)
+		}
+	default:
 		db.Close()
-		return nil, fmt.Errorf("initialize run store: %w", err)
+		return nil, errors.New(errUnsupportedSchema)
 	}
-	readOptions := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "query_only(1)"}}
+
+	readPragmas := append(commonPragmas(), "query_only(1)")
+	readOptions := url.Values{"_pragma": readPragmas}
 	readDSN := "file:" + strings.Split(strings.TrimPrefix(dsn, "file:"), "?")[0] + "?mode=memory&cache=shared&" + readOptions.Encode()
 	if path != ":memory:" {
-		absolute, _ := filepath.Abs(path)
 		readDSN = (&url.URL{Scheme: "file", Path: absolute, RawQuery: readOptions.Encode()}).String()
 	}
 	s.readDB, err = sql.Open("sqlite", readDSN)
@@ -353,6 +341,10 @@ func (s *Store) Close() error {
 // SetCommitNotifier installs a callback invoked after each successful write transaction.
 func (s *Store) SetCommitNotifier(notify func()) {
 	s.notify.Store(&notify)
+}
+
+func (s *Store) nowMillis() int64 {
+	return s.now().UTC().UnixMilli()
 }
 
 func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
@@ -380,17 +372,21 @@ func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error))
 	}
 	var taskIDs []string
 	if scoped != nil {
-		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT COALESCE(task_id, '') FROM events WHERE seq > ?", before)
+		rows, err := tx.QueryContext(ctx, "SELECT DISTINCT task_id FROM events WHERE seq > ?", before)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var id string
+			var id sql.NullInt64
 			if err := rows.Scan(&id); err != nil {
 				rows.Close()
 				return err
 			}
-			taskIDs = append(taskIDs, id)
+			if id.Valid {
+				taskIDs = append(taskIDs, formatID(taskPrefix, id.Int64))
+			} else {
+				taskIDs = append(taskIDs, "")
+			}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -413,6 +409,12 @@ func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error))
 // Publish activates an immutable snapshot if the current revision matches expected.
 // The value "none" requires that no revision is active.
 func (s *Store) Publish(ctx context.Context, expected string, data []byte) (tasks.Revision, error) {
+	if len(data) > maxRevisionBytes {
+		return tasks.Revision{}, errors.New("revision data exceeds 2 MiB")
+	}
+	if !json.Valid(data) {
+		return tasks.Revision{}, errors.New("revision data must be valid JSON")
+	}
 	digest := sha256.Sum256(data)
 	revision := tasks.Revision{ID: hex.EncodeToString(digest[:]), Data: data}
 	if expected == "none" {
@@ -420,20 +422,21 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (task
 	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var active string
-		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(revision, '') FROM hub").Scan(&active); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(active_revision_id, '') FROM hub_state").Scan(&active); err != nil {
 			return err
 		}
 		if active != expected {
 			return fmt.Errorf("%w: expected revision %q, active revision %q", storage.ErrConflict, expected, active)
 		}
+		now := s.nowMillis()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO revisions (id, data, created_at)
-			VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`, revision.ID, data, timestamp()); err != nil {
+			VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`, revision.ID, string(data), now); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE hub SET revision = ?", revision.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE hub_state SET active_revision_id = ?, updated_at = ?", revision.ID, now); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, tasks.Task{}, tasks.ConfigPublished, map[string]string{"revision": revision.ID})
+		return recordFields(ctx, tx, 0, 0, 0, tasks.ConfigPublished, map[string]string{"revision": revision.ID}, now)
 	})
 	if err != nil {
 		return tasks.Revision{}, err
@@ -444,7 +447,7 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (task
 // Active returns the currently active configuration revision.
 func (s *Store) Active(ctx context.Context) (tasks.Revision, error) {
 	return scanRevision(s.readDB.QueryRowContext(ctx, `SELECT revisions.id, revisions.data
-		FROM hub JOIN revisions ON revisions.id = hub.revision`))
+		FROM hub_state JOIN revisions ON revisions.id = hub_state.active_revision_id`))
 }
 
 // Revision returns a stored immutable configuration revision by ID.
@@ -454,7 +457,9 @@ func (s *Store) Revision(ctx context.Context, id string) (tasks.Revision, error)
 
 func scanRevision(row *sql.Row) (tasks.Revision, error) {
 	var revision tasks.Revision
-	err := row.Scan(&revision.ID, &revision.Data)
+	var data string
+	err := row.Scan(&revision.ID, &data)
+	revision.Data = []byte(data)
 	return revision, findError(err)
 }
 
@@ -473,35 +478,55 @@ func findError(err error) error {
 	return err
 }
 
-func timestamp() int64 {
-	return time.Now().UnixNano()
-}
-
-func record(ctx context.Context, tx *sql.Tx, task tasks.Task, kind tasks.EventKind, data json.RawMessage) error {
+func record(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64, step int, kind tasks.EventKind, data json.RawMessage, createdAt int64) error {
 	if len(data) == 0 {
 		data = json.RawMessage("{}")
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO events (task_id, kind, step, data, created_at)
-		VALUES (NULLIF(?, ''), ?, ?, ?, ?)`, task.ID, kind, task.Step, data, timestamp())
+	if len(data) > maxEventDataBytes {
+		return fmt.Errorf("event data exceeds %d bytes", maxEventDataBytes)
+	}
+	var taskID, attemptID sql.NullInt64
+	if taskNum > 0 {
+		taskID = sql.NullInt64{Int64: taskNum, Valid: true}
+	}
+	if attemptNum > 0 {
+		attemptID = sql.NullInt64{Int64: attemptNum, Valid: true}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO events (task_id, attempt_id, step, kind, ephemeral, data, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, taskID, attemptID, step, kind, isEphemeral(kind), string(data), createdAt)
 	return err
 }
 
-func recordFields(ctx context.Context, tx *sql.Tx, task tasks.Task, kind tasks.EventKind, fields map[string]string) error {
+func recordFields(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64, step int, kind tasks.EventKind, fields map[string]string, createdAt int64) error {
 	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}
-	return record(ctx, tx, task, kind, data)
+	return record(ctx, tx, taskNum, attemptNum, step, kind, data, createdAt)
 }
 
 // Events returns committed audit events in sequence order, optionally filtered by kind.
 func (s *Store) Events(ctx context.Context, id string, kinds ...tasks.EventKind) ([]tasks.Event, error) {
-	if _, err := s.Get(ctx, id); err != nil {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := getTask(ctx, s.readDB, taskNum); err != nil {
 		return nil, err
 	}
 	query := `SELECT seq, kind, step, data, created_at FROM events WHERE task_id = ?`
-	args := []any{id}
+	args := []any{taskNum}
 	if len(kinds) > 0 {
+		allMilestones := true
+		for _, kind := range kinds {
+			if isEphemeral(kind) != 0 {
+				allMilestones = false
+				break
+			}
+		}
+		if allMilestones {
+			query += " AND ephemeral = 0"
+		}
 		query += " AND kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ")"
 		for _, kind := range kinds {
 			args = append(args, kind)
@@ -515,11 +540,13 @@ func (s *Store) Events(ctx context.Context, id string, kinds ...tasks.EventKind)
 	events := []tasks.Event{}
 	for rows.Next() {
 		var event tasks.Event
+		var data string
 		var createdAt int64
-		if err := rows.Scan(&event.Seq, &event.Kind, &event.Step, &event.Data, &createdAt); err != nil {
+		if err := rows.Scan(&event.Seq, &event.Kind, &event.Step, &data, &createdAt); err != nil {
 			return nil, err
 		}
-		event.At = time.Unix(0, createdAt).UTC()
+		event.Data = json.RawMessage(data)
+		event.At = time.UnixMilli(createdAt).UTC()
 		events = append(events, event)
 	}
 	return events, rows.Err()

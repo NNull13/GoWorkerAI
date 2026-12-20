@@ -44,7 +44,7 @@ func TestCatalogParsesOnceAcrossStepsAndDecisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := db.Submit(ctx, revision.ID, storage.Request{Project: "repo", Workflow: "demo"})
+	task, err := db.Submit(ctx, revision.ID, storage.Request{Project: "repo", Workflow: "demo", Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}

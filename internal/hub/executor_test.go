@@ -34,7 +34,7 @@ func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = db.Submit(ctx, rev.ID, storage.Request{}); err != nil {
+			if _, err = db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature}); err != nil {
 				t.Fatal(err)
 			}
 			task, err := db.Claim(ctx)

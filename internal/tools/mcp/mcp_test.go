@@ -50,7 +50,7 @@ func TestBrokerFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Submit(context.Background(), rev.ID, storage.Request{Workflow: "demo", Project: "repo"})
+	_, err = db.Submit(context.Background(), rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}

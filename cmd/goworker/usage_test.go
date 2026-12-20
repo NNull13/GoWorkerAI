@@ -40,7 +40,7 @@ func TestUsageReportsAttemptsAndKeepsUnknownDistinct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Submit(t.Context(), revision.ID, storage.Request{Workflow: "demo", Project: "sandbox"}); err != nil {
+	if _, err := store.Submit(t.Context(), revision.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: testSignature}); err != nil {
 		t.Fatal(err)
 	}
 	claimed, err := store.Claim(t.Context())

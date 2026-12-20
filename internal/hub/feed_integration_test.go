@@ -101,7 +101,7 @@ func TestAgentFeedStreamsBeforeCancelledStepReturns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Submit(ctx, revision.ID, storage.Request{Workflow: "demo", Project: "repo"}); err != nil {
+	if _, err := db.Submit(ctx, revision.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature}); err != nil {
 		t.Fatal(err)
 	}
 	task, err := db.Claim(ctx)

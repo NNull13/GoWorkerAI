@@ -1,7 +1,6 @@
 package sqlite
 
 import (
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -55,41 +54,6 @@ func TestFeedResumesAfterRestart(t *testing.T) {
 	filtered, err := s.EventsAfter(ctx, all[1].Seq, 2, first.ID)
 	if err != nil || !reflect.DeepEqual(filtered, all[3:]) {
 		t.Fatalf("filtered page = %+v, %v", filtered, err)
-	}
-}
-
-func TestFeedMigrationPreservesLegacyCursor(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "v2.sqlite")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.ExecContext(ctx, schema+`
-		ALTER TABLE tasks ADD COLUMN delivered_branch TEXT;
-		ALTER TABLE tasks ADD COLUMN delivered_commit TEXT;
-		INSERT INTO revisions VALUES ('legacy', x'7b7d', 0);
-		UPDATE hub SET revision = 'legacy';
-		INSERT INTO tasks (revision, workflow, project, inputs, signature)
-			VALUES ('legacy', 'demo', 'repo', x'7b7d', '');
-		INSERT INTO events VALUES (57, 't_0001', 'queued', 0, x'7b7d', 1);
-		PRAGMA user_version = 2;
-	`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s := openTestStore(t, path)
-	old, err := s.EventsAfter(ctx, 56, 1, "t_0001")
-	if err != nil || len(old) != 1 || old[0].Seq != 57 {
-		t.Fatalf("migrated event = %+v, %v", old, err)
-	}
-	publishTestRevision(t, s, "legacy", `{"new":true}`)
-	next, err := s.EventsAfter(ctx, old[0].Seq, 10, "")
-	if err != nil || len(next) != 1 || next[0].Seq != 58 || next[0].TaskID != nil {
-		t.Fatalf("page after migration = %+v, %v", next, err)
 	}
 }
 

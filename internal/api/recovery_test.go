@@ -18,7 +18,7 @@ func TestRecoveryRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(`{"issue":"x"}`)})
+	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(`{"issue":"x"}`), Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}

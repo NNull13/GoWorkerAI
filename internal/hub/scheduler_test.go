@@ -15,7 +15,7 @@ func TestRunRecoversOrphanBeforeReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := db.Submit(ctx, rev.ID, storage.Request{})
+	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}

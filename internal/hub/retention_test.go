@@ -43,7 +43,7 @@ func submitTaskInStatus(t *testing.T, db *sqlite.Store, status tasks.Status) (ta
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox"})
+	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func submitTaskInStatus(t *testing.T, db *sqlite.Store, status tasks.Status) (ta
 		}
 		return got, approval
 	case tasks.AwaitingApproval:
-		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "hash-" + claimed.ID, Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: testHash("hash-" + claimed.ID), Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 		apps, err := db.Approvals(ctx)
@@ -86,7 +86,7 @@ func submitTaskInStatus(t *testing.T, db *sqlite.Store, status tasks.Status) (ta
 		}
 		return got, approval
 	case tasks.Ready:
-		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "hash-" + claimed.ID, Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: testHash("hash-" + claimed.ID), Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 		apps, err := db.Approvals(ctx)
@@ -320,7 +320,7 @@ func TestPrunePreservesTaskAndApprovalDigests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	submitted, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox"})
+	submitted, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestPrunePreservesTaskAndApprovalDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	subject := json.RawMessage(`{"policy_revision":"pol-1","snapshot":"snap-1","evidence":[{"step":"implement"}]}`)
-	if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "digest-abc", Subject: subject, Expires: time.Now().Add(time.Hour)}); err != nil {
+	if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: testHash("digest-abc"), Subject: subject, Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	apps, err := db.Approvals(ctx)
@@ -462,18 +462,18 @@ func TestHubClockControlsApprovalExpiry(t *testing.T) {
 	now := time.Unix(100, 0)
 	h, db, _ := newRetentionHub(t, now)
 	task, _ := submitTaskInStatus(t, db, tasks.Running)
-	if err := db.PauseApproval(t.Context(), task.ID, task.AttemptID, storage.Gate{Hash: "h", Subject: []byte(`{}`), Expires: now.Add(time.Minute)}); err != nil {
+	if err := db.PauseApproval(t.Context(), task.ID, task.AttemptID, storage.Gate{Hash: testHash("h"), Subject: []byte(`{}`), Expires: now.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	approvals, err := db.Approvals(t.Context())
 	if err != nil || len(approvals) != 1 {
 		t.Fatalf("approvals: %v, %v", approvals, err)
 	}
-	if _, err := db.Decide(t.Context(), approvals[0].ID, "h", tasks.Reject, ""); err != nil {
+	if _, err := db.Decide(t.Context(), approvals[0].ID, testHash("h"), tasks.Reject, ""); err != nil {
 		t.Fatalf("decision under hub clock: %v", err)
 	}
 	task, _ = submitTaskInStatus(t, db, tasks.Running)
-	if err := db.PauseApproval(t.Context(), task.ID, task.AttemptID, storage.Gate{Hash: "h", Subject: []byte(`{}`), Expires: now.Add(time.Minute)}); err != nil {
+	if err := db.PauseApproval(t.Context(), task.ID, task.AttemptID, storage.Gate{Hash: testHash("h"), Subject: []byte(`{}`), Expires: now.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Expire(t.Context(), h.now().Add(time.Minute)); err != nil {

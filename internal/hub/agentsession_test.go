@@ -128,7 +128,7 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`)})
+	parent, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`)})
+	other, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
