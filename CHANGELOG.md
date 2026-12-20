@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added a read-only Claude Code adapter (`adapter: claude`). It runs with `Read`, `Grep`, and `Glob` only, and `doctor` reports its version and sign-in state. Its tests replay recorded Claude Code runs.
 - Completed workflows with changes leave a local `goworker/<task_id>` branch. `status` and `watch` show the delivered branch and commit.
 - Added `goworker service` to install, inspect, and remove the background daemon on macOS and Linux.
 - Added the local `goworker` daemon and CLI, with a durable FIFO queue and one active task at a time.

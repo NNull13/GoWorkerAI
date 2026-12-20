@@ -23,7 +23,7 @@ This document defines the operator manifest, the task request, and the publish a
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `apiVersion` | yes | Must be `goworker/v1`. |
-| `executables` | no | Optional absolute path override for the `codex` adapter. |
+| `executables` | no | Optional absolute path overrides, keyed by adapter: `codex` and `claude`. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
@@ -41,13 +41,13 @@ This document defines the operator manifest, the task request, and the publish a
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `adapter` | yes | `fake` or `codex` in the MVP. The daemon supplies the accepted adapter names; the manifest format does not list them. |
-| `model` | no | Passed to Codex as `--model`. Omit to use the installed CLI's default. |
+| `adapter` | yes | `fake`, `codex`, or `claude`. The daemon supplies the accepted adapter names; the manifest format does not list them. |
+| `model` | no | Passed to Codex or Claude Code as `--model`. Omit to use the installed CLI's default. |
 | `instructions` | no | Inline text. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
 | `isolation` | no | Defaults to `none`, for manual, trusted runs. |
 | `timeout` | no | Duration for the agent process. Defaults to `30m`. |
-| `native.shell` | no | Defaults to `none` for fake and `read-only` for Codex. For Codex, `workspace` selects its `workspace-write` sandbox. |
+| `native.shell` | no | Defaults to `none` for fake and `read-only` for Codex and Claude Code. For Codex, `workspace` selects its `workspace-write` sandbox. Claude Code accepts only `read-only`. |
 | `native.mcp` | no | Reserved list of MCP servers. Omit it or leave it empty. |
 
 ### `workflows`
@@ -115,6 +115,25 @@ workflows:
 approvals:
   timeout: 24h
 ```
+
+## Claude Code (read-only)
+
+The `claude` adapter runs the Claude Code CLI for steps that only read, such as a reviewer. It accepts only `native.shell: read-only` (the default); `workspace` and `none` fail validation until edit access is supported.
+
+```yaml
+executables:
+  claude: /opt/goworker/bin/claude   # optional; otherwise found on PATH
+
+profiles:
+  reviewer:
+    adapter: claude
+    model: sonnet                       # optional
+    instructions: "Review the change in the assigned workspace. Do not edit files."
+```
+
+The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --allowedTools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config`, with the prompt on standard input. Only `Read`, `Grep`, and `Glob` are allowed; `--strict-mcp-config` keeps your own MCP servers out of the run. `Read` can open any file your user can read, not only files in the workspace.
+
+Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 
 ## Example: Codex profile
 
@@ -247,7 +266,7 @@ Task and approval IDs in examples are illustrative.
 | `CONFLICT` | Mutually exclusive fields, such as `instructions` and `instructions_file`. |
 | `UNSUPPORTED` | A setting the MVP does not support, such as native MCP or `container` isolation. |
 | `UNSUPPORTED_API_VERSION` | `apiVersion` is not `goworker/v1`. |
-| `UNKNOWN_ADAPTER` | A profile names an adapter the daemon does not support (`fake` and `codex` today), or an executable override targets an adapter other than `codex`. |
+| `UNKNOWN_ADAPTER` | A profile names an adapter the daemon does not support (`fake`, `codex`, and `claude` today), or an executable override targets an adapter that takes none. |
 | `UNKNOWN_PROJECT` | A workflow references a project that does not exist. |
 | `UNKNOWN_PROFILE` | A step references a profile that does not exist. |
 | `UNKNOWN_STEP` | A step references a step ID that does not exist. |
@@ -261,4 +280,4 @@ See the [socket API](API.md#errors) for daemon errors and their CLI exit codes.
 
 ## Secrets
 
-Keep credentials out of manifests and task inputs. The daemon stores normalized manifests, including materialized instructions, and task inputs. The fake adapter needs no credentials. For Codex, use the CLI's own authentication under `CODEX_HOME` or `HOME`. Child processes receive a limited environment.
+Keep credentials out of manifests and task inputs. The daemon stores normalized manifests, including materialized instructions, and task inputs. The fake adapter needs no credentials. For Codex, use the CLI's own authentication under `CODEX_HOME` or `HOME`. For Claude Code, sign in with the CLI (`claude auth login`); it reads its own credentials under `HOME`. `ANTHROPIC_API_KEY` and other provider variables are not passed to it. Child processes receive a limited environment.
