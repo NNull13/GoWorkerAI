@@ -25,6 +25,8 @@ The root module also contains the legacy entry point and `app/` packages. Keep v
 - Keep the public `client` independent of `internal/`. Preserve the [wire contract](API.md) across refactors.
 - Define small interfaces where the consuming code needs them. Introduce an adapter boundary with its first use. Wire dependencies at startup and put shared code in a package named for its responsibility.
 
+`cmd/goworker` is the only place that names concrete adapters. It passes the SQLite opener, the Git workspace, the agent registry's constructor, and the registry's manifest specs to `daemon.Serve` as `daemon.Deps`, and it validates manifests and runs `doctor` from the same registry entries. Tests build `Deps` explicitly.
+
 A daemon owns its private state directory through an exclusive process lock. The scheduler selects work and runs steps serially. Socket handlers request state changes through the same run store. SQLite commits state changes and their audit events together before clients get success.
 
 ## Extension boundaries
