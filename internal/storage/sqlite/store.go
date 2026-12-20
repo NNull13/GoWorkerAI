@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 
 	_ "modernc.org/sqlite"
 )
@@ -177,9 +177,9 @@ func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
 
 // Publish activates an immutable snapshot if the current revision matches expected.
 // The value "none" requires that no revision is active.
-func (s *Store) Publish(ctx context.Context, expected string, data []byte) (domain.Revision, error) {
+func (s *Store) Publish(ctx context.Context, expected string, data []byte) (tasks.Revision, error) {
 	digest := sha256.Sum256(data)
-	revision := domain.Revision{ID: hex.EncodeToString(digest[:]), Data: data}
+	revision := tasks.Revision{ID: hex.EncodeToString(digest[:]), Data: data}
 	if expected == "none" {
 		expected = ""
 	}
@@ -199,24 +199,24 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (doma
 		return err
 	})
 	if err != nil {
-		return domain.Revision{}, err
+		return tasks.Revision{}, err
 	}
 	return revision, nil
 }
 
 // Active returns the currently active configuration revision.
-func (s *Store) Active(ctx context.Context) (domain.Revision, error) {
+func (s *Store) Active(ctx context.Context) (tasks.Revision, error) {
 	return scanRevision(s.db.QueryRowContext(ctx, `SELECT revisions.id, revisions.data
 		FROM hub JOIN revisions ON revisions.id = hub.revision`))
 }
 
 // Revision returns a stored immutable configuration revision by ID.
-func (s *Store) Revision(ctx context.Context, id string) (domain.Revision, error) {
+func (s *Store) Revision(ctx context.Context, id string) (tasks.Revision, error) {
 	return scanRevision(s.db.QueryRowContext(ctx, "SELECT id, data FROM revisions WHERE id = ?", id))
 }
 
-func scanRevision(row *sql.Row) (domain.Revision, error) {
-	var revision domain.Revision
+func scanRevision(row *sql.Row) (tasks.Revision, error) {
+	var revision tasks.Revision
 	err := row.Scan(&revision.ID, &revision.Data)
 	return revision, findError(err)
 }
@@ -240,7 +240,7 @@ func timestamp() int64 {
 	return time.Now().UnixNano()
 }
 
-func record(ctx context.Context, tx *sql.Tx, task domain.Task, kind string, data json.RawMessage) error {
+func record(ctx context.Context, tx *sql.Tx, task tasks.Task, kind tasks.EventKind, data json.RawMessage) error {
 	if len(data) == 0 {
 		data = json.RawMessage("{}")
 	}
@@ -249,7 +249,7 @@ func record(ctx context.Context, tx *sql.Tx, task domain.Task, kind string, data
 	return err
 }
 
-func recordFields(ctx context.Context, tx *sql.Tx, task domain.Task, kind string, fields map[string]string) error {
+func recordFields(ctx context.Context, tx *sql.Tx, task tasks.Task, kind tasks.EventKind, fields map[string]string) error {
 	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
@@ -258,7 +258,7 @@ func recordFields(ctx context.Context, tx *sql.Tx, task domain.Task, kind string
 }
 
 // Events returns all committed audit events for a task in sequence order.
-func (s *Store) Events(ctx context.Context, id string) ([]domain.Event, error) {
+func (s *Store) Events(ctx context.Context, id string) ([]tasks.Event, error) {
 	if _, err := s.Get(ctx, id); err != nil {
 		return nil, err
 	}
@@ -268,9 +268,9 @@ func (s *Store) Events(ctx context.Context, id string) ([]domain.Event, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	events := []domain.Event{}
+	events := []tasks.Event{}
 	for rows.Next() {
-		var event domain.Event
+		var event tasks.Event
 		var createdAt int64
 		if err := rows.Scan(&event.Seq, &event.Kind, &event.Step, &event.Data, &createdAt); err != nil {
 			return nil, err

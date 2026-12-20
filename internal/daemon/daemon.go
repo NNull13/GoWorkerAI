@@ -17,7 +17,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
@@ -41,7 +41,7 @@ type Deps struct {
 	NewAgent agents.Factory
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
-	Specs config.Adapters
+	Specs manifest.Adapters
 }
 
 type server struct {
@@ -49,7 +49,8 @@ type server struct {
 	db       storage.Store
 	ws       workspaces.Workspace
 	newAgent agents.Factory
-	specs    config.Adapters
+	specs    manifest.Adapters
+	catalogs catalogMemo
 	wake     chan struct{}
 	policy   sync.Mutex
 	mu       sync.Mutex

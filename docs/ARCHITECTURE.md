@@ -11,9 +11,9 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `cmd/goworker` | Composition root: builds `daemon.Deps` (store opener, Git workspace, agent registry, adapter specs) and starts the daemon. Runs local configuration checks, and translates operator requests into client calls and exit codes. |
 | `client` | Typed Go client for the Unix control socket. |
 | `internal/daemon` | Socket handlers, scheduler, execution, policy checks, and recovery. `Serve` takes its store opener, workspace, agent factory, and adapter specs as `Deps` and imports no implementation package. |
-| `internal/config` | Strict YAML and JSON loading, validation against caller-supplied adapters, snapshots, input validation, and mapping to `internal/domain/workflow`. |
-| `internal/domain/workflow` | Pure workflow, step, profile, and project types. |
-| `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
+| `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
+| `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
+| `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
 | `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, and the `Registry` that maps agent names to constructors. It imports no implementation. |
 | `internal/agents/{fake,command,codex}` | One agent per CLI: `fake` (scriptable, no credentials), `command` (configured checks), and `codex`. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
 | `internal/workspaces` | The `Workspace` port: isolated task files and diff evidence. |
@@ -87,7 +87,7 @@ Running, cancelling, awaiting approval, and ready each occupy the single slot. A
 
 ## Admission and execution
 
-Admission pins the active immutable revision and assigns a FIFO sequence. Retrying the same normalized request with the same local idempotency key returns the original task. Reusing the key with different inputs returns a conflict.
+Admission pins the active immutable revision and assigns a FIFO sequence. The daemon caches a bounded set of parsed workflow catalogs by revision ID. Retrying the same normalized request with the same local idempotency key returns the original task. Reusing the key with different inputs returns a conflict.
 
 Each task uses a detached Git worktree created from the configured project. Agent adapters start commands with an argument vector and an allowlisted environment. Each command runs in its own process group with bounded output, a deadline, and signal escalation. Git runs with the same allowlisted environment and process-group handling, so hooks never see daemon secrets. The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB, and a larger diff fails the task. The daemon cleans up the worktree as part of completing an active attempt, or before subsequent dispatch when a waiting task terminates. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
 

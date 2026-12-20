@@ -3,12 +3,14 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
-	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func TestRegistryNames(t *testing.T) {
@@ -75,30 +77,29 @@ func TestManifestAdaptersExcludeInternalAgents(t *testing.T) {
 	}
 }
 
-func claudeManifest(t *testing.T, profile config.Profile) error {
+func claudeManifest(t *testing.T, shell string) error {
 	t.Helper()
-	_, err := (config.Config{
-		APIVersion: config.APIVersion,
-		Projects:   map[string]config.Project{"repo": {Root: t.TempDir()}},
-		Profiles:   map[string]config.Profile{"reviewer": profile},
-		Workflows: map[string]config.Workflow{"review": {
-			Projects: []string{"repo"},
-			Steps:    []config.Step{{ID: "review", Type: config.StepAgent, Profile: "reviewer"}},
-		}},
-	}).Canonical(manifestAdapters())
+	native := ""
+	if shell != "" {
+		native = fmt.Sprintf(`,"native":{"shell":%q}`, shell)
+	}
+	data := fmt.Appendf(nil, `{"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":%q}},
+		"profiles":{"reviewer":{"adapter":%q%s}},
+		"workflows":{"review":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer"}]}}}`,
+		t.TempDir(), claude.Name, native)
+	_, err := manifest.Parse(data, manifestAdapters())
 	return err
 }
 
 func TestManifestsAcceptClaudeReadOnlyOnly(t *testing.T) {
-	for _, shell := range []string{"", config.ShellReadOnly} {
-		profile := config.Profile{Adapter: claude.Name, Native: config.Native{Shell: shell}}
-		if err := claudeManifest(t, profile); err != nil {
+	for _, shell := range []string{"", workflows.ShellReadOnly} {
+		if err := claudeManifest(t, shell); err != nil {
 			t.Errorf("shell %q rejected: %v", shell, err)
 		}
 	}
-	for _, shell := range []string{config.ShellWorkspace, config.ShellNone} {
-		profile := config.Profile{Adapter: claude.Name, Native: config.Native{Shell: shell}}
-		if err := claudeManifest(t, profile); err == nil {
+	for _, shell := range []string{workflows.ShellWorkspace, workflows.ShellNone} {
+		if err := claudeManifest(t, shell); err == nil {
 			t.Errorf("shell %q accepted for claude", shell)
 		}
 	}

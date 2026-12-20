@@ -1,0 +1,49 @@
+package workflows
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func authorityFixture() Catalog {
+	return Catalog{
+		Projects:        map[string]Project{"repo": {Root: "/repo"}},
+		ApprovalTimeout: time.Hour,
+		Profiles:        map[string]Profile{"agent": {Adapter: "fake", Shell: ShellNone}},
+		Workflows: map[string]Workflow{
+			"flow": {Projects: []string{"repo"}, Steps: []Step{
+				{ID: "agent", Kind: StepAgent, Profile: "agent"},
+				{ID: "review", Kind: StepApproval, Of: []string{"agent"}},
+			}},
+		},
+	}
+}
+
+func TestAuthorityChanges(t *testing.T) {
+	prior, next := authorityFixture(), authorityFixture()
+	next.Profiles["agent"] = Profile{Adapter: "fake", Shell: ShellNone, Instructions: "Revised"}
+	next.Workflows["flow"].Steps[0].Prompt = "Revised prompt"
+	if got := AuthorityChanges(prior, next); len(got) != 0 {
+		t.Fatalf("instruction and prompt changes changed authority: %v", got)
+	}
+	next.Profiles["agent"] = Profile{Adapter: "fake", Shell: ShellWorkspace}
+	next.Projects["repo"] = Project{Root: "/another-repo"}
+	if got, want := AuthorityChanges(prior, next), []string{"profile/agent", "project/repo", "workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
+	}
+}
+
+func TestAuthorityRequiresConfiguredWorkflowProjectAndProfile(t *testing.T) {
+	cat := authorityFixture()
+	cat.Projects["other"] = Project{Root: "/other"}
+	for _, pair := range [][2]string{{"missing", "flow"}, {"repo", "missing"}, {"other", "flow"}} {
+		if hash, ok := Authority(cat, pair[0], pair[1]); ok || hash != "" {
+			t.Errorf("Authority(%q, %q) = %q, %t", pair[0], pair[1], hash, ok)
+		}
+	}
+	delete(cat.Profiles, "agent")
+	if hash, ok := Authority(cat, "repo", "flow"); ok || hash != "" {
+		t.Errorf("Authority with a missing profile = %q, %t", hash, ok)
+	}
+}

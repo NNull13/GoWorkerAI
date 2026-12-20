@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -12,8 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 type publishRequest struct {
@@ -97,7 +97,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "EXPECT_REQUIRED", errors.New("provide the expected active revision or none"))
 		return
 	}
-	next, err := config.Parse(req.Config, s.specs)
+	next, data, err := manifest.ParseSnapshot(req.Config, s.specs)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "CONFIG_INVALID", err)
 		return
@@ -112,12 +112,12 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusConflict, "REVISION_CONFLICT", storage.ErrConflict)
 			return
 		}
-		prior, err := config.Parse(active.Data, s.specs)
+		prior, err := s.catalog(active)
 		if err != nil {
 			respond(w, nil, err)
 			return
 		}
-		if changed := authorityChanges(prior, next); len(changed) > 0 && !req.Confirm {
+		if changed := workflows.AuthorityChanges(prior, next); len(changed) > 0 && !req.Confirm {
 			problem(w, http.StatusConflict, "AUTHORITY_CONFIRMATION", fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")))
 			return
 		}
@@ -130,12 +130,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	data, err := next.Canonical(s.specs)
-	if err != nil {
-		problem(w, http.StatusBadRequest, "CONFIG_INVALID", err)
-		return
-	}
-	value, err := s.db.Publish(ctx, req.Expected, data)
+	value, err := s.publishCatalog(ctx, req.Expected, data, next)
 	if errors.Is(err, storage.ErrConflict) {
 		problem(w, http.StatusConflict, "REVISION_CONFLICT", err)
 		return
@@ -152,7 +147,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "INPUT_INVALID", errors.New("workflow and project are required and key must be at most 128 bytes"))
 		return
 	}
-	inputs, err := canonicalInputs(req.Inputs)
+	inputs, err := workflows.CanonicalInputs(req.Inputs)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "INPUT_INVALID", err)
 		return
@@ -180,13 +175,13 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	cfg, err := config.Parse(active.Data, s.specs)
+	cfg, err := s.catalog(active)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
 	workflow, ok := cfg.Workflows[req.Workflow]
-	if !ok || !contains(workflow.Projects, req.Project) {
+	if !ok || !workflow.AllowsProject(req.Project) {
 		problem(w, http.StatusBadRequest, "INPUT_INVALID", errors.New("workflow or allowed project not found"))
 		return
 	}
@@ -215,7 +210,9 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "REASON_REQUIRED", errors.New("give a reason to reject an approval"))
 		return
 	}
+	decision := tasks.Reject
 	if req.Approve {
+		decision = tasks.Approve
 		s.policy.Lock()
 		defer s.policy.Unlock()
 		item, err := s.db.Approval(ctx, id)
@@ -227,7 +224,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusConflict, "EVIDENCE_CHANGED", storage.ErrConflict)
 			return
 		}
-		var subject approvalSubject
+		var subject tasks.Subject[workflows.StepEvidence]
 		if err := json.Unmarshal(item.Subject, &subject); err != nil {
 			respond(w, nil, err)
 			return
@@ -265,19 +262,11 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	err := s.db.Decide(ctx, id, req.Hash, req.Approve, req.Reason)
+	err := s.db.Decide(ctx, id, req.Hash, decision, req.Reason)
 	if err == nil {
 		s.signal()
 	}
 	respond(w, map[string]bool{"accepted": err == nil}, err)
-}
-
-func (s *server) activeConfig(ctx context.Context) (config.Config, error) {
-	revision, err := s.db.Active(ctx)
-	if err != nil {
-		return config.Config{}, err
-	}
-	return config.Parse(revision.Data, s.specs)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
@@ -293,50 +282,6 @@ func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	}
 	problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
 	return false
-}
-
-func canonicalInputs(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return json.RawMessage("{}"), nil
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	start, err := d.Token()
-	if err != nil || start != json.Delim('{') {
-		return nil, errors.New("inputs must be a JSON object")
-	}
-	obj := make(map[string]any)
-	for d.More() {
-		k, err := d.Token()
-		if err != nil {
-			return nil, err
-		}
-		key, ok := k.(string)
-		if _, duplicate := obj[key]; duplicate || !ok {
-			return nil, fmt.Errorf("invalid or duplicate input key %q", k)
-		}
-		var value any
-		if err := d.Decode(&value); err != nil {
-			return nil, err
-		}
-		switch value.(type) {
-		case string, bool:
-		case json.Number:
-			number := value.(json.Number)
-			n, err := number.Int64()
-			if err != nil {
-				return nil, fmt.Errorf("input %q must use an integer", key)
-			}
-			value = n
-		default:
-			return nil, fmt.Errorf("input %q must be a string, integer, or boolean", key)
-		}
-		obj[key] = value
-	}
-	if _, err := d.Token(); err != nil {
-		return nil, err
-	}
-	return json.Marshal(obj)
 }
 
 func respond(w http.ResponseWriter, value any, err error) {
@@ -365,13 +310,4 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 func hashJSON(value any) string {
 	data, _ := json.Marshal(value)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
-}
-
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }

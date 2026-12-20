@@ -46,13 +46,11 @@ func classify(path string) packageRole {
 		prefix string
 		class  packageClass
 	}{
-		{"internal/domain", domain},
 		{"internal/tasks", domain},
 		{"internal/workflows", domain},
 		{"internal/agents", capability},
 		{"internal/workspaces", capability},
 		{"internal/storage", capability},
-		{"internal/config", config},
 		{"internal/manifest", config},
 		{"internal/daemon", app},
 		{"internal/platform", platform},

@@ -10,7 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func TestDaemonDeliversApprovedEvidence(t *testing.T) {
@@ -24,7 +25,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			d.check = []string{"/bin/sh", "-c", "echo approved > approved.txt"}
 			d.publish(t, "none", "demo", "Implement the request.")
 			task := d.submit(t, "delivery", "deliver the result")
-			d.awaitTask(t, task.ID, domain.AwaitingApproval)
+			d.awaitTask(t, task.ID, tasks.AwaitingApproval)
 			approval := d.pendingApproval(t, task.ID)
 			branch := "goworker/" + task.ID
 			git := func(args ...string) []byte {
@@ -44,7 +45,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				decisionRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
 			workspace := filepath.Join(d.state, "workspaces", task.ID)
 			if collision {
-				finished := d.awaitTask(t, task.ID, domain.Interrupted)
+				finished := d.awaitTask(t, task.ID, tasks.Interrupted)
 				if finished.Delivery != nil || !strings.Contains(finished.Reason, "deliver: git update-ref") {
 					t.Fatalf("interrupted task = %+v", finished)
 				}
@@ -56,7 +57,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				}
 				return
 			}
-			finished := d.awaitTask(t, task.ID, domain.Succeeded)
+			finished := d.awaitTask(t, task.ID, tasks.Succeeded)
 			if finished.Delivery == nil || finished.Delivery.Branch != branch ||
 				finished.Delivery.Commit != strings.TrimSpace(string(git("rev-parse", branch))) {
 				t.Fatalf("successful task delivery = %+v", finished.Delivery)
@@ -64,7 +65,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			if _, err := os.Stat(workspace); !os.IsNotExist(err) {
 				t.Fatalf("delivered worktree still exists: %v", err)
 			}
-			var subject approvalSubject
+			var subject tasks.Subject[workflows.StepEvidence]
 			if err := json.Unmarshal(approval.Subject, &subject); err != nil {
 				t.Fatal(err)
 			}

@@ -13,8 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	gitworkspace "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
 )
 
@@ -22,9 +23,9 @@ func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 	d := startDaemonTest(t)
 	revision := d.publish(t, "none", "demo", "Implement the request.")
 	first := d.submit(t, "first", "first request")
-	first = d.awaitTask(t, first.ID, domain.AwaitingApproval)
+	first = d.awaitTask(t, first.ID, tasks.AwaitingApproval)
 	pending := d.pendingApproval(t, first.ID)
-	var subject approvalSubject
+	var subject tasks.Subject[workflows.StepEvidence]
 	if err := json.Unmarshal(pending.Subject, &subject); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 	if second.Seq <= first.Seq {
 		t.Fatalf("first seq = %d, second seq = %d", first.Seq, second.Seq)
 	}
-	d.awaitTask(t, second.ID, domain.Queued)
+	d.awaitTask(t, second.ID, tasks.Queued)
 	events := d.events(t, second.ID)
 	if len(events) != 1 || events[0].Kind != "queued" {
 		t.Fatalf("events for blocked task = %+v", events)
@@ -47,11 +48,11 @@ func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 
 	d.call(t, http.MethodPost, "/approvals/"+pending.ID,
 		decisionRequest{Approve: true, Hash: pending.Hash}, http.StatusOK, nil)
-	done := d.awaitTask(t, first.ID, domain.Succeeded)
+	done := d.awaitTask(t, first.ID, tasks.Succeeded)
 	if done.Delivery != nil || done.Reason != "no changes to deliver" {
 		t.Fatalf("unchanged task = %+v", done)
 	}
-	d.awaitTask(t, second.ID, domain.AwaitingApproval)
+	d.awaitTask(t, second.ID, tasks.AwaitingApproval)
 	events = d.events(t, first.ID)
 	var firstSucceeded int64
 	var firstAttempts int
@@ -93,7 +94,7 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	}
 	initial := d.publish(t, "none", "demo", "Initial instructions.")
 	first := d.submit(t, "stable", "original")
-	d.awaitTask(t, first.ID, domain.AwaitingApproval)
+	d.awaitTask(t, first.ID, tasks.AwaitingApproval)
 	next := d.publish(t, initial.ID, "replacement", "Updated instructions.")
 	if next.ID == initial.ID {
 		t.Fatalf("publishing different configuration retained revision %q", next.ID)
@@ -104,7 +105,7 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	if problem.Code != "REVISION_CONFLICT" {
 		t.Fatalf("stale apply code = %q", problem.Code)
 	}
-	var active domain.Revision
+	var active tasks.Revision
 	d.call(t, http.MethodGet, "/config", nil, http.StatusOK, &active)
 	if active.ID != next.ID {
 		t.Fatalf("active revision = %q, want %q", active.ID, next.ID)
@@ -119,10 +120,10 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	if problem.Code != "IDEMPOTENCY_CONFLICT" {
 		t.Fatalf("changed request code = %q", problem.Code)
 	}
-	var tasks []domain.Task
-	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &tasks)
-	if len(tasks) != 1 || tasks[0].ID != first.ID {
-		t.Fatalf("admitted tasks = %+v", tasks)
+	var listed []tasks.Task
+	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &listed)
+	if len(listed) != 1 || listed[0].ID != first.ID {
+		t.Fatalf("admitted listed = %+v", listed)
 	}
 }
 
@@ -130,7 +131,7 @@ func TestDaemonDeniesApprovalAfterWorkspaceChanges(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Implement the request.")
 	task := d.submit(t, "evidence", "review this work")
-	d.awaitTask(t, task.ID, domain.AwaitingApproval)
+	d.awaitTask(t, task.ID, tasks.AwaitingApproval)
 	approval := d.pendingApproval(t, task.ID)
 	path := filepath.Join(d.state, "workspaces", task.ID, "README.md")
 	if err := os.WriteFile(path, []byte("changed after review\n"), 0o600); err != nil {
@@ -142,7 +143,7 @@ func TestDaemonDeniesApprovalAfterWorkspaceChanges(t *testing.T) {
 	if problem.Code != "EVIDENCE_CHANGED" {
 		t.Fatalf("changed evidence code = %q", problem.Code)
 	}
-	var stored domain.Approval
+	var stored tasks.Approval
 	d.call(t, http.MethodGet, "/approvals/"+approval.ID, nil, http.StatusOK, &stored)
 	if stored.State == "approved" {
 		t.Fatalf("stale approval accepted: %+v", stored)
@@ -280,9 +281,9 @@ func (d *daemonTestClient) manifest(t *testing.T, workflow, instructions string)
 	return data
 }
 
-func (d *daemonTestClient) publish(t *testing.T, expected, workflow, instructions string) domain.Revision {
+func (d *daemonTestClient) publish(t *testing.T, expected, workflow, instructions string) tasks.Revision {
 	t.Helper()
-	var revision domain.Revision
+	var revision tasks.Revision
 	d.call(t, http.MethodPost, "/config",
 		publishRequest{Expected: expected, Confirm: true, Config: d.manifest(t, workflow, instructions)},
 		http.StatusOK, &revision)
@@ -292,13 +293,13 @@ func (d *daemonTestClient) publish(t *testing.T, expected, workflow, instruction
 	return revision
 }
 
-func (d *daemonTestClient) submit(t *testing.T, key, issue string) domain.Task {
+func (d *daemonTestClient) submit(t *testing.T, key, issue string) tasks.Task {
 	t.Helper()
 	inputs, err := json.Marshal(map[string]string{"issue": issue})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var task domain.Task
+	var task tasks.Task
 	d.call(t, http.MethodPost, "/tasks", submitRequest{Workflow: "demo", Project: "sandbox", Key: key, Inputs: inputs},
 		http.StatusOK, &task)
 	if task.ID == "" {
@@ -307,18 +308,18 @@ func (d *daemonTestClient) submit(t *testing.T, key, issue string) domain.Task {
 	return task
 }
 
-func (d *daemonTestClient) awaitTask(t *testing.T, id, status string) domain.Task {
+func (d *daemonTestClient) awaitTask(t *testing.T, id string, status tasks.Status) tasks.Task {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	var task domain.Task
+	var task tasks.Task
 	for time.Now().Before(deadline) {
-		task = domain.Task{}
+		task = tasks.Task{}
 		d.call(t, http.MethodGet, "/tasks/"+id, nil, http.StatusOK, &task)
 		if task.Status == status {
 			return task
 		}
 		switch task.Status {
-		case domain.Succeeded, domain.Failed, domain.Cancelled, domain.Interrupted:
+		case tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted:
 			t.Fatalf("task %s terminated as %s while waiting for %s: %s", id, task.Status, status, task.Reason)
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -327,9 +328,9 @@ func (d *daemonTestClient) awaitTask(t *testing.T, id, status string) domain.Tas
 	return task
 }
 
-func (d *daemonTestClient) pendingApproval(t *testing.T, id string) domain.Approval {
+func (d *daemonTestClient) pendingApproval(t *testing.T, id string) tasks.Approval {
 	t.Helper()
-	var approvals []domain.Approval
+	var approvals []tasks.Approval
 	d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &approvals)
 	if len(approvals) != 1 || approvals[0].TaskID != id || approvals[0].State != "pending" {
 		t.Fatalf("pending approvals for %s = %+v", id, approvals)
@@ -337,9 +338,9 @@ func (d *daemonTestClient) pendingApproval(t *testing.T, id string) domain.Appro
 	return approvals[0]
 }
 
-func (d *daemonTestClient) events(t *testing.T, id string) []domain.Event {
+func (d *daemonTestClient) events(t *testing.T, id string) []tasks.Event {
 	t.Helper()
-	var events []domain.Event
+	var events []tasks.Event
 	d.call(t, http.MethodGet, "/tasks/"+id+"/events", nil, http.StatusOK, &events)
 	return events
 }

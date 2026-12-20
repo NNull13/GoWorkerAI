@@ -1,0 +1,89 @@
+package workflows
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"slices"
+)
+
+// Authority returns the digest of the permissions and gates for one workflow
+// on one project. It reports false if the workflow cannot run on the project.
+func Authority(cat Catalog, project, workflow string) (string, bool) {
+	p, ok := cat.Projects[project]
+	if !ok {
+		return "", false
+	}
+	w, ok := cat.Workflows[workflow]
+	if !ok || !w.AllowsProject(project) {
+		return "", false
+	}
+	fields := []any{projectAuthority(p), struct {
+		Timeout string `json:"timeout,omitempty"`
+	}{cat.ApprovalTimeout.String()}}
+	for _, step := range w.Steps {
+		fields = append(fields, step.ID, step.Kind, step.Profile, step.From, step.Of)
+		if step.Profile != "" {
+			profile, ok := cat.Profiles[step.Profile]
+			if !ok {
+				return "", false
+			}
+			fields = append(fields, profileAuthority(profile))
+		}
+	}
+	data, _ := json.Marshal(fields)
+	return fmt.Sprintf("%x", sha256.Sum256(data)), true
+}
+
+// Keep the original JSON field order, omission rules, and duration strings.
+// Stored approval subjects must still match after a daemon upgrade.
+type authorityCommand struct {
+	Argv    []string `json:"argv,omitempty"`
+	Timeout string   `json:"timeout,omitempty"`
+}
+
+func projectAuthority(p Project) any {
+	value := struct {
+		Root  string           `json:"root"`
+		Check authorityCommand `json:"check,omitzero"`
+	}{Root: p.Root}
+	if len(p.Check.Argv) > 0 {
+		value.Check = authorityCommand{p.Check.Argv, p.Check.Timeout.String()}
+	}
+	return value
+}
+
+func profileAuthority(p Profile) []any {
+	native := struct {
+		Shell string `json:"shell,omitempty"`
+	}{p.Shell}
+	return []any{p.Adapter, p.Executable, native, p.Isolation}
+}
+
+// AuthorityChanges lists new or changed project, profile, and workflow authority.
+func AuthorityChanges(prior, next Catalog) []string {
+	changes := make([]string, 0)
+	for id, p := range next.Projects {
+		old, ok := prior.Projects[id]
+		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || !slices.Equal(old.Check.Argv, p.Check.Argv) {
+			changes = append(changes, "project/"+id)
+		}
+	}
+	for id, p := range next.Profiles {
+		old, ok := prior.Profiles[id]
+		if !ok || old.Adapter != p.Adapter || old.Executable != p.Executable || old.Shell != p.Shell || old.Isolation != p.Isolation {
+			changes = append(changes, "profile/"+id)
+		}
+	}
+	for id, w := range next.Workflows {
+		for _, project := range w.Projects {
+			before, _ := Authority(prior, project, id)
+			after, _ := Authority(next, project, id)
+			if before != after {
+				changes = append(changes, "workflow/"+id+"/"+project)
+			}
+		}
+	}
+	slices.Sort(changes)
+	return changes
+}

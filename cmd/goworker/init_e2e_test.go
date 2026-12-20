@@ -9,16 +9,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // initAndLoad runs init in root and loads the manifest it wrote.
-func initAndLoad(t *testing.T, root string) config.Config {
+func initAndLoad(t *testing.T, root string) workflows.Catalog {
 	t.Helper()
 	if err := initCommand(context.Background(), []string{"--dir", root}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	cfg, err := config.Load(filepath.Join(root, defaultManifestName), manifestAdapters())
+	cfg, err := manifest.Load(filepath.Join(root, defaultManifestName), manifestAdapters())
 	if err != nil {
 		t.Fatalf("generated manifest does not validate: %v", err)
 	}
@@ -131,7 +132,7 @@ func TestInitForceReplacesAtomically(t *testing.T) {
 	if after.Mode().Perm() != before.Mode().Perm() {
 		t.Errorf("mode = %v, want preserved %v", after.Mode().Perm(), before.Mode().Perm())
 	}
-	if _, err := config.Load(path, manifestAdapters()); err != nil {
+	if _, err := manifest.Load(path, manifestAdapters()); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(root)

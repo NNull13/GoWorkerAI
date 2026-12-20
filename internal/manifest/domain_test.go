@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"crypto/sha256"
@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain/workflow"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func TestCatalogMapsConfig(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCatalogMapsConfig(t *testing.T) {
 	}
 
 	dev := cat.Profiles["dev"]
-	want := workflow.Profile{
+	want := workflows.Profile{
 		ID: "dev", Adapter: adapterCodex, Instructions: "Fix the bug.",
 		Timeout: DefaultProfileTimeout, Isolation: IsolationNone, Shell: ShellReadOnly,
 		Executable: "/usr/local/bin/codex",
@@ -55,19 +55,19 @@ func TestCatalogMapsConfig(t *testing.T) {
 	if !reflect.DeepEqual(names, []string{"dry_run", "issue", "mode", "priority"}) {
 		t.Errorf("inputs not sorted by name: %v", names)
 	}
-	if in := fix.Inputs[1]; in.Type != workflow.InputString || !in.Required || in.MaxBytes != 32 {
+	if in := fix.Inputs[1]; in.Type != workflows.InputString || !in.Required || in.MaxBytes != 32 {
 		t.Errorf("issue input = %+v", in)
 	}
 	if len(fix.Steps) != 4 {
 		t.Fatalf("steps = %d", len(fix.Steps))
 	}
-	if s := fix.Steps[2]; s.Kind != workflow.StepAgent || s.Profile != "fake" || !reflect.DeepEqual(s.From, []string{"implement", "test"}) {
+	if s := fix.Steps[2]; s.Kind != workflows.StepAgent || s.Profile != "fake" || !reflect.DeepEqual(s.From, []string{"implement", "test"}) {
 		t.Errorf("step 2 = %+v", s)
 	}
-	if s, i, ok := fix.Step("review"); !ok || i != 3 || s.Kind != workflow.StepApproval || len(s.Of) != 2 {
+	if s, i, ok := fix.Step("review"); !ok || i != 3 || s.Kind != workflows.StepApproval || len(s.Of) != 2 {
 		t.Errorf("review step = %+v, %d, %v", s, i, ok)
 	}
-	if fix.Steps[1].Kind != workflow.StepCheck {
+	if fix.Steps[1].Kind != workflows.StepCheck {
 		t.Errorf("step 1 kind = %q", fix.Steps[1].Kind)
 	}
 }
@@ -89,10 +89,10 @@ func TestCatalogAppliesDefaultsAndDoesNotAlias(t *testing.T) {
 }
 
 func TestCatalogRejectsMalformedDurations(t *testing.T) {
-	tests := map[string]func(*Config){
-		"approvals": func(c *Config) { c.Approvals.Timeout = "soon" },
-		"profile":   func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "soon" }) },
-		"check": func(c *Config) {
+	tests := map[string]func(*configDTO){
+		"approvals": func(c *configDTO) { c.Approvals.Timeout = "soon" },
+		"profile":   func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "soon" }) },
+		"check": func(c *configDTO) {
 			p := c.Projects["backend"]
 			p.Check.Timeout = "soon"
 			c.Projects["backend"] = p
@@ -178,19 +178,19 @@ func TestAdapterErrorMessages(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		adapters Adapters
-		edit     func(*Config)
+		edit     func(*configDTO)
 		path     string
 		code     string
 		want     string
 	}{
-		{"codex without shell", testAdapters, func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = ShellNone }) },
+		{"codex without shell", testAdapters, func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = ShellNone }) },
 			"profiles.dev.native.shell", CodeUnsupported, `cannot run without a shell; use "read-only" or "workspace"`},
-		{"command with workspace", testAdapters, func(c *Config) {
+		{"command with workspace", testAdapters, func(c *configDTO) {
 			editProfile(c, "fake", func(p *Profile) { p.Adapter = "command"; p.Native.Shell = ShellWorkspace })
 		}, "profiles.fake.native.shell", CodeUnsupported, `does not support shell mode "workspace"; use "none"`},
-		{"unknown adapter", Adapters{{Name: adapterFake, DefaultShell: ShellNone}}, func(*Config) {},
+		{"unknown adapter", Adapters{{Name: adapterFake, DefaultShell: ShellNone}}, func(*configDTO) {},
 			"profiles.dev.adapter", CodeUnknownAdapter, `want one of "fake"`},
-		{"no adapters", nil, func(*Config) {}, "profiles.dev.adapter", CodeUnknownAdapter, "no adapters are configured"},
+		{"no adapters", nil, func(*configDTO) {}, "profiles.dev.adapter", CodeUnknownAdapter, "no adapters are configured"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := validConfig()

@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/config"
-	"github.com/NNull13/GoWorkerAI/internal/domain"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files in testdata")
@@ -18,13 +19,13 @@ var updateGolden = flag.Bool("update", false, "rewrite golden files in testdata"
 // authority stored by one build must keep matching in the next. A change to
 // any golden file is a deliberate, changelogged behavior change.
 
-func goldenConfig(t *testing.T) config.Config {
+func goldenConfig(t *testing.T) workflows.Catalog {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Parse(data, testAdapters())
+	cfg, err := manifest.Parse(data, testAdapters())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,18 +50,18 @@ func checkGolden(t *testing.T, name, got string) {
 }
 
 func TestGoldenAuthorityHash(t *testing.T) {
-	got, ok := authority(goldenConfig(t), domain.Task{Workflow: "demo", Project: "sandbox"})
+	got, ok := workflows.Authority(goldenConfig(t), "sandbox", "demo")
 	if !ok {
 		t.Fatal("authority absent for the fixture task")
 	}
 	checkGolden(t, "authority.golden", got)
 }
 
-func fixtureSubject(snapshot string) approvalSubject {
-	return approvalSubject{
+func fixtureSubject(snapshot string) tasks.Subject[workflows.StepEvidence] {
+	return tasks.Subject[workflows.StepEvidence]{
 		Policy:   "policy-fixture",
 		Snapshot: snapshot,
-		Evidence: []stepEvidence{
+		Evidence: []workflows.StepEvidence{
 			{Step: "implement", Snapshot: "snap-1", Report: "/state/artifacts/t1/implement.diff", Log: "/state/artifacts/t1/implement.log", Output: "done"},
 			{Step: "check", Snapshot: snapshot, Report: "/state/artifacts/t1/check.diff", Log: "/state/artifacts/t1/check.log"},
 		},

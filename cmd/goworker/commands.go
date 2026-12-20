@@ -16,7 +16,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
-	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // runCommand dispatches one CLI command. globals holds the global flags the
@@ -59,7 +60,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
 		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
 	}
-	cfg, err := config.Load(args[1], manifestAdapters())
+	payload, err := manifest.LoadSnapshot(args[1], manifestAdapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -74,10 +75,6 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	yes := flags.Bool("yes", false, "confirm reviewed authority changes")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
-	}
-	payload, err := cfg.Canonical(manifestAdapters())
-	if err != nil {
-		return usage(err.Error())
 	}
 	if *expect == "current" {
 		if *expect, err = currentRevision(ctx, c); err != nil {
@@ -227,7 +224,7 @@ func printDelivery(ctx context.Context, c *client.Client, task client.Task) {
 	if err != nil || revision.ID != task.Revision {
 		return
 	}
-	cfg, err := config.Parse(revision.Data, manifestAdapters())
+	cfg, err := manifest.Parse(revision.Data, manifestAdapters())
 	if err != nil {
 		return
 	}
@@ -306,15 +303,15 @@ func watch(ctx context.Context, c *client.Client, id string) error {
 }
 
 func doctor(ctx context.Context, c *client.Client, args []string) error {
-	var cfg config.Config
+	var cfg workflows.Catalog
 	var err error
 	if len(args) == 1 {
-		cfg, err = config.Load(args[0], manifestAdapters())
+		cfg, err = manifest.Load(args[0], manifestAdapters())
 	} else {
 		var active client.Revision
 		active, err = c.GetConfig(ctx)
 		if err == nil {
-			cfg, err = config.Parse(active.Data, manifestAdapters())
+			cfg, err = manifest.Parse(active.Data, manifestAdapters())
 		}
 	}
 	if err != nil {

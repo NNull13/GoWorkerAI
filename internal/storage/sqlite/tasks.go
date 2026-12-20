@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/google/uuid"
 )
 
@@ -16,29 +16,29 @@ const taskColumns = "id, seq, revision, workflow, project, inputs, status, step,
 
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
-func (s *Store) Existing(ctx context.Context, key, signature string) (domain.Task, error) {
+func (s *Store) Existing(ctx context.Context, key, signature string) (tasks.Task, error) {
 	return existing(ctx, s.db, key, signature)
 }
 
-func existing(ctx context.Context, db taskQueryer, key, signature string) (domain.Task, error) {
+func existing(ctx context.Context, db taskQueryer, key, signature string) (tasks.Task, error) {
 	if key == "" {
-		return domain.Task{}, storage.ErrNotFound
+		return tasks.Task{}, storage.ErrNotFound
 	}
 	var gotSignature string
 	task, err := scanTask(db.QueryRowContext(ctx, "SELECT "+taskColumns+", signature FROM tasks WHERE request_key = ?", key), &gotSignature)
 	if err != nil {
-		return domain.Task{}, err
+		return tasks.Task{}, err
 	}
 	if signature != gotSignature {
-		return domain.Task{}, fmt.Errorf("%w: idempotency key already belongs to a different request", storage.ErrConflict)
+		return tasks.Task{}, fmt.Errorf("%w: idempotency key already belongs to a different request", storage.ErrConflict)
 	}
 	task.Deduplicated = true
 	return task, nil
 }
 
 // Submit deduplicates before checking the active revision and queues a new request atomically.
-func (s *Store) Submit(ctx context.Context, revision string, request storage.Request) (domain.Task, error) {
-	var task domain.Task
+func (s *Store) Submit(ctx context.Context, revision string, request storage.Request) (tasks.Task, error) {
+	var task tasks.Task
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var err error
 		task, err = existing(ctx, tx, request.Key, request.Signature)
@@ -66,43 +66,43 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		if err != nil {
 			return err
 		}
-		return record(ctx, tx, task, domain.Queued, nil)
+		return record(ctx, tx, task, tasks.EventKind(tasks.Queued), nil)
 	})
 	if err != nil {
-		return domain.Task{}, err
+		return tasks.Task{}, err
 	}
 	return task, nil
 }
 
 // Get returns a task by ID.
-func (s *Store) Get(ctx context.Context, id string) (domain.Task, error) {
+func (s *Store) Get(ctx context.Context, id string) (tasks.Task, error) {
 	return getTask(ctx, s.db, id)
 }
 
-func getTask(ctx context.Context, db taskQueryer, id string) (domain.Task, error) {
+func getTask(ctx context.Context, db taskQueryer, id string) (tasks.Task, error) {
 	return scanTask(db.QueryRowContext(ctx, "SELECT "+taskColumns+" FROM tasks WHERE id = ?", id))
 }
 
-func scanTask(row scanner, extra ...any) (domain.Task, error) {
-	var task domain.Task
+func scanTask(row scanner, extra ...any) (tasks.Task, error) {
+	var task tasks.Task
 	var branch, commit sql.NullString
 	fields := []any{&task.ID, &task.Seq, &task.Revision, &task.Workflow, &task.Project,
 		&task.Inputs, &task.Status, &task.Step, &task.AttemptID, &task.Reason, &branch, &commit}
 	err := row.Scan(append(fields, extra...)...)
 	if branch.Valid && commit.Valid {
-		task.Delivery = &domain.Delivery{Branch: branch.String, Commit: commit.String}
+		task.Delivery = &tasks.Delivery{Branch: branch.String, Commit: commit.String}
 	}
 	return task, findError(err)
 }
 
 // List returns all tasks ordered by FIFO sequence number.
-func (s *Store) List(ctx context.Context) ([]domain.Task, error) {
+func (s *Store) List(ctx context.Context) ([]tasks.Task, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks ORDER BY seq")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	tasks := []domain.Task{}
+	tasks := []tasks.Task{}
 	for rows.Next() {
 		task, err := scanTask(rows)
 		if err != nil {
@@ -114,8 +114,8 @@ func (s *Store) List(ctx context.Context) ([]domain.Task, error) {
 }
 
 // Claim opens an attempt for ready work or the oldest queued task if the slot is free.
-func (s *Store) Claim(ctx context.Context) (domain.Task, error) {
-	var task domain.Task
+func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
+	var task tasks.Task
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var paused bool
 		if err := tx.QueryRowContext(ctx, "SELECT paused FROM hub").Scan(&paused); err != nil {
@@ -144,22 +144,22 @@ func (s *Store) Claim(ctx context.Context) (domain.Task, error) {
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'running', attempt_id = ? WHERE id = ?", task.AttemptID, task.ID); err != nil {
 			return err
 		}
-		task.Status = domain.Running
-		return recordFields(ctx, tx, task, domain.Running, map[string]string{"attempt_id": task.AttemptID})
+		task.Status = tasks.Running
+		return recordFields(ctx, tx, task, tasks.EventKind(tasks.Running), map[string]string{"attempt_id": task.AttemptID})
 	})
 	if err != nil {
-		return domain.Task{}, err
+		return tasks.Task{}, err
 	}
 	return task, nil
 }
 
-func ownedTask(ctx context.Context, tx *sql.Tx, id, attempt string) (domain.Task, error) {
+func ownedTask(ctx context.Context, tx *sql.Tx, id, attempt string) (tasks.Task, error) {
 	task, err := getTask(ctx, tx, id)
 	if err != nil {
-		return domain.Task{}, err
+		return tasks.Task{}, err
 	}
 	if attempt == "" || task.AttemptID != attempt {
-		return domain.Task{}, fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+		return tasks.Task{}, fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
 	}
 	return task, nil
 }
@@ -171,7 +171,7 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.R
 		if err != nil {
 			return err
 		}
-		if task.Status == domain.Cancelling {
+		if task.Status == tasks.Cancelling {
 			return storage.ErrCancelRequested
 		}
 		if !json.Valid(evidence) {
@@ -180,15 +180,13 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.R
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET step = step + 1 WHERE id = ?", id); err != nil {
 			return err
 		}
-		return record(ctx, tx, task, "step_completed", evidence)
+		return record(ctx, tx, task, tasks.StepCompleted, evidence)
 	})
 }
 
 // Finish closes an attempt after the caller reconciles the process and workspace.
-func (s *Store) Finish(ctx context.Context, id, attempt, status, reason string, delivery domain.Delivery) error {
-	switch status {
-	case domain.Succeeded, domain.Failed, domain.Cancelled, domain.Interrupted:
-	default:
+func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery) error {
+	if !status.Terminal() {
 		return fmt.Errorf("%w: %s is not terminal", storage.ErrConflict, status)
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
@@ -196,14 +194,14 @@ func (s *Store) Finish(ctx context.Context, id, attempt, status, reason string, 
 		if err != nil {
 			return err
 		}
-		if task.Status == domain.Cancelling && status != domain.Interrupted && status != domain.Cancelled {
-			status, reason = domain.Cancelled, "cancel_requested"
+		if task.Status == tasks.Cancelling && status != tasks.Interrupted && status != tasks.Cancelled {
+			status, reason = tasks.Cancelled, "cancel_requested"
 		}
 		return finish(ctx, tx, task, status, reason, delivery)
 	})
 }
 
-func finish(ctx context.Context, tx *sql.Tx, task domain.Task, status, reason string, delivery domain.Delivery) error {
+func finish(ctx context.Context, tx *sql.Tx, task tasks.Task, status tasks.Status, reason string, delivery tasks.Delivery) error {
 	if task.AttemptID != "" {
 		if err := closeAttempt(ctx, tx, task, status); err != nil {
 			return err
@@ -214,7 +212,7 @@ func finish(ctx context.Context, tx *sql.Tx, task domain.Task, status, reason st
 		WHERE id = ?`, status, reason, delivery.Branch, delivery.Commit, task.ID); err != nil {
 		return err
 	}
-	if status == domain.Interrupted {
+	if status == tasks.Interrupted {
 		if _, err := tx.ExecContext(ctx, "UPDATE hub SET paused = 1"); err != nil {
 			return err
 		}
@@ -223,10 +221,10 @@ func finish(ctx context.Context, tx *sql.Tx, task domain.Task, status, reason st
 	if task.AttemptID != "" {
 		fields["attempt_id"] = task.AttemptID
 	}
-	return recordFields(ctx, tx, task, status, fields)
+	return recordFields(ctx, tx, task, tasks.EventKind(status), fields)
 }
 
-func closeAttempt(ctx context.Context, tx *sql.Tx, task domain.Task, outcome string) error {
+func closeAttempt(ctx context.Context, tx *sql.Tx, task tasks.Task, outcome tasks.Status) error {
 	result, err := tx.ExecContext(ctx, "UPDATE attempts SET closed_at = ?, outcome = ? WHERE id = ? AND closed_at IS NULL",
 		timestamp(), outcome, task.AttemptID)
 	if err != nil {
@@ -254,19 +252,19 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 			return err
 		}
 		switch task.Status {
-		case domain.Queued, domain.Ready:
-			return finish(ctx, tx, task, domain.Cancelled, "cancel_requested", domain.Delivery{})
-		case domain.AwaitingApproval:
+		case tasks.Queued, tasks.Ready:
+			return finish(ctx, tx, task, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
+		case tasks.AwaitingApproval:
 			approval, err := pendingApproval(ctx, tx, id)
 			if err != nil {
 				return err
 			}
-			return endApproval(ctx, tx, task, approval, domain.Cancelled, domain.Cancelled, "cancel_requested")
-		case domain.Running:
+			return endApproval(ctx, tx, task, approval, tasks.ApprovalCancelledState, tasks.Cancelled, "cancel_requested")
+		case tasks.Running:
 			if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'cancelling' WHERE id = ?", id); err != nil {
 				return err
 			}
-			return recordFields(ctx, tx, task, domain.Cancelling, map[string]string{"attempt_id": task.AttemptID})
+			return recordFields(ctx, tx, task, tasks.EventKind(tasks.Cancelling), map[string]string{"attempt_id": task.AttemptID})
 		default:
 			return fmt.Errorf("%w: cannot cancel task %s in state %s", storage.ErrConflict, id, task.Status)
 		}
@@ -285,7 +283,7 @@ func (s *Store) Recover(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return finish(ctx, tx, task, domain.Interrupted, "orphaned_attempt", domain.Delivery{})
+		return finish(ctx, tx, task, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{})
 	})
 }
 

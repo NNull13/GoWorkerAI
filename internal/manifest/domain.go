@@ -1,43 +1,45 @@
-package config
+package manifest
 
 import (
 	"fmt"
+	"maps"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain/workflow"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
-// Catalog maps c to domain types. The Config must come from Load or Parse,
+// Catalog maps c to domain types. The configDTO must come from Load or Parse,
 // or have been checked with Validate, so durations are well formed; a
 // malformed duration is returned as an error rather than guessed. Missing
 // timeouts take their defaults, as in normalization. c is not modified.
-func (c Config) Catalog() (workflow.Catalog, error) {
-	cat := workflow.Catalog{
-		Projects:  make(map[string]workflow.Project, len(c.Projects)),
-		Profiles:  make(map[string]workflow.Profile, len(c.Profiles)),
-		Workflows: make(map[string]workflow.Workflow, len(c.Workflows)),
+func (c configDTO) Catalog() (workflows.Catalog, error) {
+	cat := workflows.Catalog{
+		Executables: maps.Clone(c.Executables),
+		Projects:    make(map[string]workflows.Project, len(c.Projects)),
+		Profiles:    make(map[string]workflows.Profile, len(c.Profiles)),
+		Workflows:   make(map[string]workflows.Workflow, len(c.Workflows)),
 	}
 	var err error
 	if cat.ApprovalTimeout, err = parseDuration("approvals.timeout", c.Approvals.Timeout, DefaultApprovalTimeout); err != nil {
-		return workflow.Catalog{}, err
+		return workflows.Catalog{}, err
 	}
 
 	for _, id := range sortedKeys(c.Projects) {
 		p := c.Projects[id]
 		check, err := p.Check.domain(joinPath(joinPath("projects", id), "check"))
 		if err != nil {
-			return workflow.Catalog{}, err
+			return workflows.Catalog{}, err
 		}
-		cat.Projects[id] = workflow.Project{ID: id, Root: p.Root, Check: check}
+		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, Check: check}
 	}
 
 	for _, id := range sortedKeys(c.Profiles) {
 		p := c.Profiles[id]
 		timeout, err := parseDuration(joinPath(joinPath("profiles", id), "timeout"), p.Timeout, DefaultProfileTimeout)
 		if err != nil {
-			return workflow.Catalog{}, err
+			return workflows.Catalog{}, err
 		}
-		cat.Profiles[id] = workflow.Profile{
+		cat.Profiles[id] = workflows.Profile{
 			ID:           id,
 			Adapter:      p.Adapter,
 			Model:        p.Model,
@@ -55,33 +57,33 @@ func (c Config) Catalog() (workflow.Catalog, error) {
 	return cat, nil
 }
 
-func (cmd Command) domain(path string) (workflow.Command, error) {
+func (cmd Command) domain(path string) (workflows.Command, error) {
 	if len(cmd.Argv) == 0 {
-		return workflow.Command{}, nil
+		return workflows.Command{}, nil
 	}
 	timeout, err := parseDuration(joinPath(path, "timeout"), cmd.Timeout, DefaultCheckTimeout)
 	if err != nil {
-		return workflow.Command{}, err
+		return workflows.Command{}, err
 	}
-	return workflow.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout}, nil
+	return workflows.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout}, nil
 }
 
-func (w Workflow) domain(id string) workflow.Workflow {
-	out := workflow.Workflow{ID: id, Projects: cloneStrings(w.Projects)}
+func (w Workflow) domain(id string) workflows.Workflow {
+	out := workflows.Workflow{ID: id, Projects: cloneStrings(w.Projects)}
 	for _, name := range sortedKeys(w.Inputs) {
 		in := w.Inputs[name]
-		out.Inputs = append(out.Inputs, workflow.Input{
+		out.Inputs = append(out.Inputs, workflows.Input{
 			Name:     name,
-			Type:     workflow.InputType(in.Type),
+			Type:     workflows.InputType(in.Type),
 			Required: in.Required,
 			MaxBytes: in.MaxBytes,
 			Enum:     cloneStrings(in.Enum),
 		})
 	}
 	for _, s := range w.Steps {
-		out.Steps = append(out.Steps, workflow.Step{
+		out.Steps = append(out.Steps, workflows.Step{
 			ID:      s.ID,
-			Kind:    workflow.StepKind(s.Type),
+			Kind:    workflows.StepKind(s.Type),
 			Profile: s.Profile,
 			Prompt:  s.Prompt,
 			From:    cloneStrings(s.From),

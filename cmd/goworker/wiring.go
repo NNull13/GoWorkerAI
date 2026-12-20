@@ -8,9 +8,10 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
-	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/daemon"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	gitworkspace "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
 )
 
@@ -38,7 +39,7 @@ func daemonDeps(stateDir string) daemon.Deps {
 func newRegistry() *agents.Registry {
 	return agents.NewRegistry(
 		agents.Entry{
-			Spec: agents.Spec{Name: agents.Fake, Manifest: true, DefaultShell: config.ShellNone},
+			Spec: agents.Spec{Name: agents.Fake, Manifest: true, DefaultShell: workflows.ShellNone},
 			New:  func(agents.Options) (agents.Agent, error) { return fake.New(fake.Config{}), nil },
 		},
 		agents.Entry{
@@ -54,8 +55,8 @@ func newRegistry() *agents.Registry {
 			Spec: agents.Spec{
 				Name:              agents.Codex,
 				Manifest:          true,
-				DefaultShell:      config.ShellReadOnly,
-				Shells:            []string{config.ShellReadOnly, config.ShellWorkspace},
+				DefaultShell:      workflows.ShellReadOnly,
+				Shells:            []string{workflows.ShellReadOnly, workflows.ShellWorkspace},
 				AcceptsExecutable: true,
 			},
 			New: func(o agents.Options) (agents.Agent, error) {
@@ -70,8 +71,8 @@ func newRegistry() *agents.Registry {
 			Spec: agents.Spec{
 				Name:              claude.Name,
 				Manifest:          true,
-				DefaultShell:      config.ShellReadOnly,
-				Shells:            []string{config.ShellReadOnly},
+				DefaultShell:      workflows.ShellReadOnly,
+				Shells:            []string{workflows.ShellReadOnly},
 				AcceptsExecutable: true,
 			},
 			New: func(o agents.Options) (agents.Agent, error) {
@@ -87,10 +88,10 @@ func newRegistry() *agents.Registry {
 
 // manifestAdapters converts the agents manifests may name to the form that
 // manifest validation expects.
-func manifestAdapters() config.Adapters {
-	var out config.Adapters
+func manifestAdapters() manifest.Adapters {
+	var out manifest.Adapters
 	for _, s := range newRegistry().Specs() {
-		out = append(out, config.Adapter{
+		out = append(out, manifest.Adapter{
 			Name:              s.Name,
 			DefaultShell:      s.DefaultShell,
 			Shells:            s.Shells,

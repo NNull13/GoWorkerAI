@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"bytes"
@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // APIVersion is the only manifest version this package understands.
@@ -14,13 +16,13 @@ const APIVersion = "goworker/v1"
 
 // IsolationNone runs agents directly in the project workspace. It is the
 // only isolation mode in the MVP and is acceptable for trusted manual use.
-const IsolationNone = "none"
+const IsolationNone = workflows.IsolationNone
 
 // Native shell modes.
 const (
-	ShellNone      = "none"
-	ShellReadOnly  = "read-only"
-	ShellWorkspace = "workspace"
+	ShellNone      = workflows.ShellNone
+	ShellReadOnly  = workflows.ShellReadOnly
+	ShellWorkspace = workflows.ShellWorkspace
 )
 
 // Step types.
@@ -39,19 +41,18 @@ const (
 
 // Size limits. Byte limits count encoded UTF-8 bytes.
 const (
-	MaxManifestBytes      = 1 << 20  // manifest file read by Load
-	MaxSnapshotBytes      = 16 << 20 // snapshot accepted by Parse
-	MaxInstructionsBytes  = 64 << 10 // inline or materialized instructions
-	MaxPromptBytes        = 16 << 10 // per-step prompt
-	MaxModelBytes         = 256
-	MaxEntries            = 128 // projects, profiles or workflows
-	MaxArgs               = 256
-	MaxArgBytes           = 4 << 10
-	MaxSteps              = 64
-	MaxInputs             = 64
-	MaxEnum               = 256
-	MaxInputBytes         = 64 << 10 // upper bound for Input.MaxBytes
-	MaxInputsPayloadBytes = 1 << 20  // whole payload given to ValidateInputs
+	MaxManifestBytes     = 1 << 20  // manifest file read by Load
+	MaxSnapshotBytes     = 16 << 20 // snapshot accepted by Parse
+	MaxInstructionsBytes = 64 << 10 // inline or materialized instructions
+	MaxPromptBytes       = 16 << 10 // per-step prompt
+	MaxModelBytes        = 256
+	MaxEntries           = 128 // projects, profiles or workflows
+	MaxArgs              = 256
+	MaxArgBytes          = 4 << 10
+	MaxSteps             = 64
+	MaxInputs            = 64
+	MaxEnum              = 256
+	MaxInputBytes        = 64 << 10 // upper bound for Input.MaxBytes
 )
 
 // Duration bounds and defaults.
@@ -64,9 +65,9 @@ const (
 	DefaultApprovalTimeout = 24 * time.Hour
 )
 
-// Config is an operator manifest. Projects, profiles and workflows are keyed
+// configDTO is an operator manifest. Projects, profiles and workflows are keyed
 // by their IDs.
-type Config struct {
+type configDTO struct {
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
 
 	// Executables optionally binds an adapter type to an absolute executable
@@ -160,20 +161,41 @@ type Approvals struct {
 	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 }
 
-// Parse decodes a JSON snapshot, typically produced by Canonical, and
-// returns it normalized and validated. Unlike Load it never reads files, so
-// every instructions_file must already be materialized.
-func Parse(data []byte, adapters Adapters) (Config, error) {
+// Parse validates a JSON snapshot and returns its normalized workflow catalog.
+// It reads only the snapshot bytes, which must already embed the instructions.
+func Parse(data []byte, adapters Adapters) (workflows.Catalog, error) {
+	c, err := parse(data, adapters)
+	if err != nil {
+		return workflows.Catalog{}, err
+	}
+	return c.Catalog()
+}
+
+// ParseSnapshot returns the catalog and canonical bytes for publication.
+func ParseSnapshot(data []byte, adapters Adapters) (workflows.Catalog, []byte, error) {
+	c, err := parse(data, adapters)
+	if err != nil {
+		return workflows.Catalog{}, nil, err
+	}
+	cat, err := c.Catalog()
+	if err != nil {
+		return workflows.Catalog{}, nil, err
+	}
+	snapshot, err := marshalCanonical(c)
+	return cat, snapshot, err
+}
+
+func parse(data []byte, adapters Adapters) (configDTO, error) {
 	if len(data) > MaxSnapshotBytes {
-		return Config{}, newErrors(CodeTooLarge, "", "snapshot exceeds %d bytes", MaxSnapshotBytes)
+		return configDTO{}, newErrors(CodeTooLarge, "", "snapshot exceeds %d bytes", MaxSnapshotBytes)
 	}
 	c, err := decode(data, formatJSON)
 	if err != nil {
-		return Config{}, err
+		return configDTO{}, err
 	}
 	c = c.normalized(adapters)
 	if err := c.validateSnapshot(adapters); err != nil {
-		return Config{}, err
+		return configDTO{}, err
 	}
 	return c, nil
 }
@@ -181,7 +203,7 @@ func Parse(data []byte, adapters Adapters) (Config, error) {
 // Canonical returns the canonical JSON snapshot of c, described in the
 // package documentation. It fails if c is invalid or still references an
 // instructions file. c itself is not modified.
-func (c Config) Canonical(adapters Adapters) ([]byte, error) {
+func (c configDTO) Canonical(adapters Adapters) ([]byte, error) {
 	n := c.normalized(adapters)
 	if err := n.validateSnapshot(adapters); err != nil {
 		return nil, err
@@ -191,7 +213,7 @@ func (c Config) Canonical(adapters Adapters) ([]byte, error) {
 
 // validateSnapshot validates a normalized config that must be
 // self-contained.
-func (c Config) validateSnapshot(adapters Adapters) error {
+func (c configDTO) validateSnapshot(adapters Adapters) error {
 	var errs Errors
 	c.validate(&errs, adapters)
 	for _, id := range sortedKeys(c.Profiles) {
@@ -216,8 +238,8 @@ func marshalCanonical(v any) ([]byte, error) {
 // normalized returns a deep copy of c with defaults applied, durations and
 // paths in canonical form and empty collections dropped. Values that cannot
 // be normalized are kept as written so that validation reports them.
-func (c Config) normalized(adapters Adapters) Config {
-	n := Config{
+func (c configDTO) normalized(adapters Adapters) configDTO {
+	n := configDTO{
 		APIVersion: c.APIVersion,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
 	}

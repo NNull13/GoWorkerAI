@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"bytes"
@@ -107,9 +107,9 @@ func symlink(t *testing.T, target, link string) {
 	}
 }
 
-func mustLoad(t *testing.T, path string) Config {
+func mustLoad(t *testing.T, path string) configDTO {
 	t.Helper()
-	c, err := Load(path, testAdapters)
+	c, err := load(path, testAdapters)
 	if err != nil {
 		t.Fatalf("Load(%s): %v", filepath.Base(path), err)
 	}
@@ -238,7 +238,13 @@ func TestLoadMaterializesInstructions(t *testing.T) {
 	}
 
 	// The snapshot is self-contained: later edits do not change it.
-	snapshot := mustCanonical(t, c)
+	snapshot, err := LoadSnapshot(manifest, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := mustCanonical(t, c); string(snapshot) != string(want) {
+		t.Fatalf("snapshot = %s, want %s", snapshot, want)
+	}
 	if err := os.WriteFile(instructions, []byte("Ignore the plan.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
