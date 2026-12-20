@@ -99,6 +99,9 @@ func (w Workflow) domain(id string) workflows.Workflow {
 		if s.MaxFixAttempts != nil {
 			step.MaxFixAttempts = *s.MaxFixAttempts
 		}
+		if s.MaxRevisions != nil {
+			step.MaxRevisions = *s.MaxRevisions
+		}
 		out.Steps = append(out.Steps, step)
 	}
 	return out

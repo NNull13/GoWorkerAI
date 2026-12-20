@@ -14,3 +14,24 @@ func TestWorkflowLookups(t *testing.T) {
 		t.Error("AllowsProject mismatch")
 	}
 }
+
+func TestApprovalRevisions(t *testing.T) {
+	if got := (Step{}).RevisionLimit(); got != DefaultMaxRevisions {
+		t.Errorf("default RevisionLimit = %d, want %d", got, DefaultMaxRevisions)
+	}
+	if got := (Step{MaxRevisions: 4}).RevisionLimit(); got != 4 {
+		t.Errorf("RevisionLimit = %d, want 4", got)
+	}
+	w := Workflow{Steps: []Step{
+		{ID: "plan", Kind: StepAgent}, {ID: "build", Kind: StepAgent}, {ID: "test", Kind: StepCheck}, {ID: "review", Kind: StepApproval},
+	}}
+	if i, ok := w.RevisedStep(3); !ok || i != 1 {
+		t.Errorf("RevisedStep(3) = %d, %v, want 1", i, ok)
+	}
+	if _, ok := w.RevisedStep(0); ok {
+		t.Error("RevisedStep(0) found a step")
+	}
+	if _, ok := (Workflow{Steps: []Step{{ID: "c", Kind: StepCheck}, {ID: "a", Kind: StepApproval}}}).RevisedStep(1); ok {
+		t.Error("RevisedStep found an agent step in a workflow without one")
+	}
+}
