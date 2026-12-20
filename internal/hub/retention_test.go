@@ -67,7 +67,7 @@ func submitTaskInStatus(t *testing.T, db *sqlite.Store, status tasks.Status) (ta
 		}
 		return got, approval
 	case tasks.AwaitingApproval:
-		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, "hash-"+claimed.ID, json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), time.Now().Add(time.Hour)); err != nil {
+		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "hash-" + claimed.ID, Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 		apps, err := db.Approvals(ctx)
@@ -85,7 +85,7 @@ func submitTaskInStatus(t *testing.T, db *sqlite.Store, status tasks.Status) (ta
 		}
 		return got, approval
 	case tasks.Ready:
-		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, "hash-"+claimed.ID, json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), time.Now().Add(time.Hour)); err != nil {
+		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "hash-" + claimed.ID, Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
 		}
 		apps, err := db.Approvals(ctx)
@@ -328,7 +328,7 @@ func TestPrunePreservesTaskAndApprovalDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	subject := json.RawMessage(`{"policy_revision":"pol-1","snapshot":"snap-1","evidence":[{"step":"implement"}]}`)
-	if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, "digest-abc", subject, time.Now().Add(time.Hour)); err != nil {
+	if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "digest-abc", Subject: subject, Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	apps, err := db.Approvals(ctx)
