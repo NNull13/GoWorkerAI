@@ -70,8 +70,12 @@ func (*Workspace) Base(ctx context.Context, path, artifacts string, first bool) 
 	file := filepath.Join(artifacts, "base")
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) && first {
+		ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+		defer cancel()
 		if data, err = run(ctx, path, "", "rev-parse", "HEAD"); err == nil {
-			err = writeAtomic(file, data)
+			if err = os.MkdirAll(artifacts, 0o700); err == nil {
+				err = writeAtomic(file, data)
+			}
 		}
 	}
 	if err != nil {
@@ -86,6 +90,8 @@ func (*Workspace) Base(ctx context.Context, path, artifacts string, first bool) 
 
 // Evidence returns the patch from base to the workspace, untracked files included.
 func (*Workspace) Evidence(ctx context.Context, path, artifacts, base string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
 	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
 	if err != nil {
 		return nil, err

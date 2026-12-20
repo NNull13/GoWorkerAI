@@ -116,7 +116,10 @@ func decodeInputs(inputs json.RawMessage) (map[string]any, error) {
 		if err != nil {
 			return nil, InputErrors{{"inputs", err.Error()}}
 		}
-		name := key.(string)
+		name, ok := key.(string)
+		if !ok {
+			return nil, InputErrors{{"inputs", "object key must be a string"}}
+		}
 		if _, exists := values[name]; exists {
 			return nil, InputErrors{{"inputs." + name, "key is defined more than once"}}
 		}
@@ -177,7 +180,13 @@ func (in Input) check(v any) (any, string) {
 
 // CanonicalInputs produces the schema-independent bytes used for idempotency.
 func CanonicalInputs(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 {
+	if len(raw) > MaxInputsPayloadBytes {
+		return nil, fmt.Errorf("inputs payload exceeds %d bytes", MaxInputsPayloadBytes)
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("inputs payload is not valid UTF-8")
+	}
+	if len(bytes.Trim(raw, " \t\r\n")) == 0 {
 		return json.RawMessage("{}"), nil
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))

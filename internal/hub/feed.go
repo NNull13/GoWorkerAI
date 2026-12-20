@@ -250,6 +250,9 @@ func (payload agentPayload) event(kind tasks.EventKind, step int) tasks.Event {
 	for limit := storage.MaxAgentEventBytes / 2; len(data) > storage.MaxAgentEventBytes; limit /= 2 {
 		payload.clip(limit)
 		data, _ = json.Marshal(payload)
+		if limit == 0 {
+			break
+		}
 	}
 	return tasks.Event{Kind: kind, Step: step, Data: data}
 }

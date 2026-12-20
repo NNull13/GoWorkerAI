@@ -248,3 +248,23 @@ func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
 		t.Fatalf("claude subprocess invocations = %d, want 2", got)
 	}
 }
+
+func TestServeExtraArgsAndOfflineCommandsWithoutStateDir(t *testing.T) {
+	if err := run(context.Background(), []string{"serve", "unexpected"}); exitStatus(err) != 2 || strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("serve extra args = %v (exit %d)", err, exitStatus(err))
+	}
+
+	t.Setenv("GOWORKER_STATE_DIR", "")
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	root := t.TempDir()
+	path := writeDoctorManifest(t, root, agents.Fake, nil)
+	_ = captureStdout(t, func() {
+		if err := run(context.Background(), []string{"config", "validate", path}); err != nil {
+			t.Fatalf("offline config validate without state dir failed: %v", err)
+		}
+		if err := run(context.Background(), []string{"doctor", path}); err != nil {
+			t.Fatalf("offline doctor without state dir failed: %v", err)
+		}
+	})
+}

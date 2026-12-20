@@ -102,3 +102,19 @@ func TestParseOversizedAndBounded(t *testing.T) {
 		t.Fatalf("bad = %d, oversized line not counted", p.bad)
 	}
 }
+
+func TestParseUsageCostBounds(t *testing.T) {
+	p, _ := parse(`{"type":"result","subtype":"success","total_cost_usd":0.012345,"usage":{"input_tokens":10,"output_tokens":5}}`)
+	if !p.usage.Cost.Known || p.usage.Cost.MicroUSD != 12345 {
+		t.Fatalf("valid cost = %+v", p.usage.Cost)
+	}
+	for _, line := range []string{
+		`{"type":"result","subtype":"success","total_cost_usd":-0.01,"usage":{"input_tokens":1,"output_tokens":1}}`,
+		`{"type":"result","subtype":"success","total_cost_usd":1e30,"usage":{"input_tokens":1,"output_tokens":1}}`,
+	} {
+		p, _ := parse(line)
+		if p.usage.Cost.Known || p.usage.Cost.MicroUSD != 0 {
+			t.Fatalf("out-of-range cost accepted for %s: %+v", line, p.usage.Cost)
+		}
+	}
+}

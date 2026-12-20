@@ -77,7 +77,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 
 ### Event feed
 
-`GET /events?after=SEQ&limit=N&wait=DURATION&task=ID` returns events with `seq > after` in ascending order. All query parameters are optional.
+`GET /events?after=SEQ&limit=N&wait=DURATION&task=ID` returns events with `seq > after` in ascending order. All query parameters are optional. Unknown or repeated query parameters return `INVALID_REQUEST`.
 
 | Parameter | Meaning |
 | --- | --- |

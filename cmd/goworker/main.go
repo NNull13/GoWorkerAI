@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -30,13 +31,17 @@ func (e exitError) Error() string { return e.message }
 
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("goworker", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
 	state := flags.String("state-dir", "", "private daemon state directory")
 	if err := flags.Parse(args); err != nil {
 		return usage(err.Error())
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage("usage: goworker [--state-dir DIR] serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|resume")
+		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|resume")
+	}
+	if isOfflineCommand(args) {
+		return runCommand(ctx, nil, args, "")
 	}
 	if *state == "" {
 		dir, err := client.DefaultStateDir()
@@ -49,7 +54,10 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if args[0] == "serve" && len(args) == 1 {
+	if args[0] == "serve" {
+		if len(args) != 1 {
+			return usage("usage: goworker [--state-dir DIR] serve")
+		}
 		return serve(ctx, daemonDeps(stateDir))
 	}
 	connection := client.New(client.SocketPath(stateDir))
@@ -58,6 +66,19 @@ func run(ctx context.Context, args []string) error {
 		return serviceCommand(ctx, connection, args[1:], stateDir, os.Stdout, userServiceManager)
 	}
 	return runCommand(ctx, connection, args, globalArgs(flags, stateDir))
+}
+
+func isOfflineCommand(args []string) bool {
+	switch args[0] {
+	case "init":
+		return true
+	case "config":
+		return len(args) >= 2 && args[1] == "validate"
+	case "doctor":
+		return len(args) >= 2
+	default:
+		return false
+	}
 }
 
 func usage(message string) error { return exitError{code: 2, message: message} }

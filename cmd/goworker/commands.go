@@ -72,6 +72,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 		return printJSON(map[string]bool{"valid": true})
 	}
 	flags := flag.NewFlagSet("config apply", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
 	expect := flags.String("expect", "", "expected revision or none")
 	yes := flags.Bool("yes", false, "confirm reviewed authority changes")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
@@ -119,6 +120,7 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 		return usage("usage: goworker submit WORKFLOW --project ID --input FILE|- [--key KEY]")
 	}
 	flags := flag.NewFlagSet("submit", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
 	project := flags.String("project", "", "project ID")
 	input := flags.String("input", "", "JSON input file or - for stdin")
 	key := flags.String("key", "", "idempotency key")
@@ -240,6 +242,7 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	}
 	approve := args[0] == "approve"
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
 	hash := flags.String("hash", "", "complete subject hash")
 	reason := flags.String("reason", "", "decision reason")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (approve && *hash == "") || (!approve && *reason == "") {

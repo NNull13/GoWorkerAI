@@ -55,3 +55,19 @@ func TestAgentMessageCoalescingAndPayloadLimit(t *testing.T) {
 		t.Fatalf("bad truncation: %+v", payload)
 	}
 }
+
+func TestAgentPayloadEventTerminatesOnOversizedMetadata(t *testing.T) {
+	oversized := agentPayload{
+		AttemptID: strings.Repeat("a", storage.MaxAgentEventBytes),
+		StepID:    "step",
+		Text:      "trimmed",
+	}
+	bounded := oversized.event(tasks.AgentMessage, 0)
+	var clipped agentPayload
+	if err := json.Unmarshal(bounded.Data, &clipped); err != nil {
+		t.Fatal(err)
+	}
+	if clipped.Text != "" || !clipped.Truncated {
+		t.Fatalf("expected observation text clipped to empty, got %+v", clipped)
+	}
+}

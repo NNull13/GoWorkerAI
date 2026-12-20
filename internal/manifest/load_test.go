@@ -366,6 +366,9 @@ func TestLoadRejectsInstructionsFile(t *testing.T) {
 		{"not UTF-8", "latin1.md", func(t *testing.T, dir string) {
 			writeFile(t, dir, "latin1.md", "caf\xe9")
 		}, CodeInvalidValue},
+		{"NUL byte", "nul.md", func(t *testing.T, dir string) {
+			writeFile(t, dir, "nul.md", "follow\x00plan")
+		}, CodeInvalidValue},
 		{"too large", "big.md", func(t *testing.T, dir string) {
 			writeFile(t, dir, "big.md", strings.Repeat("a", MaxInstructionsBytes+1))
 		}, CodeTooLarge},

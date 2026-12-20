@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -57,6 +58,16 @@ func eventQuery(rawQuery string) (after int64, opts client.EventsOptions, err er
 	query, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return 0, opts, err
+	}
+	for key, values := range query {
+		switch key {
+		case "after", "limit", "wait", "task":
+			if len(values) != 1 {
+				return 0, opts, fmt.Errorf("duplicate query parameter %q", key)
+			}
+		default:
+			return 0, opts, fmt.Errorf("unknown query parameter %q", key)
+		}
 	}
 	if query.Has("after") {
 		after, err = strconv.ParseInt(query.Get("after"), 10, 64)

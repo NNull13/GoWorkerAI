@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- `GET /events` now rejects unknown or repeated query parameters with `INVALID_REQUEST`. Offline CLI commands (`init`, `config validate`, and `doctor FILE`) no longer require a resolvable default state directory.
 - Workflows can set `max_fix_attempts` to retry a failed project check with a new turn informed by the check output. Approvals include the attempts in execution order.
 - The desktop app now submits work from workflow forms, streams the transcript, shows approval diffs and check results, and copies the checkout command for delivered branches.
 - Added a resumable audit feed and a hub status endpoint. `goworker watch` now streams task events and live output as JSON lines.

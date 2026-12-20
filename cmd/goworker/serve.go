@@ -68,7 +68,13 @@ func serve(ctx context.Context, deps serveDeps) error {
 	app := hub.New(hub.Deps{
 		StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
-	httpServer := &http.Server{Handler: api.NewHandler(app, db), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second}
+	httpServer := &http.Server{
+		Handler:           api.NewHandler(app, db),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	defer stopWorker()
 	workerDone := make(chan error, 1)
