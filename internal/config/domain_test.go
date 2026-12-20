@@ -2,7 +2,9 @@ package config
 
 import (
 	"crypto/sha256"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/domain/workflow"
@@ -169,5 +171,43 @@ func TestAdapterCapabilities(t *testing.T) {
 
 	if got := testAdapters.defaultShell("nope"); got != "" {
 		t.Errorf("defaultShell(nope) = %q", got)
+	}
+}
+
+func TestAdapterErrorMessages(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		adapters Adapters
+		edit     func(*Config)
+		path     string
+		code     string
+		want     string
+	}{
+		{"codex without shell", testAdapters, func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = ShellNone }) },
+			"profiles.dev.native.shell", CodeUnsupported, `cannot run without a shell; use "read-only" or "workspace"`},
+		{"command with workspace", testAdapters, func(c *Config) {
+			editProfile(c, "fake", func(p *Profile) { p.Adapter = "command"; p.Native.Shell = ShellWorkspace })
+		}, "profiles.fake.native.shell", CodeUnsupported, `does not support shell mode "workspace"; use "none"`},
+		{"unknown adapter", Adapters{{Name: adapterFake, DefaultShell: ShellNone}}, func(*Config) {},
+			"profiles.dev.adapter", CodeUnknownAdapter, `want one of "fake"`},
+		{"no adapters", nil, func(*Config) {}, "profiles.dev.adapter", CodeUnknownAdapter, "no adapters are configured"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validConfig()
+			tt.edit(&c)
+			var errs Errors
+			if !errors.As(c.Validate(tt.adapters), &errs) {
+				t.Fatal("want config.Errors")
+			}
+			for _, e := range errs {
+				if e.Code == tt.code && e.Path == tt.path {
+					if !strings.Contains(e.Message, tt.want) || strings.HasSuffix(e.Message, ": ") || strings.HasSuffix(e.Message, ", ") {
+						t.Fatalf("message = %q, want substring %q", e.Message, tt.want)
+					}
+					return
+				}
+			}
+			t.Fatalf("no %s at %s in %v", tt.code, tt.path, errs)
+		})
 	}
 }
