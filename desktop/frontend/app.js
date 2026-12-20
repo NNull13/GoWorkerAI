@@ -1,12 +1,13 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const cancellableStatuses = new Set(["queued", "running", "awaiting_approval", "ready"]);
+const cancellableStatuses = new Set(["queued", "running", "awaiting_approval", "ready", "paused_quota"]);
 const statusTones = {
   queued: "blue",
   running: "blue",
   cancelling: "amber",
   awaiting_approval: "amber",
+  paused_quota: "amber",
   ready: "blue",
   succeeded: "green",
   approved: "green",
