@@ -120,7 +120,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 		}
-		stream := stepOutput{attempt: output, id: step.ID, index: index}
+		stream := stepOutput{attempt: output, id: step.ID, index: index, maxOutputBytes: cfg.Profiles[step.Profile].MaxOutputBytes}
 		feedback := ""
 		if revision != nil && revision.step == step.ID {
 			feedback = revision.feedback
@@ -280,6 +280,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Access = profile.Access
 		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
+		agentStep.MaxTurns = profile.MaxTurns
 		agentStep.Session = stream.attempt.takeSession()
 		provider = profile.Adapter
 		profileName = step.Profile

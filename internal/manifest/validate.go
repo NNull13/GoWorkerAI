@@ -23,6 +23,13 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // It checks the normalized form of c (see the package documentation), so
 // omitted defaults are valid. Instructions files are only checked to be
 // local paths; reading them is Load's job. c itself is not modified.
+// Bounds for profiles.*.max_output_bytes: the agent output a step may produce
+// before the hub stops it.
+const (
+	MinOutputBytes = 1 << 10
+	MaxOutputBytes = 16 << 20
+)
+
 func (c configDTO) Validate(adapters Adapters) error {
 	n := c.normalized()
 	var errs Errors
@@ -199,6 +206,16 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	}
 
 	checkDuration(errs, joinPath(path, "timeout"), p.Timeout, MaxRunTimeout)
+	if p.MaxTurns != nil {
+		if *p.MaxTurns < 1 || *p.MaxTurns > 500 {
+			errs.add(CodeInvalidValue, joinPath(path, "max_turns"), "must be between 1 and 500")
+		} else if knownAdapter && !adapter.MaxTurns {
+			errs.add(CodeUnsupported, joinPath(path, "max_turns"), "adapter %q cannot enforce a turn limit", p.Adapter)
+		}
+	}
+	if p.MaxOutputBytes != nil && (*p.MaxOutputBytes < MinOutputBytes || *p.MaxOutputBytes > MaxOutputBytes) {
+		errs.add(CodeInvalidValue, joinPath(path, "max_output_bytes"), "must be between %d and %d", MinOutputBytes, MaxOutputBytes)
+	}
 
 	if p.Isolation != IsolationNone {
 		errs.add(CodeUnsupported, joinPath(path, "isolation"),

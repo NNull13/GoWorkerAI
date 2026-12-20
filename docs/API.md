@@ -44,7 +44,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, deduplicated}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires, revisions?, max_revisions?, feedback?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
@@ -61,6 +61,8 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created.
 
+`GET /tasks/{id}` also returns `steps` when agent step usage has been recorded. Each entry is `{step, step_id, profile, provider, duration_ms, tokens_in, tokens_out, cost_micro_usd}` in execution order (`attempt_no`, then `seq`). Unknown token counts and costs stay `null`, not `0`. `GET /tasks` and `POST /tasks` omit `steps`.
+
 Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `data` is a JSON object whose fields depend on the event `kind`. Step completion events can include a bounded output excerpt and paths to the log and diff.
 
 Event `seq` is a global sequence number. `task_id` is a string for task events and `null` for hub events. `step` is the zero-based workflow step index and is zero for hub events. `at` is a UTC RFC 3339 timestamp.
@@ -75,7 +77,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /hub` | Read the hub's dispatch state and active revision. | Implemented |
 | `GET /tasks` | All tasks in `seq` order. | Implemented |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Implemented |
-| `GET /tasks/{id}` | One task. | Implemented |
+| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded. | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | Implemented |

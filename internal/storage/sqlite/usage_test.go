@@ -274,3 +274,56 @@ func TestAdvanceRollbackDropsStepUsageOnCancel(t *testing.T) {
 		t.Fatalf("rolled-back Advance persisted %d step_usage rows", count)
 	}
 }
+
+func TestTaskStepsOrderAndNulls(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+
+	// Empty task returns a non-nil empty slice.
+	empty, err := s.TaskSteps(ctx, task.ID)
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty TaskSteps = %#v, %v", empty, err)
+	}
+	if _, err := s.TaskSteps(ctx, "bad"); err == nil {
+		t.Fatal("expected error for invalid task id")
+	}
+
+	in, outTokens, cost := int64(120), int64(45), int64(0)
+	started := time.Unix(900, 0).UTC()
+	u1 := storage.StepUsage{
+		Step: 0, StepID: "write", Profile: "writer", Provider: "fake",
+		StartedAt: started, Duration: 250 * time.Millisecond,
+		TokensIn: &in, TokensOut: &outTokens, CostMicroUSD: &cost,
+	}
+	u2 := storage.StepUsage{
+		Step: 1, StepID: "review", Profile: "reviewer", Provider: "fake",
+		StartedAt: started.Add(time.Second), Duration: 100 * time.Millisecond,
+	}
+	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`), u1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}, u2); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.TaskSteps(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("TaskSteps = %+v, want 2", got)
+	}
+	if got[0].Step != 0 || got[0].StepID != "write" || got[0].Profile != "writer" || got[0].Duration != 250*time.Millisecond {
+		t.Errorf("step 0 = %+v", got[0])
+	}
+	if got[0].TokensIn == nil || *got[0].TokensIn != 120 || got[0].TokensOut == nil || *got[0].TokensOut != 45 || got[0].CostMicroUSD == nil || *got[0].CostMicroUSD != 0 {
+		t.Errorf("step 0 counts = in:%v out:%v cost:%v", got[0].TokensIn, got[0].TokensOut, got[0].CostMicroUSD)
+	}
+	if got[1].Step != 1 || got[1].StepID != "review" || got[1].Profile != "reviewer" || got[1].Duration != 100*time.Millisecond {
+		t.Errorf("step 1 = %+v", got[1])
+	}
+	if got[1].TokensIn != nil || got[1].TokensOut != nil || got[1].CostMicroUSD != nil {
+		t.Errorf("step 1 expected nil counts, got %+v", got[1])
+	}
+}

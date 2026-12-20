@@ -3,6 +3,7 @@ package api
 import (
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
@@ -21,6 +22,18 @@ func wireTask(value tasks.Task) client.Task {
 		result.ResumeAt = &at
 	}
 	return result
+}
+
+func wireTaskSteps(steps []storage.StepUsage) []client.TaskStep {
+	out := make([]client.TaskStep, 0, len(steps))
+	for _, s := range steps {
+		out = append(out, client.TaskStep{
+			Step: s.Step, StepID: s.StepID, Profile: s.Profile, Provider: s.Provider,
+			DurationMS: s.Duration.Milliseconds(),
+			TokensIn:   s.TokensIn, TokensOut: s.TokensOut, CostMicroUSD: s.CostMicroUSD,
+		})
+	}
+	return out
 }
 
 func wireUsage(report hub.UsageReport) client.UsageReport {

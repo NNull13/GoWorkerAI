@@ -17,16 +17,17 @@ import (
 // seen in the recorded runs is recognized; anything else is reported as
 // message text and counted as unparsed.
 type parser struct {
-	lines   *process.Lines
-	sink    func(agents.Event)
-	events  int
-	bad     int
-	result  bool // a result event arrived
-	failure string
-	message string
-	session string
-	usage   agents.Usage
-	tools   map[string]string // tool_use id → tool name
+	lines     *process.Lines
+	sink      func(agents.Event)
+	events    int
+	bad       int
+	result    bool // a result event arrived
+	turnLimit bool
+	failure   string
+	message   string
+	session   string
+	usage     agents.Usage
+	tools     map[string]string // tool_use id → tool name
 }
 
 type event struct {
@@ -152,6 +153,7 @@ func toolText(raw json.RawMessage) string {
 
 func (p *parser) final(ev event) {
 	p.result = true
+	p.turnLimit = ev.Subtype == "error_max_turns"
 	if ev.Result != "" {
 		p.message = ev.Result
 	}

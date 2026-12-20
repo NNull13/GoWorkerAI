@@ -40,10 +40,7 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 		respond(w, wireList(value, wireTask), err)
 	})
 	mux.HandleFunc("POST /tasks", s.handleSubmit)
-	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
-		value, err := s.reader.Get(r.Context(), r.PathValue("id"))
-		respond(w, wireTask(value), err)
-	})
+	mux.HandleFunc("GET /tasks/{id}", s.handleGetTask)
 	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		value, err := s.reader.Events(r.Context(), id)
@@ -95,6 +92,23 @@ func (s *server) handlePublish(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.hub.Publish(r.Context(), req.Config, req.Expected, req.Confirm)
 	respond(w, wireRevision(value), err)
+}
+
+func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	value, err := s.reader.Get(r.Context(), id)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	steps, err := s.reader.TaskSteps(r.Context(), id)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	task := wireTask(value)
+	task.Steps = wireTaskSteps(steps)
+	respond(w, task, nil)
 }
 
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {

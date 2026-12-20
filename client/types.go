@@ -84,7 +84,21 @@ type Task struct {
 	Reason       string          `json:"reason,omitempty"`
 	ResumeAt     *time.Time      `json:"resume_at,omitempty"` // paused_quota: when the daemon queues the task again
 	Delivery     *Delivery       `json:"delivery,omitempty"`
+	Steps        []TaskStep      `json:"steps,omitempty"`
 	Deduplicated bool            `json:"deduplicated"`
+}
+
+// TaskStep is what one agent step of a task consumed. A null count or cost is
+// unknown, which is not the same as zero.
+type TaskStep struct {
+	Step         int    `json:"step"`
+	StepID       string `json:"step_id"`
+	Profile      string `json:"profile"`
+	Provider     string `json:"provider"`
+	DurationMS   int64  `json:"duration_ms"`
+	TokensIn     *int64 `json:"tokens_in"`
+	TokensOut    *int64 `json:"tokens_out"`
+	CostMicroUSD *int64 `json:"cost_micro_usd"`
 }
 
 // Delivery identifies the local branch created for a task and its original tip.

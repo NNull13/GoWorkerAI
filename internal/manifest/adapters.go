@@ -12,6 +12,7 @@ import (
 // no adapter by name: callers pass the adapters they support to Load, Parse,
 // Validate and Canonical.
 type Adapter struct {
+	MaxTurns bool
 	// Name is the value profiles use in their adapter field.
 	Name string
 

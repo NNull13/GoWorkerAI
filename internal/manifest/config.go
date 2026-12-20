@@ -143,6 +143,11 @@ type Profile struct {
 	Timeout   string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	Isolation string `json:"isolation,omitempty" yaml:"isolation,omitempty"`
 
+	// MaxTurns limits agent turns; only adapters that can enforce it accept it.
+	MaxTurns *int `json:"max_turns,omitempty" yaml:"max_turns,omitempty"`
+	// MaxOutputBytes bounds the agent output of one step (default 4 MiB).
+	MaxOutputBytes *int `json:"max_output_bytes,omitempty" yaml:"max_output_bytes,omitempty"`
+
 	// Access is read_only, edit or edit_and_run. It defaults to read_only.
 	Access string `json:"access,omitempty" yaml:"access,omitempty"`
 	// Network lets the agent's own tools and commands reach the network.

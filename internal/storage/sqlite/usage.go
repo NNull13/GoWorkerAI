@@ -99,6 +99,41 @@ func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.Atte
 	return out, rows.Err()
 }
 
+// TaskSteps returns per-step usage rows for one task in execution order.
+// Unknown counts and costs stay nil.
+func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, error) {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.readDB.QueryContext(ctx, `SELECT u.step, u.step_id, u.member, u.profile, u.provider,
+		u.started_at, u.duration_ms, u.tokens_in, u.tokens_out, u.cached, u.reasoning, u.cost_micro_usd
+		FROM step_usage u
+		JOIN attempts a ON a.id = u.attempt_id
+		WHERE u.task_id = ?
+		ORDER BY a.attempt_no, u.seq`, taskNum)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []storage.StepUsage{}
+	for rows.Next() {
+		var u storage.StepUsage
+		var started, duration int64
+		var in, outTokens, cached, reasoning, cost sql.NullInt64
+		if err := rows.Scan(&u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider,
+			&started, &duration, &in, &outTokens, &cached, &reasoning, &cost); err != nil {
+			return nil, err
+		}
+		u.StartedAt = time.UnixMilli(started).UTC()
+		u.Duration = time.Duration(duration) * time.Millisecond
+		u.TokensIn, u.TokensOut, u.Cached = nullable(in), nullable(outTokens), nullable(cached)
+		u.Reasoning, u.CostMicroUSD = nullable(reasoning), nullable(cost)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 func nullable(v sql.NullInt64) *int64 {
 	if !v.Valid {
 		return nil
