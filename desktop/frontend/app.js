@@ -2,22 +2,6 @@
 
 const $ = (id) => document.getElementById(id);
 const cancellableStatuses = new Set(["queued", "running", "awaiting_approval", "ready"]);
-const statusLabels = {
-  queued: "Queued",
-  running: "Running",
-  cancelling: "Cancelling",
-  awaiting_approval: "Awaiting approval",
-  ready: "Ready",
-  succeeded: "Succeeded",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  interrupted: "Interrupted",
-  pending: "Pending",
-  approved: "Approved",
-  rejected: "Rejected",
-  expired: "Expired",
-  superseded: "Superseded",
-};
 const statusTones = {
   queued: "blue",
   running: "blue",
@@ -33,30 +17,6 @@ const statusTones = {
   pending: "amber",
   superseded: "neutral",
 };
-const apiErrorMessages = {
-  EVIDENCE_CHANGED: "The workspace evidence or subject hash changed. Refresh and review before deciding again.",
-  POLICY_CHANGED: "Execution authority changed, so this approval was superseded.",
-  REASON_REQUIRED: "Enter a reason before rejecting an approval.",
-  NOT_FOUND: "The requested task or approval could not be found.",
-  CONFLICT: "This action conflicts with the current task or approval state.",
-  REVISION_CONFLICT: "The active configuration revision changed. Refresh and try again.",
-  AUTHORITY_CONFIRMATION: "The new configuration changes execution authority and requires confirmation.",
-  IDEMPOTENCY_CONFLICT: "The idempotency key already belongs to a different request.",
-  INVALID_REQUEST: "The request payload was rejected as invalid.",
-  NO_ACTIVE_CONFIG: "No active configuration is published on the hub.",
-  CONFIG_INVALID: "The configuration failed validation.",
-  INPUT_INVALID: "The task inputs failed validation.",
-  EXPECT_REQUIRED: "Provide the expected revision before publishing.",
-  INTERNAL: "The hub reported an internal error.",
-  DAEMON_UNAVAILABLE: "The daemon is not reachable.",
-};
-const dateFormat = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
-  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
-const timeFormat = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-});
 
 let currentSnapshot = null;
 let selectedTaskId = null;
@@ -84,7 +44,9 @@ function element(tag, className, content) {
 }
 
 function label(status) {
-  return statusLabels[status] ?? status.replaceAll("_", " ");
+  if (has(`status.${status}`)) return t(`status.${status}`);
+  if (has(`events.${status}`)) return t(`events.${status}`);
+  return status.replaceAll("_", " ");
 }
 
 function badge(status) {
@@ -95,8 +57,8 @@ function badge(status) {
   return node;
 }
 
-function timestamp(value, format = dateFormat) {
-  const node = element("time", "numeric", format.format(new Date(value)));
+function timestamp(value, format = formatDate) {
+  const node = element("time", "numeric", format(value));
   node.dateTime = value;
   return node;
 }
@@ -114,12 +76,20 @@ function taskTitle(task) {
   return typeof summary === "string" && summary.trim() ? summary : task.workflow;
 }
 
+// The daemon's message is a technical detail in English; known codes are shown in the selected language.
 function formatAPIError(payload, status) {
-  if (payload?.code === "DAEMON_UNAVAILABLE" && payload.message) return payload.message;
-  const known = payload?.code ? apiErrorMessages[payload.code] : "";
-  if (known) return `${known} (${payload.code})`;
+  if (payload?.code === "DAEMON_UNAVAILABLE") {
+    const detail = (payload.message ?? "").replace(/^cannot reach the daemon\.?\s*/, "");
+    return [t("errors.DAEMON_UNAVAILABLE"), detail].filter(Boolean).join(" ");
+  }
+  if (payload?.code && has(`errors.${payload.code}`)) return `${t(`errors.${payload.code}`)} (${payload.code})`;
   if (payload?.message) return payload.message;
-  return `Action failed (HTTP ${status}).`;
+  return t("errors.action_failed", { status });
+}
+
+// errorText formats at display time so a language switch applies to errors already stored.
+function errorText(error, fallbackKey = "errors.backend_unreachable") {
+  return error instanceof RequestError ? formatAPIError(error.payload, error.status) : t(fallbackKey);
 }
 
 function setFeedback(text, tone = "info") {
@@ -137,8 +107,9 @@ function setFeedback(text, tone = "info") {
 
 class RequestError extends Error {
   constructor(payload, status) {
-    super(formatAPIError(payload, status));
+    super(payload?.message ?? `HTTP ${status}`);
     this.payload = payload;
+    this.status = status;
   }
 }
 
@@ -160,7 +131,7 @@ async function sendAction(url, body, successMessage) {
     await request(url, post(body === undefined ? undefined : JSON.stringify(body)));
     setFeedback(successMessage, "green");
   } catch (error) {
-    setFeedback(error instanceof RequestError ? error.message : "Could not reach the desktop backend.", "red");
+    setFeedback(errorText(error), "red");
   }
 }
 
@@ -169,23 +140,23 @@ function renderHub(snapshot, active, queued, approvals) {
   state.className = snapshot.hub.paused ? "tone-amber" : "tone-green";
   const dot = element("span", "dot");
   dot.setAttribute("aria-hidden", "true");
-  state.replaceChildren(dot, snapshot.hub.paused ? "Paused" : "Unpaused");
+  state.replaceChildren(dot, snapshot.hub.paused ? t("hub.paused") : t("hub.unpaused"));
   const resume = $("resume-button");
   resume.hidden = !snapshot.hub.paused;
-  resume.onclick = () => sendAction("./resume", undefined, "Hub resumed.");
+  resume.onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
 
   const revision = $("hub-revision");
   revision.replaceChildren(snapshot.hub.revision
-    ? element("code", "", snapshot.hub.revision.slice(0, 12)) : "No active configuration");
+    ? element("code", "", snapshot.hub.revision.slice(0, 12)) : t("hub.no_config"));
   revision.title = snapshot.hub.revision ?? "";
 
-  $("worker-slot").textContent = snapshot.hub.active_task ? "1 / 1 occupied" : "0 / 1 occupied";
-  $("worker-note").textContent = active ? `${active.id} · ${label(active.status)}` : snapshot.hub.active_task ?? "Worker idle";
-  $("queue-count").textContent = `${snapshot.hub.queued} waiting`;
-  $("queue-note").textContent = queued.length ? `${queued[0].id} is next` : "Queue empty";
-  $("approval-count").textContent = `${approvals.length} ${approvals.length === 1 ? "request" : "requests"}`;
-  $("approval-note").textContent = approvals.length ? `${approvals[0].id} · ${approvals[0].task_id}` : "No pending decisions";
-  $("snapshot-time").replaceChildren("Snapshot · ", timestamp(snapshot.at), " UTC");
+  $("worker-slot").textContent = t("worker.occupied", { used: snapshot.hub.active_task ? 1 : 0 });
+  $("worker-note").textContent = active ? `${active.id} · ${label(active.status)}` : snapshot.hub.active_task ?? t("worker.idle");
+  $("queue-count").textContent = t("queue.waiting", { count: formatNumber(snapshot.hub.queued) });
+  $("queue-note").textContent = queued.length ? t("queue.next", { id: queued[0].id }) : t("queue.empty_note");
+  $("approval-count").textContent = tn("approvals.requests", { count: approvals.length });
+  $("approval-note").textContent = approvals.length ? `${approvals[0].id} · ${approvals[0].task_id}` : t("approvals.no_decisions");
+  $("snapshot-time").replaceChildren(t("overview.snapshot"), timestamp(snapshot.at), " UTC");
 }
 
 function renderApproval(approval) {
@@ -197,7 +168,7 @@ function renderApproval(approval) {
   detail.replaceChildren();
   status.replaceChildren();
   if (!approval) {
-    detail.append(element("p", "empty", "No pending approval for this task."));
+    detail.append(element("p", "empty", t("approvals.none")));
     return;
   }
 
@@ -207,52 +178,52 @@ function renderApproval(approval) {
   const fields = element("dl", "approval-fields");
   const expiry = element("span");
   expiry.append(timestamp(approval.expires), " UTC");
-  appendField(fields, "Expires", expiry);
-  appendField(fields, "Step", String(approval.step), "mono");
+  appendField(fields, t("approvals.expires"), expiry);
+  appendField(fields, t("approvals.step"), String(approval.step), "mono");
 
   const subjectDetails = element("details", "subject-details");
   subjectDetails.open = true;
   const subjectFields = element("dl", "subject-fields");
-  appendField(subjectFields, "Subject hash", approval.hash, "mono");
-  appendField(subjectFields, "Policy revision", subject.policy_revision, "mono");
-  appendField(subjectFields, "Workspace snapshot", subject.snapshot, "mono");
-  appendField(subjectFields, "Attempt", approval.attempt_id, "mono");
-  subjectDetails.append(element("summary", "", "Subject details (bound to decision)"), subjectFields);
+  appendField(subjectFields, t("approvals.hash"), approval.hash, "mono");
+  appendField(subjectFields, t("approvals.policy"), subject.policy_revision, "mono");
+  appendField(subjectFields, t("approvals.snapshot"), subject.snapshot, "mono");
+  appendField(subjectFields, t("approvals.attempt"), approval.attempt_id, "mono");
+  subjectDetails.append(element("summary", "", t("approvals.subject")), subjectFields);
   header.append(element("code", "approval-id", approval.id), fields, subjectDetails);
 
   if (approval.state === "pending") {
     const controls = element("div", "approval-controls");
-    const reasonLabel = element("label", "reason-label", "Decision reason (required to reject)");
+    const reasonLabel = element("label", "reason-label", t("approvals.reason_label"));
     reasonLabel.htmlFor = "approval-reason";
     const reasonInput = element("textarea", "reason-input");
     reasonInput.id = "approval-reason";
     reasonInput.rows = 2;
-    reasonInput.placeholder = "Optional for approve, required for reject";
+    reasonInput.placeholder = t("approvals.reason_placeholder");
 
     const actions = element("div", "approval-actions");
-    const approveButton = element("button", "action-button action-primary", "Approve");
+    const approveButton = element("button", "action-button action-primary", t("approvals.approve"));
     approveButton.type = "button";
     approveButton.addEventListener("click", () => {
       sendAction(
         `./approvals/${encodeURIComponent(approval.id)}`,
         { approve: true, hash: approval.hash, reason: reasonInput.value.trim() },
-        `Approved ${approval.id}.`
+        t("approvals.approved", { id: approval.id })
       );
     });
 
-    const rejectButton = element("button", "action-button action-danger", "Reject");
+    const rejectButton = element("button", "action-button action-danger", t("approvals.reject"));
     rejectButton.type = "button";
     rejectButton.addEventListener("click", () => {
       const reason = reasonInput.value.trim();
       if (!reason) {
-        setFeedback(apiErrorMessages.REASON_REQUIRED + " (REASON_REQUIRED)", "red");
+        setFeedback(`${t("errors.REASON_REQUIRED")} (REASON_REQUIRED)`, "red");
         reasonInput.focus();
         return;
       }
       sendAction(
         `./approvals/${encodeURIComponent(approval.id)}`,
         { approve: false, hash: approval.hash, reason },
-        `Rejected ${approval.id}.`
+        t("approvals.rejected", { id: approval.id })
       );
     });
     actions.append(approveButton, rejectButton);
@@ -267,12 +238,12 @@ function renderApproval(approval) {
 }
 
 function showUsage(value) {
-  if (!value || value.known === false) return "Usage unavailable";
+  if (!value || value.known === false) return t("usage.unavailable");
   return [
-    ["Input", value.tokens_in], ["Output", value.tokens_out],
-    ["Cached", value.cached], ["Reasoning", value.reasoning],
+    ["usage.input", value.tokens_in], ["usage.output", value.tokens_out],
+    ["usage.cached", value.cached], ["usage.reasoning", value.reasoning],
   ].filter(([, count]) => count !== undefined && count !== null)
-    .map(([name, count]) => `${name} ${count.toLocaleString()}`).join(" · ") || "Usage unavailable";
+    .map(([name, count]) => `${t(name)} ${formatNumber(count)}`).join(" · ") || t("usage.unavailable");
 }
 
 function renderDiff(review, files) {
@@ -308,53 +279,54 @@ function renderDiff(review, files) {
     folders.get(path).append(link);
   }
   const nav = element("nav");
-  nav.setAttribute("aria-label", "Changed files");
+  nav.setAttribute("aria-label", t("review.changed_files"));
   nav.append(tree);
   review.append(nav, contents);
 }
 
 async function loadApprovalReview(id, review) {
-  review.textContent = "Loading review…";
+  review.textContent = t("review.loading");
   try {
     const detail = await request(`./approvals/${encodeURIComponent(id)}`);
     review.replaceChildren();
-    review.append(element("h4", "evidence-heading", "Workspace diff"));
+    review.append(element("h4", "evidence-heading", t("review.diff")));
     if (detail.files?.length) renderDiff(review, detail.files);
-    else review.append(element("p", "empty", detail.diff_unavailable ? "Diff artifact unavailable." : "No file changes."));
-    review.append(element("h4", "evidence-heading", "Checks"));
+    else review.append(element("p", "empty", detail.diff_unavailable ? t("review.diff_unavailable") : t("review.no_changes")));
+    review.append(element("h4", "evidence-heading", t("review.checks")));
     for (const check of detail.checks ?? []) renderCheck(review, check);
-    if (!detail.checks?.length) review.append(element("p", "empty", "No check result available."));
-    review.append(element("h4", "evidence-heading", "Agent summary"),
-      element("pre", "review-output", detail.summary || "No agent message recorded."),
+    if (!detail.checks?.length) review.append(element("p", "empty", t("review.no_checks")));
+    review.append(element("h4", "evidence-heading", t("review.summary")),
+      element("pre", "review-output", detail.summary || t("review.no_summary")),
       element("p", "usage", showUsage(detail.usage)));
 
     for (const item of detail.approval.subject?.evidence ?? []) {
       const card = element("details", "evidence-card");
       const body = element("div", "evidence-body");
       const fields = element("dl", "evidence-files");
-      appendField(fields, "Report", item.report, "mono");
-      appendField(fields, "Log", item.log, "mono");
-      appendField(fields, "Snapshot", item.snapshot, "mono");
+      appendField(fields, t("review.report"), item.report, "mono");
+      appendField(fields, t("review.log"), item.log, "mono");
+      appendField(fields, t("review.snapshot"), item.snapshot, "mono");
       if (item.output) body.append(element("pre", "", item.output));
       body.append(fields);
       card.append(element("summary", "", item.step), body);
       review.append(card);
     }
   } catch (error) {
-    review.replaceChildren(element("p", "empty", error instanceof RequestError ? error.message : "Could not load the review."),
+    review.replaceChildren(element("p", "empty", errorText(error, "errors.review_failed")),
       retryButton(() => loadApprovalReview(id, review)));
   }
 }
 
 function retryButton(retry) {
-  const button = element("button", "action-button", "Retry");
+  const button = element("button", "action-button", t("action.retry"));
   button.type = "button";
   button.onclick = retry;
   return button;
 }
 
 function renderCheck(parent, check) {
-  parent.append(element("p", check.status === "Failed" ? "task-reason" : "", `${check.step} · ${check.status}`));
+  const status = check.status === "Passed" ? t("check.passed") : check.status === "Failed" ? t("check.failed") : check.status;
+  parent.append(element("p", check.status === "Failed" ? "task-reason" : "", `${check.step} · ${status}`));
   if (check.output) parent.append(element("pre", "review-output", check.output));
 }
 
@@ -363,7 +335,7 @@ async function loadFailedStep(id, detail) {
     const check = await request(`./tasks/${encodeURIComponent(id)}/check`);
     if (check.status) renderCheck(detail, check);
   } catch (error) {
-    detail.append(element("p", "empty", error instanceof RequestError ? error.message : "Could not load the failed step."));
+    detail.append(element("p", "empty", errorText(error, "errors.failed_step")));
   }
 }
 
@@ -384,7 +356,7 @@ function appendEvents(events, reset = false) {
   }
   $("events-empty").hidden = audit.childElementCount > 0;
   $("transcript-empty").hidden = transcript.childElementCount > 0;
-  $("event-count").textContent = `${audit.childElementCount} events`;
+  $("event-count").textContent = tn("events.count", { count: audit.childElementCount });
   if (follow) transcript.scrollTop = transcript.scrollHeight;
 }
 
@@ -392,16 +364,12 @@ function appendTranscript(list, event) {
   const data = event.data ?? {};
   const row = element("li", "transcript-entry");
   const header = element("div", "event-header");
-  const titles = {
-    agent_message: "Message", agent_tool_call: "Tool call", agent_tool_result: "Tool result",
-    agent_file_change: "File change", agent_usage: "Usage", agent_error: "Error",
-  };
-  const names = [titles[event.kind], data.step_id, data.tool, data.call_id].filter(Boolean);
-  header.append(element("strong", "", names.join(" · ")), timestamp(event.at, timeFormat));
+  const names = [t(`transcript.${event.kind.replace("agent_", "")}`), data.step_id, data.tool, data.call_id].filter(Boolean);
+  header.append(element("strong", "", names.join(" · ")), timestamp(event.at, formatTime));
   row.append(header);
   const text = data.usage ? showUsage(data.usage) : data.path ? `${data.change ?? ""} ${data.path}` : data.text;
   if (text) row.append(element("pre", "", text));
-  if (data.truncated) row.append(element("span", "empty", "Output truncated"));
+  if (data.truncated) row.append(element("span", "empty", t("transcript.truncated")));
   list.append(row);
 }
 
@@ -409,9 +377,9 @@ function appendAuditEvent(list, event) {
   const tone = statusTones[event.kind] ?? (event.kind === "step_completed" ? "green" : "neutral");
   const row = element("li", `event tone-${tone}`);
   const header = element("div", "event-header");
-  const title = event.kind === "step_completed" ? "Step completed" : label(event.kind);
-  const time = timestamp(event.at, timeFormat);
-  time.title = `${dateFormat.format(new Date(event.at))} UTC`;
+  const title = label(event.kind);
+  const time = timestamp(event.at, formatTime);
+  time.title = `${formatDate(event.at)} UTC`;
   time.setAttribute("aria-label", `${time.textContent} UTC`);
   header.append(element("strong", "", title), time);
   row.append(header);
@@ -419,11 +387,11 @@ function appendAuditEvent(list, event) {
   if (subject) row.append(element("code", "event-subject", subject));
   if (event.data && Object.keys(event.data).length > 0) {
     const payload = element("details", "event-payload");
-    payload.append(element("summary", "", `Event #${event.seq} · step ${event.step}`),
+    payload.append(element("summary", "", t("events.index", { seq: event.seq, step: event.step })),
       element("pre", "", JSON.stringify(event.data, null, 2)));
     row.append(payload);
   } else {
-    row.append(element("p", "event-index", `Event #${event.seq} · step ${event.step}`));
+    row.append(element("p", "event-index", t("events.index", { seq: event.seq, step: event.step })));
   }
   list.append(row);
 }
@@ -441,26 +409,26 @@ function renderTask(task, approval) {
   cancelButton.onclick = () => sendAction(
     `./tasks/${encodeURIComponent(task.id)}/cancel`,
     undefined,
-    `Cancellation requested for ${task.id}.`
+    t("task.cancel_requested", { id: task.id })
   );
 
   const meta = $("task-meta");
   meta.replaceChildren();
-  appendField(meta, "Workflow", task.workflow, "mono");
-  appendField(meta, "Step index", String(task.step), "mono");
+  appendField(meta, t("task.workflow"), task.workflow, "mono");
+  appendField(meta, t("task.step_index"), String(task.step), "mono");
   const revision = element("code", "", task.revision.slice(0, 12));
   revision.title = task.revision;
-  appendField(meta, "Config revision", revision);
+  appendField(meta, t("task.config_revision"), revision);
   const reason = $("task-reason");
   reason.hidden = !task.reason;
-  reason.textContent = task.reason ? `Reason: ${task.reason}` : "";
+  reason.textContent = task.reason ? t("task.reason", { reason: task.reason }) : "";
   const delivery = $("task-delivery");
   delivery.hidden = !task.delivery;
   if (task.delivery) {
     $("delivery-branch").textContent = task.delivery.branch;
     $("delivery-branch").title = task.delivery.commit;
     $("copy-checkout").onclick = () => sendAction(
-      `./tasks/${encodeURIComponent(task.id)}/copy-checkout`, undefined, "Checkout command copied."
+      `./tasks/${encodeURIComponent(task.id)}/copy-checkout`, undefined, t("task.checkout_copied")
     );
   }
 
@@ -478,7 +446,7 @@ function renderTask(task, approval) {
   if (shownTaskId !== task.id) {
     shownTaskId = task.id;
     appendEvents(taskEvents.get(task.id) ?? [], true);
-    $("selection-announcement").textContent = `Selected ${task.id}: ${taskTitle(task)}`;
+    $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
   renderApproval(approval);
 }
@@ -501,7 +469,7 @@ function renderSnapshot(snapshot) {
   renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), approvals);
   renderSubmitForm(snapshot);
   $("queue-empty").hidden = tasks.length > 0;
-  $("task-count").textContent = `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} · FIFO order`;
+  $("task-count").textContent = tn("queue.count", { count: tasks.length });
 
   const key = JSON.stringify([tasks, approvals.map((item) => item.id)]);
   if (key !== queueKey) {
@@ -516,7 +484,7 @@ function renderSnapshot(snapshot) {
       button.type = "button";
       button.dataset.task = approval.task_id;
       button.append(element("strong", "", `${approval.id} · ${approval.task_id}`),
-        element("span", "inbox-expiry", "Expires "), timestamp(approval.expires), " UTC");
+        element("span", "inbox-expiry", t("inbox.expires")), timestamp(approval.expires), " UTC");
       button.onclick = () => selectTask(approval.task_id);
       row.append(button);
       inbox.append(row);
@@ -610,7 +578,7 @@ function renderSubmitForm(snapshot) {
       const choices = schema.enum ?? (schema.type === "boolean" ? ["true", "false"] : []);
       const control = element(choices.length ? "select" : schema.type === "string" ? "textarea" : "input");
       if (choices.length) {
-        control.append(option("", schema.required ? "Choose a value" : "Leave unset"),
+        control.append(option("", schema.required ? t("submit.choose") : t("submit.unset")),
           ...choices.map((value) => option(value)));
       } else if (schema.type === "integer") {
         control.inputMode = "numeric";
@@ -618,10 +586,10 @@ function renderSubmitForm(snapshot) {
         control.rows = 2;
       }
       control.required = schema.required;
-      const labelText = element("span", "", name + (schema.required ? " (required)" : ""));
+      const labelText = element("span", "", schema.required ? t("submit.field_required", { name }) : name);
       const label = element("label", "form-field");
       label.append(labelText, control);
-      if (schema.max_bytes) label.append(element("small", "", `Up to ${schema.max_bytes} UTF-8 bytes`));
+      if (schema.max_bytes) label.append(element("small", "", t("submit.max_bytes", { count: formatNumber(schema.max_bytes) })));
       inputs.append(label);
       return { name, schema, control };
     });
@@ -641,7 +609,7 @@ function renderSubmitForm(snapshot) {
       try {
         entries.push(`${JSON.stringify(name)}:${inputJSON(schema, value)}`);
       } catch (error) {
-        feedback.textContent = `INPUT_INVALID at inputs.${name}: ${error.message}`;
+        feedback.textContent = `INPUT_INVALID ${t("submit.at", { path: `inputs.${name}` })}: ${error.message}`;
         control.focus();
         return;
       }
@@ -652,15 +620,16 @@ function renderSubmitForm(snapshot) {
     button.disabled = true;
     try {
       const task = await request("./tasks", post(body));
-      feedback.textContent = task.deduplicated ? `Existing task ${task.id}.` : `Submitted ${task.id}.`;
+      feedback.textContent = task.deduplicated ? t("submit.deduplicated", { id: task.id }) : t("submit.submitted", { id: task.id });
       idempotency.value = randomKey();
       if (currentSnapshot.tasks.some((item) => item.id === task.id)) selectTask(task.id);
       else submittedTaskId = task.id;
     } catch (error) {
       const problem = error.payload;
+      const detail = has(`errors.${problem?.code}`) ? t(`errors.${problem.code}`) : problem?.message;
       feedback.textContent = problem
-        ? [problem.code, problem.path && `at ${problem.path}`, problem.message && `— ${problem.message}`].filter(Boolean).join(" ")
-        : "Could not reach the desktop backend.";
+        ? [problem.code, problem.path && t("submit.at", { path: problem.path }), detail && `— ${detail}`].filter(Boolean).join(" ")
+        : t("errors.backend_unreachable");
       const field = fields.find(({ name }) => `inputs.${name}` === problem?.path);
       if (field) field.control.focus();
     } finally {
@@ -673,28 +642,35 @@ function inputJSON(schema, value) {
   switch (schema.type) {
     case "string":
       if (new TextEncoder().encode(value).byteLength > schema.max_bytes) {
-        throw new Error(`Use at most ${schema.max_bytes} UTF-8 bytes.`);
+        throw new Error(t("input.too_long", { count: formatNumber(schema.max_bytes) }));
       }
       return JSON.stringify(value);
     case "boolean":
       return value === "true" ? "true" : "false";
     case "integer": {
-      if (!/^-?\d+$/.test(value) || value.length > 20) throw new Error("Enter a signed 64-bit integer.");
+      if (!/^-?\d+$/.test(value) || value.length > 20) throw new Error(t("input.integer"));
       const n = BigInt(value);
       if (n < -9223372036854775808n || n > 9223372036854775807n) {
-        throw new Error("Enter a signed 64-bit integer.");
+        throw new Error(t("input.integer"));
       }
       return n.toString();
     }
     default:
-      throw new Error("Unsupported workflow field.");
+      throw new Error(t("input.unsupported"));
   }
 }
 
-function connectionStatus(message) {
+let connectionError = null;
+
+function connectionStatus(error) {
+  connectionError = error;
+  renderConnection();
+}
+
+function renderConnection() {
   const status = $("load-status");
-  status.textContent = message;
-  status.hidden = !message;
+  status.textContent = connectionError ? errorText(connectionError) : t("load.connecting");
+  status.hidden = !connectionError && Boolean(currentSnapshot);
 }
 
 async function watchFeed() {
@@ -705,10 +681,10 @@ async function watchFeed() {
       if (refresh) {
         renderSnapshot(await request("./snapshot.json"));
         refresh = false;
-        connectionStatus("");
+        connectionStatus(null);
       }
       const page = await request(`./api/feed?after=${after}`);
-      connectionStatus("");
+      connectionStatus(null);
       const selected = [];
       for (const event of page.events ?? []) {
         if (event.seq <= after) continue;
@@ -721,10 +697,23 @@ async function watchFeed() {
       }
       if (selected.length) appendEvents(selected);
     } catch (error) {
-      connectionStatus(error instanceof RequestError ? error.message : "Could not reach the desktop backend.");
+      connectionStatus(error);
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
 }
+
+// Language changes redraw everything from the cached snapshot and events without a reload.
+onLanguageChange(() => {
+  shownApprovalKey = null;
+  shownFailureKey = "";
+  shownTaskId = null;
+  catalogKey = "";
+  queueKey = "";
+  setFeedback("");
+  $("submit-feedback").textContent = "";
+  renderConnection();
+  if (currentSnapshot) renderSnapshot(currentSnapshot);
+});
 
 watchFeed();
