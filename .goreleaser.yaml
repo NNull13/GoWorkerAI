@@ -1,0 +1,63 @@
+# GoReleaser v2 configuration. Release workflow: .github/workflows/release.yml.
+version: 2
+
+project_name: goworker
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: goworker
+    main: ./cmd/goworker
+    binary: goworker
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    # No ldflags: the code has no version variable to inject yet.
+
+archives:
+  - id: goworker
+    formats: [tar.gz]
+    name_template: "goworker_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENCE
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  disable: true
+
+release:
+  draft: true
+  prerelease: auto
+
+# `brews` is deprecated in GoReleaser v2 for prebuilt binaries; casks replace it.
+homebrew_casks:
+  - name: goworker
+    ids: [goworker]
+    homepage: https://github.com/NNull13/GoWorkerAI
+    description: Local daemon that runs agent CLIs one task at a time
+    binaries: [goworker]
+    repository:
+      owner: TAP_OWNER  # TODO(maintainer): GitHub user or org that owns the tap.
+      name: homebrew-TAP_NAME  # TODO(maintainer): tap repository, for example homebrew-goworker.
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    hooks:
+      post:
+        install_steps: |
+          # The binary is unsigned and not notarized; clear the quarantine flag.
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/goworker"]
+          end
