@@ -21,14 +21,17 @@ func viewTask(t client.Task) task {
 
 func viewApproval(a client.Approval) approval {
 	return approval{
-		ID:        a.ID,
-		TaskID:    a.TaskID,
-		AttemptID: a.AttemptID,
-		Step:      a.Step,
-		Hash:      a.Hash,
-		Subject:   a.Subject,
-		State:     string(a.State),
-		Expires:   a.Expires,
+		ID:           a.ID,
+		TaskID:       a.TaskID,
+		AttemptID:    a.AttemptID,
+		Step:         a.Step,
+		Hash:         a.Hash,
+		Subject:      a.Subject,
+		State:        string(a.State),
+		Expires:      a.Expires,
+		Revisions:    a.Revisions,
+		MaxRevisions: a.MaxRevisions,
+		Feedback:     a.Feedback,
 	}
 }
 

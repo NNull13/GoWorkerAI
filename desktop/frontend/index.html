@@ -6,6 +6,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
     <title data-i18n="doc.title">GoWorkerAI</title>
     <link rel="stylesheet" href="./style.css">
+    <script defer src="./logic.js"></script>
     <script defer src="./i18n.js"></script>
     <script defer src="./app.js"></script>
   </head>
@@ -34,6 +35,27 @@
           <div class="stat"><dt data-i18n="approvals.stat">Pending approvals</dt><dd id="approval-count"></dd><dd class="stat-note" id="approval-note"></dd></div>
         </dl>
 
+        <section id="recovery-banner" class="recovery-banner panel" role="alert" hidden>
+          <div class="recovery-header">
+            <div>
+              <h2 data-i18n="recovery.title">Hub paused with interrupted tasks</h2>
+              <p class="recovery-subtitle" data-i18n="recovery.subtitle">Resolve each interrupted task before resuming the hub.</p>
+            </div>
+            <div class="recovery-hub-actions">
+              <button type="button" id="recovery-resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
+              <button type="button" id="recovery-force-button" class="action-button action-danger" data-i18n="recovery.force_resume">Force resume</button>
+            </div>
+          </div>
+          <div id="recovery-confirm-force" class="recovery-confirm" hidden></div>
+          <ul id="recovery-list" class="recovery-list"></ul>
+        </section>
+
+        <section id="usage-strip" class="usage-strip panel" aria-labelledby="usage-daily-heading" hidden>
+          <h2 id="usage-daily-heading" data-i18n="usage.daily_heading">Daily usage (last 7 days)</h2>
+          <ol id="usage-daily-list" class="usage-daily-list"></ol>
+          <p id="usage-daily-empty" class="empty" data-i18n="usage.daily_empty" hidden>No usage recorded in the last 7 days.</p>
+        </section>
+
         <details class="submit-panel panel" open>
           <summary data-i18n="submit.title">Submit work</summary>
           <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
@@ -53,8 +75,13 @@
           <aside class="work-lists">
           <nav class="queue panel" aria-labelledby="queue-heading">
             <div class="queue-heading"><h2 id="queue-heading" data-i18n="queue.heading">Task queue</h2><p id="task-count"></p></div>
+            <div class="queue-filters">
+              <select id="filter-project" data-i18n-aria-label="filters.project"></select>
+              <select id="filter-status" data-i18n-aria-label="filters.status"></select>
+            </div>
             <ol id="task-list" class="task-list"></ol>
             <p class="empty queue-empty" id="queue-empty" data-i18n="queue.empty" hidden>No tasks in this snapshot.</p>
+            <p class="empty queue-empty" id="queue-filtered-empty" data-i18n="queue.filtered_empty" hidden>No tasks match the current filters.</p>
           </nav>
           <nav class="queue panel" aria-labelledby="inbox-heading">
             <div class="queue-heading"><h2 id="inbox-heading" data-i18n="inbox.heading">Approval inbox</h2></div>
@@ -73,6 +100,7 @@
               <div class="task-delivery" id="task-delivery" hidden>
                 <span data-i18n="task.delivered_branch">Delivered branch</span> <code id="delivery-branch"></code>
                 <button type="button" id="copy-checkout" class="action-button" data-i18n="task.copy_checkout">Copy checkout command</button>
+                <button type="button" id="open-editor" class="action-button" data-i18n="task.open_editor">Open in editor</button>
               </div>
             </header>
             <div class="task-body">

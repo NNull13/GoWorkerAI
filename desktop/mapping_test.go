@@ -27,10 +27,12 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 	ca := client.Approval{
 		ID: "a_1", TaskID: "t_1", AttemptID: "at_1", Step: 2, Hash: "abc",
 		Subject: json.RawMessage(`{"s":true}`), State: client.ApprovalPending, Expires: at,
+		Revisions: 1, MaxRevisions: 3, Feedback: "fix typo",
 	}
 	wantA := approval{
 		ID: "a_1", TaskID: "t_1", AttemptID: "at_1", Step: 2, Hash: "abc",
 		Subject: json.RawMessage(`{"s":true}`), State: "pending", Expires: at,
+		Revisions: 1, MaxRevisions: 3, Feedback: "fix typo",
 	}
 	if got := viewApprovals([]client.Approval{ca}); !reflect.DeepEqual(got, []approval{wantA}) {
 		t.Fatalf("viewApprovals = %+v, want %+v", got, wantA)

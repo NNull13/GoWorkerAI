@@ -79,6 +79,49 @@ func (b *clientBackend) DecideApproval(ctx context.Context, d approvalDecision) 
 	return b.mapError(err)
 }
 
+const maxFeedbackLength = 8192
+
+func (b *clientBackend) RequestChanges(ctx context.Context, id, hash, feedback string) error {
+	if hash == "" {
+		return &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "requesting changes needs the full subject hash"}
+	}
+	feedback = strings.TrimSpace(feedback)
+	if feedback == "" || len(feedback) > maxFeedbackLength {
+		return &apiError{status: http.StatusBadRequest, Code: "FEEDBACK_REQUIRED", Message: "give 1 to 8192 characters of feedback to request changes"}
+	}
+	_, err := b.api.Decide(ctx, id, client.DecisionRequest{
+		Decision: client.DecisionRequestChanges,
+		Hash:     hash,
+		Feedback: feedback,
+	})
+	return b.mapError(err)
+}
+
+func (b *clientBackend) Recovery(ctx context.Context, id string) (client.Recovery, error) {
+	rec, err := b.api.Recovery(ctx, id)
+	return rec, b.mapError(err)
+}
+
+func (b *clientBackend) Recover(ctx context.Context, id, action string) (client.RecoveryResult, error) {
+	switch action {
+	case "discard", "keep", "retry":
+	default:
+		return client.RecoveryResult{}, &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "unknown recovery action"}
+	}
+	res, err := b.api.Recover(ctx, id, action)
+	return res, b.mapError(err)
+}
+
+func (b *clientBackend) ResumeForce(ctx context.Context) error {
+	_, err := b.api.ResumeForce(ctx)
+	return b.mapError(err)
+}
+
+func (b *clientBackend) Usage(ctx context.Context, days int) (client.UsageReport, error) {
+	report, err := b.api.Usage(ctx, days)
+	return report, b.mapError(err)
+}
+
 func (b *clientBackend) CancelTask(ctx context.Context, id string) error {
 	_, err := b.api.CancelTask(ctx, id)
 	return b.mapError(err)

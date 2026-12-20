@@ -21,6 +21,14 @@ const statusTones = {
 };
 
 let currentSnapshot = null;
+let currentUsage = null;
+let usageByTask = {};
+let filterProject = "";
+let filterStatus = "";
+let activeApproval = null;
+let changesFormOpen = false;
+let pendingRecoveryConfirm = null;
+let pendingForceConfirm = false;
 let selectedTaskId = null;
 let submittedTaskId = null;
 let shownTaskId = null;
@@ -28,6 +36,8 @@ let shownApprovalKey = null;
 let shownFailureKey = "";
 let catalogKey = "";
 let queueKey = "";
+let recoveryKey = "";
+let usageLoadedAt = 0;
 const taskEvents = new Map();
 const transcriptKinds = new Set([
   "agent_message", "agent_tool_call", "agent_tool_result", "agent_file_change", "agent_usage", "agent_error",
@@ -161,10 +171,167 @@ function renderHub(snapshot, active, queued, approvals) {
   $("snapshot-time").replaceChildren(t("overview.snapshot"), timestamp(snapshot.at), " UTC");
 }
 
+function formatDecimal(value, digits) {
+  return new Intl.NumberFormat(languages[language], {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+function renderUsageStrip(report) {
+  const strip = $("usage-strip");
+  const list = $("usage-daily-list");
+  const empty = $("usage-daily-empty");
+  if (!report) {
+    strip.hidden = true;
+    return;
+  }
+  strip.hidden = false;
+  const rows = GoWorkerLogic.dailyTotals(report.totals, 7);
+  empty.hidden = rows.length > 0;
+  list.replaceChildren();
+  for (const row of rows) {
+    const item = element("li", "usage-daily-item");
+    const tokens = GoWorkerLogic.formatTokenPair(row, formatNumber);
+    const cost = GoWorkerLogic.formatCost(row.cost_micro_usd, formatDecimal);
+    item.append(
+      element("span", "usage-day mono", row.day),
+      element("span", "usage-attempts", tn("usage.attempts", { count: row.attempts })),
+      element("span", "usage-tokens numeric", `${t("usage.tokens_pair")} ${tokens}`),
+      element("span", "usage-cost numeric", `${t("usage.cost")} ${cost}`),
+    );
+    list.append(item);
+  }
+}
+
+async function loadUsage(force = false) {
+  const now = Date.now();
+  if (!force && now - usageLoadedAt < 3000) return;
+  usageLoadedAt = now;
+  try {
+    const report = await request("./usage?days=7");
+    currentUsage = report;
+    usageByTask = GoWorkerLogic.taskUsageMap(report);
+    renderUsageStrip(report);
+    if (currentSnapshot) {
+      queueKey = "";
+      renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+    }
+  } catch {
+    // Keep the last rendered usage if the endpoint is unavailable.
+  }
+}
+
+function renderRecoveryBanner(snapshot) {
+  const banner = $("recovery-banner");
+  const interrupted = snapshot.tasks.filter((item) => item.status === "interrupted");
+  const show = Boolean(snapshot.hub.paused && interrupted.length > 0);
+  banner.hidden = !show;
+  if (!show) {
+    pendingRecoveryConfirm = null;
+    pendingForceConfirm = false;
+    recoveryKey = "";
+    return;
+  }
+  const key = JSON.stringify([
+    interrupted.map((item) => item.id),
+    pendingRecoveryConfirm,
+    pendingForceConfirm,
+    language,
+  ]);
+  if (key === recoveryKey) return;
+  recoveryKey = key;
+
+  $("recovery-resume-button").onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
+  $("recovery-force-button").onclick = () => {
+    pendingForceConfirm = true;
+    renderRecoveryBanner(snapshot);
+  };
+
+  const forceBox = $("recovery-confirm-force");
+  forceBox.hidden = !pendingForceConfirm;
+  forceBox.replaceChildren();
+  if (pendingForceConfirm) {
+    const confirmForce = element("button", "action-button action-danger", t("recovery.confirm"));
+    confirmForce.type = "button";
+    confirmForce.onclick = async () => {
+      pendingForceConfirm = false;
+      await sendAction("./resume?force=true", undefined, t("recovery.forced"));
+      renderRecoveryBanner(snapshot);
+    };
+    const cancelForce = element("button", "action-button", t("recovery.cancel"));
+    cancelForce.type = "button";
+    cancelForce.onclick = () => {
+      pendingForceConfirm = false;
+      renderRecoveryBanner(snapshot);
+    };
+    forceBox.append(element("span", "", t("recovery.confirm_force")), confirmForce, cancelForce);
+  }
+
+  const list = $("recovery-list");
+  list.replaceChildren();
+  for (const item of interrupted) {
+    const row = element("li", "recovery-item");
+    const info = element("div", "recovery-item-info");
+    info.append(element("code", "", item.id), element("span", "", taskTitle(item)));
+    if (item.reason) info.append(element("span", "recovery-reason", item.reason));
+    const actions = element("div", "recovery-item-actions");
+    const discardBtn = element("button", "action-button action-danger", t("recovery.discard"));
+    discardBtn.type = "button";
+    discardBtn.onclick = () => {
+      pendingRecoveryConfirm = { id: item.id, action: "discard" };
+      renderRecoveryBanner(snapshot);
+    };
+    const keepBtn = element("button", "action-button", t("recovery.keep"));
+    keepBtn.type = "button";
+    keepBtn.onclick = () => {
+      pendingRecoveryConfirm = { id: item.id, action: "keep" };
+      renderRecoveryBanner(snapshot);
+    };
+    const retryBtn = element("button", "action-button action-primary", t("recovery.retry"));
+    retryBtn.type = "button";
+    retryBtn.onclick = () => sendAction(
+      `./tasks/${encodeURIComponent(item.id)}/recovery/retry`,
+      undefined,
+      t("recovery.done_retry", { id: item.id })
+    );
+    actions.append(discardBtn, keepBtn, retryBtn);
+    row.append(info, actions);
+
+    if (pendingRecoveryConfirm?.id === item.id) {
+      const action = pendingRecoveryConfirm.action;
+      const confirmBar = element("div", "recovery-confirm");
+      const msgKey = action === "discard" ? "recovery.confirm_discard" : "recovery.confirm_keep";
+      const okBtn = element("button", "action-button action-danger", t("recovery.confirm"));
+      okBtn.type = "button";
+      okBtn.onclick = async () => {
+        pendingRecoveryConfirm = null;
+        await sendAction(
+          `./tasks/${encodeURIComponent(item.id)}/recovery/${action}`,
+          undefined,
+          t(`recovery.done_${action}`, { id: item.id })
+        );
+        renderRecoveryBanner(snapshot);
+      };
+      const cancelBtn = element("button", "action-button", t("recovery.cancel"));
+      cancelBtn.type = "button";
+      cancelBtn.onclick = () => {
+        pendingRecoveryConfirm = null;
+        renderRecoveryBanner(snapshot);
+      };
+      confirmBar.append(element("span", "", t(msgKey, { id: item.id })), okBtn, cancelBtn);
+      row.append(confirmBar);
+    }
+    list.append(row);
+  }
+}
+
 function renderApproval(approval) {
-  const key = approval ? `${approval.id}/${approval.hash}` : "";
+  activeApproval = approval ?? null;
+  const key = approval ? `${approval.id}/${approval.hash}/${approval.revisions ?? 0}/${approval.max_revisions ?? 0}` : "";
   if (key === shownApprovalKey) return;
   shownApprovalKey = key;
+  changesFormOpen = false;
   const detail = $("approval-detail");
   const status = $("approval-status");
   detail.replaceChildren();
@@ -182,6 +349,13 @@ function renderApproval(approval) {
   expiry.append(timestamp(approval.expires), " UTC");
   appendField(fields, t("approvals.expires"), expiry);
   appendField(fields, t("approvals.step"), String(approval.step), "mono");
+  if (approval.max_revisions > 0) {
+    appendField(
+      fields,
+      t("approvals.request_changes"),
+      t("approvals.revisions_used", { used: formatNumber(approval.revisions ?? 0), max: formatNumber(approval.max_revisions) }),
+    );
+  }
 
   const subjectDetails = element("details", "subject-details");
   subjectDetails.open = true;
@@ -229,7 +403,71 @@ function renderApproval(approval) {
       );
     });
     actions.append(approveButton, rejectButton);
+
+    const allowChanges = GoWorkerLogic.canRequestChanges(approval);
+    let changesForm = null;
+    if (allowChanges) {
+      const changesButton = element("button", "action-button", t("approvals.request_changes"));
+      changesButton.type = "button";
+      changesButton.id = "request-changes-toggle";
+
+      changesForm = element("div", "changes-form");
+      changesForm.id = "request-changes-form";
+      changesForm.hidden = true;
+      const fbLabel = element("label", "reason-label", t("approvals.changes_label"));
+      fbLabel.htmlFor = "approval-changes-feedback";
+      const fbInput = element("textarea", "reason-input");
+      fbInput.id = "approval-changes-feedback";
+      fbInput.rows = 3;
+      fbInput.placeholder = t("approvals.changes_placeholder");
+      const fbHint = element("p", "changes-hint", t("approvals.changes_hint"));
+      const fbActions = element("div", "approval-actions");
+      const sendBtn = element("button", "action-button action-primary", t("approvals.changes_send"));
+      sendBtn.type = "button";
+      const cancelBtn = element("button", "action-button", t("approvals.changes_cancel"));
+      cancelBtn.type = "button";
+
+      const closeChanges = () => {
+        changesFormOpen = false;
+        changesForm.hidden = true;
+      };
+      const sendChanges = async () => {
+        const feedback = fbInput.value.trim();
+        if (!feedback || feedback.length > 8192) {
+          setFeedback(`${t("errors.FEEDBACK_REQUIRED")} (FEEDBACK_REQUIRED)`, "red");
+          fbInput.focus();
+          return;
+        }
+        await sendAction(
+          `./approvals/${encodeURIComponent(approval.id)}/request-changes`,
+          { hash: approval.hash, feedback },
+          t("approvals.changes_sent", { id: approval.id })
+        );
+        closeChanges();
+      };
+      changesButton.addEventListener("click", () => {
+        changesFormOpen = !changesFormOpen;
+        changesForm.hidden = !changesFormOpen;
+        if (changesFormOpen) fbInput.focus();
+      });
+      sendBtn.addEventListener("click", sendChanges);
+      cancelBtn.addEventListener("click", closeChanges);
+      fbInput.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeChanges();
+        } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          sendChanges();
+        }
+      });
+      fbActions.append(sendBtn, cancelBtn);
+      changesForm.append(fbLabel, fbInput, fbHint, fbActions);
+      actions.append(changesButton);
+    }
+
     controls.append(reasonLabel, reasonInput, actions);
+    if (changesForm) controls.append(changesForm);
     header.append(controls);
   }
 
@@ -436,6 +674,9 @@ function renderTask(task, approval) {
     $("copy-checkout").onclick = () => sendAction(
       `./tasks/${encodeURIComponent(task.id)}/copy-checkout`, undefined, t("task.checkout_copied")
     );
+    $("open-editor").onclick = () => sendAction(
+      `./tasks/${encodeURIComponent(task.id)}/copy-checkout`, undefined, t("task.editor_copied")
+    );
   }
 
   const failedKey = task.status === "failed" ? `${task.id}/${task.step}` : "";
@@ -468,19 +709,50 @@ function selectTask(id, clearFeedback = true) {
   }
 }
 
-function renderSnapshot(snapshot) {
-  currentSnapshot = snapshot;
-  const { tasks, approvals } = snapshot;
-  const active = tasks.find((task) => task.id === snapshot.hub.active_task);
-  renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), approvals);
-  renderSubmitForm(snapshot);
-  $("queue-empty").hidden = tasks.length > 0;
-  $("task-count").textContent = tn("queue.count", { count: tasks.length });
+function renderFilters(tasks) {
+  const options = GoWorkerLogic.taskFilterOptions(tasks);
+  const projectSelect = $("filter-project");
+  const statusSelect = $("filter-status");
+  projectSelect.replaceChildren(
+    option("", t("filters.all_projects")),
+    ...options.projects.map((p) => option(p, p)),
+  );
+  if (options.projects.includes(filterProject)) projectSelect.value = filterProject;
+  else {
+    filterProject = "";
+    projectSelect.value = "";
+  }
+  statusSelect.replaceChildren(
+    option("", t("filters.all_statuses")),
+    ...options.statuses.map((s) => option(s, label(s))),
+  );
+  if (options.statuses.includes(filterStatus)) statusSelect.value = filterStatus;
+  else {
+    filterStatus = "";
+    statusSelect.value = "";
+  }
+  projectSelect.onchange = () => {
+    filterProject = projectSelect.value;
+    queueKey = "";
+    renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+  };
+  statusSelect.onchange = () => {
+    filterStatus = statusSelect.value;
+    queueKey = "";
+    renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+  };
+}
 
-  const key = JSON.stringify([tasks, approvals.map((item) => item.id)]);
+function renderQueue(tasks, approvals) {
+  renderFilters(tasks);
+  const filtered = GoWorkerLogic.filterTasks(tasks, filterProject, filterStatus);
+  $("queue-empty").hidden = tasks.length > 0;
+  $("queue-filtered-empty").hidden = tasks.length === 0 || filtered.length > 0;
+  $("task-count").textContent = tn("queue.count", { count: filtered.length });
+  const key = JSON.stringify([filtered, approvals.map((item) => item.id), filterProject, filterStatus, usageByTask, language]);
   if (key !== queueKey) {
     queueKey = key;
-    renderTaskList(tasks);
+    renderTaskList(filtered);
     const inbox = $("approval-inbox");
     $("inbox-empty").hidden = approvals.length > 0;
     inbox.replaceChildren();
@@ -496,6 +768,17 @@ function renderSnapshot(snapshot) {
       inbox.append(row);
     }
   }
+}
+
+function renderSnapshot(snapshot) {
+  currentSnapshot = snapshot;
+  const { tasks, approvals } = snapshot;
+  const active = tasks.find((task) => task.id === snapshot.hub.active_task);
+  renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), approvals);
+  renderRecoveryBanner(snapshot);
+  renderSubmitForm(snapshot);
+  renderQueue(tasks, approvals);
+  loadUsage(false);
   if (tasks.length) {
     if (submittedTaskId && tasks.some((task) => task.id === submittedTaskId)) {
       selectedTaskId = submittedTaskId;
@@ -519,8 +802,12 @@ function renderTaskList(tasks) {
     button.dataset.task = task.id;
     const top = element("span", "queue-task-top");
     top.append(element("code", "", task.id), badge(task.status));
+    const taskUsage = usageByTask[task.id];
+    const tokenText = GoWorkerLogic.formatTokenPair(taskUsage, formatNumber);
+    const costText = GoWorkerLogic.formatCost(taskUsage?.cost_micro_usd, formatDecimal);
+    const usageRow = element("span", "queue-usage numeric", `${t("usage.task_label")}: ${tokenText} · ${costText}`);
     button.append(top, element("strong", "queue-task-title", taskTitle(task)),
-      element("span", "queue-project", task.project));
+      element("span", "queue-project", task.project), usageRow);
     item.append(button);
     list.append(item);
     return button;
@@ -709,6 +996,21 @@ async function watchFeed() {
   }
 }
 
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const tag = event.target?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
+  if ((event.key === "c" || event.key === "C") && GoWorkerLogic.canRequestChanges(activeApproval)) {
+    const form = $("request-changes-form");
+    const input = $("approval-changes-feedback");
+    if (!form || !input) return;
+    event.preventDefault();
+    changesFormOpen = true;
+    form.hidden = false;
+    input.focus();
+  }
+});
+
 // Language changes redraw everything from the cached snapshot and events without a reload.
 onLanguageChange(() => {
   shownApprovalKey = null;
@@ -716,9 +1018,11 @@ onLanguageChange(() => {
   shownTaskId = null;
   catalogKey = "";
   queueKey = "";
+  recoveryKey = "";
   setFeedback("");
   $("submit-feedback").textContent = "";
   renderConnection();
+  renderUsageStrip(currentUsage);
   if (currentSnapshot) renderSnapshot(currentSnapshot);
 });
 
