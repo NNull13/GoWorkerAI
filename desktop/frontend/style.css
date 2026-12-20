@@ -204,6 +204,51 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .evidence-card > summary { padding: 7px 9px; color: #dce7f5; font: 12px var(--mono); }
 .evidence-body { padding: 0 9px 9px; }
 
+.stat-actions { margin-top: 8px; }
+.action-button {
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--inset);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 620;
+}
+.action-button:hover { filter: brightness(1.1); }
+.action-primary { border-color: #3f7665; background: #1d3c33; color: var(--green); }
+.action-danger { border-color: #7b4849; background: #3b2324; color: var(--red); }
+.action-feedback {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--tone-line, var(--line));
+  border-radius: 6px;
+  background: var(--tone-bg, var(--inset));
+  color: var(--tone, var(--text));
+  font-size: 12px;
+}
+.approval-controls {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #50452e;
+}
+.reason-label { color: var(--muted); font-size: 11px; }
+.reason-input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid #5e5037;
+  border-radius: 6px;
+  background: var(--inset);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+.reason-input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.approval-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
 @media (max-width: 950px) {
   .task-body { grid-template-columns: 1fr; }
   .approval-section { border-left: 0; border-top: 1px solid var(--line); }

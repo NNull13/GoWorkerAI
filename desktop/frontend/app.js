@@ -2,6 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const activeStatuses = new Set(["running", "cancelling", "awaiting_approval", "ready"]);
+const cancellableStatuses = new Set(["queued", "running", "awaiting_approval", "ready"]);
 const statusLabels = {
   queued: "Queued",
   running: "Running",
@@ -13,6 +14,10 @@ const statusLabels = {
   cancelled: "Cancelled",
   interrupted: "Interrupted",
   pending: "Pending",
+  approved: "Approved",
+  rejected: "Rejected",
+  expired: "Expired",
+  superseded: "Superseded",
 };
 const statusTones = {
   queued: "blue",
@@ -21,9 +26,29 @@ const statusTones = {
   awaiting_approval: "amber",
   ready: "blue",
   succeeded: "green",
+  approved: "green",
   failed: "red",
+  rejected: "red",
+  expired: "red",
   interrupted: "red",
   pending: "amber",
+  superseded: "neutral",
+};
+const apiErrorMessages = {
+  EVIDENCE_CHANGED: "The workspace evidence or subject hash changed. Refresh and review before deciding again.",
+  POLICY_CHANGED: "Execution authority changed, so this approval was superseded.",
+  REASON_REQUIRED: "Enter a reason before rejecting an approval.",
+  NOT_FOUND: "The requested task or approval could not be found.",
+  CONFLICT: "This action conflicts with the current task or approval state.",
+  REVISION_CONFLICT: "The active configuration revision changed. Refresh and try again.",
+  AUTHORITY_CONFIRMATION: "The new configuration changes execution authority and requires confirmation.",
+  IDEMPOTENCY_CONFLICT: "The idempotency key already belongs to a different request.",
+  INVALID_REQUEST: "The request payload was rejected as invalid.",
+  NO_ACTIVE_CONFIG: "No active configuration is published on the hub.",
+  CONFIG_INVALID: "The configuration failed validation.",
+  INPUT_INVALID: "The task inputs failed validation.",
+  EXPECT_REQUIRED: "Provide the expected revision before publishing.",
+  INTERNAL: "The hub reported an internal error.",
 };
 const dateFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
@@ -32,6 +57,9 @@ const dateFormat = new Intl.DateTimeFormat("en-GB", {
 const timeFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });
+
+let currentSnapshot = null;
+let selectedTaskId = null;
 
 function element(tag, className, content) {
   const node = document.createElement(tag);
@@ -71,12 +99,60 @@ function taskTitle(task) {
   return typeof summary === "string" && summary.trim() ? summary : task.workflow;
 }
 
+function formatAPIError(payload, status) {
+  const known = payload?.code ? apiErrorMessages[payload.code] : "";
+  if (known) return `${known} (${payload.code})`;
+  if (payload?.message) return payload.message;
+  return `Action failed (HTTP ${status}).`;
+}
+
+function setFeedback(text, tone = "info") {
+  const node = $("action-feedback");
+  if (!text) {
+    node.hidden = true;
+    node.textContent = "";
+    node.className = "action-feedback";
+    return;
+  }
+  node.hidden = false;
+  node.textContent = text;
+  node.className = `action-feedback tone-${tone}`;
+}
+
+async function sendAction(url, body, successMessage) {
+  setFeedback("");
+  try {
+    const options = { method: "POST" };
+    if (body !== undefined) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(body);
+    }
+    const response = await fetch(url, options);
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      setFeedback(formatAPIError(payload, response.status), "red");
+      return false;
+    }
+    await load(true);
+    setFeedback(successMessage, "green");
+    return true;
+  } catch (error) {
+    console.error(error);
+    setFeedback("Could not reach the desktop backend.", "red");
+    return false;
+  }
+}
+
 function renderHub(snapshot, active, queued, approvals) {
   const state = $("hub-state");
   state.className = snapshot.hub.paused ? "tone-amber" : "tone-green";
   const dot = element("span", "dot");
   dot.setAttribute("aria-hidden", "true");
   state.replaceChildren(dot, snapshot.hub.paused ? "Paused" : "Unpaused");
+  const resume = $("resume-button");
+  resume.hidden = !snapshot.hub.paused;
+  resume.onclick = () => sendAction("./resume", undefined, "Hub resumed.");
+
   const revision = $("hub-revision");
   revision.replaceChildren("Config ", element("code", "", snapshot.hub.revision.slice(0, 12)));
   revision.title = snapshot.hub.revision;
@@ -108,14 +184,57 @@ function renderApproval(approval) {
   expiry.append(timestamp(approval.expires), " UTC");
   appendField(fields, "Expires", expiry);
   appendField(fields, "Step", String(approval.step), "mono");
+
   const subjectDetails = element("details", "subject-details");
+  subjectDetails.open = true;
   const subjectFields = element("dl", "subject-fields");
   appendField(subjectFields, "Subject hash", approval.hash, "mono");
   appendField(subjectFields, "Policy revision", subject.policy_revision, "mono");
   appendField(subjectFields, "Workspace snapshot", subject.snapshot, "mono");
   appendField(subjectFields, "Attempt", approval.attempt_id, "mono");
-  subjectDetails.append(element("summary", "", "Subject details"), subjectFields);
+  subjectDetails.append(element("summary", "", "Subject details (bound to decision)"), subjectFields);
   header.append(element("code", "approval-id", approval.id), fields, subjectDetails);
+
+  if (approval.state === "pending") {
+    const controls = element("div", "approval-controls");
+    const reasonLabel = element("label", "reason-label", "Decision reason (required to reject)");
+    reasonLabel.htmlFor = "approval-reason";
+    const reasonInput = element("textarea", "reason-input");
+    reasonInput.id = "approval-reason";
+    reasonInput.rows = 2;
+    reasonInput.placeholder = "Optional for approve, required for reject";
+
+    const actions = element("div", "approval-actions");
+    const approveButton = element("button", "action-button action-primary", "Approve");
+    approveButton.type = "button";
+    approveButton.addEventListener("click", () => {
+      sendAction(
+        `./approvals/${encodeURIComponent(approval.id)}`,
+        { approve: true, hash: approval.hash, reason: reasonInput.value.trim() },
+        `Approved ${approval.id}.`
+      );
+    });
+
+    const rejectButton = element("button", "action-button action-danger", "Reject");
+    rejectButton.type = "button";
+    rejectButton.addEventListener("click", () => {
+      const reason = reasonInput.value.trim();
+      if (!reason) {
+        setFeedback(apiErrorMessages.REASON_REQUIRED + " (REASON_REQUIRED)", "red");
+        reasonInput.focus();
+        return;
+      }
+      sendAction(
+        `./approvals/${encodeURIComponent(approval.id)}`,
+        { approve: false, hash: approval.hash, reason },
+        `Rejected ${approval.id}.`
+      );
+    });
+    actions.append(approveButton, rejectButton);
+    controls.append(reasonLabel, reasonInput, actions);
+    header.append(controls);
+  }
+
   detail.append(header, element("h4", "evidence-heading", "Step evidence"));
 
   const evidence = subject.evidence ?? [];
@@ -164,11 +283,21 @@ function renderTimeline(events) {
 }
 
 function renderTask(task, events, approval) {
+  selectedTaskId = task.id;
   $("task-detail").hidden = false;
   $("task-id").textContent = task.id;
   $("task-project").textContent = task.project;
   $("task-title").textContent = taskTitle(task);
   $("task-status").replaceChildren(badge(task.status));
+
+  const cancelButton = $("cancel-task-button");
+  cancelButton.hidden = !cancellableStatuses.has(task.status);
+  cancelButton.onclick = () => sendAction(
+    `./tasks/${encodeURIComponent(task.id)}/cancel`,
+    undefined,
+    `Cancellation requested for ${task.id}.`
+  );
+
   const meta = $("task-meta");
   meta.replaceChildren();
   appendField(meta, "Workflow", task.workflow, "mono");
@@ -183,11 +312,12 @@ function renderTask(task, events, approval) {
   renderApproval(approval);
 }
 
-function renderSnapshot(snapshot) {
+function renderSnapshot(snapshot, preserveSelection = false) {
+  currentSnapshot = snapshot;
   const tasks = snapshot.tasks;
   const active = tasks.find((task) => activeStatuses.has(task.status));
-  const approvals = snapshot.approvals.filter((approval) => approval.state === "pending");
-  renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), approvals);
+  const pendingApprovals = snapshot.approvals.filter((approval) => approval.state === "pending");
+  renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), pendingApprovals);
   $("queue-empty").hidden = tasks.length > 0;
   $("task-count").textContent = `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} · FIFO order`;
 
@@ -206,13 +336,16 @@ function renderSnapshot(snapshot) {
     return button;
   });
 
-  function select(index) {
+  function select(index, clearFeedback = true) {
     const task = tasks[index];
     buttons.forEach((button, i) => {
       if (i === index) button.setAttribute("aria-current", "true");
       else button.removeAttribute("aria-current");
     });
-    renderTask(task, snapshot.events[task.id] ?? [], approvals.find((approval) => approval.task_id === task.id));
+    if (clearFeedback) setFeedback("");
+    const approval = pendingApprovals.find((item) => item.task_id === task.id)
+      ?? snapshot.approvals.find((item) => item.task_id === task.id);
+    renderTask(task, snapshot.events[task.id] ?? [], approval);
     $("selection-announcement").textContent = `Selected ${task.id}: ${taskTitle(task)}`;
   }
 
@@ -233,17 +366,24 @@ function renderSnapshot(snapshot) {
     });
   });
 
-  if (tasks.length) select(active ? tasks.indexOf(active) : 0);
+  if (tasks.length) {
+    let targetIndex = active ? tasks.indexOf(active) : 0;
+    if (preserveSelection && selectedTaskId) {
+      const existing = tasks.findIndex((task) => task.id === selectedTaskId);
+      if (existing >= 0) targetIndex = existing;
+    }
+    select(targetIndex, !preserveSelection);
+  }
   $("workspace").hidden = false;
 }
 
-async function load() {
+async function load(preserveSelection = false) {
   const status = $("load-status");
   try {
     const response = await fetch("./snapshot.json");
     if (!response.ok) throw new Error(`Snapshot response: ${response.status}`);
     const snapshot = await response.json();
-    renderSnapshot(snapshot);
+    renderSnapshot(snapshot, preserveSelection);
     status.hidden = true;
   } catch (error) {
     status.textContent = "Could not load the fixture snapshot.";

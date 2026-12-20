@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -90,11 +92,7 @@ func TestFixtureAssetHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets, err := fs.Sub(frontend, "frontend")
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler := newAssetHandler(application.AssetFileServerFS(assets), fixture)
+	handler := newTestHandler(t, fixture)
 	t.Run("Wails serves the frontend", func(t *testing.T) {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -129,4 +127,237 @@ func TestFixtureAssetHandler(t *testing.T) {
 			t.Fatalf("cancelled snapshot response status %d", response.Code)
 		}
 	})
+}
+
+func TestFixtureApproveAndErrors(t *testing.T) {
+	fixture, err := loadFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandler(t, fixture)
+	view, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := view.Approvals[0]
+
+	assertAPIError(t, postJSON(handler, "/approvals/"+ap.ID, `{"approve":false,"hash":"`+ap.Hash+`","reason":"  "}`),
+		http.StatusBadRequest, "REASON_REQUIRED")
+	assertAPIError(t, postJSON(handler, "/approvals/"+ap.ID, `{"approve":true,"hash":"wrong-hash"}`),
+		http.StatusConflict, "EVIDENCE_CHANGED")
+	assertAPIError(t, postJSON(handler, "/approvals/ap_missing", `{"approve":true,"hash":"`+ap.Hash+`"}`),
+		http.StatusNotFound, "NOT_FOUND")
+	assertAPIError(t, postJSON(handler, "/approvals/"+ap.ID, `{"approve":true,"hash":"`+ap.Hash+`","extra":1}`),
+		http.StatusBadRequest, "INVALID_REQUEST")
+	assertAPIError(t, postJSON(handler, "/approvals/"+ap.ID, `{}{}`),
+		http.StatusBadRequest, "INVALID_REQUEST")
+	oversized := `{"approve":true,"hash":"` + strings.Repeat("a", 33<<10) + `"}`
+	assertAPIError(t, postJSON(handler, "/approvals/"+ap.ID, oversized),
+		http.StatusBadRequest, "INVALID_REQUEST")
+
+	resp := postJSON(handler, "/approvals/"+ap.ID, `{"approve":true,"hash":"`+ap.Hash+`","reason":"looks good"}`)
+	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"accepted":true`) {
+		t.Fatalf("approve response = %d %s", resp.Code, resp.Body.String())
+	}
+	assertAPIError(t, postJSON(handler, "/approvals/"+ap.ID, `{"approve":true,"hash":"`+ap.Hash+`"}`),
+		http.StatusConflict, "CONFLICT")
+
+	after, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Approvals[0].State != "approved" {
+		t.Fatalf("approval state = %q, want approved", after.Approvals[0].State)
+	}
+	task := findTaskByID(t, after, ap.TaskID)
+	if task.Status != "ready" || task.Step != ap.Step+1 {
+		t.Fatalf("task after approve = %+v", task)
+	}
+	events := after.Events[ap.TaskID]
+	if events[len(events)-1].Kind != "approval_approved" {
+		t.Fatalf("last event = %+v, want approval_approved", events[len(events)-1])
+	}
+}
+
+func TestFixtureRejectCancelAndResume(t *testing.T) {
+	fixture, err := loadFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandler(t, fixture)
+	view, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := view.Approvals[0]
+
+	resp := postJSON(handler, "/approvals/"+ap.ID, `{"approve":false,"hash":"`+ap.Hash+`","reason":"needs tests"}`)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("reject response = %d %s", resp.Code, resp.Body.String())
+	}
+	after, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := findTaskByID(t, after, ap.TaskID)
+	if task.Status != "failed" || task.Reason != "needs tests" || after.Approvals[0].State != "rejected" {
+		t.Fatalf("state after reject: task=%+v approval=%+v", task, after.Approvals[0])
+	}
+
+	var queuedID, terminalID string
+	for _, item := range after.Tasks {
+		if item.Status == "queued" && queuedID == "" {
+			queuedID = item.ID
+		}
+		if item.Status == "succeeded" && terminalID == "" {
+			terminalID = item.ID
+		}
+	}
+	resp = postJSON(handler, "/tasks/"+queuedID+"/cancel", "")
+	if resp.Code != http.StatusOK {
+		t.Fatalf("cancel queued response = %d %s", resp.Code, resp.Body.String())
+	}
+	assertAPIError(t, postJSON(handler, "/tasks/"+terminalID+"/cancel", ""), http.StatusConflict, "CONFLICT")
+	assertAPIError(t, postJSON(handler, "/tasks/t_missing/cancel", ""), http.StatusNotFound, "NOT_FOUND")
+
+	fixture.mu.Lock()
+	fixture.data.Hub.Paused = true
+	fixture.mu.Unlock()
+	resp = postJSON(handler, "/resume", "")
+	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"resumed":true`) {
+		t.Fatalf("resume response = %d %s", resp.Code, resp.Body.String())
+	}
+	resumed, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Hub.Paused {
+		t.Fatal("hub remained paused after resume")
+	}
+	if got := findTaskByID(t, resumed, queuedID); got.Status != "cancelled" {
+		t.Fatalf("queued task after cancel = %+v", got)
+	}
+}
+
+func TestFixtureCancelAwaitingApprovalAndConcurrency(t *testing.T) {
+	fixture, err := loadFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := view.Approvals[0]
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = fixture.Snapshot(t.Context())
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := fixture.CancelTask(t.Context(), ap.TaskID); err != nil {
+			t.Errorf("cancel awaiting task: %v", err)
+		}
+	}()
+	wg.Wait()
+
+	after, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findTaskByID(t, after, ap.TaskID); got.Status != "cancelled" {
+		t.Fatalf("awaiting task after cancel = %+v", got)
+	}
+	if after.Approvals[0].State != "cancelled" {
+		t.Fatalf("approval after task cancel = %+v", after.Approvals[0])
+	}
+}
+
+func TestFixtureCancelRunningAndReady(t *testing.T) {
+	fixture, err := loadFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandler(t, fixture)
+
+	fixture.mu.Lock()
+	var runningID, readyID string
+	for i := range fixture.data.Tasks {
+		if fixture.data.Tasks[i].Status == "queued" {
+			if runningID == "" {
+				fixture.data.Tasks[i].Status = "running"
+				fixture.data.Tasks[i].AttemptID = "att-running"
+				runningID = fixture.data.Tasks[i].ID
+			} else if readyID == "" {
+				fixture.data.Tasks[i].Status = "ready"
+				readyID = fixture.data.Tasks[i].ID
+			}
+		}
+	}
+	fixture.mu.Unlock()
+
+	if resp := postJSON(handler, "/tasks/"+runningID+"/cancel", ""); resp.Code != http.StatusOK {
+		t.Fatalf("cancel running response = %d %s", resp.Code, resp.Body.String())
+	}
+	if resp := postJSON(handler, "/tasks/"+readyID+"/cancel", ""); resp.Code != http.StatusOK {
+		t.Fatalf("cancel ready response = %d %s", resp.Code, resp.Body.String())
+	}
+	after, err := fixture.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findTaskByID(t, after, runningID); got.Status != "cancelling" {
+		t.Fatalf("running task after cancel = %+v", got)
+	}
+	if got := findTaskByID(t, after, readyID); got.Status != "cancelled" {
+		t.Fatalf("ready task after cancel = %+v", got)
+	}
+}
+
+func newTestHandler(t *testing.T, data backend) http.Handler {
+	t.Helper()
+	assets, err := fs.Sub(frontend, "frontend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newAssetHandler(application.AssetFileServerFS(assets), data)
+}
+
+func postJSON(handler http.Handler, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func assertAPIError(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int, wantCode string) {
+	t.Helper()
+	if rec.Code != wantStatus {
+		t.Fatalf("status = %d, want %d (body: %s)", rec.Code, wantStatus, rec.Body.String())
+	}
+	var got apiError
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode error body %q: %v", rec.Body.String(), err)
+	}
+	if got.Code != wantCode || got.Message == "" {
+		t.Fatalf("api error = %+v, want code %q", got, wantCode)
+	}
+}
+
+func findTaskByID(t *testing.T, view snapshot, id string) task {
+	t.Helper()
+	for _, item := range view.Tasks {
+		if item.ID == id {
+			return item
+		}
+	}
+	t.Fatalf("task %s not found in snapshot", id)
+	return task{}
 }

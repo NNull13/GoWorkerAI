@@ -11,7 +11,7 @@
   <body>
     <header class="masthead">
       <div class="brand"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
-      <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span>Fixture mode <span aria-hidden="true">·</span> Read-only</span>
+      <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span>Fixture mode <span aria-hidden="true">·</span> Interactive</span>
     </header>
     <main>
       <div class="overview-heading">
@@ -21,7 +21,7 @@
       <p class="load-status" id="load-status" role="status">Loading fixture snapshot…</p>
       <div id="workspace" hidden>
         <dl class="hub-stats" aria-label="Hub state">
-          <div class="stat"><dt>Hub state</dt><dd id="hub-state"></dd><dd class="stat-note" id="hub-revision"></dd></div>
+          <div class="stat"><dt>Hub state</dt><dd id="hub-state"></dd><dd class="stat-note" id="hub-revision"></dd><dd class="stat-actions"><button type="button" id="resume-button" class="action-button action-primary" hidden>Resume hub</button></dd></div>
           <div class="stat"><dt>Worker slot</dt><dd id="worker-slot"></dd><dd class="stat-note" id="worker-note"></dd></div>
           <div class="stat"><dt>FIFO queue</dt><dd id="queue-count"></dd><dd class="stat-note" id="queue-note"></dd></div>
           <div class="stat"><dt>Pending approvals</dt><dd id="approval-count"></dd><dd class="stat-note" id="approval-note"></dd></div>
@@ -37,7 +37,8 @@
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
-              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden>Cancel task</button></div>
+              <p id="action-feedback" class="action-feedback" role="status" aria-live="polite" hidden></p>
               <dl id="task-meta" class="task-meta"></dl>
               <p id="task-reason" class="task-reason" hidden></p>
             </header>

@@ -13,11 +13,10 @@ The root module also contains the legacy entry point and `app/` packages. Keep v
 | `internal/daemon` | Socket handlers, scheduler, execution, policy checks, Git workspaces, and recovery. |
 | `internal/config` | Strict YAML and JSON loading, validation, snapshots, and input validation. |
 | `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
-| `internal/domain` | Durable task, approval, revision, and event records and task statuses. |
 | `internal/runtime` | Consumer-owned runtime ports and sentinel errors. |
 | `internal/adapters/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events. |
 | `internal/runner` | Fake runner, configured checks, Codex CLI, process supervision, and bounded output. |
-| `desktop` | Read-only hub preview with queue, events, and approval evidence. |
+| `desktop` | Fixture hub preview with queue, events, approval evidence, and in-memory operator actions. |
 
 - Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The daemon coordinates transitions and their side effects.
 - Keep the public `client` independent of `internal/`. Preserve the [wire contract](API.md) across refactors.
