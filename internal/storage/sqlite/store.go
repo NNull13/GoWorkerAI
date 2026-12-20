@@ -103,6 +103,69 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS task_events ON events (task_id, seq);
 `
 
+// migrateV4 rebuilds tasks to add the paused_quota status with its resume time
+// and provider session, and creates the per-attempt usage table.
+const migrateV4 = `
+PRAGMA defer_foreign_keys = ON;
+CREATE TEMP TABLE tasks_saved AS SELECT * FROM tasks;
+CREATE TEMP TABLE tasks_sequence AS SELECT seq FROM sqlite_sequence WHERE name = 'tasks';
+DROP TABLE tasks;
+CREATE TABLE tasks (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	id TEXT GENERATED ALWAYS AS (printf('t_%04d', seq)) STORED UNIQUE,
+	revision TEXT NOT NULL REFERENCES revisions(id),
+	workflow TEXT NOT NULL,
+	project TEXT NOT NULL,
+	inputs BLOB NOT NULL,
+	request_key TEXT UNIQUE,
+	signature TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN (
+		'queued', 'running', 'cancelling', 'awaiting_approval', 'ready',
+		'succeeded', 'failed', 'cancelled', 'interrupted', 'paused_quota'
+	)),
+	step INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
+	attempt_id TEXT REFERENCES attempts(id),
+	reason TEXT NOT NULL DEFAULT '',
+	delivered_branch TEXT,
+	delivered_commit TEXT,
+	resume_at INTEGER,
+	session_id TEXT,
+	CHECK ((attempt_id IS NOT NULL) = (status IN ('running', 'cancelling')))
+);
+INSERT INTO tasks (seq, revision, workflow, project, inputs, request_key, signature,
+		status, step, attempt_id, reason, delivered_branch, delivered_commit)
+	SELECT seq, revision, workflow, project, inputs, request_key, signature,
+		status, step, attempt_id, reason, delivered_branch, delivered_commit
+	FROM tasks_saved ORDER BY seq;
+INSERT INTO sqlite_sequence (name, seq)
+	SELECT 'tasks', seq FROM tasks_sequence
+	WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'tasks');
+UPDATE sqlite_sequence SET seq = MAX(seq, (SELECT seq FROM tasks_sequence))
+	WHERE name = 'tasks' AND EXISTS (SELECT 1 FROM tasks_sequence);
+DROP TABLE tasks_saved;
+DROP TABLE tasks_sequence;
+CREATE UNIQUE INDEX one_active_task ON tasks ((1))
+	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready');
+CREATE INDEX task_queue ON tasks (status, seq);
+
+CREATE TABLE usage (
+	task_id TEXT NOT NULL REFERENCES tasks(id),
+	attempt INTEGER NOT NULL,
+	profile TEXT NOT NULL,
+	provider TEXT NOT NULL,
+	started_at INTEGER NOT NULL,
+	duration_ms INTEGER NOT NULL,
+	tokens_in INTEGER,
+	tokens_out INTEGER,
+	cached INTEGER,
+	reasoning INTEGER,
+	cost_micro_usd INTEGER,
+	PRIMARY KEY (task_id, attempt)
+);
+CREATE INDEX usage_started ON usage (started_at);
+PRAGMA user_version = 4;
+`
+
 // Open initializes a SQLite run store. The caller owns the daemon lock for path.
 func Open(path string) (*Store, error) {
 	options := url.Values{
@@ -152,7 +215,7 @@ func Open(path string) (*Store, error) {
 		case 2:
 			// Keep sequence numbers and the allocation high-water mark across the
 			// table rebuild, including stores with no remaining audit rows.
-			_, err := tx.ExecContext(ctx, `
+			if _, err := tx.ExecContext(ctx, `
 				ALTER TABLE events RENAME TO events_v2;
 				CREATE TABLE events (
 					seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,9 +236,19 @@ func Open(path string) (*Store, error) {
 				DROP TABLE events_v2;
 				CREATE INDEX task_events ON events (task_id, seq);
 				PRAGMA user_version = 3;
-			`)
-			return err
+			`); err != nil {
+				return err
+			}
+			fallthrough
 		case 3:
+			// SQLite cannot change a CHECK constraint in place, so rebuild tasks.
+			// Deferred foreign keys let the drop pass inside the transaction;
+			// reinserting the rows resolves the references before commit.
+			if _, err := tx.ExecContext(ctx, migrateV4); err != nil {
+				return err
+			}
+			return nil
+		case 4:
 			return nil
 		default:
 			return fmt.Errorf("unsupported store schema version %d", version)

@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/google/uuid"
 )
 
-const taskColumns = "id, seq, revision, workflow, project, inputs, status, step, COALESCE(attempt_id, ''), reason, delivered_branch, delivered_commit"
+const taskColumns = "id, seq, revision, workflow, project, inputs, status, step, COALESCE(attempt_id, ''), reason, delivered_branch, delivered_commit, COALESCE(resume_at, 0), COALESCE(session_id, '')"
 
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
@@ -89,9 +90,13 @@ func getTask(ctx context.Context, db taskQueryer, id string) (tasks.Task, error)
 func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	var task tasks.Task
 	var branch, commit sql.NullString
+	var resumeAt int64
 	fields := []any{&task.ID, &task.Seq, &task.Revision, &task.Workflow, &task.Project,
-		&task.Inputs, &task.Status, &task.Step, &task.AttemptID, &task.Reason, &branch, &commit}
+		&task.Inputs, &task.Status, &task.Step, &task.AttemptID, &task.Reason, &branch, &commit, &resumeAt, &task.SessionID}
 	err := row.Scan(append(fields, extra...)...)
+	if resumeAt != 0 {
+		task.ResumeAt = time.Unix(0, resumeAt).UTC()
+	}
 	if branch.Valid && commit.Valid {
 		task.Delivery = &tasks.Delivery{Branch: branch.String, Commit: commit.String}
 	}
@@ -144,7 +149,8 @@ func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
 			VALUES (?, ?, ?, ?)`, task.AttemptID, task.ID, task.Step, timestamp()); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'running', attempt_id = ? WHERE id = ?", task.AttemptID, task.ID); err != nil {
+		// The session belongs to this attempt only; a later step must not inherit it.
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'running', attempt_id = ?, session_id = NULL WHERE id = ?", task.AttemptID, task.ID); err != nil {
 			return err
 		}
 		task.Status = tasks.Running
@@ -258,7 +264,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 			return err
 		}
 		switch task.Status {
-		case tasks.Queued, tasks.Ready:
+		case tasks.Queued, tasks.Ready, tasks.PausedQuota:
 			return finish(ctx, tx, task, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
 		case tasks.AwaitingApproval:
 			approval, err := pendingApproval(ctx, tx, id)
