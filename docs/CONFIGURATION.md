@@ -105,11 +105,11 @@ Antigravity requires macOS and `agy`. Its mapping is:
 
 | Access | Network false | Network true |
 | --- | --- | --- |
-| `read_only` | Read only; web and commands denied | Read only; web allowed, commands denied |
-| `edit` | Workspace writes; web and commands denied | Workspace writes and web; commands denied |
+| `read_only` | Read only; URL fetches and commands denied | Read only; web allowed, commands denied |
+| `edit` | Workspace writes; URL fetches and commands denied | Workspace writes and web; commands denied |
 | `edit_and_run` | Rejected: command children could reach the network | Workspace writes, commands and web allowed |
 
-The macOS sandbox restricts writes to the workspace (except in `read_only`), a per-attempt temporary directory, and shared `~/.gemini/antigravity-cli` state. It permits reading the user's keychain files and `~/.gemini` for sign-in, and `~/.local` for the executable. Other paths outside the home directory remain readable. MCP tools and workflows are denied in CLI settings. A workspace under the system temporary directory is rejected. The per-attempt directory is created beside the log, under home and outside the workspace. These CLI settings and sandbox behavior require verification against the installed CLI.
+The macOS sandbox restricts writes to the workspace (except in `read_only`), a per-attempt temporary directory, and shared `~/.gemini/antigravity-cli` state. It permits reading the user's keychain files and `~/.gemini` for sign-in, and `~/.local` for the executable. Other paths outside the home directory remain readable. MCP tools and workflows are denied in CLI settings, so the user's own MCP servers are unreachable. With `network: false` the CLI's URL fetch tool is removed, but its web search tool is served through the model API and stays available, so `network: false` does not stop the agent from searching the web. A workspace under the system temporary directory is rejected. The per-attempt directory is created beside the log, under home and outside the workspace.
 
 `goworker doctor` prints each profile's `access`, `network`, and the `flags` that enforce them.
 

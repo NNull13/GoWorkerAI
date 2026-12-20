@@ -12,7 +12,7 @@ The MVP is in progress on `develop`.
 | Configuration and revisions | Implemented | See [Configuration](docs/CONFIGURATION.md). |
 | Fake agent and approval gates | Implemented | The smoke flow below runs without credentials. |
 | Codex CLI adapter | Smoke-tested | Reports commands and token usage. A fix task with the installed CLI ran through check, approval, and delivery. |
-| Antigravity adapter | macOS | Runs agy under the macOS sandbox; real CLI verification is pending. |
+| Antigravity adapter | macOS | Runs agy under the macOS sandbox. Checked against agy 1.6.1. |
 | Claude Code adapter | Smoke-tested | Runs steps under the profile's `access` and `network`: reviews with `Read`, `Grep`, and `Glob`, edits with `Edit` and `Write`, and commands inside Claude Code's command sandbox. |
 | Desktop | Live view of the daemon: queue, events, approvals, and operator actions | See the [macOS desktop guide](desktop/README.md). |
 
