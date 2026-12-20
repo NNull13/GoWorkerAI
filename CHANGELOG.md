@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Store step log and diff paths in events, evidence, approval subjects, and failure reasons as slash-separated paths relative to the state directory.
+
 - Enforce agent follow-up limits atomically when admitting tasks.
 
 - Batch streamed agent observations at 200 ms intervals.

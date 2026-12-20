@@ -66,8 +66,8 @@ func fixtureSubject(snapshot string) tasks.Subject[workflows.StepEvidence] {
 		Policy:   "policy-fixture",
 		Snapshot: snapshot,
 		Evidence: []workflows.StepEvidence{
-			{Step: "implement", Snapshot: "snap-1", Report: "/state/artifacts/t1/implement.diff", Log: "/state/artifacts/t1/implement.log", Output: "done"},
-			{Step: "check", Snapshot: snapshot, Report: "/state/artifacts/t1/check.diff", Log: "/state/artifacts/t1/check.log"},
+			{Step: "implement", Snapshot: "snap-1", Report: "artifacts/t1/implement.diff", Log: "artifacts/t1/implement.log", Output: "done"},
+			{Step: "check", Snapshot: snapshot, Report: "artifacts/t1/check.diff", Log: "artifacts/t1/check.log"},
 		},
 	}
 }

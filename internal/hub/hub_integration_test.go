@@ -86,14 +86,34 @@ func TestHubRunsThroughApprovalAndRecordsDelivery(t *testing.T) {
 	}
 	if len(subject.Evidence) != 2 || subject.Evidence[0].Output != "implemented" ||
 		subject.Evidence[1].Output != "check passed" ||
-		subject.Evidence[1].Report != filepath.Join(artifacts, task.ID, "verify.diff") {
+		subject.Evidence[1].Report != "test-artifacts/"+task.ID+"/verify.diff" {
 		t.Fatalf("approval subject = %+v", subject)
+	}
+	if strings.Contains(string(item.Subject), dir) {
+		t.Fatalf("approval subject contains absolute state dir %q: %s", dir, item.Subject)
+	}
+	for _, ev := range subject.Evidence {
+		if filepath.IsAbs(ev.Log) || filepath.IsAbs(ev.Report) {
+			t.Fatalf("evidence paths must be state-relative: %+v", ev)
+		}
 	}
 	decided, err := h.Decide(ctx, item.ID, item.Hash, tasks.Approve, "")
 	if err != nil || decided.ID != item.ID || decided.State != tasks.Approved {
 		t.Fatalf("decision = %+v, %v", decided, err)
 	}
 	finished := waitForStatus(t, db, task.ID, tasks.Succeeded)
+	if strings.Contains(finished.Reason, dir) {
+		t.Fatalf("task reason contains absolute state dir %q: %s", dir, finished.Reason)
+	}
+	allEvents, err := db.Events(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range allEvents {
+		if strings.Contains(string(ev.Data), dir) {
+			t.Fatalf("event %s contains absolute state dir %q: %s", ev.Kind, dir, ev.Data)
+		}
+	}
 	want := tasks.Delivery{Branch: "goworker/" + task.ID, Commit: "delivered-commit"}
 	if finished.Delivery == nil || *finished.Delivery != want {
 		t.Fatalf("delivery = %+v, want %+v", finished.Delivery, want)

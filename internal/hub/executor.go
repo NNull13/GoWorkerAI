@@ -334,13 +334,17 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
-	data := workflows.StepEvidence{Step: step.ID, Log: logPath, Output: result.Output}
+	logRel, err := s.relState(logPath)
+	if err != nil {
+		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
+	}
+	data := workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}
 	if result.ExitCode != 0 {
 		if step.Kind == workflows.StepCheck {
 			data.Output = process.Clip(data.Output, process.OutputLimit)
 			return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
 		}
-		return workflows.StepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logPath)
+		return workflows.StepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
 	}
 	if step.Kind == workflows.StepAgent && step.Output != nil {
 		report := result.Output
@@ -377,11 +381,19 @@ func (s *Hub) captureStepEvidence(ctx context.Context, workspace, artifacts, bas
 	if err != nil {
 		return fmt.Errorf("capture workspace: %w", err)
 	}
-	reportPath := filepath.Join(filepath.Dir(data.Log), data.Step+".diff")
+	logAbs, err := s.absState(data.Log)
+	if err != nil {
+		return fmt.Errorf("resolve step log: %w", err)
+	}
+	reportPath := filepath.Join(filepath.Dir(logAbs), data.Step+".diff")
 	if err := writeArtifact(reportPath, report); err != nil {
 		return err
 	}
-	data.Snapshot, data.Report = snapshot, reportPath
+	reportRel, err := s.relState(reportPath)
+	if err != nil {
+		return err
+	}
+	data.Snapshot, data.Report = snapshot, reportRel
 	return nil
 }
 

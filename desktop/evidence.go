@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -164,15 +165,14 @@ func failedStep(reason string) (step, log string, ok bool) {
 	return step, log, ok && err == nil
 }
 
-// readArtifact reads a task artifact named by its recorded path. With tail,
-// it keeps the last limit bytes and reports truncated when it dropped some.
+// readArtifact reads a task artifact named by its state-relative slash path.
+// With tail, it keeps the last limit bytes and reports truncated when it dropped some.
 func readArtifact(stateDir, taskID, step, ext, recordedPath string, limit int64, tail bool) (content string, truncated bool, err error) {
 	if !singlePathSegment(taskID) || !singlePathSegment(step) {
 		return "", false, errors.New("invalid artifact name")
 	}
-	dir := filepath.Join(stateDir, "artifacts", taskID)
-	name := step + ext
-	if filepath.Clean(recordedPath) != filepath.Join(dir, name) {
+	rel := path.Join("artifacts", taskID, step+ext)
+	if recordedPath != rel {
 		return "", false, errors.New("artifact path does not match the task")
 	}
 	root, err := os.OpenRoot(stateDir)
@@ -180,7 +180,7 @@ func readArtifact(stateDir, taskID, step, ext, recordedPath string, limit int64,
 		return "", false, err
 	}
 	defer root.Close()
-	file, err := root.OpenFile(filepath.Join("artifacts", taskID, name), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	file, err := root.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", false, err
 	}

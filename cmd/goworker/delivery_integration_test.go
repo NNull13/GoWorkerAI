@@ -70,7 +70,11 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			if err := json.Unmarshal(approval.Subject, &subject); err != nil {
 				t.Fatal(err)
 			}
-			evidence, err := os.ReadFile(subject.Evidence[len(subject.Evidence)-1].Report)
+			reportRel := subject.Evidence[len(subject.Evidence)-1].Report
+			if filepath.IsAbs(reportRel) {
+				t.Fatalf("report path must be state-relative: %q", reportRel)
+			}
+			evidence, err := os.ReadFile(filepath.Join(d.state, filepath.FromSlash(reportRel)))
 			if err != nil {
 				t.Fatal(err)
 			}
