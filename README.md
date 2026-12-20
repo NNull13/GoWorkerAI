@@ -18,7 +18,7 @@ The MVP is in progress on `develop`.
 ## Scope and trust model
 
 - **Trusted local operator only.** Only the local operator enqueues work. An `isolation: none` profile is acceptable for manual, trusted runs.
-- **One task at a time.** A single global slot runs one task. A task waiting for approval keeps the slot. Other tasks wait in FIFO order.
+- **One running task at a time.** A single global slot runs one task. A task waiting for approval does not hold it, so a task on another project can run meanwhile. A project has at most one unfinished task (running, waiting for approval, ready, or paused for a usage limit); further tasks for it wait in the queue. Eligible tasks start in FIFO order, with approved work that is ready to continue first.
 - **Durable by default.** A submit returns only after SQLite commits it. A repeated submit with the same `--key` returns the same task.
 - **Recovery is explicit.** A task that was running when the daemon stopped unexpectedly becomes `interrupted`. The hub pauses until the operator runs `goworker resume`. Nothing retries automatically.
 
@@ -46,6 +46,7 @@ go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
 go run ./cmd/goworker --state-dir DIR approve ID --hash HASH [--reason REASON]
 go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
+go run ./cmd/goworker --state-dir DIR request-changes ID --hash HASH (--feedback TEXT | --feedback-file FILE|-)
 ```
 
 - `init` writes `goworker.yaml` at the Git root of `--dir` (default: the current directory) and never overwrites it without `--force`. It works offline and needs no daemon. See [Configuration](docs/CONFIGURATION.md#generated-manifest-goworker-init).
@@ -56,7 +57,8 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex and Claude Code are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
-- `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON.
+- `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
+- `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).
 - `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
 - A provider usage limit pauses the task as `paused_quota` instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
 - `submit` needs a running daemon. Without one it exits with code 5.
@@ -71,7 +73,7 @@ These are the exit codes of the built `goworker` binary. The `go run` wrapper re
 | 1 | Internal error. |
 | 2 | Invalid usage, request, inputs, or configuration. |
 | 3 | Task, approval, or active configuration missing. |
-| 4 | Revision conflict, authority confirmation required, key conflict, invalid transition, or stale approval evidence or policy. |
+| 4 | Revision conflict, authority confirmation required, key conflict, invalid transition, stale approval evidence or policy, or no revisions left at an approval. |
 | 5 | Daemon not available. |
 | 6 | Reserved: denied by policy. The current daemon does not return it. |
 | 10 | `watch` ended in `failed`. |
