@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/config"
@@ -142,6 +141,7 @@ func (s *server) executeStep(ctx context.Context, cfg config.Config, project con
 	var (
 		name string
 		opts runtime.AgentOptions
+		err  error
 	)
 	switch step.Type {
 	case "agent":
@@ -150,12 +150,16 @@ func (s *server) executeStep(ctx context.Context, cfg config.Config, project con
 		opts.Executable = cfg.Executables[profile.Adapter]
 		agentStep.Model = profile.Model
 		agentStep.Sandbox = profile.Native.Shell
-		agentStep.Timeout = duration(profile.Timeout, 20*time.Minute)
+		if agentStep.Timeout, err = parseTimeout(profile.Timeout); err != nil {
+			return stepEvidence{}, fmt.Errorf("step %s: profile timeout: %w", step.ID, err)
+		}
 		agentStep.Prompt = prompt(profile.Instructions, step, task.Inputs, prior)
 	case "check":
 		name = checkAdapter
 		opts.Argv = project.Check.Argv
-		agentStep.Timeout = duration(project.Check.Timeout, 5*time.Minute)
+		if agentStep.Timeout, err = parseTimeout(project.Check.Timeout); err != nil {
+			return stepEvidence{}, fmt.Errorf("step %s: check timeout: %w", step.ID, err)
+		}
 	default:
 		return stepEvidence{}, fmt.Errorf("unsupported step type %q", step.Type)
 	}
@@ -179,7 +183,7 @@ func (s *server) executeStep(ctx context.Context, cfg config.Config, project con
 		return stepEvidence{}, err
 	}
 	return stepEvidence{
-		Step: step.ID, Snapshot: snapshot, Report: reportPath, Log: logPath, Output: clipped(result.Output, 4096),
+		Step: step.ID, Snapshot: snapshot, Report: reportPath, Log: logPath, Output: result.Output,
 	}, nil
 }
 
@@ -218,7 +222,11 @@ func (s *server) gate(ctx context.Context, task domain.Task, step config.Step, t
 	if err != nil {
 		return err
 	}
-	return s.db.PauseApproval(ctx, task.ID, task.AttemptID, hashJSON(subject), value, time.Now().Add(duration(timeout, 24*time.Hour)))
+	expires, err := parseTimeout(timeout)
+	if err != nil {
+		return fmt.Errorf("approval timeout: %w", err)
+	}
+	return s.db.PauseApproval(ctx, task.ID, task.AttemptID, hashJSON(subject), value, time.Now().Add(expires))
 }
 
 func (s *server) restore(ctx context.Context, id string) (map[string]stepEvidence, *approvalSubject, error) {
@@ -414,17 +422,12 @@ func executionFailure(err error) string {
 	}
 }
 
-func duration(spec string, fallback time.Duration) time.Duration {
+// parseTimeout reads a timeout from a parsed manifest. config.Parse fills in
+// defaults and rejects malformed values, so a failure here is a bug.
+func parseTimeout(spec string) (time.Duration, error) {
 	d, err := time.ParseDuration(spec)
 	if err != nil || d <= 0 {
-		return fallback
+		return 0, fmt.Errorf("manifest timeout %q is not a positive duration", spec)
 	}
-	return d
-}
-
-func clipped(value string, size int) string {
-	if len(value) > size {
-		value = value[:size]
-	}
-	return strings.ToValidUTF8(value, "�")
+	return d, nil
 }
