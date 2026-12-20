@@ -4,8 +4,8 @@
 //
 // Children get only an allowlisted environment: PATH, HOME, USER, LOGNAME,
 // LANG, LC_*, TMPDIR, GOCACHE, GOMODCACHE and GOPATH, plus the extra keys a
-// caller names in Spec.EnvKeys. Keys and tokens in the parent environment are
-// not passed. This is meant for trusted
+// caller names in Spec.EnvKeys, and explicit values in Spec.Env. Other keys
+// and tokens in the parent environment are not passed. This is meant for trusted
 // local use. The child runs with the caller's UID and can read the user's
 // files. Sandboxing is the responsibility of the agent CLI, not this package.
 //
@@ -80,10 +80,13 @@ func Environ(extra ...string) (env []string) {
 
 // Spec describes one supervised process.
 type Spec struct {
-	Argv           []string      // Argv[0] is the executable path; no shell is involved
-	Dir            string        // working directory; empty means the parent's
-	Stdin          string        // optional standard input
-	EnvKeys        []string      // extra parent environment keys the child may see, such as an adapter's home variable
+	Argv        []string  // Argv[0] is the executable path; no shell is involved
+	Dir         string    // working directory; empty means the parent's
+	Stdin       string    // optional standard input
+	StdinReader io.Reader // optional streaming input, mutually exclusive with Stdin
+	EnvKeys     []string  // extra parent environment keys the child may see, such as an adapter's home variable
+	// Env contains secrets resolved by the caller. Process never logs or reports their values.
+	Env            []string
 	Stdout, Stderr io.Writer     // optional sinks; must tolerate use until Run returns or longer
 	Timeout        time.Duration // zero means none; the context cause names the timeout
 	TermGrace      time.Duration // zero means DefaultTermGrace
@@ -183,6 +186,17 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 	if len(s.Argv) == 0 {
 		return o, errors.New("process: empty argv")
 	}
+	if s.Stdin != "" && s.StdinReader != nil {
+		return o, errors.New("process: stdin and stdin reader are mutually exclusive")
+	}
+	seen := make(map[string]bool, len(s.Env))
+	for _, entry := range s.Env {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || !validEnvName(name) || envKeys[name] || strings.HasPrefix(name, "LC_") || slices.Contains(s.EnvKeys, name) || seen[name] {
+			return o, errors.New("process: invalid or reserved extra environment name")
+		}
+		seen[name] = true
+	}
 	ctx, cancel := WithTimeout(ctx, s.Timeout)
 	defer cancel()
 	if ctx.Err() != nil {
@@ -192,10 +206,12 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 		orDefault(s.KillWait, DefaultKillWait), orDefault(s.PipeDelay, DefaultPipeDelay)
 
 	cmd := exec.Command(s.Argv[0], s.Argv[1:]...)
-	cmd.Dir, cmd.Env = s.Dir, Environ(s.EnvKeys...)
+	cmd.Dir, cmd.Env = s.Dir, append(Environ(s.EnvKeys...), s.Env...)
 	cmd.Stdout, cmd.Stderr = s.Stdout, s.Stderr
 	if s.Stdin != "" {
 		cmd.Stdin = strings.NewReader(s.Stdin)
+	} else if s.StdinReader != nil {
+		cmd.Stdin = s.StdinReader
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = pipeDelay
@@ -226,6 +242,18 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 		o.stray = o.stray || errors.Is(w.err, exec.ErrWaitDelay)
 	}
 	return o, nil
+}
+
+func validEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, c := range name {
+		if c != '_' && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func orDefault(d, def time.Duration) time.Duration {
