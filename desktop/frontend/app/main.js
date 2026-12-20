@@ -1,13 +1,13 @@
 "use strict";
 
 function setTab(next) {
-  activeTab = next === "team" ? "team" : "work";
-  const isTeam = activeTab === "team";
-  $("tab-work").setAttribute("aria-selected", String(!isTeam));
-  $("tab-team").setAttribute("aria-selected", String(isTeam));
-  $("panel-work").hidden = isTeam;
-  $("panel-team").hidden = !isTeam;
-  if (isTeam) loadTeam();
+  activeTab = ["home", "team", "settings"].includes(next) ? next : "home";
+  for (const name of ["home", "team", "settings"]) {
+    $("tab-" + name).setAttribute("aria-selected", String(activeTab === name));
+    $("panel-" + name).hidden = activeTab !== name;
+  }
+  if (activeTab === "team") loadTeam();
+  if (activeTab === "settings") loadUsage(true);
 }
 
 document.addEventListener("keydown", (event) => {
@@ -25,7 +25,10 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-$("tab-work").addEventListener("click", () => setTab("work"));
+$("tab-home").addEventListener("click", () => setTab("home"));
+$("tab-settings").addEventListener("click", () => setTab("settings"));
+$("new-task-button").onclick = () => $("new-task-dialog").showModal();
+$("dialog-close").onclick = () => $("new-task-dialog").close();
 $("tab-team").addEventListener("click", () => setTab("team"));
 
 // Language changes redraw everything from the cached snapshot and events without a reload.

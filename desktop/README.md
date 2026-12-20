@@ -46,13 +46,13 @@ export CGO_LDFLAGS=-mmacosx-version-min=13.0
 
 This module pins Wails v3.1.0. Go embeds the browser assets at build time. The build requires no Wails CLI, Node.js, or running daemon. The module depends on the root module through a local `replace` directive.
 
-Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. The approval inbox sorts requests by expiry, with the oldest request first when expiry times match. Choose a changed file to jump to its diff. Approval subject details stay expanded so the full `subject_hash` remains visible when confirming a decision. A failed check stops the task before approval and its recorded output appears in the task detail.
+Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. Home groups tasks by attention, progress, and completion. Use New task to open the submission dialog. Team shows the roster, and Usage & Settings shows usage, hub details, and language controls. Task detail shows workflow progress, task inputs, and available event times in local time; hover over a timestamp for UTC. Approval changes use a colored diff with text markers. Technical details, including the approval subject and event timeline, start collapsed. A failed check stops the task before approval and its recorded output appears in the task detail.
 
 ## Fake smoke from the app
 
 1. Prepare a Git repository and the fake manifest from steps 1 and 2 of the [fake smoke quickstart](../README.md#quickstart-fake-smoke). Use the sample check that writes `smoke-result.txt`. Publish the manifest once with `goworker config apply` against the daemon’s state directory.
 2. Launch the desktop app against that state directory. In **Submit work**, choose **fix-issue**, select the project, enter `Smoke test.` in **issue**, and click **Submit task**. Keep the generated idempotency key for retries of the same request.
-3. Watch the fake output in **Agent transcript**. When the task is awaiting approval, open it from **Approval inbox** and review `smoke-result.txt`, the check result, and the full subject hash. Click **Approve**.
+3. Watch the fake output in **Agent activity**. When the task is awaiting approval, open it from **Needs your attention** and review `smoke-result.txt`, the check result, and the full subject hash. Click **Approve**.
 4. The task reaches **Succeeded** and shows its delivered branch. Click **Copy checkout command** to put the command on the clipboard.
 
 After the configuration is published, the app handles submission, monitoring, and approval. The daemon can run in the background or in its own terminal.

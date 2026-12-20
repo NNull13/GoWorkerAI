@@ -9,6 +9,8 @@ function renderApproval(approval) {
   const detail = $("approval-detail");
   const status = $("approval-status");
   detail.replaceChildren();
+  $("approval-subject").replaceChildren();
+  $("task-diff-summary").textContent = "";
   status.replaceChildren();
   if (!approval) {
     detail.append(element("p", "empty", t("approvals.none")));
@@ -20,7 +22,7 @@ function renderApproval(approval) {
   const header = element("div", "approval-card");
   const fields = element("dl", "approval-fields");
   const expiry = element("span");
-  expiry.append(timestamp(approval.expires), " UTC");
+  expiry.append(timestamp(approval.expires));
   appendField(fields, t("approvals.expires"), expiry);
   appendField(fields, t("approvals.step"), String(approval.step), "mono");
   if (approval.max_revisions > 0) {
@@ -32,14 +34,14 @@ function renderApproval(approval) {
   }
 
   const subjectDetails = element("details", "subject-details");
-  subjectDetails.open = true;
   const subjectFields = element("dl", "subject-fields");
   appendField(subjectFields, t("approvals.hash"), approval.hash, "mono");
   appendField(subjectFields, t("approvals.policy"), subject.policy_revision, "mono");
   appendField(subjectFields, t("approvals.snapshot"), subject.snapshot, "mono");
   appendField(subjectFields, t("approvals.attempt"), approval.attempt_id, "mono");
   subjectDetails.append(element("summary", "", t("approvals.subject")), subjectFields);
-  header.append(element("code", "approval-id", approval.id), fields, subjectDetails);
+  $("approval-subject").append(subjectDetails);
+  header.append(element("code", "approval-id", approval.id), fields);
 
   if (approval.state === "pending") {
     header.append(buildApprovalControls(approval));
@@ -86,7 +88,7 @@ function buildApprovalControls(approval) {
       t("approvals.rejected", { id: approval.id })
     );
   });
-  actions.append(approveButton, rejectButton);
+  actions.append(approveButton);
 
   let changesForm = null;
   if (GoWorkerLogic.canRequestChanges(approval)) {
@@ -97,6 +99,7 @@ function buildApprovalControls(approval) {
     actions.append(changesButton);
   }
 
+  actions.append(rejectButton);
   controls.append(reasonLabel, reasonInput, actions);
   if (changesForm) controls.append(changesForm);
   return controls;
@@ -159,54 +162,31 @@ function buildChangesForm(approval, toggleButton) {
 }
 
 function renderDiff(review, files) {
-  const contents = element("ol", "diff-contents");
-  const tree = element("ul", "diff-tree");
-  const folders = new Map([["", tree]]);
-  for (const file of files) {
-    const parts = file.path.split("/");
-    let path = "";
-    for (const part of parts.slice(0, -1)) {
-      const parent = path;
-      path += `${part}/`;
-      if (folders.has(path)) continue;
-      const item = element("li", "diff-folder", part);
-      const children = element("ul");
-      item.append(children);
-      folders.get(parent).append(item);
-      folders.set(path, children);
-    }
-    const section = element("li", "diff-file");
-    section.tabIndex = -1;
-    section.append(element("h5", "", file.path), element("pre", "", file.patch));
-    contents.append(section);
-    const button = element("button", "action-button", parts.at(-1));
-    button.type = "button";
-    button.title = file.path;
-    button.onclick = () => {
-      section.focus({ preventScroll: true });
-      section.scrollIntoView({ block: "nearest" });
-    };
-    const link = element("li");
-    link.append(button);
-    folders.get(path).append(link);
-  }
-  const nav = element("nav");
-  nav.setAttribute("aria-label", t("review.changed_files"));
-  nav.append(tree);
-  review.append(nav, contents);
+  const parsed = GoWorkerLogic.parseDiff(files.map((file) => file.patch).join("\n"));
+  const summary = tn("review.files", { count: parsed.files, added: parsed.added, removed: parsed.removed });
+  review.append(element("p", "diff-summary", summary));
+  $("task-diff-summary").textContent = summary;
+  const pre = element("pre", "diff");
+  for (const line of parsed.lines) pre.append(element("span", `diff-line diff-${line.kind}`, line.text + "\n"));
+  review.append(pre);
 }
 
 async function loadApprovalReview(id, review) {
   review.textContent = t("review.loading");
   try {
     const detail = await request(`./approvals/${encodeURIComponent(id)}`);
+    if (!review.isConnected || activeApproval?.id !== id) return;
     review.replaceChildren();
-    review.append(element("h4", "evidence-heading", t("review.diff")));
-    if (detail.files?.length) renderDiff(review, detail.files);
-    else review.append(element("p", "empty", detail.diff_unavailable ? t("review.diff_unavailable") : t("review.no_changes")));
-    review.append(element("h4", "evidence-heading", t("review.checks")));
-    for (const check of detail.checks ?? []) renderCheck(review, check);
-    if (!detail.checks?.length) review.append(element("p", "empty", t("review.no_checks")));
+    const changes = element("details");
+    changes.open = (detail.files ?? []).reduce((n, file) => n + file.patch.split("\n").length, 0) < 400;
+    changes.append(element("summary", "", t("review.changes")));
+    if (detail.files?.length) renderDiff(changes, detail.files);
+    else changes.append(element("p", "empty", detail.diff_unavailable ? t("review.diff_unavailable") : t("review.no_changes")));
+    const checks = element("details");
+    checks.append(element("summary", "", t("review.output")));
+    for (const check of detail.checks ?? []) renderCheck(checks, check);
+    if (!detail.checks?.length) checks.append(element("p", "empty", t("review.no_checks")));
+    review.append(changes, checks);
     review.append(element("h4", "evidence-heading", t("review.summary")),
       element("pre", "review-output", detail.summary || t("review.no_summary")),
       element("p", "usage", showUsage(detail.usage)));

@@ -30,6 +30,7 @@ function badge(status) {
 function timestamp(value, format = formatDate) {
   const node = element("time", "numeric", format(value));
   node.dateTime = value;
+  node.title = formatUTC(value);
   return node;
 }
 

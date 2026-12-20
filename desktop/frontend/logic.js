@@ -1,6 +1,60 @@
 "use strict";
 
 (function (root) {
+  function stepProgress(steps, stepIndex, status) {
+    if (!Array.isArray(steps) || !Number.isInteger(stepIndex) || stepIndex < 0) return [];
+    // A finished task points one past its last step.
+    if (stepIndex >= steps.length && !(status === "succeeded" && stepIndex === steps.length)) return [];
+    return steps.map((step, index) => ({
+      id: step.id, type: step.type,
+      state: status === "succeeded" || index < stepIndex ? "done"
+        : index === stepIndex && ["failed", "interrupted"].includes(status) ? "failed"
+        : index === stepIndex && !["cancelled"].includes(status) ? "current" : "pending",
+    }));
+  }
+
+  function parseDiff(patch) {
+    const result = { lines: [], files: 0, added: 0, removed: 0 };
+    if (!patch) return result;
+    const lines = patch.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    for (const text of lines) {
+      let kind = "ctx";
+      if (/^(diff --git |---|\+\+\+|new file|deleted file|index |rename )/.test(text)) kind = "file";
+      else if (text.startsWith("@@")) kind = "hunk";
+      else if (text.startsWith("+")) kind = "add";
+      else if (text.startsWith("-")) kind = "del";
+      if (text.startsWith("diff --git ")) result.files++;
+      if (kind === "add") result.added++;
+      if (kind === "del") result.removed++;
+      result.lines.push({ kind, text });
+    }
+    return result;
+  }
+
+  function statusSummary({ paused, interrupted = 0, running = 0, waiting = 0, needsReview = 0 }) {
+    const tone = paused ? (interrupted > 0 ? "red" : "amber") : (needsReview > 0 ? "amber" : "green");
+    const parts = [{ key: paused ? "summary.paused" : "summary.ready" }];
+    for (const [key, count] of [["summary.needs_review", needsReview], ["summary.working", running], ["summary.waiting", waiting]]) {
+      if (count > 0) parts.push({ key, count });
+    }
+    return { tone, parts };
+  }
+
+  function groupTasks(tasks) {
+    const groups = { attention: [], active: [], done: [] };
+    for (const task of tasks ?? []) {
+      const group = ["awaiting_approval", "interrupted"].includes(task.status) ? "attention"
+        : ["queued", "running", "cancelling", "ready", "paused_quota"].includes(task.status) ? "active" : "done";
+      groups[group].push(task);
+    }
+    return groups;
+  }
+
+  function showFilters(taskCount, project, status) {
+    return taskCount > 3 || Boolean(project || status);
+  }
+
   function canRequestChanges(approval) {
     if (!approval || approval.state !== "pending") return false;
     const max = Number(approval.max_revisions ?? 0);
@@ -104,6 +158,11 @@
   }
 
   const api = {
+    stepProgress,
+    parseDiff,
+    statusSummary,
+    groupTasks,
+    showFilters,
     canRequestChanges,
     filterTasks,
     taskFilterOptions,

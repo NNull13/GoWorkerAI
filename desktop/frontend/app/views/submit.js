@@ -77,8 +77,10 @@ function renderSubmitForm(snapshot) {
     try {
       const task = await request("./tasks", post(body));
       feedback.textContent = task.deduplicated ? t("submit.deduplicated", { id: task.id }) : t("submit.submitted", { id: task.id });
+      $("new-task-dialog").close();
+      setFeedback(feedback.textContent, "green");
       idempotency.value = randomKey();
-      if (currentSnapshot.tasks.some((item) => item.id === task.id)) selectTask(task.id);
+      if (currentSnapshot.tasks.some((item) => item.id === task.id)) selectTask(task.id, false);
       else submittedTaskId = task.id;
     } catch (error) {
       const problem = error.payload;

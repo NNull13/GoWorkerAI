@@ -8,31 +8,21 @@ function connectionStatus(error) {
 function renderConnection() {
   const status = $("load-status");
   status.textContent = connectionError ? errorText(connectionError) : t("load.connecting");
+  $("settings-daemon").textContent = connectionError ? errorText(connectionError) : currentSnapshot ? t("header.live") : t("load.connecting");
   status.hidden = !connectionError && Boolean(currentSnapshot);
 }
 
 function renderHub(snapshot, active, queued, approvals) {
-  const state = $("hub-state");
-  state.className = snapshot.hub.paused ? "tone-amber" : "tone-green";
-  const dot = element("span", "dot");
-  dot.setAttribute("aria-hidden", "true");
-  state.replaceChildren(dot, snapshot.hub.paused ? t("hub.paused") : t("hub.unpaused"));
+  const tasks = snapshot.tasks;
+  const count = (...statuses) => tasks.filter((task) => statuses.includes(task.status)).length;
+  const summary = GoWorkerLogic.statusSummary({paused: snapshot.hub.paused, interrupted: count("interrupted"), needsReview: count("awaiting_approval", "interrupted"), running: count("running", "cancelling"), waiting: count("queued", "ready", "paused_quota")});
+  $("status-bar").className = `status-bar tone-${summary.tone}`;
+  $("status-text").textContent = summary.parts.map((part) => part.count === undefined ? t(part.key) : tn(part.key, {count: part.count})).join(" · ");
   const resume = $("resume-button");
   resume.hidden = !snapshot.hub.paused;
   resume.onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
-
-  const revision = $("hub-revision");
-  revision.replaceChildren(snapshot.hub.revision
-    ? element("code", "", snapshot.hub.revision.slice(0, 12)) : t("hub.no_config"));
-  revision.title = snapshot.hub.revision ?? "";
-
-  $("worker-slot").textContent = t("worker.occupied", { used: snapshot.hub.active_task ? 1 : 0 });
-  $("worker-note").textContent = active ? `${active.id} · ${label(active.status)}` : snapshot.hub.active_task ?? t("worker.idle");
-  $("queue-count").textContent = t("queue.waiting", { count: formatNumber(snapshot.hub.queued) });
-  $("queue-note").textContent = queued.length ? t("queue.next", { id: queued[0].id }) : t("queue.empty_note");
-  $("approval-count").textContent = tn("approvals.requests", { count: approvals.length });
-  $("approval-note").textContent = approvals.length ? `${approvals[0].id} · ${approvals[0].task_id}` : t("approvals.no_decisions");
-  $("snapshot-time").replaceChildren(t("overview.snapshot"), timestamp(snapshot.at), " UTC");
+  $("settings-revision").textContent = snapshot.hub.revision || t("settings.none");
+  $("snapshot-time").replaceChildren(timestamp(snapshot.at));
 }
 
 function renderUsageStrip(report) {
@@ -63,6 +53,7 @@ function renderUsageStrip(report) {
 
 function renderSnapshot(snapshot) {
   currentSnapshot = snapshot;
+  renderConnection();
   const { tasks, approvals } = snapshot;
   const active = tasks.find((task) => task.id === snapshot.hub.active_task);
   renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), approvals);
@@ -77,6 +68,7 @@ function renderSnapshot(snapshot) {
     }
     const chosen = tasks.find((task) => task.id === selectedTaskId) ?? active ?? tasks[0];
     selectTask(chosen.id, false);
+    if (GoWorkerLogic.groupTasks([chosen]).done.length) $("group-done-details").open = true;
   }
   $("task-detail").hidden = tasks.length === 0;
   $("workspace").hidden = false;
