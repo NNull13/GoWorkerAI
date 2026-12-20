@@ -13,6 +13,7 @@ User-visible changes on `develop`.
 - Added a no-credentials fake agent and a Codex CLI adapter. Its tests replay recorded Codex failure runs; a successful end-to-end Codex run is still pending.
 - Fixed Codex workspace-mode selection and executable lookup in `doctor`.
 - Building from source now requires Go 1.27 or later.
+- Removed the legacy v1 application and its dependencies from `develop`. v1 remains in the `master` branch history.
 - Added `goworker init`, which writes a starter manifest for the current Git repository with `fix-issue`, `write-tests`, and `review-only` workflows. Example workflows are in `examples/`.
 - Added `config apply --expect current`, which keeps compare-and-set: a publish between the read and the write fails with `REVISION_CONFLICT`. `approvals show` prints the exact `approve` and `reject` commands on stderr, including `--state-dir` when you passed it.
 - `goworker init --force` replaces the manifest atomically and refuses to overwrite a symbolic link or a non-regular file. `init` reports a missing directory separately from a directory outside Git, and includes Git's own message.
