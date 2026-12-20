@@ -234,7 +234,11 @@ func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 		return tasks.Approval{}, baseErr
 	}
 	if !snapshotMatches {
-		return tasks.Approval{}, &Error{EvidenceChanged, errors.New("workspace no longer matches the approval evidence; cancel and submit again")}
+		if err := s.db.Supersede(ctx, id, item.Hash); err != nil {
+			return tasks.Approval{}, err
+		}
+		s.notify.signal()
+		return tasks.Approval{}, &Error{EvidenceChanged, errors.New("approval superseded because workspace evidence changed")}
 	}
 	return s.recordDecision(ctx, id, hash, tasks.Approve, reason)
 }
