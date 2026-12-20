@@ -309,6 +309,15 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		}
 	}
 
+	if s.Output != nil {
+		outputPath := joinPath(path, "output")
+		if s.Type != StepAgent {
+			errs.add(CodeInvalidValue, outputPath, "output is only valid on an agent step")
+		} else {
+			s.Output.validate(errs, outputPath)
+		}
+	}
+
 	switch s.Type {
 	case StepAgent:
 		profilePath := joinPath(path, "profile")
@@ -344,6 +353,29 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	default:
 		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q or %q",
 			s.Type, StepAgent, StepCheck, StepApproval)
+	}
+}
+
+func (o Output) validate(errs *Errors, path string) {
+	fieldsPath := joinPath(path, "fields")
+	switch {
+	case len(o.Fields) == 0:
+		errs.add(CodeRequired, fieldsPath, "output needs at least one field")
+	case len(o.Fields) > MaxInputs:
+		errs.add(CodeTooLarge, fieldsPath, "%d fields declared, more than %d", len(o.Fields), MaxInputs)
+	}
+	seen := make(map[string]bool, len(o.Fields))
+	for i, f := range o.Fields {
+		fieldPath := indexPath(fieldsPath, i)
+		if seen[f.Name] {
+			errs.add(CodeInvalidValue, joinPath(fieldPath, "name"), "field %q is declared more than once", f.Name)
+		}
+		seen[f.Name] = true
+		checkID(errs, joinPath(fieldPath, "name"), f.Name)
+		f.input().validate(errs, fieldPath)
+	}
+	if o.MaxBytes < 0 || o.MaxBytes > MaxHandoffBytes {
+		errs.add(CodeTooLarge, joinPath(path, "max_bytes"), "max_bytes %d must be from 1 to %d", o.MaxBytes, MaxHandoffBytes)
 	}
 }
 

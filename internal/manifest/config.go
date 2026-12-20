@@ -54,6 +54,7 @@ const (
 	MaxInputs            = 64
 	MaxEnum              = 256
 	MaxInputBytes        = 64 << 10 // upper bound for Input.MaxBytes
+	MaxHandoffBytes      = 64 << 10 // upper bound for Output.MaxBytes
 )
 
 // Duration bounds and defaults.
@@ -183,10 +184,34 @@ type Step struct {
 	Prompt  string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	From    []string `json:"from,omitempty" yaml:"from,omitempty"`
 	Of      []string `json:"of,omitempty" yaml:"of,omitempty"`
+	// Output declares the typed handoff an agent step returns to later steps.
+	Output *Output `json:"output,omitempty" yaml:"output,omitempty"`
 	// MaxFixAttempts limits retries when the immediately following check fails.
 	MaxFixAttempts *int `json:"max_fix_attempts,omitempty" yaml:"max_fix_attempts,omitempty"`
 	// MaxRevisions limits the changes a reviewer can request at an approval step.
 	MaxRevisions *int `json:"max_revisions,omitempty" yaml:"max_revisions,omitempty"`
+}
+
+// Output declares the fields of a step's typed handoff.
+type Output struct {
+	Fields []OutputField `json:"fields,omitempty" yaml:"fields,omitempty"`
+
+	// MaxBytes bounds the whole handoff. It defaults to 16384.
+	MaxBytes int `json:"max_bytes,omitempty" yaml:"max_bytes,omitempty"`
+}
+
+// OutputField is a field of a handoff. It follows the rules of a workflow
+// input.
+type OutputField struct {
+	Name     string   `json:"name" yaml:"name"`
+	Type     string   `json:"type" yaml:"type"`
+	Required bool     `json:"required,omitempty" yaml:"required,omitempty"`
+	MaxBytes int      `json:"max_bytes,omitempty" yaml:"max_bytes,omitempty"`
+	Enum     []string `json:"enum,omitempty" yaml:"enum,omitempty"`
+}
+
+func (f OutputField) input() Input {
+	return Input{Type: f.Type, Required: f.Required, MaxBytes: f.MaxBytes, Enum: f.Enum}
 }
 
 // Approvals holds global approval settings.
@@ -355,6 +380,14 @@ func (w Workflow) normalized() Workflow {
 		for i, s := range w.Steps {
 			s.From = cloneStrings(s.From)
 			s.Of = cloneStrings(s.Of)
+			if s.Output != nil {
+				out := *s.Output
+				out.Fields = slices.Clone(out.Fields)
+				for j := range out.Fields {
+					out.Fields[j].Enum = cloneStrings(out.Fields[j].Enum)
+				}
+				s.Output = &out
+			}
 			if s.MaxFixAttempts != nil {
 				s.MaxFixAttempts = new(*s.MaxFixAttempts)
 			}

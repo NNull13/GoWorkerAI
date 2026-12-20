@@ -36,6 +36,26 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 				MaxRevisions int `json:"max_revisions,omitempty"`
 			}{step.MaxRevisions})
 		}
+		if step.Output != nil {
+			// JSON tags define the canonical bytes of a step handoff; changing them changes the workflow authority hash.
+			type field struct {
+				Name     string   `json:"name"`
+				Type     string   `json:"type"`
+				Required bool     `json:"required,omitempty"`
+				MaxBytes int      `json:"max_bytes,omitempty"`
+				Enum     []string `json:"enum,omitempty"`
+			}
+			output := struct {
+				Fields   []field `json:"fields"`
+				MaxBytes int     `json:"max_bytes"`
+			}{Fields: make([]field, 0, len(step.Output.Fields)), MaxBytes: step.Output.Limit()}
+			for _, f := range step.Output.Fields {
+				output.Fields = append(output.Fields, field{f.Name, string(f.Type), f.Required, f.MaxBytes, f.Enum})
+			}
+			fields = append(fields, struct {
+				Output any `json:"output"`
+			}{output})
+		}
 		if step.Profile != "" {
 			profile, ok := cat.Profiles[step.Profile]
 			if !ok {
