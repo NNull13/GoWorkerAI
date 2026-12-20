@@ -1,25 +1,46 @@
+//go:build unix
+
 package git
 
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	cmd.Env = testEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// testEnv returns the ambient environment without GIT_* variables plus a fixed
+// Git configuration, so developer or CI settings cannot change test results.
+func testEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			env = append(env, entry)
+		}
+	}
+	return append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		"GIT_AUTHOR_DATE=2020-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2020-01-01T00:00:00Z")
 }
 
 func repo(t *testing.T) string {
@@ -140,5 +161,123 @@ func TestEvidenceLimit(t *testing.T) {
 	_, err = w.Evidence(ctx, project, artifacts, base)
 	if err == nil || !strings.Contains(err.Error(), "capture limit") {
 		t.Errorf("oversized evidence = %v", err)
+	}
+}
+
+// hookRepo returns a project whose post-checkout hook writes its environment to out.
+func hookRepo(t *testing.T, out string) string {
+	t.Helper()
+	project := repo(t)
+	hook := "#!/bin/sh\nenv > '" + out + "'\n"
+	if err := os.WriteFile(filepath.Join(project, ".git", "hooks", "post-checkout"), []byte(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return project
+}
+
+func TestHooksDoNotSeeNonAllowlistedEnvironment(t *testing.T) {
+	t.Setenv("GOWORKER_TEST_SECRET", "hunter2")
+	t.Setenv("GIT_AUTHOR_NAME", "ambient")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	out := filepath.Join(t.TempDir(), "env")
+	project := hookRepo(t, out)
+	if err := New().Ensure(context.Background(), project, filepath.Join(t.TempDir(), "ws")); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("post-checkout hook did not run: %v", err)
+	}
+	env := string(data)
+	if !strings.Contains(env, "PATH=") {
+		t.Errorf("hook lost allowlisted PATH:\n%s", env)
+	}
+	for _, leaked := range []string{"GOWORKER_TEST_SECRET", "hunter2", "GIT_AUTHOR_NAME=ambient"} {
+		if strings.Contains(env, leaked) {
+			t.Errorf("hook environment contains %q:\n%s", leaked, env)
+		}
+	}
+}
+
+func TestRunKillsProcessGroupOnCancel(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	// The hook leaves a background child in git's process group that ignores SIGTERM.
+	project := repo(t)
+	hook := "#!/bin/sh\ntrap '' TERM\n(trap '' TERM; echo $$ > '" + pidFile + "'; sleep 60) &\nsleep 60\n"
+	if err := os.WriteFile(filepath.Join(project, ".git", "hooks", "post-checkout"), []byte(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := New().Ensure(ctx, project, filepath.Join(t.TempDir(), "ws"))
+	if err == nil {
+		t.Fatal("Ensure succeeded despite the hanging hook")
+	}
+	if elapsed := time.Since(start); elapsed > 20*time.Second {
+		t.Errorf("Ensure took %s to stop", elapsed)
+	}
+	data, readErr := os.ReadFile(pidFile)
+	if readErr != nil {
+		t.Skipf("hook child did not start: %v", readErr)
+	}
+	var pid int
+	if _, err := fmt.Sscan(strings.TrimSpace(string(data)), &pid); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("background hook process %d survived cancellation", pid)
+}
+
+func TestEvidencePreservesFileKinds(t *testing.T) {
+	ctx := context.Background()
+	project := repo(t)
+	write := func(name string, data []byte, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(project, name), data, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("gone.txt", []byte("bye\n"), 0o600)
+	write("run.sh", []byte("echo hi\n"), 0o644)
+	gitIn(t, project, "add", ".")
+	gitIn(t, project, "commit", "-q", "-m", "more")
+	artifacts := t.TempDir()
+	w := New()
+	base, err := w.Base(ctx, project, artifacts, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(project, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(project, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("bin.dat", []byte{0, 1, 2, 0xff, 0}, 0o600)
+	write("with space.txt", []byte("spaced\n"), 0o600)
+	write("caf\u00e9.txt", []byte("unicode\n"), 0o600)
+	if err := os.Symlink("a.txt", filepath.Join(project, "link")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := w.Evidence(ctx, project, artifacts, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Index abbreviations depend on object IDs, so blank them before comparing.
+	normalized := regexp.MustCompile(`(?m)^index [0-9a-f]+\.\.[0-9a-f]+`).ReplaceAllString(string(got), "index X..Y")
+	want, err := os.ReadFile(filepath.Join("testdata", "preserve.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalized != string(want) {
+		t.Errorf("evidence differs from testdata/preserve.golden:\n%s", normalized)
 	}
 }
