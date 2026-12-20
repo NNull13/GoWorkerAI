@@ -1,0 +1,57 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const cancellableStatuses = new Set(["queued", "running", "awaiting_approval", "ready", "paused_quota"]);
+
+const statusTones = {
+  queued: "blue",
+  running: "blue",
+  cancelling: "amber",
+  awaiting_approval: "amber",
+  paused_quota: "amber",
+  ready: "blue",
+  succeeded: "green",
+  approved: "green",
+  failed: "red",
+  rejected: "red",
+  expired: "red",
+  interrupted: "red",
+  pending: "amber",
+  superseded: "neutral",
+  changes_requested: "amber",
+};
+
+const transcriptKinds = new Set([
+  "agent_message", "agent_tool_call", "agent_tool_result", "agent_file_change", "agent_usage", "agent_error",
+]);
+
+const stateKinds = new Set([
+  "queued", "running", "cancelling", "awaiting_approval", "ready", "succeeded", "failed",
+  "cancelled", "interrupted", "step_completed", "approval_approved", "approval_rejected",
+  "approval_expired", "approval_cancelled", "approval_superseded", "approval_changes_requested",
+  "config_published", "hub_paused", "hub_resumed",
+]);
+
+let currentSnapshot = null;
+let currentUsage = null;
+let currentTeam = null;
+let activeTab = "work";
+let usageByTask = {};
+let filterProject = "";
+let filterStatus = "";
+let activeApproval = null;
+let changesFormOpen = false;
+let pendingRecoveryConfirm = null;
+let pendingForceConfirm = false;
+let selectedTaskId = null;
+let submittedTaskId = null;
+let shownTaskId = null;
+let shownApprovalKey = null;
+let shownFailureKey = "";
+let catalogKey = "";
+let queueKey = "";
+let recoveryKey = "";
+let usageLoadedAt = 0;
+let connectionError = null;
+const taskEvents = new Map();

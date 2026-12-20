@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"bytes"
 	"context"
 	"errors"
@@ -54,7 +55,7 @@ func TestDetectCheck(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			argv, detected := detectCheck(dir)
+			argv, detected := cli.DetectCheck(dir)
 			if detected != tc.detected || !strings.HasPrefix(strings.Join(argv, " "), tc.want) {
 				t.Fatalf("detectCheck = %v, %v", argv, detected)
 			}
@@ -66,8 +67,8 @@ func TestProjectID(t *testing.T) {
 	for in, want := range map[string]string{
 		"/work/my repo": "my-repo", "/work/api": "api", "/work/_x_": "x", "/": "project", "/w/001": "project-001", "/w/Yes": "project-Yes",
 	} {
-		if got := projectID(in); got != want {
-			t.Errorf("projectID(%q) = %q, want %q", in, got, want)
+		if got := cli.ProjectID(in); got != want {
+			t.Errorf("cli.ProjectID(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -83,14 +84,14 @@ func TestInitWritesValidManifest(t *testing.T) {
 			if err := os.Mkdir(sub, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := initCommand(context.Background(), []string{"--dir", sub}); err != nil {
+			if err := cli.InitCommand(context.Background(), []string{"--dir", sub}); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := manifest.Load(filepath.Join(root, defaultManifestName), manifestAdapters())
+			cfg, err := manifest.Load(filepath.Join(root, cli.DefaultManifestName), manifestAdapters())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(cfg.Workflows) != 3 || cfg.Projects[projectID(root)].Root != root {
+			if len(cfg.Workflows) != 3 || cfg.Projects[cli.ProjectID(root)].Root != root {
 				t.Fatalf("unexpected config: %+v", cfg)
 			}
 			for _, name := range []string{"fix-issue", "write-tests", "review-only"} {
@@ -104,19 +105,19 @@ func TestInitWritesValidManifest(t *testing.T) {
 
 func TestInitDoesNotOverwriteWithoutForce(t *testing.T) {
 	root := gitRepo(t)
-	path := filepath.Join(root, defaultManifestName)
+	path := filepath.Join(root, cli.DefaultManifestName)
 	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := initCommand(context.Background(), []string{"--dir", root})
-	var ee exitError
-	if !errors.As(err, &ee) || ee.code != 2 {
+	err := cli.InitCommand(context.Background(), []string{"--dir", root})
+	var ee cli.ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 {
 		t.Fatalf("err = %v, want usage error", err)
 	}
 	if got, _ := os.ReadFile(path); string(got) != "mine" {
 		t.Fatalf("manifest was overwritten: %q", got)
 	}
-	if err := initCommand(context.Background(), []string{"--dir", root, "--force"}); err != nil {
+	if err := cli.InitCommand(context.Background(), []string{"--dir", root, "--force"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(path); !bytes.Contains(got, []byte("apiVersion")) {
@@ -126,8 +127,8 @@ func TestInitDoesNotOverwriteWithoutForce(t *testing.T) {
 
 func TestInitRejectsNonRepoAndExtraArgs(t *testing.T) {
 	for _, args := range [][]string{{"--dir", t.TempDir()}, {"extra"}, {"--bogus"}} {
-		var ee exitError
-		if err := initCommand(context.Background(), args); !errors.As(err, &ee) || ee.code != 2 {
+		var ee cli.ExitError
+		if err := cli.InitCommand(context.Background(), args); !errors.As(err, &ee) || ee.Code != 2 {
 			t.Errorf("args %v: err = %v, want exit 2", args, err)
 		}
 	}
@@ -159,7 +160,7 @@ func TestPrintDecisionHints(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			printDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, tc.globals)
+			cli.PrintDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, tc.globals)
 			for _, want := range tc.want {
 				if !strings.Contains(buf.String(), want) {
 					t.Errorf("hints missing %q: %s", want, buf.String())

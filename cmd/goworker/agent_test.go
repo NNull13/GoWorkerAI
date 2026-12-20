@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -26,7 +28,7 @@ import (
 )
 
 func TestAgentHelpGolden(t *testing.T) {
-	info := agentHelpPayload{
+	info := agentmcp.AgentHelpPayload{
 		Member: "reviewer",
 		TaskID: "t_0001",
 		Tools: []struct {
@@ -48,7 +50,7 @@ func TestAgentHelpGolden(t *testing.T) {
 			"team",
 		},
 	}
-	got := formatAgentHelp(info)
+	got := agentmcp.FormatAgentHelp(info)
 	if lines := strings.Count(got, "\n"); lines > 20 {
 		t.Fatalf("agent help has %d lines, want <= 20:\n%s", lines, got)
 	}
@@ -64,8 +66,8 @@ func TestAgentHelpGolden(t *testing.T) {
 func TestAgentMissingEnvExits2(t *testing.T) {
 	t.Setenv("GOWORKER_SOCKET", "")
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
-	err := agentCommand(context.Background(), []string{"help"})
-	if code := exitStatus(err); code != 2 {
+	err := agentmcp.Run(context.Background(), []string{"help"})
+	if code := cli.ExitStatus(err); code != 2 {
 		t.Fatalf("exit code = %d, err = %v", code, err)
 	}
 }
@@ -79,7 +81,7 @@ func TestAgentPlaceholders(t *testing.T) {
 				t.Fatal(err)
 			}
 			os.Stdout = w
-			runErr := agentCommand(context.Background(), []string{sub})
+			runErr := agentmcp.Run(context.Background(), []string{sub})
 			_ = w.Close()
 			os.Stdout = old
 			var buf bytes.Buffer
@@ -97,8 +99,8 @@ func TestAgentPlaceholders(t *testing.T) {
 
 func TestAgentExitStatusUnauthorized(t *testing.T) {
 	err := &client.APIError{StatusCode: http.StatusUnauthorized, Code: "UNAUTHORIZED", Message: "nope"}
-	if got := exitStatus(err); got != 6 {
-		t.Fatalf("exitStatus(401) = %d, want 6", got)
+	if got := cli.ExitStatus(err); got != 6 {
+		t.Fatalf("cli.ExitStatus(401) = %d, want 6", got)
 	}
 }
 
@@ -252,7 +254,7 @@ func TestAgentCallEndToEndAndExecutorEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Stdout = w
-	callErr := agentCommand(context.Background(), []string{"call", "echo", "--json", `{"hello":"world"}`})
+	callErr := agentmcp.Run(context.Background(), []string{"call", "echo", "--json", `{"hello":"world"}`})
 	_ = w.Close()
 	os.Stdout = old
 	var buf bytes.Buffer
@@ -266,8 +268,8 @@ func TestAgentCallEndToEndAndExecutorEnv(t *testing.T) {
 	}
 
 	// Ungranted tool call exits 6 and is audited as broker_call denied.
-	deniedErr := agentCommand(context.Background(), []string{"call", "forbidden", "--json", `{}`})
-	if code := exitStatus(deniedErr); code != 6 {
+	deniedErr := agentmcp.Run(context.Background(), []string{"call", "forbidden", "--json", `{}`})
+	if code := cli.ExitStatus(deniedErr); code != 6 {
 		t.Fatalf("ungranted tool exit code = %d, err = %v", code, deniedErr)
 	}
 	events, err := db.Events(context.Background(), taskID, tasks.BrokerCall)

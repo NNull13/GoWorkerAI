@@ -1,0 +1,55 @@
+package cli
+
+import (
+	"context"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+)
+
+func watch(ctx context.Context, adapters manifest.Adapters, c *client.Client, id string) error {
+	if id == "" {
+		return client.ErrInvalidID
+	}
+	var after int64
+	for {
+		page, err := c.Events(ctx, after, client.EventsOptions{Task: id, Wait: 30 * time.Second})
+		if err != nil {
+			return err
+		}
+		for _, event := range page.Events {
+			if err := printJSON(event); err != nil {
+				return err
+			}
+			switch client.TaskStatus(event.Kind) {
+			case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled, client.TaskInterrupted:
+				task, err := c.GetTask(ctx, id)
+				if err != nil {
+					return err
+				}
+				if task.Status != client.TaskFailed {
+					printDelivery(ctx, adapters, c, task)
+				}
+				return watchResult(task)
+			}
+		}
+		after = page.Next
+	}
+}
+
+// WatchResult maps a terminal task status to the watch exit code error.
+func WatchResult(task client.Task) error { return watchResult(task) }
+
+func watchResult(task client.Task) error {
+	switch task.Status {
+	case client.TaskFailed:
+		return ExitError{Code: 10, Message: task.Reason}
+	case client.TaskCancelled:
+		return ExitError{Code: 11, Message: task.Reason}
+	case client.TaskInterrupted:
+		return ExitError{Code: 12, Message: task.Reason}
+	default:
+		return nil
+	}
+}

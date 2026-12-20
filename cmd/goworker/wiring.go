@@ -11,6 +11,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
@@ -120,6 +121,47 @@ func manifestAdapters() manifest.Adapters {
 		})
 	}
 	return out
+}
+
+// cliDeps wires concrete agent metadata and doctor probes into internal/cli.
+func cliDeps() cli.Deps {
+	return cli.Deps{
+		Registry: newRegistry(),
+		Adapters: manifestAdapters(),
+		Auth: map[string]func(ctx context.Context, executable string) string{
+			agents.Codex: codexAuth,
+			claude.Name:  claudeAuth,
+		},
+		Flags: map[string]func(access string, network bool) ([]string, error){
+			agents.Codex:     codex.Flags,
+			claude.Name:      claude.Flags,
+			antigravity.Name: antigravity.Flags,
+		},
+		Warnings: map[string]string{
+			antigravity.Name: "Sandbox permits reading keychain files; Antigravity CLI state is shared across runs",
+		},
+	}
+}
+
+// codexAuth reports the login state without spending tokens. A failed probe
+// is not a failed doctor run: the state is "unknown" with the reason.
+func codexAuth(ctx context.Context, executable string) string {
+	state, err := codex.Auth(ctx, executable)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return state
+}
+
+// claudeAuth reports the sign-in state of the Claude CLI without the account.
+// A failed probe is not a failed doctor run: the state is "unknown" with the
+// reason.
+func claudeAuth(ctx context.Context, executable string) string {
+	state, err := claude.AuthStatus(ctx, executable)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return state
 }
 
 // hubTasks adapts the hub's agent task operations to internal/tools/hub.Tasks.

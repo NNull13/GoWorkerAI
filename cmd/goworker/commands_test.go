@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -264,8 +265,8 @@ func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
 }
 
 func TestServeExtraArgsAndOfflineCommandsWithoutStateDir(t *testing.T) {
-	if err := run(context.Background(), []string{"serve", "unexpected"}); exitStatus(err) != 2 || strings.Contains(err.Error(), "unknown command") {
-		t.Fatalf("serve extra args = %v (exit %d)", err, exitStatus(err))
+	if err := run(context.Background(), []string{"serve", "unexpected"}); cli.ExitStatus(err) != 2 || strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("serve extra args = %v (exit %d)", err, cli.ExitStatus(err))
 	}
 
 	t.Setenv("GOWORKER_STATE_DIR", "")

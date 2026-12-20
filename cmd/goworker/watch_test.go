@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/client"
@@ -13,10 +14,10 @@ func TestWatchTerminalExitCodes(t *testing.T) {
 		client.TaskCancelled:   11,
 		client.TaskInterrupted: 12,
 	} {
-		err := watchResult(client.Task{Status: status, Reason: "test reason"})
+		err := cli.WatchResult(client.Task{Status: status, Reason: "test reason"})
 		got := 0
 		if err != nil {
-			got = exitStatus(err)
+			got = cli.ExitStatus(err)
 		}
 		if got != want {
 			t.Errorf("%s exit code = %d, want %d", status, got, want)

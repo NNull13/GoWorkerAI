@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
 )
 
 func TestAgentMCPStdio(t *testing.T) {
@@ -15,11 +17,11 @@ func TestAgentMCPStdio(t *testing.T) {
 	t.Setenv("GOWORKER_SOCKET", socketPath)
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", tokenFile)
 
-	ac, err := newAgentClientFromEnv()
+	ac, err := agentmcp.NewClientFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ac.close()
+	defer ac.Close()
 
 	requests := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
@@ -30,7 +32,7 @@ func TestAgentMCPStdio(t *testing.T) {
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
-	if err := serveAgentMCP(context.Background(), ac, strings.NewReader(requests), &out); err != nil {
+	if err := agentmcp.ServeMCP(context.Background(), ac, strings.NewReader(requests), &out); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")

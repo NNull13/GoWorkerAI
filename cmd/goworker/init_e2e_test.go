@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"context"
 	"errors"
 	"os"
@@ -16,10 +17,10 @@ import (
 // initAndLoad runs init in root and loads the manifest it wrote.
 func initAndLoad(t *testing.T, root string) workflows.Catalog {
 	t.Helper()
-	if err := initCommand(context.Background(), []string{"--dir", root}); err != nil {
+	if err := cli.InitCommand(context.Background(), []string{"--dir", root}); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	cfg, err := manifest.Load(filepath.Join(root, defaultManifestName), manifestAdapters())
+	cfg, err := manifest.Load(filepath.Join(root, cli.DefaultManifestName), manifestAdapters())
 	if err != nil {
 		t.Fatalf("generated manifest does not validate: %v", err)
 	}
@@ -37,12 +38,12 @@ func TestInitDetectsEcosystems(t *testing.T) {
 		{"python pytest.ini", []string{"pytest.ini"}, []string{"pytest"}},
 		{"rust", []string{"Cargo.toml"}, []string{"cargo", "test"}},
 		{"go", []string{"go.mod"}, []string{"go", "test", "./..."}},
-		{"placeholder", nil, checkPlaceholder},
+		{"placeholder", nil, cli.CheckPlaceholder},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := gitRepo(t, tc.files...)
 			cfg := initAndLoad(t, root)
-			got := cfg.Projects[projectID(root)].Check.Argv
+			got := cfg.Projects[cli.ProjectID(root)].Check.Argv
 			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
 				t.Fatalf("check argv = %q, want %q", got, tc.want)
 			}
@@ -67,7 +68,7 @@ func TestInitHostileDirectoryNames(t *testing.T) {
 				t.Fatalf("git init: %v: %s", err, out)
 			}
 			cfg := initAndLoad(t, root)
-			id := projectID(root)
+			id := cli.ProjectID(root)
 			project, ok := cfg.Projects[id]
 			if !ok || len(cfg.Projects) != 1 {
 				t.Fatalf("projects = %v, want only %q", cfg.Projects, id)
@@ -87,7 +88,7 @@ func TestInitHostileDirectoryNames(t *testing.T) {
 func TestInitManifestMode(t *testing.T) {
 	root := gitRepo(t)
 	initAndLoad(t, root)
-	info, err := os.Stat(filepath.Join(root, defaultManifestName))
+	info, err := os.Stat(filepath.Join(root, cli.DefaultManifestName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +115,12 @@ func currentUmask(t *testing.T) os.FileMode {
 
 func TestInitForceReplacesAtomically(t *testing.T) {
 	root := gitRepo(t)
-	path := filepath.Join(root, defaultManifestName)
+	path := filepath.Join(root, cli.DefaultManifestName)
 	if err := os.WriteFile(path, []byte("mine"), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.Stat(path)
-	if err := initCommand(context.Background(), []string{"--dir", root, "--force"}); err != nil {
+	if err := cli.InitCommand(context.Background(), []string{"--dir", root, "--force"}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.Stat(path)
@@ -137,7 +138,7 @@ func TestInitForceReplacesAtomically(t *testing.T) {
 	}
 	entries, _ := os.ReadDir(root)
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "."+defaultManifestName) {
+		if strings.HasPrefix(e.Name(), "."+cli.DefaultManifestName) {
 			t.Errorf("temporary file left behind: %s", e.Name())
 		}
 	}
@@ -174,11 +175,11 @@ func TestInitForceRefusesSymlinkAndNonRegular(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := gitRepo(t)
-			path := filepath.Join(root, defaultManifestName)
+			path := filepath.Join(root, cli.DefaultManifestName)
 			guard := tc.setup(t, path)
-			err := initCommand(context.Background(), []string{"--dir", root, "--force"})
-			var ee exitError
-			if !errors.As(err, &ee) || ee.code != 2 {
+			err := cli.InitCommand(context.Background(), []string{"--dir", root, "--force"})
+			var ee cli.ExitError
+			if !errors.As(err, &ee) || ee.Code != 2 {
 				t.Fatalf("err = %v, want usage error", err)
 			}
 			if got, err := os.ReadFile(guard); guard != "" && err == nil && strings.Contains(string(got), "apiVersion") {
@@ -197,12 +198,12 @@ func TestInitWithoutForceKeepsExclusiveCreate(t *testing.T) {
 	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(root, defaultManifestName)); err != nil {
+	if err := os.Symlink(target, filepath.Join(root, cli.DefaultManifestName)); err != nil {
 		t.Fatal(err)
 	}
-	err := initCommand(context.Background(), []string{"--dir", root})
-	var ee exitError
-	if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), "already exists") {
+	err := cli.InitCommand(context.Background(), []string{"--dir", root})
+	var ee cli.ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err = %v, want already exists", err)
 	}
 	if got, _ := os.ReadFile(target); string(got) != "keep" {
@@ -229,9 +230,9 @@ func TestInitGitDetectionErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(tc.dir))
-			err := initCommand(context.Background(), []string{"--dir", tc.dir})
-			var ee exitError
-			if !errors.As(err, &ee) || ee.code != 2 {
+			err := cli.InitCommand(context.Background(), []string{"--dir", tc.dir})
+			var ee cli.ExitError
+			if !errors.As(err, &ee) || ee.Code != 2 {
 				t.Fatalf("err = %v, want exit 2", err)
 			}
 			if !strings.Contains(err.Error(), tc.want) || (tc.deny != "" && strings.Contains(err.Error(), tc.deny)) {
@@ -242,7 +243,7 @@ func TestInitGitDetectionErrors(t *testing.T) {
 }
 
 func TestGitRootIncludesGitStderr(t *testing.T) {
-	_, err := gitRoot(context.Background(), t.TempDir())
+	_, err := cli.GitRoot(context.Background(), t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
 		t.Fatalf("err = %v, want git's own message", err)
 	}

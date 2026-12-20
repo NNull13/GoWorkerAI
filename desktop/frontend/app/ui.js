@@ -1,0 +1,99 @@
+"use strict";
+
+function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content !== undefined) node.textContent = content;
+  return node;
+}
+
+function option(value, name = value) {
+  const node = element("option", "", name);
+  node.value = value;
+  return node;
+}
+
+function label(status) {
+  if (has(`status.${status}`)) return t(`status.${status}`);
+  if (has(`events.${status}`)) return t(`events.${status}`);
+  return status.replaceAll("_", " ");
+}
+
+function badge(status) {
+  const node = element("span", `badge tone-${statusTones[status] ?? "neutral"}`);
+  const dot = element("span", "dot");
+  dot.setAttribute("aria-hidden", "true");
+  node.append(dot, label(status));
+  return node;
+}
+
+function timestamp(value, format = formatDate) {
+  const node = element("time", "numeric", format(value));
+  node.dateTime = value;
+  return node;
+}
+
+function formatDecimal(value, digits) {
+  return new Intl.NumberFormat(languages[language], {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+function showUsage(value) {
+  if (!value || value.known === false) return t("usage.unavailable");
+  return [
+    ["usage.input", value.tokens_in], ["usage.output", value.tokens_out],
+    ["usage.cached", value.cached], ["usage.reasoning", value.reasoning],
+  ].filter(([, count]) => count !== undefined && count !== null)
+    .map(([name, count]) => `${t(name)} ${formatNumber(count)}`).join(" · ") || t("usage.unavailable");
+}
+
+function appendField(list, key, value, className) {
+  const row = element("div");
+  const detail = element("dd", className);
+  detail.append(value ?? "—");
+  row.append(element("dt", "", key), detail);
+  list.append(row);
+}
+
+function taskTitle(task) {
+  const summary = task.inputs?.summary;
+  return typeof summary === "string" && summary.trim() ? summary : task.workflow;
+}
+
+function retryButton(retry) {
+  const button = element("button", "action-button", t("action.retry"));
+  button.type = "button";
+  button.onclick = retry;
+  return button;
+}
+
+// The daemon's message is a technical detail in English; known codes are shown in the selected language.
+function formatAPIError(payload, status) {
+  if (payload?.code === "DAEMON_UNAVAILABLE") {
+    const detail = (payload.message ?? "").replace(/^cannot reach the daemon\.?\s*/, "");
+    return [t("errors.DAEMON_UNAVAILABLE"), detail].filter(Boolean).join(" ");
+  }
+  if (payload?.code && has(`errors.${payload.code}`)) return `${t(`errors.${payload.code}`)} (${payload.code})`;
+  if (payload?.message) return payload.message;
+  return t("errors.action_failed", { status });
+}
+
+// errorText formats at display time so a language switch applies to errors already stored.
+function errorText(error, fallbackKey = "errors.backend_unreachable") {
+  return error instanceof RequestError ? formatAPIError(error.payload, error.status) : t(fallbackKey);
+}
+
+function setFeedback(text, tone = "info") {
+  const node = $("action-feedback");
+  if (!text) {
+    node.hidden = true;
+    node.textContent = "";
+    node.className = "action-feedback";
+    return;
+  }
+  node.hidden = false;
+  node.textContent = text;
+  node.className = `action-feedback tone-${tone}`;
+}

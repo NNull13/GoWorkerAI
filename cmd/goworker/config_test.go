@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"context"
 	"encoding/json"
 
@@ -15,27 +16,27 @@ import (
 
 func TestApplyExpectCurrent(t *testing.T) {
 	repo := gitRepo(t, "go.mod")
-	if err := initCommand(context.Background(), []string{"--dir", repo}); err != nil {
+	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(repo, defaultManifestName)
+	manifest := filepath.Join(repo, cli.DefaultManifestName)
 	ctx, c := startDaemon(t)
 
-	if id, err := currentRevision(ctx, c); err != nil || id != "none" {
+	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != "none" {
 		t.Fatalf("currentRevision with no config = %q, %v", id, err)
 	}
-	if err := configCommand(ctx, c, []string{"apply", manifest, "--expect", "current"}); err != nil {
+	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "current"}); err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
 	first, err := c.GetConfig(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id, err := currentRevision(ctx, c); err != nil || id != first.ID {
+	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != first.ID {
 		t.Fatalf("currentRevision = %q, %v; want %q", id, err, first.ID)
 	}
 	// A stale explicit revision still conflicts: compare-and-set is unchanged.
-	err = configCommand(ctx, c, []string{"apply", manifest, "--expect", "rev_stale"})
+	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "rev_stale"})
 	var api *client.APIError
 	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
 		t.Fatalf("stale expect err = %v, want REVISION_CONFLICT", err)
@@ -46,22 +47,22 @@ func TestCurrentRevisionOnlyTreatsNotFoundAsNone(t *testing.T) {
 	ctx, c := startDaemon(t)
 	// A transport failure is not "no active revision".
 	broken := client.New(filepath.Join(t.TempDir(), "missing.sock"))
-	if id, err := currentRevision(ctx, broken); err == nil {
+	if id, err := cli.CurrentRevision(ctx, broken); err == nil {
 		t.Fatalf("currentRevision on a dead socket = %q, nil; want an error", id)
 	}
-	if id, err := currentRevision(ctx, c); err != nil || id != "none" {
+	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != "none" {
 		t.Fatalf("currentRevision = %q, %v; want none", id, err)
 	}
 }
 
 func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
 	repo := gitRepo(t, "go.mod")
-	if err := initCommand(context.Background(), []string{"--dir", repo}); err != nil {
+	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(repo, defaultManifestName)
+	manifest := filepath.Join(repo, cli.DefaultManifestName)
 	ctx, c := startDaemon(t)
-	if err := configCommand(ctx, c, []string{"apply", manifest, "--expect", "none"}); err != nil {
+	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "none"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -79,20 +80,20 @@ func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
 	if err := os.WriteFile(other, []byte(changed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { afterCurrentRevision = func() {} })
-	afterCurrentRevision = func() {
-		afterCurrentRevision = func() {}
-		if err := configCommand(ctx, c, []string{"apply", other, "--expect", "current", "--yes"}); err != nil {
+	t.Cleanup(func() { cli.AfterCurrentRevision = func() {} })
+	cli.AfterCurrentRevision = func() {
+		cli.AfterCurrentRevision = func() {}
+		if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", other, "--expect", "current", "--yes"}); err != nil {
 			t.Errorf("concurrent publish: %v", err)
 		}
 	}
 
-	err = configCommand(ctx, c, []string{"apply", manifest, "--expect", "current"})
+	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "current"})
 	var api *client.APIError
 	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
 		t.Fatalf("err = %v, want REVISION_CONFLICT", err)
 	}
-	if got := exitStatus(err); got != 4 {
+	if got := cli.ExitStatus(err); got != 4 {
 		t.Fatalf("exit status = %d, want 4", got)
 	}
 }
@@ -109,7 +110,7 @@ func TestConfigDirectMCPWarnings(t *testing.T) {
 		var stdout, stderr string
 		stderr = captureCLIStream(t, &os.Stderr, func() {
 			stdout = captureStdout(t, func() {
-				if err := configCommand(ctx, c, args); err != nil {
+				if err := cli.ConfigCommand(ctx, manifestAdapters(), c, args); err != nil {
 					t.Fatal(err)
 				}
 			})

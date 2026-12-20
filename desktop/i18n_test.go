@@ -1,7 +1,9 @@
 package main
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -103,9 +105,33 @@ func placeholders(text string) []string {
 	return names
 }
 
+func readFrontendApp(t *testing.T) string {
+	t.Helper()
+	var buf strings.Builder
+	err := filepath.WalkDir("frontend/app", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || filepath.Ext(path) != ".js" {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		buf.Write(data)
+		buf.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
 func TestFrontendUsesOnlyCatalogKeys(t *testing.T) {
 	en := catalogs(t)["en"]
-	app := readFrontend(t, "app.js")
+	app := readFrontendApp(t)
 	html := readFrontend(t, "index.html")
 
 	for _, m := range literalCall.FindAllStringSubmatch(app, -1) {

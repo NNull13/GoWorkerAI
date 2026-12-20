@@ -7,6 +7,8 @@ import (
 	"log"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/desktop/internal/app"
+	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -22,32 +24,32 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	starter, err := newLauncher(stateDir)
+	starter, err := daemon.NewLauncher(stateDir)
 	if err != nil {
 		log.Fatal(err)
 	}
 	hint := ""
-	if err := starter.ensure(context.Background()); err != nil {
-		hint = starter.startupHint(err)
+	if err := starter.Ensure(context.Background()); err != nil {
+		hint = starter.StartupHint(err)
 		log.Print(hint)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	data := newClientBackend(client.New(client.SocketPath(stateDir)), stateDir, hint)
-	go data.feed.run(ctx)
-	var app *application.App
+	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), stateDir, hint)
+	go data.RunFeed(ctx)
+	var desktopApp *application.App
 	copyText := func(value string) bool {
-		return application.InvokeSyncWithResult(func() bool { return app.Clipboard.SetText(value) })
+		return application.InvokeSyncWithResult(func() bool { return desktopApp.Clipboard.SetText(value) })
 	}
-	app = application.New(application.Options{
+	desktopApp = application.New(application.Options{
 		Name: "GoWorkerAI",
 		Assets: application.AssetOptions{
-			Handler:        newAssetHandler(application.AssetFileServerFS(assets), data, copyText),
+			Handler:        app.NewAssetHandler(application.AssetFileServerFS(assets), data, copyText),
 			DisableLogging: true,
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	desktopApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "GoWorkerAI",
 		URL:              "/",
 		Width:            1240,
@@ -56,7 +58,7 @@ func main() {
 		MinHeight:        520,
 		BackgroundColour: application.NewRGB(12, 16, 22),
 	})
-	if err := app.Run(); err != nil {
+	if err := desktopApp.Run(); err != nil {
 		log.Fatal(err)
 	}
 }

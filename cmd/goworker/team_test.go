@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -57,7 +59,7 @@ func TestTeamTableGolden(t *testing.T) {
 			},
 		},
 	}
-	got := formatTeamTable(resp)
+	got := cli.FormatTeamTable(resp)
 	wantBytes, err := os.ReadFile(filepath.Join("testdata", "team_table.golden"))
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +128,7 @@ func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
 	c := client.New(socketPath)
 	t.Cleanup(c.CloseIdleConnections)
 	var tableBuf bytes.Buffer
-	if err := teamCommand(ctx, c, nil, &tableBuf); err != nil {
+	if err := cli.TeamCommand(ctx, c, nil, &tableBuf); err != nil {
 		t.Fatalf("teamCommand: %v", err)
 	}
 	if !strings.Contains(tableBuf.String(), "NAME") || !strings.Contains(tableBuf.String(), "ada") || !strings.Contains(tableBuf.String(), "task.status") {
@@ -160,7 +162,7 @@ func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Stdout = w
-	runErr := agentCommand(ctx, []string{"team"})
+	runErr := agentmcp.Run(ctx, []string{"team"})
 	_ = w.Close()
 	os.Stdout = old
 	var agentBuf bytes.Buffer

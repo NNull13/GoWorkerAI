@@ -11,6 +11,9 @@ import (
 	"syscall"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
+	"github.com/NNull13/GoWorkerAI/internal/eval"
 )
 
 func main() {
@@ -18,16 +21,9 @@ func main() {
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(exitStatus(err))
+		os.Exit(cli.ExitStatus(err))
 	}
 }
-
-type exitError struct {
-	code    int
-	message string
-}
-
-func (e exitError) Error() string { return e.message }
 
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("goworker", flag.ContinueOnError)
@@ -40,11 +36,14 @@ func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|list|status|watch|cancel|approvals|approve|reject|request-changes|recover|resume|usage|team|agent")
 	}
+	if args[0] == "agent" {
+		return agentmcp.Run(ctx, args[1:])
+	}
 	if args[0] == "eval" && len(args) > 1 && args[1] == "list" {
-		return evalCommand(ctx, nil, "", args[1:], os.Stdout)
+		return eval.Run(ctx, nil, "", manifestAdapters(), args[1:], os.Stdout)
 	}
 	if isOfflineCommand(args) {
-		return runCommand(ctx, nil, args, "")
+		return cli.Run(ctx, cliDeps(), nil, args, "")
 	}
 	if *state == "" {
 		dir, err := client.DefaultStateDir()
@@ -66,17 +65,17 @@ func run(ctx context.Context, args []string) error {
 	connection := client.New(client.SocketPath(stateDir))
 	defer connection.CloseIdleConnections()
 	if args[0] == "eval" {
-		return evalCommand(ctx, connection, stateDir, args[1:], os.Stdout)
+		return eval.Run(ctx, connection, stateDir, manifestAdapters(), args[1:], os.Stdout)
 	}
 	if args[0] == "service" {
-		return serviceCommand(ctx, connection, args[1:], stateDir, os.Stdout, userServiceManager)
+		return cli.RunService(ctx, connection, args[1:], stateDir, os.Stdout, cli.UserServiceManager)
 	}
-	return runCommand(ctx, connection, args, globalArgs(flags, stateDir))
+	return cli.Run(ctx, cliDeps(), connection, args, globalArgs(flags, stateDir))
 }
 
 func isOfflineCommand(args []string) bool {
 	switch args[0] {
-	case "init", "agent":
+	case "init":
 		return true
 	case "config":
 		return len(args) >= 2 && args[1] == "validate"
@@ -87,7 +86,7 @@ func isOfflineCommand(args []string) bool {
 	}
 }
 
-func usage(message string) error { return exitError{code: 2, message: message} }
+func usage(message string) error { return cli.ExitError{Code: 2, Message: message} }
 
 // globalArgs renders the global flags the user passed that change which
 // daemon a command reaches, so a printed command can be pasted as is. The
@@ -96,7 +95,7 @@ func globalArgs(flags *flag.FlagSet, stateDir string) string {
 	var out string
 	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "state-dir" {
-			out += "--state-dir " + shellQuote(stateDir) + " "
+			out += "--state-dir " + cli.ShellQuote(stateDir) + " "
 		}
 	})
 	return out

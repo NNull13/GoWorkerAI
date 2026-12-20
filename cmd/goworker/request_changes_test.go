@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ func TestRequestChangesUsageErrors(t *testing.T) {
 
 func TestPrintDecisionHintsShowsRevisions(t *testing.T) {
 	var out strings.Builder
-	printDecisionHints(&out, client.Approval{ID: "a_1", Hash: "abc", Revisions: 1, MaxRevisions: 2}, "--state-dir /s ")
+	cli.PrintDecisionHints(&out, client.Approval{ID: "a_1", Hash: "abc", Revisions: 1, MaxRevisions: 2}, "--state-dir /s ")
 	for _, want := range []string{
 		"revisions: 1 of 2 requested",
 		`changes: goworker --state-dir /s request-changes a_1 --hash abc --feedback "..."`,
@@ -56,7 +57,7 @@ func TestPrintDecisionHintsShowsRevisions(t *testing.T) {
 		}
 	}
 	out.Reset()
-	printDecisionHints(&out, client.Approval{ID: "a_1", Hash: "abc", Revisions: 2, MaxRevisions: 2}, "")
+	cli.PrintDecisionHints(&out, client.Approval{ID: "a_1", Hash: "abc", Revisions: 2, MaxRevisions: 2}, "")
 	if !strings.Contains(out.String(), "revisions: 2 of 2 requested") || strings.Contains(out.String(), "request-changes") {
 		t.Errorf("hints at the limit = %q", out.String())
 	}
@@ -93,7 +94,7 @@ func TestCLIRequestChangesFlow(t *testing.T) {
 	_, stderr := cliSuccess(t, append(state, "approvals", "show", first.ID)...)
 	requireCLIHints(t, stderr,
 		"revisions: 0 of 2 requested",
-		"changes: goworker --state-dir "+shellQuote(d.state)+" request-changes "+first.ID+" --hash "+first.Hash+" --feedback \"...\"")
+		"changes: goworker --state-dir "+cli.ShellQuote(d.state)+" request-changes "+first.ID+" --hash "+first.Hash+" --feedback \"...\"")
 	requireCLIFailure(t, 4, "EVIDENCE_CHANGED", append(state, "request-changes", first.ID, "--hash", "stale", "--feedback", "x")...)
 	if !cliJSON[client.Acceptance](t, append(state, "request-changes", first.ID, "--hash", first.Hash, "--feedback", "Rename the helper")...).Accepted {
 		t.Fatal("request-changes did not report acceptance")
@@ -154,8 +155,8 @@ func TestReadFeedbackFromStdin(t *testing.T) {
 	original := os.Stdin
 	defer func() { os.Stdin = original }()
 	os.Stdin = stdin
-	got, err := readFeedback("-")
+	got, err := cli.ReadFeedback("-")
 	if err != nil || got != "from stdin\n" {
-		t.Fatalf("readFeedback(-) = %q, %v", got, err)
+		t.Fatalf("cli.ReadFeedback(-) = %q, %v", got, err)
 	}
 }

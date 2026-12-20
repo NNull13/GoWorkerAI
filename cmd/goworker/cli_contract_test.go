@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"bufio"
 	"bytes"
 	"context"
@@ -61,7 +62,7 @@ func cliSuccess(t *testing.T, args ...string) (stdout, stderr string) {
 	stderr = captureCLIStream(t, &os.Stderr, func() {
 		stdout = captureStdout(t, func() {
 			if err := run(ctx, args); err != nil {
-				t.Fatalf("%q: exit %d: %v", args, exitStatus(err), err)
+				t.Fatalf("%q: exit %d: %v", args, cli.ExitStatus(err), err)
 			}
 		})
 	})
@@ -217,8 +218,8 @@ func TestCLIContractSmoke(t *testing.T) {
 		t.Fatalf("approvals show output = %+v", detail)
 	}
 	requireCLIHints(t, stderr,
-		"approve: goworker --state-dir "+shellQuote(d.state)+" approve "+approval.ID+" --hash "+approval.Hash,
-		"reject:  goworker --state-dir "+shellQuote(d.state)+" reject "+approval.ID+" --reason \"...\"")
+		"approve: goworker --state-dir "+cli.ShellQuote(d.state)+" approve "+approval.ID+" --hash "+approval.Hash,
+		"reject:  goworker --state-dir "+cli.ShellQuote(d.state)+" reject "+approval.ID+" --reason \"...\"")
 	if !cliJSON[client.Acceptance](t, append(state, "approve", approval.ID, "--hash", approval.Hash)...).Accepted {
 		t.Fatal("approve did not report acceptance")
 	}
@@ -232,7 +233,7 @@ func TestCLIContractSmoke(t *testing.T) {
 		t.Fatalf("status output = %+v", finished)
 	}
 	branch := "branch: " + finished.Delivery.Branch + " (commit " + finished.Delivery.Commit[:7] + ")"
-	checkout := "checkout: git -C " + shellQuote(d.repo) + " switch " + finished.Delivery.Branch
+	checkout := "checkout: git -C " + cli.ShellQuote(d.repo) + " switch " + finished.Delivery.Branch
 	requireCLIHints(t, stderr, branch, checkout)
 	requireCLIHints(t, statusErr, branch, checkout)
 	data, err := exec.Command("git", "-C", d.repo, "show", finished.Delivery.Branch+":smoke-result.txt").CombinedOutput()
@@ -291,7 +292,7 @@ func TestCLIErrorExitCodes(t *testing.T) {
 
 func TestCLIReservedPolicyExitCode(t *testing.T) {
 	// The daemon does not currently send HTTP 403.
-	if got := exitStatus(&client.APIError{StatusCode: http.StatusForbidden}); got != 6 {
+	if got := cli.ExitStatus(&client.APIError{StatusCode: http.StatusForbidden}); got != 6 {
 		t.Fatalf("exit status for HTTP 403 = %d, want 6", got)
 	}
 }

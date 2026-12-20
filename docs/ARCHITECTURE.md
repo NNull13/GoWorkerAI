@@ -8,7 +8,10 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/goworker` | Composition root: wires adapters and the hub, owns the state-directory lock and Unix socket, and manages daemon startup and shutdown. Runs local configuration checks, and translates operator requests into client calls and exit codes. |
+| `cmd/goworker` | Composition root: wires concrete adapters and the hub (`wiring.go`), owns the state-directory lock, Unix socket, and daemon lifecycle (`serve.go`), and dispatches CLI subcommands (`main.go`). |
+| `internal/cli` | Operator CLI commands, manifest config checks, `init`, `service`, `doctor`, and exit-code mapping. Receives concrete adapter wiring via `cli.Deps`. |
+| `internal/eval` | Offline and daemon-backed evaluation runner for workflow cases. |
+| `internal/agentmcp` | Agent HTTP client and stdio JSON-RPC/MCP server for in-task tool calls. |
 | `client` | Typed Go client for the Unix control socket and the source of its JSON request and response types. |
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and single-task scheduling and execution. Uses domain packages, manifest validation, and capability ports. |
@@ -23,7 +26,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/storage` | The `Store` and `Reader` ports, task `Request`, and store sentinel errors. |
 | `internal/storage/sqlite` | SQLite revisions, FIFO admission, attempt fencing, approvals, and audit events behind `storage.Store`. |
 | `internal/platform/process` | Process groups, SIGTERM-then-SIGKILL escalation, the environment allowlist (adapters add their own keys, for example `CODEX_HOME`), its own `ErrUncertain` that adapters translate to `agents.ErrUncertain`, and bounded output and logs shared by adapters. It imports only the standard library. |
-| `desktop` | Live view of the daemon with queue, events, approval evidence, and operator actions. It starts the daemon when none is running. |
+| `desktop` | Live view of the daemon with queue, events, approval evidence, and operator actions. `main.go` embeds `frontend/` (split into `app/` modules without a bundler) and wires `desktop/internal/daemon` (process launcher) and `desktop/internal/app` (local HTTP handler, live feed, and client-backed view state). |
 
 - Keep domain rules and records independent of persistence, transport, and process execution. Keep SQLite queries and transactions in the store. The hub coordinates transitions and their side effects.
 - Keep the public `client` independent of `internal/`. Preserve the [wire contract](API.md) across refactors.
@@ -41,7 +44,7 @@ For imports between GoWorkerAI packages, apply these rules to production code.
 2. Capability packages (`internal/agents`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
 3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.
-5. Application packages (`internal/hub` and `internal/api`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` may also import the hub.
+5. Application packages (`internal/hub`, `internal/api`, `internal/cli`, `internal/eval`, and `internal/agentmcp`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` may also import the hub.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.
 7. The public `client` may import only the Go standard library.
 8. The composition root (`cmd/goworker`) may import any package.

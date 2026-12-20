@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/eval"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,7 +18,7 @@ func TestEvalGoldenCasesFail(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs Go tests in fixtures")
 	}
-	cases, err := evalCases("../../evals/cases")
+	cases, err := eval.Cases("../../evals/cases")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +28,7 @@ func TestEvalGoldenCasesFail(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			repo := filepath.Join(t.TempDir(), "repo")
-			if err := copyEvalRepo(filepath.Join(c.dir, "repo"), repo); err != nil {
+			if err := eval.CopyRepo(c, repo); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("go", "test", "./...")
@@ -40,7 +41,7 @@ func TestEvalGoldenCasesFail(t *testing.T) {
 }
 func TestEvalList(t *testing.T) {
 	var out bytes.Buffer
-	err := evalCommand(t.Context(), nil, "", []string{"list", "--cases", "../../evals/cases"}, &out)
+	err := eval.Run(t.Context(), nil, "", manifestAdapters(), []string{"list", "--cases", "../../evals/cases"}, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestEvalRejectsApproval(t *testing.T) {
 	d.publish(t, "none", "demo", "Fix it")
 	c := client.New(client.SocketPath(d.state))
 	defer c.CloseIdleConnections()
-	err := evalCommand(t.Context(), c, d.state, []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "approval") {
 		t.Fatalf("got %v", err)
 	}
@@ -67,7 +68,7 @@ func TestEvalRefusesWhileWorkIsUnfinished(t *testing.T) {
 	if _, err := c.SubmitTask(t.Context(), client.SubmitTaskRequest{Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":"pending"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	err := evalCommand(t.Context(), c, d.state, []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "idle hub") {
 		t.Fatalf("got %v", err)
 	}
@@ -90,7 +91,7 @@ func TestEvalRunFake(t *testing.T) {
 	}
 	report := filepath.Join(t.TempDir(), "result.jsonl")
 	var out bytes.Buffer
-	err := evalCommand(t.Context(), c, d.state, []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases", "--out", report}, &out)
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases", "--out", report}, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
