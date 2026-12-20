@@ -53,10 +53,26 @@ func detectCheck(root string) ([]string, bool) {
 }
 
 // gitRoot returns the top-level directory of the Git repository containing dir.
+// It distinguishes a missing directory from a directory outside a repository
+// and keeps Git's own explanation, such as a safe.directory refusal.
 func gitRoot(ctx context.Context, dir string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	info, err := os.Stat(dir)
 	if err != nil {
-		return "", fmt.Errorf("%s is not inside a Git repository (run git init first): %w", dir, err)
+		return "", fmt.Errorf("directory %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", dir)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		detail := strings.TrimSpace(stderr.String())
+		if detail == "" {
+			detail = err.Error()
+		}
+		return "", fmt.Errorf("%s is not inside a Git repository (run git init first): %s", dir, detail)
 	}
 	root := strings.TrimSpace(string(out))
 	if !filepath.IsAbs(root) {
@@ -202,26 +218,76 @@ func initCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("render manifest: %w", err)
 	}
-	mode := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if *force {
-		mode = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		err = replaceManifest(path, data)
+	} else {
+		err = createManifest(path, data)
 	}
-	f, err := os.OpenFile(path, mode, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return usage(path + " already exists; use --force to overwrite it")
 	}
 	if err != nil {
-		return fmt.Errorf("write manifest: %w", err)
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("write manifest: %w", err)
-	}
-	if err := f.Close(); err != nil {
+		var refused refusedError
+		if errors.As(err, &refused) {
+			return usage(err.Error())
+		}
 		return fmt.Errorf("write manifest: %w", err)
 	}
 	return printJSON(map[string]any{
 		"manifest": path, "project": projectID(root), "root": root,
 		"workflows": []string{"fix-issue", "write-tests", "review-only"},
 	})
+}
+
+// refusedError reports a manifest path that init will not overwrite.
+type refusedError string
+
+func (e refusedError) Error() string { return string(e) }
+
+// createManifest writes data to a new file and fails if path exists.
+func createManifest(path string, data []byte) (err error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	_, err = f.Write(data)
+	return err
+}
+
+// replaceManifest atomically replaces path with data. It refuses symlinks and
+// anything that is not a regular file, so --force never writes elsewhere.
+func replaceManifest(path string, data []byte) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return createManifest(path, data)
+	case err != nil:
+		return err
+	case info.Mode()&fs.ModeSymlink != 0:
+		return refusedError(path + " is a symbolic link; remove it or edit its target by hand")
+	case !info.Mode().IsRegular():
+		return refusedError(path + " is not a regular file; refusing to overwrite it")
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+defaultManifestName+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(info.Mode().Perm()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

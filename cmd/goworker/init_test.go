@@ -148,7 +148,7 @@ func TestExamplesValidate(t *testing.T) {
 
 func TestPrintDecisionHints(t *testing.T) {
 	var buf bytes.Buffer
-	printDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"})
+	printDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, "")
 	for _, want := range []string{"goworker approve a_1 --hash abc123", `goworker reject a_1 --reason "..."`} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("hints missing %q: %s", want, buf.String())

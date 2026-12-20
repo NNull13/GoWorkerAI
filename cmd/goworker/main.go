@@ -55,7 +55,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	connection := client.New(daemon.SocketPath(stateDir))
 	defer connection.CloseIdleConnections()
-	return runCommand(ctx, connection, args)
+	var globals string
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "state-dir" {
+			globals = "--state-dir " + shellQuote(stateDir) + " "
+		}
+	})
+	return runCommand(ctx, connection, args, globals)
 }
 
 func usage(message string) error { return exitError{code: 2, message: message} }
