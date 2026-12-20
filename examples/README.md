@@ -1,0 +1,19 @@
+# Example workflows
+
+Three starter workflows. Each file is a complete manifest that passes `goworker config validate`. `goworker init` writes the same three workflows into a manifest for your own repository, so most people never copy these files by hand.
+
+| File | Workflow | Inputs | Steps |
+| --- | --- | --- | --- |
+| [fix-issue.yaml](fix-issue.yaml) | `fix-issue` | `issue` | agent, project check, approval |
+| [write-tests.yaml](write-tests.yaml) | `write-tests` | `target` | agent, project check, approval |
+| [review-only.yaml](review-only.yaml) | `review-only` | `focus` | read-only agent, approval |
+
+To try one:
+
+1. Copy it and replace `/absolute/path/to/project` with a Git repository that has a commit. Replace the `check.argv` command with your test command.
+2. Run `goworker config validate FILE`, start `goworker serve`, then `goworker config apply FILE --expect none`.
+3. Submit, for example: `echo '{"issue": "Describe the bug."}' | goworker submit fix-issue --project app --input -`.
+
+Every workflow uses the credential-free `fake` profile. Each file carries a commented `codex` profile. To run a real agent, uncomment it and change `profile: fake` to `profile: codex`. Approval gates are unchanged: nothing is accepted until you run `goworker approve ID --hash HASH`.
+
+See [Configuration](../docs/CONFIGURATION.md) for every field.

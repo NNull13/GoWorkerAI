@@ -88,7 +88,7 @@ Inputs are data. They are serialized as JSON values and never interpolated into 
 
 ## Example: fake smoke
 
-Use this manifest for the no-credentials smoke flow in [README](../README.md#quickstart-fake-smoke). The `root` path must be an existing Git repository with a commit.
+A minimal hand-written manifest without credentials. The [README quickstart](../README.md#quickstart-fake-smoke) generates a fuller one with `goworker init`. The `root` path must be an existing Git repository with a commit.
 
 ```yaml
 apiVersion: goworker/v1
@@ -157,6 +157,17 @@ approvals:
   timeout: 24h
 ```
 
+## Generated manifest: `goworker init`
+
+`goworker init [--dir DIR] [--force]` writes `goworker.yaml` at the Git root that contains `--dir` (default: the current directory). It fails outside a Git repository, and it fails if the file exists unless `--force` is set. It needs no daemon.
+
+- **Project.** The ID is the repository directory name, sanitized to the ID pattern, with a `project-` prefix when it starts with a digit or looks like a YAML scalar. `root` is the Git root.
+- **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
+- **Profiles.** A `fake` profile (no credentials) that every workflow uses, and a commented `codex` profile. Uncomment it and change `profile: fake` to `profile: codex` for a real agent.
+- **Workflows.** `fix-issue` (input `issue`: agent, check, approval), `write-tests` (input `target`: agent, check, approval), and `review-only` (input `focus`: agent, approval).
+
+The output passes `goworker config validate`. The same workflows exist as standalone files in [examples](../examples/README.md).
+
 ## Validation
 
 `goworker config validate FILE` runs offline and reports errors with a code and a path. It checks:
@@ -173,17 +184,23 @@ A failed validation stores nothing.
 
 ## Publishing
 
-`goworker config apply FILE --expect REVISION|none`:
+`goworker config apply FILE --expect REVISION|none|current`:
 
 1. Validates the manifest.
 2. Reads `instructions_file` contents and stores them in the revision.
 3. Computes the digest of the normalized manifest.
 4. Inside one transaction, checks that the active revision equals `--expect` (`none` means no active revision), then stores the revision and makes it active.
 
+`--expect current` is resolved by the CLI: it reads the active revision and sends its ID as `expected` (or `none` when no revision is active). The daemon still compares inside the publish transaction, so a publish between the read and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
+
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
 After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, native controls, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
+
+## Approval commands
+
+`goworker approvals show ID` prints the approval JSON on stdout, unchanged. For a pending approval it also prints two lines on stderr with the exact commands: `goworker approve ID --hash FULLHASH` and `goworker reject ID --reason "..."`. Scripts that parse stdout are not affected. `goworker reject` fetches the hash itself.
 
 ## Submitting
 

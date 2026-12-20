@@ -30,8 +30,9 @@ Implemented commands. Global flag: `--state-dir DIR` selects the state directory
 
 ```text
 go run ./cmd/goworker --state-dir DIR serve
+go run ./cmd/goworker init [--dir DIR] [--force]
 go run ./cmd/goworker config validate FILE
-go run ./cmd/goworker --state-dir DIR config apply FILE --expect REVISION [--yes]
+go run ./cmd/goworker --state-dir DIR config apply FILE --expect REVISION|none|current [--yes]
 go run ./cmd/goworker --state-dir DIR config show
 go run ./cmd/goworker --state-dir DIR submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY]
 go run ./cmd/goworker --state-dir DIR list
@@ -46,13 +47,14 @@ go run ./cmd/goworker --state-dir DIR approve ID --hash HASH [--reason REASON]
 go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 ```
 
+- `init` writes `goworker.yaml` at the Git root of `--dir` (default: the current directory) and never overwrites it without `--force`. It works offline and needs no daemon. See [Configuration](docs/CONFIGURATION.md#generated-manifest-goworker-init).
 - `config validate` works offline. It does not need a daemon.
-- `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`.
+- `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`. `--expect current` reads the active revision and sends its ID, so you do not copy it. With no active revision it behaves like `none`. A publish by someone else between the read and the write still fails with `REVISION_CONFLICT`.
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex is resolved from `PATH` when the manifest omits its executable override.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
-- `approve` needs the full subject `hash`. Copy it from `approvals list` or `approvals show`.
+- `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval. Stdout stays the approval JSON.
 - `submit` needs a running daemon. Without one it exits with code 5.
 
 ### Exit codes
@@ -74,35 +76,16 @@ These are the exit codes of the built `goworker` binary. The `go run` wrapper re
 
 ## Quickstart: fake smoke
 
-The fake smoke flow needs no credentials and no installed agent CLI.
+The fake smoke flow needs no credentials and no installed agent CLI. You need a Git repository with at least one commit. The daemon creates a detached worktree of it for each task.
 
-1. Save this manifest as `fake.yaml`. Replace `/absolute/path/to/sandbox` with an existing Git repository that has at least one commit. The daemon creates a detached worktree of it for each task:
+1. From the GoWorkerAI checkout, generate a manifest for your repository. `init` finds the Git root, picks a check command (`go test ./...`, `npm test`, `pytest`, or `cargo test`; otherwise a placeholder that fails until you edit it), and writes `goworker.yaml` there with the `fix-issue`, `write-tests`, and `review-only` workflows on the `fake` profile. It refuses to overwrite an existing file unless you pass `--force`.
 
-   ```yaml
-   apiVersion: goworker/v1
-   projects:
-     sandbox:
-       root: /absolute/path/to/sandbox
-       check: {argv: ["true"], timeout: 1m}
-   profiles:
-     fake-dev:
-       adapter: fake
-       instructions: "Simulated run for smoke testing."
-       isolation: none
-       timeout: 1m
-       native: {shell: none, mcp: []}
-   workflows:
-     demo:
-       projects: [sandbox]
-       inputs:
-         issue: {type: string, required: true, max_bytes: 2000}
-       steps:
-         - {id: implement, type: agent, profile: fake-dev}
-         - {id: test, type: check}
-         - {id: review, type: approval, of: [implement, test]}
-   approvals:
-     timeout: 24h
+   ```text
+   go run ./cmd/goworker init --dir /path/to/repo
+   go run ./cmd/goworker config validate /path/to/repo/goworker.yaml
    ```
+
+   The project ID is the repository directory name, for example `repo`. The command prints it.
 
 2. Create `request.json`:
 
@@ -110,24 +93,26 @@ The fake smoke flow needs no credentials and no installed agent CLI.
    {"issue": "Smoke test."}
    ```
 
-3. From the checkout, validate the manifest, then start the daemon in terminal 1. Replace `/tmp/goworker-smoke` in both terminals with a new state directory at a short absolute path.
+3. Start the daemon in terminal 1. Replace `/tmp/goworker-smoke` in both terminals with a new state directory at a short absolute path.
 
    ```text
-   go run ./cmd/goworker config validate fake.yaml
    go run ./cmd/goworker --state-dir /tmp/goworker-smoke serve
    ```
 
-4. In terminal 2, apply, submit, and check the approval. If the approval list is empty, run it again after the task reaches `awaiting_approval`.
+4. In terminal 2, apply, submit, and check the approval. `--expect current` publishes over whatever revision is active (or the first one). If the approval list is empty, run it again after the task reaches `awaiting_approval`.
 
    ```text
-   go run ./cmd/goworker --state-dir /tmp/goworker-smoke config apply fake.yaml --expect none
-   go run ./cmd/goworker --state-dir /tmp/goworker-smoke submit demo --project sandbox --input request.json --key smoke-1
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke config apply /path/to/repo/goworker.yaml --expect current
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke submit fix-issue --project repo --input request.json --key smoke-1
    go run ./cmd/goworker --state-dir /tmp/goworker-smoke approvals list
+   go run ./cmd/goworker --state-dir /tmp/goworker-smoke approvals show APPROVAL_ID
    go run ./cmd/goworker --state-dir /tmp/goworker-smoke approve APPROVAL_ID --hash HASH
    go run ./cmd/goworker --state-dir /tmp/goworker-smoke watch TASK_ID
    ```
 
-   Use the returned task ID and the pending approval's ID and full hash. The task should reach `awaiting_approval` after the fake implementation and check, then finish `succeeded` after approval. Repeat the same `submit` to verify that the daemon returns the original task ID.
+   `approvals show` prints the approval as JSON on stdout. For a pending approval it also prints the exact `approve` command with the full hash and the `reject` command on stderr. The task should reach `awaiting_approval` after the fake implementation and check, then finish `succeeded` after approval. Repeat the same `submit` to verify that the daemon returns the original task ID. If your repository has no detected check command, edit `check.argv` in `goworker.yaml` first, or the check step fails.
+
+To use a real agent, uncomment the `codex` profile in the generated manifest and point the workflows at it. See the [example workflows](examples/README.md) and [Configuration](docs/CONFIGURATION.md).
 
 ## Install
 

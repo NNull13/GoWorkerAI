@@ -1,0 +1,39 @@
+# Example: review-only. Replace the project root and check command before use.
+apiVersion: goworker/v1
+
+projects:
+  app:
+    root: /absolute/path/to/project
+    check: {argv: ["go", "test", "./..."], timeout: 10m}
+
+profiles:
+  # Simulated agent. It needs no credentials and no installed CLI.
+  fake:
+    adapter: fake
+    instructions: "Simulated run for trying GoWorkerAI."
+    isolation: none
+    timeout: 5m
+    native: {shell: none, mcp: []}
+
+  # Real agent. To use it, uncomment this profile and change "profile: fake"
+  # to "profile: codex" in the workflows below. Requires the codex CLI on PATH.
+  #
+  # codex:
+  #   adapter: codex
+  #   instructions: "Work only inside the assigned workspace. Keep changes minimal."
+  #   isolation: none
+  #   timeout: 20m
+  #   native: {shell: workspace, mcp: []}
+
+workflows:
+  # Review the code without a check run, then ask for approval of the findings.
+  review-only:
+    projects: [app]
+    inputs:
+      focus: {type: string, required: true, max_bytes: 4000}
+    steps:
+      - {id: review-code, type: agent, profile: fake, prompt: "Review the named focus area and report findings. Do not edit files."}
+      - {id: review, type: approval, of: [review-code]}
+
+approvals:
+  timeout: 24h

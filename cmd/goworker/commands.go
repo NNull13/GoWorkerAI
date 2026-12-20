@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sort"
 	"time"
@@ -17,6 +19,8 @@ import (
 
 func runCommand(ctx context.Context, c *client.Client, args []string) error {
 	switch args[0] {
+	case "init":
+		return initCommand(ctx, args[1:])
 	case "config":
 		return configCommand(ctx, c, args[1:])
 	case "submit":
@@ -49,7 +53,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 		return printJSON(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)})
 	}
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
-		return usage("usage: goworker config validate FILE | apply FILE --expect REV [--yes] | show")
+		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
 	}
 	cfg, err := config.Load(args[1], knownAdapters)
 	if err != nil {
@@ -65,11 +69,16 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	expect := flags.String("expect", "", "expected revision or none")
 	yes := flags.Bool("yes", false, "confirm reviewed authority changes")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
-		return usage("usage: goworker config apply FILE --expect REV [--yes]")
+		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
 	}
 	payload, err := cfg.Canonical(knownAdapters)
 	if err != nil {
 		return usage(err.Error())
+	}
+	if *expect == "current" {
+		if *expect, err = currentRevision(ctx, c); err != nil {
+			return err
+		}
 	}
 	rev, err := c.PublishConfig(ctx, client.PublishConfigRequest{
 		Config: json.RawMessage(payload), Expected: *expect, Confirm: *yes,
@@ -78,6 +87,20 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	return printJSON(map[string]string{"revision": rev.ID})
+}
+
+// currentRevision returns the active revision ID, or "none" when nothing is
+// active. The daemon still compares it atomically at publish time.
+func currentRevision(ctx context.Context, c *client.Client) (string, error) {
+	rev, err := c.GetConfig(ctx)
+	var api *client.APIError
+	if errors.As(err, &api) && api.StatusCode == http.StatusNotFound {
+		return "none", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return rev.ID, nil
 }
 
 func submit(ctx context.Context, c *client.Client, args []string) error {
@@ -144,7 +167,12 @@ func control(ctx context.Context, c *client.Client, args []string) error {
 	case args[0] == "approvals" && len(args) == 2 && args[1] == "list":
 		response, err = c.ListApprovals(ctx)
 	case args[0] == "approvals" && len(args) == 3 && args[1] == "show":
-		response, err = c.GetApproval(ctx, args[2])
+		var approval client.Approval
+		approval, err = c.GetApproval(ctx, args[2])
+		if err == nil && approval.State == client.ApprovalPending {
+			printDecisionHints(os.Stderr, approval)
+		}
+		response = approval
 	default:
 		return usage("invalid arguments for " + args[0])
 	}
@@ -152,6 +180,12 @@ func control(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	return printJSON(response)
+}
+
+// printDecisionHints writes the exact decision commands for a pending approval.
+// It writes to w (stderr) so the JSON on stdout stays machine-readable.
+func printDecisionHints(w io.Writer, a client.Approval) {
+	fmt.Fprintf(w, "approve: goworker approve %s --hash %s\nreject:  goworker reject %s --reason \"...\"\n", a.ID, a.Hash, a.ID)
 }
 
 func decide(ctx context.Context, c *client.Client, args []string) error {
