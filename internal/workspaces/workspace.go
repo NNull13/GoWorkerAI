@@ -1,6 +1,12 @@
 package workspaces
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrNoChanges reports that a workspace has no content changes to deliver.
+var ErrNoChanges = errors.New("no changes to deliver")
 
 // Workspace isolates the files a task changes and captures evidence of those changes.
 //
@@ -21,4 +27,8 @@ type Workspace interface {
 	// workspace content, including untracked files. It is deterministic for
 	// identical content and bounded in size.
 	Evidence(ctx context.Context, path, artifacts, base string) ([]byte, error)
+	// Deliver commits workspace content measured against base to a new local
+	// branch and returns its commit. It fails if the branch exists and leaves
+	// the project checkout, index, and HEAD untouched.
+	Deliver(ctx context.Context, project, path, artifacts, base, branch string) (commit string, err error)
 }

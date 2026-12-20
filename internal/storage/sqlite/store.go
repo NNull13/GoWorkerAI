@@ -136,9 +136,17 @@ func Open(path string) (*Store, error) {
 			if _, err := tx.ExecContext(ctx, schema); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, "PRAGMA user_version = 1")
-			return err
+			fallthrough
 		case 1:
+			if _, err := tx.ExecContext(ctx, `
+				ALTER TABLE tasks ADD COLUMN delivered_branch TEXT;
+				ALTER TABLE tasks ADD COLUMN delivered_commit TEXT;
+				PRAGMA user_version = 2;
+			`); err != nil {
+				return err
+			}
+			return nil
+		case 2:
 			return nil
 		default:
 			return fmt.Errorf("unsupported store schema version %d", version)

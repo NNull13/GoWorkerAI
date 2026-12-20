@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Completed workflows with changes leave a local `goworker/<task_id>` branch. `status` and `watch` show the delivered branch and commit.
+
 - Added the local `goworker` daemon and CLI, with a durable FIFO queue and one active task at a time.
 - Added a public Go client for the daemon's Unix socket. The CLI shares that implementation.
 - Added a macOS desktop app that shows the task queue, event timeline, approval evidence, and hub state from the running daemon.

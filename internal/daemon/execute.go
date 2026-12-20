@@ -272,10 +272,23 @@ func (s *server) restore(ctx context.Context, id string) (map[string]stepEvidenc
 }
 
 func (s *server) complete(task domain.Task, project, status string, cause error) {
+	workspace := filepath.Join(s.dir, "workspaces", task.ID)
+	var delivery domain.Delivery
+	if status == domain.Succeeded {
+		var err error
+		delivery, err = s.deliver(task, project, workspace)
+		switch {
+		case errors.Is(err, runtime.ErrNoChanges):
+			cause = runtime.ErrNoChanges
+		case errors.Is(err, runtime.ErrCancelRequested):
+			status, cause = domain.Cancelled, err
+		case err != nil:
+			status, cause = domain.Interrupted, fmt.Errorf("deliver: %w", err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	if status != domain.Interrupted && project != "" {
-		workspace := filepath.Join(s.dir, "workspaces", task.ID)
 		if err := s.ws.Remove(ctx, project, workspace); err != nil {
 			status = domain.Interrupted
 			cause = errors.Join(cause, fmt.Errorf("cleanup workspace: %w", err))
@@ -285,9 +298,28 @@ func (s *server) complete(task domain.Task, project, status string, cause error)
 	if cause != nil {
 		reason = cause.Error()
 	}
-	if err := s.db.Finish(ctx, task.ID, task.AttemptID, status, reason); err != nil {
+	if err := s.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery); err != nil {
 		log.Printf("finish task %s: %v", task.ID, err)
 	}
+}
+
+func (s *server) deliver(task domain.Task, project, workspace string) (domain.Delivery, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	if err := s.checkCancellation(ctx, task.ID); err != nil {
+		return domain.Delivery{}, err
+	}
+	artifacts := filepath.Join(s.dir, "artifacts", task.ID)
+	base, err := s.ws.Base(ctx, workspace, artifacts, false)
+	if err != nil {
+		return domain.Delivery{}, err
+	}
+	branch := "goworker/" + task.ID
+	commit, err := s.ws.Deliver(ctx, project, workspace, artifacts, base, branch)
+	if err != nil {
+		return domain.Delivery{}, err
+	}
+	return domain.Delivery{Branch: branch, Commit: commit}, nil
 }
 
 func (s *server) cleanupTerminal(ctx context.Context) error {

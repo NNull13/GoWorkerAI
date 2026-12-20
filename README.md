@@ -86,7 +86,13 @@ The fake smoke flow needs no credentials and no installed agent CLI. You need a 
 
    The project ID is the repository directory name, for example `repo`. The command prints it.
 
-2. Create `request.json`:
+2. For this smoke test, replace the project's `check` line in `goworker.yaml` with the following. The fake adapter only reports output, so the check creates a file in the task worktree for approval.
+
+   ```yaml
+   check: {argv: ["/bin/sh", "-c", "echo 'Smoke test passed.' > smoke-result.txt"], timeout: 10m}
+   ```
+
+   Create `request.json`:
 
    ```json
    {"issue": "Smoke test."}
@@ -109,7 +115,13 @@ The fake smoke flow needs no credentials and no installed agent CLI. You need a 
    go run ./cmd/goworker --state-dir /tmp/goworker-smoke watch TASK_ID
    ```
 
-   `approvals show` prints the approval as JSON on stdout. For a pending approval it also prints the exact `approve` command with the full hash and the `reject` command on stderr. The task should reach `awaiting_approval` after the fake implementation and check, then finish `succeeded` after approval. Repeat the same `submit` to verify that the daemon returns the original task ID. If your repository has no detected check command, edit `check.argv` in `goworker.yaml` first, or the check step fails.
+   `approvals show` prints the approval as JSON on stdout. For a pending approval it also prints the exact `approve` command with the full hash and the `reject` command on stderr. The task should reach `awaiting_approval` after the fake implementation and check, then finish `succeeded` after approval. Repeat the same `submit` to verify that the daemon returns the original task ID.
+
+5. `watch` prints the delivered branch, its short commit ID, and the checkout command on stderr. Replace `TASK_ID` with the ID from `submit` to check out the branch and see `smoke-result.txt`.
+
+   ```sh
+   git -C /path/to/repo switch goworker/TASK_ID
+   ```
 
 To use a real agent, uncomment the `codex` profile in the generated manifest and point the workflows at it. See the [example workflows](examples/README.md) and [Configuration](docs/CONFIGURATION.md).
 

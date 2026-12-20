@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 func gitIn(t *testing.T, dir string, args ...string) string {
@@ -111,6 +113,100 @@ func TestLifecycleAndEvidence(t *testing.T) {
 	}
 	if err := w.Remove(ctx, project, path); err != nil {
 		t.Fatalf("second Remove: %v", err)
+	}
+}
+
+func TestDeliverMatchesEvidence(t *testing.T) {
+	ctx := context.Background()
+	project, artifacts := repo(t), t.TempDir()
+	path := filepath.Join(t.TempDir(), "workspace")
+	w := New()
+	if err := w.Ensure(ctx, project, path); err != nil {
+		t.Fatal(err)
+	}
+	base := gitIn(t, project, "rev-parse", "HEAD")
+	head := gitIn(t, project, "symbolic-ref", "HEAD")
+	if err := os.WriteFile(filepath.Join(project, ".git", "info", "exclude"), []byte("ignored.txt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"a.txt": "changed\n", "new.txt": "new\n", "binary.dat": "\x00\xff\x01", "ignored.txt": "ignored\n",
+	}
+	for name, contents := range files {
+		if err := os.WriteFile(filepath.Join(path, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := filepath.Join(project, ".git", "hooks", "reference-transaction")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := w.Evidence(ctx, path, artifacts, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const branch = "goworker/t_0001"
+	commit, err := w.Deliver(ctx, project, path, artifacts, base, branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "diff", base, branch, "--binary")
+	cmd.Dir, cmd.Env = project, testEnv()
+	diff, err := cmd.Output()
+	if err != nil || !bytes.Equal(diff, evidence) {
+		t.Fatalf("delivered diff = %q, %v; evidence = %q", diff, err, evidence)
+	}
+	if !bytes.Contains(diff, []byte("+++ b/new.txt")) || !bytes.Contains(diff, []byte("GIT binary patch")) ||
+		bytes.Contains(diff, []byte("ignored.txt")) {
+		t.Errorf("delivered diff did not preserve file selection and kinds: %q", diff)
+	}
+	if got := gitIn(t, project, "show", "-s", "--format=%P%n%an <%ae>%n%cn <%ce>%n%s", commit); got !=
+		base+"\ngoworker <goworker@localhost>\ngoworker <goworker@localhost>\ngoworker: task t_0001" {
+		t.Errorf("delivery metadata = %q", got)
+	}
+	if got := gitIn(t, project, "symbolic-ref", "HEAD"); got != head {
+		t.Errorf("project HEAD = %q, want %q", got, head)
+	}
+	if got := gitIn(t, project, "rev-parse", "HEAD"); got != base {
+		t.Errorf("project revision = %q, want %q", got, base)
+	}
+	gitIn(t, project, "diff", "--cached", "--quiet")
+	if status := gitIn(t, project, "status", "--porcelain"); status != "" {
+		t.Errorf("project checkout changed: %q", status)
+	}
+	gitIn(t, path, "diff", "--cached", "--quiet")
+	if err := os.Remove(filepath.Join(path, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Deliver(ctx, project, path, artifacts, base, branch); err == nil {
+		t.Fatal("delivery replaced an existing branch")
+	}
+	if got := gitIn(t, project, "rev-parse", branch); got != commit {
+		t.Errorf("existing branch = %q, want %q", got, commit)
+	}
+	if entries, err := os.ReadDir(artifacts); err != nil || len(entries) != 0 {
+		t.Errorf("temporary indexes remain: %v, %v", entries, err)
+	}
+}
+
+func TestDeliverRejectsEmptyAndInvalidBranches(t *testing.T) {
+	ctx := context.Background()
+	project, artifacts := repo(t), t.TempDir()
+	base := gitIn(t, project, "rev-parse", "HEAD")
+	w := New()
+	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/empty"); !errors.Is(err, runtime.ErrNoChanges) {
+		t.Fatalf("empty delivery = %v", err)
+	}
+	if got := gitIn(t, project, "branch", "--list", "goworker/*"); got != "" {
+		t.Errorf("empty delivery created %q", got)
+	}
+	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/.."); err == nil || errors.Is(err, runtime.ErrNoChanges) {
+		t.Fatalf("invalid branch = %v", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := w.Deliver(canceled, project, project, artifacts, base, "goworker/cancelled"); err == nil {
+		t.Fatal("delivery ignored cancellation")
 	}
 }
 

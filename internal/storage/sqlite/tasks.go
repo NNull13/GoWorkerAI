@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const taskColumns = "id, seq, revision, workflow, project, inputs, status, step, COALESCE(attempt_id, ''), reason"
+const taskColumns = "id, seq, revision, workflow, project, inputs, status, step, COALESCE(attempt_id, ''), reason, delivered_branch, delivered_commit"
 
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
@@ -85,9 +85,13 @@ func getTask(ctx context.Context, db taskQueryer, id string) (domain.Task, error
 
 func scanTask(row scanner, extra ...any) (domain.Task, error) {
 	var task domain.Task
+	var branch, commit sql.NullString
 	fields := []any{&task.ID, &task.Seq, &task.Revision, &task.Workflow, &task.Project,
-		&task.Inputs, &task.Status, &task.Step, &task.AttemptID, &task.Reason}
+		&task.Inputs, &task.Status, &task.Step, &task.AttemptID, &task.Reason, &branch, &commit}
 	err := row.Scan(append(fields, extra...)...)
+	if branch.Valid && commit.Valid {
+		task.Delivery = &domain.Delivery{Branch: branch.String, Commit: commit.String}
+	}
 	return task, findError(err)
 }
 
@@ -181,7 +185,7 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.R
 }
 
 // Finish closes an attempt after the caller reconciles the process and workspace.
-func (s *Store) Finish(ctx context.Context, id, attempt, status, reason string) error {
+func (s *Store) Finish(ctx context.Context, id, attempt, status, reason string, delivery domain.Delivery) error {
 	switch status {
 	case domain.Succeeded, domain.Failed, domain.Cancelled, domain.Interrupted:
 	default:
@@ -195,17 +199,19 @@ func (s *Store) Finish(ctx context.Context, id, attempt, status, reason string) 
 		if task.Status == domain.Cancelling && status != domain.Interrupted && status != domain.Cancelled {
 			status, reason = domain.Cancelled, "cancel_requested"
 		}
-		return finish(ctx, tx, task, status, reason)
+		return finish(ctx, tx, task, status, reason, delivery)
 	})
 }
 
-func finish(ctx context.Context, tx *sql.Tx, task domain.Task, status, reason string) error {
+func finish(ctx context.Context, tx *sql.Tx, task domain.Task, status, reason string, delivery domain.Delivery) error {
 	if task.AttemptID != "" {
 		if err := closeAttempt(ctx, tx, task, status); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = ?, reason = ?, attempt_id = NULL WHERE id = ?", status, reason, task.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks
+		SET status = ?, reason = ?, attempt_id = NULL, delivered_branch = NULLIF(?, ''), delivered_commit = NULLIF(?, '')
+		WHERE id = ?`, status, reason, delivery.Branch, delivery.Commit, task.ID); err != nil {
 		return err
 	}
 	if status == domain.Interrupted {
@@ -249,7 +255,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 		}
 		switch task.Status {
 		case domain.Queued, domain.Ready:
-			return finish(ctx, tx, task, domain.Cancelled, "cancel_requested")
+			return finish(ctx, tx, task, domain.Cancelled, "cancel_requested", domain.Delivery{})
 		case domain.AwaitingApproval:
 			approval, err := pendingApproval(ctx, tx, id)
 			if err != nil {
@@ -279,7 +285,7 @@ func (s *Store) Recover(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		return finish(ctx, tx, task, domain.Interrupted, "orphaned_attempt")
+		return finish(ctx, tx, task, domain.Interrupted, "orphaned_attempt", domain.Delivery{})
 	})
 }
 

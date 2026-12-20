@@ -1,0 +1,55 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/adapters/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/domain"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
+)
+
+type completionWorkspace struct {
+	runtime.Workspace
+	removed bool
+}
+
+func (w *completionWorkspace) Remove(context.Context, string, string) error {
+	w.removed = true
+	return nil
+}
+
+func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
+	for _, status := range []string{domain.Failed, domain.Cancelled, domain.Interrupted} {
+		t.Run(status, func(t *testing.T) {
+			ctx := context.Background()
+			db, err := sqlite.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			rev, err := db.Publish(ctx, "none", []byte("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.Submit(ctx, rev.ID, runtime.Request{}); err != nil {
+				t.Fatal(err)
+			}
+			task, err := db.Claim(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws := &completionWorkspace{}
+			s := server{db: db, ws: ws, dir: t.TempDir()}
+			s.complete(task, "project", status, errors.New("test failure"))
+			if want := status != domain.Interrupted; ws.removed != want {
+				t.Errorf("removed worktree = %v, want %v", ws.removed, want)
+			}
+			finished, err := db.Get(ctx, task.ID)
+			if err != nil || finished.Status != status || finished.Delivery != nil || finished.Reason != "test failure" {
+				t.Fatalf("finished task = %+v, %v", finished, err)
+			}
+		})
+	}
+}
