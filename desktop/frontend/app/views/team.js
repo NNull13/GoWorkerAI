@@ -1,34 +1,641 @@
 "use strict";
 
-function renderTeam(data) {
-  const wrap = $("team-table-wrap");
-  const body = $("team-body");
+const knownAdapters = ["codex", "claude", "antigravity", "fake"];
+
+const providerTones = {
+  codex: "green",
+  claude: "amber",
+  antigravity: "blue",
+  fake: "neutral",
+};
+
+const drawerFieldMap = {
+  name: { errorId: "error-member-name", controlId: "member-name", advanced: false },
+  role: { errorId: "error-member-role", controlId: "member-role", advanced: false },
+  description: { errorId: "error-member-description", controlId: "member-description", advanced: false },
+  adapter: { errorId: "error-member-adapter", controlId: "member-provider-group", advanced: false },
+  access: { errorId: "error-member-access", controlId: "member-access-group", advanced: false },
+  network: { errorId: "error-member-network", controlId: "member-network", advanced: false },
+  instructions: { errorId: "error-member-instructions", controlId: "member-instructions", advanced: false },
+  model: { errorId: "error-member-model", controlId: "member-model", advanced: true },
+  timeout: { errorId: "error-member-timeout", controlId: "member-timeout", advanced: true },
+  isolation: { errorId: "error-member-isolation", controlId: "member-isolation", advanced: true },
+  max_turns: { errorId: "error-member-max-turns", controlId: "member-max-turns", advanced: true },
+  tools: { errorId: "error-member-tools", controlId: "member-tools", advanced: true },
+  mcp: { errorId: "error-member-mcp", controlId: "member-mcp", advanced: true },
+  skills: { errorId: "error-member-skills", controlId: "member-skills", advanced: true },
+};
+
+function setTeamFeedback(text, tone = "green") {
+  const node = $("team-feedback");
+  if (!text) {
+    node.hidden = true;
+    node.textContent = "";
+    node.className = "action-feedback team-feedback";
+    return;
+  }
+  node.hidden = false;
+  node.textContent = text;
+  node.className = `action-feedback team-feedback tone-${tone}`;
+}
+
+function providerBadgeNode(adapter) {
+  const tone = providerTones[adapter] ?? "neutral";
+  const node = element("span", `badge tone-${tone}`);
+  const dot = element("span", "dot");
+  dot.setAttribute("aria-hidden", "true");
+  const key = GoWorkerLogic.providerLabelKey(adapter);
+  const text = key === "team.provider.unknown" && adapter ? adapter : t(key);
+  node.append(dot, text);
+  return node;
+}
+
+function formatMemberTokens(member) {
+  if (member?.usage_7d && (member.usage_7d.tokens_in != null || member.usage_7d.tokens_out != null)) {
+    return GoWorkerLogic.formatTokenPair(member.usage_7d, formatNumber);
+  }
+  if (member?.tokens_7d && member.tokens_7d !== "-") {
+    return member.tokens_7d;
+  }
+  return "—";
+}
+
+function mergedTeamMembers() {
+  const byName = new Map();
+  for (const item of currentTeam?.members ?? []) {
+    if (item?.name) byName.set(item.name, { ...item });
+  }
+  if (currentConfig?.team && typeof currentConfig.team === "object") {
+    const profiles = currentConfig.profiles ?? {};
+    for (const [name, entry] of Object.entries(currentConfig.team)) {
+      const prev = byName.get(name) ?? { name, tokens_7d: "-", usage_7d: null };
+      const prof = profiles[entry?.profile] ?? {};
+      byName.set(name, {
+        ...prev,
+        name,
+        role: entry?.role ?? prev.role ?? "",
+        description: entry?.description ?? prev.description ?? "",
+        profile: entry?.profile ?? prev.profile ?? name,
+        adapter: prof.adapter ?? prev.adapter ?? "",
+        model: prof.model ?? prev.model ?? "",
+        access: prof.access || prev.access || "read_only",
+        network: prof.network !== undefined ? Boolean(prof.network) : Boolean(prev.network),
+      });
+    }
+    for (const existingName of Array.from(byName.keys())) {
+      if (!Object.prototype.hasOwnProperty.call(currentConfig.team, existingName)) {
+        byName.delete(existingName);
+      }
+    }
+  }
+  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function renderTeam() {
+  const grid = $("team-grid");
+  const addCard = $("team-add-card");
   const empty = $("team-empty");
+  const noConfig = $("team-no-config");
   const count = $("team-count");
-  const errNode = $("team-error");
-  errNode.hidden = true;
-  errNode.textContent = "";
-  const members = data?.members ?? [];
+
+  for (const card of grid.querySelectorAll(".member-card-item")) {
+    card.remove();
+  }
+
+  if (!teamConfigLoaded) return;
+
+  if (currentConfig === null) {
+    count.textContent = tn("team.count", { count: 0 });
+    noConfig.hidden = false;
+    empty.hidden = true;
+    grid.hidden = true;
+    return;
+  }
+
+  noConfig.hidden = true;
+  const members = mergedTeamMembers();
   count.textContent = tn("team.count", { count: members.length });
   empty.hidden = members.length > 0;
-  wrap.hidden = members.length === 0;
-  body.replaceChildren();
-  for (const m of members) {
-    const row = element("tr");
-    const nameCell = element("td", "mono");
-    nameCell.textContent = m.name;
-    if (m.description) nameCell.title = m.description;
-    row.append(
-      nameCell,
-      element("td", "", m.role || "-"),
-      element("td", "mono", m.adapter || "-"),
-      element("td", "mono", m.model || "-"),
-      element("td", "mono", m.access || "-"),
-      element("td", "mono", m.tools?.length ? m.tools.join(", ") : "-"),
-      element("td", "mono", m.mcp?.length ? m.mcp.join(", ") : "-"),
-      element("td", "mono", m.skills?.length ? m.skills.join(", ") : "-"),
-      element("td", "mono numeric", m.tokens_7d || "-"),
+  grid.hidden = false;
+
+  for (const member of members) {
+    const card = element("article", "member-card member-card-item");
+
+    const top = element("div", "member-card-top");
+    const identity = element("div", "member-identity");
+    const avatar = element("span", "member-avatar mono", (member.name[0] || "?").toUpperCase());
+    avatar.setAttribute("aria-hidden", "true");
+    const titles = element("div", "member-titles");
+    titles.append(
+      element("h3", "member-name mono", member.name),
+      element("p", "member-role", member.role || "—"),
     );
-    body.append(row);
+    identity.append(avatar, titles);
+    top.append(identity, providerBadgeNode(member.adapter));
+    card.append(top);
+
+    if (member.description) {
+      card.append(element("p", "member-description", member.description));
+    }
+
+    const facts = element("dl", "member-facts");
+    const permRow = element("div", "member-fact");
+    permRow.append(
+      element("dt", "", t("team.card.permissions")),
+      element("dd", "member-permission", t(GoWorkerLogic.permissionLabelKey(member.access, member.network))),
+    );
+    const tokRow = element("div", "member-fact");
+    tokRow.append(
+      element("dt", "", t("team.card.tokens_7d")),
+      element("dd", "mono numeric", formatMemberTokens(member)),
+    );
+    facts.append(permRow, tokRow);
+    card.append(facts);
+
+    const actions = element("div", "member-card-actions");
+    const editBtn = element("button", "action-button member-edit-button", t("team.card.edit"));
+    editBtn.type = "button";
+    editBtn.dataset.editMember = member.name;
+    editBtn.setAttribute("aria-label", t("team.card.edit_member", { name: member.name }));
+    editBtn.addEventListener("click", () => openTeamDrawer(member.name, editBtn));
+    actions.append(editBtn);
+    card.append(actions);
+
+    grid.insertBefore(card, addCard);
   }
+}
+
+function parseCommaList(raw) {
+  const out = [];
+  const seen = new Set();
+  for (const part of String(raw ?? "").split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function syncRadioCardClasses() {
+  const form = $("team-drawer-form");
+  for (const card of form.querySelectorAll(".provider-card, .permission-card")) {
+    const input = card.querySelector('input[type="radio"]');
+    card.classList.toggle("is-selected", Boolean(input?.checked));
+  }
+}
+
+function setRadioValue(groupName, value, fallback) {
+  const form = $("team-drawer-form");
+  const radios = Array.from(form.querySelectorAll(`input[name="${groupName}"]`));
+  let matched = radios.find((radio) => radio.value === value);
+  if (!matched && fallback) {
+    matched = radios.find((radio) => radio.value === fallback);
+  }
+  for (const radio of radios) {
+    radio.checked = radio === matched;
+  }
+  syncRadioCardClasses();
+}
+
+function selectedRadioValue(groupName) {
+  const checked = $("team-drawer-form").querySelector(`input[name="${groupName}"]:checked`);
+  return checked ? checked.value : "";
+}
+
+function ensureAdapterOption(adapter) {
+  const grid = $("member-provider-group").querySelector(".provider-grid");
+  for (const extra of grid.querySelectorAll(".provider-card-custom")) {
+    extra.remove();
+  }
+  if (adapter && !knownAdapters.includes(adapter)) {
+    const card = element("label", "provider-card provider-card-custom");
+    const radio = element("input");
+    radio.type = "radio";
+    radio.name = "adapter";
+    radio.value = adapter;
+    radio.addEventListener("change", syncRadioCardClasses);
+    card.append(
+      radio,
+      element("span", "provider-card-title mono", adapter),
+      element("small", "provider-card-desc", t("team.provider.unknown")),
+    );
+    grid.append(card);
+  }
+}
+
+function populateIsolationOptions(selectedValue) {
+  const select = $("member-isolation");
+  const current = selectedValue || "none";
+  select.replaceChildren();
+  const noneOpt = option("none", t("team.isolation.none"));
+  noneOpt.dataset.i18n = "team.isolation.none";
+  select.append(noneOpt);
+  if (current !== "none") {
+    select.append(option(current, current));
+  }
+  select.value = current;
+}
+
+function availableConfigItems() {
+  const tools = [];
+  const mcp = [];
+  for (const item of currentConfig?.tools ?? []) {
+    if (!item?.name) continue;
+    if (item.kind === "mcp") mcp.push(item.name);
+    else tools.push(item.name);
+  }
+  const skills = Object.keys(currentConfig?.skills ?? {}).sort((a, b) => a.localeCompare(b));
+  tools.sort((a, b) => a.localeCompare(b));
+  mcp.sort((a, b) => a.localeCompare(b));
+  return { tools, mcp, skills };
+}
+
+function isChipSelected(item, currentList, isMcp) {
+  if (!isMcp) return currentList.includes(item);
+  return currentList.some((grant) => grant === item || grant === `${item}.*` || grant.startsWith(`${item}.`));
+}
+
+function syncChipStates(container, inputEl, isMcp) {
+  const list = parseCommaList(inputEl.value);
+  for (const btn of container.querySelectorAll("button[data-chip]")) {
+    const active = isChipSelected(btn.dataset.chip, list, isMcp);
+    btn.setAttribute("aria-pressed", String(active));
+    btn.classList.toggle("is-active", active);
+  }
+}
+
+function renderChipBar(containerId, inputId, items, isMcp) {
+  const container = $(containerId);
+  const inputEl = $(inputId);
+  container.replaceChildren();
+  if (!items.length) {
+    container.append(element("small", "chip-empty", t("team.chips.none")));
+    return;
+  }
+  for (const name of items) {
+    const btn = element("button", "chip-toggle mono", name);
+    btn.type = "button";
+    btn.dataset.chip = name;
+    btn.addEventListener("click", () => {
+      const current = parseCommaList(inputEl.value);
+      const active = isChipSelected(name, current, isMcp);
+      const next = active
+        ? current.filter((grant) => (isMcp ? !(grant === name || grant === `${name}.*` || grant.startsWith(`${name}.`)) : grant !== name))
+        : [...current, name];
+      inputEl.value = next.join(", ");
+      syncChipStates(container, inputEl, isMcp);
+    });
+    container.append(btn);
+  }
+  syncChipStates(container, inputEl, isMcp);
+}
+
+function refreshDrawerChips() {
+  const available = availableConfigItems();
+  renderChipBar("member-tools-chips", "member-tools", available.tools, false);
+  renderChipBar("member-mcp-chips", "member-mcp", available.mcp, true);
+  renderChipBar("member-skills-chips", "member-skills", available.skills, false);
+}
+
+function clearDrawerErrors() {
+  $("team-drawer-conflict").hidden = true;
+  const topErr = $("team-drawer-error");
+  topErr.hidden = true;
+  topErr.textContent = "";
+  for (const info of Object.values(drawerFieldMap)) {
+    const errEl = $(info.errorId);
+    errEl.hidden = true;
+    errEl.textContent = "";
+    const ctrl = $(info.controlId);
+    ctrl?.removeAttribute("aria-invalid");
+  }
+}
+
+function showDrawerFieldError(fieldKey, message) {
+  const info = drawerFieldMap[fieldKey];
+  if (!info || (fieldKey === "name" && $("member-name-wrap").hidden)) {
+    const topErr = $("team-drawer-error");
+    topErr.hidden = false;
+    topErr.textContent = message;
+    return;
+  }
+  if (info.advanced) {
+    $("member-advanced").open = true;
+  }
+  const errEl = $(info.errorId);
+  errEl.hidden = false;
+  errEl.textContent = message;
+  const ctrl = $(info.controlId);
+  if (ctrl) {
+    ctrl.setAttribute("aria-invalid", "true");
+    const focusTarget = ctrl.tagName === "FIELDSET" ? ctrl.querySelector("input") : ctrl;
+    focusTarget?.focus();
+  }
+}
+
+function populateDrawerFromConfig(memberName) {
+  const isNew = !memberName;
+  const memberCfg = !isNew ? currentConfig?.team?.[memberName] : null;
+  const profileId = !isNew ? (memberCfg?.profile || memberName) : "";
+  const profileCfg = !isNew ? (currentConfig?.profiles?.[profileId] ?? {}) : {};
+
+  $("team-drawer-title").textContent = isNew
+    ? t("team.drawer.add_title")
+    : t("team.drawer.edit_title", { name: memberName });
+  const kicker = $("team-drawer-kicker");
+  if (isNew) {
+    kicker.hidden = true;
+    kicker.textContent = "";
+  } else {
+    kicker.hidden = false;
+    kicker.textContent = t("team.drawer.profile_note", { profile: profileId });
+  }
+
+  $("member-name-wrap").hidden = !isNew;
+  $("member-name").disabled = !isNew;
+  $("member-name").value = isNew ? "" : memberName;
+  $("member-role").value = isNew ? "" : (memberCfg?.role ?? "");
+  $("member-description").value = isNew ? "" : (memberCfg?.description ?? "");
+
+  const adapter = isNew ? "codex" : (profileCfg.adapter || "codex");
+  ensureAdapterOption(adapter);
+  setRadioValue("adapter", adapter, "codex");
+
+  const access = isNew ? "read_only" : (profileCfg.access || "read_only");
+  setRadioValue("access", access, "read_only");
+  $("member-network").checked = !isNew && Boolean(profileCfg.network);
+  $("member-instructions").value = isNew ? "" : (profileCfg.instructions ?? "");
+
+  $("member-advanced").open = false;
+  $("member-model").value = isNew ? "" : (profileCfg.model ?? "");
+  $("member-timeout").value = isNew ? "" : (profileCfg.timeout ?? "");
+  populateIsolationOptions(isNew ? "none" : (profileCfg.isolation || "none"));
+  $("member-max-turns").value = !isNew && profileCfg.max_turns !== undefined && profileCfg.max_turns !== null
+    ? String(profileCfg.max_turns)
+    : "";
+
+  const split = isNew ? { tools: [], mcp: [] } : GoWorkerLogic.splitProfileGrants(currentConfig, profileCfg.tools);
+  $("member-tools").value = split.tools.join(", ");
+  $("member-mcp").value = split.mcp.join(", ");
+  $("member-skills").value = isNew ? "" : (profileCfg.skills ?? []).join(", ");
+  refreshDrawerChips();
+}
+
+function openTeamDrawer(memberName, triggerEl) {
+  if (!currentConfig) return;
+  setTeamFeedback("");
+  clearDrawerErrors();
+  pendingAuthorityPublish = null;
+  teamDrawerState = {
+    isNew: !memberName,
+    memberName: memberName || "",
+    savedMemberName: "",
+    triggerEl: triggerEl || null,
+  };
+  populateDrawerFromConfig(memberName);
+  const drawer = $("team-drawer");
+  if (!drawer.open) drawer.showModal();
+  const initialFocus = memberName ? $("member-role") : $("member-name");
+  initialFocus.focus();
+}
+
+function handleDrawerSaveError(error, memberName, profileId, regularToolsCount) {
+  const code = error instanceof RequestError ? error.payload?.code : "";
+  if (code === "REVISION_CONFLICT") {
+    $("team-drawer-conflict").hidden = false;
+    $("team-drawer-reload").focus();
+    return;
+  }
+  if (code === "CONFIG_INVALID") {
+    const path = error.payload?.path ?? "";
+    const field = GoWorkerLogic.memberFieldForPath(path, memberName, profileId, regularToolsCount);
+    const detail = error.payload?.message || t("errors.CONFIG_INVALID");
+    if (field) {
+      showDrawerFieldError(field, detail);
+    } else {
+      const topErr = $("team-drawer-error");
+      topErr.hidden = false;
+      topErr.textContent = path ? `${t("submit.at", { path })}: ${detail}` : detail;
+    }
+    return;
+  }
+  const topErr = $("team-drawer-error");
+  topErr.hidden = false;
+  topErr.textContent = errorText(error);
+}
+
+async function finishTeamSave(response, fallbackConfig, memberName, isNew) {
+  currentConfigRevision = response?.revision ?? currentConfigRevision;
+  currentConfig = response?.config !== undefined ? response.config : fallbackConfig;
+  if (teamDrawerState) {
+    teamDrawerState.savedMemberName = memberName;
+  }
+  await loadTeam();
+  $("team-drawer").close();
+  setTeamFeedback(
+    isNew ? t("team.saved_add", { name: memberName }) : t("team.saved_edit", { name: memberName }),
+    "green",
+  );
+}
+
+async function submitTeamDrawer(event) {
+  event.preventDefault();
+  if (!currentConfig || !teamDrawerState) return;
+  clearDrawerErrors();
+  pendingAuthorityPublish = null;
+
+  const isNew = teamDrawerState.isNew;
+  const memberName = isNew ? $("member-name").value.trim() : teamDrawerState.memberName;
+  if (isNew && !memberName) {
+    showDrawerFieldError("name", t("team.field.name_required"));
+    return;
+  }
+
+  const toolsList = parseCommaList($("member-tools").value);
+  const mcpList = parseCommaList($("member-mcp").value);
+  const skillsList = parseCommaList($("member-skills").value);
+
+  let nextConfig;
+  try {
+    nextConfig = GoWorkerLogic.applyMemberEdit(currentConfig, {
+      isNew,
+      originalName: isNew ? undefined : teamDrawerState.memberName,
+      name: memberName,
+      role: $("member-role").value.trim(),
+      description: $("member-description").value.trim(),
+      adapter: selectedRadioValue("adapter") || "codex",
+      access: selectedRadioValue("access") || "read_only",
+      network: $("member-network").checked,
+      instructions: $("member-instructions").value,
+      model: $("member-model").value.trim(),
+      timeout: $("member-timeout").value.trim(),
+      isolation: $("member-isolation").value,
+      max_turns: $("member-max-turns").value.trim(),
+      tools: toolsList,
+      mcp: mcpList,
+      skills: skillsList,
+    });
+  } catch (err) {
+    showDrawerFieldError("name", err.message);
+    return;
+  }
+
+  const profileId = nextConfig.team?.[memberName]?.profile || memberName;
+  const expected = currentConfigRevision || "none";
+  const saveBtn = $("team-drawer-save");
+  saveBtn.disabled = true;
+  saveBtn.textContent = t("team.drawer.saving");
+  try {
+    const response = await request("./config", post(JSON.stringify({
+      expected,
+      config: nextConfig,
+      confirm: false,
+    })));
+    await finishTeamSave(response, nextConfig, memberName, isNew);
+  } catch (error) {
+    if (error instanceof RequestError && error.payload?.code === "AUTHORITY_CONFIRMATION") {
+      pendingAuthorityPublish = {
+        expected,
+        config: nextConfig,
+        memberName,
+        profileId,
+        isNew,
+        regularToolsCount: toolsList.length,
+      };
+      $("team-authority-message").textContent = error.payload?.message || t("errors.AUTHORITY_CONFIRMATION");
+      $("team-authority-dialog").showModal();
+      $("team-authority-confirm").focus();
+    } else {
+      handleDrawerSaveError(error, memberName, profileId, toolsList.length);
+    }
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = t("team.drawer.save");
+  }
+}
+
+async function confirmAuthorityPublish() {
+  const pending = pendingAuthorityPublish;
+  if (!pending) {
+    $("team-authority-dialog").close();
+    return;
+  }
+  const confirmBtn = $("team-authority-confirm");
+  const cancelBtn = $("team-authority-cancel");
+  confirmBtn.disabled = true;
+  cancelBtn.disabled = true;
+  try {
+    const response = await request("./config", post(JSON.stringify({
+      expected: pending.expected,
+      config: pending.config,
+      confirm: true,
+    })));
+    $("team-authority-dialog").close();
+    await finishTeamSave(response, pending.config, pending.memberName, pending.isNew);
+  } catch (error) {
+    $("team-authority-dialog").close();
+    handleDrawerSaveError(error, pending.memberName, pending.profileId, pending.regularToolsCount);
+  } finally {
+    confirmBtn.disabled = false;
+    cancelBtn.disabled = false;
+  }
+}
+
+async function reloadConflictedConfig() {
+  const reloadBtn = $("team-drawer-reload");
+  reloadBtn.disabled = true;
+  try {
+    await loadTeam();
+    clearDrawerErrors();
+    if (!teamDrawerState) return;
+    if (!currentConfig) {
+      $("team-drawer").close();
+      return;
+    }
+    if (!teamDrawerState.isNew) {
+      if (Object.prototype.hasOwnProperty.call(currentConfig.team ?? {}, teamDrawerState.memberName)) {
+        populateDrawerFromConfig(teamDrawerState.memberName);
+        $("member-role").focus();
+      } else {
+        $("team-drawer").close();
+        setTeamFeedback(t("team.reloaded"), "green");
+      }
+    } else {
+      refreshDrawerChips();
+      $("team-drawer-save").focus();
+    }
+  } finally {
+    reloadBtn.disabled = false;
+  }
+}
+
+function refreshTeamLanguage() {
+  setTeamFeedback("");
+  if (teamConfigLoaded) renderTeam();
+  if ($("team-drawer").open && teamDrawerState) {
+    const isNew = teamDrawerState.isNew;
+    const name = teamDrawerState.memberName;
+    $("team-drawer-title").textContent = isNew
+      ? t("team.drawer.add_title")
+      : t("team.drawer.edit_title", { name });
+    if (!isNew) {
+      const profileId = currentConfig?.team?.[name]?.profile || name;
+      $("team-drawer-kicker").textContent = t("team.drawer.profile_note", { profile: profileId });
+    }
+    $("team-drawer-save").textContent = $("team-drawer-save").disabled
+      ? t("team.drawer.saving")
+      : t("team.drawer.save");
+    populateIsolationOptions($("member-isolation").value);
+    refreshDrawerChips();
+  }
+}
+
+function initTeamView() {
+  $("team-add-card").addEventListener("click", () => openTeamDrawer(null, $("team-add-card")));
+  $("team-drawer-close").addEventListener("click", () => $("team-drawer").close());
+  $("team-drawer-cancel").addEventListener("click", () => $("team-drawer").close());
+  $("team-drawer-form").addEventListener("submit", submitTeamDrawer);
+  $("team-drawer-reload").addEventListener("click", reloadConflictedConfig);
+  $("team-authority-cancel").addEventListener("click", () => $("team-authority-dialog").close());
+  $("team-authority-confirm").addEventListener("click", confirmAuthorityPublish);
+
+  for (const radio of $("team-drawer-form").querySelectorAll('input[type="radio"]')) {
+    radio.addEventListener("change", syncRadioCardClasses);
+  }
+  $("member-tools").addEventListener("input", () => syncChipStates($("member-tools-chips"), $("member-tools"), false));
+  $("member-mcp").addEventListener("input", () => syncChipStates($("member-mcp-chips"), $("member-mcp"), true));
+  $("member-skills").addEventListener("input", () => syncChipStates($("member-skills-chips"), $("member-skills"), false));
+
+  $("team-authority-dialog").addEventListener("close", () => {
+    pendingAuthorityPublish = null;
+    if ($("team-drawer").open) {
+      $("team-drawer-save").focus();
+    }
+  });
+
+  $("team-drawer").addEventListener("close", () => {
+    if ($("team-authority-dialog").open) {
+      $("team-authority-dialog").close();
+    }
+    const state = teamDrawerState;
+    teamDrawerState = null;
+    const targetMember = state?.savedMemberName || state?.memberName || "";
+    let focusTarget = null;
+    if (targetMember) {
+      for (const btn of $("team-grid").querySelectorAll(".member-edit-button")) {
+        if (btn.dataset.editMember === targetMember) {
+          focusTarget = btn;
+          break;
+        }
+      }
+    }
+    if (!focusTarget && state?.triggerEl?.isConnected) {
+      focusTarget = state.triggerEl;
+    }
+    if (!focusTarget && !$("team-grid").hidden) {
+      focusTarget = $("team-add-card");
+    }
+    focusTarget?.focus();
+  });
 }

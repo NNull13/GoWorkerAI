@@ -46,7 +46,17 @@ export CGO_LDFLAGS=-mmacosx-version-min=13.0
 
 This module pins Wails v3.1.0. Go embeds the browser assets at build time. The build requires no Wails CLI, Node.js, or running daemon. The module depends on the root module through a local `replace` directive.
 
-Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. Home groups tasks by attention, progress, and completion. Use New task to open the submission dialog. Team shows the roster, and Usage & Settings shows usage, hub details, and language controls. Task detail shows workflow progress, task inputs, and available event times in local time; hover over a timestamp for UTC. Approval changes use a colored diff with text markers. Technical details, including the approval subject and event timeline, start collapsed. A failed check stops the task before approval and its recorded output appears in the task detail.
+Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. Home groups tasks by attention, progress, and completion. Use New task to open the submission dialog. Team shows and edits the roster, and Usage & Settings shows usage, hub details, and language controls. Task detail shows workflow progress, task inputs, and available event times in local time; hover over a timestamp for UTC. Approval changes use a colored diff with text markers. Technical details, including the approval subject and event timeline, start collapsed. A failed check stops the task before approval and its recorded output appears in the task detail.
+
+## Team
+
+The **Team** tab displays the roster as member cards showing each member's name, role, provider badge, plain-language permissions, and 7-day token usage, followed by **+ Add member**.
+
+Click **Edit** on a card or **+ Add member** to open the right-side drawer. From the drawer you can set a new member's name, update the role, responsibility, provider, workspace permissions, internet access, and instructions, or expand **Advanced options** for model, timeout, isolation, max turns, tools, MCP grants, and skills. Saving publishes the full configuration against the loaded revision:
+
+- Changes that alter execution authority open a confirmation modal with the daemon's reported authority changes before publishing.
+- Concurrent configuration updates show a reload prompt so you can refresh before saving again.
+- Validation errors appear next to the matching field when available, or at the top of the drawer.
 
 ## Fake smoke from the app
 

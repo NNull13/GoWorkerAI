@@ -157,6 +157,248 @@
       }));
   }
 
+  function permissionLabelKey(access, network) {
+    const net = Boolean(network);
+    switch (access || "read_only") {
+      case "read_only":
+        return net ? "team.permission.read_only_network" : "team.permission.read_only";
+      case "edit":
+        return net ? "team.permission.edit_network" : "team.permission.edit";
+      case "edit_and_run":
+        return net ? "team.permission.edit_and_run_network" : "team.permission.edit_and_run";
+      default:
+        return net ? "team.permission.unknown_network" : "team.permission.unknown";
+    }
+  }
+
+  function providerLabelKey(adapter) {
+    switch (adapter) {
+      case "codex":
+        return "team.provider.codex";
+      case "claude":
+        return "team.provider.claude";
+      case "antigravity":
+        return "team.provider.antigravity";
+      case "fake":
+        return "team.provider.fake";
+      default:
+        return "team.provider.unknown";
+    }
+  }
+
+  function deepClone(value) {
+    if (Array.isArray(value)) return value.map(deepClone);
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const [key, item] of Object.entries(value)) {
+        out[key] = deepClone(item);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  function cleanStringList(items) {
+    const list = Array.isArray(items)
+      ? items
+      : typeof items === "string"
+        ? items.split(",")
+        : [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of list) {
+      const value = typeof raw === "string" ? raw.trim() : "";
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      out.push(value);
+    }
+    return out;
+  }
+
+  function mcpServerNames(config) {
+    const out = [];
+    for (const tool of config?.tools ?? []) {
+      if (tool && tool.kind === "mcp" && typeof tool.name === "string" && tool.name) {
+        out.push(tool.name);
+      }
+    }
+    return out;
+  }
+
+  function isMcpGrant(grant, servers) {
+    return servers.some((server) => grant === server || grant === `${server}.*` || grant.startsWith(`${server}.`));
+  }
+
+  function splitProfileGrants(config, grants) {
+    const servers = mcpServerNames(config);
+    const tools = [];
+    const mcp = [];
+    for (const raw of grants ?? []) {
+      const grant = typeof raw === "string" ? raw.trim() : "";
+      if (!grant) continue;
+      if (isMcpGrant(grant, servers)) mcp.push(grant);
+      else tools.push(grant);
+    }
+    return { tools, mcp };
+  }
+
+  function memberFieldForPath(path, memberName, profileId, regularToolsCount = 0) {
+    if (!path || typeof path !== "string") return null;
+    if (memberName) {
+      const teamPrefix = `team.${memberName}`;
+      if (path === teamPrefix) return "name";
+      if (path === `${teamPrefix}.role`) return "role";
+      if (path === `${teamPrefix}.description`) return "description";
+    }
+    if (profileId) {
+      const profPrefix = `profiles.${profileId}`;
+      if (path === profPrefix) return "name";
+      if (path === `${profPrefix}.adapter`) return "adapter";
+      if (path === `${profPrefix}.access`) return "access";
+      if (path === `${profPrefix}.network`) return "network";
+      if (path === `${profPrefix}.instructions` || path === `${profPrefix}.instructions_file`) return "instructions";
+      if (path === `${profPrefix}.model`) return "model";
+      if (path === `${profPrefix}.timeout`) return "timeout";
+      if (path === `${profPrefix}.isolation`) return "isolation";
+      if (path === `${profPrefix}.max_turns`) return "max_turns";
+      if (path === `${profPrefix}.native.mcp` || path.startsWith(`${profPrefix}.native.mcp[`)) return "mcp";
+      if (path === `${profPrefix}.skills` || path.startsWith(`${profPrefix}.skills[`)) return "skills";
+      if (path === `${profPrefix}.tools` || path.startsWith(`${profPrefix}.tools[`)) {
+        const suffix = path.slice(`${profPrefix}.tools`.length);
+        const match = /^\[(\d+)\]$/.exec(suffix);
+        if (match && Number(match[1]) >= regularToolsCount) return "mcp";
+        return "tools";
+      }
+    }
+    return null;
+  }
+
+  function applyMemberEdit(config, edit) {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("config must be an object");
+    }
+    if (!edit || typeof edit !== "object" || Array.isArray(edit)) {
+      throw new Error("edit must be an object");
+    }
+    const rawName = typeof edit.name === "string" ? edit.name.trim() : "";
+    const origName = typeof edit.originalName === "string" ? edit.originalName.trim() : "";
+    if (origName && rawName && rawName !== origName) {
+      throw new Error("renaming a team member is not allowed");
+    }
+    const name = origName || rawName;
+    if (!name) {
+      throw new Error("team member name is required");
+    }
+
+    const existingTeam = config.team && typeof config.team === "object" && !Array.isArray(config.team) ? config.team : {};
+    const hasExisting = Object.prototype.hasOwnProperty.call(existingTeam, name);
+    const isEditMode = Boolean(origName) || edit.isNew === false || edit.mode === "edit";
+    const isAddMode = edit.isNew === true || edit.mode === "add";
+    if (isEditMode && !hasExisting) {
+      throw new Error("renaming a team member is not allowed");
+    }
+    if (isAddMode && hasExisting) {
+      throw new Error(`team member "${name}" already exists`);
+    }
+
+    const next = deepClone(config);
+    if (!next.team || typeof next.team !== "object" || Array.isArray(next.team)) {
+      next.team = {};
+    }
+    if (!next.profiles || typeof next.profiles !== "object" || Array.isArray(next.profiles)) {
+      next.profiles = {};
+    }
+
+    const member = hasExisting && next.team[name] && typeof next.team[name] === "object"
+      ? next.team[name]
+      : {};
+    const requestedProfile = typeof edit.profile === "string" ? edit.profile.trim() : "";
+    const existingProfileId = hasExisting && typeof member.profile === "string" ? member.profile : "";
+    member.profile = existingProfileId || requestedProfile || name;
+    const targetProfileId = member.profile;
+
+    if (edit.role !== undefined) {
+      member.role = String(edit.role);
+    } else if (!hasExisting && member.role === undefined) {
+      member.role = "";
+    }
+    if (edit.description !== undefined) {
+      member.description = String(edit.description);
+    } else if (!hasExisting && member.description === undefined) {
+      member.description = member.role || "";
+    }
+    next.team[name] = member;
+
+    const hasProfile = Object.prototype.hasOwnProperty.call(next.profiles, targetProfileId)
+      && next.profiles[targetProfileId]
+      && typeof next.profiles[targetProfileId] === "object"
+      && !Array.isArray(next.profiles[targetProfileId]);
+    const profile = hasProfile ? next.profiles[targetProfileId] : {};
+
+    if (edit.adapter !== undefined) {
+      profile.adapter = String(edit.adapter);
+    }
+    if (edit.access !== undefined) {
+      profile.access = String(edit.access);
+    } else if (!hasProfile && profile.access === undefined) {
+      profile.access = "read_only";
+    }
+    if (edit.network !== undefined) {
+      profile.network = Boolean(edit.network);
+    } else if (!hasProfile && profile.network === undefined) {
+      profile.network = false;
+    }
+    if (edit.instructions !== undefined) {
+      if (edit.instructions === null || edit.instructions === "") {
+        delete profile.instructions;
+      } else {
+        profile.instructions = String(edit.instructions);
+      }
+    }
+    if (edit.model !== undefined) {
+      const model = edit.model === null ? "" : String(edit.model).trim();
+      if (model === "") delete profile.model;
+      else profile.model = model;
+    }
+    if (edit.timeout !== undefined) {
+      const timeout = edit.timeout === null ? "" : String(edit.timeout).trim();
+      if (timeout === "") delete profile.timeout;
+      else profile.timeout = timeout;
+    }
+    if (edit.isolation !== undefined) {
+      const isolation = edit.isolation === null ? "" : String(edit.isolation).trim();
+      if (isolation === "") delete profile.isolation;
+      else profile.isolation = isolation;
+    }
+    const rawMaxTurns = edit.max_turns !== undefined ? edit.max_turns : edit.maxTurns;
+    if (rawMaxTurns !== undefined) {
+      if (rawMaxTurns === null || rawMaxTurns === "") {
+        delete profile.max_turns;
+      } else if (typeof rawMaxTurns === "number") {
+        profile.max_turns = rawMaxTurns;
+      } else {
+        const text = String(rawMaxTurns).trim();
+        profile.max_turns = /^-?\d+$/.test(text) ? Number(text) : text;
+      }
+    }
+    if (edit.skills !== undefined) {
+      const skills = cleanStringList(edit.skills);
+      if (skills.length > 0) profile.skills = skills;
+      else delete profile.skills;
+    }
+    if (edit.tools !== undefined || edit.mcp !== undefined) {
+      const existingSplit = splitProfileGrants(next, profile.tools);
+      const regularTools = edit.tools !== undefined ? cleanStringList(edit.tools) : existingSplit.tools;
+      const mcpGrants = edit.mcp !== undefined ? cleanStringList(edit.mcp) : existingSplit.mcp;
+      const combined = cleanStringList([...regularTools, ...mcpGrants]);
+      if (combined.length > 0) profile.tools = combined;
+      else delete profile.tools;
+    }
+
+    next.profiles[targetProfileId] = profile;
+    return next;
+  }
+
   const api = {
     stepProgress,
     parseDiff,
@@ -170,6 +412,11 @@
     formatCost,
     formatTokenPair,
     dailyTotals,
+    permissionLabelKey,
+    providerLabelKey,
+    splitProfileGrants,
+    memberFieldForPath,
+    applyMemberEdit,
   };
 
   if (typeof module !== "undefined" && module.exports) {

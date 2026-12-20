@@ -125,30 +125,203 @@
         <p class="sr-only" id="selection-announcement" aria-live="polite"></p>
         </div>
         <section id="panel-team" class="panel team-panel" role="tabpanel" aria-labelledby="tab-team" hidden>
-          <div class="queue-heading">
-            <h2 data-i18n="team.heading">Team roster</h2>
+          <div class="queue-heading team-heading">
+            <div>
+              <h2 data-i18n="team.heading">Team roster</h2>
+              <p class="team-subtitle" data-i18n="team.subtitle">Who works on tasks and what each member is allowed to do.</p>
+            </div>
             <p id="team-count"></p>
           </div>
-          <p id="team-error" class="task-reason" role="alert" hidden></p>
-          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>No team members defined in the active configuration.</p>
-          <div class="team-table-wrap" id="team-table-wrap" hidden>
-            <table class="team-table">
-              <thead>
-                <tr>
-                  <th scope="col" data-i18n="team.col.name">Name</th>
-                  <th scope="col" data-i18n="team.col.role">Role</th>
-                  <th scope="col" data-i18n="team.col.provider">Provider</th>
-                  <th scope="col" data-i18n="team.col.model">Model</th>
-                  <th scope="col" data-i18n="team.col.access">Access</th>
-                  <th scope="col" data-i18n="team.col.tools">Tools</th>
-                  <th scope="col" data-i18n="team.col.mcp">MCP</th>
-                  <th scope="col" data-i18n="team.col.skills">Skills</th>
-                  <th scope="col" data-i18n="team.col.tokens_7d">Tokens (7d)</th>
-                </tr>
-              </thead>
-              <tbody id="team-body"></tbody>
-            </table>
+          <p id="team-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
+          <p id="team-error" class="task-reason team-alert" role="alert" hidden></p>
+          <p id="team-no-config" class="empty queue-empty" data-i18n="team.no_config" hidden>Publish a configuration to set up and edit your team.</p>
+          <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>No team members yet. Add your first member below.</p>
+          <div id="team-grid" class="team-grid" hidden>
+            <button type="button" id="team-add-card" class="member-card member-add-card">
+              <span class="add-card-icon" aria-hidden="true">+</span>
+              <span class="add-card-title" data-i18n="team.add.title">+ Add member</span>
+              <span class="add-card-subtitle" data-i18n="team.add.subtitle">Add a teammate with a role, provider, and clear permissions.</span>
+            </button>
           </div>
+
+          <dialog id="team-drawer" class="team-drawer" aria-labelledby="team-drawer-title">
+            <div class="drawer-header">
+              <div>
+                <p id="team-drawer-kicker" class="task-kicker" hidden></p>
+                <h2 id="team-drawer-title" data-i18n="team.drawer.add_title">Add team member</h2>
+              </div>
+              <button type="button" id="team-drawer-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+            </div>
+            <form id="team-drawer-form" class="drawer-form" novalidate>
+              <div class="drawer-body">
+                <div id="team-drawer-conflict" class="drawer-banner tone-amber" role="alert" hidden>
+                  <span data-i18n="team.conflict.message">The configuration changed elsewhere. Reload and try again.</span>
+                  <button type="button" id="team-drawer-reload" class="action-button" data-i18n="team.conflict.reload">Reload</button>
+                </div>
+                <p id="team-drawer-error" class="drawer-banner tone-red" role="alert" hidden></p>
+
+                <div id="member-name-wrap" class="form-field">
+                  <label for="member-name"><span data-i18n="team.field.name">Name</span></label>
+                  <input id="member-name" type="text" maxlength="32" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.name_placeholder">
+                  <small data-i18n="team.field.name_hint">Lowercase letters, numbers, and hyphens (up to 32 characters).</small>
+                  <p id="error-member-name" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <div class="form-field">
+                  <label for="member-role"><span data-i18n="team.field.role">Role</span></label>
+                  <input id="member-role" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="team.field.role_placeholder">
+                  <p id="error-member-role" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <div class="form-field">
+                  <label for="member-description"><span data-i18n="team.field.description">Responsibility</span></label>
+                  <input id="member-description" type="text" maxlength="200" autocomplete="off" data-i18n-placeholder="team.field.description_placeholder">
+                  <small data-i18n="team.field.description_hint">One short line shared with you and other agents.</small>
+                  <p id="error-member-description" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <fieldset id="member-provider-group" class="drawer-fieldset">
+                  <legend data-i18n="team.field.provider">Provider</legend>
+                  <div class="provider-grid">
+                    <label class="provider-card">
+                      <input type="radio" name="adapter" value="codex">
+                      <span class="provider-card-title" data-i18n="team.provider.codex">Codex</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.codex_desc">OpenAI coding CLI</small>
+                    </label>
+                    <label class="provider-card">
+                      <input type="radio" name="adapter" value="claude">
+                      <span class="provider-card-title" data-i18n="team.provider.claude">Claude Code</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.claude_desc">Anthropic coding CLI</small>
+                    </label>
+                    <label class="provider-card">
+                      <input type="radio" name="adapter" value="antigravity">
+                      <span class="provider-card-title" data-i18n="team.provider.antigravity">Antigravity</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.antigravity_desc">Sandboxed macOS CLI</small>
+                    </label>
+                    <label class="provider-card">
+                      <input type="radio" name="adapter" value="fake">
+                      <span class="provider-card-title" data-i18n="team.provider.fake">Simulated</span>
+                      <small class="provider-card-desc" data-i18n="team.provider.fake_desc">Local test run, zero tokens</small>
+                    </label>
+                  </div>
+                  <p id="error-member-adapter" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <fieldset id="member-access-group" class="drawer-fieldset">
+                  <legend data-i18n="team.field.permissions">Permissions</legend>
+                  <div class="permission-stack">
+                    <label class="permission-card">
+                      <input type="radio" name="access" value="read_only">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.access.read_only">Read &amp; review only</span>
+                        <small class="permission-card-desc" data-i18n="team.access.read_only_desc">Inspect files and write reviews without changing code.</small>
+                      </span>
+                    </label>
+                    <label class="permission-card">
+                      <input type="radio" name="access" value="edit">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.access.edit">Edit files</span>
+                        <small class="permission-card-desc" data-i18n="team.access.edit_desc">Read and update project files without running commands.</small>
+                      </span>
+                    </label>
+                    <label class="permission-card">
+                      <input type="radio" name="access" value="edit_and_run">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.access.edit_and_run">Edit files &amp; run checks</span>
+                        <small class="permission-card-desc" data-i18n="team.access.edit_and_run_desc">Edit files and run commands inside the workspace sandbox.</small>
+                      </span>
+                    </label>
+                  </div>
+                  <p id="error-member-access" class="field-error" role="alert" hidden></p>
+                  <label class="toggle-row" for="member-network">
+                    <span class="toggle-copy">
+                      <span class="toggle-title" data-i18n="team.field.allow_internet">Allow internet</span>
+                      <small class="toggle-desc" data-i18n="team.field.allow_internet_hint">Let this member's tools and commands reach external sites.</small>
+                    </span>
+                    <input id="member-network" type="checkbox" class="toggle-input">
+                  </label>
+                  <p id="error-member-network" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <div class="form-field">
+                  <label for="member-instructions"><span data-i18n="team.field.instructions">Instructions</span></label>
+                  <textarea id="member-instructions" rows="4" data-i18n-placeholder="team.field.instructions_placeholder"></textarea>
+                  <p id="error-member-instructions" class="field-error" role="alert" hidden></p>
+                </div>
+
+                <details id="member-advanced" class="advanced drawer-advanced">
+                  <summary data-i18n="new.advanced">Advanced options</summary>
+                  <div class="advanced-fields">
+                    <div class="advanced-row">
+                      <div class="form-field">
+                        <label for="member-model"><span data-i18n="team.field.model">Model</span></label>
+                        <input id="member-model" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.model_placeholder">
+                        <p id="error-member-model" class="field-error" role="alert" hidden></p>
+                      </div>
+                      <div class="form-field">
+                        <label for="member-timeout"><span data-i18n="team.field.timeout">Timeout</span></label>
+                        <input id="member-timeout" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.timeout_placeholder">
+                        <p id="error-member-timeout" class="field-error" role="alert" hidden></p>
+                      </div>
+                    </div>
+
+                    <div class="advanced-row">
+                      <div class="form-field">
+                        <label for="member-isolation"><span data-i18n="team.field.isolation">Isolation</span></label>
+                        <select id="member-isolation">
+                          <option value="none" data-i18n="team.isolation.none">Workspace (none)</option>
+                        </select>
+                        <p id="error-member-isolation" class="field-error" role="alert" hidden></p>
+                      </div>
+                      <div class="form-field">
+                        <label for="member-max-turns"><span data-i18n="team.field.max_turns">Max turns</span></label>
+                        <input id="member-max-turns" type="number" min="1" max="500" step="1" inputmode="numeric" data-i18n-placeholder="team.field.max_turns_placeholder">
+                        <small data-i18n="team.field.max_turns_hint">Supported by Claude Code (1–500).</small>
+                        <p id="error-member-max-turns" class="field-error" role="alert" hidden></p>
+                      </div>
+                    </div>
+
+                    <div class="form-field">
+                      <label for="member-tools"><span data-i18n="team.field.tools">Tools</span></label>
+                      <input id="member-tools" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.tools_placeholder">
+                      <div id="member-tools-chips" class="chip-bar"></div>
+                      <p id="error-member-tools" class="field-error" role="alert" hidden></p>
+                    </div>
+
+                    <div class="form-field">
+                      <label for="member-mcp"><span data-i18n="team.field.mcp">MCP</span></label>
+                      <input id="member-mcp" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.mcp_placeholder">
+                      <div id="member-mcp-chips" class="chip-bar"></div>
+                      <p id="error-member-mcp" class="field-error" role="alert" hidden></p>
+                    </div>
+
+                    <div class="form-field">
+                      <label for="member-skills"><span data-i18n="team.field.skills">Skills</span></label>
+                      <input id="member-skills" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.skills_placeholder">
+                      <div id="member-skills-chips" class="chip-bar"></div>
+                      <p id="error-member-skills" class="field-error" role="alert" hidden></p>
+                    </div>
+                  </div>
+                </details>
+              </div>
+              <div class="drawer-footer">
+                <button type="button" id="team-drawer-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+                <button type="submit" id="team-drawer-save" class="action-button action-primary" data-i18n="team.drawer.save">Save</button>
+              </div>
+            </form>
+          </dialog>
+
+          <dialog id="team-authority-dialog" class="authority-dialog" aria-labelledby="team-authority-title">
+            <div class="dialog-heading">
+              <h2 id="team-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>
+            </div>
+            <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your workflows:</p>
+            <pre id="team-authority-message" class="authority-message"></pre>
+            <div class="authority-actions">
+              <button type="button" id="team-authority-cancel" class="action-button" data-i18n="team.authority.cancel">Cancel</button>
+              <button type="button" id="team-authority-confirm" class="action-button action-primary" data-i18n="team.authority.confirm">Confirm and publish</button>
+            </div>
+          </dialog>
         </section>
         <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
           <section id="usage-strip" class="usage-strip panel" aria-labelledby="usage-daily-heading" hidden>

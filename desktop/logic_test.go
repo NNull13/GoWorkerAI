@@ -98,6 +98,194 @@ const totals = logic.dailyTotals([
 assert.equal(totals.length, 2);
 assert.deepEqual(totals[0], { day: "2026-12-20", attempts: 3, tokens_in: 300, tokens_out: 80, cost_micro_usd: 4000 });
 assert.deepEqual(totals[1], { day: "2026-12-19", attempts: 1, tokens_in: null, tokens_out: null, cost_micro_usd: null });
+
+// permissionLabelKey & providerLabelKey
+assert.equal(logic.permissionLabelKey("", false), "team.permission.read_only");
+assert.equal(logic.permissionLabelKey("read_only", false), "team.permission.read_only");
+assert.equal(logic.permissionLabelKey("read_only", true), "team.permission.read_only_network");
+assert.equal(logic.permissionLabelKey("edit", false), "team.permission.edit");
+assert.equal(logic.permissionLabelKey("edit", true), "team.permission.edit_network");
+assert.equal(logic.permissionLabelKey("edit_and_run", false), "team.permission.edit_and_run");
+assert.equal(logic.permissionLabelKey("edit_and_run", true), "team.permission.edit_and_run_network");
+assert.equal(logic.permissionLabelKey("custom", false), "team.permission.unknown");
+assert.equal(logic.permissionLabelKey("custom", true), "team.permission.unknown_network");
+
+assert.equal(logic.providerLabelKey("codex"), "team.provider.codex");
+assert.equal(logic.providerLabelKey("claude"), "team.provider.claude");
+assert.equal(logic.providerLabelKey("antigravity"), "team.provider.antigravity");
+assert.equal(logic.providerLabelKey("fake"), "team.provider.fake");
+assert.equal(logic.providerLabelKey("other"), "team.provider.unknown");
+assert.equal(logic.providerLabelKey(""), "team.provider.unknown");
+
+// splitProfileGrants & memberFieldForPath
+const baseConfig = {
+  apiVersion: "goworker/v1",
+  custom_top: { nested: [1, 2] },
+  tools: [
+    { name: "task.status", kind: "hub" },
+    { name: "docs", kind: "mcp", expose: ["read"] },
+  ],
+  skills: { review: { description: "Review diffs" } },
+  projects: { repo: { root: "/work/repo" } },
+  profiles: {
+    dev: {
+      adapter: "claude",
+      model: "sonnet",
+      instructions: "Keep diffs small.",
+      timeout: "30m0s",
+      isolation: "none",
+      access: "edit_and_run",
+      network: false,
+      max_turns: 20,
+      max_output_bytes: 4194304,
+      tools: ["task.status", "docs.read"],
+      skills: ["review"],
+      native: { extra_native: "kept" },
+      unknown_profile_field: { flag: true },
+    },
+    ops: {
+      adapter: "fake",
+      access: "read_only",
+    },
+  },
+  team: {
+    ada: {
+      profile: "dev",
+      role: "Engineer",
+      description: "Implements changes.",
+      unknown_member_field: "preserved",
+    },
+  },
+  workflows: {
+    fix: { projects: ["repo"], steps: [{ id: "run", type: "agent", profile: "dev" }] },
+  },
+};
+const originalSnapshot = JSON.stringify(baseConfig);
+
+assert.deepEqual(logic.splitProfileGrants(baseConfig, ["task.status", "docs.read"]), {
+  tools: ["task.status"],
+  mcp: ["docs.read"],
+});
+assert.equal(logic.memberFieldForPath("team.ada.role", "ada", "dev", 1), "role");
+assert.equal(logic.memberFieldForPath("team.ada.description", "ada", "dev", 1), "description");
+assert.equal(logic.memberFieldForPath("team.ada", "ada", "dev", 1), "name");
+assert.equal(logic.memberFieldForPath("profiles.dev.max_turns", "ada", "dev", 1), "max_turns");
+assert.equal(logic.memberFieldForPath("profiles.dev.tools[0]", "ada", "dev", 1), "tools");
+assert.equal(logic.memberFieldForPath("profiles.dev.tools[1]", "ada", "dev", 1), "mcp");
+assert.equal(logic.memberFieldForPath("profiles.dev.skills[0]", "ada", "dev", 1), "skills");
+assert.equal(logic.memberFieldForPath("workflows.fix.steps[0]", "ada", "dev", 1), null);
+
+// applyMemberEdit: edit existing member, preserve unknown fields, do not mutate input
+const inputTools = ["task.status"];
+const inputMcp = ["docs.*"];
+const inputSkills = ["review"];
+const updated = logic.applyMemberEdit(baseConfig, {
+  originalName: "ada",
+  name: "ada",
+  role: "Staff Engineer",
+  description: "Designs and implements backend features.",
+  adapter: "codex",
+  access: "edit_and_run",
+  network: true,
+  instructions: "",
+  model: "",
+  timeout: "45m",
+  isolation: "none",
+  tools: inputTools,
+  mcp: inputMcp,
+  skills: inputSkills,
+  max_turns: "",
+});
+inputTools.push("mutated");
+assert.equal(JSON.stringify(baseConfig), originalSnapshot, "input config must not be mutated");
+assert.notEqual(updated, baseConfig);
+assert.deepEqual(updated.custom_top, { nested: [1, 2] });
+assert.equal(updated.team.ada.profile, "dev");
+assert.equal(updated.team.ada.role, "Staff Engineer");
+assert.equal(updated.team.ada.description, "Designs and implements backend features.");
+assert.equal(updated.team.ada.unknown_member_field, "preserved");
+assert.equal(updated.profiles.dev.adapter, "codex");
+assert.equal(updated.profiles.dev.access, "edit_and_run");
+assert.equal(updated.profiles.dev.network, true);
+assert.equal("instructions" in updated.profiles.dev, false);
+assert.equal("model" in updated.profiles.dev, false);
+assert.equal("max_turns" in updated.profiles.dev, false);
+assert.equal(updated.profiles.dev.timeout, "45m");
+assert.equal(updated.profiles.dev.max_output_bytes, 4194304);
+assert.deepEqual(updated.profiles.dev.native, { extra_native: "kept" });
+assert.deepEqual(updated.profiles.dev.unknown_profile_field, { flag: true });
+assert.deepEqual(updated.profiles.dev.tools, ["task.status", "docs.*"]);
+assert.deepEqual(updated.profiles.dev.skills, ["review"]);
+assert.deepEqual(updated.profiles.ops, { adapter: "fake", access: "read_only" });
+
+// applyMemberEdit: add new member (including when team section was absent)
+const withoutTeam = {
+  apiVersion: "goworker/v1",
+  projects: { repo: { root: "/work/repo" } },
+  workflows: { fix: { projects: ["repo"], steps: [] } },
+};
+const withoutTeamSnap = JSON.stringify(withoutTeam);
+const withNew = logic.applyMemberEdit(withoutTeam, {
+  isNew: true,
+  name: "grace",
+  role: "Reviewer",
+  description: "Reviews diffs and checks.",
+  adapter: "claude",
+  access: "read_only",
+  network: false,
+  instructions: "Check edge cases.",
+  model: "opus",
+  timeout: "20m",
+  isolation: "none",
+  tools: [],
+  mcp: [],
+  skills: [],
+  max_turns: "15",
+});
+assert.equal(JSON.stringify(withoutTeam), withoutTeamSnap);
+assert.deepEqual(withNew.team.grace, {
+  profile: "grace",
+  role: "Reviewer",
+  description: "Reviews diffs and checks.",
+});
+assert.deepEqual(withNew.profiles.grace, {
+  adapter: "claude",
+  access: "read_only",
+  network: false,
+  instructions: "Check edge cases.",
+  model: "opus",
+  timeout: "20m",
+  isolation: "none",
+  max_turns: 15,
+});
+
+// applyMemberEdit: duplicate add rejected, rename not allowed
+assert.throws(() => logic.applyMemberEdit(baseConfig, {
+  isNew: true,
+  name: "ada",
+  role: "Duplicate",
+  adapter: "fake",
+}), /already exists/);
+assert.throws(() => logic.applyMemberEdit(baseConfig, {
+  originalName: "ada",
+  name: "grace",
+  role: "Engineer",
+}), /renaming a team member is not allowed/);
+assert.throws(() => logic.applyMemberEdit(baseConfig, {
+  isNew: false,
+  name: "grace",
+  role: "Engineer",
+}), /renaming a team member is not allowed/);
+assert.throws(() => logic.applyMemberEdit(baseConfig, {
+  mode: "edit",
+  name: "grace",
+  role: "Engineer",
+}), /renaming a team member is not allowed/);
+assert.throws(() => logic.applyMemberEdit(baseConfig, {
+  isNew: true,
+  name: "   ",
+  role: "Engineer",
+}), /name is required/);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {
