@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- `POST /storage/prune` and `goworker storage prune` now also delete ephemeral stream events of terminal tasks (`succeeded`, `failed`, `cancelled`) using the same age and byte-budget limits, run `PRAGMA incremental_vacuum`, record one summary `artifact_pruned` milestone event per prune, and report `events_deleted`.
+
 - Store step log and diff paths in events, evidence, approval subjects, and failure reasons as slash-separated paths relative to the state directory.
 
 - Enforce agent follow-up limits atomically when admitting tasks.

@@ -102,6 +102,14 @@ type AttemptUsage struct {
 	CostMicroUSD *int64
 }
 
+// EventPruneOptions configures retention of ephemeral stream events.
+// Zero limits are not applied.
+type EventPruneOptions struct {
+	OlderThan time.Duration
+	MaxBytes  int64
+	DryRun    bool
+}
+
 // Reader provides configuration, task, and approval queries to the HTTP adapter.
 type Reader interface {
 	Active(ctx context.Context) (tasks.Revision, error)
@@ -161,4 +169,9 @@ type Store interface {
 	RecordAgentEvents(ctx context.Context, id, attempt string, events []tasks.Event) error
 	// RecordTaskEvent appends an audit event on an existing task without changing task state.
 	RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error
+	// PruneEvents deletes ephemeral events belonging to succeeded, failed, or
+	// cancelled tasks according to opts, records one summary milestone event
+	// when rows are removed, and runs PRAGMA incremental_vacuum. It returns the
+	// number of deleted rows (or matching rows when opts.DryRun is true).
+	PruneEvents(ctx context.Context, opts EventPruneOptions) (int64, error)
 }

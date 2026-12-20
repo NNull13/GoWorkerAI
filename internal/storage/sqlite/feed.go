@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -128,4 +130,136 @@ func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Even
 		}
 		return true, record(ctx, tx, taskNum, 0, event.Step, event.Kind, event.Data, s.nowMillis())
 	})
+}
+
+const pruneDeleteChunk = 500
+
+type eventsPrunedData struct {
+	Scope         string `json:"scope"`
+	EventsDeleted int64  `json:"events_deleted"`
+	Bytes         int64  `json:"bytes"`
+	Reason        string `json:"reason"`
+}
+
+// PruneEvents deletes ephemeral events belonging to succeeded, failed, or
+// cancelled tasks using the same age and byte-budget rules as artifact pruning.
+// When rows are deleted (and DryRun is false), it records one summary milestone
+// event with kind artifact_pruned and runs PRAGMA incremental_vacuum.
+func (s *Store) PruneEvents(ctx context.Context, opts storage.EventPruneOptions) (int64, error) {
+	if opts.OlderThan < 0 {
+		return 0, errors.New("older_than must not be negative")
+	}
+	if opts.MaxBytes < 0 {
+		return 0, errors.New("max_bytes must not be negative")
+	}
+	if opts.OlderThan == 0 && opts.MaxBytes == 0 {
+		return 0, nil
+	}
+
+	var deletedCount int64
+	err := s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
+		var remaining int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(octet_length(data)), 0) FROM events WHERE ephemeral = 1`).Scan(&remaining); err != nil {
+			return false, err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT e.seq, e.created_at, octet_length(e.data)
+			FROM events e
+			JOIN tasks t ON t.id = e.task_id
+			WHERE e.ephemeral = 1 AND t.status IN ('succeeded', 'failed', 'cancelled')
+			ORDER BY e.created_at, e.seq`)
+		if err != nil {
+			return false, err
+		}
+		type candidate struct {
+			seq       int64
+			createdAt int64
+			size      int64
+		}
+		var kept []candidate
+		var selectedSeqs []int64
+		var selectedBytes int64
+		var byAge, byBudget bool
+		nowMillis := s.nowMillis()
+		olderThanMillis := opts.OlderThan.Milliseconds()
+		for rows.Next() {
+			var c candidate
+			if err := rows.Scan(&c.seq, &c.createdAt, &c.size); err != nil {
+				rows.Close()
+				return false, err
+			}
+			if opts.OlderThan > 0 && nowMillis-c.createdAt > olderThanMillis {
+				selectedSeqs = append(selectedSeqs, c.seq)
+				selectedBytes += c.size
+				remaining -= c.size
+				byAge = true
+			} else {
+				kept = append(kept, c)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		if err := rows.Err(); err != nil {
+			return false, err
+		}
+		if opts.MaxBytes > 0 && remaining > opts.MaxBytes {
+			for _, c := range kept {
+				if remaining <= opts.MaxBytes {
+					break
+				}
+				selectedSeqs = append(selectedSeqs, c.seq)
+				selectedBytes += c.size
+				remaining -= c.size
+				byBudget = true
+			}
+		}
+		if len(selectedSeqs) == 0 {
+			return false, nil
+		}
+		deletedCount = int64(len(selectedSeqs))
+		if opts.DryRun {
+			return false, nil
+		}
+		for start := 0; start < len(selectedSeqs); start += pruneDeleteChunk {
+			end := min(start+pruneDeleteChunk, len(selectedSeqs))
+			chunk := selectedSeqs[start:end]
+			placeholders := strings.Repeat("?,", len(chunk)-1) + "?"
+			args := make([]any, len(chunk))
+			for i, seq := range chunk {
+				args[i] = seq
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE seq IN (`+placeholders+`)`, args...); err != nil {
+				return false, err
+			}
+		}
+		reason := "max_bytes"
+		if byAge && byBudget {
+			reason = "older_than+max_bytes"
+		} else if byAge {
+			reason = "older_than"
+		}
+		payload, err := json.Marshal(eventsPrunedData{
+			Scope:         "events",
+			EventsDeleted: deletedCount,
+			Bytes:         selectedBytes,
+			Reason:        reason,
+		})
+		if err != nil {
+			return false, err
+		}
+		if err := record(ctx, tx, 0, 0, 0, tasks.ArtifactPruned, payload, nowMillis); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if !opts.DryRun && deletedCount > 0 {
+		// incremental_vacuum must run outside a write transaction.
+		if _, err := s.db.ExecContext(ctx, "PRAGMA incremental_vacuum"); err != nil {
+			return deletedCount, fmt.Errorf("incremental vacuum: %w", err)
+		}
+	}
+	return deletedCount, nil
 }

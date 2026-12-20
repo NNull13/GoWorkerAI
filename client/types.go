@@ -245,6 +245,7 @@ type PruneResult struct {
 	Pruned         []PrunedFile `json:"pruned"`
 	PrunedBytes    int64        `json:"pruned_bytes"`
 	PrunedCount    int          `json:"pruned_count"`
+	EventsDeleted  int64        `json:"events_deleted"`
 	RemainingBytes int64        `json:"remaining_bytes"`
 }
 

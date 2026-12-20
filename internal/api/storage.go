@@ -51,6 +51,7 @@ func wirePruneResult(result hub.PruneResult) client.PruneResult {
 		Pruned:         make([]client.PrunedFile, 0, len(result.Pruned)),
 		PrunedBytes:    result.PrunedBytes,
 		PrunedCount:    result.PrunedCount,
+		EventsDeleted:  result.EventsDeleted,
 		RemainingBytes: result.RemainingBytes,
 	}
 	for _, f := range result.Pruned {

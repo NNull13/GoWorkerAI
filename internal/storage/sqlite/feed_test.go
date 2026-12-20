@@ -1,10 +1,12 @@
 package sqlite
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
@@ -169,5 +171,147 @@ func TestRecordTaskEventArtifactPruned(t *testing.T) {
 	events, err := s.Events(ctx, task.ID, tasks.ArtifactPruned)
 	if err != nil || len(events) != 1 || string(events[0].Data) != string(payload) {
 		t.Fatalf("events = %+v, %v", events, err)
+	}
+}
+
+func TestPruneEventsRetentionAndSummary(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s, err := Open(filepath.Join(t.TempDir(), "state.sqlite"), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	revision := publishTestRevision(t, s, "none", "{}")
+
+	// Terminal task with old ephemeral events and a milestone event.
+	oldTask := submitTestTask(t, s, revision)
+	claimed, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(-48 * time.Hour)
+	s.now = func() time.Time { return now }
+	if err := s.RecordAgentEvents(ctx, claimed.ID, claimed.AttemptID, []tasks.Event{
+		{Kind: tasks.AgentMessage, Data: []byte(`{"text":"old-1"}`)},
+		{Kind: tasks.AgentToolCall, Data: []byte(`{"tool":"read"}`)},
+		{Kind: tasks.AgentNote, Data: []byte(`{"text":"milestone"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(ctx, claimed.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second terminal task with recent ephemeral events (kept under older_than, pruned under max_bytes).
+	now = time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	recentTask := submitTestTask(t, s, revision)
+	claimedRecent, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordAgentEvents(ctx, claimedRecent.ID, claimedRecent.AttemptID, []tasks.Event{
+		{Kind: tasks.AgentMessage, Data: []byte(`{"text":"recent-1"}`)},
+		{Kind: tasks.AgentMessage, Data: []byte(`{"text":"recent-2"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(ctx, claimedRecent.ID, claimedRecent.AttemptID, tasks.Failed, "boom", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Interrupted task (protected) with old ephemeral event.
+	now = time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	interrupted := submitTestTask(t, s, revision)
+	claimedInt, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordAgentEvents(ctx, claimedInt.ID, claimedInt.AttemptID, []tasks.Event{
+		{Kind: tasks.AgentMessage, Data: []byte(`{"text":"protected"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(ctx, claimedInt.ID, claimedInt.AttemptID, tasks.Interrupted, "lost", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+
+	now = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	// Validation errors.
+	if _, err := s.PruneEvents(ctx, storage.EventPruneOptions{OlderThan: -time.Second}); err == nil {
+		t.Error("expected error for negative OlderThan")
+	}
+	if _, err := s.PruneEvents(ctx, storage.EventPruneOptions{MaxBytes: -1}); err == nil {
+		t.Error("expected error for negative MaxBytes")
+	}
+
+	// Zero limits delete nothing.
+	if n, err := s.PruneEvents(ctx, storage.EventPruneOptions{}); err != nil || n != 0 {
+		t.Fatalf("zero limits = %d, %v", n, err)
+	}
+
+	// Dry run reports count without deleting or recording a summary event.
+	dryCount, err := s.PruneEvents(ctx, storage.EventPruneOptions{OlderThan: 24 * time.Hour, DryRun: true})
+	if err != nil || dryCount != 2 {
+		t.Fatalf("dry run count = %d, %v; want 2", dryCount, err)
+	}
+	if evs, err := s.Events(ctx, oldTask.ID, tasks.AgentMessage, tasks.AgentToolCall); err != nil || len(evs) != 2 {
+		t.Fatalf("dry run deleted events: %+v, %v", evs, err)
+	}
+
+	// Real prune deletes the 2 old ephemeral rows and records exactly 1 summary milestone event.
+	deleted, err := s.PruneEvents(ctx, storage.EventPruneOptions{OlderThan: 24 * time.Hour})
+	if err != nil || deleted != 2 {
+		t.Fatalf("older_than deleted = %d, %v; want 2", deleted, err)
+	}
+	if evs, err := s.Events(ctx, oldTask.ID, tasks.AgentMessage, tasks.AgentToolCall); err != nil || len(evs) != 0 {
+		t.Fatalf("old ephemeral events remained: %+v, %v", evs, err)
+	}
+	// Milestone event and interrupted task's ephemeral event are kept.
+	if evs, err := s.Events(ctx, oldTask.ID, tasks.AgentNote); err != nil || len(evs) != 1 {
+		t.Fatalf("milestone event lost: %+v, %v", evs, err)
+	}
+	if evs, err := s.Events(ctx, interrupted.ID, tasks.AgentMessage); err != nil || len(evs) != 1 {
+		t.Fatalf("interrupted ephemeral event lost: %+v, %v", evs, err)
+	}
+	if evs, err := s.Events(ctx, recentTask.ID, tasks.AgentMessage); err != nil || len(evs) != 2 {
+		t.Fatalf("recent ephemeral events unexpectedly removed: %+v, %v", evs, err)
+	}
+
+	// Verify exactly one summary milestone event with task_id == nil.
+	feed, err := s.EventsAfter(ctx, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summaries []storage.FeedEvent
+	for _, ev := range feed {
+		if ev.Kind == tasks.ArtifactPruned {
+			summaries = append(summaries, ev)
+		}
+	}
+	if len(summaries) != 1 || summaries[0].TaskID != nil {
+		t.Fatalf("summaries = %+v, want 1 hub-level artifact_pruned", summaries)
+	}
+	var data eventsPrunedData
+	if err := json.Unmarshal(summaries[0].Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Scope != "events" || data.EventsDeleted != 2 || data.Reason != "older_than" {
+		t.Fatalf("summary data = %+v", data)
+	}
+
+	// Budget prune deletes recent events while protecting the interrupted task's row (20 bytes).
+	// Total remaining ephemeral bytes = 20 (protected) + 21 (recent-1) + 21 (recent-2) = 62.
+	// With MaxBytes=41, only recent-1 is deleted so remaining is 41.
+	budgetDeleted, err := s.PruneEvents(ctx, storage.EventPruneOptions{MaxBytes: 41})
+	if err != nil || budgetDeleted != 1 {
+		t.Fatalf("max_bytes deleted = %d, %v; want 1", budgetDeleted, err)
+	}
+	if evs, err := s.Events(ctx, recentTask.ID, tasks.AgentMessage); err != nil || len(evs) != 1 {
+		t.Fatalf("recent events after budget prune = %+v, %v", evs, err)
+	}
+	if evs, err := s.Events(ctx, interrupted.ID, tasks.AgentMessage); err != nil || len(evs) != 1 {
+		t.Fatalf("interrupted event after budget prune = %+v, %v", evs, err)
 	}
 }

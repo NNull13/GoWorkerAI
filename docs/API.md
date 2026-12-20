@@ -156,13 +156,13 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 {"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
 ```
 
-`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible files until total artifact bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, the SQLite database, socket, lock, and worktrees are never modified.
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
 
 ```json
-{"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"remaining_bytes":3072}
+{"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"events_deleted":0,"remaining_bytes":3072}
 ```
 
-Each deleted file records an `artifact_pruned` event on its task with `path` (relative to the state directory), `size`, `sha256` (computed before deletion), and `reason` (`"older_than"` or `"max_bytes"`). Negative limits or invalid durations return `INVALID_REQUEST` / `INPUT_INVALID`.
+Each deleted file records an `artifact_pruned` event on its task with `path` (relative to the state directory), `size`, `sha256` (computed before deletion), and `reason` (`"older_than"` or `"max_bytes"`). `events_deleted` reports the count of ephemeral stream event rows deleted (or matched when `dry_run` is `true`, leaving rows and events untouched). Negative limits or invalid durations return `INVALID_REQUEST` / `INPUT_INVALID`.
 
 ### Hub status
 

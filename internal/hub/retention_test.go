@@ -484,3 +484,66 @@ func TestHubClockControlsApprovalExpiry(t *testing.T) {
 		t.Fatalf("expired approvals: %v, %v", approvals, err)
 	}
 }
+
+func TestPruneDeletesEphemeralEventsAndReportsCount(t *testing.T) {
+	ctx := t.Context()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	stateDir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(stateDir, "state.sqlite"), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Publish(ctx, "none", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{
+		Store:    db,
+		StateDir: stateDir,
+		Now:      func() time.Time { return now },
+	})
+
+	// Create a terminal task with 2 old ephemeral events.
+	taskTime := now.Add(-48 * time.Hour)
+	now = taskTime
+	rev, err := db.Active(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: testSignature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordAgentEvents(ctx, claimed.ID, claimed.AttemptID, []tasks.Event{
+		{Kind: tasks.AgentMessage, Data: json.RawMessage(`{"text":"a"}`)},
+		{Kind: tasks.AgentToolCall, Data: json.RawMessage(`{"tool":"b"}`)},
+		{Kind: tasks.AgentNote, Data: json.RawMessage(`{"text":"keep"}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Finish(ctx, claimed.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+
+	now = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	dry, err := h.Prune(ctx, PruneOptions{OlderThan: 24 * time.Hour, DryRun: true})
+	if err != nil || dry.EventsDeleted != 2 || !dry.DryRun {
+		t.Fatalf("dry prune = %+v, %v", dry, err)
+	}
+	res, err := h.Prune(ctx, PruneOptions{OlderThan: 24 * time.Hour})
+	if err != nil || res.EventsDeleted != 2 || res.DryRun {
+		t.Fatalf("prune = %+v, %v", res, err)
+	}
+	remaining, err := db.Events(ctx, submitted.ID, tasks.AgentMessage, tasks.AgentToolCall)
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("remaining ephemeral = %+v, %v", remaining, err)
+	}
+	notes, err := db.Events(ctx, submitted.ID, tasks.AgentNote)
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("milestone note = %+v, %v", notes, err)
+	}
+}

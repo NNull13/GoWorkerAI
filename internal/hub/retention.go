@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
@@ -56,6 +57,7 @@ type PruneResult struct {
 	Pruned         []PrunedFile
 	PrunedBytes    int64
 	PrunedCount    int
+	EventsDeleted  int64
 	RemainingBytes int64
 }
 
@@ -196,6 +198,15 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		result.PrunedBytes += item.file.size
 		result.PrunedCount++
 	}
+	eventsDeleted, err := s.db.PruneEvents(ctx, storage.EventPruneOptions{
+		OlderThan: opts.OlderThan,
+		MaxBytes:  opts.MaxBytes,
+		DryRun:    opts.DryRun,
+	})
+	if err != nil {
+		return result, fmt.Errorf("prune ephemeral events: %w", err)
+	}
+	result.EventsDeleted = eventsDeleted
 	result.RemainingBytes = remaining
 	return result, nil
 }
