@@ -42,13 +42,21 @@ func (s *Hub) run(parent context.Context, task tasks.Task) {
 	project := cfg.Projects[task.Project]
 	workflow := cfg.Workflows[task.Workflow]
 	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)
-	status, err := s.execute(ctx, task, cfg, project, workflow, workspace)
-	if status != tasks.AwaitingApproval {
+	output := &attemptOutput{hub: s, task: task}
+	output.started, output.resume = s.now(), task.SessionID
+	status, err := s.execute(ctx, task, cfg, project, workflow, workspace, output)
+	s.recordUsage(task, &output.attemptLedger)
+	switch {
+	case status == tasks.AwaitingApproval:
+	case status == tasks.PausedQuota && s.pauseQuota(task, &output.attemptLedger, err):
+	case status == tasks.PausedQuota:
+		s.complete(task, project.Root, tasks.Failed, err)
+	default:
 		s.complete(task, project.Root, status, err)
 	}
 }
 
-func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalog, project workflows.Project, workflow workflows.Workflow, workspace string) (tasks.Status, error) {
+func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalog, project workflows.Project, workflow workflows.Workflow, workspace string, output *attemptOutput) (tasks.Status, error) {
 	if err := s.checkCancellation(ctx, task.ID); err != nil {
 		return executionFailure(err), err
 	}
@@ -82,7 +90,6 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if task.Step < 0 || task.Step > len(workflow.Steps) {
 		return tasks.Failed, errors.New("task step is outside its workflow")
 	}
-	output := attemptOutput{hub: s, task: task}
 	defer output.flushUsage(ctx)
 	runStep := func(step workflows.Step, index, fixAttempt int, checkOutput string) (workflows.StepEvidence, error) {
 		if step.From == nil {
@@ -94,7 +101,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 		}
-		stream := stepOutput{attempt: &output, id: step.ID, index: index}
+		stream := stepOutput{attempt: output, id: step.ID, index: index}
 		return s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, checkOutput)
 	}
 	for index := task.Step; index < len(workflow.Steps); index++ {
@@ -199,11 +206,13 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			return workflows.StepEvidence{}, err
 		}
 	}
-	logPath := filepath.Join(stepArtifacts, step.ID+".log")
+	logPath := freshLogPath(stepArtifacts, step.ID)
 	agentStep := agents.Step{Workspace: workspace, LogPath: logPath}
 	var (
 		name string
 		opts agents.Options
+		// profileName and provider stay empty for check steps, which consume nothing.
+		profileName, provider string
 	)
 	switch step.Kind {
 	case workflows.StepAgent:
@@ -214,6 +223,9 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Access = profile.Access
 		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
+		agentStep.Session = stream.attempt.takeSession()
+		provider = profile.Adapter
+		profileName = step.Profile
 		agentStep.Prompt = workflows.Prompt(profile.Instructions, step, task.Inputs, prior, cfg.Language)
 		if fixAttempt > 0 {
 			agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, checkOutput)
@@ -230,6 +242,9 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
 	result, err := stream.run(ctx, agent, agentStep)
+	if step.Kind == workflows.StepAgent {
+		stream.attempt.endStep(result, profileName, provider)
+	}
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
@@ -245,6 +260,19 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		return workflows.StepEvidence{}, err
 	}
 	return data, nil
+}
+
+// freshLogPath names the step's raw log. A step that runs again after a usage
+// limit pause keeps its first log and gets a numbered one, because logs are
+// created exclusively.
+func freshLogPath(dir, id string) string {
+	path := filepath.Join(dir, id+".log")
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return path
+		}
+		path = filepath.Join(dir, fmt.Sprintf("%s.%d.log", id, n))
+	}
 }
 
 func (s *Hub) captureStepEvidence(ctx context.Context, workspace, artifacts, base string, data *workflows.StepEvidence) error {
@@ -493,6 +521,8 @@ func executionFailure(err error) tasks.Status {
 	switch {
 	case errors.Is(err, agents.ErrUncertain):
 		return tasks.Interrupted
+	case errors.Is(err, agents.ErrQuota):
+		return tasks.PausedQuota
 	case errors.Is(err, context.Canceled), errors.Is(err, storage.ErrCancelRequested):
 		return tasks.Cancelled
 	default:

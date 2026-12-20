@@ -80,6 +80,7 @@ const (
 // attemptOutput carries the budget across steps. Usage has its own slot and
 // is appended before the attempt closes so a delivered cursor stays immutable.
 type attemptOutput struct {
+	attemptLedger
 	hub          *Hub
 	task         tasks.Task
 	usage        *usageObservation
@@ -194,6 +195,7 @@ func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.St
 }
 
 func (s *stepOutput) observe(event agents.Event) {
+	s.attempt.observe(event)
 	kind := agentEventKind(event.Kind)
 	if kind == "" {
 		return
