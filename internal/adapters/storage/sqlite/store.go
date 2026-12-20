@@ -1,5 +1,5 @@
-// Package runstore persists run state and its audit trail in SQLite.
-package runstore
+// Package sqlite persists run state and its audit trail in SQLite.
+package sqlite
 
 import (
 	"context"
@@ -14,52 +14,17 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/domain"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
 
 	_ "modernc.org/sqlite"
 )
 
-var (
-	ErrNotFound        = errors.New("not found")
-	ErrConflict        = errors.New("state conflict")
-	ErrPaused          = errors.New("hub is paused")
-	ErrCancelRequested = errors.New("cancellation requested")
-)
-
+// Store implements runtime.Store on top of SQLite.
 type Store struct {
 	db *sql.DB
 }
 
-// Revision is a durable configuration snapshot.
-type Revision = domain.Revision
-
-type Request struct {
-	Workflow  string          `json:"workflow"`
-	Project   string          `json:"project"`
-	Inputs    json.RawMessage `json:"inputs"`
-	Key       string          `json:"key,omitempty"`
-	Signature string          `json:"-"`
-}
-
-const (
-	Queued           = domain.Queued
-	Running          = domain.Running
-	Cancelling       = domain.Cancelling
-	AwaitingApproval = domain.AwaitingApproval
-	Ready            = domain.Ready
-	Succeeded        = domain.Succeeded
-	Failed           = domain.Failed
-	Cancelled        = domain.Cancelled
-	Interrupted      = domain.Interrupted
-)
-
-// Task is a durable workflow submission.
-type Task = domain.Task
-
-// Approval records the durable approval state of a task step.
-type Approval = domain.Approval
-
-// Event is a durable task audit record.
-type Event = domain.Event
+var _ runtime.Store = (*Store)(nil)
 
 const schema = `
 CREATE TABLE IF NOT EXISTS revisions (
@@ -135,7 +100,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS task_events ON events (task_id, seq);
 `
 
-// Open initializes a run store. The caller owns the daemon lock for path.
+// Open initializes a SQLite run store. The caller owns the daemon lock for path.
 func Open(path string) (*Store, error) {
 	options := url.Values{
 		"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "synchronous(FULL)"},
@@ -185,6 +150,7 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
+// Close closes the underlying SQLite database handle.
 func (s *Store) Close() error {
 	return s.db.Close()
 }
@@ -203,9 +169,9 @@ func (s *Store) write(ctx context.Context, update func(*sql.Tx) error) error {
 
 // Publish activates an immutable snapshot if the current revision matches expected.
 // The value "none" requires that no revision is active.
-func (s *Store) Publish(ctx context.Context, expected string, data []byte) (Revision, error) {
+func (s *Store) Publish(ctx context.Context, expected string, data []byte) (domain.Revision, error) {
 	digest := sha256.Sum256(data)
-	revision := Revision{ID: hex.EncodeToString(digest[:]), Data: data}
+	revision := domain.Revision{ID: hex.EncodeToString(digest[:]), Data: data}
 	if expected == "none" {
 		expected = ""
 	}
@@ -215,7 +181,7 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (Revi
 			return err
 		}
 		if active != expected {
-			return fmt.Errorf("%w: expected revision %q, active revision %q", ErrConflict, expected, active)
+			return fmt.Errorf("%w: expected revision %q, active revision %q", runtime.ErrConflict, expected, active)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO revisions (id, data, created_at)
 			VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`, revision.ID, data, timestamp()); err != nil {
@@ -225,22 +191,24 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (Revi
 		return err
 	})
 	if err != nil {
-		return Revision{}, err
+		return domain.Revision{}, err
 	}
 	return revision, nil
 }
 
-func (s *Store) Active(ctx context.Context) (Revision, error) {
+// Active returns the currently active configuration revision.
+func (s *Store) Active(ctx context.Context) (domain.Revision, error) {
 	return scanRevision(s.db.QueryRowContext(ctx, `SELECT revisions.id, revisions.data
 		FROM hub JOIN revisions ON revisions.id = hub.revision`))
 }
 
-func (s *Store) Revision(ctx context.Context, id string) (Revision, error) {
+// Revision returns a stored immutable configuration revision by ID.
+func (s *Store) Revision(ctx context.Context, id string) (domain.Revision, error) {
 	return scanRevision(s.db.QueryRowContext(ctx, "SELECT id, data FROM revisions WHERE id = ?", id))
 }
 
-func scanRevision(row *sql.Row) (Revision, error) {
-	var revision Revision
+func scanRevision(row *sql.Row) (domain.Revision, error) {
+	var revision domain.Revision
 	err := row.Scan(&revision.ID, &revision.Data)
 	return revision, findError(err)
 }
@@ -255,7 +223,7 @@ type scanner interface {
 
 func findError(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
+		return runtime.ErrNotFound
 	}
 	return err
 }
@@ -264,7 +232,7 @@ func timestamp() int64 {
 	return time.Now().UnixNano()
 }
 
-func record(ctx context.Context, tx *sql.Tx, task Task, kind string, data json.RawMessage) error {
+func record(ctx context.Context, tx *sql.Tx, task domain.Task, kind string, data json.RawMessage) error {
 	if len(data) == 0 {
 		data = json.RawMessage("{}")
 	}
@@ -273,7 +241,7 @@ func record(ctx context.Context, tx *sql.Tx, task Task, kind string, data json.R
 	return err
 }
 
-func recordFields(ctx context.Context, tx *sql.Tx, task Task, kind string, fields map[string]string) error {
+func recordFields(ctx context.Context, tx *sql.Tx, task domain.Task, kind string, fields map[string]string) error {
 	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
@@ -281,7 +249,8 @@ func recordFields(ctx context.Context, tx *sql.Tx, task Task, kind string, field
 	return record(ctx, tx, task, kind, data)
 }
 
-func (s *Store) Events(ctx context.Context, id string) ([]Event, error) {
+// Events returns all committed audit events for a task in sequence order.
+func (s *Store) Events(ctx context.Context, id string) ([]domain.Event, error) {
 	if _, err := s.Get(ctx, id); err != nil {
 		return nil, err
 	}
@@ -291,9 +260,9 @@ func (s *Store) Events(ctx context.Context, id string) ([]Event, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	events := []Event{}
+	events := []domain.Event{}
 	for rows.Next() {
-		var event Event
+		var event domain.Event
 		var createdAt int64
 		if err := rows.Scan(&event.Seq, &event.Kind, &event.Step, &event.Data, &createdAt); err != nil {
 			return nil, err

@@ -1,4 +1,4 @@
-package runstore
+package sqlite
 
 import (
 	"context"
@@ -8,6 +8,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/domain"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 func TestPublishAndSubmitAcrossConnections(t *testing.T) {
@@ -16,7 +19,7 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 	left := openTestStore(t, path)
 	right := openTestStore(t, path)
 	initial := publishTestRevision(t, left, "none", "initial")
-	request := Request{Workflow: "demo", Project: "sandbox", Key: "one", Signature: "original"}
+	request := runtime.Request{Workflow: "demo", Project: "sandbox", Key: "one", Signature: "original"}
 	first, err := left.Submit(ctx, initial.ID, request)
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +34,7 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 		}()
 	}
 	a, b := <-results, <-results
-	if a != nil && !errors.Is(a, ErrConflict) || b != nil && !errors.Is(b, ErrConflict) || (a == nil) == (b == nil) {
+	if a != nil && !errors.Is(a, runtime.ErrConflict) || b != nil && !errors.Is(b, runtime.ErrConflict) || (a == nil) == (b == nil) {
 		t.Fatalf("publish results = %v, %v", a, b)
 	}
 	current, err := left.Active(ctx)
@@ -47,11 +50,11 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 		t.Fatalf("duplicate = %+v, %v", duplicate, err)
 	}
 	request.Signature = "changed"
-	if _, err := left.Submit(ctx, current.ID, request); !errors.Is(err, ErrConflict) {
+	if _, err := left.Submit(ctx, current.ID, request); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("changed request error = %v", err)
 	}
 	request.Key = ""
-	if _, err := left.Submit(ctx, initial.ID, request); !errors.Is(err, ErrConflict) {
+	if _, err := left.Submit(ctx, initial.ID, request); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("stale revision error = %v", err)
 	}
 
@@ -80,10 +83,10 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 		if err != nil || claimed.ID != task.ID || claimed.AttemptID == "" {
 			t.Fatalf("claim = %+v, %v, want %s", claimed, err, task.ID)
 		}
-		if _, err := right.Claim(ctx); !errors.Is(err, ErrNotFound) {
+		if _, err := right.Claim(ctx); !errors.Is(err, runtime.ErrNotFound) {
 			t.Fatalf("second claim error = %v", err)
 		}
-		if err := right.Finish(ctx, claimed.ID, claimed.AttemptID, Succeeded, ""); err != nil {
+		if err := right.Finish(ctx, claimed.ID, claimed.AttemptID, domain.Succeeded, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -114,7 +117,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if err := s.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Claim(ctx); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Claim(ctx); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("claim while waiting = %v", err)
 	}
 	pending, err := s.Approvals(ctx)
@@ -126,13 +129,13 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 		!approval.Expires.Equal(expires) || string(approval.Subject) != `{"review":1}` {
 		t.Fatalf("unexpected approval %+v", approval)
 	}
-	if err := s.Decide(ctx, approval.ID, "wrong-hash", true, ""); !errors.Is(err, ErrConflict) {
+	if err := s.Decide(ctx, approval.ID, "wrong-hash", true, ""); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("wrong hash decision = %v", err)
 	}
 	if err := s.Decide(ctx, approval.ID, approval.Hash, true, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Decide(ctx, approval.ID, approval.Hash, false, ""); !errors.Is(err, ErrConflict) {
+	if err := s.Decide(ctx, approval.ID, approval.Hash, false, ""); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("second decision = %v", err)
 	}
 	if err := s.Recover(ctx); err != nil {
@@ -142,22 +145,22 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if err != nil || approved.ID != first.ID || approved.Step != 2 || approved.AttemptID == running.AttemptID {
 		t.Fatalf("post-approval claim = %+v, %v", approved, err)
 	}
-	if err := s.Advance(ctx, first.ID, running.AttemptID, json.RawMessage(`{}`)); !errors.Is(err, ErrConflict) {
+	if err := s.Advance(ctx, first.ID, running.AttemptID, json.RawMessage(`{}`)); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("stale advance = %v", err)
 	}
 	if err := s.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Claim(ctx); !errors.Is(err, ErrPaused) {
+	if _, err := s.Claim(ctx); !errors.Is(err, runtime.ErrPaused) {
 		t.Fatalf("claim after recovery = %v", err)
 	}
-	assertStatus(t, s, first.ID, Interrupted)
-	assertStatus(t, s, second.ID, Queued)
+	assertStatus(t, s, first.ID, domain.Interrupted)
+	assertStatus(t, s, second.ID, domain.Queued)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	s = openTestStore(t, path)
-	if _, err := s.Claim(ctx); !errors.Is(err, ErrPaused) {
+	if _, err := s.Claim(ctx); !errors.Is(err, runtime.ErrPaused) {
 		t.Fatalf("claim after reopening paused store = %v", err)
 	}
 	if err := s.Resume(ctx); err != nil {
@@ -184,7 +187,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Cancel(ctx, cancelled.ID); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, s, cancelled.ID, Cancelled)
+	assertStatus(t, s, cancelled.ID, domain.Cancelled)
 	cancelled = submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil || task.ID != cancelled.ID {
@@ -193,13 +196,13 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Cancel(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); !errors.Is(err, ErrCancelRequested) {
+	if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); !errors.Is(err, runtime.ErrCancelRequested) {
 		t.Fatalf("advance while cancelling = %v", err)
 	}
-	if err := s.Finish(ctx, task.ID, task.AttemptID, Succeeded, ""); err != nil {
+	if err := s.Finish(ctx, task.ID, task.AttemptID, domain.Succeeded, ""); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, s, cancelled.ID, Cancelled)
+	assertStatus(t, s, cancelled.ID, domain.Cancelled)
 
 	waiting := submitTestTask(t, s, revision)
 	task, err = s.Claim(ctx)
@@ -217,7 +220,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Supersede(ctx, pending[0].ID, "old"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Decide(ctx, pending[0].ID, "old", true, ""); !errors.Is(err, ErrConflict) {
+	if err := s.Decide(ctx, pending[0].ID, "old", true, ""); !errors.Is(err, runtime.ErrConflict) {
 		t.Fatalf("superseded decision = %v", err)
 	}
 	task, err = s.Claim(ctx)
@@ -230,7 +233,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Expire(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	task = assertStatus(t, s, waiting.ID, Failed)
+	task = assertStatus(t, s, waiting.ID, domain.Failed)
 	if task.Reason != "approval_expired" {
 		t.Fatalf("expiration reason = %q", task.Reason)
 	}
@@ -254,24 +257,24 @@ func TestInterruptedTransitionRollsBackWithoutAudit(t *testing.T) {
 		WHEN NEW.kind = 'interrupted' BEGIN SELECT RAISE(ABORT, 'audit write failed'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Finish(ctx, task.ID, task.AttemptID, Interrupted, "cleanup_failed"); err == nil {
+	if err := s.Finish(ctx, task.ID, task.AttemptID, domain.Interrupted, "cleanup_failed"); err == nil {
 		t.Fatal("interruption committed despite the failed audit write")
 	}
-	current := assertStatus(t, s, task.ID, Running)
+	current := assertStatus(t, s, task.ID, domain.Running)
 	if current.AttemptID != task.AttemptID {
 		t.Fatalf("attempt changed to %q after rollback", current.AttemptID)
 	}
-	if _, err := s.Claim(ctx); !errors.Is(err, ErrNotFound) {
+	if _, err := s.Claim(ctx); !errors.Is(err, runtime.ErrNotFound) {
 		t.Fatalf("claim after rollback = %v", err)
 	}
 	if _, err := s.db.ExecContext(ctx, "DROP TRIGGER fail_interruption"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Finish(ctx, task.ID, task.AttemptID, Interrupted, "cleanup_failed"); err != nil {
+	if err := s.Finish(ctx, task.ID, task.AttemptID, domain.Interrupted, "cleanup_failed"); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, s, task.ID, Interrupted)
-	if _, err := s.Claim(ctx); !errors.Is(err, ErrPaused) {
+	assertStatus(t, s, task.ID, domain.Interrupted)
+	if _, err := s.Claim(ctx); !errors.Is(err, runtime.ErrPaused) {
 		t.Fatalf("claim after interruption = %v", err)
 	}
 }
@@ -286,7 +289,7 @@ func openTestStore(t *testing.T, path string) *Store {
 	return s
 }
 
-func publishTestRevision(t *testing.T, s *Store, expected, data string) Revision {
+func publishTestRevision(t *testing.T, s *Store, expected, data string) domain.Revision {
 	t.Helper()
 	revision, err := s.Publish(context.Background(), expected, []byte(data))
 	if err != nil {
@@ -295,16 +298,16 @@ func publishTestRevision(t *testing.T, s *Store, expected, data string) Revision
 	return revision
 }
 
-func submitTestTask(t *testing.T, s *Store, revision Revision) Task {
+func submitTestTask(t *testing.T, s *Store, revision domain.Revision) domain.Task {
 	t.Helper()
-	task, err := s.Submit(context.Background(), revision.ID, Request{Workflow: "demo", Project: "sandbox"})
+	task, err := s.Submit(context.Background(), revision.ID, runtime.Request{Workflow: "demo", Project: "sandbox"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return task
 }
 
-func assertStatus(t *testing.T, s *Store, id, status string) Task {
+func assertStatus(t *testing.T, s *Store, id, status string) domain.Task {
 	t.Helper()
 	task, err := s.Get(context.Background(), id)
 	if err != nil || task.Status != status {

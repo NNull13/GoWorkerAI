@@ -11,14 +11,14 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/config"
-	"github.com/NNull13/GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/domain"
 )
 
 func TestDaemonRestartKeepsAdmittedTask(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Implement the request.")
 	first := d.submit(t, "restart", "survive a restart")
-	d.awaitTask(t, first.ID, runstore.AwaitingApproval)
+	d.awaitTask(t, first.ID, domain.AwaitingApproval)
 
 	d.restart(t)
 
@@ -26,12 +26,12 @@ func TestDaemonRestartKeepsAdmittedTask(t *testing.T) {
 	if retry.ID != first.ID || retry.Seq != first.Seq || !retry.Deduplicated {
 		t.Fatalf("retry after restart = %+v, original = %+v", retry, first)
 	}
-	var tasks []runstore.Task
+	var tasks []domain.Task
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &tasks)
 	if len(tasks) != 1 {
 		t.Fatalf("tasks after restart = %+v", tasks)
 	}
-	d.awaitTask(t, first.ID, runstore.AwaitingApproval)
+	d.awaitTask(t, first.ID, domain.AwaitingApproval)
 	d.pendingApproval(t, first.ID)
 }
 
@@ -54,7 +54,7 @@ func TestDaemonRejectsInvalidConfigAndInputs(t *testing.T) {
 	if problem.Code != "INPUT_INVALID" {
 		t.Fatalf("wrong input type code = %q", problem.Code)
 	}
-	var tasks []runstore.Task
+	var tasks []domain.Task
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &tasks)
 	if len(tasks) != 0 {
 		t.Fatalf("rejected input stored tasks: %+v", tasks)
@@ -78,8 +78,8 @@ func TestDaemonCancelKillsStubbornStepAndRunsNext(t *testing.T) {
 	if err := os.Remove(hang); err != nil {
 		t.Fatal(err)
 	}
-	d.awaitTask(t, first.ID, runstore.Cancelled)
-	d.awaitTask(t, second.ID, runstore.AwaitingApproval)
+	d.awaitTask(t, first.ID, domain.Cancelled)
+	d.awaitTask(t, second.ID, domain.AwaitingApproval)
 	workspace := filepath.Join(d.state, "workspaces", first.ID)
 	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
 		t.Fatalf("cancelled task workspace still exists: %v", err)
@@ -94,14 +94,14 @@ func TestDaemonCleanupFailureInterruptsAndPauses(t *testing.T) {
 	first := d.submit(t, "broken", "breaks its own workspace")
 	second := d.submit(t, "blocked", "must not run")
 
-	first = d.awaitTask(t, first.ID, runstore.Interrupted)
+	first = d.awaitTask(t, first.ID, domain.Interrupted)
 	if !strings.Contains(first.Reason, "cleanup workspace") {
 		t.Fatalf("interrupted reason = %q", first.Reason)
 	}
 	time.Sleep(1500 * time.Millisecond)
-	var task runstore.Task
+	var task domain.Task
 	d.call(t, http.MethodGet, "/tasks/"+second.ID, nil, http.StatusOK, &task)
-	if task.Status != runstore.Queued {
+	if task.Status != domain.Queued {
 		t.Fatalf("task dispatched while the hub is paused: %+v", task)
 	}
 	if _, err := os.Stat(filepath.Join(d.state, "workspaces", first.ID)); err != nil {
@@ -109,7 +109,7 @@ func TestDaemonCleanupFailureInterruptsAndPauses(t *testing.T) {
 	}
 	// Only the pause held the second task: resuming dispatches it, and it breaks the same way.
 	d.call(t, http.MethodPost, "/resume", nil, http.StatusOK, nil)
-	d.awaitTask(t, second.ID, runstore.Interrupted)
+	d.awaitTask(t, second.ID, domain.Interrupted)
 }
 
 func TestPromptKeepsInputsInDataSection(t *testing.T) {
@@ -142,9 +142,9 @@ func (d *daemonTestClient) awaitStep(t *testing.T, id string, step int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		var task runstore.Task
+		var task domain.Task
 		d.call(t, http.MethodGet, "/tasks/"+id, nil, http.StatusOK, &task)
-		if task.Status == runstore.Running && task.Step == step {
+		if task.Status == domain.Running && task.Step == step {
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -156,7 +156,7 @@ func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 	d := startDaemonTest(t)
 	initial := d.publish(t, "none", "demo", "Initial instructions.")
 
-	var same runstore.Revision
+	var same domain.Revision
 	d.call(t, http.MethodPost, "/config",
 		publishRequest{Expected: initial.ID, Config: d.manifest(t, "demo", "Reworded instructions.")},
 		http.StatusOK, &same)
@@ -172,7 +172,7 @@ func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 	if problem.Code != "AUTHORITY_CONFIRMATION" || !strings.Contains(problem.Message, "project/sandbox") {
 		t.Fatalf("unconfirmed authority change = %+v", problem)
 	}
-	var active runstore.Revision
+	var active domain.Revision
 	d.call(t, http.MethodGet, "/config", nil, http.StatusOK, &active)
 	if active.ID != same.ID {
 		t.Fatalf("active revision = %q, want %q", active.ID, same.ID)
@@ -207,9 +207,9 @@ printf '%s\n' '{"type":"turn.completed"}'
 	}
 	d.call(t, http.MethodPost, "/config", publishRequest{Expected: "none", Config: manifest}, http.StatusOK, nil)
 	task := d.submit(t, "codex-workspace", "workspace profile")
-	d.awaitTask(t, task.ID, runstore.AwaitingApproval)
+	d.awaitTask(t, task.ID, domain.AwaitingApproval)
 	approval := d.pendingApproval(t, task.ID)
 	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
 		decisionRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
-	d.awaitTask(t, task.ID, runstore.Succeeded)
+	d.awaitTask(t, task.ID, domain.Succeeded)
 }

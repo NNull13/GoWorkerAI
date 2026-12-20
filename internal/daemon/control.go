@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/internal/config"
-	"github.com/NNull13/GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 type publishRequest struct {
@@ -109,7 +109,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		if active.ID != req.Expected {
-			problem(w, http.StatusConflict, "REVISION_CONFLICT", runstore.ErrConflict)
+			problem(w, http.StatusConflict, "REVISION_CONFLICT", runtime.ErrConflict)
 			return
 		}
 		prior, err := config.Parse(active.Data)
@@ -121,9 +121,9 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusConflict, "AUTHORITY_CONFIRMATION", fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")))
 			return
 		}
-	case errors.Is(err, runstore.ErrNotFound):
+	case errors.Is(err, runtime.ErrNotFound):
 		if req.Expected != "none" {
-			problem(w, http.StatusConflict, "REVISION_CONFLICT", runstore.ErrConflict)
+			problem(w, http.StatusConflict, "REVISION_CONFLICT", runtime.ErrConflict)
 			return
 		}
 	default:
@@ -136,7 +136,7 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, err := s.db.Publish(ctx, req.Expected, data)
-	if errors.Is(err, runstore.ErrConflict) {
+	if errors.Is(err, runtime.ErrConflict) {
 		problem(w, http.StatusConflict, "REVISION_CONFLICT", err)
 		return
 	}
@@ -166,13 +166,13 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 			respond(w, value, nil)
 			return
 		}
-		if !errors.Is(err, runstore.ErrNotFound) {
+		if !errors.Is(err, runtime.ErrNotFound) {
 			problem(w, http.StatusConflict, "IDEMPOTENCY_CONFLICT", err)
 			return
 		}
 	}
 	active, err := s.db.Active(ctx)
-	if errors.Is(err, runstore.ErrNotFound) {
+	if errors.Is(err, runtime.ErrNotFound) {
 		problem(w, http.StatusBadRequest, "NO_ACTIVE_CONFIG", err)
 		return
 	}
@@ -195,7 +195,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "INPUT_INVALID", err)
 		return
 	}
-	value, err := s.db.Submit(ctx, active.ID, runstore.Request{
+	value, err := s.db.Submit(ctx, active.ID, runtime.Request{
 		Workflow: req.Workflow, Project: req.Project, Inputs: inputs, Key: req.Key, Signature: sig,
 	})
 	if err == nil {
@@ -224,7 +224,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if item.Hash != req.Hash {
-			problem(w, http.StatusConflict, "EVIDENCE_CHANGED", runstore.ErrConflict)
+			problem(w, http.StatusConflict, "EVIDENCE_CHANGED", runtime.ErrConflict)
 			return
 		}
 		var subject approvalSubject
@@ -343,9 +343,9 @@ func respond(w http.ResponseWriter, value any, err error) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, value)
-	case errors.Is(err, runstore.ErrNotFound):
+	case errors.Is(err, runtime.ErrNotFound):
 		problem(w, http.StatusNotFound, "NOT_FOUND", err)
-	case errors.Is(err, runstore.ErrConflict), errors.Is(err, runstore.ErrPaused):
+	case errors.Is(err, runtime.ErrConflict), errors.Is(err, runtime.ErrPaused):
 		problem(w, http.StatusConflict, "CONFLICT", err)
 	default:
 		problem(w, http.StatusInternalServerError, "INTERNAL", err)

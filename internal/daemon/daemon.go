@@ -14,12 +14,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/runstore"
+	"github.com/NNull13/GoWorkerAI/internal/adapters/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 type server struct {
 	dir    string
-	db     *runstore.Store
+	db     runtime.Store
 	wake   chan struct{}
 	policy sync.Mutex
 	mu     sync.Mutex
@@ -55,7 +56,7 @@ func Serve(ctx context.Context, dir string) error {
 		return fmt.Errorf("state directory is already owned by a daemon: %w", err)
 	}
 
-	db, err := runstore.Open(filepath.Join(dir, "state.sqlite"))
+	db, err := sqlite.Open(filepath.Join(dir, "state.sqlite"))
 	if err != nil {
 		return err
 	}
@@ -137,7 +138,7 @@ func (s *server) schedule(ctx context.Context) {
 			s.run(ctx, task)
 			continue
 		}
-		if !errors.Is(err, runstore.ErrNotFound) && !errors.Is(err, runstore.ErrPaused) && ctx.Err() == nil {
+		if !errors.Is(err, runtime.ErrNotFound) && !errors.Is(err, runtime.ErrPaused) && ctx.Err() == nil {
 			log.Printf("claim task: %v", err)
 		}
 		select {

@@ -1,4 +1,4 @@
-package runstore
+package sqlite
 
 import (
 	"context"
@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/domain"
+	"github.com/NNull13/GoWorkerAI/internal/runtime"
 )
 
 const approvalColumns = "id, task_id, attempt_id, step, subject_hash, subject, state, expires_at"
@@ -21,8 +24,8 @@ func (s *Store) PauseApproval(ctx context.Context, id, attempt, hash string, sub
 		if err != nil {
 			return err
 		}
-		if task.Status == Cancelling {
-			return ErrCancelRequested
+		if task.Status == domain.Cancelling {
+			return runtime.ErrCancelRequested
 		}
 		approval, err := scanApproval(tx.QueryRowContext(ctx, `INSERT INTO approvals
 			(task_id, attempt_id, step, subject_hash, subject, expires_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -30,30 +33,31 @@ func (s *Store) PauseApproval(ctx context.Context, id, attempt, hash string, sub
 		if err != nil {
 			return err
 		}
-		if err := closeAttempt(ctx, tx, task, AwaitingApproval); err != nil {
+		if err := closeAttempt(ctx, tx, task, domain.AwaitingApproval); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'awaiting_approval', attempt_id = NULL WHERE id = ?", id); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, task, AwaitingApproval, map[string]string{
+		return recordFields(ctx, tx, task, domain.AwaitingApproval, map[string]string{
 			"approval_id": approval.ID, "subject_hash": hash, "attempt_id": attempt,
 		})
 	})
 }
 
-func (s *Store) Approval(ctx context.Context, id string) (Approval, error) {
+// Approval returns an approval record by ID.
+func (s *Store) Approval(ctx context.Context, id string) (domain.Approval, error) {
 	return getApproval(ctx, s.db, id)
 }
 
 // Approvals lists pending decisions in the order they were created.
-func (s *Store) Approvals(ctx context.Context) ([]Approval, error) {
+func (s *Store) Approvals(ctx context.Context) ([]domain.Approval, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+approvalColumns+" FROM approvals WHERE state = 'pending' ORDER BY seq")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	approvals := []Approval{}
+	approvals := []domain.Approval{}
 	for rows.Next() {
 		approval, err := scanApproval(rows)
 		if err != nil {
@@ -64,16 +68,16 @@ func (s *Store) Approvals(ctx context.Context) ([]Approval, error) {
 	return approvals, rows.Err()
 }
 
-func getApproval(ctx context.Context, db taskQueryer, id string) (Approval, error) {
+func getApproval(ctx context.Context, db taskQueryer, id string) (domain.Approval, error) {
 	return scanApproval(db.QueryRowContext(ctx, "SELECT "+approvalColumns+" FROM approvals WHERE id = ?", id))
 }
 
-func pendingApproval(ctx context.Context, db taskQueryer, taskID string) (Approval, error) {
+func pendingApproval(ctx context.Context, db taskQueryer, taskID string) (domain.Approval, error) {
 	return scanApproval(db.QueryRowContext(ctx, "SELECT "+approvalColumns+" FROM approvals WHERE task_id = ? AND state = 'pending'", taskID))
 }
 
-func scanApproval(row scanner) (Approval, error) {
-	var approval Approval
+func scanApproval(row scanner) (domain.Approval, error) {
+	var approval domain.Approval
 	var expires int64
 	err := row.Scan(&approval.ID, &approval.TaskID, &approval.AttemptID, &approval.Step, &approval.Hash,
 		&approval.Subject, &approval.State, &expires)
@@ -89,19 +93,19 @@ func (s *Store) Decide(ctx context.Context, id, hash string, approve bool, reaso
 			return err
 		}
 		if approval.State != "pending" || hash != approval.Hash || approval.Expires.UnixNano() <= timestamp() {
-			return fmt.Errorf("%w: approval %s is stale or does not match its subject", ErrConflict, id)
+			return fmt.Errorf("%w: approval %s is stale or does not match its subject", runtime.ErrConflict, id)
 		}
 		task, err := getTask(ctx, tx, approval.TaskID)
 		if err != nil {
 			return err
 		}
 		if approve {
-			return endApproval(ctx, tx, task, approval, "approved", Ready, reason)
+			return endApproval(ctx, tx, task, approval, "approved", domain.Ready, reason)
 		}
 		if reason == "" {
 			reason = "approval_rejected"
 		}
-		return endApproval(ctx, tx, task, approval, "rejected", Failed, reason)
+		return endApproval(ctx, tx, task, approval, "rejected", domain.Failed, reason)
 	})
 }
 
@@ -116,10 +120,10 @@ func (s *Store) Supersede(ctx context.Context, id, hash string) error {
 		if err != nil {
 			return err
 		}
-		atPendingGate := approval.State == "pending" && task.Status == AwaitingApproval && task.Step == approval.Step
-		atApprovedGate := approval.State == "approved" && task.Status == Ready && task.Step == approval.Step+1
+		atPendingGate := approval.State == "pending" && task.Status == domain.AwaitingApproval && task.Step == approval.Step
+		atApprovedGate := approval.State == "approved" && task.Status == domain.Ready && task.Step == approval.Step+1
 		if hash != approval.Hash || (!atPendingGate && !atApprovedGate) {
-			return fmt.Errorf("%w: approval %s cannot be superseded", ErrConflict, id)
+			return fmt.Errorf("%w: approval %s cannot be superseded", runtime.ErrConflict, id)
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'superseded'
 			WHERE id = ? AND state = ? AND subject_hash = ?`, id, approval.State, hash)
@@ -137,11 +141,12 @@ func (s *Store) Supersede(ctx context.Context, id, hash string) error {
 	})
 }
 
+// Expire marks a pending approval expired once its deadline is reached.
 func (s *Store) Expire(ctx context.Context, now time.Time) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		approval, err := scanApproval(tx.QueryRowContext(ctx, "SELECT "+approvalColumns+
 			" FROM approvals WHERE state = 'pending' AND expires_at <= ?", now.UnixNano()))
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, runtime.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
@@ -151,13 +156,13 @@ func (s *Store) Expire(ctx context.Context, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		return endApproval(ctx, tx, task, approval, "expired", Failed, "approval_expired")
+		return endApproval(ctx, tx, task, approval, "expired", domain.Failed, "approval_expired")
 	})
 }
 
-func endApproval(ctx context.Context, tx *sql.Tx, task Task, approval Approval, state, status, reason string) error {
-	if task.Status != AwaitingApproval || task.Step != approval.Step {
-		return fmt.Errorf("%w: task %s no longer awaits this approval", ErrConflict, task.ID)
+func endApproval(ctx context.Context, tx *sql.Tx, task domain.Task, approval domain.Approval, state, status, reason string) error {
+	if task.Status != domain.AwaitingApproval || task.Step != approval.Step {
+		return fmt.Errorf("%w: task %s no longer awaits this approval", runtime.ErrConflict, task.ID)
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE approvals SET state = ?
 		WHERE id = ? AND state = 'pending' AND subject_hash = ?`, state, approval.ID, approval.Hash)
@@ -172,7 +177,7 @@ func endApproval(ctx context.Context, tx *sql.Tx, task Task, approval Approval, 
 	}); err != nil {
 		return err
 	}
-	if status == Ready {
+	if status == domain.Ready {
 		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = step + 1 WHERE id = ?", task.ID)
 		return err
 	}
