@@ -52,6 +52,7 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`. `--expect current` reads the active revision and sends its ID, so you do not copy it. With no active revision it behaves like `none`. A publish by someone else between the read and the write still fails with `REVISION_CONFLICT`.
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
+- `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex and Claude Code are resolved from `PATH` when the manifest omits their executable override. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON.
@@ -118,7 +119,13 @@ The fake smoke flow needs no credentials and no installed agent CLI. You need a 
 
    `approvals show` prints the approval as JSON on stdout. For a pending approval it also prints the exact `approve` command with the full hash and the `reject` command on stderr. The task should reach `awaiting_approval` after the fake implementation and check, then finish `succeeded` after approval. Repeat the same `submit` to verify that the daemon returns the original task ID.
 
-5. `watch` prints the delivered branch, its short commit ID, and the checkout command on stderr. Replace `TASK_ID` with the ID from `submit` to check out the branch and see `smoke-result.txt`.
+5. `watch` includes agent messages and usage in its JSON transcript. For example, the fake agent emits a line like this one.
+
+   ```json
+   {"seq":4,"task_id":"t_0001","kind":"agent_message","step":0,"data":{"attempt_id":"d38f33d5-802b-49f6-ac14-f8f85849aa77","step_id":"implement","text":"fake: ok (prompt 120 bytes, sha256 c074b4a1d223)"},"at":"2026-12-20T12:00:00Z"}
+   ```
+
+   Run `watch` in another terminal before approving to follow events as they arrive. After delivery, `watch` prints the branch, its short commit ID, and the checkout command on stderr. Replace `TASK_ID` with the ID from `submit` to check out the branch and see `smoke-result.txt`.
 
    ```sh
    git -C /path/to/repo switch goworker/TASK_ID

@@ -1,0 +1,74 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+// EventsAfter returns committed events in global sequence order.
+func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID string) ([]storage.FeedEvent, error) {
+	query := `SELECT seq, task_id, kind, step, data, created_at FROM events WHERE seq > ?`
+	args := []any{after}
+	if taskID != "" {
+		query += " AND task_id = ?"
+		args = append(args, taskID)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY seq LIMIT ?", append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []storage.FeedEvent{}
+	for rows.Next() {
+		var event storage.FeedEvent
+		var createdAt int64
+		if err := rows.Scan(&event.Seq, &event.TaskID, &event.Kind, &event.Step, &event.Data, &createdAt); err != nil {
+			return nil, err
+		}
+		event.At = time.Unix(0, createdAt).UTC()
+		result = append(result, event)
+	}
+	return result, rows.Err()
+}
+
+// HubStatus reads queue and dispatch state in one SQLite snapshot.
+func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
+	var status storage.HubStatus
+	err := s.db.QueryRowContext(ctx, `SELECT paused,
+		(SELECT id FROM tasks WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready')),
+		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), revision
+		FROM hub`).Scan(&status.Paused, &status.ActiveTask, &status.Queued, &status.Revision)
+	return status, err
+}
+
+// RecordAgentEvents appends one batch of observations for an active attempt.
+func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, events []tasks.Event) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := ownedTask(ctx, tx, id, attempt)
+		if err != nil {
+			return err
+		}
+		for _, event := range events {
+			switch event.Kind {
+			case tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange,
+				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession:
+			default:
+				return fmt.Errorf("invalid agent event kind %q", event.Kind)
+			}
+			if len(event.Data) > storage.MaxAgentEventBytes || !json.Valid(event.Data) {
+				return fmt.Errorf("agent event must contain valid JSON up to %d bytes", storage.MaxAgentEventBytes)
+			}
+			task.Step = event.Step
+			if err := record(ctx, tx, task, event.Kind, event.Data); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

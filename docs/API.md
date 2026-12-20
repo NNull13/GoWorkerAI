@@ -20,7 +20,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | --- | --- | --- | --- |
 | `CONFIG_INVALID` | 400 | 2 | The configuration snapshot failed validation. |
 | `EXPECT_REQUIRED` | 400 | 2 | Publication omitted the expected revision. |
-| `INVALID_REQUEST` | 400 | 2 | The request body could not be decoded, has unknown fields, or exceeds the endpoint limit. |
+| `INVALID_REQUEST` | 400 | 2 | Invalid query parameters or a request body that could not be decoded, has unknown fields, or exceeds the endpoint limit. |
 | `INPUT_INVALID` | 400 | 2 | Invalid workflow, project, key length, or input object. |
 | `NO_ACTIVE_CONFIG` | 400 | 2 | New admission requires a published configuration. |
 | `REASON_REQUIRED` | 400 | 2 | Rejecting an approval requires a nonblank reason. |
@@ -39,7 +39,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, delivery?, deduplicated}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires}
 Revision  {id, data}
-Event     {seq, kind, step, data, at}
+Event     {seq, task_id, kind, step, data, at}
 ```
 
 
@@ -55,12 +55,16 @@ Task `delivery`, when present, contains `branch` and the full `commit` ID record
 
 Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `data` is a JSON object whose fields depend on the event `kind`. Step completion events can include a bounded output excerpt and paths to the log and diff.
 
+Event `seq` is a global sequence number. `task_id` is a string for task events and `null` for hub events. `step` is the zero-based workflow step index and is zero for hub events. `at` is a UTC RFC 3339 timestamp.
+
 ## Endpoints
 
 | Method and path | Purpose | Status |
 | --- | --- | --- |
 | `GET /config` | Active revision. 404 when none. | Implemented |
 | `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Implemented |
+| `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | Implemented |
+| `GET /hub` | Read the hub's dispatch state and active revision. | Implemented |
 | `GET /tasks` | All tasks in `seq` order. | Implemented |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Implemented |
 | `GET /tasks/{id}` | One task. | Implemented |
@@ -70,3 +74,44 @@ Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}`. Send the full subject hash for either decision and a reason when rejecting. Body limit 32 KiB. | Implemented |
 | `POST /resume` | Unpause the hub after recovery. | Implemented |
+
+### Event feed
+
+`GET /events?after=SEQ&limit=N&wait=DURATION&task=ID` returns events with `seq > after` in ascending order. All query parameters are optional.
+
+| Parameter | Meaning |
+| --- | --- |
+| `after` | Nonnegative sequence cursor. Defaults to 0. |
+| `limit` | Positive maximum number of events to return. Defaults to 200 and is capped at 1000. The page may be shorter to keep its JSON response within 8 MiB. |
+| `wait` | Nonnegative Go duration such as `30s`. Defaults to zero and is capped at 60 seconds. If no events match, the server waits for a matching commit or the timeout. |
+| `task` | Task ID to filter by. An unknown task returns 404. Omit it to include events for all tasks and the hub. |
+
+```json
+{"events":[],"next":42}
+```
+
+Each item in `events` has the Event shape above. `next` is the last returned `seq`, or the requested `after` when the list is empty. Save the cursor after handling the page and pass it as `after` to continue after a disconnect or daemon restart. Keep the same task filter when resuming a filtered feed.
+
+Hub events include `config_published`, with `data.revision`, and `hub_paused` and `hub_resumed`, each with `data: {}`.
+
+Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `agent_file_change`, `agent_usage`, `agent_error`, and `agent_session`. Their `data` contains `attempt_id` and `step_id` plus fields for the observation.
+
+| Kind | Additional data fields |
+| --- | --- |
+| `agent_message`, `agent_error` | `text` |
+| `agent_tool_call`, `agent_tool_result` | `tool`, `call_id`, `text` |
+| `agent_file_change` | `path`, `change` |
+| `agent_usage` | `usage` with `known`, `tokens_in`, `tokens_out`, `cached`, `reasoning`, and `cost` (`known`, `micro_usd`) |
+| `agent_session` | `session_id` |
+
+Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated: true` when text or another field is shortened. Consecutive message chunks can share an event. Per attempt the feed keeps the first 500 observations, up to 100 additional tool calls, and up to 50 sampled observations from the rest. The latest reported usage is appended before the attempt closes. Agent observations do not change task state.
+
+### Hub status
+
+`GET /hub` returns one snapshot from the store.
+
+```json
+{"paused":false,"active_task":null,"queued":0,"revision":null}
+```
+
+`paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. A running, cancelling, awaiting-approval, or ready task holds the active slot. `queued` counts tasks in the `queued` state. `revision` is the active configuration ID or `null` before the first publication.

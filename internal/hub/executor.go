@@ -81,11 +81,14 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if task.Step < 0 || task.Step > len(workflow.Steps) {
 		return tasks.Failed, errors.New("task step is outside its workflow")
 	}
+	output := attemptOutput{hub: s, task: task}
+	defer output.flushUsage(ctx)
 	for index, step := range workflow.Steps[task.Step:] {
 		if err := s.requirePolicy(ctx, task, policy); err != nil {
 			return executionFailure(err), err
 		}
 		if step.Kind == workflows.StepApproval {
+			output.flushUsage(ctx)
 			err := s.gate(ctx, task, step, cfg.ApprovalTimeout, workspace, artifacts, base, policy, evidence)
 			if err != nil {
 				return executionFailure(err), err
@@ -101,7 +104,8 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 		}
-		data, err := s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence)
+		stream := stepOutput{attempt: &output, id: step.ID, index: task.Step + index}
+		data, err := s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence, &stream)
 		if err != nil {
 			return executionFailure(err), err
 		}
@@ -117,7 +121,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	return tasks.Succeeded, nil
 }
 
-func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence) (workflows.StepEvidence, error) {
+func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput) (workflows.StepEvidence, error) {
 	logPath := filepath.Join(artifacts, step.ID+".log")
 	agentStep := agents.Step{Workspace: workspace, LogPath: logPath}
 	var (
@@ -144,7 +148,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
-	result, err := agent.Run(ctx, agentStep, nil)
+	result, err := stream.run(ctx, agent, agentStep)
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}

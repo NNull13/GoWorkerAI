@@ -1,0 +1,57 @@
+package hub
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+func TestFeedBroadcastsToCurrentWaiters(t *testing.T) {
+	var feed Feed
+	feed.signal()
+	first, second := feed.watch(), feed.watch()
+	feed.signal()
+	for _, waiter := range []<-chan struct{}{first, second} {
+		select {
+		case <-waiter:
+		default:
+			t.Fatal("waiter did not receive the signal")
+		}
+	}
+	select {
+	case <-feed.watch():
+		t.Fatal("new waiter saw an earlier signal")
+	default:
+	}
+}
+
+func TestAgentMessageCoalescingAndPayloadLimit(t *testing.T) {
+	step := stepOutput{
+		attempt: &attemptOutput{task: tasks.Task{AttemptID: "attempt"}},
+		id:      "implement", index: 2,
+	}
+	step.observe(agents.Event{Kind: agents.EventMessage, Text: "hello "})
+	step.observe(agents.Event{Kind: agents.EventMessage, Text: "world"})
+	step.observe(agents.Event{Kind: agents.EventToolCall, Tool: "shell"})
+	step.observe(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("é\x00", 3000)})
+	if len(step.pending) != 3 || step.pending[0].payload.Text != "hello world" {
+		t.Fatalf("message chunks were not coalesced: %d records", len(step.pending))
+	}
+	last := step.pending[2]
+	event := last.payload.event(last.kind, step.index)
+	if event.Kind != tasks.AgentMessage || event.Step != 2 || len(event.Data) > storage.MaxAgentEventBytes {
+		t.Fatalf("record = %s at step %d, %d bytes", event.Kind, event.Step, len(event.Data))
+	}
+	var payload agentPayload
+	if err := json.Unmarshal(event.Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.StepID != "implement" || payload.AttemptID != "attempt" || !payload.Truncated ||
+		!strings.HasPrefix(payload.Text, "é\x00") || strings.ContainsRune(payload.Text, '�') {
+		t.Fatalf("bad truncation: %+v", payload)
+	}
+}

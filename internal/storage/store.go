@@ -31,6 +31,23 @@ type Request struct {
 	Signature string
 }
 
+// FeedEvent pairs a sequenced audit event with its task, if any.
+type FeedEvent struct {
+	tasks.Event
+	TaskID *string
+}
+
+// MaxAgentEventBytes bounds the JSON payload of a recorded agent event.
+const MaxAgentEventBytes = 4 << 10
+
+// HubStatus is a snapshot of dispatch state and the active configuration.
+type HubStatus struct {
+	Paused     bool
+	ActiveTask *string
+	Queued     int
+	Revision   *string
+}
+
 // Reader provides configuration, task, and approval queries to the HTTP adapter.
 type Reader interface {
 	Active(ctx context.Context) (tasks.Revision, error)
@@ -40,6 +57,8 @@ type Reader interface {
 	Approvals(ctx context.Context) ([]tasks.Approval, error)
 	// Events returns matching audit events in order, or all events when kinds is empty.
 	Events(ctx context.Context, id string, kinds ...tasks.EventKind) ([]tasks.Event, error)
+	EventsAfter(ctx context.Context, after int64, limit int, taskID string) ([]FeedEvent, error)
+	HubStatus(ctx context.Context) (HubStatus, error)
 }
 
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
@@ -59,4 +78,8 @@ type Store interface {
 	Decide(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
+	// SetCommitNotifier installs the hub's wake function for successful commits.
+	SetCommitNotifier(notify func())
+	// RecordAgentEvents appends observations under the owning attempt without changing task state.
+	RecordAgentEvents(ctx context.Context, id, attempt string, events []tasks.Event) error
 }

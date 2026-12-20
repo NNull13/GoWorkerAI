@@ -41,7 +41,8 @@ func TestStateWireFormat(t *testing.T) {
 	})
 	t.Run("event", func(t *testing.T) {
 		event := tasks.Event{Seq: 7, Kind: "cancelled", Step: 1, Data: json.RawMessage(`{"reason":"requested"}`), At: now}
-		assertJSONRoundTrip(t, wireEvent(event), `{"seq":7,"kind":"cancelled","step":1,"data":{"reason":"requested"},"at":"2026-12-19T12:30:00Z"}`)
+		id := "t_0001"
+		assertJSONRoundTrip(t, wireEvent(event, &id), `{"seq":7,"task_id":"t_0001","kind":"cancelled","step":1,"data":{"reason":"requested"},"at":"2026-12-19T12:30:00Z"}`)
 	})
 }
 

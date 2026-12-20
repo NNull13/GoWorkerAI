@@ -1,0 +1,219 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+type observedFeedStore struct {
+	*sqlite.Store
+	empty chan struct{}
+}
+
+func (s observedFeedStore) EventsAfter(ctx context.Context, after int64, limit int, task string) ([]storage.FeedEvent, error) {
+	events, err := s.Store.EventsAfter(ctx, after, limit, task)
+	if err == nil && len(events) == 0 {
+		select {
+		case s.empty <- struct{}{}:
+		default:
+		}
+	}
+	return events, err
+}
+
+func TestEventsLongPollWakesAfterCommit(t *testing.T) {
+	db := openFeedStore(t)
+	store := observedFeedStore{Store: db, empty: make(chan struct{}, 1)}
+	h := hub.New(hub.Deps{Store: store})
+	handler := NewHandler(h, store)
+	revision, err := db.Publish(t.Context(), "none", []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Submit(t.Context(), revision.ID, storage.Request{Workflow: "test", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := getFeedJSON[client.EventsPage](t, handler, "/events")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type completed struct {
+		response *httptest.ResponseRecorder
+		at       time.Time
+	}
+	done := make(chan completed, 1)
+	go func() {
+		response := httptest.NewRecorder()
+		url := fmt.Sprintf("/events?after=%d&wait=5s&task=%s", initial.Next, task.ID)
+		handler.ServeHTTP(response, httptest.NewRequestWithContext(ctx, http.MethodGet, url, nil))
+		done <- completed{response, time.Now()}
+	}()
+	emptyRead := func() {
+		t.Helper()
+		select {
+		case <-store.empty:
+		case <-time.After(2 * time.Second):
+			t.Fatal("long poll did not query the feed")
+		}
+	}
+	emptyRead()
+	if _, err := db.Publish(ctx, revision.ID, []byte(`{"changed":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	emptyRead() // The publication wakes the query but does not match its task filter.
+	start := time.Now()
+	if err := h.Cancel(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-done:
+		elapsed := result.at.Sub(start)
+		t.Logf("commit and wake took %s (target under 100 ms)", elapsed)
+		// Give loaded or race-instrumented CI extra time for SQLite and scheduling.
+		if elapsed > 500*time.Millisecond {
+			t.Fatalf("long poll took %s to wake", elapsed)
+		}
+		page := decodeFeedJSON[client.EventsPage](t, result.response)
+		if len(page.Events) != 1 || page.Events[0].Kind != "cancelled" ||
+			page.Events[0].TaskID == nil || *page.Events[0].TaskID != task.ID || page.Next != page.Events[0].Seq {
+			t.Fatalf("long poll returned %+v", page)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("long poll did not return after the commit")
+	}
+}
+
+func TestEventsQueryValidationAndTimeout(t *testing.T) {
+	for _, query := range []string{"after=-1", "after=broken", "wait=-5s", "wait=broken", "limit=0", "limit=broken", "task=%ZZ"} {
+		handler := NewHandler(nil, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/events?"+query, nil))
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("query %q returned %d: %s", query, response.Code, response.Body.String())
+		}
+	}
+	_, opts, err := eventQuery("wait=61s&limit=1001")
+	if err != nil || opts.Wait != time.Minute || opts.Limit != 1000 {
+		t.Fatalf("bounded options = %+v, %v", opts, err)
+	}
+	db := openFeedStore(t)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
+	page := getFeedJSON[client.EventsPage](t, handler, "/events?after=7&wait=10ms")
+	if page.Events == nil || len(page.Events) != 0 || page.Next != 7 {
+		t.Fatalf("timeout page = %+v", page)
+	}
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/events?task=missing", nil))
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing task response = %d: %s", missing.Code, missing.Body.String())
+	}
+}
+
+func TestEventPageStopsAtResponseSizeAndPreservesCursor(t *testing.T) {
+	payload := json.RawMessage(`{"reason":"` + strings.Repeat("x", 10000) + `"}`)
+	events := make([]storage.FeedEvent, 1000)
+	for i := range events {
+		events[i].Seq = int64(i + 1)
+		events[i].Data = payload
+	}
+	first, err := feedPage(0, events)
+	if err != nil || len(first.Events) == 0 || len(first.Events) >= len(events) || first.Next != int64(len(first.Events)) {
+		t.Fatalf("first page has %d rows, cursor %d, error %v", len(first.Events), first.Next, err)
+	}
+	raw, err := json.Marshal(first)
+	if err != nil || len(raw) > client.MaxResponseBytes {
+		t.Fatalf("first page encoded to %d bytes, error %v", len(raw), err)
+	}
+	second, err := feedPage(first.Next, events[first.Next:])
+	if err != nil || len(first.Events)+len(second.Events) != len(events) || second.Next != int64(len(events)) {
+		t.Fatalf("second page has %d rows, cursor %d, error %v", len(second.Events), second.Next, err)
+	}
+}
+
+func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
+	db := openFeedStore(t)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
+	empty := getFeedJSON[client.HubStatus](t, handler, "/hub")
+	if empty != (client.HubStatus{}) {
+		t.Fatalf("initial hub = %+v", empty)
+	}
+	ctx := t.Context()
+	revision, err := db.Publish(ctx, "none", []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := db.Submit(ctx, revision.ID, storage.Request{Project: "repo", Workflow: "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHub := func(paused bool, activeID string) {
+		t.Helper()
+		status := getFeedJSON[client.HubStatus](t, handler, "/hub")
+		if status.Paused != paused || status.Queued != 1 || status.Revision == nil || *status.Revision != revision.ID ||
+			(activeID == "" && status.ActiveTask != nil) ||
+			(activeID != "" && (status.ActiveTask == nil || *status.ActiveTask != activeID)) {
+			t.Fatalf("hub while paused=%v active=%q: %+v", paused, activeID, status)
+		}
+	}
+	assertHub(false, active.ID)
+	if err := db.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Get(ctx, active.ID)
+	if err != nil || task.Status != tasks.Interrupted {
+		t.Fatalf("recovered task = %+v, %v", task, err)
+	}
+	assertHub(true, "")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/resume", nil))
+	if result := decodeFeedJSON[client.ResumeResult](t, response); !result.Resumed {
+		t.Fatal("resume was not accepted")
+	}
+	assertHub(false, "")
+}
+
+func openFeedStore(t *testing.T) *sqlite.Store {
+	t.Helper()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func getFeedJSON[T any](t *testing.T, handler http.Handler, url string) T {
+	t.Helper()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil))
+	return decodeFeedJSON[T](t, response)
+}
+
+func decodeFeedJSON[T any](t *testing.T, response *httptest.ResponseRecorder) T {
+	t.Helper()
+	var value T
+	if response.Code != http.StatusOK {
+		t.Fatalf("response = %d: %s", response.Code, response.Body.String())
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}

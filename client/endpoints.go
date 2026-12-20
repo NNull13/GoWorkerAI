@@ -4,7 +4,37 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strconv"
+	"time"
 )
+
+// MaxEventWait is the longest the daemon waits for a new event.
+const MaxEventWait = 60 * time.Second
+
+// Events reads the feed after a global sequence, optionally waiting for new events.
+func (c *Client) Events(ctx context.Context, after int64, opts EventsOptions) (EventsPage, error) {
+	query := url.Values{"after": {strconv.FormatInt(after, 10)}}
+	if opts.Limit != 0 {
+		query.Set("limit", strconv.Itoa(opts.Limit))
+	}
+	if opts.Wait != 0 {
+		query.Set("wait", opts.Wait.String())
+	}
+	if opts.Task != "" {
+		query.Set("task", opts.Task)
+	}
+	httpClient := *c.http
+	if opts.Wait > 0 {
+		httpClient.Timeout = max(httpClient.Timeout, min(opts.Wait, MaxEventWait)+5*time.Second)
+	}
+	return call[EventsPage](ctx, &Client{http: &httpClient}, http.MethodGet, "/events?"+query.Encode(), nil, 0)
+}
+
+// Hub returns the daemon's current dispatch state.
+func (c *Client) Hub(ctx context.Context) (HubStatus, error) {
+	return call[HubStatus](ctx, c, http.MethodGet, "/hub", nil, 0)
+}
 
 // GetConfig returns the active configuration revision.
 func (c *Client) GetConfig(ctx context.Context) (Revision, error) {

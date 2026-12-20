@@ -1,0 +1,300 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+// Feed broadcasts committed writes to all readers waiting for the next audit event.
+// Its zero value is ready to use.
+type Feed struct {
+	mu      sync.Mutex
+	changed chan struct{}
+}
+
+func (f *Feed) watch() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.changed == nil {
+		f.changed = make(chan struct{})
+	}
+	return f.changed
+}
+
+func (f *Feed) signal() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.changed != nil {
+		close(f.changed)
+		f.changed = nil
+	}
+}
+
+// Events returns the next page of the audit feed, waiting for matching events if requested.
+func (s *Hub) Events(ctx context.Context, after int64, limit int, wait time.Duration, taskID string) ([]storage.FeedEvent, error) {
+	if taskID != "" {
+		if _, err := s.db.Get(ctx, taskID); err != nil {
+			return nil, err
+		}
+	}
+	if wait <= 0 {
+		return s.db.EventsAfter(ctx, after, limit, taskID)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		// Subscribe before querying so a commit between the query and select
+		// cannot leave this request waiting on the next generation.
+		changed := s.feed.watch()
+		events, err := s.db.EventsAfter(ctx, after, limit, taskID)
+		if err != nil || len(events) != 0 {
+			return events, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+			return events, nil
+		case <-changed:
+		}
+	}
+}
+
+const (
+	agentEventLimit     = 500
+	agentToolLimit      = 100
+	agentSampleLimit    = 50
+	agentSampleInterval = 20
+	agentFlushInterval  = 40 * time.Millisecond
+)
+
+// attemptOutput carries the budget across steps. Usage has its own slot and
+// is appended before the attempt closes so a delivered cursor stays immutable.
+type attemptOutput struct {
+	hub          *Hub
+	task         tasks.Task
+	usage        *usageObservation
+	regular      int
+	extraTools   int
+	extraSampled int
+	overflow     int
+}
+
+type usageObservation struct {
+	stepID string
+	step   int
+	usage  agents.Usage
+}
+
+func (a *attemptOutput) admit(kind tasks.EventKind) bool {
+	if a.regular < agentEventLimit {
+		a.regular++
+		return true
+	}
+	if kind == tasks.AgentToolCall && a.extraTools < agentToolLimit {
+		a.extraTools++
+		return true
+	}
+	if a.extraSampled == agentSampleLimit {
+		return false
+	}
+	a.overflow++
+	if a.overflow%agentSampleInterval != 0 {
+		return false
+	}
+	a.extraSampled++
+	return true
+}
+
+func (a *attemptOutput) flushUsage(ctx context.Context) {
+	last := a.usage
+	if last == nil {
+		return
+	}
+	u := last.usage
+	payload := agentPayload{
+		AttemptID: a.task.AttemptID, StepID: last.stepID,
+		Usage: map[string]any{
+			"known": u.Known, "tokens_in": u.TokensIn, "tokens_out": u.TokensOut,
+			"cached": u.Cached, "reasoning": u.Reasoning,
+			"cost": map[string]any{"known": u.Cost.Known, "micro_usd": u.Cost.MicroUSD},
+		},
+	}
+	a.persist(ctx, []tasks.Event{payload.event(tasks.AgentUsage, last.step)})
+	a.usage = nil
+}
+
+func (a *attemptOutput) persist(ctx context.Context, events []tasks.Event) {
+	// Cancellation stops the agent but its last observations still belong to
+	// the attempt until the executor commits the terminal transition.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := a.hub.db.RecordAgentEvents(ctx, a.task.ID, a.task.AttemptID, events); err != nil {
+		log.Printf("record agent events for task %s: %v", a.task.ID, err)
+	}
+}
+
+type stepOutput struct {
+	attempt *attemptOutput
+	id      string
+	index   int
+
+	mu          sync.Mutex
+	pending     []agentObservation
+	lastMessage bool
+}
+
+type agentObservation struct {
+	kind    tasks.EventKind
+	payload agentPayload
+}
+
+type agentPayload struct {
+	AttemptID string         `json:"attempt_id"`
+	StepID    string         `json:"step_id"`
+	Text      string         `json:"text,omitempty"`
+	Tool      string         `json:"tool,omitempty"`
+	CallID    string         `json:"call_id,omitempty"`
+	Path      string         `json:"path,omitempty"`
+	Change    string         `json:"change,omitempty"`
+	SessionID string         `json:"session_id,omitempty"`
+	Usage     map[string]any `json:"usage,omitempty"`
+	Truncated bool           `json:"truncated,omitempty"`
+}
+
+func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.Step) (agents.Result, error) {
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(agentFlushInterval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-tick.C:
+				s.flush(ctx)
+			case <-stop:
+				s.flush(ctx)
+				return
+			}
+		}
+	}()
+	result, err := agent.Run(ctx, step, s.observe)
+	close(stop)
+	<-done
+	return result, err
+}
+
+func (s *stepOutput) observe(event agents.Event) {
+	kind := agentEventKind(event.Kind)
+	if kind == "" {
+		return
+	}
+	payload := agentPayload{
+		AttemptID: s.attempt.task.AttemptID, StepID: s.id,
+		Text: event.Text, Tool: event.Tool, CallID: event.CallID,
+		Path: event.Path, Change: event.Change, SessionID: event.SessionID,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	consecutive := s.lastMessage
+	s.lastMessage = false
+	if kind == tasks.AgentUsage {
+		s.attempt.usage = &usageObservation{stepID: s.id, step: s.index, usage: event.Usage}
+		return
+	}
+	if kind == tasks.AgentMessage && consecutive && len(s.pending) > 0 {
+		last := &s.pending[len(s.pending)-1].payload
+		if len(last.Text) < storage.MaxAgentEventBytes && !last.Truncated {
+			last.Text += payload.clipText(storage.MaxAgentEventBytes - len(last.Text))
+			last.Truncated = payload.Truncated
+			s.lastMessage = true
+			return
+		}
+	}
+	if !s.attempt.admit(kind) {
+		return
+	}
+	payload.clip(storage.MaxAgentEventBytes)
+	s.pending = append(s.pending, agentObservation{kind, payload})
+	s.lastMessage = kind == tasks.AgentMessage
+}
+
+func (s *stepOutput) flush(ctx context.Context) {
+	s.mu.Lock()
+	pending := s.pending
+	s.pending = nil
+	s.mu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+	events := make([]tasks.Event, 0, len(pending))
+	for _, observation := range pending {
+		events = append(events, observation.payload.event(observation.kind, s.index))
+	}
+	s.attempt.persist(ctx, events)
+}
+
+func (payload agentPayload) event(kind tasks.EventKind, step int) tasks.Event {
+	data, _ := json.Marshal(payload)
+	// Escaping can expand strings. Keep the metadata and trim the observation
+	// fields until the encoded payload itself fits.
+	for limit := storage.MaxAgentEventBytes / 2; len(data) > storage.MaxAgentEventBytes; limit /= 2 {
+		payload.clip(limit)
+		data, _ = json.Marshal(payload)
+	}
+	return tasks.Event{Kind: kind, Step: step, Data: data}
+}
+
+func (p *agentPayload) clip(limit int) {
+	for _, field := range []*string{&p.Text, &p.Tool, &p.CallID, &p.Path, &p.Change, &p.SessionID} {
+		if len(*field) > limit {
+			*field = clipAgentField(*field, limit)
+			p.Truncated = true
+		}
+	}
+}
+
+func (p *agentPayload) clipText(limit int) string {
+	if len(p.Text) > limit {
+		p.Truncated = true
+		return clipAgentField(p.Text, limit)
+	}
+	return p.Text
+}
+
+func clipAgentField(text string, limit int) string {
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return strings.Clone(text[:limit])
+}
+
+func agentEventKind(kind agents.EventKind) tasks.EventKind {
+	switch kind {
+	case agents.EventMessage:
+		return tasks.AgentMessage
+	case agents.EventToolCall:
+		return tasks.AgentToolCall
+	case agents.EventToolResult:
+		return tasks.AgentToolResult
+	case agents.EventFileChange:
+		return tasks.AgentFileChange
+	case agents.EventUsage:
+		return tasks.AgentUsage
+	case agents.EventError:
+		return tasks.AgentError
+	case agents.EventSession:
+		return tasks.AgentSession
+	default:
+		return ""
+	}
+}
