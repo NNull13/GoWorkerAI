@@ -29,3 +29,6 @@ go.work.sum
 
 # Local development plans, agent handoffs, and audit notes
 /.dev/
+
+# GoReleaser output
+/dist/
