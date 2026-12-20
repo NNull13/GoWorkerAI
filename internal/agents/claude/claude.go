@@ -36,6 +36,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -89,6 +90,42 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	}
 	if err != nil {
 		return res, err
+	}
+	if len(step.MCPServers) > 0 {
+		if step.LogPath == "" {
+			return res, errors.New("claude: direct MCP servers require a log path")
+		}
+		servers := map[string]any{}
+		for _, server := range step.MCPServers {
+			env := map[string]string{}
+			for _, item := range server.Env {
+				k, v, ok := strings.Cut(item, "=")
+				if !ok {
+					return res, fmt.Errorf("claude: invalid environment for MCP server %s", server.Name)
+				}
+				env[k] = v
+			}
+			servers[server.Name] = map[string]any{"command": server.Command, "args": server.Args, "env": env}
+		}
+		data, marshalErr := json.Marshal(map[string]any{"mcpServers": servers})
+		if marshalErr != nil {
+			return res, marshalErr
+		}
+		path := filepath.Join(filepath.Dir(step.LogPath), "mcp.json")
+		f, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if createErr != nil {
+			return res, fmt.Errorf("claude: create MCP config: %w", createErr)
+		}
+		defer os.Remove(path)
+		_, writeErr := f.Write(data)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return res, writeErr
+		}
+		if closeErr != nil {
+			return res, closeErr
+		}
+		argv = append(argv, "--mcp-config", path)
 	}
 	log, err := process.OpenLog(step.LogPath, 0)
 	if err != nil {
@@ -156,6 +193,15 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		// --restricted confines Read, Grep, Glob, Edit and Write to the
 		// workspace; plain dontAsk lets Read reach any file the user can.
 		"--restricted",
+	}
+	if len(s.MCPServers) > 0 {
+		for i, flag := range flags {
+			if flag == "--allowedTools" || flag == "--tools" {
+				for _, server := range s.MCPServers {
+					flags[i+1] += ",mcp__" + server.Name + "__*"
+				}
+			}
+		}
 	}
 	argv = append(argv, flags...)
 	argv = append(argv,

@@ -62,6 +62,12 @@ profiles:
 
 Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters. Hub names are `task.submit`, `task.status`, and `task.note`. Scripts require an absolute executable, an object input schema, and an explicit `effect`; timeout defaults to 30 seconds and cannot exceed 10 minutes. Environment values must be `env:VAR` references. MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
 
+### Direct MCP servers
+
+A profile grant for a `direct` MCP server configures the server in Codex or Claude Code. A grant for the server, `server.*`, or an individual `server.tool` grants the entire server; the agent CLI cannot enforce per-tool filtering. Direct calls bypass the broker and are not checked or audited by GoWorkerAI, although the agent event stream may report them. Use direct mode only for trusted servers. Config validation and apply print these warnings to stderr and include them in the JSON response without failing validation.
+
+Claude Code receives a temporary mode-0600 configuration in the attempt artifacts directory, removed after the run. Server environment references are resolved when the step starts. Codex direct servers cannot declare `env`: validation rejects such grants because safe environment forwarding is unavailable. Codex may also load servers from its own configuration.
+
 Script schemas support `type` (object, string, number, integer, boolean, array), `properties`, `required`, `additionalProperties: false`, `enum`, `items`, and `maxLength`; other keywords are rejected.
 
 ### `projects`
@@ -196,7 +202,7 @@ profiles:
     network: false
 ```
 
-The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` keeps your own MCP servers out of the run. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
+The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
 
 Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+
 	"errors"
 	"os"
 	"path/filepath"
@@ -92,5 +94,39 @@ func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
 	}
 	if got := exitStatus(err); got != 4 {
 		t.Fatalf("exit status = %d, want 4", got)
+	}
+}
+
+func TestConfigDirectMCPWarnings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	data := `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":["server.read"]}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[{"name":"server","kind":"mcp","command":"/bin/server","protocol_version":"v1","mode":"direct","expose":["read"],"effect":false}]}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	warning := "direct MCP server server bypasses the broker: calls are not checked or audited by GoWorkerAI"
+	ctx, c := startDaemon(t)
+	for _, args := range [][]string{{"validate", path}, {"apply", path, "--expect", "none"}} {
+		var stdout, stderr string
+		stderr = captureCLIStream(t, &os.Stderr, func() {
+			stdout = captureStdout(t, func() {
+				if err := configCommand(ctx, c, args); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+		var result map[string]any
+		if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+			t.Fatal(err)
+		}
+		warnings, ok := result["warnings"].([]any)
+		if !ok || len(warnings) != 1 || warnings[0] != warning || stderr != "warning: "+warning+"\n" {
+			t.Fatalf("%s: stdout %q stderr %q", args[0], stdout, stderr)
+		}
+		if args[0] == "validate" && result["valid"] != true {
+			t.Fatalf("result: %v", result)
+		}
+		if args[0] == "apply" && result["revision"] == "" {
+			t.Fatalf("result: %v", result)
+		}
 	}
 }

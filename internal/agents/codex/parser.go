@@ -34,6 +34,8 @@ type event struct {
 		Type     string `json:"type"`
 		Text     string `json:"text"`
 		Command  string `json:"command"`
+		Server   string `json:"server"`
+		Tool     string `json:"tool"`
 		Output   string `json:"aggregated_output"`
 		ExitCode *int   `json:"exit_code"`
 		Path     string `json:"path"`
@@ -121,6 +123,8 @@ func (p *parser) itemStarted(ev event, line []byte) {
 	case ev.Item.Type == "command_execution":
 		p.emit(agents.Event{Kind: agents.EventToolCall, Tool: "command", CallID: ev.Item.ID,
 			Text: process.Clip(ev.Item.Command, process.TailLimit)})
+	case ev.Item.Type == "mcp_tool_call":
+		p.emit(agents.Event{Kind: agents.EventToolCall, Tool: ev.Item.Server + "." + ev.Item.Tool, CallID: ev.Item.ID})
 	case ev.Item.Type == "agent_message":
 		// The completed item carries the text.
 	default:
@@ -147,6 +151,8 @@ func (p *parser) itemCompleted(ev event, line []byte) {
 		}
 		p.emit(agents.Event{Kind: agents.EventToolResult, Tool: "command", CallID: ev.Item.ID,
 			Text: process.Clip(text, process.TailLimit)})
+	case "mcp_tool_call":
+		p.emit(agents.Event{Kind: agents.EventToolResult, Tool: ev.Item.Server + "." + ev.Item.Tool, CallID: ev.Item.ID})
 	case "file_change":
 		p.emit(agents.Event{Kind: agents.EventFileChange, Path: ev.Item.Path, Change: change(ev.Item.Kind)})
 	default:

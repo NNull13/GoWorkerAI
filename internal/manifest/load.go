@@ -2,10 +2,12 @@ package manifest
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -175,4 +177,32 @@ func readBounded(f *os.File, limit int64, path string) ([]byte, *Error) {
 		return nil, errorf(CodeTooLarge, path, "%s exceeds %d bytes", f.Name(), limit)
 	}
 	return data, nil
+}
+
+// LoadWarnings reports direct servers granted to profiles in a valid manifest.
+func LoadWarnings(path string, adapters Adapters) ([]string, error) {
+	c, err := Load(path, adapters)
+	if err != nil {
+		return nil, err
+	}
+	return Warnings(c), nil
+}
+
+// Warnings reports direct servers granted to profiles in a validated catalog.
+func Warnings(c workflows.Catalog) []string {
+	var warnings []string
+	for _, id := range sortedKeys(c.Profiles) {
+		for _, server := range c.Tools {
+			if server.Kind != "mcp" || server.Mode != "direct" {
+				continue
+			}
+			for _, grant := range c.Profiles[id].Tools {
+				if grant == server.Name || grant == server.Name+".*" || (strings.HasPrefix(grant, server.Name+".") && slices.Contains(server.Expose, strings.TrimPrefix(grant, server.Name+"."))) {
+					warnings = append(warnings, fmt.Sprintf("direct MCP server %s bypasses the broker: calls are not checked or audited by GoWorkerAI", server.Name))
+					break
+				}
+			}
+		}
+	}
+	return warnings
 }

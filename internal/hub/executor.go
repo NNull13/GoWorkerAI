@@ -8,6 +8,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -230,6 +233,36 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		profile := cfg.Profiles[step.Profile]
 		name = profile.Adapter
 		opts.Executable = profile.Executable
+		for _, tool := range cfg.Tools {
+			if tool.Kind != "mcp" || tool.Mode != "direct" {
+				continue
+			}
+			granted := false
+			for _, grant := range profile.Tools {
+				if grant == tool.Name || grant == tool.Name+".*" || (strings.HasPrefix(grant, tool.Name+".") && slices.Contains(tool.Expose, strings.TrimPrefix(grant, tool.Name+"."))) {
+					granted = true
+					break
+				}
+			}
+			if !granted {
+				continue
+			}
+			server := agents.MCPServer{Name: tool.Name, Command: tool.Command, Args: tool.Args}
+			keys := make([]string, 0, len(tool.Env))
+			for key := range tool.Env {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				source := strings.TrimPrefix(tool.Env[key], "env:")
+				value, ok := os.LookupEnv(source)
+				if !ok {
+					return workflows.StepEvidence{}, fmt.Errorf("direct MCP server %s: environment variable %s is not set", tool.Name, source)
+				}
+				server.Env = append(server.Env, key+"="+value)
+			}
+			agentStep.MCPServers = append(agentStep.MCPServers, server)
+		}
 		agentStep.Model = profile.Model
 		agentStep.Access = profile.Access
 		agentStep.Network = profile.Network

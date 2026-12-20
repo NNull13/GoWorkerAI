@@ -118,3 +118,14 @@ func TestParseUsageCostBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPEvents(t *testing.T) {
+	var events []agents.Event
+	p := newParser(func(e agents.Event) { events = append(events, e) })
+	p.lines.Write([]byte("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"mcp__srv__read\"}]}}\n"))
+	p.lines.Write([]byte("{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"ok\"}]}}\n"))
+	p.lines.Flush()
+	if len(events) != 2 || events[0].Kind != agents.EventToolCall || events[1].Kind != agents.EventToolResult || events[0].Tool != "mcp__srv__read" || events[1].Tool != "mcp__srv__read" {
+		t.Fatalf("events: %+v", events)
+	}
+}
