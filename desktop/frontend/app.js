@@ -17,6 +17,7 @@ const statusTones = {
   interrupted: "red",
   pending: "amber",
   superseded: "neutral",
+  changes_requested: "amber",
 };
 
 let currentSnapshot = null;
@@ -34,7 +35,7 @@ const transcriptKinds = new Set([
 const stateKinds = new Set([
   "queued", "running", "cancelling", "awaiting_approval", "ready", "succeeded", "failed",
   "cancelled", "interrupted", "step_completed", "approval_approved", "approval_rejected",
-  "approval_expired", "approval_cancelled", "approval_superseded", "config_published", "hub_paused", "hub_resumed",
+  "approval_expired", "approval_cancelled", "approval_superseded", "approval_changes_requested", "config_published", "hub_paused", "hub_resumed",
 ]);
 
 function element(tag, className, content) {

@@ -71,7 +71,7 @@ stateDiagram-v2
   queued --> running: active slot available
   queued --> cancelled: cancel
   running --> awaiting_approval: checkpoint committed
-  awaiting_approval --> ready: approve or supersede
+  awaiting_approval --> ready: approve, request changes, or supersede
   awaiting_approval --> failed: reject or expire
   awaiting_approval --> cancelled: cancel
   ready --> running: new attempt
@@ -88,7 +88,7 @@ stateDiagram-v2
   cancelling --> interrupted: termination or cleanup uncertain
 ```
 
-Running, cancelling, awaiting approval, and ready each occupy the single slot. A waiting approval holds the slot with no agent process. The scheduler resumes eligible work before considering the next queued task. See [Durable task state](STATE.md) for the SQLite invariants.
+Only running and cancelling tasks occupy the single execution slot. A waiting approval holds no slot and no agent process, so a task on another project can run while it waits. Each project has at most one unfinished task: running, cancelling, awaiting approval, ready, or paused for a usage limit. The scheduler skips queued tasks whose project has one, starts ready work first, and keeps FIFO order among the rest. The task runs on its own goroutine, so approvals still expire and paused tasks still resume while it runs. See [Durable task state](STATE.md) for the SQLite invariants.
 
 ## Admission and execution
 
@@ -96,7 +96,9 @@ Admission pins the active immutable revision and assigns a FIFO sequence. The hu
 
 Each task uses a detached Git worktree created from the configured project. Agent adapters start commands with an argument vector and an allowlisted environment. Each command runs in its own process group with bounded output, a deadline, and signal escalation. Git runs with the same allowlisted environment and process-group handling, so hooks never see daemon secrets. The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB, and a larger diff fails the task. The daemon cleans up the worktree as part of completing an active attempt, or before subsequent dispatch when a waiting task terminates. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
 
-An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The hub checks the workspace before taking the policy lock for the active-policy check and decision. Execution restores step evidence and approval state from the relevant audit events and rechecks the workspace and active policy before continuing approved work. A stale hash or changed workspace returns a conflict on approval. A policy mismatch can supersede an unconsumed decision. The hub also checks active policy before launching a task and between steps. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
+An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The hub checks the workspace before taking the policy lock for the active-policy check and decision. Execution restores step evidence and approval state from the relevant audit events and rechecks the workspace and active policy before continuing approved work. A stale hash or changed workspace returns a conflict on approval.
+
+A reviewer can instead request changes with feedback. The approval ends as `changes_requested`, and the task becomes `ready` at the last agent step before the gate. The step runs again with a "Reviewer feedback" data section appended to its prompt, resuming the stored provider session when there is one. The checks and fix loop then run as usual and a new approval opens for the new evidence, which lists only the revision's attempts. The gate allows `max_revisions` requests; a request beyond it is a conflict and leaves the approval pending. The feedback lives with the approval row, so a restart in between keeps it. A policy mismatch can supersede an unconsumed decision. The hub also checks active policy before launching a task and between steps. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
 
 ## Usage limits
 

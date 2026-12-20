@@ -24,6 +24,7 @@ package codex
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -147,6 +148,19 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 			return nil, errors.New("codex: agent command directory must be absolute")
 		}
 		argv = append(argv, "-c", "mcp_servers.goworker.command="+strconv.Quote(filepath.Join(s.PathPrepend[0], "goworker")), "-c", `mcp_servers.goworker.args=["agent","mcp"]`, "-c", "mcp_servers.goworker.env={GOWORKER_SOCKET="+strconv.Quote(values["GOWORKER_SOCKET"])+",GOWORKER_AGENT_TOKEN_FILE="+strconv.Quote(values["GOWORKER_AGENT_TOKEN_FILE"])+"}", "-c", `mcp_servers.goworker.default_tools_approval_mode="approve"`)
+	}
+	for _, server := range s.MCPServers {
+		if len(server.Env) > 0 {
+			return nil, fmt.Errorf("codex: direct MCP server %s declares env, which is not supported", server.Name)
+		}
+		name, _ := json.Marshal(server.Name)
+		command, _ := json.Marshal(server.Command)
+		args, _ := json.Marshal(server.Args)
+		if server.Args == nil {
+			args = []byte("[]")
+		}
+		prefix := "mcp_servers." + string(name) + "."
+		argv = append(argv, "-c", prefix+"command="+string(command), "-c", prefix+"args="+string(args), "-c", prefix+`default_tools_approval_mode="approve"`)
 	}
 	argv = append(argv, "exec", "--json", "--sandbox", sandbox)
 	if s.Model != "" {

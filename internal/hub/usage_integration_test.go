@@ -15,9 +15,9 @@ import (
 
 const quotaConfig = `{
 	"apiVersion":"goworker/v1",
-	"projects":{"repo":{"root":"/repo","check":{"argv":["fake-check"]}}},
+	"projects":{"repo":{"root":"/repo","check":{"argv":["fake-check"]}},"other":{"root":"/other"}},
 	"profiles":{"agent":{"adapter":"fake"}},
-	"workflows":{"demo":{"projects":["repo"],"steps":[
+	"workflows":{"demo":{"projects":["repo","other"],"steps":[
 		{"id":"implement","type":"agent","profile":"agent"}
 	]}},
 	"approvals":{"timeout":"1h"}
@@ -88,7 +88,12 @@ func startQuotaHub(t *testing.T, clock *testClock, spy *quotaAgents) (*Hub, stor
 
 func submitDemo(t *testing.T, h *Hub) tasks.Task {
 	t.Helper()
-	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	return submitDemoOn(t, h, "repo")
+}
+
+func submitDemoOn(t *testing.T, h *Hub, project string) tasks.Task {
+	t.Helper()
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: project})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +104,8 @@ func TestQuotaPausesFreesSlotAndResumesWithSession(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
 	spy := &quotaAgents{resumeAt: clock.Now().Add(2 * time.Hour)}
 	h, db := startQuotaHub(t, clock, spy)
-	first, second := submitDemo(t, h), submitDemo(t, h)
+	// The second task is on another project: the first project's own tasks wait for it.
+	first, second := submitDemo(t, h), submitDemoOn(t, h, "other")
 
 	paused := waitForStatus(t, db, first.ID, tasks.PausedQuota)
 	if !paused.ResumeAt.Equal(spy.resumeAt) || paused.SessionID != "sess-1" || !strings.Contains(paused.Reason, "weekly limit") {

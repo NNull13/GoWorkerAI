@@ -109,6 +109,16 @@ func (c *Client) DecideApproval(ctx context.Context, id string, req DecideApprov
 	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
 }
 
+// Decide submits an approve, reject, or request_changes decision for an
+// approval. Requesting changes needs feedback and runs the reviewed step again.
+func (c *Client) Decide(ctx context.Context, id string, req DecisionRequest) (Acceptance, error) {
+	path, err := resourcePath("approvals", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
+}
+
 // Resume unpauses the daemon after recovery.
 func (c *Client) Resume(ctx context.Context) (ResumeResult, error) {
 	return call[ResumeResult](ctx, c, http.MethodPost, "/resume", nil, 0)
@@ -122,4 +132,14 @@ func (c *Client) Usage(ctx context.Context, days int) (UsageReport, error) {
 		path += "?" + url.Values{"days": {strconv.Itoa(days)}}.Encode()
 	}
 	return call[UsageReport](ctx, c, http.MethodGet, path, nil, 0)
+}
+
+// StorageStats reports artifact disk usage under the daemon's state directory.
+func (c *Client) StorageStats(ctx context.Context) (StorageStats, error) {
+	return call[StorageStats](ctx, c, http.MethodGet, "/storage", nil, 0)
+}
+
+// PruneStorage removes eligible artifact files according to req.
+func (c *Client) PruneStorage(ctx context.Context, req PruneRequest) (PruneResult, error) {
+	return call[PruneResult](ctx, c, http.MethodPost, "/storage/prune", req, MaxPruneRequestBytes)
 }

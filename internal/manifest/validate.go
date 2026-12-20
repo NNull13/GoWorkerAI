@@ -3,6 +3,7 @@ package manifest
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,19 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 		path := joinPath("profiles", id)
 		checkID(errs, path, id)
 		c.Profiles[id].validate(errs, path, adapters)
+		if c.Profiles[id].Adapter == "codex" {
+			for _, server := range c.Tools {
+				if server.Kind != "mcp" || server.Mode != "direct" || len(server.Env) == 0 {
+					continue
+				}
+				for _, grant := range c.Profiles[id].Tools {
+					if grant == server.Name || grant == server.Name+".*" || (strings.HasPrefix(grant, server.Name+".") && slices.Contains(server.Expose, strings.TrimPrefix(grant, server.Name+"."))) {
+						errs.add(CodeUnsupported, joinPath(path, "tools"), "direct MCP server %s declares env, which Codex does not support", server.Name)
+						break
+					}
+				}
+			}
+		}
 		for i, grant := range c.Profiles[id].Tools {
 			if !c.hasGrant(grant) {
 				errs.add(CodeInvalidValue, indexPath(joinPath(path, "tools"), i), "unknown tool grant %q", grant)
@@ -240,6 +254,16 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		}
 		if s.Type != StepAgent || pos+1 == len(w.Steps) || w.Steps[pos+1].Type != StepCheck {
 			errs.add(CodeInvalidValue, fixPath, "max_fix_attempts is only valid on an agent step immediately followed by a check step")
+		}
+	}
+
+	if s.MaxRevisions != nil {
+		revisionsPath := joinPath(path, "max_revisions")
+		if *s.MaxRevisions < 1 || *s.MaxRevisions > 5 {
+			errs.add(CodeInvalidValue, revisionsPath, "max_revisions must be from 1 to 5")
+		}
+		if s.Type != StepApproval {
+			errs.add(CodeInvalidValue, revisionsPath, "max_revisions is only valid on an approval step")
 		}
 	}
 

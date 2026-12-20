@@ -1,6 +1,6 @@
 # AGENTS.md
 
-GoWorkerAI runs agent CLIs for a trusted local operator. The daemon owns task transitions and commits state and audit events to SQLite before confirming changes over the Unix socket. It runs one task at a time in FIFO order. A pending approval holds the slot.
+GoWorkerAI runs agent CLIs for a trusted local operator. The daemon owns task transitions and commits state and audit events to SQLite before confirming changes over the Unix socket. It runs one task at a time in FIFO order, and at most one unfinished task per project. A task waiting for approval or a usage limit releases the execution slot.
 
 ## Read only what the change needs
 

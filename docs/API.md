@@ -24,12 +24,14 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `INPUT_INVALID` | 400 | 2 | Invalid workflow, project, key length, or input object. |
 | `NO_ACTIVE_CONFIG` | 400 | 2 | New admission requires a published configuration. |
 | `REASON_REQUIRED` | 400 | 2 | Rejecting an approval requires a nonblank reason. |
+| `FEEDBACK_INVALID` | 400 | 2 | Requesting changes needs nonblank feedback of at most 8 KiB. |
 | `NOT_FOUND` | 404 | 3 | The task, approval, or configuration is missing. |
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation. |
 | `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
 | `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. A changed workspace supersedes the pending approval. |
 | `POLICY_CHANGED` | 409 | 4 | Execution authority changed and the approval was superseded. |
+| `REVISION_LIMIT` | 409 | 4 | The approval has used all its revisions. It stays pending and can still be approved or rejected. |
 | `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
 | `UNAUTHORIZED` | 401 | 6 | Missing, malformed, unknown, or revoked agent bearer token on `/agent/v1/`. |
 | `FORBIDDEN_AGENT` | 403 | 6 | Agent bearer token sent to an operator route. |
@@ -43,17 +45,17 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 
 ```text
 Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, deduplicated}
-Approval  {id, task_id, attempt_id, step, hash, subject, state, expires}
+Approval  {id, task_id, attempt_id, step, hash, subject, state, expires, revisions?, max_revisions?, feedback?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
 ```
 
 
-Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`, `paused_quota`. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`.
+Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`, `paused_quota`. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval, `max_revisions` is the gate's limit, and `feedback` holds the reviewer's request once the state is `changes_requested`. `revisions` is omitted when zero.
 
 The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
 
-- `policy_revision` is the digest of the selected project's checkout and check command, the approval timeout, the ordered workflow step IDs, types, profile references and evidence references, and the referenced profiles' adapters, executable bindings, access and network settings, and isolation modes.
+- `policy_revision` is the digest of the selected project's checkout and check command, the approval timeout, the ordered workflow step IDs, types, profile references and evidence references, fix attempt and revision limits, and the referenced profiles' adapters, executable bindings, access and network settings, and isolation modes.
 - `snapshot` is the digest of the workspace base commit and captured diff at the gate.
 - `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the diff path in `report`, the log path in `log`, and an optional bounded `output` excerpt.
 
@@ -78,8 +80,10 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /tasks/{id}/cancel` | Request cancellation. | Implemented |
 | `GET /approvals` | Pending approvals. | Implemented |
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
-| `POST /approvals/{id}` | Decide `{approve, hash, reason?}`. Send the full subject hash for either decision and a reason when rejecting. Body limit 32 KiB. | Implemented |
+| `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Implemented |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
+| `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | Implemented |
+| `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Implemented |
 | `POST /resume` | Unpause the hub after recovery. | Implemented |
 | `GET /agent/v1/help` | Agent profile, granted tools summary, and available commands. Requires `Authorization: Bearer`. | Implemented |
 | `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Implemented |
@@ -105,6 +109,8 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 ```
 
 Each item in `events` has the Event shape above. `next` is the last returned `seq`, or the requested `after` when the list is empty. Save the cursor after handling the page and pass it as `after` to continue after a disconnect or daemon restart. Keep the same task filter when resuming a filtered feed.
+
+Approval decisions record `approval_approved`, `approval_rejected`, `approval_expired`, `approval_cancelled`, `approval_superseded`, and `approval_changes_requested`. The last has `data` with `approval_id`, `subject_hash`, `revision` (the number of this request at the gate), and `feedback_length`. The feedback text is stored with the approval and returned by `GET /approvals/{id}`, never in the event.
 
 Hub events include `config_published`, with `data.revision`, and `hub_paused` and `hub_resumed`, each with `data: {}`.
 
@@ -132,6 +138,22 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 
 `attempt` is the 1-based position among the task's attempts. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group attempts by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts attempts with no token usage and `unknown_cost_attempts` counts attempts with no cost, so a total of `0` with a nonzero unknown count means no data, not free. An attempt that used several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
 
+### Storage retention
+
+`GET /storage` summarizes per-attempt artifact files under the state directory.
+
+```json
+{"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
+```
+
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible files until total artifact bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, the SQLite database, socket, lock, and worktrees are never modified.
+
+```json
+{"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"remaining_bytes":3072}
+```
+
+Each deleted file records an `artifact_pruned` event on its task with `path` (relative to the state directory), `size`, `sha256` (computed before deletion), and `reason` (`"older_than"` or `"max_bytes"`). Negative limits or invalid durations return `INVALID_REQUEST` / `INPUT_INVALID`.
+
 ### Hub status
 
 `GET /hub` returns one snapshot from the store.
@@ -140,4 +162,4 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 {"paused":false,"active_task":null,"queued":0,"revision":null}
 ```
 
-`paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. A running, cancelling, awaiting-approval, or ready task holds the active slot. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold the slot. `revision` is the active configuration ID or `null` before the first publication.
+`paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. It is the running or cancelling task; when none runs, the oldest awaiting-approval or ready task. Only a running or cancelling task holds the execution slot. A waiting approval does not, and a queued task of another project can run while it waits. A project has at most one unfinished task. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold the slot. `revision` is the active configuration ID or `null` before the first publication.

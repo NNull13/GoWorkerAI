@@ -62,6 +62,12 @@ profiles:
 
 Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters. Hub names are `task.submit`, `task.status`, and `task.note`. Scripts require an absolute executable, an object input schema, and an explicit `effect`; timeout defaults to 30 seconds and cannot exceed 10 minutes. Environment values must be `env:VAR` references. MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
 
+### Direct MCP servers
+
+A profile grant for a `direct` MCP server configures the server in Codex or Claude Code. A grant for the server, `server.*`, or an individual `server.tool` grants the entire server; the agent CLI cannot enforce per-tool filtering. Direct calls bypass the broker and are not checked or audited by GoWorkerAI, although the agent event stream may report them. Use direct mode only for trusted servers. Config validation and apply print these warnings to stderr and include them in the JSON response without failing validation.
+
+Claude Code receives a temporary mode-0600 configuration in the attempt artifacts directory, removed after the run. Server environment references are resolved when the step starts. Codex direct servers cannot declare `env`: validation rejects such grants because safe environment forwarding is unavailable. Codex may also load servers from its own configuration.
+
 Script schemas support `type` (object, string, number, integer, boolean, array), `properties`, `required`, `additionalProperties: false`, `enum`, `items`, and `maxLength`; other keywords are rejected.
 
 ### `projects`
@@ -119,10 +125,15 @@ Step types:
 | --- | --- | --- |
 | `agent` | `id`, `profile`, optional `prompt`, `from`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
-| `approval` | `id`, `of` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
+| `approval` | `id`, `of`, optional `max_revisions` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
 `max_fix_attempts` accepts an integer from 1 through 5 on an agent step immediately followed by a check step. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output, then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
 
+### Approval steps and revisions
+
+An approval can end in three ways: approve, reject, or request changes. Requesting changes sends the reviewer's feedback (nonblank, at most 8 KiB) back to the work. The last agent step before the approval runs again. Its prompt gets a "Reviewer feedback" section, which is data like the inputs and never changes tools or approvals, and the step continues the stored provider session when there is one. The steps after it, including the check and its `max_fix_attempts` retries, run again, and a new approval opens for the new evidence. That approval lists only the revision's attempts.
+
+`max_revisions` accepts an integer from 1 through 5 on an approval step. Omit it to allow 2. A request beyond the limit fails with `REVISION_LIMIT` and leaves the approval pending, so it can still be approved or rejected. An explicit `max_revisions` is part of the workflow authority, like `max_fix_attempts`. A workflow needs an agent step before the approval to accept change requests.
 
 ### Input definitions
 
@@ -191,7 +202,7 @@ profiles:
     network: false
 ```
 
-The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` keeps your own MCP servers out of the run. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
+The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
 
 Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 
@@ -279,12 +290,12 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, fix attempt limits, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, fix attempt limits, revision limits, and approval timeout. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 ## Approval commands
 
-`goworker approvals show ID` prints the approval JSON on stdout, unchanged. For a pending approval it also prints two lines on stderr with the exact commands: `goworker approve ID --hash FULLHASH` and `goworker reject ID --reason "..."`. Scripts that parse stdout are not affected. `goworker reject` fetches the hash itself.
+`goworker approvals show ID` prints the approval JSON on stdout, unchanged. For a pending approval it also prints lines on stderr with the exact commands: `goworker approve ID --hash FULLHASH` and `goworker reject ID --reason "..."`. Scripts that parse stdout are not affected. `goworker reject` fetches the hash itself. While the approval has revisions left, it also prints `revisions: N of M requested` and the `goworker request-changes ID --hash FULLHASH --feedback "..."` command. `goworker request-changes ID --hash HASH` takes the feedback from `--feedback TEXT` or `--feedback-file FILE` (`-` for stdin), exactly one of them.
 
 ## Submitting
 

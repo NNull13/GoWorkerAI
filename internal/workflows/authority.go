@@ -31,6 +31,11 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 				MaxFixAttempts int `json:"max_fix_attempts,omitempty"`
 			}{step.MaxFixAttempts})
 		}
+		if step.MaxRevisions != 0 {
+			fields = append(fields, struct {
+				MaxRevisions int `json:"max_revisions,omitempty"`
+			}{step.MaxRevisions})
+		}
 		if step.Profile != "" {
 			profile, ok := cat.Profiles[step.Profile]
 			if !ok {

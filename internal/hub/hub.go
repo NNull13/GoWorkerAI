@@ -103,6 +103,8 @@ const (
 	ReasonRequired
 	EvidenceChanged
 	PolicyChanged
+	FeedbackInvalid
+	RevisionLimit
 )
 
 // Error classifies a use-case failure while preserving its original error.
@@ -198,6 +200,7 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 }
 
 // Decide commits an approval or rejection and returns the decided approval.
+// For tasks.RequestChanges, reason carries the feedback.
 func (s *Hub) Decide(ctx context.Context, approvalID, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
 	if decision == tasks.Reject && strings.TrimSpace(reason) == "" {
 		return tasks.Approval{}, &Error{ReasonRequired, errors.New("give a reason to reject an approval")}
@@ -205,7 +208,55 @@ func (s *Hub) Decide(ctx context.Context, approvalID, hash string, decision task
 	if decision == tasks.Approve {
 		return s.approve(ctx, approvalID, hash, reason)
 	}
+	if decision == tasks.RequestChanges {
+		return s.RequestChanges(ctx, approvalID, hash, reason)
+	}
 	return s.recordDecision(ctx, approvalID, hash, decision, reason)
+}
+
+// RequestChanges ends a pending approval and runs the agent step it reviews
+// again with the reviewer's feedback. A new approval follows the revision. It
+// fails with RevisionLimit, leaving the approval pending, once the gate allows
+// no more revisions.
+func (s *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (tasks.Approval, error) {
+	if strings.TrimSpace(feedback) == "" {
+		return tasks.Approval{}, &Error{FeedbackInvalid, errors.New("give feedback to request changes")}
+	}
+	if len(feedback) > tasks.MaxFeedbackBytes {
+		return tasks.Approval{}, &Error{FeedbackInvalid, fmt.Errorf("feedback is longer than %d bytes", tasks.MaxFeedbackBytes)}
+	}
+	item, err := s.db.Approval(ctx, id)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	if item.Hash != hash {
+		return tasks.Approval{}, &Error{EvidenceChanged, storage.ErrConflict}
+	}
+	task, err := s.db.Get(ctx, item.TaskID)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	revision, err := s.db.Revision(ctx, task.Revision)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	cfg, err := s.catalog(revision)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	workflow := cfg.Workflows[task.Workflow]
+	step, ok := workflow.RevisedStep(item.Step)
+	if !ok {
+		return tasks.Approval{}, &Error{InputInvalid, errors.New("no agent step runs before this approval")}
+	}
+	approval, err := s.db.RequestChanges(ctx, id, hash, feedback, step)
+	switch {
+	case errors.Is(err, storage.ErrRevisionLimit):
+		return tasks.Approval{}, &Error{RevisionLimit, err}
+	case err == nil:
+		s.notify.signal()
+	}
+	return approval, err
 }
 
 func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {

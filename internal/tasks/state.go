@@ -62,6 +62,13 @@ type Approval struct {
 	Subject   json.RawMessage
 	State     ApprovalState
 	Expires   time.Time
+	// Feedback is the reviewer's request for changes, set once the approval
+	// is in the changes_requested state.
+	Feedback string
+	// Revisions counts the revisions requested at this gate before this approval.
+	Revisions int
+	// MaxRevisions is the number of revisions the gate allows.
+	MaxRevisions int
 }
 
 // Revision identifies an immutable configuration snapshot.
@@ -119,6 +126,9 @@ const (
 	Rejected               ApprovalState = "rejected"
 	Expired                ApprovalState = "expired"
 	Superseded             ApprovalState = "superseded"
+	// ChangesRequested ends an approval whose reviewer asked for a revision;
+	// the gate's subject step runs again and opens a new approval.
+	ChangesRequested ApprovalState = "changes_requested"
 )
 
 // Decision is the action requested by the operator at an approval gate.
@@ -126,9 +136,13 @@ type Decision string
 
 // Supported approval decisions.
 const (
-	Approve Decision = "approve"
-	Reject  Decision = "reject"
+	Approve        Decision = "approve"
+	Reject         Decision = "reject"
+	RequestChanges Decision = "request_changes"
 )
+
+// MaxFeedbackBytes bounds the reviewer feedback of a request for changes.
+const MaxFeedbackBytes = 8 << 10
 
 // Subject binds the execution authority and workspace snapshot to ordered
 // evidence. E is the runtime's step evidence record.
@@ -157,17 +171,22 @@ const (
 	ApprovalExpired    EventKind = "approval_expired"
 	ApprovalCancelled  EventKind = "approval_cancelled"
 	ApprovalSuperseded EventKind = "approval_superseded"
-	ConfigPublished    EventKind = "config_published"
-	HubPaused          EventKind = "hub_paused"
-	HubResumed         EventKind = "hub_resumed"
-	BrokerCall         EventKind = "broker_call"
-	AgentMessage       EventKind = "agent_message"
-	AgentToolCall      EventKind = "agent_tool_call"
-	AgentToolResult    EventKind = "agent_tool_result"
-	AgentFileChange    EventKind = "agent_file_change"
-	AgentUsage         EventKind = "agent_usage"
-	AgentError         EventKind = "agent_error"
-	AgentSession       EventKind = "agent_session"
-	AgentNote          EventKind = "agent_note"
-	AgentFollowUp      EventKind = "agent_followup"
+	// ApprovalChangesRequested records a revision request. Its data holds the
+	// approval ID, the revision number, and the feedback length, not the feedback.
+	ApprovalChangesRequested EventKind = "approval_changes_requested"
+	ConfigPublished          EventKind = "config_published"
+	HubPaused                EventKind = "hub_paused"
+	HubResumed               EventKind = "hub_resumed"
+	BrokerCall               EventKind = "broker_call"
+	AgentMessage             EventKind = "agent_message"
+	AgentToolCall            EventKind = "agent_tool_call"
+	AgentToolResult          EventKind = "agent_tool_result"
+	AgentFileChange          EventKind = "agent_file_change"
+	AgentUsage               EventKind = "agent_usage"
+	AgentError               EventKind = "agent_error"
+	AgentSession             EventKind = "agent_session"
+	AgentNote                EventKind = "agent_note"
+	AgentFollowUp            EventKind = "agent_followup"
+	// ArtifactPruned records deletion of a terminal task's artifact file by retention.
+	ArtifactPruned EventKind = "artifact_pruned"
 )

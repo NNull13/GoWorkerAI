@@ -42,7 +42,7 @@ func TestMigrationFromVersionThreeKeepsRowsAndLinks(t *testing.T) {
 
 	s := openTestStore(t, path)
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 5 {
 		t.Fatalf("user_version = %d, %v", version, err)
 	}
 	rows, err := s.db.QueryContext(ctx, "PRAGMA foreign_key_check")
@@ -95,7 +95,8 @@ func TestPauseQuotaFreesSlotAndRequeuesWithSession(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
 	first := claimTestTask(t, s)
-	second := submitTestTask(t, s, tasks.Revision{ID: mustActive(t, s)})
+	// Another project: a task of the paused task's own project stays queued.
+	second := submitProjectTask(t, s, tasks.Revision{ID: mustActive(t, s)}, "other")
 	if err := s.PauseQuota(ctx, first.ID, "stale", time.Now(), "", ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("stale attempt error = %v", err)
 	}

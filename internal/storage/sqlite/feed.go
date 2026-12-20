@@ -41,7 +41,8 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID 
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
 	err := s.db.QueryRowContext(ctx, `SELECT paused,
-		(SELECT id FROM tasks WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready')),
+		(SELECT id FROM tasks WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready')
+			ORDER BY status IN ('running', 'cancelling') DESC, seq LIMIT 1),
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), revision
 		FROM hub`).Scan(&status.Paused, &status.ActiveTask, &status.Queued, &status.Revision)
 	return status, err
@@ -58,7 +59,7 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 			limit := storage.MaxAgentEventBytes
 			switch event.Kind {
 			case tasks.BrokerCall, tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange,
-				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession, tasks.AgentNote, tasks.AgentFollowUp:
+				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession, tasks.AgentNote, tasks.AgentFollowUp, tasks.ArtifactPruned:
 			case tasks.FixAttemptStarted:
 				if task.Status == tasks.Cancelling {
 					return false, storage.ErrCancelRequested
@@ -78,5 +79,25 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 			}
 		}
 		return len(events) > 0, nil
+	})
+}
+
+// RecordTaskEvent appends an audit event on an existing task without changing task state.
+// Only ArtifactPruned is accepted; it records retention deletions on terminal tasks
+// that no longer hold an active attempt.
+func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
+		task, err := getTask(ctx, tx, id)
+		if err != nil {
+			return false, err
+		}
+		if event.Kind != tasks.ArtifactPruned {
+			return false, fmt.Errorf("invalid task event kind %q", event.Kind)
+		}
+		if len(event.Data) > storage.MaxAgentEventBytes || !json.Valid(event.Data) {
+			return false, fmt.Errorf("task event must contain valid JSON up to %d bytes", storage.MaxAgentEventBytes)
+		}
+		task.Step = event.Step
+		return true, record(ctx, tx, task, event.Kind, event.Data)
 	})
 }

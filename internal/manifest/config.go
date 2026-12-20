@@ -169,6 +169,8 @@ type Step struct {
 	Of      []string `json:"of,omitempty" yaml:"of,omitempty"`
 	// MaxFixAttempts limits retries when the immediately following check fails.
 	MaxFixAttempts *int `json:"max_fix_attempts,omitempty" yaml:"max_fix_attempts,omitempty"`
+	// MaxRevisions limits the changes a reviewer can request at an approval step.
+	MaxRevisions *int `json:"max_revisions,omitempty" yaml:"max_revisions,omitempty"`
 }
 
 // Approvals holds global approval settings.
@@ -330,6 +332,9 @@ func (w Workflow) normalized() Workflow {
 			s.Of = cloneStrings(s.Of)
 			if s.MaxFixAttempts != nil {
 				s.MaxFixAttempts = new(*s.MaxFixAttempts)
+			}
+			if s.MaxRevisions != nil {
+				s.MaxRevisions = new(*s.MaxRevisions)
 			}
 			n.Steps[i] = s
 		}

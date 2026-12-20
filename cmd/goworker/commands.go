@@ -18,6 +18,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
@@ -42,8 +43,12 @@ func runCommand(ctx context.Context, c *client.Client, args []string, globals st
 		return control(ctx, c, args, globals)
 	case "approve", "reject":
 		return decide(ctx, c, args)
+	case "request-changes":
+		return requestChanges(ctx, c, args)
 	case "usage":
 		return usageReport(ctx, c, args[1:])
+	case "storage":
+		return storageCommand(ctx, c, args[1:])
 	case "watch":
 		if len(args) != 2 {
 			return usage("usage: goworker watch TASK")
@@ -69,11 +74,21 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return usage(err.Error())
 	}
+	catalog, err := manifest.Parse(payload, manifestAdapters())
+	if err != nil {
+		return usage(err.Error())
+	}
+	warnings := manifest.Warnings(catalog)
 	if args[0] == "validate" {
 		if len(args) != 2 {
 			return usage("usage: goworker config validate FILE")
 		}
-		return printJSON(map[string]bool{"valid": true})
+		printWarnings(warnings)
+		result := map[string]any{"valid": true}
+		if len(warnings) > 0 {
+			result["warnings"] = warnings
+		}
+		return printJSON(result)
 	}
 	flags := flag.NewFlagSet("config apply", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -82,6 +97,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
 	}
+	printWarnings(warnings)
 	if *expect == "current" {
 		if *expect, err = currentRevision(ctx, c); err != nil {
 			return err
@@ -94,7 +110,17 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(map[string]string{"revision": rev.ID})
+	result := map[string]any{"revision": rev.ID}
+	if len(warnings) > 0 {
+		result["warnings"] = warnings
+	}
+	return printJSON(result)
+}
+
+func printWarnings(warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintln(os.Stderr, "warning:", warning)
+	}
 }
 
 // afterCurrentRevision is a test seam called between reading the current
@@ -210,6 +236,13 @@ func control(ctx context.Context, c *client.Client, args []string, globals strin
 func printDecisionHints(w io.Writer, a client.Approval, globals string) {
 	fmt.Fprintf(w, "approve: goworker %sapprove %s --hash %s\nreject:  goworker %sreject %s --reason \"...\"\n",
 		globals, a.ID, a.Hash, globals, a.ID)
+	if a.MaxRevisions == 0 {
+		return
+	}
+	fmt.Fprintf(w, "revisions: %d of %d requested\n", a.Revisions, a.MaxRevisions)
+	if a.Revisions < a.MaxRevisions {
+		fmt.Fprintf(w, "changes: goworker %srequest-changes %s --hash %s --feedback \"...\"\n", globals, a.ID, a.Hash)
+	}
 }
 
 // shellQuote quotes s for a POSIX shell only when it needs quoting.
@@ -266,6 +299,54 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	return printJSON(response)
+}
+
+const requestChangesUsage = "usage: goworker request-changes ID --hash HASH --feedback TEXT | --feedback-file FILE|-"
+
+// requestChanges asks for the reviewed agent step to run again with feedback.
+func requestChanges(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) < 2 {
+		return usage(requestChangesUsage)
+	}
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	hash := flags.String("hash", "", "complete subject hash")
+	feedback := flags.String("feedback", "", "what the agent should change")
+	file := flags.String("feedback-file", "", "file with the feedback, or - for stdin")
+	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *hash == "" || (*feedback == "") == (*file == "") {
+		return usage(requestChangesUsage)
+	}
+	if *file != "" {
+		data, err := readFeedback(*file)
+		if err != nil {
+			return usage(err.Error())
+		}
+		*feedback = data
+	}
+	if strings.TrimSpace(*feedback) == "" || len(*feedback) > tasks.MaxFeedbackBytes {
+		return usage(fmt.Sprintf("feedback must not be empty and must be at most %d bytes", tasks.MaxFeedbackBytes))
+	}
+	response, err := c.Decide(ctx, args[1], client.DecisionRequest{
+		Decision: client.DecisionRequestChanges, Hash: *hash, Feedback: *feedback,
+	})
+	if err != nil {
+		return err
+	}
+	return printJSON(response)
+}
+
+func readFeedback(path string) (string, error) {
+	var input io.Reader = os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		input = f
+	}
+	data, err := io.ReadAll(io.LimitReader(input, tasks.MaxFeedbackBytes+1))
+	return string(data), err
 }
 
 type adapterProbe struct {

@@ -1,0 +1,296 @@
+package hub
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+const (
+	// PruneReasonOlderThan indicates removal because a file exceeded OlderThan.
+	PruneReasonOlderThan = "older_than"
+	// PruneReasonMaxBytes indicates removal to bring remaining bytes under MaxBytes.
+	PruneReasonMaxBytes = "max_bytes"
+)
+
+// PruneOptions controls Hub.Prune. Zero limits are not applied.
+type PruneOptions struct {
+	OlderThan time.Duration
+	MaxBytes  int64
+	DryRun    bool
+}
+
+// StorageStats summarizes per-attempt artifact usage under the state directory.
+type StorageStats struct {
+	TotalBytes     int64
+	FileCount      int
+	EligibleBytes  int64
+	ProtectedBytes int64
+}
+
+// PrunedFile describes one artifact file removed (or selected during a dry run).
+type PrunedFile struct {
+	TaskID string
+	Path   string
+	Size   int64
+	SHA256 string
+	Reason string
+}
+
+// PruneResult reports what Hub.Prune removed (or would remove in dry-run mode).
+type PruneResult struct {
+	DryRun         bool
+	Pruned         []PrunedFile
+	PrunedBytes    int64
+	PrunedCount    int
+	RemainingBytes int64
+}
+
+type artifactFile struct {
+	taskID   string
+	absPath  string
+	relPath  string
+	size     int64
+	modTime  time.Time
+	eligible bool
+}
+
+type artifactPrunedData struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Reason string `json:"reason"`
+}
+
+// isPrunableStatus returns true only for succeeded, failed, and cancelled tasks.
+// Interrupted tasks and all non-terminal tasks (including paused_quota) are protected.
+func isPrunableStatus(status tasks.Status) bool {
+	switch status {
+	case tasks.Succeeded, tasks.Failed, tasks.Cancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+// StorageStats scans per-attempt artifact files under ArtifactsDir and classifies
+// their bytes as eligible (terminal succeeded/failed/cancelled tasks) or protected.
+func (s *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
+	files, err := s.scanArtifacts(ctx)
+	if err != nil {
+		return StorageStats{}, err
+	}
+	var stats StorageStats
+	for _, f := range files {
+		stats.TotalBytes += f.size
+		stats.FileCount++
+		if f.eligible {
+			stats.EligibleBytes += f.size
+		} else {
+			stats.ProtectedBytes += f.size
+		}
+	}
+	return stats, nil
+}
+
+// Prune removes eligible per-attempt artifact files older than opts.OlderThan
+// first, then removes the oldest remaining eligible files until total artifact
+// bytes do not exceed opts.MaxBytes. Zero limits are not applied.
+// Every deleted file records an artifact_pruned audit event on its task with
+// the file's SHA-256 digest computed before deletion.
+func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
+	if opts.OlderThan < 0 {
+		return PruneResult{}, &Error{InputInvalid, errors.New("older_than must not be negative")}
+	}
+	if opts.MaxBytes < 0 {
+		return PruneResult{}, &Error{InputInvalid, errors.New("max_bytes must not be negative")}
+	}
+	files, err := s.scanArtifacts(ctx)
+	if err != nil {
+		return PruneResult{}, err
+	}
+	var remaining int64
+	var eligible []artifactFile
+	for _, f := range files {
+		remaining += f.size
+		if f.eligible {
+			eligible = append(eligible, f)
+		}
+	}
+	slices.SortFunc(eligible, func(a, b artifactFile) int {
+		return cmp.Or(a.modTime.Compare(b.modTime), cmp.Compare(a.relPath, b.relPath))
+	})
+
+	result := PruneResult{DryRun: opts.DryRun, Pruned: []PrunedFile{}}
+	now := s.now()
+	var selected []struct {
+		file   artifactFile
+		reason string
+	}
+	var kept []artifactFile
+
+	for _, f := range eligible {
+		if opts.OlderThan > 0 && now.Sub(f.modTime) > opts.OlderThan {
+			selected = append(selected, struct {
+				file   artifactFile
+				reason string
+			}{file: f, reason: PruneReasonOlderThan})
+			remaining -= f.size
+		} else {
+			kept = append(kept, f)
+		}
+	}
+	if opts.MaxBytes > 0 && remaining > opts.MaxBytes {
+		for _, f := range kept {
+			if remaining <= opts.MaxBytes {
+				break
+			}
+			selected = append(selected, struct {
+				file   artifactFile
+				reason string
+			}{file: f, reason: PruneReasonMaxBytes})
+			remaining -= f.size
+		}
+	}
+
+	for _, item := range selected {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		digest, err := fileSHA256(item.file.absPath)
+		if err != nil {
+			return result, fmt.Errorf("hash artifact %s: %w", item.file.relPath, err)
+		}
+		if !opts.DryRun {
+			payload, err := json.Marshal(artifactPrunedData{
+				Path:   item.file.relPath,
+				Size:   item.file.size,
+				SHA256: digest,
+				Reason: item.reason,
+			})
+			if err != nil {
+				return result, err
+			}
+			if err := s.db.RecordTaskEvent(ctx, item.file.taskID, tasks.Event{
+				Kind: tasks.ArtifactPruned,
+				Data: payload,
+			}); err != nil {
+				return result, fmt.Errorf("record artifact_pruned for %s: %w", item.file.relPath, err)
+			}
+			if err := os.Remove(item.file.absPath); err != nil {
+				return result, fmt.Errorf("remove artifact %s: %w", item.file.relPath, err)
+			}
+		}
+		result.Pruned = append(result.Pruned, PrunedFile{
+			TaskID: item.file.taskID,
+			Path:   item.file.relPath,
+			Size:   item.file.size,
+			SHA256: digest,
+			Reason: item.reason,
+		})
+		result.PrunedBytes += item.file.size
+		result.PrunedCount++
+	}
+	result.RemainingBytes = remaining
+	return result, nil
+}
+
+func (s *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
+	entries, err := os.ReadDir(s.artifactsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	taskList, err := s.db.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	statuses := make(map[string]tasks.Status, len(taskList))
+	for _, t := range taskList {
+		statuses[t.ID] = t.Status
+	}
+
+	var files []artifactFile
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		taskID := entry.Name()
+		status, known := statuses[taskID]
+		eligible := known && isPrunableStatus(status)
+		taskDir := filepath.Join(s.artifactsDir, taskID)
+		err := filepath.WalkDir(taskDir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if d.Name() != taskID && strings.HasPrefix(d.Name(), ".git-index-") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 || !d.Type().IsRegular() {
+				return nil
+			}
+			// Skip the workspace base commit pointer recorded at taskDir/base.
+			if filepath.Dir(path) == taskDir && d.Name() == "base" {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(s.stateDir, path)
+			if err != nil || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+				rel, err = filepath.Rel(s.artifactsDir, path)
+				if err != nil {
+					return err
+				}
+			}
+			files = append(files, artifactFile{
+				taskID:   taskID,
+				absPath:  path,
+				relPath:  filepath.ToSlash(rel),
+				size:     info.Size(),
+				modTime:  info.ModTime(),
+				eligible: eligible,
+			})
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

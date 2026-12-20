@@ -1,0 +1,417 @@
+package hub
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+func newRetentionHub(t *testing.T, now time.Time) (*Hub, *sqlite.Store, string) {
+	t.Helper()
+	stateDir := t.TempDir()
+	db, err := sqlite.Open(filepath.Join(stateDir, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Publish(t.Context(), "none", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{
+		Store:    db,
+		StateDir: stateDir,
+		Now:      func() time.Time { return now },
+	})
+	return h, db, stateDir
+}
+
+func submitTaskInStatus(t *testing.T, db *sqlite.Store, status tasks.Status) (tasks.Task, tasks.Approval) {
+	t.Helper()
+	ctx := t.Context()
+	rev, err := db.Active(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status == tasks.Queued {
+		return task, tasks.Approval{}
+	}
+	claimed, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var approval tasks.Approval
+	switch status {
+	case tasks.Running:
+		return claimed, approval
+	case tasks.Cancelling:
+		if err := db.Cancel(ctx, claimed.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.Get(ctx, claimed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, approval
+	case tasks.AwaitingApproval:
+		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "hash-" + claimed.ID, Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		apps, err := db.Approvals(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range apps {
+			if a.TaskID == claimed.ID {
+				approval = a
+			}
+		}
+		got, err := db.Get(ctx, claimed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, approval
+	case tasks.Ready:
+		if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "hash-" + claimed.ID, Subject: json.RawMessage(`{"policy_revision":"rev","snapshot":"snap","evidence":[]}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		apps, err := db.Approvals(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range apps {
+			if a.TaskID == claimed.ID {
+				approval, err = db.Decide(ctx, a.ID, a.Hash, tasks.Approve, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		got, err := db.Get(ctx, claimed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, approval
+	case tasks.PausedQuota:
+		if err := db.PauseQuota(ctx, claimed.ID, claimed.AttemptID, time.Now().Add(time.Hour), "sess", "quota"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.Get(ctx, claimed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, approval
+	case tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted:
+		if err := db.Finish(ctx, claimed.ID, claimed.AttemptID, status, "done", tasks.Delivery{}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.Get(ctx, claimed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, approval
+	default:
+		t.Fatalf("unsupported status %s", status)
+		return tasks.Task{}, tasks.Approval{}
+	}
+}
+
+func writeArtifactFile(t *testing.T, stateDir, taskID, name string, content []byte, modTime time.Time) (string, string) {
+	t.Helper()
+	full := filepath.Join(stateDir, "artifacts", taskID, name)
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(full, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(content)
+	return full, hex.EncodeToString(sum[:])
+}
+
+func TestPruneOlderThanAndAuditEvents(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h, db, stateDir := newRetentionHub(t, now)
+
+	done, _ := submitTaskInStatus(t, db, tasks.Succeeded)
+	failed, _ := submitTaskInStatus(t, db, tasks.Failed)
+	cancelled, _ := submitTaskInStatus(t, db, tasks.Cancelled)
+
+	oldLog, oldSum := writeArtifactFile(t, stateDir, done.ID, "implement.log", []byte("old-succeeded-log"), now.Add(-48*time.Hour))
+	newLog, _ := writeArtifactFile(t, stateDir, done.ID, "check.log", []byte("new-log"), now.Add(-12*time.Hour))
+	failDiff, failSum := writeArtifactFile(t, stateDir, failed.ID, "implement.diff", []byte("old-failed-diff"), now.Add(-30*time.Hour))
+	cancelLog, _ := writeArtifactFile(t, stateDir, cancelled.ID, "step.log", []byte("recent-cancel"), now.Add(-24*time.Hour)) // exactly OlderThan: kept
+	basePath, _ := writeArtifactFile(t, stateDir, done.ID, "base", []byte("deadbeef\n"), now.Add(-90*time.Hour))
+
+	stats, err := h.StorageStats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTotal := int64(len("old-succeeded-log") + len("new-log") + len("old-failed-diff") + len("recent-cancel"))
+	if stats.FileCount != 4 || stats.TotalBytes != wantTotal || stats.EligibleBytes != wantTotal || stats.ProtectedBytes != 0 {
+		t.Fatalf("stats = %+v, want count=4 total=%d", stats, wantTotal)
+	}
+
+	res, err := h.Prune(t.Context(), PruneOptions{OlderThan: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.DryRun || res.PrunedCount != 2 {
+		t.Fatalf("prune result = %+v", res)
+	}
+	if _, err := os.Stat(oldLog); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("oldLog still exists: %v", err)
+	}
+	if _, err := os.Stat(failDiff); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("failDiff still exists: %v", err)
+	}
+	for _, kept := range []string{newLog, cancelLog, basePath} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("kept file %s missing: %v", kept, err)
+		}
+	}
+
+	assertPrunedEvent(t, db, done.ID, "artifacts/"+done.ID+"/implement.log", int64(len("old-succeeded-log")), oldSum, PruneReasonOlderThan)
+	assertPrunedEvent(t, db, failed.ID, "artifacts/"+failed.ID+"/implement.diff", int64(len("old-failed-diff")), failSum, PruneReasonOlderThan)
+}
+
+func TestPruneMaxBytesAndBothLimits(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h, db, stateDir := newRetentionHub(t, now)
+
+	task, _ := submitTaskInStatus(t, db, tasks.Succeeded)
+	p1, s1 := writeArtifactFile(t, stateDir, task.ID, "a.log", bytes.Repeat([]byte("a"), 10), now.Add(-50*time.Hour))
+	p2, s2 := writeArtifactFile(t, stateDir, task.ID, "b.log", bytes.Repeat([]byte("b"), 10), now.Add(-20*time.Hour))
+	p3, _ := writeArtifactFile(t, stateDir, task.ID, "c.log", bytes.Repeat([]byte("c"), 10), now.Add(-10*time.Hour))
+	p4, _ := writeArtifactFile(t, stateDir, task.ID, "d.log", bytes.Repeat([]byte("d"), 10), now.Add(-1*time.Hour))
+
+	// Both limits: OlderThan=24h removes a.log (older_than), leaving 30 bytes;
+	// MaxBytes=20 removes b.log (max_bytes), leaving 20 bytes (c.log and d.log).
+	res, err := h.Prune(t.Context(), PruneOptions{OlderThan: 24 * time.Hour, MaxBytes: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PrunedCount != 2 || res.PrunedBytes != 20 || res.RemainingBytes != 20 {
+		t.Fatalf("prune result = %+v", res)
+	}
+	if res.Pruned[0].Reason != PruneReasonOlderThan || res.Pruned[0].SHA256 != s1 {
+		t.Errorf("first pruned = %+v", res.Pruned[0])
+	}
+	if res.Pruned[1].Reason != PruneReasonMaxBytes || res.Pruned[1].SHA256 != s2 {
+		t.Errorf("second pruned = %+v", res.Pruned[1])
+	}
+	for _, removed := range []string{p1, p2} {
+		if _, err := os.Stat(removed); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s should be removed: %v", removed, err)
+		}
+	}
+	for _, kept := range []string{p3, p4} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("%s should be kept: %v", kept, err)
+		}
+	}
+	assertPrunedEvent(t, db, task.ID, "artifacts/"+task.ID+"/a.log", 10, s1, PruneReasonOlderThan)
+	assertPrunedEvent(t, db, task.ID, "artifacts/"+task.ID+"/b.log", 10, s2, PruneReasonMaxBytes)
+
+	// MaxBytes alone removes c.log (oldest remaining) to fit under 10 bytes.
+	res2, err := h.Prune(t.Context(), PruneOptions{MaxBytes: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.PrunedCount != 1 || res2.RemainingBytes != 10 || res2.Pruned[0].Reason != PruneReasonMaxBytes {
+		t.Fatalf("max_bytes only result = %+v", res2)
+	}
+}
+
+func TestPruneDryRunLeavesFilesAndEventsUntouched(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h, db, stateDir := newRetentionHub(t, now)
+
+	task, _ := submitTaskInStatus(t, db, tasks.Succeeded)
+	p, sum := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("dry-run-data"), now.Add(-100*time.Hour))
+
+	res, err := h.Prune(t.Context(), PruneOptions{OlderThan: time.Hour, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.DryRun || res.PrunedCount != 1 || res.PrunedBytes != int64(len("dry-run-data")) || res.RemainingBytes != 0 {
+		t.Fatalf("dry-run result = %+v", res)
+	}
+	if res.Pruned[0].SHA256 != sum || res.Pruned[0].Reason != PruneReasonOlderThan {
+		t.Errorf("dry-run entry = %+v", res.Pruned[0])
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("dry-run deleted file: %v", err)
+	}
+	events, err := db.Events(t.Context(), task.ID, tasks.ArtifactPruned)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("dry-run wrote events: %+v, %v", events, err)
+	}
+}
+
+func TestPruneProtectsAllNonPrunableStatesAndUnknownDirs(t *testing.T) {
+	protected := []tasks.Status{
+		tasks.Queued,
+		tasks.Running,
+		tasks.Cancelling,
+		tasks.AwaitingApproval,
+		tasks.Ready,
+		tasks.PausedQuota,
+		tasks.Interrupted,
+	}
+	for _, status := range protected {
+		t.Run(string(status), func(t *testing.T) {
+			now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			h, db, stateDir := newRetentionHub(t, now)
+
+			task, _ := submitTaskInStatus(t, db, status)
+			p, _ := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("protected"), now.Add(-1000*time.Hour))
+			unknownPath, _ := writeArtifactFile(t, stateDir, "t_9999", "orphan.log", []byte("orphan"), now.Add(-1000*time.Hour))
+
+			stats, err := h.StorageStats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantProtected := int64(len("protected") + len("orphan"))
+			if stats.ProtectedBytes != wantProtected || stats.EligibleBytes != 0 {
+				t.Fatalf("stats for %s = %+v", status, stats)
+			}
+
+			res, err := h.Prune(t.Context(), PruneOptions{OlderThan: time.Second, MaxBytes: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.PrunedCount != 0 || res.RemainingBytes != wantProtected {
+				t.Fatalf("prune touched protected %s: %+v", status, res)
+			}
+			for _, kept := range []string{p, unknownPath} {
+				if _, err := os.Stat(kept); err != nil {
+					t.Errorf("protected file %s removed: %v", kept, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPrunePreservesTaskAndApprovalDigests(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h, db, stateDir := newRetentionHub(t, now)
+
+	// Create a task that passes through approval and then finishes as succeeded.
+	ctx := t.Context()
+	rev, err := db.Active(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := json.RawMessage(`{"policy_revision":"pol-1","snapshot":"snap-1","evidence":[{"step":"implement"}]}`)
+	if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: "digest-abc", Subject: subject, Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := db.Approvals(ctx)
+	if err != nil || len(apps) != 1 {
+		t.Fatalf("approvals = %+v, %v", apps, err)
+	}
+	beforeApproval := apps[0]
+	if _, err := db.Decide(ctx, beforeApproval.ID, beforeApproval.Hash, tasks.Approve, ""); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Finish(ctx, resumed.ID, resumed.AttemptID, tasks.Succeeded, "", tasks.Delivery{Branch: "goworker/" + submitted.ID, Commit: "abc1234"}); err != nil {
+		t.Fatal(err)
+	}
+	beforeTask, err := db.Get(ctx, submitted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writeArtifactFile(t, stateDir, submitted.ID, "implement.log", []byte("log-body"), now.Add(-100*time.Hour))
+	writeArtifactFile(t, stateDir, submitted.ID, "implement.diff", []byte("diff-body"), now.Add(-100*time.Hour))
+
+	res, err := h.Prune(ctx, PruneOptions{OlderThan: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PrunedCount != 2 {
+		t.Fatalf("pruned = %+v", res)
+	}
+
+	afterTask, err := db.Get(ctx, submitted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterTask.Status != beforeTask.Status || afterTask.Revision != beforeTask.Revision ||
+		afterTask.Delivery == nil || *afterTask.Delivery != *beforeTask.Delivery {
+		t.Fatalf("task changed after prune: before=%+v after=%+v", beforeTask, afterTask)
+	}
+	afterApproval, err := db.Approval(ctx, beforeApproval.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterApproval.Hash != beforeApproval.Hash || string(afterApproval.Subject) != string(beforeApproval.Subject) {
+		t.Fatalf("approval changed after prune: before=%+v after=%+v", beforeApproval, afterApproval)
+	}
+}
+
+func TestPruneValidationAndEmptyDir(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h, _, _ := newRetentionHub(t, now)
+
+	stats, err := h.StorageStats(t.Context())
+	if err != nil || stats.FileCount != 0 || stats.TotalBytes != 0 {
+		t.Fatalf("empty stats = %+v, %v", stats, err)
+	}
+	if _, err := h.Prune(t.Context(), PruneOptions{OlderThan: -time.Second}); err == nil {
+		t.Error("expected error for negative OlderThan")
+	}
+	if _, err := h.Prune(t.Context(), PruneOptions{MaxBytes: -1}); err == nil {
+		t.Error("expected error for negative MaxBytes")
+	}
+}
+
+func assertPrunedEvent(t *testing.T, db *sqlite.Store, taskID, wantPath string, wantSize int64, wantSHA, wantReason string) {
+	t.Helper()
+	events, err := db.Events(t.Context(), taskID, tasks.ArtifactPruned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range events {
+		var data artifactPrunedData
+		if err := json.Unmarshal(ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if data.Path == wantPath {
+			if data.Size != wantSize || data.SHA256 != wantSHA || data.Reason != wantReason {
+				t.Errorf("artifact_pruned data = %+v, want size=%d sha=%s reason=%s", data, wantSize, wantSHA, wantReason)
+			}
+			return
+		}
+	}
+	t.Errorf("missing artifact_pruned event for %s on task %s (got %d events)", wantPath, taskID, len(events))
+}

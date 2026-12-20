@@ -54,10 +54,17 @@ type Cost struct {
 	MicroUSD int64
 }
 
+// MCPServer describes a directly configured MCP server with resolved environment values.
+type MCPServer struct {
+	Name, Command string
+	Args, Env     []string
+}
+
 // Step is one unit of work for an agent.
 type Step struct {
 	Env         []string      // explicit extra environment values
 	PathPrepend []string      // directories placed first in PATH
+	MCPServers  []MCPServer   // directly granted servers
 	Workspace   string        // absolute working directory
 	Prompt      string        // instructions and task data
 	Model       string        // optional provider model name
