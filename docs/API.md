@@ -28,7 +28,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation. |
 | `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
-| `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. |
+| `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. A changed workspace supersedes the pending approval. |
 | `POLICY_CHANGED` | 409 | 4 | Execution authority changed and the approval was superseded. |
 | `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
 | `INTERNAL` | 500 | 1 | Unexpected server error. |
