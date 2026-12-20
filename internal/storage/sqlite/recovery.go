@@ -12,43 +12,55 @@ import (
 
 // Reconcile atomically records a recovery decision and, for retry, admits its replacement.
 func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[string]string) (tasks.Task, error) {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return tasks.Task{}, err
+	}
 	var replacement tasks.Task
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		task, err := getTask(ctx, tx, id)
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		task, err := getTask(ctx, tx, taskNum)
 		if err != nil {
 			return err
 		}
 		if task.Status != tasks.Interrupted {
 			return fmt.Errorf("%w: task %s is not interrupted", storage.ErrConflict, id)
 		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE task_id = ? AND kind = 'reconciled')`, id).Scan(&exists); err != nil {
+		var reconciledAt sql.NullInt64
+		var signature string
+		if err := tx.QueryRowContext(ctx, `SELECT reconciled_at, signature FROM tasks WHERE id = ?`, taskNum).Scan(&reconciledAt, &signature); err != nil {
 			return err
 		}
-		if exists {
+		if reconciledAt.Valid {
 			return fmt.Errorf("%w: task %s is already reconciled", storage.ErrConflict, id)
 		}
 		if fields == nil {
 			fields = map[string]string{}
 		}
+		now := s.nowMillis()
 		switch action {
 		case "discard", "keep":
 		case "retry":
-			replacement, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks (revision, workflow, project, inputs, signature) VALUES (?, ?, ?, ?, '') RETURNING `+taskColumns, task.Revision, task.Workflow, task.Project, task.Inputs))
+			replacement, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks
+				(revision_id, workflow, project, inputs, signature, source, parent_task_id, created_at)
+				VALUES (?, ?, ?, ?, ?, 'recovery', ?, ?) RETURNING `+taskReturning,
+				task.Revision, task.Workflow, task.Project, string(task.Inputs), signature, taskNum, now))
 			if err != nil {
 				return err
 			}
-			if err := recordFields(ctx, tx, replacement, tasks.EventKind(tasks.Queued), map[string]string{"source": "recovery/" + id}); err != nil {
+			if err := recordFields(ctx, tx, replacement.Seq, 0, replacement.Step, tasks.EventKind(tasks.Queued), map[string]string{"source": "recovery/" + id}, now); err != nil {
 				return err
 			}
 			fields["task_id"] = replacement.ID
 		default:
 			return fmt.Errorf("%w: unknown recovery action", storage.ErrConflict)
 		}
-		if err := recordFields(ctx, tx, task, tasks.EventKind("recovery_"+map[string]string{"discard": "discarded", "keep": "kept", "retry": "retried"}[action]), fields); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET reconciled_at = ? WHERE id = ?", now, taskNum); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, task, tasks.EventKind("reconciled"), map[string]string{"action": action})
+		if err := recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind("recovery_"+map[string]string{"discard": "discarded", "keep": "kept", "retry": "retried"}[action]), fields, now); err != nil {
+			return err
+		}
+		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind("reconciled"), map[string]string{"action": action}, now)
 	})
 	return replacement, err
 }
@@ -56,20 +68,22 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 // ResumeRecovery guards dispatch against unresolved interruptions in the same transaction.
 func (s *Store) ResumeRecovery(ctx context.Context, force bool) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		var id string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE status = 'interrupted' AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = tasks.id AND kind = 'reconciled') ORDER BY seq LIMIT 1`).Scan(&id)
+		var taskNum int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY id LIMIT 1`).Scan(&taskNum)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if id != "" && !force {
+		if err == nil && !force {
+			id := formatID(taskPrefix, taskNum)
 			return fmt.Errorf("%w: task %s requires recovery: goworker recover discard %s, goworker recover keep %s, or goworker recover retry %s", storage.ErrConflict, id, id, id, id)
 		}
+		now := s.nowMillis()
 		if force {
-			if err := record(ctx, tx, tasks.Task{}, tasks.EventKind("resume_forced"), nil); err != nil {
+			if err := record(ctx, tx, 0, 0, 0, tasks.EventKind("resume_forced"), nil, now); err != nil {
 				return err
 			}
 		}
-		result, err := tx.ExecContext(ctx, "UPDATE hub SET paused = 0 WHERE paused = 1")
+		result, err := tx.ExecContext(ctx, "UPDATE hub_state SET paused = 0, updated_at = ? WHERE paused = 1", now)
 		if err != nil {
 			return err
 		}
@@ -78,7 +92,7 @@ func (s *Store) ResumeRecovery(ctx context.Context, force bool) error {
 			return err
 		}
 		if changed != 0 {
-			return record(ctx, tx, tasks.Task{}, tasks.HubResumed, nil)
+			return record(ctx, tx, 0, 0, 0, tasks.HubResumed, nil, now)
 		}
 		return nil
 	})

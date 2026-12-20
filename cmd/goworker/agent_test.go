@@ -187,7 +187,7 @@ func startAgentTestDaemon(t *testing.T) (socketPath, tokenFile, taskID string, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`)})
+	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}

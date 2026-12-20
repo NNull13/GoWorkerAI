@@ -42,7 +42,7 @@ func TestEventsLongPollWakesAfterCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := db.Submit(t.Context(), revision.ID, storage.Request{Workflow: "test", Project: "repo"})
+	task, err := db.Submit(t.Context(), revision.ID, storage.Request{Workflow: "test", Project: "repo", Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, err := db.Submit(ctx, revision.ID, storage.Request{Project: "repo", Workflow: "test"}); err != nil {
+		if _, err := db.Submit(ctx, revision.ID, storage.Request{Project: "repo", Workflow: "test", Signature: testSignature}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -10,33 +10,63 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-// RecordUsage stores what an attempt consumed, once per attempt.
+// RecordUsage appends one step_usage row for an attempt. Rows without profile or
+// provider are skipped so attempts that never ran an agent step still finish cleanly.
 func (s *Store) RecordUsage(ctx context.Context, id, attempt string, usage storage.AttemptUsage) error {
+	if usage.Profile == "" || usage.Provider == "" {
+		return nil
+	}
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	attemptNum, err := parseID(attemptPrefix, attempt)
+	if err != nil {
+		return fmt.Errorf("%w: attempt does not belong to task %s", storage.ErrConflict, id)
+	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		var ordinal int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM attempts
-			WHERE task_id = ? AND rowid <= (SELECT rowid FROM attempts WHERE id = ? AND task_id = ?)`,
-			id, attempt, id).Scan(&ordinal); err != nil {
+		var step int
+		if err := tx.QueryRowContext(ctx, `SELECT t.step FROM attempts a
+			JOIN tasks t ON t.id = a.task_id
+			WHERE a.id = ? AND a.task_id = ?`, attemptNum, taskNum).Scan(&step); err != nil {
+			if err == sql.ErrNoRows {
+				return fmt.Errorf("%w: attempt does not belong to task %s", storage.ErrConflict, id)
+			}
 			return err
 		}
-		if ordinal == 0 {
-			return fmt.Errorf("%w: attempt does not belong to task %s", storage.ErrConflict, id)
+		var seq int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM step_usage WHERE attempt_id = ?`, attemptNum).Scan(&seq); err != nil {
+			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO usage
-			(task_id, attempt, profile, provider, started_at, duration_ms,
-			 tokens_in, tokens_out, cached, reasoning, cost_micro_usd)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, ordinal, usage.Profile, usage.Provider, usage.StartedAt.UnixNano(), usage.Duration.Milliseconds(),
+		durationMS := max(int64(0), usage.Duration.Milliseconds())
+		stepID := fmt.Sprintf("step_%d", step)
+		_, err := tx.ExecContext(ctx, `INSERT INTO step_usage
+			(attempt_id, seq, task_id, step, step_id, member, profile, provider,
+			 started_at, duration_ms, tokens_in, tokens_out, cached, reasoning, cost_micro_usd)
+			VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			attemptNum, seq, taskNum, step, stepID, usage.Profile, usage.Provider,
+			usage.StartedAt.UTC().UnixMilli(), durationMS,
 			usage.TokensIn, usage.TokensOut, usage.Cached, usage.Reasoning, usage.CostMicroUSD)
 		return err
 	})
 }
 
-// UsageSince returns attempts that started at or after since, oldest first.
+// UsageSince returns usage aggregated per (task, attempt_no, profile, provider)
+// for rows that started at or after since, oldest first. Unknown counts stay nil.
 func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.AttemptUsage, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT task_id, attempt, profile, provider, started_at, duration_ms,
-		tokens_in, tokens_out, cached, reasoning, cost_micro_usd
-		FROM usage WHERE started_at >= ? ORDER BY started_at, task_id, attempt`, since.UnixNano())
+	rows, err := s.readDB.QueryContext(ctx, `SELECT u.task_id, a.attempt_no, u.profile, u.provider,
+		MIN(u.started_at) AS started_at,
+		SUM(u.duration_ms) AS duration_ms,
+		CASE WHEN COUNT(u.tokens_in) > 0 THEN SUM(u.tokens_in) ELSE NULL END,
+		CASE WHEN COUNT(u.tokens_out) > 0 THEN SUM(u.tokens_out) ELSE NULL END,
+		CASE WHEN COUNT(u.cached) > 0 THEN SUM(u.cached) ELSE NULL END,
+		CASE WHEN COUNT(u.reasoning) > 0 THEN SUM(u.reasoning) ELSE NULL END,
+		CASE WHEN COUNT(u.cost_micro_usd) > 0 THEN SUM(u.cost_micro_usd) ELSE NULL END
+		FROM step_usage u
+		JOIN attempts a ON a.id = u.attempt_id
+		WHERE u.started_at >= ?
+		GROUP BY u.task_id, a.attempt_no, u.profile, u.provider
+		ORDER BY started_at, u.task_id, a.attempt_no`, since.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -44,13 +74,15 @@ func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.Atte
 	out := []storage.AttemptUsage{}
 	for rows.Next() {
 		var u storage.AttemptUsage
+		var taskNum int64
 		var started, duration int64
 		var in, outTokens, cached, reasoning, cost sql.NullInt64
-		if err := rows.Scan(&u.TaskID, &u.Attempt, &u.Profile, &u.Provider, &started, &duration,
+		if err := rows.Scan(&taskNum, &u.Attempt, &u.Profile, &u.Provider, &started, &duration,
 			&in, &outTokens, &cached, &reasoning, &cost); err != nil {
 			return nil, err
 		}
-		u.StartedAt = time.Unix(0, started).UTC()
+		u.TaskID = formatID(taskPrefix, taskNum)
+		u.StartedAt = time.UnixMilli(started).UTC()
 		u.Duration = time.Duration(duration) * time.Millisecond
 		u.TokensIn, u.TokensOut, u.Cached = nullable(in), nullable(outTokens), nullable(cached)
 		u.Reasoning, u.CostMicroUSD = nullable(reasoning), nullable(cost)
@@ -68,31 +100,43 @@ func nullable(v sql.NullInt64) *int64 {
 
 // PauseQuota closes the attempt and holds the task until resumeAt.
 func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	attemptNum, err := parseID(attemptPrefix, attempt)
+	if err != nil {
+		return fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		task, err := ownedTask(ctx, tx, id, attempt)
+		task, err := ownedTask(ctx, tx, taskNum, attemptNum)
 		if err != nil {
 			return err
 		}
 		if task.Status == tasks.Cancelling {
-			return finish(ctx, tx, task, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
+			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
 		}
-		if err := closeAttempt(ctx, tx, task, tasks.PausedQuota); err != nil {
+		now := s.nowMillis()
+		if _, err := tx.ExecContext(ctx, "DELETE FROM slots WHERE task_id = ?", taskNum); err != nil {
+			return err
+		}
+		if err := closeAttempt(ctx, tx, attemptNum, tasks.PausedQuota, now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks
-			SET status = 'paused_quota', attempt_id = NULL, reason = ?, resume_at = ?, session_id = NULLIF(?, '')
-			WHERE id = ?`, reason, resumeAt.UnixNano(), session, id); err != nil {
+			SET status = 'paused_quota', reason = ?, resume_at = ?, provider_session = NULLIF(?, '')
+			WHERE id = ?`, reason, resumeAt.UTC().UnixMilli(), session, taskNum); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, task, tasks.EventKind(tasks.PausedQuota), map[string]string{
+		return recordFields(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.PausedQuota), map[string]string{
 			"attempt_id": attempt, "reason": reason, "resume_at": resumeAt.UTC().Format(time.RFC3339),
-		})
+		}, now)
 	})
 }
 
 // DuePaused returns paused_quota tasks whose resume time has come, oldest first.
 func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error) {
-	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks INDEXED BY task_due_paused WHERE status = 'paused_quota' AND resume_at <= ? ORDER BY seq", now.UnixNano())
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks t INDEXED BY tasks_due_paused LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused_quota' AND t.resume_at <= ? ORDER BY t.resume_at, t.id", now.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -110,31 +154,39 @@ func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, err
 
 // Requeue puts a paused_quota task back in the queue, keeping its session and step.
 func (s *Store) Requeue(ctx context.Context, id string) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		task, err := getTask(ctx, tx, id)
+		task, err := getTask(ctx, tx, taskNum)
 		if err != nil {
 			return err
 		}
 		if task.Status != tasks.PausedQuota {
 			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'queued', reason = '', resume_at = NULL WHERE id = ?", id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'queued', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
 			return err
 		}
-		return record(ctx, tx, task, tasks.EventKind(tasks.Queued), nil)
+		return record(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Queued), nil, s.nowMillis())
 	})
 }
 
 // FailPaused ends a paused_quota task as failed.
 func (s *Store) FailPaused(ctx context.Context, id, reason string) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
 	return s.write(ctx, func(tx *sql.Tx) error {
-		task, err := getTask(ctx, tx, id)
+		task, err := getTask(ctx, tx, taskNum)
 		if err != nil {
 			return err
 		}
 		if task.Status != tasks.PausedQuota {
 			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
 		}
-		return finish(ctx, tx, task, tasks.Failed, reason, tasks.Delivery{})
+		return s.finish(ctx, tx, task, 0, tasks.Failed, reason, tasks.Delivery{})
 	})
 }

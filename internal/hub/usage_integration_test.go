@@ -212,7 +212,7 @@ func TestUsageReportKeepsUnknownDistinctAndClampsDays(t *testing.T) {
 	rev, _ := db.Active(t.Context())
 	record := func(started time.Time, in, cost *int64) {
 		t.Helper()
-		if _, err := db.Submit(t.Context(), rev.ID, storage.Request{Workflow: "w", Project: "p"}); err != nil {
+		if _, err := db.Submit(t.Context(), rev.ID, storage.Request{Workflow: "w", Project: "p", Signature: testSignature}); err != nil {
 			t.Fatal(err)
 		}
 		task, err := db.Claim(t.Context())

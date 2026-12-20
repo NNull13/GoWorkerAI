@@ -2,11 +2,11 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,13 +15,18 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
+func testHash(label string) string {
+	sum := sha256.Sum256([]byte(label))
+	return hex.EncodeToString(sum[:])
+}
+
 func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "run store?#.sqlite")
 	left := openTestStore(t, path)
 	right := openTestStore(t, path)
-	initial := publishTestRevision(t, left, "none", "initial")
-	request := storage.Request{Workflow: "demo", Project: "sandbox", Key: "one", Signature: "original"}
+	initial := publishTestRevision(t, left, "none", `{"v":"initial"}`)
+	request := storage.Request{Workflow: "demo", Project: "sandbox", Key: "one", Signature: testHash("original")}
 	first, err := left.Submit(ctx, initial.ID, request)
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +35,7 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 	results := make(chan error, 2)
 	for i, s := range []*Store{left, right} {
 		go func() {
-			snapshots := []string{"left", "right"}
+			snapshots := []string{`{"v":"left"}`, `{"v":"right"}`}
 			_, err := s.Publish(ctx, initial.ID, []byte(snapshots[i]))
 			results <- err
 		}()
@@ -44,14 +49,14 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	old, err := right.Revision(ctx, initial.ID)
-	if err != nil || string(old.Data) != "initial" {
+	if err != nil || string(old.Data) != `{"v":"initial"}` {
 		t.Fatalf("original revision = %+v, %v", old, err)
 	}
 	duplicate, err := right.Submit(ctx, "unused", request)
 	if err != nil || duplicate.ID != first.ID || duplicate.Revision != initial.ID || !duplicate.Deduplicated {
 		t.Fatalf("duplicate = %+v, %v", duplicate, err)
 	}
-	request.Signature = "changed"
+	request.Signature = testHash("changed")
 	if _, err := left.Submit(ctx, current.ID, request); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("changed request error = %v", err)
 	}
@@ -98,7 +103,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	s := openTestStore(t, path)
-	revision := publishTestRevision(t, s, "none", "initial")
+	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
 	first := submitTestTask(t, s, revision)
 	second := submitTestTask(t, s, revision)
 	running, err := s.Claim(ctx)
@@ -108,8 +113,9 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if err := s.Advance(ctx, first.ID, running.AttemptID, json.RawMessage(`{"artifact":"one"}`)); err != nil {
 		t.Fatal(err)
 	}
-	expires := time.Now().Add(time.Hour)
-	if err := s.PauseApproval(ctx, first.ID, running.AttemptID, storage.Gate{Hash: "test-hash", Subject: json.RawMessage(`{"review":1}`), Expires: expires}); err != nil {
+	expires := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	gateHash := testHash("test-hash")
+	if err := s.PauseApproval(ctx, first.ID, running.AttemptID, storage.Gate{Hash: gateHash, Subject: json.RawMessage(`{"review":1}`), Expires: expires}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -131,13 +137,13 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 		!approval.Expires.Equal(expires) || string(approval.Subject) != `{"review":1}` {
 		t.Fatalf("unexpected approval %+v", approval)
 	}
-	if _, err := s.Decide(ctx, approval.ID, "wrong-hash", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
+	if _, err := s.Decide(ctx, approval.ID, testHash("wrong-hash"), tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("wrong hash decision = %v", err)
 	}
 	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Decision("unknown"), ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("invalid decision error = %v", err)
 	}
-	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, ""); err != nil {
+	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, "looks good"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Reject, ""); !errors.Is(err, storage.ErrConflict) {
@@ -187,7 +193,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 func TestCancelExpireAndSupersede(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "initial")
+	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
 	cancelled := submitTestTask(t, s, revision)
 	if err := s.Cancel(ctx, cancelled.ID); err != nil {
 		t.Fatal(err)
@@ -214,25 +220,27 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err != nil || task.ID != waiting.ID {
 		t.Fatalf("claim = %+v, %v", task, err)
 	}
-	now := time.Now()
-	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: "old", Subject: json.RawMessage(`{}`), Expires: now.Add(time.Hour)}); err != nil {
+	now := time.Now().Truncate(time.Millisecond)
+	oldHash := testHash("old")
+	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: oldHash, Subject: json.RawMessage(`{}`), Expires: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := s.Approvals(ctx)
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("pending = %+v, %v", pending, err)
 	}
-	if err := s.Supersede(ctx, pending[0].ID, "old"); err != nil {
+	if err := s.Supersede(ctx, pending[0].ID, oldHash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Decide(ctx, pending[0].ID, "old", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
+	if _, err := s.Decide(ctx, pending[0].ID, oldHash, tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("superseded decision = %v", err)
 	}
 	task, err = s.Claim(ctx)
 	if err != nil || task.ID != waiting.ID || task.Step != 0 {
 		t.Fatalf("claim superseded gate = %+v, %v", task, err)
 	}
-	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: "new", Subject: json.RawMessage(`{}`), Expires: now}); err != nil {
+	newHash := testHash("new")
+	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: newHash, Subject: json.RawMessage(`{}`), Expires: now}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Expire(ctx, now); err != nil {
@@ -252,7 +260,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 func TestInterruptedTransitionRollsBackWithoutAudit(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "initial")
+	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {
@@ -288,67 +296,6 @@ func TestInterruptedTransitionRollsBackWithoutAudit(t *testing.T) {
 	}
 }
 
-func TestDeliveryPersistsAcrossMigrationAndReopen(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "old.sqlite")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.ExecContext(ctx, schema+`
-		PRAGMA user_version = 1;
-		INSERT INTO revisions (id, data, created_at) VALUES ('old', CAST('{}' AS BLOB), 0);
-		UPDATE hub SET revision = 'old';
-		INSERT INTO tasks (revision, workflow, project, inputs, signature, status)
-		VALUES ('old', 'demo', 'sandbox', CAST('{}' AS BLOB), '', 'succeeded');
-	`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s := openTestStore(t, path)
-	revision, err := s.Active(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	submitTestTask(t, s, revision)
-	delivered, err := s.Claim(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := tasks.Delivery{Branch: "goworker/" + delivered.ID, Commit: "0123456789abcdef"}
-	if err := s.Finish(ctx, delivered.ID, delivered.AttemptID, tasks.Succeeded, "", want); err != nil {
-		t.Fatal(err)
-	}
-	submitTestTask(t, s, revision)
-	empty, err := s.Claim(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Finish(ctx, empty.ID, empty.AttemptID, tasks.Succeeded, "no changes to deliver", tasks.Delivery{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s = openTestStore(t, path)
-	listed, err := s.List(ctx)
-	if err != nil || len(listed) != 3 {
-		t.Fatalf("reopened tasks = %+v, %v", listed, err)
-	}
-	if listed[0].ID != "t_0001" || listed[0].Status != tasks.Succeeded || listed[0].Delivery != nil {
-		t.Errorf("migrated task = %+v", listed[0])
-	}
-	if task := listed[1]; task.ID != delivered.ID || task.Status != tasks.Succeeded || task.Delivery == nil || *task.Delivery != want {
-		t.Errorf("delivered task = %+v, delivery = %+v", task, task.Delivery)
-	}
-	if task := listed[2]; task.ID != empty.ID || task.Status != tasks.Succeeded || task.Delivery != nil || task.Reason != "no changes to deliver" {
-		t.Errorf("unchanged task = %+v", task)
-	}
-}
-
 func openTestStore(t *testing.T, path string) *Store {
 	t.Helper()
 	s, err := Open(path)
@@ -375,7 +322,11 @@ func submitTestTask(t *testing.T, s *Store, revision tasks.Revision) tasks.Task 
 
 func submitProjectTask(t *testing.T, s *Store, revision tasks.Revision, project string) tasks.Task {
 	t.Helper()
-	task, err := s.Submit(context.Background(), revision.ID, storage.Request{Workflow: "demo", Project: project})
+	task, err := s.Submit(context.Background(), revision.ID, storage.Request{
+		Workflow:  "demo",
+		Project:   project,
+		Signature: testHash(project + ":demo"),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,12 +348,12 @@ func TestNoOpOperationsDoNotNotifyCommitSubscribers(t *testing.T) {
 	var notifications int
 	s.SetCommitNotifier(func() { notifications++ })
 
-	revision := publishTestRevision(t, s, "none", "initial")
+	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
 	if notifications != 1 {
 		t.Fatalf("notifications after publish = %d, want 1", notifications)
 	}
 
-	req := storage.Request{Workflow: "demo", Project: "sandbox", Key: "idem", Signature: "sig-1"}
+	req := storage.Request{Workflow: "demo", Project: "sandbox", Key: "idem", Signature: testHash("sig-1")}
 	first, err := s.Submit(ctx, revision.ID, req)
 	if err != nil {
 		t.Fatal(err)
@@ -443,64 +394,15 @@ func TestNoOpOperationsDoNotNotifyCommitSubscribers(t *testing.T) {
 	}
 }
 
-func TestAuditFixesMigrationAndPlans(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "v5.sqlite")
-	v4Store(t, path)
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = raw.ExecContext(ctx, migrateV5); err != nil {
-		t.Fatal(err)
-	}
-	raw.Close()
-	s := openTestStore(t, path)
-	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 6 {
-		t.Fatalf("version %d: %v", version, err)
-	}
-	plans := []struct {
-		query, index string
-		args         []any
-	}{
-		{"SELECT " + approvalColumns + " FROM approvals WHERE id = ?", "approval_gate", []any{"ap_0002"}},
-		{"SELECT COUNT(*) FROM attempts WHERE task_id = ?", "attempt_task", []any{"t_0001"}},
-		{"SELECT " + approvalColumns + " FROM approvals WHERE state = 'pending' AND expires_at <= ?", "approval_expiry", []any{int64(10)}},
-		{"SELECT " + taskColumns + " FROM tasks INDEXED BY task_due_paused WHERE status = 'paused_quota' AND resume_at <= ? ORDER BY seq", "task_due_paused", []any{int64(10)}},
-	}
-	for _, p := range plans {
-		rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+p.query, p.args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := false
-		for rows.Next() {
-			var a, b, c int
-			var detail string
-			if err := rows.Scan(&a, &b, &c, &detail); err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(detail, p.index) {
-				found = true
-			}
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		rows.Close()
-		if !found {
-			t.Errorf("plan does not use %s", p.index)
-		}
-	}
-}
-
 func TestAuditFixesLimitsAndReadPool(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, filepath.Join(t.TempDir(), "db.sqlite"))
 	rev := publishTestRevision(t, s, "none", "{}")
-	if _, err := s.Submit(ctx, rev.ID, storage.Request{Inputs: make([]byte, (128<<10)+1)}); err == nil {
+	if _, err := s.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "p", Signature: testHash("x"), Inputs: make([]byte, (128<<10)+1)}); err == nil {
 		t.Fatal("oversized inputs accepted")
+	}
+	if _, err := s.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "p", Signature: testHash("x"), Key: string(make([]byte, 129))}); err == nil {
+		t.Fatal("oversized request_key accepted")
 	}
 	task := submitTestTask(t, s, rev)
 	task, err := s.Claim(ctx)
@@ -510,7 +412,7 @@ func TestAuditFixesLimitsAndReadPool(t *testing.T) {
 	if err = s.Advance(ctx, task.ID, task.AttemptID, make([]byte, (64<<10)+1)); err == nil {
 		t.Fatal("oversized evidence accepted")
 	}
-	if err = s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Subject: make([]byte, (256<<10)+1)}); err == nil {
+	if err = s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: testHash("g"), Subject: make([]byte, (256<<10)+1), Expires: time.Now().Add(time.Minute)}); err == nil {
 		t.Fatal("oversized subject accepted")
 	}
 	if _, err = s.readDB.ExecContext(ctx, "DELETE FROM tasks"); err == nil {
@@ -530,7 +432,7 @@ func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
 	task := claimTestTask(t, s)
-	now := time.Unix(100, 0)
+	now := time.Unix(100, 0).UTC()
 	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, now, "session", "quota"); err != nil {
 		t.Fatal(err)
 	}
@@ -562,14 +464,15 @@ func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
 	if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: "h", Subject: json.RawMessage(`{}`), Expires: now.Add(time.Minute), MaxRevisions: 2}); err != nil {
+	h := testHash("h")
+	if err = s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: h, Subject: json.RawMessage(`{}`), Expires: now.Add(time.Minute), MaxRevisions: 2}); err != nil {
 		t.Fatal(err)
 	}
 	approvals, err := s.Approvals(ctx)
 	if err != nil || len(approvals) != 1 {
 		t.Fatalf("approvals %v %v", approvals, err)
 	}
-	if _, err = s.RequestChanges(ctx, approvals[0].ID, "h", "feedback", 0); err != nil {
+	if _, err = s.RequestChanges(ctx, approvals[0].ID, h, "feedback", 0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -580,23 +483,49 @@ func TestAuditFixesRecoverAndExpireAll(t *testing.T) {
 	rev := publishTestRevision(t, s, "none", "{}")
 	a := submitProjectTask(t, s, rev, "a")
 	b := submitProjectTask(t, s, rev, "b")
-	if _, err := s.db.ExecContext(ctx, `DROP INDEX one_running_task; INSERT INTO attempts VALUES ('a', ?, 0, 1, NULL, NULL), ('b', ?, 0, 1, NULL, NULL); UPDATE tasks SET status='running', attempt_id=CASE id WHEN ? THEN 'a' ELSE 'b' END`, a.ID, b.ID, a.ID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE hub_state SET max_slots = 2`); err != nil {
 		t.Fatal(err)
+	}
+	ca, err := s.Claim(ctx)
+	if err != nil || ca.ID != a.ID {
+		t.Fatalf("claim a = %+v, %v", ca, err)
+	}
+	cb, err := s.Claim(ctx)
+	if err != nil || cb.ID != b.ID {
+		t.Fatalf("claim b = %+v, %v", cb, err)
 	}
 	if err := s.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, s, a.ID, tasks.Interrupted)
 	assertStatus(t, s, b.ID, tasks.Interrupted)
-	if _, err := s.db.ExecContext(ctx, `UPDATE tasks SET status='awaiting_approval'; INSERT INTO approvals (task_id,attempt_id,step,subject_hash,subject,expires_at) VALUES (?, 'a', 0, 'a', x'7b7d', 1), (?, 'b', 0, 'b', x'7b7d', 1)`, a.ID, b.ID); err != nil {
+
+	c := submitProjectTask(t, s, rev, "c")
+	d := submitProjectTask(t, s, rev, "d")
+	if err := s.Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Expire(ctx, time.Unix(2, 0)); err != nil {
+	cc, err := s.Claim(ctx)
+	if err != nil || cc.ID != c.ID {
+		t.Fatalf("claim c = %+v, %v", cc, err)
+	}
+	cd, err := s.Claim(ctx)
+	if err != nil || cd.ID != d.ID {
+		t.Fatalf("claim d = %+v, %v", cd, err)
+	}
+	expires := time.Unix(1, 0).UTC()
+	if err := s.PauseApproval(ctx, c.ID, cc.AttemptID, storage.Gate{Hash: testHash("c"), Subject: json.RawMessage(`{}`), Expires: expires}); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, s, a.ID, tasks.Failed)
-	assertStatus(t, s, b.ID, tasks.Failed)
-	for _, id := range []string{a.ID, b.ID} {
+	if err := s.PauseApproval(ctx, d.ID, cd.AttemptID, storage.Gate{Hash: testHash("d"), Subject: json.RawMessage(`{}`), Expires: expires}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Expire(ctx, time.Unix(2, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, s, c.ID, tasks.Failed)
+	assertStatus(t, s, d.ID, tasks.Failed)
+	for _, id := range []string{c.ID, d.ID} {
 		events, err := s.Events(ctx, id, tasks.ApprovalExpired)
 		if err != nil || len(events) != 1 {
 			t.Fatalf("%s events %v %v", id, events, err)

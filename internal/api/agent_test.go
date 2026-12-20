@@ -94,7 +94,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	}
 	defer db.Close()
 
-	gate := gateAgent{started: make(chan agents.Step, 1), release: make(chan struct{})}
+	gate := gateAgent{started: make(chan agents.Step, 8), release: make(chan struct{})}
 	h := hub.New(hub.Deps{
 		StateDir:   stateDir,
 		SocketPath: filepath.Join(stateDir, "hub.sock"),
@@ -124,7 +124,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`)})
+	other, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature})
 	if err != nil {
 		t.Fatal(err)
 	}
