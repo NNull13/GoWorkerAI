@@ -27,26 +27,57 @@
           <div class="stat"><dt>Pending approvals</dt><dd id="approval-count"></dd><dd class="stat-note" id="approval-note"></dd></div>
         </dl>
 
+        <details class="submit-panel panel" open>
+          <summary>Submit work</summary>
+          <p class="empty" id="submit-empty" hidden>Publish a configuration to submit work.</p>
+          <form id="submit-form" hidden>
+            <div class="submit-selectors">
+              <label class="form-field"><span>Workflow</span><select id="submit-workflow"></select></label>
+              <label class="form-field"><span>Project</span><select id="submit-project"></select></label>
+              <label class="form-field"><span>Idempotency key (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <div id="submit-inputs" class="submit-fields"></div>
+            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button">Submit task</button><p id="submit-feedback" role="status"></p></div>
+          </form>
+        </details>
+
+        <p id="action-feedback" class="action-feedback" role="status" aria-live="polite" hidden></p>
         <div class="workspace-grid">
+          <aside class="work-lists">
           <nav class="queue panel" aria-labelledby="queue-heading">
             <div class="queue-heading"><h2 id="queue-heading">Task queue</h2><p id="task-count"></p></div>
             <ol id="task-list" class="task-list"></ol>
             <p class="empty queue-empty" id="queue-empty" hidden>No tasks in this snapshot.</p>
           </nav>
+          <nav class="queue panel" aria-labelledby="inbox-heading">
+            <div class="queue-heading"><h2 id="inbox-heading">Approval inbox</h2></div>
+            <ol id="approval-inbox" class="task-list"></ol>
+            <p class="empty queue-empty" id="inbox-empty" hidden>No pending approvals.</p>
+          </nav>
+          </aside>
 
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
               <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden>Cancel task</button></div>
-              <p id="action-feedback" class="action-feedback" role="status" aria-live="polite" hidden></p>
               <dl id="task-meta" class="task-meta"></dl>
               <p id="task-reason" class="task-reason" hidden></p>
+              <div id="failed-step"></div>
+              <div class="task-delivery" id="task-delivery" hidden>
+                <span>Delivered branch</span> <code id="delivery-branch"></code>
+                <button type="button" id="copy-checkout" class="action-button">Copy checkout command</button>
+              </div>
             </header>
             <div class="task-body">
               <section class="timeline-section" aria-labelledby="timeline-heading">
-                <div class="section-heading"><h3 id="timeline-heading">Event timeline</h3><span id="event-count"></span></div>
-                <ol class="timeline" id="event-list"></ol>
-                <p class="empty" id="events-empty" hidden>No events recorded for this task.</p>
+                <div class="section-heading"><h3 id="timeline-heading">Agent transcript</h3></div>
+                <ol class="transcript" id="transcript-list" tabindex="0" aria-label="Agent transcript"></ol>
+                <p class="empty" id="transcript-empty">No agent output yet.</p>
+                <details class="audit">
+                  <summary>Event timeline <span id="event-count"></span></summary>
+                  <ol class="timeline" id="event-list"></ol>
+                  <p class="empty" id="events-empty" hidden>No events recorded for this task.</p>
+                </details>
               </section>
               <section class="approval-section" aria-labelledby="approval-heading">
                 <div class="section-heading"><h3 id="approval-heading">Approval</h3><span id="approval-status"></span></div>

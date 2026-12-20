@@ -6,47 +6,35 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
 )
 
-// The desktop view uses one coherent snapshot. Its task, event and approval
-// resources follow the control socket shapes.
+// A snapshot holds current state. Event history is served by the feed.
 type snapshot struct {
-	Mode      string             `json:"mode"`
-	At        time.Time          `json:"at"`
-	Hub       hub                `json:"hub"`
-	Tasks     []task             `json:"tasks"`
-	Events    map[string][]event `json:"events"`
-	Approvals []approval         `json:"approvals"`
-}
-
-// hub is daemon-wide state. The control socket does not report the pause flag,
-// so Paused is inferred from interrupted tasks (see clientBackend.Snapshot).
-type hub struct {
-	Paused   bool   `json:"paused"`
-	Revision string `json:"revision"`
+	Mode      string                  `json:"mode"`
+	At        time.Time               `json:"at"`
+	Hub       client.HubStatus        `json:"hub"`
+	Tasks     []task                  `json:"tasks"`
+	Approvals []approval              `json:"approvals"`
+	Workflows map[string]workflowForm `json:"workflows"`
 }
 
 type task struct {
-	ID           string          `json:"id"`
-	Seq          int64           `json:"seq"`
-	Revision     string          `json:"revision"`
-	Workflow     string          `json:"workflow"`
-	Project      string          `json:"project"`
-	Inputs       json.RawMessage `json:"inputs"`
-	Status       string          `json:"status"`
-	Step         int             `json:"step"`
-	AttemptID    string          `json:"attempt_id,omitempty"`
-	Reason       string          `json:"reason,omitempty"`
-	Deduplicated bool            `json:"deduplicated"`
-}
-
-type event struct {
-	Seq  int64           `json:"seq"`
-	Kind string          `json:"kind"`
-	Step int             `json:"step"`
-	Data json.RawMessage `json:"data"`
-	At   time.Time       `json:"at"`
+	ID           string           `json:"id"`
+	Seq          int64            `json:"seq"`
+	Revision     string           `json:"revision"`
+	Workflow     string           `json:"workflow"`
+	Project      string           `json:"project"`
+	Inputs       json.RawMessage  `json:"inputs"`
+	Status       string           `json:"status"`
+	Step         int              `json:"step"`
+	AttemptID    string           `json:"attempt_id,omitempty"`
+	Reason       string           `json:"reason,omitempty"`
+	Delivery     *client.Delivery `json:"delivery,omitempty"`
+	Deduplicated bool             `json:"deduplicated"`
 }
 
 type approval struct {
@@ -70,6 +58,7 @@ type approvalDecision struct {
 type apiError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Path    string `json:"path,omitempty"`
 	status  int
 }
 
@@ -79,12 +68,17 @@ func (e *apiError) Error() string {
 
 type backend interface {
 	Snapshot(context.Context) (snapshot, error)
+	Feed(context.Context, int64) (client.EventsPage, error)
+	Submit(context.Context, client.SubmitTaskRequest) (task, error)
+	Approval(context.Context, string) (approvalDetail, error)
+	TaskCheck(context.Context, string) (checkResult, error)
+	CheckoutCommand(context.Context, string) (string, error)
 	DecideApproval(context.Context, approvalDecision) error
 	CancelTask(context.Context, string) error
 	ResumeHub(context.Context) error
 }
 
-func newAssetHandler(assets http.Handler, data backend) http.Handler {
+func newAssetHandler(assets http.Handler, data backend, copyText func(string) bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /snapshot.json", func(w http.ResponseWriter, r *http.Request) {
 		view, err := data.Snapshot(r.Context())
@@ -97,6 +91,38 @@ func newAssetHandler(assets http.Handler, data backend) http.Handler {
 	mux.HandleFunc("/snapshot.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	})
+	mux.HandleFunc("GET /api/feed", func(w http.ResponseWriter, r *http.Request) {
+		after, err := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		if err != nil || after < 0 {
+			writeResult(w, nil, &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "after must be a nonnegative sequence"})
+			return
+		}
+		page, err := data.Feed(r.Context(), after)
+		writeResult(w, page, err)
+	})
+	mux.HandleFunc("POST /tasks", func(w http.ResponseWriter, r *http.Request) {
+		var request client.SubmitTaskRequest
+		if !decodeJSON(w, r, &request, client.MaxSubmitTaskBytes) {
+			return
+		}
+		value, err := data.Submit(r.Context(), request)
+		writeResult(w, value, err)
+	})
+	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
+		detail, err := data.Approval(r.Context(), r.PathValue("id"))
+		writeResult(w, detail, err)
+	})
+	mux.HandleFunc("GET /tasks/{id}/check", func(w http.ResponseWriter, r *http.Request) {
+		check, err := data.TaskCheck(r.Context(), r.PathValue("id"))
+		writeResult(w, check, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/copy-checkout", func(w http.ResponseWriter, r *http.Request) {
+		command, err := data.CheckoutCommand(r.Context(), r.PathValue("id"))
+		if err == nil && (copyText == nil || !copyText(command)) {
+			err = &apiError{status: http.StatusInternalServerError, Code: "CLIPBOARD_UNAVAILABLE", Message: "could not copy the checkout command"}
+		}
+		writeResult(w, map[string]bool{"copied": err == nil}, err)
 	})
 	mux.HandleFunc("POST /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var decision approvalDecision

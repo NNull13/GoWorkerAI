@@ -1,0 +1,273 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+type approvalDetail struct {
+	Approval        approval        `json:"approval"`
+	Files           []diffFile      `json:"files"`
+	DiffUnavailable bool            `json:"diff_unavailable,omitempty"`
+	Summary         string          `json:"summary,omitempty"`
+	Usage           json.RawMessage `json:"usage,omitempty"`
+	Checks          []checkResult   `json:"checks"`
+}
+
+type checkResult struct {
+	Step   string `json:"step,omitempty"`
+	Status string `json:"status,omitempty"`
+	Output string `json:"output,omitempty"`
+}
+
+type diffFile struct {
+	Path  string `json:"path"`
+	Patch string `json:"patch"`
+}
+
+type stepEvidence struct {
+	Step   string `json:"step"`
+	Report string `json:"report"`
+	Output string `json:"output"`
+}
+
+func (b *clientBackend) Approval(ctx context.Context, id string) (approvalDetail, error) {
+	value, err := b.api.GetApproval(ctx, id)
+	if err != nil {
+		return approvalDetail{}, b.mapError(err)
+	}
+	task, err := b.api.GetTask(ctx, value.TaskID)
+	if err != nil {
+		return approvalDetail{}, b.mapError(err)
+	}
+	events, err := b.api.TaskEvents(ctx, task.ID)
+	if err != nil {
+		return approvalDetail{}, b.mapError(err)
+	}
+	cfg, err := b.config(ctx)
+	if err != nil {
+		return approvalDetail{}, err
+	}
+	var subject struct {
+		Evidence []stepEvidence `json:"evidence"`
+	}
+	if err := json.Unmarshal(value.Subject, &subject); err != nil {
+		return approvalDetail{}, errors.New("could not read the approval subject")
+	}
+	out := approvalDetail{Approval: viewApproval(value)}
+	if n := len(subject.Evidence); n > 0 {
+		// Step reports are cumulative. The last report is bound to the gate snapshot.
+		last := subject.Evidence[n-1]
+		patch, err := readArtifact(b.stateDir, task.ID, last.Step, ".diff", last.Report, 4<<20, false)
+		out.DiffUnavailable = err != nil
+		out.Files = parseDiff(patch)
+	}
+	workflow := cfg.Workflows[task.Workflow]
+	for _, event := range events {
+		if event.Kind != "step_completed" || event.Step >= value.Step || event.Step < 0 || event.Step >= len(workflow.Steps) {
+			continue
+		}
+		step := workflow.Steps[event.Step]
+		var completed stepEvidence
+		if step.Kind == "check" && json.Unmarshal(event.Data, &completed) == nil && completed.Step == step.ID {
+			out.Checks = append(out.Checks, checkResult{Step: step.ID, Status: "Passed", Output: completed.Output})
+		}
+	}
+	out.Summary, out.Usage = approvalObservations(events, value)
+	return out, nil
+}
+
+func approvalObservations(events []client.Event, approval client.Approval) (string, json.RawMessage) {
+	var summary string
+	var usage json.RawMessage
+	for _, event := range events {
+		// The matching gate event marks the end of what was available for review.
+		if event.Kind == "awaiting_approval" {
+			var gate struct {
+				ID string `json:"approval_id"`
+			}
+			if json.Unmarshal(event.Data, &gate) == nil && gate.ID == approval.ID {
+				break
+			}
+		}
+		if event.Step >= approval.Step || (event.Kind != "agent_message" && event.Kind != "agent_usage") {
+			continue
+		}
+		var observation struct {
+			Text  string          `json:"text"`
+			Usage json.RawMessage `json:"usage"`
+		}
+		if json.Unmarshal(event.Data, &observation) != nil {
+			continue
+		}
+		if event.Kind == "agent_message" && observation.Text != "" {
+			summary = observation.Text
+		}
+		if event.Kind == "agent_usage" && len(observation.Usage) > 0 {
+			usage = observation.Usage
+		}
+	}
+	return summary, usage
+}
+
+func (b *clientBackend) TaskCheck(ctx context.Context, id string) (checkResult, error) {
+	task, err := b.api.GetTask(ctx, id)
+	if err != nil {
+		return checkResult{}, b.mapError(err)
+	}
+	if task.Status != client.TaskFailed {
+		return checkResult{}, nil
+	}
+	// A failing process never commits step evidence or reaches its approval.
+	// Only open the log named by the failure record for this task and step.
+	step, log, ok := failedStep(task.Reason)
+	if !ok {
+		return checkResult{}, nil
+	}
+	output, err := readArtifact(b.stateDir, task.ID, step, ".log", log, 16<<10, true)
+	if err != nil {
+		output = "Step output is unavailable."
+	}
+	return checkResult{Step: step, Status: "Failed", Output: output}, nil
+}
+
+func failedStep(reason string) (step, log string, ok bool) {
+	rest, ok := strings.CutPrefix(reason, "step ")
+	if !ok {
+		return "", "", false
+	}
+	step, rest, ok = strings.Cut(rest, " failed with exit status ")
+	if !ok {
+		return "", "", false
+	}
+	code, log, ok := strings.Cut(rest, "; see ")
+	_, err := strconv.Atoi(code)
+	return step, log, ok && err == nil
+}
+
+func readArtifact(stateDir, taskID, step, ext, recordedPath string, limit int64, tail bool) (string, error) {
+	if !singlePathSegment(taskID) || !singlePathSegment(step) {
+		return "", errors.New("invalid artifact name")
+	}
+	dir := filepath.Join(stateDir, "artifacts", taskID)
+	name := step + ext
+	if filepath.Clean(recordedPath) != filepath.Join(dir, name) {
+		return "", errors.New("artifact path does not match the task")
+	}
+	root, err := os.OpenRoot(stateDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	file, err := root.OpenFile(filepath.Join("artifacts", taskID, name), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("artifact is not a regular file")
+	}
+	prefix := ""
+	if tail && info.Size() > limit {
+		if _, err := file.Seek(info.Size()-limit, io.SeekStart); err != nil {
+			return "", err
+		}
+		prefix = "[Earlier output omitted]\n"
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(raw)) > limit {
+		return "", errors.New("artifact exceeds the display limit")
+	}
+	return prefix + string(raw), nil
+}
+
+func singlePathSegment(name string) bool {
+	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
+}
+
+func parseDiff(patch string) []diffFile {
+	var files []diffFile
+	var file diffFile
+	var start, offset int
+	inHeaders := false
+	for line := range strings.SplitAfterSeq(patch, "\n") {
+		header := strings.TrimSuffix(line, "\n")
+		if paths, ok := strings.CutPrefix(header, "diff --git "); ok {
+			if file.Path != "" {
+				file.Patch = patch[start:offset]
+				files = append(files, file)
+			}
+			start = offset
+			// Prefer the unified headers or rename metadata when present. The
+			// fallback handles binary and mode-only changes with no such headers.
+			file = diffFile{Path: gitHeaderPath(paths)}
+			inHeaders = true
+		} else if inHeaders {
+			switch {
+			case strings.HasPrefix(header, "+++ ") && header != "+++ /dev/null":
+				file.Path = strings.TrimPrefix(decodeGitPath(strings.TrimPrefix(header, "+++ ")), "b/")
+			case strings.HasPrefix(header, "--- ") && header != "--- /dev/null":
+				file.Path = strings.TrimPrefix(decodeGitPath(strings.TrimPrefix(header, "--- ")), "a/")
+			case strings.HasPrefix(header, "rename to "):
+				file.Path = decodeGitPath(strings.TrimPrefix(header, "rename to "))
+			case strings.HasPrefix(header, "copy to "):
+				file.Path = decodeGitPath(strings.TrimPrefix(header, "copy to "))
+			case strings.HasPrefix(header, "@@"), header == "GIT binary patch":
+				inHeaders = false
+			}
+		}
+		offset += len(line)
+	}
+	if file.Path != "" {
+		file.Patch = patch[start:]
+		files = append(files, file)
+	}
+	return files
+}
+
+func gitHeaderPath(paths string) string {
+	if strings.HasPrefix(paths, `"`) {
+		if from, err := strconv.QuotedPrefix(paths); err == nil {
+			return strings.TrimPrefix(decodeGitPath(strings.TrimPrefix(paths[len(from):], " ")), "b/")
+		}
+	}
+	if from, ok := strings.CutPrefix(paths, "a/"); ok {
+		// Git leaves whitespace unquoted in ordinary names. Match equal paths
+		// first so a directory component beginning with "b/" is kept intact.
+		mid := (len(from) - len(" b/")) / 2
+		if mid >= 0 && len(from) >= mid+3 && from[mid:mid+3] == " b/" && from[:mid] == from[mid+3:] {
+			return from[:mid]
+		}
+		if _, to, ok := strings.Cut(from, " b/"); ok {
+			return to
+		}
+		if _, to, ok := strings.Cut(from, ` "b/`); ok {
+			return strings.TrimPrefix(decodeGitPath(`"b/`+to), "b/")
+		}
+	}
+	return paths
+}
+
+func decodeGitPath(path string) string {
+	path = strings.TrimSuffix(path, "\t")
+	if decoded, err := strconv.Unquote(path); err == nil {
+		return decoded
+	}
+	return path
+}

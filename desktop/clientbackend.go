@@ -11,19 +11,17 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 )
 
-// eventTaskLimit bounds how many recent tasks get their events fetched on each
-// poll. Tasks that have not finished always get theirs.
-const eventTaskLimit = 25
-
 // clientBackend serves the desktop view from the live daemon.
 type clientBackend struct {
-	api *client.Client
+	api      *client.Client
+	feed     *liveFeed
+	stateDir string
 	// hint is appended to connection errors so the user can start the daemon by hand.
 	hint string
 }
 
-func newClientBackend(api *client.Client, hint string) *clientBackend {
-	return &clientBackend{api: api, hint: hint}
+func newClientBackend(api *client.Client, stateDir, hint string) *clientBackend {
+	return &clientBackend{api: api, feed: newLiveFeed(api), stateDir: stateDir, hint: hint}
 }
 
 func (b *clientBackend) Snapshot(ctx context.Context) (snapshot, error) {
@@ -35,53 +33,30 @@ func (b *clientBackend) Snapshot(ctx context.Context) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, b.mapError(err)
 	}
-	cfg, err := b.api.GetConfig(ctx)
-	if err != nil && !errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
+	status, err := b.api.Hub(ctx)
+	if err != nil {
 		return snapshot{}, b.mapError(err)
 	}
-	events := make(map[string][]event)
-	for _, t := range eventTasks(tasks) {
-		evs, err := b.api.TaskEvents(ctx, t.ID)
-		if err != nil {
-			return snapshot{}, b.mapError(err)
-		}
-		events[t.ID] = viewEvents(evs)
+	cfg, err := b.config(ctx)
+	if err != nil {
+		return snapshot{}, err
 	}
+	// ListApprovals returns age order. Preserve it for equal expiry times.
+	slices.SortStableFunc(approvals, func(a, b client.Approval) int { return a.Expires.Compare(b.Expires) })
 	return snapshot{
-		Mode: "live",
-		At:   time.Now().UTC(),
-		// The daemon pauses dispatch after recovery marks tasks interrupted.
-		Hub:       hub{Paused: slices.ContainsFunc(tasks, isInterrupted), Revision: cfg.ID},
-		Tasks:     viewTasks(tasks),
-		Events:    events,
-		Approvals: viewApprovals(approvals),
+		Mode: "live", At: time.Now().UTC(), Hub: status,
+		Tasks: viewTasks(tasks), Approvals: viewApprovals(approvals), Workflows: cfg.Workflows,
 	}, nil
 }
 
-func isInterrupted(t client.Task) bool { return t.Status == client.TaskInterrupted }
-
-func isFinished(t client.Task) bool {
-	switch t.Status {
-	case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled, client.TaskInterrupted:
-		return true
-	}
-	return false
+func (b *clientBackend) Feed(ctx context.Context, after int64) (client.EventsPage, error) {
+	page, err := b.feed.read(ctx, after)
+	return page, b.mapError(err)
 }
 
-// eventTasks picks the tasks whose events the view needs: every unfinished
-// task plus the most recent finished ones.
-func eventTasks(tasks []client.Task) []client.Task {
-	var out []client.Task
-	recent := 0
-	for i := len(tasks) - 1; i >= 0; i-- {
-		if !isFinished(tasks[i]) {
-			out = append(out, tasks[i])
-		} else if recent < eventTaskLimit {
-			recent++
-			out = append(out, tasks[i])
-		}
-	}
-	return out
+func (b *clientBackend) Submit(ctx context.Context, req client.SubmitTaskRequest) (task, error) {
+	value, err := b.api.SubmitTask(ctx, req)
+	return viewTask(value), b.mapError(err)
 }
 
 func (b *clientBackend) DecideApproval(ctx context.Context, d approvalDecision) error {
@@ -113,7 +88,7 @@ func (b *clientBackend) mapError(err error) error {
 	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
-		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message}
+		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message, Path: validationPath(apiErr)}
 	}
 	var transport *client.TransportError
 	if errors.As(err, &transport) {
@@ -123,7 +98,7 @@ func (b *clientBackend) mapError(err error) error {
 		}
 		return &apiError{status: http.StatusServiceUnavailable, Code: "DAEMON_UNAVAILABLE", Message: msg}
 	}
-	if errors.Is(err, client.ErrInvalidID) {
+	if errors.Is(err, client.ErrInvalidID) || errors.Is(err, client.ErrRequestTooLarge) {
 		return &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: err.Error()}
 	}
 	return err

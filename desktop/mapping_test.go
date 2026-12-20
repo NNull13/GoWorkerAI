@@ -14,12 +14,12 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 	ct := client.Task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
 		Inputs: json.RawMessage(`{"a":1}`), Status: client.TaskAwaitingApproval,
-		Step: 2, AttemptID: "at_1", Reason: "why", Deduplicated: true,
+		Step: 2, AttemptID: "at_1", Reason: "why", Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"}, Deduplicated: true,
 	}
 	want := task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
 		Inputs: json.RawMessage(`{"a":1}`), Status: "awaiting_approval",
-		Step: 2, AttemptID: "at_1", Reason: "why", Deduplicated: true,
+		Step: 2, AttemptID: "at_1", Reason: "why", Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"}, Deduplicated: true,
 	}
 	if got := viewTasks([]client.Task{ct}); !reflect.DeepEqual(got, []task{want}) {
 		t.Fatalf("viewTasks = %+v, want %+v", got, want)
@@ -35,20 +35,15 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 	if got := viewApprovals([]client.Approval{ca}); !reflect.DeepEqual(got, []approval{wantA}) {
 		t.Fatalf("viewApprovals = %+v, want %+v", got, wantA)
 	}
-	ce := client.Event{Seq: 3, Kind: "started", Step: 1, Data: json.RawMessage(`{}`), At: at}
-	wantE := event{Seq: 3, Kind: "started", Step: 1, Data: json.RawMessage(`{}`), At: at}
-	if got := viewEvents([]client.Event{ce}); !reflect.DeepEqual(got, []event{wantE}) {
-		t.Fatalf("viewEvents = %+v, want %+v", got, wantE)
-	}
+
 }
 
 func TestViewListsEncodeAsArrays(t *testing.T) {
 	raw, err := json.Marshal(struct {
 		T []task     `json:"t"`
 		A []approval `json:"a"`
-		E []event    `json:"e"`
-	}{viewTasks(nil), viewApprovals(nil), viewEvents(nil)})
-	if err != nil || string(raw) != `{"t":[],"a":[],"e":[]}` {
+	}{viewTasks(nil), viewApprovals(nil)})
+	if err != nil || string(raw) != `{"t":[],"a":[]}` {
 		t.Fatalf("empty lists encode as %s, %v", raw, err)
 	}
 }

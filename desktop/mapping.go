@@ -14,16 +14,9 @@ func viewTask(t client.Task) task {
 		Step:         t.Step,
 		AttemptID:    t.AttemptID,
 		Reason:       t.Reason,
+		Delivery:     t.Delivery,
 		Deduplicated: t.Deduplicated,
 	}
-}
-
-func viewEvents(events []client.Event) []event {
-	out := make([]event, len(events))
-	for i, e := range events {
-		out[i] = event{Seq: e.Seq, Kind: e.Kind, Step: e.Step, Data: e.Data, At: e.At}
-	}
-	return out
 }
 
 func viewApproval(a client.Approval) approval {
