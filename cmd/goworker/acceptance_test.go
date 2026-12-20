@@ -191,7 +191,7 @@ func TestDaemonRunsCodexWithEditAndRunAccess(t *testing.T) {
 	executable := filepath.Join(t.TempDir(), "codex")
 	script := `#!/bin/sh
 case "$*" in
-  '-a never -c approval_policy="never" '*'mcp_servers.goworker.args=["agent","mcp"]'*'mcp_servers.goworker.default_tools_approval_mode="approve" exec --json --sandbox workspace-write -') ;;
+  '-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import '*'mcp_servers.goworker.args=["agent","mcp"]'*'mcp_servers.goworker.default_tools_approval_mode="approve" exec --json --ephemeral --sandbox workspace-write -') ;;
   *) exit 1 ;;
 esac
 [ -f README.md ] || exit 1

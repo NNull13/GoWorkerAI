@@ -1,8 +1,9 @@
 //go:build unix
 
 // Package codex is an agent adapter for the Codex CLI. It runs
-// "codex -a never -c approval_policy=\"never\" [-c sandbox_workspace_write.network_access=true]
-// exec --json --sandbox MODE [--model M] -" in the step
+// "codex -a never -c approval_policy=\"never\" --disable memories
+// --disable external_agent_memory_import [-c sandbox_workspace_write.network_access=true]
+// exec --json --ephemeral --sandbox MODE [--model M] -" in the step
 // workspace with the prompt on standard input. No shell is involved.
 //
 // Codex must be authenticated through its own config under CODEX_HOME or HOME:
@@ -142,7 +143,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	argv := append([]string{path, "-a", "never", "-c", `approval_policy="never"`}, config...)
+	argv := append([]string{path, "-a", "never", "-c", `approval_policy="never"`, "--disable", "memories", "--disable", "external_agent_memory_import"}, config...)
 	values := map[string]string{}
 	for _, entry := range s.Env {
 		k, v, ok := strings.Cut(entry, "=")
@@ -169,7 +170,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		prefix := "mcp_servers." + string(name) + "."
 		argv = append(argv, "-c", prefix+"command="+string(command), "-c", prefix+"args="+string(args), "-c", prefix+`default_tools_approval_mode="approve"`)
 	}
-	argv = append(argv, "exec", "--json", "--sandbox", sandbox)
+	argv = append(argv, "exec", "--json", "--ephemeral", "--sandbox", sandbox)
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}

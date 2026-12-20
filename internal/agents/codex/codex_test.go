@@ -41,14 +41,14 @@ func TestArgvAndPrompt(t *testing.T) {
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("%+v, %v", res, err)
 	}
-	mustContain(t, res.Output, `-a never -c approval_policy="never" exec --json --sandbox read-only -`, "[codex] turn.completed")
+	mustContain(t, res.Output, `-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox read-only -`, "[codex] turn.completed")
 
 	step.Model = "gpt-x"
 	res, err = agent(t, "codex-args").Run(context.Background(), step, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, res.Output, `-a never -c approval_policy="never" exec --json --sandbox read-only --model gpt-x -`)
+	mustContain(t, res.Output, `-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox read-only --model gpt-x -`)
 
 	step = agents.Step{Workspace: t.TempDir(), Prompt: "fix the test"}
 	res, err = agent(t, "codex-ok").Run(context.Background(), step, nil)
@@ -237,21 +237,21 @@ func TestAuth(t *testing.T) {
 }
 
 func TestPolicyArgv(t *testing.T) {
-	const base = `-a never -c approval_policy="never" `
+	const base = `-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import `
 	tests := []struct {
 		name    string
 		access  string
 		network bool
 		want    string // argv fragment; empty means rejected
 	}{
-		{"default", "", false, base + "exec --json --sandbox read-only -"},
-		{"read_only", "read_only", false, base + "exec --json --sandbox read-only -"},
+		{"default", "", false, base + "exec --json --ephemeral --sandbox read-only -"},
+		{"read_only", "read_only", false, base + "exec --json --ephemeral --sandbox read-only -"},
 		{"read_only with network", "read_only", true, ""},
 		{"edit", "edit", false, ""},
 		{"edit with network", "edit", true, ""},
-		{"edit_and_run", "edit_and_run", false, base + "exec --json --sandbox workspace-write -"},
+		{"edit_and_run", "edit_and_run", false, base + "exec --json --ephemeral --sandbox workspace-write -"},
 		{"edit_and_run with network", "edit_and_run", true,
-			base + "-c sandbox_workspace_write.network_access=true exec --json --sandbox workspace-write -"},
+			base + "-c sandbox_workspace_write.network_access=true exec --json --ephemeral --sandbox workspace-write -"},
 		{"unknown", "full", false, ""},
 		{"old shell name", "workspace", false, ""},
 	}
@@ -328,5 +328,19 @@ func TestDirectMCPArgs(t *testing.T) {
 	argv, err = a.argv(step)
 	if err != nil || strings.Contains(strings.Join(argv, " "), "mcp_servers") {
 		t.Fatalf("argv %v, error %v", argv, err)
+	}
+}
+
+func TestArgvMemoryIsolation(t *testing.T) {
+	for _, access := range []string{"", "read_only", "edit_and_run"} {
+		t.Run(access, func(t *testing.T) {
+			a := agent(t, "codex-args")
+			args, err := a.argv(agents.Step{Workspace: t.TempDir(), Prompt: "p", Access: access})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(args[1:], " ")
+			mustContain(t, got, `-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral`)
+		})
 	}
 }
