@@ -32,3 +32,7 @@ go.work.sum
 
 # GoReleaser output
 /dist/
+
+# IDE and OS files
+.idea/
+.DS_Store

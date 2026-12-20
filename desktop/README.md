@@ -18,6 +18,14 @@ go build -tags production -o /tmp/goworkerai-desktop .
 /tmp/goworkerai-desktop
 ```
 
+CI builds with macOS 13 as the deployment target. To match it and silence linker warnings about mismatched deployment versions locally, set these before building:
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export CGO_CFLAGS=-mmacosx-version-min=13.0
+export CGO_LDFLAGS=-mmacosx-version-min=13.0
+```
+
 This module pins Wails v3.1.0. Go embeds the browser assets and fixture at build time. The build requires no Wails CLI, Node.js, or running daemon.
 
 Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. Expand event payloads and step evidence for the full recorded values. Approval subject details stay expanded so the full `subject_hash` remains visible when confirming a decision.
