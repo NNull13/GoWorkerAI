@@ -29,7 +29,7 @@ const (
 )
 
 // ErrFollowUpLimit reports that a task has already submitted its allowed follow-up tasks.
-var ErrFollowUpLimit = errors.New("follow-up task limit reached")
+var ErrFollowUpLimit = storage.ErrFollowUpLimit
 
 // AgentSession identifies the live attempt and profile behind an agent bearer token.
 type AgentSession struct {
@@ -253,17 +253,13 @@ func (s *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 	if s.db == nil {
 		return tasks.Task{}, errors.New("task store unavailable")
 	}
-	followUps, err := s.followUpEvents(ctx, session.TaskID)
-	if err != nil {
-		return tasks.Task{}, err
-	}
-	if len(followUps) >= AgentFollowUpLimit {
-		return tasks.Task{}, fmt.Errorf("%w: %w", storage.ErrConflict, ErrFollowUpLimit)
-	}
 	task, _, err := s.Submit(ctx, storage.Request{
-		Workflow: workflow,
-		Project:  session.Project,
-		Inputs:   inputs,
+		Workflow:      workflow,
+		Project:       session.Project,
+		Inputs:        inputs,
+		Source:        "agent",
+		ParentTaskID:  session.TaskID,
+		FollowUpLimit: AgentFollowUpLimit,
 	})
 	if err != nil {
 		return tasks.Task{}, err

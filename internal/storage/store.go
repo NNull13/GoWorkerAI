@@ -17,6 +17,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrConflict reports a stale revision, attempt, approval hash, key mismatch, or invalid transition.
 	ErrConflict = errors.New("state conflict")
+	// ErrFollowUpLimit reports that a parent has reached its follow-up limit.
+	ErrFollowUpLimit = fmt.Errorf("%w: follow-up task limit reached", ErrConflict)
 	// ErrPaused reports that task dispatch is paused until operator recovery completes.
 	ErrPaused = errors.New("hub is paused")
 	// ErrRevisionLimit reports that a gate has no revisions left. It is a conflict:
@@ -28,11 +30,14 @@ var (
 
 // Request describes a validated task admission request.
 type Request struct {
-	Workflow  string
-	Project   string
-	Inputs    json.RawMessage
-	Key       string
-	Signature string
+	Workflow      string
+	Project       string
+	Inputs        json.RawMessage
+	Key           string
+	Signature     string
+	Source        string
+	ParentTaskID  string
+	FollowUpLimit int
 }
 
 // Gate describes an approval a task pauses on.

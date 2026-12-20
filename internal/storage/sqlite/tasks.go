@@ -75,11 +75,32 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		if active.String != revision {
 			return false, fmt.Errorf("%w: active revision changed", storage.ErrConflict)
 		}
+		var parent any
+		source := request.Source
+		if source == "" {
+			source = "operator"
+		}
+		if request.ParentTaskID != "" {
+			parentID, err := parseID(taskPrefix, request.ParentTaskID)
+			if err != nil {
+				return false, err
+			}
+			parent = parentID
+			if request.FollowUpLimit > 0 {
+				var count int
+				if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?", parentID).Scan(&count); err != nil {
+					return false, err
+				}
+				if count >= request.FollowUpLimit {
+					return false, storage.ErrFollowUpLimit
+				}
+			}
+		}
 		now := s.nowMillis()
 		task, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks
-			(revision_id, workflow, project, inputs, request_key, signature, created_at)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?)
-			RETURNING `+taskReturning, revision, request.Workflow, request.Project, string(inputs), request.Key, request.Signature, now))
+			(revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, created_at)
+			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?)
+			RETURNING `+taskReturning, revision, request.Workflow, request.Project, string(inputs), request.Key, request.Signature, source, parent, now))
 		if err != nil {
 			return false, err
 		}

@@ -4,6 +4,10 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Enforce agent follow-up limits atomically when admitting tasks.
+
+- Batch streamed agent observations at 200 ms intervals.
+
 - Baseline SQLite schema v1 (ADR 0007): `STRICT` tables, integer primary keys formatted as `t_%04d`/`ap_%04d`/`at_%04d` at the boundary, UTC Unix millisecond timestamps, `slots`-based execution leases, `step_usage` rows, ephemeral event classification, `0600` database creation, and `application_id = 0x47574149` / `user_version = 1` with no migrations from older schemas.
 - Deliver manifest-defined skills to Codex and Claude Code from revision snapshots.
 - Add workflow evaluation against local golden Go repositories.

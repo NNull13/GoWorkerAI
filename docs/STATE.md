@@ -2,6 +2,10 @@
 
 The run store uses SQLite for configuration revisions, task admission, attempts, approval decisions, and audit events. The daemon is the only application component that requests state changes. It owns a private directory and an exclusive process lock. SQLite additionally enforces one running task across connections and one unfinished task per project.
 
+The baseline schema has `revisions` for configuration snapshots, `hub_state` for dispatch and active revision state, `tasks` for admissions and lineage, `attempts` for execution attempts, and `slots` for execution leases. `step_usage` holds usage observations, `approvals` holds review subjects and decisions, and `events` holds ordered audit and stream events. Stream events are marked ephemeral.
+
+The store does not migrate older schemas. If a database is incompatible, startup reports: `state store schema is not supported: move the state directory aside and start again`.
+
 - A publication compares the expected revision and activates an immutable snapshot in one transaction.
 - Admission records the revision, a FIFO sequence, and the normalized request signature. A local idempotency key can recover an accepted task even after the configuration changes.
 - The execution slot is held by a `slots` row (`slot_id` in `1..hub_state.max_slots`, default `1`) owned by a running or cancelling attempt. A project keeps at most one task that is running, cancelling, awaiting approval, ready, or paused for a usage limit (`one_open_task_per_project`), so a waiting approval frees the slot without letting a second task touch the same repository. Claiming prefers ready work, then the oldest queued task whose project is free. An attempt ID (`at_%04d`) fences stale writes while running or cancelling.
