@@ -133,8 +133,7 @@ The fake smoke flow needs no credentials and no installed agent CLI.
 
 The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and arm64). Windows is not supported yet.
 
-- **Release binary.** Download the archive for your platform and `checksums.txt` from the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases), verify it with `shasum -a 256 -c checksums.txt --ignore-missing`, extract it, and move `goworker` onto your `PATH`.
-- **Homebrew tap.** Once the tap is published: `brew install --cask TAP_OWNER/TAP_NAME/goworker` (the owner and tap names are placeholders until then).
+- **Release binary.** When a release is published, download the archive for your platform and `checksums.txt` from the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases), verify it with `shasum -a 256 -c checksums.txt --ignore-missing`, extract it, and move `goworker` onto your `PATH`.
 - **`go install`.** With Go 1.27 or later: `go install github.com/NNull13/GoWorkerAI/cmd/goworker@latest`.
 
 Releases do not include the desktop app. Build it from source as described in the [desktop guide](desktop/README.md). The resulting `.app` is unsigned and not notarized, so macOS Gatekeeper blocks the first launch. Right-click the app and choose **Open**, or remove the quarantine attribute: `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
