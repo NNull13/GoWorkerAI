@@ -46,7 +46,16 @@ export CGO_LDFLAGS=-mmacosx-version-min=13.0
 
 This module pins Wails v3.1.0. Go embeds the browser assets at build time. The build requires no Wails CLI, Node.js, or running daemon. The module depends on the root module through a local `replace` directive.
 
-Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. Home groups tasks by attention, progress, and completion. Use New task to open the submission dialog. Team shows and edits the roster, and Usage & Settings shows usage, hub details, and language controls. Task detail shows workflow progress, task inputs, and available event times in local time; hover over a timestamp for UTC. Approval changes use a colored diff with text markers. Technical details, including the approval subject and event timeline, start collapsed. A failed check stops the task before approval and its recorded output appears in the task detail.
+Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. Home groups tasks by attention, progress, and completion. Use New task to open the submission dialog. Team shows and edits the roster, Workflows builds and publishes workflows visually, and Usage & Settings shows usage, hub details, and language controls. Task detail shows workflow progress, task inputs, and available event times in local time; hover over a timestamp for UTC. Approval changes use a colored diff with text markers. Technical details, including the approval subject and event timeline, start collapsed. A failed check stops the task before approval and its recorded output appears in the task detail.
+
+## First run
+
+When no active configuration is published (`GET /config` returns `null`), **Home** displays a two-step onboarding card:
+
+1. **Project folder** — enter the absolute path to a local Git repository and a short project name.
+2. **Starter mode** — choose **Try it free with the simulated agent** (`fake` profile, zero tokens and no installed CLI) or **Use an installed CLI** (`codex`, `claude`, or `antigravity`).
+
+Publishing creates an initial configuration with `expected: "none"` containing the project, one `dev` profile and team member, and the `fix-issue` workflow so you can submit your first task immediately.
 
 ## Team
 
@@ -57,6 +66,18 @@ Click **Edit** on a card or **+ Add member** to open the right-side drawer. From
 - Changes that alter execution authority open a confirmation modal with the daemon's reported authority changes before publishing.
 - Concurrent configuration updates show a reload prompt so you can refresh before saving again.
 - Validation errors appear next to the matching field when available, or at the top of the drawer.
+
+## Workflows
+
+The **Workflows** tab (**Flujos** in Spanish) lists active workflows as cards with each workflow's name, allowed projects, step count, and color-coded mini step pills (`Agent`, `Check`, `Your review`), plus **+ New workflow**.
+
+Starting a new workflow opens a template picker with **Fix a problem**, **Write tests**, **Code review only** (preferring a read-only member or profile), and **Blank**, pre-selecting the first available project and team member/profile. The visual builder drawer edits projects, task inputs (`Text`, `Choice`, `Yes / No`, `Number`, with `max_bytes` under **Advanced**), and an ordered list of step cards with **↑**, **↓**, and **Remove**:
+
+- **Agent** — team member or profile selector and step instructions, plus **Advanced** controls for `from` context steps, typed `output` fields, `max_fix_attempts`, and `fresh_session`.
+- **Check** — runs the selected project's configured check command.
+- **Your review** — selects which earlier steps are reviewed (defaulting to all earlier agent steps when added), plus **Advanced** `max_revisions`.
+
+Click **View YAML** to open a read-only, copyable YAML preview generated from the current edits, or **Publish** to validate and publish with revision checks, authority confirmation, conflict reload, and inline field error mapping.
 
 ## Fake smoke from the app
 

@@ -54,6 +54,9 @@ function renderUsageStrip(report) {
 function renderSnapshot(snapshot) {
   currentSnapshot = snapshot;
   renderConnection();
+  const hasSnapshotConfig = Boolean(snapshot.hub?.revision);
+  const configMismatch = homeConfigChecked && (hasSnapshotConfig !== (currentConfig !== null));
+  checkHomeConfig(configMismatch);
   const { tasks, approvals } = snapshot;
   const active = tasks.find((task) => task.id === snapshot.hub.active_task);
   renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), approvals);
