@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/config"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -57,7 +58,7 @@ type server struct {
 }
 
 // SocketPath returns the local control socket for a state directory.
-func SocketPath(dir string) string { return filepath.Join(dir, "hub.sock") }
+func SocketPath(dir string) string { return client.SocketPath(dir) }
 
 // Serve runs the daemon until ctx is cancelled.
 func Serve(ctx context.Context, deps Deps) error {

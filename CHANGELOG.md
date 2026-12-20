@@ -6,8 +6,8 @@ User-visible changes on `develop`.
 
 - Added the local `goworker` daemon and CLI, with a durable FIFO queue and one active task at a time.
 - Added a public Go client for the daemon's Unix socket. The CLI shares that implementation.
-- Added a macOS desktop fixture preview for the task queue, event timeline, approval evidence, and hub state.
-- Added in-memory operator actions (`approve`, `reject` with required reason, `cancel`, and `resume`) to the desktop fixture preview, keeping the full approval `subject_hash` visible and mapping API error codes to plain-word messages.
+- Added a macOS desktop app that shows the task queue, event timeline, approval evidence, and hub state from the running daemon.
+- Added operator actions (`approve`, `reject` with required reason, `cancel`, and `resume`) to the desktop app, keeping the full approval `subject_hash` visible and mapping API error codes to plain-word messages.
 - Added strict YAML and JSON configuration, immutable revisions, and confirmation before publishing changes to execution authority.
 - Added approval gates bound to the reviewed workspace evidence, plus task inspection, cancellation, and recovery.
 - Added a no-credentials fake agent and a Codex CLI adapter. Its tests replay recorded Codex failure runs; a successful end-to-end Codex run is still pending.

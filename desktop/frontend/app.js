@@ -49,6 +49,7 @@ const apiErrorMessages = {
   INPUT_INVALID: "The task inputs failed validation.",
   EXPECT_REQUIRED: "Provide the expected revision before publishing.",
   INTERNAL: "The hub reported an internal error.",
+  DAEMON_UNAVAILABLE: "The daemon is not reachable.",
 };
 const dateFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
@@ -377,18 +378,37 @@ function renderSnapshot(snapshot, preserveSelection = false) {
   $("workspace").hidden = false;
 }
 
-async function load(preserveSelection = false) {
+let loading = false;
+let lastKey = "";
+
+async function load(preserveSelection = false, poll = false) {
+  if (loading) return;
+  loading = true;
   const status = $("load-status");
   try {
     const response = await fetch("./snapshot.json");
-    if (!response.ok) throw new Error(`Snapshot response: ${response.status}`);
-    const snapshot = await response.json();
+    const snapshot = await response.json().catch(() => null);
+    if (!response.ok) {
+      status.textContent = formatAPIError(snapshot, response.status);
+      status.hidden = false;
+      return;
+    }
+    const { at, ...rest } = snapshot;
+    const key = JSON.stringify(rest);
+    // Skip a poll that changes nothing, or one that would wipe a reason being typed.
+    const typing = document.activeElement?.matches("textarea, input");
+    if (poll && (key === lastKey || typing)) return;
+    lastKey = key;
     renderSnapshot(snapshot, preserveSelection);
     status.hidden = true;
   } catch (error) {
-    status.textContent = "Could not load the fixture snapshot.";
+    status.textContent = "Could not reach the desktop backend.";
+    status.hidden = false;
     console.error(error);
+  } finally {
+    loading = false;
   }
 }
 
 load();
+setInterval(() => load(true, true), 2000);
