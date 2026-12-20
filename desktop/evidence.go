@@ -141,6 +141,9 @@ func (b *clientBackend) TaskCheck(ctx context.Context, id string) (checkResult, 
 }
 
 func failedStep(reason string) (step, log string, ok bool) {
+	// A check that exhausted its fix attempts is prefixed with "check_failed: "
+	// and carries the last check output after the log path.
+	reason, _, _ = strings.Cut(strings.TrimPrefix(reason, "check_failed: "), "\n")
 	rest, ok := strings.CutPrefix(reason, "step ")
 	if !ok {
 		return "", "", false
