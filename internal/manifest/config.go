@@ -128,10 +128,9 @@ type Command struct {
 
 // Profile describes how an agent step runs.
 type Profile struct {
-	MaxTurns *int     `json:"max_turns,omitempty" yaml:"max_turns,omitempty"`
-	Adapter  string   `json:"adapter" yaml:"adapter"`
-	Tools    []string `json:"tools,omitempty" yaml:"tools,omitempty"`
-	Skills   []string `json:"skills,omitempty" yaml:"skills,omitempty"`
+	Adapter string   `json:"adapter" yaml:"adapter"`
+	Tools   []string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 
 	// Model is optional; the adapter default applies when empty.
 	Model string `json:"model,omitempty" yaml:"model,omitempty"`
@@ -143,6 +142,11 @@ type Profile struct {
 
 	Timeout   string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	Isolation string `json:"isolation,omitempty" yaml:"isolation,omitempty"`
+
+	// MaxTurns limits agent turns; only adapters that can enforce it accept it.
+	MaxTurns *int `json:"max_turns,omitempty" yaml:"max_turns,omitempty"`
+	// MaxOutputBytes bounds the agent output of one step (default 4 MiB).
+	MaxOutputBytes *int `json:"max_output_bytes,omitempty" yaml:"max_output_bytes,omitempty"`
 
 	// Access is read_only, edit or edit_and_run. It defaults to read_only.
 	Access string `json:"access,omitempty" yaml:"access,omitempty"`

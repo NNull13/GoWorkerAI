@@ -120,7 +120,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 		}
-		stream := stepOutput{attempt: output, id: step.ID, index: index}
+		stream := stepOutput{attempt: output, id: step.ID, index: index, maxOutputBytes: cfg.Profiles[step.Profile].MaxOutputBytes}
 		feedback := ""
 		if revision != nil && revision.step == step.ID {
 			feedback = revision.feedback

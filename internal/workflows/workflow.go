@@ -69,8 +69,7 @@ type Project struct {
 
 // Profile describes how an agent step runs.
 type Profile struct {
-	MaxTurns int
-	ID       string
+	ID string
 	// Adapter names the agent adapter that runs the profile.
 	Adapter string
 	// Model is optional; the adapter default applies when empty.
@@ -85,7 +84,11 @@ type Profile struct {
 	// Executable is the optional absolute path bound to the adapter.
 	Executable string
 	Tools      []string
-	Skills     []skills.Skill
+	// MaxTurns limits agent turns when the adapter can enforce it; zero means no limit.
+	MaxTurns int
+	// MaxOutputBytes bounds the agent output of one step; zero means the hub default.
+	MaxOutputBytes int
+	Skills         []skills.Skill
 }
 
 // Input declares a primitive field of a task's input payload.

@@ -130,6 +130,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `isolation` | no | Defaults to `none`, for manual, trusted runs. |
 | `timeout` | no | Duration for the agent process. Defaults to `30m`. |
 | `max_turns` | no | Maximum turns for one agent step (`1` to `500`). Part of the workflow authority hash. Supported only on `claude` (passes `--max-turns N` and fails the step with `turn limit reached (N)` when exceeded); rejected on `codex`, `antigravity`, and `fake` with `UNSUPPORTED` at `profiles.ID.max_turns`. |
+| `max_output_bytes` | no | Agent output one step may produce, from `1024` to `16777216` bytes. Default: 4 MiB. Part of the workflow authority hash. Enforced by the hub for every adapter: past the limit the step fails with `output limit reached (N bytes)` and its process group is stopped; nothing is truncated silently. |
 | `access` | no | What the agent may do in the workspace: `read_only` (default; read files, no writes, no commands), `edit` (read and write files, no commands), or `edit_and_run` (also run commands, confined to the workspace as far as the CLI can enforce). See [Access and network](#access-and-network). |
 | `network` | no | `false` (default) gives the agent's own tools and commands no network. `true` allows it. |
 | `native.mcp` | no | Reserved list of MCP servers. Omit it or leave it empty. |

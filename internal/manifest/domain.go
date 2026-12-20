@@ -83,6 +83,11 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 			profile.MaxTurns = *p.MaxTurns
 			cat.Profiles[id] = profile
 		}
+		if p.MaxOutputBytes != nil {
+			profile := cat.Profiles[id]
+			profile.MaxOutputBytes = *p.MaxOutputBytes
+			cat.Profiles[id] = profile
+		}
 	}
 
 	for _, id := range sortedKeys(c.Workflows) {

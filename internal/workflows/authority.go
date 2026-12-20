@@ -93,8 +93,12 @@ func profileAuthority(p Profile) []any {
 		Network bool   `json:"network"`
 	}{p.Access, p.Network}
 	fields := []any{p.Adapter, p.Executable, policy, p.Isolation, p.Tools}
-	if p.MaxTurns != 0 {
-		fields = append(fields, p.MaxTurns)
+	if p.MaxTurns != 0 || p.MaxOutputBytes != 0 {
+		// JSON tags define the canonical bytes of the limits; changing them changes the workflow authority hash.
+		fields = append(fields, struct {
+			MaxTurns       int `json:"max_turns,omitempty"`
+			MaxOutputBytes int `json:"max_output_bytes,omitempty"`
+		}{p.MaxTurns, p.MaxOutputBytes})
 	}
 	if len(p.Skills) > 0 {
 		fields = append(fields, p.Skills)
@@ -113,7 +117,8 @@ func AuthorityChanges(prior, next Catalog) []string {
 	}
 	for id, p := range next.Profiles {
 		old, ok := prior.Profiles[id]
-		if !ok || old.Adapter != p.Adapter || old.Executable != p.Executable || old.Access != p.Access || old.Network != p.Network || old.Isolation != p.Isolation || !slices.Equal(old.Tools, p.Tools) {
+		// Compare the same fields the workflow hash uses, so the two never drift apart.
+		if !ok || !sameAuthority(profileAuthority(old), profileAuthority(p)) {
 			changes = append(changes, "profile/"+id)
 		}
 	}
@@ -128,4 +133,10 @@ func AuthorityChanges(prior, next Catalog) []string {
 	}
 	slices.Sort(changes)
 	return changes
+}
+
+func sameAuthority(a, b []any) bool {
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+	return errX == nil && errY == nil && string(x) == string(y)
 }

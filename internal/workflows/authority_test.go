@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"reflect"
 	"testing"
 	"time"
@@ -111,5 +112,27 @@ func TestAuthorityChangesOnOutput(t *testing.T) {
 			t.Fatalf("authority with output %+v = %q, %t", out, hash, ok)
 		}
 		hashes[hash] = true
+	}
+}
+
+func TestAuthorityChangesOnProfileLimits(t *testing.T) {
+	turns, output := authorityFixture(), authorityFixture()
+	turns.Profiles["agent"] = Profile{Adapter: "fake", Access: AccessReadOnly, MaxTurns: 5}
+	output.Profiles["agent"] = Profile{Adapter: "fake", Access: AccessReadOnly, MaxOutputBytes: 5}
+	want := []string{"profile/agent", "workflow/flow/repo"}
+	if got := AuthorityChanges(authorityFixture(), turns); !reflect.DeepEqual(got, want) {
+		t.Fatalf("max_turns: AuthorityChanges = %v, want %v", got, want)
+	}
+	// The limits are keyed, so equal numbers in different limits hash differently.
+	if got := AuthorityChanges(turns, output); !reflect.DeepEqual(got, want) {
+		t.Fatalf("max_turns vs max_output_bytes: AuthorityChanges = %v, want %v", got, want)
+	}
+}
+
+func TestAuthorityChangesOnSkills(t *testing.T) {
+	next := authorityFixture()
+	next.Profiles["agent"] = Profile{Adapter: "fake", Access: AccessReadOnly, Skills: []skills.Skill{{Name: "review", Description: "Review changes."}}}
+	if got, want := AuthorityChanges(authorityFixture(), next), []string{"profile/agent", "workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
 	}
 }
