@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"bytes"
@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // Load reads the trusted operator manifest at path and returns its
-// normalized, validated and self-contained form.
+// normalized workflow catalog with instructions embedded.
 //
 // The format follows the file extension: .yaml and .yml are YAML, .json is
 // JSON. Decoding is strict as described in the package documentation, and
@@ -20,30 +22,47 @@ import (
 // A profile's instructions_file is resolved relative to the manifest
 // directory, after resolving symbolic links in that directory's path, and
 // every symbolic link it traverses must stay inside that directory. Its
-// content, bounded by MaxInstructionsBytes, replaces InstructionsFile in
-// Profile.Instructions, so later edits to the file need another Load.
-func Load(path string, adapters Adapters) (Config, error) {
+// content, bounded by MaxInstructionsBytes, becomes the profile instructions
+// in the catalog.
+func Load(path string, adapters Adapters) (workflows.Catalog, error) {
+	c, err := load(path, adapters)
+	if err != nil {
+		return workflows.Catalog{}, err
+	}
+	return c.Catalog()
+}
+
+// LoadSnapshot loads and canonicalizes a manifest for publication.
+func LoadSnapshot(path string, adapters Adapters) ([]byte, error) {
+	c, err := load(path, adapters)
+	if err != nil {
+		return nil, err
+	}
+	return marshalCanonical(c)
+}
+
+func load(path string, adapters Adapters) (configDTO, error) {
 	kind, err := formatOf(path)
 	if err != nil {
-		return Config{}, err
+		return configDTO{}, err
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return Config{}, newErrors(CodeIO, "", "resolve manifest path: %v", err)
+		return configDTO{}, newErrors(CodeIO, "", "resolve manifest path: %v", err)
 	}
 	f, err := os.Open(abs)
 	if err != nil {
-		return Config{}, newErrors(CodeIO, "", "%v", err)
+		return configDTO{}, newErrors(CodeIO, "", "%v", err)
 	}
 	defer f.Close()
 	data, perr := readBounded(f, MaxManifestBytes, "")
 	if perr != nil {
-		return Config{}, Errors{perr}
+		return configDTO{}, Errors{perr}
 	}
 
 	c, err := decode(data, kind)
 	if err != nil {
-		return Config{}, err
+		return configDTO{}, err
 	}
 	c = c.normalized(adapters)
 	// Validate before touching any instructions file, so that a path
@@ -51,18 +70,18 @@ func Load(path string, adapters Adapters) (Config, error) {
 	var errs Errors
 	c.validate(&errs, adapters)
 	if len(errs) > 0 {
-		return Config{}, errs
+		return configDTO{}, errs
 	}
 
 	dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
 	if err != nil {
-		return Config{}, newErrors(CodeIO, "", "resolve manifest directory: %v", err)
+		return configDTO{}, newErrors(CodeIO, "", "resolve manifest directory: %v", err)
 	}
 	if c, err = c.materialize(dir); err != nil {
-		return Config{}, err
+		return configDTO{}, err
 	}
 	if err := c.validateSnapshot(adapters); err != nil {
-		return Config{}, err
+		return configDTO{}, err
 	}
 	return c, nil
 }
@@ -79,7 +98,7 @@ func formatOf(path string) (format, error) {
 
 // materialize replaces every instructions_file by the content it names,
 // read through an os.Root opened on dir so that the file cannot escape it.
-func (c Config) materialize(dir string) (Config, error) {
+func (c configDTO) materialize(dir string) (configDTO, error) {
 	var pending []string
 	for _, id := range sortedKeys(c.Profiles) {
 		if c.Profiles[id].InstructionsFile != "" {
@@ -92,7 +111,7 @@ func (c Config) materialize(dir string) (Config, error) {
 
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return Config{}, newErrors(CodeIO, "", "open manifest directory: %v", err)
+		return configDTO{}, newErrors(CodeIO, "", "open manifest directory: %v", err)
 	}
 	defer root.Close()
 
@@ -110,7 +129,7 @@ func (c Config) materialize(dir string) (Config, error) {
 		profiles[id] = p
 	}
 	if len(errs) > 0 {
-		return Config{}, errs
+		return configDTO{}, errs
 	}
 	c.Profiles = profiles
 	return c, nil

@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/config"
 )
 
 func TestDoctorResolvesCodexExecutable(t *testing.T) {
@@ -28,23 +29,7 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("PATH", tc.path)
 			root := t.TempDir()
-			manifest, err := (config.Config{
-				APIVersion:  config.APIVersion,
-				Executables: tc.binding,
-				Projects:    map[string]config.Project{"repo": {Root: root}},
-				Profiles:    map[string]config.Profile{"agent": {Adapter: agents.Codex}},
-				Workflows: map[string]config.Workflow{"demo": {
-					Projects: []string{"repo"},
-					Steps:    []config.Step{{ID: "agent", Type: config.StepAgent, Profile: "agent"}},
-				}},
-			}).Canonical(manifestAdapters())
-			if err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(root, "config.json")
-			if err := os.WriteFile(path, manifest, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			path := writeDoctorManifest(t, root, agents.Codex, tc.binding)
 			if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
 				t.Fatal(err)
 			}
@@ -57,23 +42,32 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 func TestDoctorSkipsAdaptersWithoutVersion(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	root := t.TempDir()
-	manifest, err := (config.Config{
-		APIVersion: config.APIVersion,
-		Projects:   map[string]config.Project{"repo": {Root: root}},
-		Profiles:   map[string]config.Profile{"agent": {Adapter: agents.Fake}},
-		Workflows: map[string]config.Workflow{"demo": {
-			Projects: []string{"repo"},
-			Steps:    []config.Step{{ID: "agent", Type: config.StepAgent, Profile: "agent"}},
-		}},
-	}).Canonical(manifestAdapters())
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(root, "config.json")
-	if err := os.WriteFile(path, manifest, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := writeDoctorManifest(t, root, agents.Fake, nil)
 	if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func writeDoctorManifest(t *testing.T, root, adapter string, binding map[string]string) string {
+	t.Helper()
+	executables := ""
+	if binding != nil {
+		data, err := json.Marshal(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		executables = fmt.Sprintf(`"executables":%s,`, data)
+	}
+	data := fmt.Appendf(nil, `{
+		"apiVersion":"goworker/v1",
+		%s
+		"projects":{"repo":{"root":%q}},
+		"profiles":{"agent":{"adapter":%q}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"agent","type":"agent","profile":"agent"}]}}
+	}`, executables, root, adapter)
+	path := filepath.Join(root, "config.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

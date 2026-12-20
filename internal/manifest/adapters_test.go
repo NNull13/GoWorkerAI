@@ -1,4 +1,4 @@
-package config
+package manifest
 
 // Test adapter names. The package itself knows none.
 const (

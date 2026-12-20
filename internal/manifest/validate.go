@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"path/filepath"
@@ -17,7 +17,7 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // It checks the normalized form of c (see the package documentation), so
 // omitted defaults are valid. Instructions files are only checked to be
 // local paths; reading them is Load's job. c itself is not modified.
-func (c Config) Validate(adapters Adapters) error {
+func (c configDTO) Validate(adapters Adapters) error {
 	n := c.normalized(adapters)
 	var errs Errors
 	n.validate(&errs, adapters)
@@ -25,7 +25,7 @@ func (c Config) Validate(adapters Adapters) error {
 }
 
 // validate checks a normalized config.
-func (c Config) validate(errs *Errors, adapters Adapters) {
+func (c configDTO) validate(errs *Errors, adapters Adapters) {
 	switch c.APIVersion {
 	case APIVersion:
 	case "":
@@ -158,7 +158,7 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	}
 }
 
-func (c Config) validateWorkflow(errs *Errors, path string, w Workflow) {
+func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 	projectsPath := joinPath(path, "projects")
 	if len(w.Projects) == 0 {
 		errs.add(CodeRequired, projectsPath, "at least one project is required")
@@ -204,7 +204,7 @@ func (c Config) validateWorkflow(errs *Errors, path string, w Workflow) {
 	}
 }
 
-func (c Config) validateStep(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
+func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
 	idPath := joinPath(path, "id")
 	switch {
 	case s.ID == "":

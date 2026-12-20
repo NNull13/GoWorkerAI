@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func TestPublishAndSubmitAcrossConnections(t *testing.T) {
@@ -72,11 +72,11 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 		}()
 	}
 	group.Wait()
-	tasks, err := right.List(ctx)
-	if err != nil || len(tasks) != concurrent+1 {
-		t.Fatalf("list returned %d tasks, %v", len(tasks), err)
+	listed, err := right.List(ctx)
+	if err != nil || len(listed) != concurrent+1 {
+		t.Fatalf("list returned %d tasks, %v", len(listed), err)
 	}
-	for i, task := range tasks {
+	for i, task := range listed {
 		if task.Seq != int64(i+1) {
 			t.Fatalf("task %d has sequence %d", i, task.Seq)
 		}
@@ -87,7 +87,7 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 		if _, err := right.Claim(ctx); !errors.Is(err, storage.ErrNotFound) {
 			t.Fatalf("second claim error = %v", err)
 		}
-		if err := right.Finish(ctx, claimed.ID, claimed.AttemptID, domain.Succeeded, "", domain.Delivery{}); err != nil {
+		if err := right.Finish(ctx, claimed.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -130,13 +130,16 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 		!approval.Expires.Equal(expires) || string(approval.Subject) != `{"review":1}` {
 		t.Fatalf("unexpected approval %+v", approval)
 	}
-	if err := s.Decide(ctx, approval.ID, "wrong-hash", true, ""); !errors.Is(err, storage.ErrConflict) {
+	if err := s.Decide(ctx, approval.ID, "wrong-hash", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("wrong hash decision = %v", err)
 	}
-	if err := s.Decide(ctx, approval.ID, approval.Hash, true, ""); err != nil {
+	if err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Decision("unknown"), ""); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("invalid decision error = %v", err)
+	}
+	if err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Decide(ctx, approval.ID, approval.Hash, false, ""); !errors.Is(err, storage.ErrConflict) {
+	if err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Reject, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("second decision = %v", err)
 	}
 	if err := s.Recover(ctx); err != nil {
@@ -155,8 +158,8 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if _, err := s.Claim(ctx); !errors.Is(err, storage.ErrPaused) {
 		t.Fatalf("claim after recovery = %v", err)
 	}
-	assertStatus(t, s, first.ID, domain.Interrupted)
-	assertStatus(t, s, second.ID, domain.Queued)
+	assertStatus(t, s, first.ID, tasks.Interrupted)
+	assertStatus(t, s, second.ID, tasks.Queued)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +191,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Cancel(ctx, cancelled.ID); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, s, cancelled.ID, domain.Cancelled)
+	assertStatus(t, s, cancelled.ID, tasks.Cancelled)
 	cancelled = submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil || task.ID != cancelled.ID {
@@ -200,10 +203,10 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); !errors.Is(err, storage.ErrCancelRequested) {
 		t.Fatalf("advance while cancelling = %v", err)
 	}
-	if err := s.Finish(ctx, task.ID, task.AttemptID, domain.Succeeded, "", domain.Delivery{}); err != nil {
+	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, s, cancelled.ID, domain.Cancelled)
+	assertStatus(t, s, cancelled.ID, tasks.Cancelled)
 
 	waiting := submitTestTask(t, s, revision)
 	task, err = s.Claim(ctx)
@@ -221,7 +224,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Supersede(ctx, pending[0].ID, "old"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Decide(ctx, pending[0].ID, "old", true, ""); !errors.Is(err, storage.ErrConflict) {
+	if err := s.Decide(ctx, pending[0].ID, "old", tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("superseded decision = %v", err)
 	}
 	task, err = s.Claim(ctx)
@@ -234,7 +237,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Expire(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	task = assertStatus(t, s, waiting.ID, domain.Failed)
+	task = assertStatus(t, s, waiting.ID, tasks.Failed)
 	if task.Reason != "approval_expired" {
 		t.Fatalf("expiration reason = %q", task.Reason)
 	}
@@ -258,11 +261,11 @@ func TestInterruptedTransitionRollsBackWithoutAudit(t *testing.T) {
 		WHEN NEW.kind = 'interrupted' BEGIN SELECT RAISE(ABORT, 'audit write failed'); END`); err != nil {
 		t.Fatal(err)
 	}
-	delivery := domain.Delivery{Branch: "goworker/" + task.ID, Commit: "abc123"}
-	if err := s.Finish(ctx, task.ID, task.AttemptID, domain.Interrupted, "cleanup_failed", delivery); err == nil {
+	delivery := tasks.Delivery{Branch: "goworker/" + task.ID, Commit: "abc123"}
+	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Interrupted, "cleanup_failed", delivery); err == nil {
 		t.Fatal("interruption committed despite the failed audit write")
 	}
-	current := assertStatus(t, s, task.ID, domain.Running)
+	current := assertStatus(t, s, task.ID, tasks.Running)
 	if current.Delivery != nil {
 		t.Fatalf("delivery survived rollback: %+v", current.Delivery)
 	}
@@ -275,10 +278,10 @@ func TestInterruptedTransitionRollsBackWithoutAudit(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, "DROP TRIGGER fail_interruption"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Finish(ctx, task.ID, task.AttemptID, domain.Interrupted, "cleanup_failed", domain.Delivery{}); err != nil {
+	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Interrupted, "cleanup_failed", tasks.Delivery{}); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(t, s, task.ID, domain.Interrupted)
+	assertStatus(t, s, task.ID, tasks.Interrupted)
 	if _, err := s.Claim(ctx); !errors.Is(err, storage.ErrPaused) {
 		t.Fatalf("claim after interruption = %v", err)
 	}
@@ -314,8 +317,8 @@ func TestDeliveryPersistsAcrossMigrationAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := domain.Delivery{Branch: "goworker/" + delivered.ID, Commit: "0123456789abcdef"}
-	if err := s.Finish(ctx, delivered.ID, delivered.AttemptID, domain.Succeeded, "", want); err != nil {
+	want := tasks.Delivery{Branch: "goworker/" + delivered.ID, Commit: "0123456789abcdef"}
+	if err := s.Finish(ctx, delivered.ID, delivered.AttemptID, tasks.Succeeded, "", want); err != nil {
 		t.Fatal(err)
 	}
 	submitTestTask(t, s, revision)
@@ -323,24 +326,24 @@ func TestDeliveryPersistsAcrossMigrationAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Finish(ctx, empty.ID, empty.AttemptID, domain.Succeeded, "no changes to deliver", domain.Delivery{}); err != nil {
+	if err := s.Finish(ctx, empty.ID, empty.AttemptID, tasks.Succeeded, "no changes to deliver", tasks.Delivery{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	s = openTestStore(t, path)
-	tasks, err := s.List(ctx)
-	if err != nil || len(tasks) != 3 {
-		t.Fatalf("reopened tasks = %+v, %v", tasks, err)
+	listed, err := s.List(ctx)
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("reopened tasks = %+v, %v", listed, err)
 	}
-	if tasks[0].ID != "t_0001" || tasks[0].Status != domain.Succeeded || tasks[0].Delivery != nil {
-		t.Errorf("migrated task = %+v", tasks[0])
+	if listed[0].ID != "t_0001" || listed[0].Status != tasks.Succeeded || listed[0].Delivery != nil {
+		t.Errorf("migrated task = %+v", listed[0])
 	}
-	if task := tasks[1]; task.ID != delivered.ID || task.Status != domain.Succeeded || task.Delivery == nil || *task.Delivery != want {
+	if task := listed[1]; task.ID != delivered.ID || task.Status != tasks.Succeeded || task.Delivery == nil || *task.Delivery != want {
 		t.Errorf("delivered task = %+v, delivery = %+v", task, task.Delivery)
 	}
-	if task := tasks[2]; task.ID != empty.ID || task.Status != domain.Succeeded || task.Delivery != nil || task.Reason != "no changes to deliver" {
+	if task := listed[2]; task.ID != empty.ID || task.Status != tasks.Succeeded || task.Delivery != nil || task.Reason != "no changes to deliver" {
 		t.Errorf("unchanged task = %+v", task)
 	}
 }
@@ -355,7 +358,7 @@ func openTestStore(t *testing.T, path string) *Store {
 	return s
 }
 
-func publishTestRevision(t *testing.T, s *Store, expected, data string) domain.Revision {
+func publishTestRevision(t *testing.T, s *Store, expected, data string) tasks.Revision {
 	t.Helper()
 	revision, err := s.Publish(context.Background(), expected, []byte(data))
 	if err != nil {
@@ -364,7 +367,7 @@ func publishTestRevision(t *testing.T, s *Store, expected, data string) domain.R
 	return revision
 }
 
-func submitTestTask(t *testing.T, s *Store, revision domain.Revision) domain.Task {
+func submitTestTask(t *testing.T, s *Store, revision tasks.Revision) tasks.Task {
 	t.Helper()
 	task, err := s.Submit(context.Background(), revision.ID, storage.Request{Workflow: "demo", Project: "sandbox"})
 	if err != nil {
@@ -373,7 +376,7 @@ func submitTestTask(t *testing.T, s *Store, revision domain.Revision) domain.Tas
 	return task
 }
 
-func assertStatus(t *testing.T, s *Store, id, status string) domain.Task {
+func assertStatus(t *testing.T, s *Store, id string, status tasks.Status) tasks.Task {
 	t.Helper()
 	task, err := s.Get(context.Background(), id)
 	if err != nil || task.Status != status {

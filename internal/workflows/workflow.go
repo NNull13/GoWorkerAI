@@ -1,10 +1,19 @@
-// Package workflow defines the pure domain model of operator configuration:
+// Package workflows defines the pure domain model of operator configuration:
 // projects, profiles and workflows. It performs no I/O and knows nothing of
-// the manifest format; internal/config validates a manifest and maps it to
-// these types.
-package workflow
+// the manifest format.
+package workflows
 
 import "time"
+
+// IsolationNone runs agents directly in the task workspace.
+const IsolationNone = "none"
+
+// Native shell modes enforced by agent adapters.
+const (
+	ShellNone      = "none"
+	ShellReadOnly  = "read-only"
+	ShellWorkspace = "workspace"
+)
 
 // StepKind is the type of a workflow step.
 type StepKind string
@@ -95,6 +104,7 @@ type Workflow struct {
 // Catalog is the complete operator configuration in domain terms. Projects,
 // Profiles and Workflows are keyed by ID.
 type Catalog struct {
+	Executables     map[string]string
 	Projects        map[string]Project
 	Profiles        map[string]Profile
 	Workflows       map[string]Workflow

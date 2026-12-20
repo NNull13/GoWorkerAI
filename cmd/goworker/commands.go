@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/config"
+	config "github.com/NNull13/GoWorkerAI/internal/manifest"
 )
 
 // runCommand dispatches one CLI command. globals holds the global flags the
@@ -56,7 +56,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
 		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
 	}
-	cfg, err := config.Load(args[1], manifestAdapters())
+	payload, err := config.LoadSnapshot(args[1], manifestAdapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -71,10 +71,6 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	yes := flags.Bool("yes", false, "confirm reviewed authority changes")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
-	}
-	payload, err := cfg.Canonical(manifestAdapters())
-	if err != nil {
-		return usage(err.Error())
 	}
 	if *expect == "current" {
 		if *expect, err = currentRevision(ctx, c); err != nil {

@@ -100,7 +100,7 @@ type Approval struct {
 	AttemptID string          `json:"attempt_id"`
 	Step      int             `json:"step"`
 	Hash      string          `json:"hash"`
-	Subject   json.RawMessage `json:"subject"`
+	Subject   json.RawMessage `json:"subject"` // Binds execution authority, the workspace snapshot, and ordered step evidence.
 	State     ApprovalState   `json:"state"`
 	Expires   time.Time       `json:"expires"`
 }

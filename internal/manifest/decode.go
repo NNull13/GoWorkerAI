@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"bytes"
@@ -26,13 +26,13 @@ const (
 	formatYAML
 )
 
-// decode turns a YAML or JSON document into a Config. Both formats are first
+// decode turns a YAML or JSON document into a configDTO. Both formats are first
 // reduced to the same generic tree (map[string]any, []any, string, bool,
-// json.Number and nil), which is checked against the Config schema with
+// json.Number and nil), which is checked against the configDTO schema with
 // exact field names before being decoded.
-func decode(data []byte, f format) (Config, error) {
+func decode(data []byte, f format) (configDTO, error) {
 	if !utf8.Valid(data) {
-		return Config{}, newErrors(CodeSyntax, "", "document is not valid UTF-8")
+		return configDTO{}, newErrors(CodeSyntax, "", "document is not valid UTF-8")
 	}
 	var (
 		tree any
@@ -44,22 +44,22 @@ func decode(data []byte, f format) (Config, error) {
 		tree, perr = decodeJSON(data, "")
 	}
 	if perr != nil {
-		return Config{}, Errors{perr}
+		return configDTO{}, Errors{perr}
 	}
 
 	var errs Errors
-	checkShape(tree, reflect.TypeFor[Config](), "", &errs)
+	checkShape(tree, reflect.TypeFor[configDTO](), "", &errs)
 	if len(errs) > 0 {
-		return Config{}, errs
+		return configDTO{}, errs
 	}
 
 	raw, err := json.Marshal(tree)
 	if err != nil {
-		return Config{}, newErrors(CodeSyntax, "", "re-encode document: %v", err)
+		return configDTO{}, newErrors(CodeSyntax, "", "re-encode document: %v", err)
 	}
-	var c Config
+	var c configDTO
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return Config{}, newErrors(CodeInvalidType, "", "%v", err)
+		return configDTO{}, newErrors(CodeInvalidType, "", "%v", err)
 	}
 	return c, nil
 }

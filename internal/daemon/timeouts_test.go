@@ -2,14 +2,15 @@ package daemon
 
 import (
 	"testing"
+	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/config"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
 )
 
-// The daemon trusts config.Parse for every timeout and keeps no defaults of
+// The daemon trusts manifest.Parse for every timeout and keeps no defaults of
 // its own: a manifest that omits them must come back with the config defaults.
 func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
-	cfg, err := config.Parse([]byte(`{
+	cfg, err := manifest.Parse([]byte(`{
   "apiVersion": "goworker/v1",
   "projects": {"p": {"root": "/srv/p", "check": {"argv": ["/usr/bin/true"]}}},
   "profiles": {"a": {"adapter": "fake", "instructions": "x"}},
@@ -18,22 +19,13 @@ func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct {
-		spec string
-		want string
-	}{
-		"profile":  {cfg.Profiles["a"].Timeout, config.DefaultProfileTimeout.String()},
-		"check":    {cfg.Projects["p"].Check.Timeout, config.DefaultCheckTimeout.String()},
-		"approval": {cfg.Approvals.Timeout, config.DefaultApprovalTimeout.String()},
+	for name, tc := range map[string]struct{ got, want time.Duration }{
+		"profile":  {cfg.Profiles["a"].Timeout, manifest.DefaultProfileTimeout},
+		"check":    {cfg.Projects["p"].Check.Timeout, manifest.DefaultCheckTimeout},
+		"approval": {cfg.ApprovalTimeout, manifest.DefaultApprovalTimeout},
 	} {
-		d, err := parseTimeout(tc.spec)
-		if err != nil || d.String() != tc.want {
-			t.Errorf("%s timeout = %v, %v; want %s", name, d, err, tc.want)
-		}
-	}
-	for _, bad := range []string{"", "soon", "-1s", "0s"} {
-		if _, err := parseTimeout(bad); err == nil {
-			t.Errorf("parseTimeout(%q) accepted", bad)
+		if tc.got != tc.want {
+			t.Errorf("%s timeout = %s, want %s", name, tc.got, tc.want)
 		}
 	}
 }

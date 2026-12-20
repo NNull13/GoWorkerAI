@@ -1,0 +1,223 @@
+package workflows
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// ValidateInputs checks a task's input payload against the inputs declared
+// by w and returns it in canonical form: compact JSON with sorted keys,
+// integers in plain decimal form and no HTML escaping. Equal requests thus
+// normalize to equal bytes, which idempotency checks can compare.
+//
+// The payload must be a single JSON object of at most
+// MaxInputsPayloadBytes, without duplicate keys and with declared fields
+// only. An empty payload counts as an empty object. Null is never a valid
+// value. Every problem is reported in InputErrors.
+func (w Workflow) ValidateInputs(inputs json.RawMessage) (json.RawMessage, error) {
+	values, err := decodeInputs(inputs)
+	if err != nil {
+		return nil, err
+	}
+	schema := make(map[string]Input, len(w.Inputs))
+	for _, in := range w.Inputs {
+		schema[in.Name] = in
+	}
+	var errs InputErrors
+	out := make(map[string]any, len(values))
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		in, ok := schema[name]
+		if !ok {
+			errs = append(errs, InputError{"inputs." + name, "input is not declared by the workflow"})
+			continue
+		}
+		v, problem := in.check(values[name])
+		if problem != "" {
+			errs = append(errs, InputError{"inputs." + name, problem})
+			continue
+		}
+		out[name] = v
+	}
+	for _, name := range slices.Sorted(maps.Keys(schema)) {
+		if _, ok := values[name]; !ok && schema[name].Required {
+			errs = append(errs, InputError{"inputs." + name, "required input is missing"})
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(out); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// MaxInputsPayloadBytes bounds the encoded task input payload.
+const MaxInputsPayloadBytes = 1 << 20
+
+// InputError describes an invalid input or payload.
+type InputError struct {
+	Path    string
+	Message string
+}
+
+func (e InputError) Error() string {
+	return "INPUT_INVALID at " + e.Path + ": " + e.Message
+}
+
+// InputErrors collects input validation failures in field order.
+type InputErrors []InputError
+
+func (errs InputErrors) Error() string {
+	if len(errs) == 1 {
+		return errs[0].Error()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d configuration errors:", len(errs))
+	for _, err := range errs {
+		b.WriteString("\n\t")
+		b.WriteString(err.Error())
+	}
+	return b.String()
+}
+
+func decodeInputs(inputs json.RawMessage) (map[string]any, error) {
+	if len(inputs) > MaxInputsPayloadBytes {
+		return nil, InputErrors{{"inputs", fmt.Sprintf("payload exceeds %d bytes", MaxInputsPayloadBytes)}}
+	}
+	if !utf8.Valid(inputs) {
+		return nil, InputErrors{{"inputs", "payload is not valid UTF-8"}}
+	}
+	if len(bytes.Trim(inputs, " \t\r\n")) == 0 {
+		return nil, nil
+	}
+
+	d := json.NewDecoder(bytes.NewReader(inputs))
+	d.UseNumber()
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, InputErrors{{"inputs", "payload must be a JSON object"}}
+	}
+	values := make(map[string]any)
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return nil, InputErrors{{"inputs", err.Error()}}
+		}
+		name := key.(string)
+		if _, exists := values[name]; exists {
+			return nil, InputErrors{{"inputs." + name, "key is defined more than once"}}
+		}
+		var value any
+		if err := d.Decode(&value); err != nil {
+			return nil, InputErrors{{"inputs." + name, err.Error()}}
+		}
+		values[name] = value
+	}
+	if _, err := d.Token(); err != nil {
+		return nil, InputErrors{{"inputs", err.Error()}}
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return nil, InputErrors{{"inputs", "unexpected data after the top-level value"}}
+	}
+	return values, nil
+}
+
+// check validates one decoded value and returns its normalized form, or a
+// description of the problem.
+func (in Input) check(v any) (any, string) {
+	switch in.Type {
+	case InputString:
+		s, ok := v.(string)
+		if !ok {
+			return nil, "must be a string"
+		}
+		if len(s) > in.MaxBytes {
+			return nil, fmt.Sprintf("is %d bytes, more than max_bytes %d", len(s), in.MaxBytes)
+		}
+		if len(in.Enum) > 0 && !slices.Contains(in.Enum, s) {
+			return nil, fmt.Sprintf("must be one of %q", in.Enum)
+		}
+		return s, ""
+	case InputInteger:
+		n, ok := v.(json.Number)
+		if !ok {
+			return nil, "must be an integer"
+		}
+		i, err := strconv.ParseInt(n.String(), 10, 64)
+		if err != nil {
+			return nil, "must be an integer that fits in 64 bits"
+		}
+		canonical := strconv.FormatInt(i, 10)
+		if len(in.Enum) > 0 && !slices.Contains(in.Enum, canonical) {
+			return nil, fmt.Sprintf("must be one of %q", in.Enum)
+		}
+		return json.Number(canonical), ""
+	case InputBoolean:
+		b, ok := v.(bool)
+		if !ok {
+			return nil, "must be a boolean"
+		}
+		return b, ""
+	}
+	return nil, fmt.Sprintf("has unsupported declared type %q", in.Type)
+}
+
+// CanonicalInputs produces the schema-independent bytes used for idempotency.
+func CanonicalInputs(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return nil, errors.New("inputs must be a JSON object")
+	}
+	obj := make(map[string]any)
+	for d.More() {
+		k, err := d.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := k.(string)
+		if _, duplicate := obj[key]; duplicate || !ok {
+			return nil, fmt.Errorf("invalid or duplicate input key %q", k)
+		}
+		var value any
+		if err := d.Decode(&value); err != nil {
+			return nil, err
+		}
+		switch typed := value.(type) {
+		case string, bool:
+		case json.Number:
+			n, err := typed.Int64()
+			if err != nil {
+				return nil, fmt.Errorf("input %q must use an integer", key)
+			}
+			value = n
+		default:
+			return nil, fmt.Errorf("input %q must be a string, integer, or boolean", key)
+		}
+		obj[key] = value
+	}
+	if _, err := d.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("expected a single JSON input object")
+	}
+	return json.Marshal(obj)
+}

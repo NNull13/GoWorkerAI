@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"fmt"
@@ -30,10 +30,9 @@ const (
 	CodeUnknownStep        = "UNKNOWN_STEP"
 	CodeDuplicateStep      = "DUPLICATE_STEP"
 	CodeForwardRef         = "FORWARD_REF"
-	CodeInputInvalid       = "INPUT_INVALID"
 )
 
-// Error describes a single problem in a manifest, snapshot or input payload.
+// Error describes a single problem in a manifest or snapshot.
 // Path uses dotted field names and [i] indices, for example
 // "workflows.fix.steps[2].of[0]". It is empty for document-level problems.
 type Error struct {
@@ -49,7 +48,7 @@ func (e *Error) Error() string {
 	return e.Code + " at " + e.Path + ": " + e.Message
 }
 
-// Errors is the error type returned for every manifest, snapshot and input
+// Errors is the error type returned for every manifest and snapshot
 // problem. It always holds at least one *Error, and errors.As can extract
 // either the whole list or its first *Error.
 type Errors []*Error

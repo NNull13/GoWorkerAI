@@ -45,6 +45,12 @@ Event     {seq, kind, step, data, at}
 
 Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`.
 
+The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
+
+- `policy_revision` is the digest of the selected project's checkout and check command, the approval timeout, the ordered workflow step IDs, types, profile references and evidence references, and the referenced profiles' adapters, executable bindings, native shell settings, and isolation modes.
+- `snapshot` is the digest of the workspace base commit and captured diff at the gate.
+- `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the diff path in `report`, the log path in `log`, and an optional bounded `output` excerpt.
+
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created.
 
 Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `data` is a JSON object whose fields depend on the event `kind`. Step completion events can include a bounded output excerpt and paths to the log and diff.

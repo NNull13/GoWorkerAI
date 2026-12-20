@@ -1,4 +1,4 @@
-package config
+package manifest
 
 import (
 	"bytes"
@@ -10,8 +10,8 @@ import (
 
 // validConfig returns a fresh valid config on every call, so tests may
 // mutate it freely.
-func validConfig() Config {
-	return Config{
+func validConfig() configDTO {
+	return configDTO{
 		APIVersion: APIVersion,
 		Projects: map[string]Project{
 			"backend": {Root: "/work/backend", Check: Command{Argv: []string{"go", "test", "./..."}}},
@@ -41,19 +41,19 @@ func validConfig() Config {
 	}
 }
 
-func editProfile(c *Config, id string, edit func(*Profile)) {
+func editProfile(c *configDTO, id string, edit func(*Profile)) {
 	p := c.Profiles[id]
 	edit(&p)
 	c.Profiles[id] = p
 }
 
-func editWorkflow(c *Config, edit func(*Workflow)) {
+func editWorkflow(c *configDTO, edit func(*Workflow)) {
 	w := c.Workflows["fix"]
 	edit(&w)
 	c.Workflows["fix"] = w
 }
 
-func editInput(c *Config, name string, edit func(*Input)) {
+func editInput(c *configDTO, name string, edit func(*Input)) {
 	editWorkflow(c, func(w *Workflow) {
 		in := w.Inputs[name]
 		edit(&in)
@@ -76,7 +76,7 @@ func requireCode(t *testing.T, err error, code string) {
 	}
 }
 
-func mustCanonical(t *testing.T, c Config) []byte {
+func mustCanonical(t *testing.T, c configDTO) []byte {
 	t.Helper()
 	data, err := c.Canonical(testAdapters)
 	if err != nil {
@@ -94,78 +94,78 @@ func TestValidConfig(t *testing.T) {
 func TestValidateRejects(t *testing.T) {
 	tests := []struct {
 		name   string
-		mutate func(*Config)
+		mutate func(*configDTO)
 		code   string
 	}{
-		{"missing api version", func(c *Config) { c.APIVersion = "" }, CodeRequired},
-		{"unsupported api version", func(c *Config) { c.APIVersion = "goworker/v2" }, CodeUnsupportedVersion},
-		{"no projects", func(c *Config) { c.Projects = nil }, CodeRequired},
-		{"no workflows", func(c *Config) { c.Workflows = nil }, CodeRequired},
-		{"invalid id", func(c *Config) { c.Projects["bad id"] = Project{Root: "/x"} }, CodeInvalidID},
-		{"relative project root", func(c *Config) { c.Projects["docs"] = Project{Root: "work/docs"} }, CodeInvalidPath},
-		{"file system root", func(c *Config) { c.Projects["docs"] = Project{Root: "/"} }, CodeInvalidPath},
-		{"relative executable", func(c *Config) { c.Executables = map[string]string{"codex": "bin/codex"} }, CodeInvalidPath},
-		{"fake executable", func(c *Config) { c.Executables = map[string]string{"fake": "/bin/true"} }, CodeUnknownAdapter},
-		{"check timeout without argv", func(c *Config) { c.Projects["docs"] = Project{Root: "/d", Check: Command{Timeout: "1m"}} }, CodeInvalidValue},
-		{"empty argument", func(c *Config) {
+		{"missing api version", func(c *configDTO) { c.APIVersion = "" }, CodeRequired},
+		{"unsupported api version", func(c *configDTO) { c.APIVersion = "goworker/v2" }, CodeUnsupportedVersion},
+		{"no projects", func(c *configDTO) { c.Projects = nil }, CodeRequired},
+		{"no workflows", func(c *configDTO) { c.Workflows = nil }, CodeRequired},
+		{"invalid id", func(c *configDTO) { c.Projects["bad id"] = Project{Root: "/x"} }, CodeInvalidID},
+		{"relative project root", func(c *configDTO) { c.Projects["docs"] = Project{Root: "work/docs"} }, CodeInvalidPath},
+		{"file system root", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/"} }, CodeInvalidPath},
+		{"relative executable", func(c *configDTO) { c.Executables = map[string]string{"codex": "bin/codex"} }, CodeInvalidPath},
+		{"fake executable", func(c *configDTO) { c.Executables = map[string]string{"fake": "/bin/true"} }, CodeUnknownAdapter},
+		{"check timeout without argv", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/d", Check: Command{Timeout: "1m"}} }, CodeInvalidValue},
+		{"empty argument", func(c *configDTO) {
 			c.Projects["docs"] = Project{Root: "/d", Check: Command{Argv: []string{"make", ""}}}
 		}, CodeInvalidValue},
-		{"unknown adapter", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Adapter = "claude" }) }, CodeUnknownAdapter},
-		{"missing adapter", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Adapter = "" }) }, CodeRequired},
-		{"codex without shell", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = ShellNone }) }, CodeUnsupported},
-		{"unknown shell", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = "full" }) }, CodeInvalidValue},
-		{"native mcp", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Native.MCP = []string{"github"} }) }, CodeUnsupported},
-		{"container isolation", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Isolation = "container" }) }, CodeUnsupported},
-		{"both instructions", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.InstructionsFile = "dev.md" }) }, CodeConflict},
-		{"instructions file escapes", func(c *Config) {
+		{"unknown adapter", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Adapter = "claude" }) }, CodeUnknownAdapter},
+		{"missing adapter", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Adapter = "" }) }, CodeRequired},
+		{"codex without shell", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = ShellNone }) }, CodeUnsupported},
+		{"unknown shell", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.Shell = "full" }) }, CodeInvalidValue},
+		{"native mcp", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Native.MCP = []string{"github"} }) }, CodeUnsupported},
+		{"container isolation", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Isolation = "container" }) }, CodeUnsupported},
+		{"both instructions", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.InstructionsFile = "dev.md" }) }, CodeConflict},
+		{"instructions file escapes", func(c *configDTO) {
 			editProfile(c, "dev", func(p *Profile) { p.Instructions, p.InstructionsFile = "", "../dev.md" })
 		}, CodeInvalidPath},
-		{"absolute instructions file", func(c *Config) {
+		{"absolute instructions file", func(c *configDTO) {
 			editProfile(c, "dev", func(p *Profile) { p.Instructions, p.InstructionsFile = "", "/etc/dev.md" })
 		}, CodeInvalidPath},
-		{"instructions too large", func(c *Config) {
+		{"instructions too large", func(c *configDTO) {
 			editProfile(c, "dev", func(p *Profile) { p.Instructions = strings.Repeat("a", MaxInstructionsBytes+1) })
 		}, CodeTooLarge},
-		{"model with newline", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Model = "gpt\n5" }) }, CodeInvalidValue},
-		{"zero timeout", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "0s" }) }, CodeInvalidDuration},
-		{"negative timeout", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "-1m" }) }, CodeInvalidDuration},
-		{"timeout too long", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "25h" }) }, CodeInvalidDuration},
-		{"malformed timeout", func(c *Config) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "soon" }) }, CodeInvalidDuration},
-		{"approval timeout too long", func(c *Config) { c.Approvals.Timeout = "721h" }, CodeInvalidDuration},
-		{"unknown project", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Projects = []string{"ghost"} }) }, CodeUnknownProject},
-		{"no workflow projects", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Projects = nil }) }, CodeRequired},
-		{"repeated project", func(c *Config) {
+		{"model with newline", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Model = "gpt\n5" }) }, CodeInvalidValue},
+		{"zero timeout", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "0s" }) }, CodeInvalidDuration},
+		{"negative timeout", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "-1m" }) }, CodeInvalidDuration},
+		{"timeout too long", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "25h" }) }, CodeInvalidDuration},
+		{"malformed timeout", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "soon" }) }, CodeInvalidDuration},
+		{"approval timeout too long", func(c *configDTO) { c.Approvals.Timeout = "721h" }, CodeInvalidDuration},
+		{"unknown project", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Projects = []string{"ghost"} }) }, CodeUnknownProject},
+		{"no workflow projects", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Projects = nil }) }, CodeRequired},
+		{"repeated project", func(c *configDTO) {
 			editWorkflow(c, func(w *Workflow) { w.Projects = []string{"backend", "backend"} })
 		}, CodeInvalidValue},
-		{"check without command", func(c *Config) {
+		{"check without command", func(c *configDTO) {
 			editWorkflow(c, func(w *Workflow) { w.Projects = []string{"backend", "docs"} })
 		}, CodeRequired},
-		{"no steps", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps = nil }) }, CodeRequired},
-		{"unknown profile", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[0].Profile = "ghost" }) }, CodeUnknownProfile},
-		{"agent without profile", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[0].Profile = "" }) }, CodeRequired},
-		{"forward ref", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[2].From = []string{"review"} }) }, CodeForwardRef},
-		{"self ref", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Of = []string{"review"} }) }, CodeForwardRef},
-		{"unknown step", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Of = []string{"ghost"} }) }, CodeUnknownStep},
-		{"repeated ref", func(c *Config) {
+		{"no steps", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps = nil }) }, CodeRequired},
+		{"unknown profile", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[0].Profile = "ghost" }) }, CodeUnknownProfile},
+		{"agent without profile", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[0].Profile = "" }) }, CodeRequired},
+		{"forward ref", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[2].From = []string{"review"} }) }, CodeForwardRef},
+		{"self ref", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Of = []string{"review"} }) }, CodeForwardRef},
+		{"unknown step", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Of = []string{"ghost"} }) }, CodeUnknownStep},
+		{"repeated ref", func(c *configDTO) {
 			editWorkflow(c, func(w *Workflow) { w.Steps[3].Of = []string{"test", "test"} })
 		}, CodeInvalidValue},
-		{"duplicate step", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[1].ID = "implement" }) }, CodeDuplicateStep},
-		{"missing step id", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[1].ID = "" }) }, CodeRequired},
-		{"unknown step type", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[1].Type = "deploy" }) }, CodeInvalidValue},
-		{"check with profile", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[1].Profile = "dev" }) }, CodeInvalidValue},
-		{"agent with of", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[0].Of = []string{"test"} }) }, CodeInvalidValue},
-		{"approval without of", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Of = nil }) }, CodeRequired},
-		{"approval with prompt", func(c *Config) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Prompt = "ok?" }) }, CodeInvalidValue},
-		{"string without max_bytes", func(c *Config) { editInput(c, "issue", func(in *Input) { in.MaxBytes = 0 }) }, CodeRequired},
-		{"max_bytes too large", func(c *Config) { editInput(c, "issue", func(in *Input) { in.MaxBytes = MaxInputBytes + 1 }) }, CodeTooLarge},
-		{"integer with max_bytes", func(c *Config) { editInput(c, "priority", func(in *Input) { in.MaxBytes = 4 }) }, CodeInvalidValue},
-		{"non-canonical integer enum", func(c *Config) { editInput(c, "priority", func(in *Input) { in.Enum = []string{"01"} }) }, CodeInvalidValue},
-		{"boolean enum", func(c *Config) { editInput(c, "dry_run", func(in *Input) { in.Enum = []string{"true"} }) }, CodeInvalidValue},
-		{"enum over max_bytes", func(c *Config) {
+		{"duplicate step", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[1].ID = "implement" }) }, CodeDuplicateStep},
+		{"missing step id", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[1].ID = "" }) }, CodeRequired},
+		{"unknown step type", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[1].Type = "deploy" }) }, CodeInvalidValue},
+		{"check with profile", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[1].Profile = "dev" }) }, CodeInvalidValue},
+		{"agent with of", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[0].Of = []string{"test"} }) }, CodeInvalidValue},
+		{"approval without of", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Of = nil }) }, CodeRequired},
+		{"approval with prompt", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[3].Prompt = "ok?" }) }, CodeInvalidValue},
+		{"string without max_bytes", func(c *configDTO) { editInput(c, "issue", func(in *Input) { in.MaxBytes = 0 }) }, CodeRequired},
+		{"max_bytes too large", func(c *configDTO) { editInput(c, "issue", func(in *Input) { in.MaxBytes = MaxInputBytes + 1 }) }, CodeTooLarge},
+		{"integer with max_bytes", func(c *configDTO) { editInput(c, "priority", func(in *Input) { in.MaxBytes = 4 }) }, CodeInvalidValue},
+		{"non-canonical integer enum", func(c *configDTO) { editInput(c, "priority", func(in *Input) { in.Enum = []string{"01"} }) }, CodeInvalidValue},
+		{"boolean enum", func(c *configDTO) { editInput(c, "dry_run", func(in *Input) { in.Enum = []string{"true"} }) }, CodeInvalidValue},
+		{"enum over max_bytes", func(c *configDTO) {
 			editInput(c, "mode", func(in *Input) { in.Enum = []string{"much-too-long-value"} })
 		}, CodeInvalidValue},
-		{"duplicate enum", func(c *Config) { editInput(c, "mode", func(in *Input) { in.Enum = []string{"fast", "fast"} }) }, CodeInvalidValue},
-		{"unknown input type", func(c *Config) { editInput(c, "dry_run", func(in *Input) { in.Type = "float" }) }, CodeInvalidValue},
+		{"duplicate enum", func(c *configDTO) { editInput(c, "mode", func(in *Input) { in.Enum = []string{"fast", "fast"} }) }, CodeInvalidValue},
+		{"unknown input type", func(c *configDTO) { editInput(c, "dry_run", func(in *Input) { in.Type = "float" }) }, CodeInvalidValue},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,7 +190,7 @@ func TestValidateReportsPaths(t *testing.T) {
 }
 
 func TestNormalizationDefaults(t *testing.T) {
-	c, err := Parse(mustCanonical(t, validConfig()), testAdapters)
+	c, err := parse(mustCanonical(t, validConfig()), testAdapters)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestNormalizationDefaults(t *testing.T) {
 
 func TestCanonicalRoundTrip(t *testing.T) {
 	data := mustCanonical(t, validConfig())
-	c, err := Parse(data, testAdapters)
+	c, err := parse(data, testAdapters)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -298,4 +298,22 @@ func TestErrorsFormatting(t *testing.T) {
 	if got := errs.Error(); got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
+}
+
+func TestParseSnapshotPreservesCanonicalBytes(t *testing.T) {
+	want := mustCanonical(t, validConfig())
+	expanded := append([]byte(" \n"), want...)
+	got, snapshot, err := ParseSnapshot(expanded, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(snapshot, want) {
+		t.Fatalf("snapshot = %s, want %s", snapshot, want)
+	}
+	wantCatalog, err := Parse(want, testAdapters)
+	if err != nil || !reflect.DeepEqual(got, wantCatalog) {
+		t.Fatalf("catalog = %+v, want %+v, Parse error: %v", got, wantCatalog, err)
+	}
+	_, _, err = ParseSnapshot([]byte(`{"apiVersion":"bad"}`), testAdapters)
+	requireCode(t, err, CodeUnsupportedVersion)
 }

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/domain"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
@@ -22,8 +22,8 @@ func (w *completionWorkspace) Remove(context.Context, string, string) error {
 }
 
 func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
-	for _, status := range []string{domain.Failed, domain.Cancelled, domain.Interrupted} {
-		t.Run(status, func(t *testing.T) {
+	for _, status := range []tasks.Status{tasks.Failed, tasks.Cancelled, tasks.Interrupted} {
+		t.Run(string(status), func(t *testing.T) {
 			ctx := context.Background()
 			db, err := sqlite.Open(":memory:")
 			if err != nil {
@@ -44,7 +44,7 @@ func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
 			ws := &completionWorkspace{}
 			s := server{db: db, ws: ws, dir: t.TempDir()}
 			s.complete(task, "project", status, errors.New("test failure"))
-			if want := status != domain.Interrupted; ws.removed != want {
+			if want := status != tasks.Interrupted; ws.removed != want {
 				t.Errorf("removed worktree = %v, want %v", ws.removed, want)
 			}
 			finished, err := db.Get(ctx, task.ID)
