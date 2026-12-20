@@ -1,0 +1,238 @@
+//go:build unix
+
+package claude
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+)
+
+// script writes an executable named claude with the given /bin/sh body.
+func script(t *testing.T, body string) *Agent {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+const successResult = `{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.5,` +
+	`"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}`
+
+// emit returns a script body that drains stdin and prints lines.
+func emit(exit int, lines ...string) string {
+	var b strings.Builder
+	b.WriteString("cat >/dev/null\n")
+	for _, l := range lines {
+		fmt.Fprintf(&b, "printf '%%s\\n' '%s'\n", l)
+	}
+	fmt.Fprintf(&b, "exit %d", exit)
+	return b.String()
+}
+
+func mustContain(t *testing.T, out string, subs ...string) {
+	t.Helper()
+	for _, s := range subs {
+		if !strings.Contains(out, s) {
+			t.Fatalf("output missing %q:\n%s", s, out)
+		}
+	}
+}
+
+func TestArgv(t *testing.T) {
+	// The script echoes its argv and stdin in the result text.
+	a := script(t, `in=$(cat); printf '{"type":"result","subtype":"success","result":"%s|%s"}\n' "$*" "$in"`)
+	tests := []struct {
+		name string
+		step agents.Step
+		want string
+	}{
+		{"default", agents.Step{Prompt: "review it"},
+			"-p --output-format stream-json --verbose --permission-mode dontAsk --allowedTools Read,Grep,Glob " +
+				"--disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch --strict-mcp-config|review it"},
+		{"read-only shell with model", agents.Step{Prompt: "p", Sandbox: "read-only", Model: "sonnet"},
+			"--strict-mcp-config --model sonnet|p"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.step.Workspace = t.TempDir()
+			res, err := a.Run(context.Background(), tc.step, nil)
+			if err != nil || res.ExitCode != 0 {
+				t.Fatalf("%+v, %v", res, err)
+			}
+			mustContain(t, res.Message, tc.want)
+		})
+	}
+}
+
+func TestInvalidSteps(t *testing.T) {
+	a := script(t, emit(0, successResult))
+	tests := []struct {
+		name string
+		step agents.Step
+		want string
+	}{
+		{"workspace shell", agents.Step{Prompt: "p", Sandbox: "workspace"}, "edit access arrives with the access policy"},
+		{"workspace-write", agents.Step{Prompt: "p", Sandbox: "workspace-write"}, "edit access arrives"},
+		{"no prompt", agents.Step{}, "needs a prompt"},
+		{"negative timeout", agents.Step{Prompt: "p", Timeout: -time.Second}, "negative timeout"},
+		{"model flag", agents.Step{Prompt: "p", Model: "--dangerously-skip-permissions"}, "invalid model"},
+		{"model space", agents.Step{Prompt: "p", Model: "a b"}, "invalid model"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.step.Workspace = t.TempDir()
+			res, err := a.Run(context.Background(), tc.step, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || res.ExitCode != -1 {
+				t.Fatalf("%+v, %v; want error containing %q", res, err, tc.want)
+			}
+		})
+	}
+	step := agents.Step{Workspace: filepath.Join(t.TempDir(), "missing"), Prompt: "p"}
+	if _, err := a.Run(context.Background(), step, nil); err == nil {
+		t.Fatal("missing workspace accepted")
+	}
+}
+
+func TestNewRejectsRelativeExecutable(t *testing.T) {
+	if _, err := New("claude"); err == nil {
+		t.Fatal("relative executable accepted")
+	}
+	if _, err := New(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Version(context.Background(), "rel/claude"); err == nil {
+		t.Fatal("Version accepted a relative executable")
+	}
+}
+
+func TestMissingResult(t *testing.T) {
+	a := script(t, emit(0, `{"type":"system","subtype":"init","session_id":"s1"}`, `not json`))
+	step := agents.Step{Workspace: t.TempDir(), Prompt: "p"}
+	res, err := a.Run(context.Background(), step, nil)
+	if !errors.Is(err, ErrIncomplete) || !strings.Contains(err.Error(), "missing result") || res.ExitCode != 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	mustContain(t, res.Output, "missing result (1 events, 1 unparsed lines)")
+	if res.SessionID != "s1" {
+		t.Fatalf("session %q", res.SessionID)
+	}
+}
+
+func TestFailedResultWithExitZero(t *testing.T) {
+	a := script(t, emit(0, `{"type":"result","subtype":"success","is_error":true,"result":"boom","api_error":"overloaded"}`))
+	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	if !errors.Is(err, ErrIncomplete) || !strings.Contains(err.Error(), "boom (overloaded)") {
+		t.Fatalf("%+v, %v", res, err)
+	}
+}
+
+func TestNonZeroExitIsNotAnError(t *testing.T) {
+	a := script(t, emit(1, `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}`)+"\n")
+	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	if err != nil || res.ExitCode != 1 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	mustContain(t, res.Output, "failed: Not logged in", "[status]")
+}
+
+func TestUsageAndCost(t *testing.T) {
+	a := script(t, emit(0, successResult))
+	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := agents.Usage{Known: true, TokensIn: 8, TokensOut: 2, Cached: 3, Cost: agents.Cost{Known: true, MicroUSD: 500000}}
+	if res.Usage != want || res.Message != "done" {
+		t.Fatalf("%+v", res)
+	}
+
+	noCost := `{"type":"result","subtype":"success","result":"x","usage":{"input_tokens":1,"output_tokens":1}}`
+	res, err = script(t, emit(0, noCost)).Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	if err != nil || !res.Usage.Known || res.Usage.Cost.Known || res.Usage.Cost.MicroUSD != 0 {
+		t.Fatalf("%+v, %v", res.Usage, err)
+	}
+
+	noUsage := `{"type":"result","subtype":"success","result":"x"}`
+	res, err = script(t, emit(0, noUsage)).Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	if err != nil || res.Usage != (agents.Usage{}) {
+		t.Fatalf("%+v, %v", res.Usage, err)
+	}
+}
+
+func TestCancelAndTimeout(t *testing.T) {
+	a := script(t, "cat >/dev/null; exec sleep 60")
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	if _, err := a.Run(ctx, agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	step := agents.Step{Workspace: t.TempDir(), Prompt: "p", Timeout: 200 * time.Millisecond}
+	if _, err := a.Run(context.Background(), step, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEnvAllowlist(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-secret")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+	a := script(t, `cat >/dev/null; printf '{"type":"result","subtype":"success","result":"key=[%s] tok=[%s]"}\n' "$ANTHROPIC_API_KEY" "$CLAUDE_CODE_OAUTH_TOKEN"`)
+	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, res.Message, "key=[] tok=[]")
+}
+
+func TestVersion(t *testing.T) {
+	a := script(t, `echo "2.1.353 (Claude Code)"`)
+	v, err := Version(context.Background(), a.executable)
+	if err != nil || v != "2.1.353 (Claude Code)" {
+		t.Fatalf("%q, %v", v, err)
+	}
+	if _, err := Version(context.Background(), script(t, "exit 3").executable); err == nil {
+		t.Fatal("failing --version accepted")
+	}
+	if _, err := Version(context.Background(), script(t, "true").executable); err == nil {
+		t.Fatal("empty --version accepted")
+	}
+	if _, err := Version(context.Background(), "/nonexistent/claude"); err == nil {
+		t.Fatal("missing executable accepted")
+	}
+}
+
+func TestAuthStatus(t *testing.T) {
+	tests := []struct {
+		name, body, want string
+	}{
+		{"logged in", `echo '{"loggedIn":true,"authMethod":"claude.ai","email":"a@b.c"}'`, "logged in (claude.ai)"},
+		{"logged in without method", `echo '{"loggedIn":true}'`, "logged in"},
+		{"logged out", `echo '{"loggedIn":false}'; exit 1`, "not logged in"},
+		{"garbage", `echo nope`, "unknown"},
+		{"no field", `echo '{}'`, "unknown"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := AuthStatus(context.Background(), script(t, tc.body).executable)
+			if err != nil || got != tc.want {
+				t.Fatalf("%q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+	if got, err := AuthStatus(context.Background(), "/nonexistent/claude"); err == nil || got != "unknown" {
+		t.Fatalf("%q, %v", got, err)
+	}
+}
