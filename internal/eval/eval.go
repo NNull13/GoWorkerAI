@@ -72,6 +72,7 @@ func evalCases(dir string) ([]evalCase, error) {
 	}
 	return cases, nil
 }
+
 type exitError struct {
 	code    int
 	message string
@@ -366,6 +367,7 @@ func evalNumber(n *int64) string {
 	}
 	return fmt.Sprint(*n)
 }
+
 // CopyRepo copies a case's fixture repository into dst.
 func CopyRepo(c Case, dst string) error { return copyEvalRepo(filepath.Join(c.dir, "repo"), dst) }
 

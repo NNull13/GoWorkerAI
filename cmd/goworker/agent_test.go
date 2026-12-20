@@ -1,11 +1,11 @@
 package main
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
-	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"net/http"
 	"os"
 	"path/filepath"

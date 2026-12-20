@@ -1,11 +1,11 @@
 package main
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"net/http"
 	"os"
 	"os/exec"

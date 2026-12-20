@@ -1,9 +1,9 @@
 package main
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"context"
 	"encoding/json"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 
 	"errors"
 	"os"

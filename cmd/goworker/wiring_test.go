@@ -3,10 +3,10 @@
 package main
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"slices"
 	"strings"
 	"testing"

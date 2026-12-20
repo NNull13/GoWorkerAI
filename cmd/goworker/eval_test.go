@@ -1,10 +1,10 @@
 package main
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/eval"
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/NNull13/GoWorkerAI/internal/eval"
 	"os"
 	"os/exec"
 	"path/filepath"

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"io"
 	"os"
 	"path/filepath"
