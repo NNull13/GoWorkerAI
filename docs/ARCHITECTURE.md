@@ -113,3 +113,5 @@ When an agent reports that the provider usage limit is reached, the attempt ends
 On restart, the hub marks an orphaned running or cancelling attempt as interrupted and pauses dispatch. Pending approvals and queued tasks remain durable. Uncertain termination or cleanup during execution can also interrupt a task and pause dispatch. An interrupted worktree can be left in place for investigation. The operator reconciles processes and workspaces before using `goworker resume`. The daemon does not retry interrupted tasks automatically.
 
 The socket uses owner-only permissions. The runtime trusts the local operator. Other processes running under that same OS user are within that trust boundary. The audit records task transitions and gate decisions. It does not provide an independently authenticated operator identity for each decision. No real notification transport is part of the current runtime.
+
+Provider session continuity is scoped to a task and bound to the profile that produced the session. Sessions never carry across tasks.

@@ -400,3 +400,18 @@ func TestSkillsPluginLifecycle(t *testing.T) {
 		t.Fatalf("plugin not removed: %v", err)
 	}
 }
+
+func TestAutoMemoryDisabled(t *testing.T) {
+	a := script(t, `cat >/dev/null; printf '{"type":"result","subtype":"success","result":"%s"}\n' "$CLAUDE_CODE_DISABLE_AUTO_MEMORY"`)
+	env := make([]string, 1, 2)
+	env[0] = "EXAMPLE=value"
+	backing := env[:2]
+	backing[1] = "unchanged"
+	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p", Env: env}, nil)
+	if err != nil || res.Message != "1" {
+		t.Fatalf("result %+v, error %v", res, err)
+	}
+	if len(env) != 1 || backing[0] != "EXAMPLE=value" || backing[1] != "unchanged" {
+		t.Fatalf("caller environment mutated: %v", backing)
+	}
+}

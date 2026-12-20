@@ -118,10 +118,11 @@ func (cmd Command) domain(path string) (workflows.Command, error) {
 
 func (w Workflow) domain(id string) workflows.Workflow {
 	out := workflows.Workflow{
-		ID:       id,
-		Projects: cloneStrings(w.Projects),
-		Inputs:   make([]workflows.Input, 0, len(w.Inputs)),
-		Steps:    make([]workflows.Step, 0, len(w.Steps)),
+		ID:           id,
+		FreshSession: w.FreshSession,
+		Projects:     cloneStrings(w.Projects),
+		Inputs:       make([]workflows.Input, 0, len(w.Inputs)),
+		Steps:        make([]workflows.Step, 0, len(w.Steps)),
 	}
 	for _, name := range sortedKeys(w.Inputs) {
 		in := w.Inputs[name]
@@ -141,6 +142,9 @@ func (w Workflow) domain(id string) workflows.Workflow {
 			Prompt:  s.Prompt,
 			From:    cloneStrings(s.From),
 			Of:      cloneStrings(s.Of),
+		}
+		if s.FreshSession != nil {
+			step.FreshSession = *s.FreshSession
 		}
 		if s.Output != nil {
 			out := workflows.Output{MaxBytes: s.Output.MaxBytes}

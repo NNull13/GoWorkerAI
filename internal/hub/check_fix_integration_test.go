@@ -43,6 +43,9 @@ func (a *checkFixAgent) Run(ctx context.Context, step agents.Step, sink func(age
 	if a.calls == 1 {
 		a.original = step.Prompt
 	} else {
+		if step.Session != "" {
+			return agents.Result{}, fmt.Errorf("fix attempt received session %q", step.Session)
+		}
 		message = a.fix
 		prefix := a.original + "\n\nThe project check failed."
 		_, suffix, _ := strings.Cut(step.Prompt, "Check output (JSON string):\n")
@@ -60,7 +63,7 @@ func (a *checkFixAgent) Run(ctx context.Context, step agents.Step, sink func(age
 	if err := os.WriteFile(filepath.Join(step.Workspace, "result"), []byte(message+"\n"), 0o600); err != nil {
 		return agents.Result{}, err
 	}
-	return fake.New(fake.Config{Message: "agent: " + message}).Run(ctx, step, sink)
+	return fake.New(fake.Config{Message: "agent: " + message, SessionID: "fix-session"}).Run(ctx, step, sink)
 }
 
 func startCheckFixTask(t *testing.T, agent *checkFixAgent, attempts int, secondApproval bool) (*Hub, storage.Store, tasks.Task) {

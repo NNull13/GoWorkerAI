@@ -29,29 +29,34 @@ const (
 type attemptLedger struct {
 	step    *agents.Usage       // last usage reported during the running step
 	pending []storage.StepUsage // agent step usage waiting for Advance, Finish, or direct flush
-	resume  string              // session handed to the first agent step of a resumed attempt
-	taken   string
-	session string // latest session reported by the provider
+	resume  sessionRef          // session handed to the first agent step of a resumed attempt
+	taken   sessionRef
+	session sessionRef // latest session reported by the provider
+	profile string
+	fresh   bool
 }
 
 // observe keeps the provider session and the running step's cumulative usage.
 func (l *attemptLedger) observe(event agents.Event) {
 	switch event.Kind {
 	case agents.EventSession:
-		l.session = event.SessionID
+		if !l.fresh && event.SessionID != "" {
+			l.session = sessionRef{l.profile, event.SessionID}
+		}
 	case agents.EventUsage:
 		usage := event.Usage
 		l.step = &usage
 	}
 }
 
-// takeSession returns the session to continue, once.
-func (l *attemptLedger) takeSession() string {
-	session := l.resume
-	if session != "" {
-		l.taken, l.resume = session, ""
+// takeSession returns a matching session once, retaining mismatches for later steps.
+func (l *attemptLedger) takeSession(profile string) string {
+	if l.resume.profile != profile || l.resume.id == "" {
+		return ""
 	}
-	return session
+	session := l.resume
+	l.taken, l.resume = session, sessionRef{}
+	return session.id
 }
 
 // endStep captures one finished agent step as a StepUsage row. The adapter's
@@ -62,8 +67,8 @@ func (l *attemptLedger) endStep(result agents.Result, step int, stepID, profile,
 		usage = *l.step
 	}
 	l.step = nil
-	if result.SessionID != "" {
-		l.session = result.SessionID
+	if result.SessionID != "" && !l.fresh {
+		l.session = sessionRef{profile, result.SessionID}
 	}
 	row := storage.StepUsage{
 		Step: step, StepID: stepID, Member: profile, Profile: profile, Provider: provider,
@@ -92,7 +97,12 @@ func (l *attemptLedger) takePendingUsage() []storage.StepUsage {
 }
 
 // sessionToKeep is the provider session a paused task continues from.
-func (l *attemptLedger) sessionToKeep() string { return cmp.Or(l.session, l.taken) }
+func (l *attemptLedger) sessionToKeep() string {
+	if l.session.id != "" {
+		return l.session.String()
+	}
+	return l.taken.String()
+}
 
 func (s *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
 	rows := ledger.takePendingUsage()

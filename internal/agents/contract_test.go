@@ -259,3 +259,46 @@ func contractEvents(t *testing.T, h harness, a agents.Agent) {
 		t.Errorf("unknown cost carries a value: %+v", u)
 	}
 }
+
+func TestNewStepDoesNotResume(t *testing.T) {
+	for _, name := range []string{agents.Codex, claude.Name} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			argsPath := filepath.Join(dir, "args")
+			executable := filepath.Join(dir, name)
+			body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsPath + "'\ncat >/dev/null\n"
+			if name == agents.Codex {
+				body += "printf '%s\\n' '{\"type\":\"turn.completed\"}'\n"
+			} else {
+				body += "printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'\n"
+			}
+			if err := os.WriteFile(executable, []byte(body), 0755); err != nil {
+				t.Fatal(err)
+			}
+			var a agents.Agent
+			var err error
+			if name == agents.Codex {
+				a, err = codex.New(executable)
+			} else {
+				a, err = claude.New(executable)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := step(t)
+			s.Session = ""
+			if _, err := a.Run(context.Background(), s, nil); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(argsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, arg := range strings.Split(string(data), "\n") {
+				if arg == "resume" || arg == "--resume" || arg == "--continue" {
+					t.Fatalf("unexpected resume argument %q", arg)
+				}
+			}
+		})
+	}
+}

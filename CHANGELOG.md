@@ -4,7 +4,10 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
-- Reorganize desktop home into Home, Team and Usage & Settings, with a New task dialog and tasks grouped by what needs attention; improve task progress, summaries, local timestamps, approval diffs, and technical details.
+- Reorganized the desktop home into Home, Team and Usage & Settings, with a New task dialog and tasks grouped by what needs attention; task detail now shows step progress, a plain summary in local time, a colored diff, and collapsed technical details.
+- Added `fresh_session` to workflows and agent steps so a step starts a fresh provider session.
+- Fixed a requested change continuing another profile's provider session.
+- Disabled saved conversation memory for Codex and Claude Code steps.
 
 - Removed direct MCP tools from broker discovery so agents use the provider-native server for direct calls.
 - Exposed per-step measurement rows in `GET /tasks/{id}` as `steps` (`step`, `step_id`, `profile`, `provider`, `duration_ms`, `tokens_in`, `tokens_out`, `cost_micro_usd`, preserving `null` for unknown values) and added `TaskStep` / `Task.Steps` to the Go client.

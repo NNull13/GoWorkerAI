@@ -108,7 +108,7 @@ func TestQuotaPausesFreesSlotAndResumesWithSession(t *testing.T) {
 	first, second := submitDemo(t, h), submitDemoOn(t, h, "other")
 
 	paused := waitForStatus(t, db, first.ID, tasks.PausedQuota)
-	if !paused.ResumeAt.Equal(spy.resumeAt) || paused.SessionID != "sess-1" || !strings.Contains(paused.Reason, "weekly limit") {
+	if !paused.ResumeAt.Equal(spy.resumeAt) || paused.SessionID != "agent:sess-1" || !strings.Contains(paused.Reason, "weekly limit") {
 		t.Fatalf("paused task = %+v", paused)
 	}
 	// The slot is free: the next queued task runs while the first waits.
@@ -312,5 +312,34 @@ func TestPerStepUsageSkipsCheckAndApprovalAndSplitsProfiles(t *testing.T) {
 	}
 	if _, ok := got[""]; ok {
 		t.Errorf("unexpected empty-profile row: %+v", report.Attempts)
+	}
+}
+
+func TestFreshSessionQuotaResume(t *testing.T) {
+	for _, tc := range []struct{ name, config string }{
+		{"step", strings.Replace(quotaConfig, `"id":"implement","type":"agent"`, `"id":"implement","fresh_session":true,"type":"agent"`, 1)},
+		{"workflow", strings.Replace(quotaConfig, `"demo":{"projects"`, `"demo":{"fresh_session":true,"projects"`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
+			spy := &quotaAgents{resumeAt: clock.Now().Add(time.Hour)}
+			db := openTestStore(t)
+			h := New(Deps{Store: db, Workspace: deliveryWorkspace{stubWorkspace{diff: []byte("changed")}}, StateDir: t.TempDir(), Specs: testAdapters(), NewAgent: spy.factory, Now: clock.Now})
+			startHub(t, h)
+			publishConfig(t, h, tc.config)
+			task := submitDemo(t, h)
+			paused := waitForStatus(t, db, task.ID, tasks.PausedQuota)
+			if paused.SessionID != "" {
+				t.Fatalf("stored session: %q", paused.SessionID)
+			}
+			clock.Advance(2 * time.Hour)
+			h.notify.signal()
+			waitForStatus(t, db, task.ID, tasks.Succeeded)
+			spy.mu.Lock()
+			defer spy.mu.Unlock()
+			if len(spy.sessions) != 2 || spy.sessions[0] != "" || spy.sessions[1] != "" {
+				t.Fatalf("sessions: %q", spy.sessions)
+			}
+		})
 	}
 }

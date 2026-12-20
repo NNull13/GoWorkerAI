@@ -125,10 +125,11 @@ func (o Output) Limit() int {
 // Step is one stage of a workflow. Agent steps use Profile, Prompt, From,
 // Output and MaxFixAttempts. Approval steps use Of.
 type Step struct {
-	ID      string
-	Kind    StepKind
-	Profile string
-	Prompt  string
+	FreshSession bool
+	ID           string
+	Kind         StepKind
+	Profile      string
+	Prompt       string
 	// From lists earlier steps whose handoff an agent step receives.
 	From []string
 	// Output, if set, makes the step return a validated handoff that later
@@ -168,8 +169,9 @@ func (w Workflow) RevisedStep(gate int) (int, bool) {
 
 // Workflow is an ordered list of steps that may run on the listed projects.
 type Workflow struct {
-	ID       string
-	Projects []string
+	FreshSession bool
+	ID           string
+	Projects     []string
 	// Inputs are sorted by name.
 	Inputs []Input
 	Steps  []Step
@@ -204,3 +206,6 @@ func (w Workflow) Step(id string) (Step, int, bool) {
 func (w Workflow) AllowsProject(id string) bool {
 	return slices.Contains(w.Projects, id)
 }
+
+// Fresh reports whether the step must start a fresh provider conversation.
+func (w Workflow) Fresh(step Step) bool { return w.FreshSession || step.FreshSession }

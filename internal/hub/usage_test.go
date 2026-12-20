@@ -33,19 +33,19 @@ func TestLedgerCapturesStepUsageAndKeepsUnknown(t *testing.T) {
 }
 
 func TestLedgerSessions(t *testing.T) {
-	l := attemptLedger{resume: "old"}
-	if l.takeSession() != "old" || l.takeSession() != "" {
+	l := attemptLedger{resume: sessionRef{"a", "old"}, profile: "a"}
+	if l.takeSession("a") != "old" || l.takeSession("a") != "" {
 		t.Fatal("resume session must be handed out once")
 	}
-	if l.sessionToKeep() != "old" {
+	if l.sessionToKeep() != "a:old" {
 		t.Fatalf("kept %q, want the session handed to the agent", l.sessionToKeep())
 	}
 	l.observe(agents.Event{Kind: agents.EventSession, SessionID: "new"})
-	if l.sessionToKeep() != "new" {
+	if l.sessionToKeep() != "a:new" {
 		t.Fatalf("kept %q, want the newest session", l.sessionToKeep())
 	}
 	l.endStep(agents.Result{SessionID: "final"}, 0, "impl", "a", "fake", time.Unix(1, 0), time.Second)
-	if l.sessionToKeep() != "final" {
+	if l.sessionToKeep() != "a:final" {
 		t.Fatalf("kept %q, want the result session", l.sessionToKeep())
 	}
 }
@@ -62,5 +62,24 @@ func TestFreshLogPathSkipsExistingLogs(t *testing.T) {
 	}
 	if got := freshLogPath(dir, "step"); got != filepath.Join(dir, "step.3.log") {
 		t.Fatalf("next = %s", got)
+	}
+}
+
+func TestSessionProfileMismatchRetainsReference(t *testing.T) {
+	l := attemptLedger{resume: sessionRef{"review", "id"}}
+	if got := l.takeSession("implement"); got != "" {
+		t.Fatal(got)
+	}
+	if got := l.takeSession("review"); got != "id" {
+		t.Fatal(got)
+	}
+}
+
+func TestFreshSessionDoesNotRecordProviderSession(t *testing.T) {
+	l := attemptLedger{profile: "a", fresh: true}
+	l.observe(agents.Event{Kind: agents.EventSession, SessionID: "streamed"})
+	l.endStep(agents.Result{SessionID: "result"}, 0, "a", "a", "fake", time.Now(), 0)
+	if got := l.sessionToKeep(); got != "" {
+		t.Fatal(got)
 	}
 }

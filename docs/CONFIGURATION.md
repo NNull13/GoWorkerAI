@@ -318,7 +318,7 @@ Reported usage counts cache reads and cache writes as input tokens, and includes
 
 Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline.
 
-The adapter runs `codex -a never -c approval_policy="never" exec --json --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
+The adapter runs `codex -a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
 
 The adapter reports each command Codex runs as a tool call with its result (exit code and clipped output), and file changes when Codex reports them as such. Edits made through shell commands appear only as commands. At the end of a turn it reports token usage: input, cached input, output, and reasoning tokens. Codex reports no cost, so cost stays unknown.
 
@@ -465,3 +465,7 @@ See the [socket API](API.md#errors) for daemon errors and their CLI exit codes.
 ## Secrets
 
 Keep credentials out of manifests and task inputs. The daemon stores normalized manifests, including materialized instructions, and task inputs. The fake adapter needs no credentials. For Codex, use the CLI's own authentication under `CODEX_HOME` or `HOME`. For Claude Code, sign in with the CLI (`claude auth login`); it reads its own credentials under `HOME`. `ANTHROPIC_API_KEY` and other provider variables are not passed to it. Child processes receive a limited environment.
+
+Codex runs with `--ephemeral` and its memories and external agent memory import features disabled. Claude Code runs with auto memory disabled. These controls prevent steps from reading conversation memory saved by another task.
+
+A task starts a new provider conversation. Within a task, after a usage-limit pause or requested change, the daemon continues a conversation only for the profile that produced it. Set `fresh_session: true` on a workflow or an agent step to turn off continuation for that step. It then relies on worktree files, handoffs, and reviewer feedback.

@@ -159,7 +159,8 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 
 	o, err := process.Run(ctx, process.Spec{
 		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
-		Env: step.Env, PathPrepend: step.PathPrepend,
+		// Auto memory is shared by every worktree of a repository.
+		Env: append(append([]string(nil), step.Env...), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"), PathPrepend: step.PathPrepend,
 		Stdout: c.Stdout(), Stderr: c.Stderr(),
 	})
 	if err != nil {
