@@ -121,7 +121,8 @@ func (s *Store) List(ctx context.Context) ([]tasks.Task, error) {
 	return tasks, rows.Err()
 }
 
-// Claim opens an attempt for ready work or the oldest queued task if the slot is free.
+// Claim opens an attempt for the next task if the execution slot is free: ready
+// work first, then the oldest queued task whose project has no unfinished work.
 func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
 	var task tasks.Task
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -133,10 +134,14 @@ func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
 			return storage.ErrPaused
 		}
 		var err error
-		task, err = scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks
-			WHERE status = 'ready' OR (status = 'queued' AND NOT EXISTS (
-				SELECT 1 FROM tasks WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready')
-			)) ORDER BY seq LIMIT 1`))
+		// One task runs at a time. Ready work goes first because it is older.
+		// A queued task waits while its project has other unfinished work.
+		task, err = scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks candidate
+			WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE status IN ('running', 'cancelling'))
+			AND (status = 'ready' OR (status = 'queued' AND NOT EXISTS (
+				SELECT 1 FROM tasks unfinished WHERE unfinished.project = candidate.project
+				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
+			))) ORDER BY status = 'ready' DESC, seq LIMIT 1`))
 		if err != nil {
 			return err
 		}

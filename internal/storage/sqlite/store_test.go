@@ -108,7 +108,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	expires := time.Now().Add(time.Hour)
-	if err := s.PauseApproval(ctx, first.ID, running.AttemptID, "test-hash", json.RawMessage(`{"review":1}`), expires); err != nil {
+	if err := s.PauseApproval(ctx, first.ID, running.AttemptID, storage.Gate{Hash: "test-hash", Subject: json.RawMessage(`{"review":1}`), Expires: expires}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -214,7 +214,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 		t.Fatalf("claim = %+v, %v", task, err)
 	}
 	now := time.Now()
-	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, "old", json.RawMessage(`{}`), now.Add(time.Hour)); err != nil {
+	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: "old", Subject: json.RawMessage(`{}`), Expires: now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := s.Approvals(ctx)
@@ -231,7 +231,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err != nil || task.ID != waiting.ID || task.Step != 0 {
 		t.Fatalf("claim superseded gate = %+v, %v", task, err)
 	}
-	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, "new", json.RawMessage(`{}`), now); err != nil {
+	if err := s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: "new", Subject: json.RawMessage(`{}`), Expires: now}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Expire(ctx, now); err != nil {
@@ -369,7 +369,12 @@ func publishTestRevision(t *testing.T, s *Store, expected, data string) tasks.Re
 
 func submitTestTask(t *testing.T, s *Store, revision tasks.Revision) tasks.Task {
 	t.Helper()
-	task, err := s.Submit(context.Background(), revision.ID, storage.Request{Workflow: "demo", Project: "sandbox"})
+	return submitProjectTask(t, s, revision, "sandbox")
+}
+
+func submitProjectTask(t *testing.T, s *Store, revision tasks.Revision, project string) tasks.Task {
+	t.Helper()
+	task, err := s.Submit(context.Background(), revision.ID, storage.Request{Workflow: "demo", Project: project})
 	if err != nil {
 		t.Fatal(err)
 	}

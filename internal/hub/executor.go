@@ -111,7 +111,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		}
 		if step.Kind == workflows.StepApproval {
 			output.flushUsage(ctx)
-			err := s.gate(ctx, task, step, cfg.ApprovalTimeout, workspace, artifacts, base, policy, workflow, evidence)
+			err := s.gate(ctx, task, step, cfg.ApprovalTimeout, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
 			if err != nil {
 				return executionFailure(err), err
 			}
@@ -330,7 +330,7 @@ func (e executionEvidence) forApproval(workflow workflows.Workflow, selected []w
 	return history
 }
 
-func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, timeout time.Duration, workspace, artifacts, base, policy string, workflow workflows.Workflow, observed executionEvidence) error {
+func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, timeout time.Duration, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) error {
 	snapshot, _, err := workspaceEvidence(ctx, s.ws, workspace, artifacts, base)
 	if err != nil {
 		return err
@@ -351,7 +351,10 @@ func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, ti
 	if err != nil {
 		return err
 	}
-	return s.db.PauseApproval(ctx, task.ID, task.AttemptID, hashJSON(subject), value, s.now().Add(timeout))
+	return s.db.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{
+		Hash: hashJSON(subject), Subject: value, Expires: s.now().Add(timeout),
+		Session: session, MaxRevisions: step.RevisionLimit(),
+	})
 }
 
 func (s *Hub) restore(ctx context.Context, id string) (executionEvidence, *tasks.Subject[workflows.StepEvidence], error) {

@@ -166,6 +166,51 @@ CREATE INDEX usage_started ON usage (started_at);
 PRAGMA user_version = 4;
 `
 
+// migrateV5 splits the single-active-task index into one running task overall
+// and one open task per project, and rebuilds approvals to add the
+// changes_requested state with the reviewer feedback, the provider session of
+// the reviewed work, and the gate's revision limit.
+const migrateV5 = `
+CREATE TEMP TABLE approvals_saved AS SELECT * FROM approvals;
+CREATE TEMP TABLE approvals_sequence AS SELECT seq FROM sqlite_sequence WHERE name = 'approvals';
+DROP TABLE approvals;
+CREATE TABLE approvals (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	id TEXT GENERATED ALWAYS AS (printf('ap_%04d', seq)) STORED UNIQUE,
+	task_id TEXT NOT NULL REFERENCES tasks(id),
+	attempt_id TEXT NOT NULL REFERENCES attempts(id),
+	step INTEGER NOT NULL,
+	subject_hash TEXT NOT NULL,
+	subject BLOB NOT NULL,
+	state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN (
+		'pending', 'approved', 'rejected', 'expired', 'cancelled', 'superseded', 'changes_requested'
+	)),
+	expires_at INTEGER NOT NULL,
+	feedback TEXT,
+	session_id TEXT,
+	max_revisions INTEGER NOT NULL DEFAULT 2
+);
+INSERT INTO approvals (seq, task_id, attempt_id, step, subject_hash, subject, state, expires_at)
+	SELECT seq, task_id, attempt_id, step, subject_hash, subject, state, expires_at
+	FROM approvals_saved ORDER BY seq;
+INSERT INTO sqlite_sequence (name, seq)
+	SELECT 'approvals', seq FROM approvals_sequence
+	WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'approvals');
+UPDATE sqlite_sequence SET seq = MAX(seq, (SELECT seq FROM approvals_sequence))
+	WHERE name = 'approvals' AND EXISTS (SELECT 1 FROM approvals_sequence);
+DROP TABLE approvals_saved;
+DROP TABLE approvals_sequence;
+CREATE UNIQUE INDEX one_pending_approval ON approvals (task_id)
+	WHERE state = 'pending';
+
+DROP INDEX one_active_task;
+CREATE UNIQUE INDEX one_running_task ON tasks ((1))
+	WHERE status IN ('running', 'cancelling');
+CREATE UNIQUE INDEX one_open_task_per_project ON tasks (project)
+	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota');
+PRAGMA user_version = 5;
+`
+
 // Open initializes a SQLite run store. The caller owns the daemon lock for path.
 func Open(path string) (*Store, error) {
 	options := url.Values{
@@ -247,8 +292,13 @@ func Open(path string) (*Store, error) {
 			if _, err := tx.ExecContext(ctx, migrateV4); err != nil {
 				return err
 			}
-			return nil
+			fallthrough
 		case 4:
+			if _, err := tx.ExecContext(ctx, migrateV5); err != nil {
+				return err
+			}
+			return nil
+		case 5:
 			return nil
 		default:
 			return fmt.Errorf("unsupported store schema version %d", version)
