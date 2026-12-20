@@ -314,6 +314,11 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
+	var recorder *reportRecorder
+	if step.Kind == workflows.StepAgent && step.Output != nil {
+		recorder = &reportRecorder{Agent: agent}
+		agent = recorder
+	}
 	result, err := stream.run(ctx, agent, agentStep)
 	if step.Kind == workflows.StepAgent {
 		stream.attempt.endStep(result, profileName, provider)
@@ -328,6 +333,17 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
 		}
 		return workflows.StepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logPath)
+	}
+	if step.Kind == workflows.StepAgent && step.Output != nil {
+		report := result.Output
+		if recorder.last != "" {
+			report = recorder.last
+		}
+		handoff, err := extractHandoff(report, *step.Output)
+		if err != nil {
+			return workflows.StepEvidence{}, err
+		}
+		data.Output, data.Handoff = string(handoff), true
 	}
 	if err := s.captureStepEvidence(ctx, workspace, artifacts, base, &data); err != nil {
 		return workflows.StepEvidence{}, err

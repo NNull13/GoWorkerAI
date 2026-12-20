@@ -105,6 +105,16 @@ func (w Workflow) domain(id string) workflows.Workflow {
 			From:    cloneStrings(s.From),
 			Of:      cloneStrings(s.Of),
 		}
+		if s.Output != nil {
+			out := workflows.Output{MaxBytes: s.Output.MaxBytes}
+			for _, f := range s.Output.Fields {
+				out.Fields = append(out.Fields, workflows.Input{
+					Name: f.Name, Type: workflows.InputType(f.Type), Required: f.Required,
+					MaxBytes: f.MaxBytes, Enum: cloneStrings(f.Enum),
+				})
+			}
+			step.Output = &out
+		}
 		if s.MaxFixAttempts != nil {
 			step.MaxFixAttempts = *s.MaxFixAttempts
 		}

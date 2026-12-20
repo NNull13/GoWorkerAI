@@ -23,12 +23,19 @@ import (
 // only. An empty payload counts as an empty object. Null is never a valid
 // value. Every problem is reported in InputErrors.
 func (w Workflow) ValidateInputs(inputs json.RawMessage) (json.RawMessage, error) {
-	values, err := decodeInputs(inputs)
+	return ValidateObject("inputs", w.Inputs, inputs, MaxInputsPayloadBytes)
+}
+
+// ValidateObject checks a JSON object against declared fields and returns it
+// in the canonical form described at ValidateInputs. Problem paths start at
+// root. Undeclared fields are errors. A payload over limit bytes is rejected.
+func ValidateObject(root string, fields []Input, payload json.RawMessage, limit int) (json.RawMessage, error) {
+	values, err := decodeObject(root, payload, limit)
 	if err != nil {
 		return nil, err
 	}
-	schema := make(map[string]Input, len(w.Inputs))
-	for _, in := range w.Inputs {
+	schema := make(map[string]Input, len(fields))
+	for _, in := range fields {
 		schema[in.Name] = in
 	}
 	var errs InputErrors
@@ -36,19 +43,19 @@ func (w Workflow) ValidateInputs(inputs json.RawMessage) (json.RawMessage, error
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		in, ok := schema[name]
 		if !ok {
-			errs = append(errs, InputError{"inputs." + name, "input is not declared by the workflow"})
+			errs = append(errs, InputError{root + "." + name, "input is not declared by the workflow"})
 			continue
 		}
 		v, problem := in.check(values[name])
 		if problem != "" {
-			errs = append(errs, InputError{"inputs." + name, problem})
+			errs = append(errs, InputError{root + "." + name, problem})
 			continue
 		}
 		out[name] = v
 	}
 	for _, name := range slices.Sorted(maps.Keys(schema)) {
 		if _, ok := values[name]; !ok && schema[name].Required {
-			errs = append(errs, InputError{"inputs." + name, "required input is missing"})
+			errs = append(errs, InputError{root + "." + name, "required input is missing"})
 		}
 	}
 	if len(errs) > 0 {
@@ -93,12 +100,12 @@ func (errs InputErrors) Error() string {
 	return b.String()
 }
 
-func decodeInputs(inputs json.RawMessage) (map[string]any, error) {
-	if len(inputs) > MaxInputsPayloadBytes {
-		return nil, InputErrors{{"inputs", fmt.Sprintf("payload exceeds %d bytes", MaxInputsPayloadBytes)}}
+func decodeObject(root string, inputs json.RawMessage, limit int) (map[string]any, error) {
+	if len(inputs) > limit {
+		return nil, InputErrors{{root, fmt.Sprintf("payload exceeds %d bytes", limit)}}
 	}
 	if !utf8.Valid(inputs) {
-		return nil, InputErrors{{"inputs", "payload is not valid UTF-8"}}
+		return nil, InputErrors{{root, "payload is not valid UTF-8"}}
 	}
 	if len(bytes.Trim(inputs, " \t\r\n")) == 0 {
 		return nil, nil
@@ -108,32 +115,32 @@ func decodeInputs(inputs json.RawMessage) (map[string]any, error) {
 	d.UseNumber()
 	start, err := d.Token()
 	if err != nil || start != json.Delim('{') {
-		return nil, InputErrors{{"inputs", "payload must be a JSON object"}}
+		return nil, InputErrors{{root, "payload must be a JSON object"}}
 	}
 	values := make(map[string]any)
 	for d.More() {
 		key, err := d.Token()
 		if err != nil {
-			return nil, InputErrors{{"inputs", err.Error()}}
+			return nil, InputErrors{{root, err.Error()}}
 		}
 		name, ok := key.(string)
 		if !ok {
-			return nil, InputErrors{{"inputs", "object key must be a string"}}
+			return nil, InputErrors{{root, "object key must be a string"}}
 		}
 		if _, exists := values[name]; exists {
-			return nil, InputErrors{{"inputs." + name, "key is defined more than once"}}
+			return nil, InputErrors{{root + "." + name, "key is defined more than once"}}
 		}
 		var value any
 		if err := d.Decode(&value); err != nil {
-			return nil, InputErrors{{"inputs." + name, err.Error()}}
+			return nil, InputErrors{{root + "." + name, err.Error()}}
 		}
 		values[name] = value
 	}
 	if _, err := d.Token(); err != nil {
-		return nil, InputErrors{{"inputs", err.Error()}}
+		return nil, InputErrors{{root, err.Error()}}
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
-		return nil, InputErrors{{"inputs", "unexpected data after the top-level value"}}
+		return nil, InputErrors{{root, "unexpected data after the top-level value"}}
 	}
 	return values, nil
 }

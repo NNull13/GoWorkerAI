@@ -45,3 +45,36 @@ func TestPromptReplyLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptSendsTypedHandoffAsObject(t *testing.T) {
+	step := Step{Prompt: "Review it.", From: []string{"implement"}}
+	evidence := map[string]StepEvidence{
+		"implement": {Step: "implement", Output: `{"verdict":"ok","count":2}`, Handoff: true},
+	}
+	got := Prompt("Instructions.", step, json.RawMessage(`{}`), evidence, "")
+	want := `"handoff":{"verdict":"ok","count":2}`
+	if !strings.Contains(got, want) || strings.Contains(got, `"output"`) {
+		t.Fatalf("prompt = %s", got)
+	}
+}
+
+func TestPromptWithoutFromHasNoHandoff(t *testing.T) {
+	evidence := map[string]StepEvidence{"implement": {Step: "implement", Output: `{"a":1}`, Handoff: true}}
+	got := Prompt("Instructions.", Step{Prompt: "Do it."}, json.RawMessage(`{}`), evidence, "")
+	if strings.Contains(got, "handoff") {
+		t.Fatalf("prompt = %s", got)
+	}
+}
+
+func TestPromptEndsStepTextWithHandoffInstruction(t *testing.T) {
+	step := Step{Prompt: "Implement it.", Output: &Output{MaxBytes: 512, Fields: []Input{
+		{Name: "verdict", Type: InputString, Required: true, MaxBytes: 8, Enum: []string{"ok", "fail"}},
+		{Name: "files", Type: InputInteger},
+	}}}
+	got := Prompt("Instructions.", step, json.RawMessage(`{}`), nil, "")
+	want := "Implement it.\nEnd your final reply with a ```json block holding one JSON object with only these fields: " +
+		"verdict (string, required, one of ok|fail, at most 8 bytes); files (integer). The object must be at most 512 bytes.\n\nWrite all replies"
+	if !strings.Contains(got, want) {
+		t.Fatalf("prompt = %s", got)
+	}
+}

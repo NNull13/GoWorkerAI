@@ -95,3 +95,21 @@ func TestAuthorityChangesOnMaxRevisions(t *testing.T) {
 		hashes[hash] = true
 	}
 }
+
+func TestAuthorityChangesOnOutput(t *testing.T) {
+	cat := authorityFixture()
+	hashes := make(map[string]bool)
+	for _, out := range []*Output{
+		nil,
+		{Fields: []Input{{Name: "verdict", Type: InputBoolean}}},
+		{Fields: []Input{{Name: "verdict", Type: InputInteger}}},
+		{Fields: []Input{{Name: "verdict", Type: InputBoolean}}, MaxBytes: 1024},
+	} {
+		cat.Workflows["flow"].Steps[0].Output = out
+		hash, ok := Authority(cat, "repo", "flow")
+		if !ok || hashes[hash] {
+			t.Fatalf("authority with output %+v = %q, %t", out, hash, ok)
+		}
+		hashes[hash] = true
+	}
+}

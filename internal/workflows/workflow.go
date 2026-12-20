@@ -96,8 +96,27 @@ type Input struct {
 	Enum []string
 }
 
-// Step is one stage of a workflow. Agent steps use Profile, Prompt, From
-// and MaxFixAttempts. Approval steps use Of.
+// DefaultHandoffBytes applies to outputs that set no size limit.
+const DefaultHandoffBytes = 16384
+
+// Output declares the typed handoff an agent step returns to later steps.
+type Output struct {
+	Fields []Input
+	// MaxBytes bounds the whole encoded handoff. Zero means
+	// DefaultHandoffBytes.
+	MaxBytes int
+}
+
+// Limit returns the byte limit of the handoff.
+func (o Output) Limit() int {
+	if o.MaxBytes == 0 {
+		return DefaultHandoffBytes
+	}
+	return o.MaxBytes
+}
+
+// Step is one stage of a workflow. Agent steps use Profile, Prompt, From,
+// Output and MaxFixAttempts. Approval steps use Of.
 type Step struct {
 	ID      string
 	Kind    StepKind
@@ -105,6 +124,9 @@ type Step struct {
 	Prompt  string
 	// From lists earlier steps whose handoff an agent step receives.
 	From []string
+	// Output, if set, makes the step return a validated handoff that later
+	// steps listing it in From receive as typed data.
+	Output *Output
 	// Of lists earlier steps whose evidence an approval step reviews.
 	Of []string
 	// MaxFixAttempts limits retries after the next check fails. Zero disables retries.

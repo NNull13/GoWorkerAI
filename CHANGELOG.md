@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Agent steps can declare `output:` with typed `fields` and `max_bytes` (default 16384, at most 65536). The step returns the fields as a final ```json block, the daemon validates them, and later steps that list the step in `from` receive them as a `handoff` object. An invalid or oversized handoff fails the step. See [Typed handoffs](docs/CONFIGURATION.md#typed-handoffs).
+
 - Clear stale quota resume times and provider sessions when tasks leave their applicable states, and record artifact pruning after file removal.
 
 - Added `goworker agent` (including `help`, `tools`, `describe`, `call`, `task submit/status`, `note`, and `mcp`) backed by per-attempt bearer tokens and `/agent/v1/` routes, wired `kind: hub` tools, and isolated operator routes from agent tokens with `403 FORBIDDEN_AGENT`. See [Agent CLI](docs/AGENT_CLI.md).

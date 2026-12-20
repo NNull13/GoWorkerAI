@@ -133,7 +133,7 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, `profile`, optional `prompt`, `from`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
+| `agent` | `id`, `profile`, optional `prompt`, `from`, `output`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
@@ -155,6 +155,38 @@ An approval can end in three ways: approve, reject, or request changes. Requesti
 | `enum` | no | Allowed values for strings or integers. Write integer entries as decimal strings such as `"42"`. |
 
 Inputs are data. They are serialized as JSON values and never interpolated into commands, flags, paths, or environment variables. Input values do not change the profile, workspace, executable, tools, or approval rules.
+
+### Typed handoffs
+
+An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on `check` and `approval` steps. Its fields and limit are part of the workflow authority.
+
+The step prompt ends with a generated line naming the fields. When the step succeeds, the daemon takes the last fenced block tagged `json` in the agent's final report, or the whole report if it is a JSON object. It must hold only declared fields that pass validation. The canonical JSON is stored as the step's `output` evidence. If the handoff is over the limit, the step fails with `handoff exceeds N bytes`. If it is invalid, the step fails with `handoff invalid: <first problem>`. A handoff is never truncated or repaired.
+
+A later agent step that lists the step in `from` (or follows it, when `from` is omitted) receives the handoff as a `handoff` JSON object in that step's evidence entry, in place of the report text.
+
+```yaml
+profiles:
+  dev: {adapter: codex, access: edit_and_run}
+  reviewer: {adapter: claude, access: read_only}
+workflows:
+  fix:
+    projects: [backend]
+    steps:
+      - id: implement
+        type: agent
+        profile: dev
+        prompt: Fix the issue.
+        output:
+          fields:
+            - {name: summary, type: string, required: true, max_bytes: 2000}
+            - {name: risk, type: string, required: true, max_bytes: 8, enum: [low, high]}
+          max_bytes: 4096
+      - id: review
+        type: agent
+        profile: reviewer
+        prompt: Review the change against the summary and risk.
+        from: [implement]
+```
 
 
 ### `approvals`
