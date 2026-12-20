@@ -154,7 +154,7 @@ func (b *clientBackend) mapError(err error) error {
 	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
-		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message, Path: validationPath(apiErr)}
+		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message, Path: validationPath(apiErr), Changes: apiErr.Changes}
 	}
 	var transport *client.TransportError
 	if errors.As(err, &transport) {

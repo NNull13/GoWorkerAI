@@ -35,6 +35,7 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 	mux.HandleFunc("POST /config", s.handlePublish)
 	mux.HandleFunc("GET /events", s.handleEvents)
 	mux.HandleFunc("GET /hub", s.handleHub)
+	mux.HandleFunc("GET /providers", s.handleProviders)
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.List(r.Context())
 		respond(w, wireList(value, wireTask), err)
@@ -306,7 +307,12 @@ func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
 }
 
 func problem(w http.ResponseWriter, status int, code string, err error) {
-	writeJSON(w, status, client.ErrorResponse{Code: code, Message: err.Error()})
+	body := client.ErrorResponse{Code: code, Message: err.Error()}
+	var failure *hub.Error
+	if code == "AUTHORITY_CONFIRMATION" && errors.As(err, &failure) {
+		body.Changes = failure.Changes
+	}
+	writeJSON(w, status, body)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

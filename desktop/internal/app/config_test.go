@@ -42,12 +42,21 @@ func TestConfigRoutes(t *testing.T) {
 	if !b.request.Confirm {
 		t.Fatal("confirm lost")
 	}
-	for _, e := range []*apiError{{status: 409, Code: "AUTHORITY_CONFIRMATION"}, {status: 409, Code: "REVISION_CONFLICT"}, {status: 400, Code: "CONFIG_INVALID", Path: "agents.x"}} {
+	for _, e := range []*apiError{{status: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}}, {status: 409, Code: "REVISION_CONFLICT"}, {status: 400, Code: "CONFIG_INVALID", Path: "agents.x"}} {
 		b.err = e
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("POST", "/config", strings.NewReader(`{"config":{}}`)))
-		if w.Code != e.status || !strings.Contains(w.Body.String(), e.Code) || !strings.Contains(w.Body.String(), e.Path) {
+		if w.Code != e.status || !strings.Contains(w.Body.String(), e.Code) || !strings.Contains(w.Body.String(), e.Path) || (len(e.Changes) > 0 && !strings.Contains(w.Body.String(), e.Changes[0])) {
 			t.Fatal(w.Body.String())
 		}
+	}
+}
+
+func TestMapAuthorityChanges(t *testing.T) {
+	b := &clientBackend{}
+	err := b.mapError(&client.APIError{StatusCode: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}})
+	got := err.(*apiError)
+	if len(got.Changes) != 1 || got.Changes[0] != "profile/a" {
+		t.Fatalf("changes: %v", got.Changes)
 	}
 }

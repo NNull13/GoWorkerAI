@@ -333,17 +333,17 @@ func (s *Hub) AgentAddNote(ctx context.Context, session AgentSession, text strin
 		return errors.New("task store unavailable")
 	}
 	if strings.TrimSpace(text) == "" {
-		return &Error{InputInvalid, errors.New("note text must not be empty")}
+		return &Error{Kind: InputInvalid, Err: errors.New("note text must not be empty")}
 	}
 	if len(text) > MaxAgentNoteBytes {
-		return &Error{InputInvalid, fmt.Errorf("note text exceeds %d bytes", MaxAgentNoteBytes)}
+		return &Error{Kind: InputInvalid, Err: fmt.Errorf("note text exceeds %d bytes", MaxAgentNoteBytes)}
 	}
 	data, err := json.Marshal(agentNoteRecord{Text: text})
 	if err != nil {
 		return err
 	}
 	if len(data) > storage.MaxAgentEventBytes {
-		return &Error{InputInvalid, fmt.Errorf("note payload exceeds %d bytes", storage.MaxAgentEventBytes)}
+		return &Error{Kind: InputInvalid, Err: fmt.Errorf("note payload exceeds %d bytes", storage.MaxAgentEventBytes)}
 	}
 	return s.db.RecordAgentEvents(ctx, session.TaskID, session.AttemptID, []tasks.Event{{
 		Kind: tasks.AgentNote,

@@ -177,3 +177,12 @@ func (c *Client) ResumeForce(ctx context.Context) (ResumeResult, error) {
 func (c *Client) Team(ctx context.Context) (TeamResponse, error) {
 	return call[TeamResponse](ctx, c, http.MethodGet, "/team", nil, 0)
 }
+
+// Providers returns connection checks and active quota pauses.
+func (c *Client) Providers(ctx context.Context, refresh bool) (ProviderReport, error) {
+	path := "/providers"
+	if refresh {
+		path += "?refresh=1"
+	}
+	return call[ProviderReport](ctx, c, http.MethodGet, path, nil, 0)
+}

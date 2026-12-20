@@ -103,3 +103,24 @@ func TestRecoveryRequests(t *testing.T) {
 		t.Fatal("empty ID accepted")
 	}
 }
+
+func TestProvidersRequest(t *testing.T) {
+	var path string
+	c := &Client{http: &http.Client{Transport: deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		path = r.URL.RequestURI()
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"checked_at":"2026-12-20T15:00:00Z","providers":[{"id":"fake","installed":true,"version":"built-in","auth":"signed_in","login_command":null,"quota":{"state":"available"}}]}`))}, nil
+	})}}
+	for _, v := range []bool{false, true} {
+		report, err := c.Providers(t.Context(), v)
+		if err != nil || len(report.Providers) != 1 || report.Providers[0].LoginCommand != nil {
+			t.Fatalf("%+v %v", report, err)
+		}
+		want := "/providers"
+		if v {
+			want += "?refresh=1"
+		}
+		if path != want {
+			t.Fatalf("%s", path)
+		}
+	}
+}

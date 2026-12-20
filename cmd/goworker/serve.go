@@ -31,6 +31,8 @@ type daemonStore interface {
 
 // serveDeps supplies the adapters needed to serve a state directory.
 type serveDeps struct {
+	ProviderProbes  map[string]func(context.Context) agents.Connection
+	ProbeContext    context.Context
 	NewBroker       func(workflows.Catalog, tools.Auditor) *tools.Broker
 	NewBrokerForHub func(func() *hub.Hub) func(workflows.Catalog, tools.Auditor) *tools.Broker
 	// Dir is the private state directory the daemon owns.
@@ -74,8 +76,12 @@ func serve(ctx context.Context, deps serveDeps) error {
 	if newBroker == nil && deps.NewBrokerForHub != nil {
 		newBroker = deps.NewBrokerForHub(func() *hub.Hub { return app })
 	}
+	probeContext := deps.ProbeContext
+	if probeContext == nil {
+		probeContext = ctx
+	}
 	app = hub.New(hub.Deps{
-		NewBroker: newBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
+		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, NewBroker: newBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
 	httpServer := &http.Server{
 		Handler:           api.NewHandler(app, db),

@@ -130,12 +130,12 @@ func TestResourceIDs(t *testing.T) {
 func TestStructuredError(t *testing.T) {
 	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, `{"code":"REVISION_CONFLICT","message":"stale revision"}`)
+		_, _ = io.WriteString(w, `{"code":"REVISION_CONFLICT","message":"stale revision","changes":["profile/a"]}`)
 	}))
 	_, err := c.PublishConfig(t.Context(), client.PublishConfigRequest{Expected: "stale", Config: json.RawMessage("{}")})
 	var problem *client.APIError
 	if !errors.As(err, &problem) || problem.StatusCode != http.StatusConflict ||
-		problem.Code != "REVISION_CONFLICT" || problem.Message != "stale revision" {
+		problem.Code != "REVISION_CONFLICT" || problem.Message != "stale revision" || len(problem.Changes) != 1 || problem.Changes[0] != "profile/a" {
 		t.Fatalf("expected structured revision conflict, got %v", err)
 	}
 	for _, want := range []*client.APIError{
