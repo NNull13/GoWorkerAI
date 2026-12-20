@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added a read-only Claude Code adapter (`adapter: claude`). It runs with `Read`, `Grep`, and `Glob` only, and `doctor` reports its version and sign-in state. Its tests replay recorded Claude Code runs.
 - Completed workflows with changes leave a local `goworker/<task_id>` branch. `status` and `watch` show the delivered branch and commit.
 - Added `goworker service` to install, inspect, and remove the background daemon on macOS and Linux.
 - Added the local `goworker` daemon and CLI, with a durable FIFO queue and one active task at a time.
@@ -13,6 +14,8 @@ User-visible changes on `develop`.
 - Added strict YAML and JSON configuration, immutable revisions, and confirmation before publishing changes to execution authority.
 - Added approval gates bound to the reviewed workspace evidence, plus task inspection, cancellation, and recovery.
 - Added a no-credentials fake agent and a Codex CLI adapter. Its tests replay recorded Codex failure runs; a successful end-to-end Codex run is still pending.
+- The Codex adapter now reports commands as tool calls and results, and token usage (input, cached, output, reasoning; no cost). Transient reconnect errors no longer fail a run that completes.
+- `doctor` prints a Codex `auth` state (`authenticated`, `not authenticated`, or `unknown`) using `codex login status`.
 - Fixed Codex workspace-mode selection and executable lookup in `doctor`.
 - Building from source now requires Go 1.27 or later.
 - Removed the legacy v1 application and its dependencies from `develop`. v1 remains in the `master` branch history.

@@ -41,7 +41,7 @@ func TestArgvAndPrompt(t *testing.T) {
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("%+v, %v", res, err)
 	}
-	mustContain(t, res.Output, "-a never exec --json --sandbox read-only -", "[codex] turn.completed")
+	mustContain(t, res.Output, `-a never -c approval_policy="never" exec --json --sandbox read-only -`, "[codex] turn.completed")
 
 	step.Sandbox = "workspace" // the manifest's name for workspace-write
 	res, err = agent(t, "codex-args").Run(context.Background(), step, nil)
@@ -55,7 +55,7 @@ func TestArgvAndPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, res.Output, "-a never exec --json --sandbox workspace-write --model gpt-x -")
+	mustContain(t, res.Output, `-a never -c approval_policy="never" exec --json --sandbox workspace-write --model gpt-x -`)
 
 	step = agents.Step{Workspace: t.TempDir(), Prompt: "fix the test"}
 	res, err = agent(t, "codex-ok").Run(context.Background(), step, nil)
@@ -63,7 +63,7 @@ func TestArgvAndPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustContain(t, res.Output, "done: fix the test")
-	if res.Message != "done: fix the test" || res.SessionID != "t1" || res.Usage.Known {
+	if res.Message != "done: fix the test" || res.SessionID != "t1" || res.Usage != (agents.Usage{Known: true, TokensIn: 1, TokensOut: 1}) {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -74,9 +74,10 @@ func TestEvents(t *testing.T) {
 	if _, err := agent(t, "codex-ok").Run(context.Background(), step, func(e agents.Event) { evs = append(evs, e) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(evs) != 3 || evs[0].Kind != agents.EventSession || evs[0].SessionID != "t1" ||
+	if len(evs) != 5 || evs[0].Kind != agents.EventSession || evs[0].SessionID != "t1" ||
 		evs[1].Kind != agents.EventMessage || evs[1].Text != "done: x" ||
-		evs[2].Kind != agents.EventMessage || !strings.Contains(evs[2].Text, "command_execution") {
+		evs[2].Kind != agents.EventToolCall || evs[3].Kind != agents.EventToolResult || evs[3].CallID != "i2" ||
+		evs[4].Kind != agents.EventUsage || evs[4].Usage.TokensIn != 1 {
 		t.Fatalf("events %+v", evs)
 	}
 
@@ -207,5 +208,37 @@ func TestCodexHomeReachesChildOnly(t *testing.T) {
 	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("%+v, %v", res, err)
+	}
+}
+
+func TestAuth(t *testing.T) {
+	write := func(body string) string {
+		t.Helper()
+		exe := filepath.Join(t.TempDir(), "codex")
+		if err := os.WriteFile(exe, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return exe
+	}
+	ctx := context.Background()
+	const login = `[ "$1 $2" = "login status" ] || exit 2; `
+	for _, tc := range []struct {
+		name, body, want string
+		fails            bool
+	}{
+		{"logged in", login + "echo Logged in; exit 0", "authenticated", false},
+		{"logged out", login + "echo Not logged in >&2; exit 1", "not authenticated", false},
+		{"no subcommand", "echo unknown >&2; exit 2", "", true},
+	} {
+		got, err := Auth(ctx, write(tc.body))
+		if (err != nil) != tc.fails || got != tc.want {
+			t.Errorf("%s: %q, %v", tc.name, got, err)
+		}
+	}
+	if _, err := Auth(ctx, "relative/codex"); err == nil {
+		t.Error("relative executable accepted")
+	}
+	if _, err := Auth(ctx, filepath.Join(t.TempDir(), "nope")); err == nil {
+		t.Error("missing executable accepted")
 	}
 }

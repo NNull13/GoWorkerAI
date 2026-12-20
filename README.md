@@ -11,7 +11,8 @@ The MVP is in progress on `develop`.
 | Daemon, CLI, SQLite store | Implemented | Durable FIFO and a single active task. |
 | Configuration and revisions | Implemented | See [Configuration](docs/CONFIGURATION.md). |
 | Fake agent and approval gates | Implemented | The smoke flow below runs without credentials. |
-| Codex CLI adapter | Fixture-tested | A smoke run with the installed CLI is pending. |
+| Codex CLI adapter | Smoke-tested | Reports commands and token usage. A fix task with the installed CLI ran through check, approval, and delivery. |
+| Claude Code adapter | Smoke-tested, read-only | Runs reviewer-style steps with `Read`, `Grep`, and `Glob`. Edit access is not available yet. |
 | Desktop | Live view of the daemon: queue, events, approvals, and operator actions | See the [macOS desktop guide](desktop/README.md). |
 
 ## Scope and trust model
@@ -51,7 +52,7 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`. `--expect current` reads the active revision and sends its ID, so you do not copy it. With no active revision it behaves like `none`. A publish by someone else between the read and the write still fails with `REVISION_CONFLICT`.
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `status TASK` prints one task.
-- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex is resolved from `PATH` when the manifest omits its executable override.
+- `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex and Claude Code are resolved from `PATH` when the manifest omits their executable override. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON.
 - `submit` needs a running daemon. Without one it exits with code 5.

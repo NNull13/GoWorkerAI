@@ -190,7 +190,7 @@ func TestDaemonRunsCodexWithWorkspaceShell(t *testing.T) {
 	d := startDaemonTest(t)
 	executable := filepath.Join(t.TempDir(), "codex")
 	script := `#!/bin/sh
-[ "$*" = '-a never exec --json --sandbox workspace-write -' ] || exit 1
+[ "$*" = '-a never -c approval_policy="never" exec --json --sandbox workspace-write -' ] || exit 1
 [ -f README.md ] || exit 1
 printf '%s\n' '{"type":"turn.completed"}'
 `

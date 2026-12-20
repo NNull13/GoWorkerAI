@@ -14,7 +14,7 @@ func TestRawMessagesAreBounded(t *testing.T) {
 	big := strings.Repeat("x", 200<<10)
 	lines := []string{
 		`{"type":"item.started","pad":"` + big + `"}`,
-		`{"type":"item.completed","item":{"type":"command_execution","pad":"` + big + `"}}`,
+		`{"type":"item.completed","item":{"type":"web_search","pad":"` + big + `"}}`,
 		big,
 	}
 	var evs []agents.Event
@@ -30,5 +30,80 @@ func TestRawMessagesAreBounded(t *testing.T) {
 		if e.Kind != agents.EventMessage || len(e.Text) > process.TailLimit {
 			t.Errorf("event %d: kind %s, %d bytes", i, e.Kind, len(e.Text))
 		}
+	}
+}
+
+func feed(p *parser, lines ...string) {
+	for _, l := range lines {
+		p.lines.Write([]byte(l + "\n"))
+	}
+	p.lines.Flush()
+}
+
+func TestTransientErrorBeforeCompletionDoesNotFail(t *testing.T) {
+	p := newParser(nil)
+	feed(p,
+		`{"type":"error","message":"Reconnecting… 1/5"}`,
+		`{"type":"error","message":"Reconnecting… 2/5"}`,
+		`{"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":2}}`)
+	if !p.ok() {
+		t.Fatalf("run failed: %s", p.status())
+	}
+}
+
+func TestErrorWithoutCompletionFails(t *testing.T) {
+	p := newParser(nil)
+	feed(p, `{"type":"error","message":"Reconnecting… 5/5"}`)
+	if p.ok() || !strings.Contains(p.status(), "Reconnecting… 5/5") {
+		t.Fatalf("status %q", p.status())
+	}
+	p = newParser(nil)
+	feed(p, `{"type":"turn.completed"}`, `{"type":"turn.failed","error":{"message":"boom"}}`)
+	if p.ok() {
+		t.Fatal("turn.failed after turn.completed passed")
+	}
+}
+
+func TestCommandAndFileItems(t *testing.T) {
+	var evs []agents.Event
+	p := newParser(func(e agents.Event) { evs = append(evs, e) })
+	feed(p,
+		`{"type":"item.started","item":{"id":"a","type":"agent_message","text":"x"}}`,
+		`{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"ls","exit_code":null}}`,
+		`{"type":"item.completed","item":{"id":"c1","type":"command_execution","command":"ls","aggregated_output":"out\n","exit_code":2}}`,
+		`{"type":"item.completed","item":{"id":"c2","type":"command_execution"}}`,
+		`{"type":"item.completed","item":{"id":"f","type":"file_change","path":"a.go","kind":"add"}}`,
+		`{"type":"item.completed","item":{"id":"w","type":"web_search"}}`,
+		`{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3,"reasoning_output_tokens":1}}`)
+	want := []agents.Event{
+		{Kind: agents.EventToolCall, Tool: "command", CallID: "c1", Text: "ls"},
+		{Kind: agents.EventToolResult, Tool: "command", CallID: "c1", Text: "exit 2\nout\n"},
+		{Kind: agents.EventToolResult, Tool: "command", CallID: "c2", Text: "exit unknown"},
+		{Kind: agents.EventFileChange, Path: "a.go", Change: "created"},
+	}
+	if len(evs) != 6 {
+		t.Fatalf("events %+v", evs)
+	}
+	for i, w := range want {
+		if evs[i] != w {
+			t.Errorf("event %d = %+v, want %+v", i, evs[i], w)
+		}
+	}
+	if evs[4].Kind != agents.EventMessage {
+		t.Errorf("unknown item = %+v", evs[4])
+	}
+	u := agents.Usage{Known: true, TokensIn: 10, Cached: 4, TokensOut: 3, Reasoning: 1}
+	if evs[5].Kind != agents.EventUsage || evs[5].Usage != u || p.usage != u {
+		t.Errorf("usage %+v / %+v", evs[5], p.usage)
+	}
+}
+
+func TestCommandOutputIsBounded(t *testing.T) {
+	var evs []agents.Event
+	p := newParser(func(e agents.Event) { evs = append(evs, e) })
+	big := strings.Repeat("y", 100<<10)
+	feed(p, `{"type":"item.completed","item":{"id":"c","type":"command_execution","aggregated_output":"`+big+`","exit_code":0}}`)
+	if len(evs) != 1 || evs[0].Kind != agents.EventToolResult || len(evs[0].Text) > process.TailLimit {
+		t.Fatalf("events %d, first %d bytes", len(evs), len(evs[0].Text))
 	}
 }

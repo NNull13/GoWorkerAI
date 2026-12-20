@@ -1,7 +1,8 @@
 //go:build unix
 
 // Package codex is an agent adapter for the Codex CLI. It runs
-// "codex -a never exec --json --sandbox MODE [--model M] -" in the step
+// "codex -a never -c approval_policy=\"never\" exec --json --sandbox MODE
+// [--model M] -" in the step
 // workspace with the prompt on standard input. No shell is involved.
 //
 // Codex must be authenticated through its own config under CODEX_HOME or HOME:
@@ -10,9 +11,13 @@
 // sandbox is enforced by Codex, not by this package.
 //
 // Event mapping: thread.started becomes a session event, a completed
-// agent_message item becomes a message event, turn.failed and error become
+// agent_message item becomes a message event, a started command_execution item
+// a tool_call and its completion a tool_result, a completed file_change item a
+// file_change, turn.completed with usage a usage event, turn.failed and error
 // error events. Other well-formed events and lines that are not JSON become
-// message events carrying the raw line. Usage is unknown.
+// message events carrying the raw line. A transient error followed by
+// turn.completed does not fail the run. Usage covers input, cached input,
+// output and reasoning tokens; Codex reports no cost, so cost is unknown.
 package codex
 
 import (
@@ -88,6 +93,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	res.ExitCode = o.ExitCode()
 	res.Message = process.Clip(strings.TrimSpace(p.message), process.TailLimit)
 	res.SessionID = p.session
+	res.Usage = p.usage
 	res.Output = summary(p, errs, o.Status())
 	if err = agents.FromProcess(o.Err()); err == nil && res.ExitCode == 0 && !p.ok() {
 		err = ErrIncomplete
@@ -127,7 +133,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{path, "-a", "never", "exec", "--json", "--sandbox", sandbox}
+	argv := []string{path, "-a", "never", "-c", `approval_policy="never"`, "exec", "--json", "--sandbox", sandbox}
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}
@@ -152,6 +158,39 @@ func validModel(m string) bool {
 		}
 	}
 	return true
+}
+
+// Auth reports whether Codex is logged in by running "codex login status",
+// which spends no tokens. It returns "authenticated" or "not authenticated";
+// any other outcome (missing subcommand, timeout, start failure) is an error
+// and the caller should report the state as unknown.
+func Auth(ctx context.Context, executable string) (string, error) {
+	if executable != "" && !filepath.IsAbs(executable) {
+		return "", fmt.Errorf("codex: executable %q must be an absolute path", executable)
+	}
+	path, err := lookPath(executable)
+	if err != nil {
+		return "", err
+	}
+	c := process.NewCapture(nil, nil)
+	o, err := process.Run(ctx, process.Spec{
+		Argv: []string{path, "login", "status"}, Timeout: versionTimeout,
+		Stdout: c.Stdout(), Stderr: c.Stderr(), EnvKeys: envKeys,
+	})
+	if err != nil {
+		return "", err
+	}
+	_, errs := c.Finish(o.Status(), nil)
+	if err = agents.FromProcess(o.Err()); err != nil {
+		return "", err
+	}
+	switch o.ExitCode() {
+	case 0:
+		return "authenticated", nil
+	case 1:
+		return "not authenticated", nil
+	}
+	return "", fmt.Errorf("codex: login status: %s: %s", o.Status(), process.Clip(strings.TrimSpace(errs), 200))
 }
 
 // Version runs "executable --version" and returns the first line it prints.

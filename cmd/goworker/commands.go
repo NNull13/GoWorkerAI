@@ -13,7 +13,11 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
-	config "github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
+	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // runCommand dispatches one CLI command. globals holds the global flags the
@@ -56,7 +60,7 @@ func configCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
 		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
 	}
-	payload, err := config.LoadSnapshot(args[1], manifestAdapters())
+	payload, err := manifest.LoadSnapshot(args[1], manifestAdapters())
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -220,7 +224,7 @@ func printDelivery(ctx context.Context, c *client.Client, task client.Task) {
 	if err != nil || revision.ID != task.Revision {
 		return
 	}
-	cfg, err := config.Parse(revision.Data, manifestAdapters())
+	cfg, err := manifest.Parse(revision.Data, manifestAdapters())
 	if err != nil {
 		return
 	}
@@ -299,15 +303,15 @@ func watch(ctx context.Context, c *client.Client, id string) error {
 }
 
 func doctor(ctx context.Context, c *client.Client, args []string) error {
-	var cfg config.Config
+	var cfg workflows.Catalog
 	var err error
 	if len(args) == 1 {
-		cfg, err = config.Load(args[0], manifestAdapters())
+		cfg, err = manifest.Load(args[0], manifestAdapters())
 	} else {
 		var active client.Revision
 		active, err = c.GetConfig(ctx)
 		if err == nil {
-			cfg, err = config.Parse(active.Data, manifestAdapters())
+			cfg, err = manifest.Parse(active.Data, manifestAdapters())
 		}
 	}
 	if err != nil {
@@ -327,11 +331,39 @@ func doctor(ctx context.Context, c *client.Client, args []string) error {
 				return fmt.Errorf("profile %s: %w", name, err)
 			}
 		}
-		if err := printJSON(map[string]string{"profile": name, "adapter": profile.Adapter, "version": version}); err != nil {
+		line := map[string]string{"profile": name, "adapter": profile.Adapter, "version": version}
+		switch profile.Adapter {
+		case agents.Codex:
+			line["auth"] = codexAuth(ctx, cfg.Executables[agents.Codex])
+		case claude.Name:
+			line["auth"] = claudeAuth(ctx, cfg.Executables[claude.Name])
+		}
+		if err := printJSON(line); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// codexAuth reports the login state without spending tokens. A failed probe
+// is not a failed doctor run: the state is "unknown" with the reason.
+func codexAuth(ctx context.Context, executable string) string {
+	state, err := codex.Auth(ctx, executable)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return state
+}
+
+// claudeAuth reports the sign-in state of the Claude CLI without the account.
+// A failed probe is not a failed doctor run: the state is "unknown" with the
+// reason.
+func claudeAuth(ctx context.Context, executable string) string {
+	state, err := claude.AuthStatus(ctx, executable)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return state
 }
 
 func printJSON(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }

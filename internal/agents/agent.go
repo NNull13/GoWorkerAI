@@ -43,6 +43,7 @@ type Usage struct {
 	TokensIn  int64
 	TokensOut int64
 	Cached    int64 // input tokens served from a cache, a subset of TokensIn
+	Reasoning int64 // output tokens the model spent reasoning, when the provider reports them
 	Cost      Cost
 }
 

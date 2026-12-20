@@ -65,9 +65,6 @@ const (
 	DefaultApprovalTimeout = 24 * time.Hour
 )
 
-// Config is the catalog type used by the CLI's manifest inspection command.
-type Config = workflows.Catalog
-
 // configDTO is an operator manifest. Projects, profiles and workflows are keyed
 // by their IDs.
 type configDTO struct {
