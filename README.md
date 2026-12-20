@@ -40,6 +40,7 @@ go run ./cmd/goworker --state-dir DIR status TASK
 go run ./cmd/goworker --state-dir DIR watch TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK
 go run ./cmd/goworker --state-dir DIR resume
+go run ./cmd/goworker --state-dir DIR usage [--days N]
 go run ./cmd/goworker --state-dir DIR doctor [FILE]
 go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
@@ -56,6 +57,8 @@ go run ./cmd/goworker --state-dir DIR reject ID --reason "..."
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex and Claude Code are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `approve` needs the full subject `hash`. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON.
+- `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
+- A provider usage limit pauses the task as `paused_quota` instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
 - `submit` needs a running daemon. Without one it exits with code 5.
 
 ### Exit codes

@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A provider usage limit now pauses a task as `paused_quota` instead of failing it. The task frees the slot, queues again at the provider's resume time (15 minutes if unknown), and ends `failed` with `policy_changed` if its authority changed meanwhile.
+- Added `goworker usage [--days N]` and `GET /usage`. They report what each attempt consumed (tokens, duration, cost) and per-day totals. Figures an adapter did not report stay unknown (`null`) and are counted separately instead of as zero.
 - The desktop app is now in English by default and has an EN | ES switch in the header that changes the whole interface without a reload. The choice is remembered, and dates and numbers follow it. Agent output, diffs, and check output are shown as written.
 - Manifests accept an optional top-level `language` (`en` or `es`, default `en`). Agent prompts ask for replies in that language. `goworker init` writes a commented `language` line.
 - The desktop app now loads cleanly before a configuration is published (`404 NOT_FOUND` on `/config`) and caches parsed workflow forms per immutable revision.

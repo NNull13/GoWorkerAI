@@ -36,14 +36,14 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, delivery?, deduplicated}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, deduplicated}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
 ```
 
 
-Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`.
+Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`, `paused_quota`. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`.
 
 The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
 
@@ -73,6 +73,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /approvals` | Pending approvals. | Implemented |
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}`. Send the full subject hash for either decision and a reason when rejecting. Body limit 32 KiB. | Implemented |
+| `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
 | `POST /resume` | Unpause the hub after recovery. | Implemented |
 
 ### Event feed
@@ -106,6 +107,18 @@ Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `
 
 Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated: true` when text or another field is shortened. Consecutive message chunks can share an event. Per attempt the feed keeps the first 500 observations, up to 100 additional tool calls, and up to 50 sampled observations from the rest. The latest reported usage is appended before the attempt closes. Agent observations do not change task state.
 
+### Usage
+
+`GET /usage?days=N` reports attempts that started in the last `N` days. `days` is optional, defaults to 7, and is capped at 90. A value below 1, a non-integer, or an unknown or repeated parameter returns `INVALID_REQUEST`.
+
+```json
+{"days":7,
+ "attempts":[{"task_id":"t_0001","attempt":1,"profile":"agent","provider":"codex","started_at":"2026-12-20T10:00:00Z","duration_ms":4200,"tokens_in":1200,"tokens_out":340,"cached":0,"reasoning":0,"cost_micro_usd":null}],
+ "totals":[{"day":"2026-12-20","profile":"agent","provider":"codex","attempts":1,"unknown_attempts":0,"unknown_cost_attempts":1,"tokens_in":1200,"tokens_out":340,"cached":0,"reasoning":0,"cost_micro_usd":0,"duration_ms":4200}]}
+```
+
+`attempt` is the 1-based position among the task's attempts. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group attempts by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts attempts with no token usage and `unknown_cost_attempts` counts attempts with no cost, so a total of `0` with a nonzero unknown count means no data, not free. An attempt that used several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
+
 ### Hub status
 
 `GET /hub` returns one snapshot from the store.
@@ -114,4 +127,4 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 {"paused":false,"active_task":null,"queued":0,"revision":null}
 ```
 
-`paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. A running, cancelling, awaiting-approval, or ready task holds the active slot. `queued` counts tasks in the `queued` state. `revision` is the active configuration ID or `null` before the first publication.
+`paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. A running, cancelling, awaiting-approval, or ready task holds the active slot. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold the slot. `revision` is the active configuration ID or `null` before the first publication.
