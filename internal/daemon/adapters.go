@@ -11,7 +11,6 @@ const (
 // knownAdapters lists the adapters manifests may reference.
 var knownAdapters = config.Adapters{
 	{Name: adapterFake, DefaultShell: config.ShellNone},
-	{Name: "command", DefaultShell: config.ShellNone, Shells: []string{config.ShellNone}},
 	{
 		Name:              adapterCodex,
 		DefaultShell:      config.ShellReadOnly,
