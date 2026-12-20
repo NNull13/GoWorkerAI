@@ -33,7 +33,7 @@ func TestExecuteStepDirectMCPGrants(t *testing.T) {
 				{Name: "broker", Kind: "mcp", Mode: "brokered", Command: "/bin/broker"},
 			}}
 			stream := &stepOutput{attempt: &attemptOutput{}}
-			_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, stream, 0, "")
+			_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, stream, 0, "", "")
 			if err == nil {
 				t.Fatal("expected capture error")
 			}
@@ -53,7 +53,7 @@ func TestExecuteStepDirectMCPMissingEnvironment(t *testing.T) {
 	}
 	cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": {Tools: []string{"direct"}}}, Tools: []workflows.Tool{{Name: "direct", Kind: "mcp", Mode: "direct", Env: map[string]string{"TOKEN": "env:" + source}}}}
 	h := New(Deps{})
-	_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, "")
+	_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, "", "")
 	if err == nil || !strings.Contains(err.Error(), source) || strings.Contains(err.Error(), "temporary") {
 		t.Fatalf("error = %v", err)
 	}
