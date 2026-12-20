@@ -1,6 +1,6 @@
 # GoWorkerAI desktop preview
 
-The Wails desktop app shows and controls the real daemon through the public [`client`](../client/README.md) package. It lists the FIFO queue, event history, pending approvals (with expanded subject details and the full `subject_hash`), and hub state, and it can `approve`, `reject` (a reason is required), `cancel`, and `resume`. The app refreshes every 2 seconds.
+The Wails desktop app shows and controls the real daemon through the public [`client`](../client/README.md) package. Submit work from the active configuration, watch the live transcript, review pending approvals, and copy the checkout command when a task delivers a branch. The hub shows the daemon’s dispatch state and FIFO queue. You can approve with the full subject hash, reject with a reason, cancel a task, or resume the hub.
 
 ## Daemon connection
 
@@ -13,8 +13,6 @@ If the daemon cannot be started, the window shows the error and the command to r
 ```sh
 goworker --state-dir <dir> serve
 ```
-
-The control socket does not report the pause flag, so the app shows the hub as paused while any task is `interrupted`.
 
 ## Run on macOS
 
@@ -42,13 +40,27 @@ export CGO_LDFLAGS=-mmacosx-version-min=13.0
 
 This module pins Wails v3.1.0. Go embeds the browser assets at build time. The build requires no Wails CLI, Node.js, or running daemon. The module depends on the root module through a local `replace` directive.
 
-Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. Expand event payloads and step evidence for the full recorded values. Approval subject details stay expanded so the full `subject_hash` remains visible when confirming a decision.
+Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. The approval inbox sorts requests by expiry, with the oldest request first when expiry times match. Choose a changed file to jump to its diff. Approval subject details stay expanded so the full `subject_hash` remains visible when confirming a decision. A failed check stops the task before approval and its recorded output appears in the task detail.
+
+## Fake smoke from the app
+
+1. Prepare a Git repository and the fake manifest from steps 1 and 2 of the [fake smoke quickstart](../README.md#quickstart-fake-smoke). Use the sample check that writes `smoke-result.txt`. Publish the manifest once with `goworker config apply` against the daemon’s state directory.
+2. Launch the desktop app against that state directory. In **Submit work**, choose **fix-issue**, select the project, enter `Smoke test.` in **issue**, and click **Submit task**. Keep the generated idempotency key for retries of the same request.
+3. Watch the fake output in **Agent transcript**. When the task is awaiting approval, open it from **Approval inbox** and review `smoke-result.txt`, the check result, and the full subject hash. Click **Approve**.
+4. The task reaches **Succeeded** and shows its delivered branch. Click **Copy checkout command** to put the command on the clipboard.
+
+After the configuration is published, the app handles submission, monitoring, and approval. The daemon can run in the background or in its own terminal.
 
 ## Webview routes
 
-Wails serves these routes inside its webview asset handler. They are not network listeners; each one calls the daemon over its Unix socket.
+Wails handles these routes inside its webview asset handler. The backend uses the daemon’s Unix socket and reads recorded evidence from the task’s local artifacts.
 
-- `GET /snapshot.json`
+- `GET /snapshot.json` returns tasks, pending approvals, hub status, and workflow input schemas.
+- `GET /api/feed?after=SEQ` returns audit events after the given sequence. A single background loop reads the daemon feed with a 25-second wait and resumes from the last received sequence after a disconnect. It retries after 1 second, doubling up to 10 seconds. Older cursors can replay from the durable feed. Transcript observations update the view directly, and task, approval, hub, or configuration changes refresh the snapshot.
+- `POST /tasks` submits `{workflow, project, inputs, key?}`.
+- `GET /approvals/{id}` returns the approval and review detail.
+- `GET /tasks/{id}/check` returns the recorded failure output when available.
+- `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the macOS clipboard.
 - `POST /approvals/{id}` (`{approve, hash, reason?}`)
 - `POST /tasks/{id}/cancel`
 - `POST /resume`

@@ -31,11 +31,18 @@ func main() {
 		hint = starter.startupHint(err)
 		log.Print(hint)
 	}
-	data := newClientBackend(client.New(client.SocketPath(stateDir)), hint)
-	app := application.New(application.Options{
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	data := newClientBackend(client.New(client.SocketPath(stateDir)), stateDir, hint)
+	go data.feed.run(ctx)
+	var app *application.App
+	copyText := func(value string) bool {
+		return application.InvokeSyncWithResult(func() bool { return app.Clipboard.SetText(value) })
+	}
+	app = application.New(application.Options{
 		Name: "GoWorkerAI",
 		Assets: application.AssetOptions{
-			Handler:        newAssetHandler(application.AssetFileServerFS(assets), data),
+			Handler:        newAssetHandler(application.AssetFileServerFS(assets), data, copyText),
 			DisableLogging: true,
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},

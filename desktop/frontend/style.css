@@ -267,3 +267,53 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
   .task-list { grid-template-columns: minmax(0, 1fr); }
   .stat { padding: 11px; }
 }
+
+.work-lists { display: grid; gap: 14px; min-width: 0; }
+.inbox-expiry { display: inline-block; margin: 3px 5px 0 0; color: var(--muted); }
+#approval-inbox strong { display: block; }
+#approval-inbox time { font-size: 12px; color: var(--muted); }
+.submit-panel { margin-bottom: 18px; padding: 12px 16px; }
+.submit-panel > summary { font-size: 15px; font-weight: 680; }
+.submit-panel > p, .submit-panel form { margin-top: 12px; }
+.submit-selectors, .submit-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px 14px;
+}
+.submit-fields:not(:empty) { margin-top: 12px; }
+.form-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
+.form-field span { font-size: 12px; font-weight: 620; overflow-wrap: anywhere; }
+.form-field small { color: var(--muted); }
+.form-field :is(input, select, textarea) {
+  min-width: 0;
+  background: var(--inset);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+.form-field textarea { resize: vertical; }
+.submit-actions, .task-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.submit-actions p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#action-feedback { margin: 0 0 12px; }
+button:disabled { opacity: .6; cursor: wait; }
+
+.transcript { max-height: 370px; overflow: auto; list-style: none; padding: 0; }
+.transcript-entry { padding: 8px 9px; background: var(--inset); border-bottom: 1px solid var(--line); }
+.transcript-entry pre, .review-output { margin-top: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.audit { margin-top: 16px; }
+.audit > summary { color: var(--muted); margin-bottom: 9px; }
+.audit > summary span { margin-left: 5px; font-size: 11px; }
+.review-detail { margin-top: 10px; }
+.review-detail h4 { margin-bottom: 5px; }
+.diff-tree, .diff-tree ul { list-style: none; padding-left: 12px; }
+.diff-tree { padding-left: 0; max-height: 150px; overflow: auto; }
+.diff-tree li { margin: 3px 0; }
+.diff-tree button { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+.diff-folder { color: var(--muted); overflow-wrap: anywhere; }
+.diff-contents { list-style: none; padding: 0; margin-top: 8px; max-height: 440px; overflow: auto; background: var(--inset); }
+.diff-file { padding: 8px; border: 1px solid var(--line); }
+.diff-file h5 { margin: 0 0 5px; font-size: 12px; overflow-wrap: anywhere; }
+.diff-file pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.usage { margin-top: 5px; color: var(--muted); font-size: 12px; }

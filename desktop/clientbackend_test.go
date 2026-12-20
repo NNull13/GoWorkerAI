@@ -78,8 +78,15 @@ func stubMux(rec *recorder) *http.ServeMux {
 	mux.HandleFunc("GET /approvals", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, []client.Approval{{ID: "a_1", TaskID: "t_2", Hash: "fullhash", State: client.ApprovalPending, Subject: json.RawMessage(`{}`), Expires: at}})
 	}))
+	mux.HandleFunc("GET /hub", wrap(func(w http.ResponseWriter, _ *http.Request) {
+		revision, active := "rev1", "t_2"
+		reply(w, 200, client.HubStatus{Revision: &revision, ActiveTask: &active, Queued: 3})
+	}))
+	mux.HandleFunc("POST /tasks", wrap(func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, 400, client.ErrorResponse{Code: "INPUT_INVALID", Message: "INPUT_INVALID at inputs.issue: required input is missing"})
+	}))
 	mux.HandleFunc("GET /config", wrap(func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, 200, client.Revision{ID: "rev1"})
+		reply(w, 200, client.Revision{ID: "rev1", Data: []byte(`{}`)})
 	}))
 	mux.HandleFunc("POST /approvals/{id}", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") == "a_gone" {
@@ -107,7 +114,7 @@ func newStubBackend(t *testing.T) (*clientBackend, *recorder) {
 	dir := stubDaemon(t, stubMux(rec))
 	api := client.New(client.SocketPath(dir))
 	t.Cleanup(api.CloseIdleConnections)
-	return newClientBackend(api, "Run: goworker serve"), rec
+	return newClientBackend(api, dir, "Run: goworker serve"), rec
 }
 
 func TestSnapshotReadsTheDaemon(t *testing.T) {
@@ -116,7 +123,7 @@ func TestSnapshotReadsTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Mode != "live" || snap.Hub.Revision != "rev1" || snap.Hub.Paused {
+	if snap.Mode != "live" || (snap.Hub.Revision == nil || *snap.Hub.Revision != "rev1") || snap.Hub.Paused {
 		t.Fatalf("unexpected snapshot header: %+v", snap)
 	}
 	if len(snap.Tasks) != 2 || snap.Tasks[1].Status != "awaiting_approval" {
@@ -125,43 +132,56 @@ func TestSnapshotReadsTheDaemon(t *testing.T) {
 	if len(snap.Approvals) != 1 || snap.Approvals[0].Hash != "fullhash" {
 		t.Fatalf("approvals = %+v", snap.Approvals)
 	}
-	if len(snap.Events["t_1"]) != 1 || len(snap.Events["t_2"]) != 1 {
-		t.Fatalf("events = %+v", snap.Events)
-	}
-	if !rec.has("GET /tasks/t_2/events") {
-		t.Fatalf("events of the open task were not requested: %v", rec.reqs)
+	if !rec.has("GET /hub") || snap.Hub.Queued != 3 || snap.Hub.ActiveTask == nil || *snap.Hub.ActiveTask != "t_2" {
+		t.Fatalf("hub = %+v, requests = %v", snap.Hub, rec.reqs)
 	}
 }
 
-func TestSnapshotInfersPauseFromInterruptedTasks(t *testing.T) {
+func TestSnapshotUsesHubPauseEvenWithInterruptedTasks(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, []client.Task{{ID: "t_1", Status: client.TaskInterrupted}})
 	})
-	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, []client.Event{}) })
-	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, []client.Approval{}) })
+	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) {
+		at := time.Now()
+		reply(w, 200, []client.Approval{
+			{ID: "late", Expires: at.Add(time.Minute)},
+			{ID: "older", Expires: at},
+			{ID: "newer", Expires: at},
+		})
+	})
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, 404, map[string]string{"code": "NO_ACTIVE_CONFIG", "message": "none"})
+		reply(w, 404, client.ErrorResponse{Code: "NO_ACTIVE_CONFIG", Message: "none"})
+	})
+	mux.HandleFunc("GET /hub", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, 200, client.HubStatus{Paused: false})
 	})
 	dir := stubDaemon(t, mux)
-	b := newClientBackend(client.New(client.SocketPath(dir)), "")
+	b := newClientBackend(client.New(client.SocketPath(dir)), dir, "")
 	snap, err := b.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !snap.Hub.Paused || snap.Hub.Revision != "" {
-		t.Fatalf("hub = %+v, want paused with no revision", snap.Hub)
+	if snap.Hub.Paused || snap.Hub.Revision != nil {
+		t.Fatalf("hub = %+v, want unpaused with no revision", snap.Hub)
+	}
+	if len(snap.Approvals) != 3 || snap.Approvals[0].ID != "older" || snap.Approvals[1].ID != "newer" || snap.Approvals[2].ID != "late" {
+		t.Fatalf("approval order = %+v", snap.Approvals)
 	}
 }
 
-func TestEventTasksBoundsFinishedTasks(t *testing.T) {
-	var tasks []client.Task
-	tasks = append(tasks, client.Task{ID: "open", Status: client.TaskQueued})
-	for i := 0; i < eventTaskLimit+10; i++ {
-		tasks = append(tasks, client.Task{ID: "done", Status: client.TaskSucceeded})
+func TestSubmitMapsValidationError(t *testing.T) {
+	b, rec := newStubBackend(t)
+	w := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/tasks", strings.NewReader(`{"workflow":"fix","project":"repo","inputs":{},"key":"once"}`))
+	newTestHandler(t, b).ServeHTTP(w, request)
+	var problem apiError
+	if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &problem) != nil ||
+		problem.Code != "INPUT_INVALID" || problem.Path != "inputs.issue" {
+		t.Fatalf("submit: %d %s", w.Code, w.Body)
 	}
-	if got := len(eventTasks(tasks)); got != eventTaskLimit+1 {
-		t.Fatalf("eventTasks kept %d tasks, want %d", got, eventTaskLimit+1)
+	if body := rec.body["POST /tasks"]; !strings.Contains(body, `"key":"once"`) {
+		t.Fatalf("submit body = %s", body)
 	}
 }
 
@@ -239,7 +259,7 @@ func TestAPIErrorsKeepCodeAndStatus(t *testing.T) {
 
 func TestTransportErrorShowsTheHint(t *testing.T) {
 	dir := shortDir(t) // nothing listens here
-	b := newClientBackend(client.New(client.SocketPath(dir)), "Run: goworker serve")
+	b := newClientBackend(client.New(client.SocketPath(dir)), dir, "Run: goworker serve")
 	_, err := b.Snapshot(t.Context())
 	var apiErr *apiError
 	if !errors.As(err, &apiErr) || apiErr.Code != "DAEMON_UNAVAILABLE" || apiErr.status != http.StatusServiceUnavailable {
@@ -265,7 +285,7 @@ func newTestHandler(t *testing.T, data backend) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newAssetHandler(application.AssetFileServerFS(assets), data)
+	return newAssetHandler(application.AssetFileServerFS(assets), data, nil)
 }
 
 func TestAssetHandlerRoutes(t *testing.T) {
@@ -308,7 +328,7 @@ func TestAssetHandlerRoutes(t *testing.T) {
 }
 
 func TestSnapshotRouteReportsAnUnreachableDaemon(t *testing.T) {
-	b := newClientBackend(client.New(client.SocketPath(shortDir(t))), "Run: goworker serve")
+	b := newClientBackend(client.New(client.SocketPath(shortDir(t))), "", "Run: goworker serve")
 	w := httptest.NewRecorder()
 	newTestHandler(t, b).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/snapshot.json", nil))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "DAEMON_UNAVAILABLE") {
