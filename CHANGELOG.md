@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added board IDs to desktop task titles when available.
 - Added `GET /providers`: CLI install, sign-in and active quota pause per provider, checked without spending tokens.
 - Added a structured `changes` list to `AUTHORITY_CONFIRMATION` errors.
 - Added a desktop Workflows tab with starter templates, a visual step-and-input builder, a copyable YAML preview, and two-step first-run onboarding on Home when no configuration is published (EN/ES).

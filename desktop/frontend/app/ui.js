@@ -59,8 +59,7 @@ function appendField(list, key, value, className) {
 }
 
 function taskTitle(task) {
-  const summary = task.inputs?.summary;
-  return typeof summary === "string" && summary.trim() ? summary : task.workflow;
+  return GoWorkerLogic.taskTitle(task);
 }
 
 function retryButton(retry) {

@@ -1,6 +1,18 @@
 "use strict";
 
 (function (root) {
+  function taskTitle(task) {
+    const summary = task.inputs?.summary;
+    const boardId = task.inputs?.board_id;
+    const hasSummary = typeof summary === "string" && summary.trim();
+    const hasBoardId = typeof boardId === "string" && boardId.trim();
+    if (hasBoardId) {
+      if (!hasSummary) return `${boardId} · ${task.workflow}`;
+      return summary.startsWith(boardId) ? summary : `${boardId} · ${summary}`;
+    }
+    return hasSummary ? summary : task.workflow;
+  }
+
   function stepProgress(steps, stepIndex, status) {
     if (!Array.isArray(steps) || !Number.isInteger(stepIndex) || stepIndex < 0) return [];
     // A finished task points one past its last step.
@@ -1260,6 +1272,7 @@
   }
 
   const api = {
+    taskTitle,
     stepProgress,
     parseDiff,
     statusSummary,

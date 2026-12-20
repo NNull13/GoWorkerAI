@@ -15,6 +15,21 @@ func TestFrontendLogicHelpers(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 
+const titleCases = [
+  ["no inputs", {workflow: "fix"}, "fix"],
+  ["summary only", {workflow: "fix", inputs: {summary: "  Repair  "}}, "  Repair  "],
+  ["board ID only", {workflow: "fix", inputs: {board_id: "TD-004"}}, "TD-004 · fix"],
+  ["both", {workflow: "fix", inputs: {board_id: "TD-004", summary: "Repair"}}, "TD-004 · Repair"],
+  ["already prefixed", {workflow: "fix", inputs: {board_id: "TD-004", summary: "TD-004 · Repair"}}, "TD-004 · Repair"],
+  ["blank strings", {workflow: "fix", inputs: {board_id: "  ", summary: " \t"}}, "fix"],
+  ["blank summary", {workflow: "fix", inputs: {board_id: "TD-004", summary: " "}}, "TD-004 · fix"],
+  ["blank board ID", {workflow: "fix", inputs: {board_id: " ", summary: "Repair"}}, "Repair"],
+  ["non-string values", {workflow: "fix", inputs: {board_id: 42, summary: {}}}, "fix"],
+  ["non-string board ID", {workflow: "fix", inputs: {board_id: 42, summary: "Repair"}}, "Repair"],
+  ["non-string summary", {workflow: "fix", inputs: {board_id: "TD-004", summary: 42}}, "TD-004 · fix"],
+];
+for (const [name, task, expected] of titleCases) assert.equal(logic.taskTitle(task), expected, name);
+
 assert.deepEqual(logic.statusSummary({paused: false}), {tone: "green", parts: [{key: "summary.ready"}]});
 assert.equal(logic.statusSummary({paused: true}).tone, "amber");
 assert.equal(logic.statusSummary({paused: true, interrupted: 1}).tone, "red");
