@@ -136,6 +136,13 @@ func (p *parser) step(u stepUpdate) {
 func isWrite(tool string) bool {
 	return strings.Contains(tool, "write") || strings.Contains(tool, "edit") || strings.Contains(tool, "replace")
 }
+func isRead(tool string) bool {
+	switch strings.ToLower(tool) {
+	case "read_file", "list_dir", "list_directory", "glob", "grep", "grep_search", "find_by_name", "search_file_content":
+		return true
+	}
+	return false
+}
 func (p *parser) finish(e streamEvent) {
 	r := e.Result
 	p.result = true
@@ -146,12 +153,17 @@ func (p *parser) finish(e streamEvent) {
 		p.failure = cmpText(jsonText(r.Error), "result reported an error")
 		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
 	}
-	if len(r.Denied) > 0 {
-		names := make([]string, len(r.Denied))
-		for i, d := range r.Denied {
-			names[i] = cmpText(d.Action, d.Display)
+	var blocked []string
+	for _, d := range r.Denied {
+		name := cmpText(d.Action, d.Display)
+		if isRead(d.Action) {
+			p.emit(agents.Event{Kind: agents.EventMessage, Text: "Warning: policy denied read: " + name})
+		} else {
+			blocked = append(blocked, name)
 		}
-		p.failure = "policy blocked actions: " + strings.Join(names, ", ")
+	}
+	if len(blocked) > 0 {
+		p.failure = "policy blocked actions: " + strings.Join(blocked, ", ")
 		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
 	}
 	if u := r.Usage; u != nil {
