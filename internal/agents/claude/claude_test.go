@@ -494,6 +494,7 @@ func TestUsageLimitResult(t *testing.T) {
 		{"sentinel without error flag", `{"type":"result","subtype":"success","result":"Claude AI usage limit reached|1797811200"}`, 0, time.Unix(1797811200, 0), false},
 		{"without reset", `{"type":"result","subtype":"success","is_error":true,"result":"USAGE LIMIT reached"}`, 0, time.Time{}, false},
 		{"invalid reset", `{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|unknown"}`, 1, time.Time{}, false},
+		{"api usage limit", `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"api_error":"usage_limit_reached","result":"You hit your 5-hour limit · out of usage credits"}`, 1, time.Time{}, false},
 		{"normal result text", `{"type":"result","subtype":"success","result":"I documented the usage limit."}`, 0, time.Time{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -626,5 +627,37 @@ func TestReplayFixtures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTextResetTimes(t *testing.T) {
+	zone, err := time.LoadLocation("America/Montevideo")
+	if err != nil {
+		t.Skip(err)
+	}
+	now := time.Date(2026, 12, 21, 19, 0, 0, 0, zone)
+	for _, tc := range []struct {
+		name, result string
+		want         time.Time
+	}{
+		{"later today", "You've hit your 5-hour limit · resets 9:50pm (America/Montevideo) · out of usage credits", time.Date(2026, 12, 21, 21, 50, 0, 0, zone)},
+		{"tomorrow", "You've hit your 5-hour limit · resets 6am (America/Montevideo)", time.Date(2026, 12, 22, 6, 0, 0, 0, zone)},
+		{"noon", "resets 12pm (America/Montevideo)", time.Date(2026, 12, 22, 12, 0, 0, 0, zone)},
+		{"dated", "You've hit your weekly limit · resets Dec 27, 9am (America/Montevideo)", time.Date(2026, 12, 27, 9, 0, 0, 0, zone)},
+		{"unknown zone", "resets 9:50pm (Nowhere/Land)", time.Time{}},
+		{"no reset", "You've hit your 5-hour limit", time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := resultQuotaAt(tc.result, true, "usage_limit_reached", now)
+			if q == nil {
+				t.Fatal("want quota")
+			}
+			if !q.ResumeAt.Equal(tc.want) {
+				t.Fatalf("resume at %v, want %v", q.ResumeAt, tc.want)
+			}
+		})
+	}
+	if q := resultQuotaAt("I fixed the limit check.", false, "", now); q != nil {
+		t.Fatalf("plain result classified as quota: %+v", q)
 	}
 }
