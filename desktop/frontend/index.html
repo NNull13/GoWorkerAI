@@ -12,6 +12,7 @@
     <script defer src="./app/ui.js"></script>
     <script defer src="./app/api.js"></script>
     <script defer src="./app/views/hub.js"></script>
+    <script defer src="./app/views/cockpit.js"></script>
     <script defer src="./app/views/recovery.js"></script>
     <script defer src="./app/views/approval.js"></script>
     <script defer src="./app/views/task.js"></script>
@@ -45,6 +46,44 @@
         </nav>
         <div id="panel-home" role="tabpanel" aria-labelledby="tab-home">
         <section id="status-bar" class="status-bar" role="status"><span id="status-text"></span><button type="button" id="resume-button" class="action-button action-primary" hidden data-i18n="hub.resume">Resume hub</button></section>
+
+        <section id="cockpit" class="cockpit" aria-labelledby="cockpit-heading" hidden>
+          <header class="cockpit-header">
+            <h2 id="cockpit-heading" data-i18n="cockpit.heading">Cockpit</h2>
+            <p class="cockpit-subtitle" data-i18n="cockpit.subtitle">What your agents do, what waits on you and what it costs.</p>
+          </header>
+          <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
+            <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
+            <ul id="cockpit-alert-list" class="cockpit-alert-list"></ul>
+            <p id="cockpit-alerts-clear" class="cockpit-clear" data-i18n="cockpit.alerts.clear">Nothing needs you right now.</p>
+          </div>
+          <div id="cockpit-kpis" class="cockpit-kpis"></div>
+          <div class="cockpit-grid">
+            <section class="panel cockpit-card" aria-labelledby="cockpit-providers-heading">
+              <h3 id="cockpit-providers-heading" class="cockpit-label" data-i18n="cockpit.providers.heading">Providers</h3>
+              <ul id="cockpit-providers" class="cockpit-providers"></ul>
+              <p id="cockpit-providers-empty" class="empty" data-i18n="cockpit.providers.empty" hidden>No provider data yet.</p>
+            </section>
+            <section class="panel cockpit-card" aria-labelledby="cockpit-lanes-heading">
+              <h3 id="cockpit-lanes-heading" class="cockpit-label" data-i18n="cockpit.lanes.heading">Agents at work</h3>
+              <ul id="cockpit-lanes" class="cockpit-lanes"></ul>
+              <p id="cockpit-lanes-empty" class="empty" data-i18n="cockpit.lanes.empty" hidden>No agent is running a task.</p>
+              <div class="cockpit-placeholders">
+                <div class="cockpit-placeholder"><strong data-i18n="cockpit.queues.heading">Member queues</strong><span data-i18n="cockpit.queues.placeholder">Queued work per member needs the team load data from the daemon. It arrives in the next cockpit phase.</span></div>
+                <div class="cockpit-placeholder"><strong data-i18n="cockpit.coordinator.heading">Coordinator requests</strong><span data-i18n="cockpit.coordinator.placeholder">Task trees with progress per child arrive in the next cockpit phase.</span></div>
+              </div>
+            </section>
+          </div>
+          <section class="panel cockpit-card cockpit-timeline" aria-labelledby="cockpit-timeline-heading">
+            <div class="cockpit-timeline-head">
+              <h3 id="cockpit-timeline-heading" class="cockpit-label" data-i18n="cockpit.timeline.heading">Last hours</h3>
+              <div id="cockpit-window" class="cockpit-window" role="group" data-i18n-aria-label="cockpit.timeline.window"></div>
+            </div>
+            <div id="cockpit-timeline" class="cockpit-timeline-body"></div>
+            <p id="cockpit-timeline-empty" class="empty" data-i18n="cockpit.timeline.empty" hidden>No task activity in this window.</p>
+            <ul id="cockpit-legend" class="cockpit-legend" data-i18n-aria-label="cockpit.timeline.legend"></ul>
+          </section>
+        </section>
 
         <section id="active-strip" class="panel active-strip" aria-labelledby="active-strip-heading" hidden><h2 id="active-strip-heading"></h2><ul id="active-list" class="active-list"></ul></section>
         <section id="recovery-banner" class="recovery-banner panel" role="alert" hidden>

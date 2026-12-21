@@ -718,6 +718,177 @@ assert.equal(logic.chooseTask([], null, {}, {tasks: []}), undefined);
 	}
 }
 
+func TestCockpitLogicHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const base = Date.parse("2026-12-21T12:00:00Z");
+const at = (minutes) => new Date(base + minutes * 60000).toISOString();
+const now = base + 60 * 60000;
+
+assert.equal(logic.parseDurationMs("45s"), 45000);
+assert.equal(logic.parseDurationMs("1h30m"), 5400000);
+assert.equal(logic.parseDurationMs("500ms"), 500);
+assert.equal(logic.parseDurationMs("soon"), null);
+assert.equal(logic.parseDurationMs(""), null);
+
+const workflows = {fix: {steps: [
+  {id: "implement", type: "agent", check: true, profile: "dev", timeout: "20m"},
+  {id: "gate", type: "approval"},
+  {id: "review", type: "agent", profile: "reviewer"},
+]}};
+// A check:true step expands into a check step of the same profile.
+assert.deepEqual(logic.expandSteps(workflows.fix.steps).map((s) => [s.id, s.profile]),
+  [["implement", "dev"], ["implement.check", "dev"], ["gate", undefined], ["review", "reviewer"]]);
+const t1 = {id: "t_1", workflow: "fix", project: "repo", status: "running", step: 3, inputs: {summary: "Fix it"}, steps: [{step: 0, profile: "dev"}]};
+assert.equal(logic.profileAt(t1, 0, workflows), "dev");
+assert.equal(logic.profileAt({...t1, steps: [{step: 0, profile: "recorded"}]}, 0, workflows), "recorded"); // the recorded step wins
+assert.equal(logic.profileAt(t1, 2, workflows), "dev"); // approval inherits the previous agent
+assert.equal(logic.profileAt(t1, 3, workflows), "reviewer");
+assert.equal(logic.profileAt({workflow: "gone", step: 0}, 0, workflows), null);
+assert.equal(logic.stepBudgetMs(t1, 0, workflows), 20 * 60000);
+assert.equal(logic.stepBudgetMs(t1, 1, workflows), 10 * 60000);
+assert.equal(logic.stepBudgetMs(t1, 2, workflows), null);
+assert.equal(logic.stepBudgetMs(t1, 3, workflows), 30 * 60000);
+
+// Timeline: run, step done, check, approval wait, approval, review still running.
+const ev = (seq, minutes, kind, step) => ({seq, at: at(minutes), kind, step});
+const events = [
+  ev(1, 0, "running", 0), ev(2, 10, "step_completed", 0), ev(3, 12, "step_completed", 1),
+  ev(4, 12, "awaiting_approval", 2), ev(5, 20, "approval_approved", 2), ev(6, 20, "running", 3),
+];
+const seg = logic.timelineSegments(t1, events, workflows, now);
+assert.deepEqual(seg.bars.map((b) => [b.step, b.outcome, (b.end - b.start) / 60000, b.ongoing]), [
+  [0, "done", 10, false], [1, "done", 2, false], [2, "waiting", 8, false], [3, "running", 40, true],
+]);
+assert.deepEqual(seg.marks.map((m) => [m.kind, m.step]), [["approval", 2], ["handoff", 3]]);
+
+// Quota pause keeps one bar from the start of the interrupted work; a failed check then a repair shows both.
+const t2 = {id: "t_2", workflow: "fix", status: "paused_quota", step: 0, inputs: {}};
+const paused = logic.timelineSegments(t2, [ev(1, 0, "running", 0), ev(2, 5, "paused_quota", 0)], workflows, now);
+assert.deepEqual(paused.bars.map((b) => [b.outcome, (b.end - b.start) / 60000, b.ongoing]), [["paused", 60, true]]);
+assert.deepEqual(paused.marks.map((m) => m.kind), ["quota"]);
+const t3 = {id: "t_3", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
+const repaired = logic.timelineSegments(t3, [
+  ev(1, 0, "running", 0), ev(2, 5, "check_failed", 1), ev(3, 5, "fix_attempt_started", 0), ev(4, 9, "fix_attempt_completed", 0), ev(5, 10, "succeeded", 4),
+], workflows, now);
+assert.deepEqual(repaired.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["failed", 5], ["repair", 4]]);
+// Events that never arrived (older than the feed) produce nothing; failed tasks end red.
+assert.deepEqual(logic.timelineSegments(t3, [], workflows, now), {bars: [], marks: []});
+const dead = logic.timelineSegments({id: "t_4", workflow: "fix", status: "failed", step: 0, inputs: {}}, [ev(1, 0, "running", 0), ev(2, 3, "failed", 0)], workflows, now);
+assert.deepEqual(dead.bars.map((b) => [b.outcome, b.ongoing]), [["failed", false]]);
+
+// buildTimeline: lanes per profile, coordinator order, clipped to the window.
+const map = new Map([["t_1", events], ["t_2", [ev(1, -300, "running", 0), ev(2, -290, "step_completed", 0)]]]);
+const tl = logic.buildTimeline({tasks: [t1, {...t2, status: "succeeded"}], eventsByTask: map, workflows, nowMs: now, windowMs: 2 * 3600000, order: ["reviewer"]});
+assert.deepEqual(tl.lanes.map((l) => l.profile), ["reviewer", "dev"]);
+assert.equal(tl.lanes[1].bars.length, 3); // the old t_2 bar fell outside the 2 h window
+assert.ok(tl.lanes[0].bars[0].start >= tl.start);
+assert.equal(logic.timelineTicks(0, 100, 4).length, 5);
+assert.deepEqual(logic.timelineTicks(5, 5), []);
+
+// Usage windows: today is the UTC day, fresh excludes cached, unknown cost stays unknown.
+const report = {totals: [
+  {day: "2026-12-21", attempts: 2, unknown_cost_attempts: 0, tokens_in: 1000, cached: 400, tokens_out: 100, cost_micro_usd: 2500000},
+  {day: "2026-12-20", attempts: 1, unknown_cost_attempts: 1, tokens_in: 500, cached: 0, tokens_out: 50, cost_micro_usd: 0},
+]};
+const usage = logic.usageWindows(report, now);
+assert.deepEqual([usage.today.fresh, usage.today.cached, usage.today.out, usage.today.cost, usage.today.costKnown], [600, 400, 100, 2500000, true]);
+assert.deepEqual([usage.week.fresh, usage.week.out, usage.week.attempts], [1100, 150, 3]);
+assert.equal(logic.usageWindows({totals: [{day: "2026-12-21", attempts: 1, unknown_cost_attempts: 1, tokens_in: 5, tokens_out: 1}]}, now).today.costKnown, false);
+assert.equal(logic.usageWindows(null, now).available, false);
+
+// Lanes and KPIs.
+const eventsByTask = new Map([["t_1", events], ["t_5", [ev(1, 40, "awaiting_approval", 2)]]]);
+const t5 = {id: "t_5", workflow: "fix", status: "awaiting_approval", step: 2, inputs: {}};
+const t6 = {id: "t_6", workflow: "fix", status: "failed", step: 0, inputs: {}};
+const t7 = {id: "t_7", workflow: "fix", status: "queued", step: 0, inputs: {}};
+const tasks = [{...t1, step: 0}, t5, t6, t7];
+const lanes = logic.cockpitLanes({tasks, eventsByTask, workflows, nowMs: now});
+assert.equal(lanes.length, 1);
+assert.deepEqual([lanes[0].taskId, lanes[0].profile, lanes[0].stepId, lanes[0].stepNumber, lanes[0].stepTotal], ["t_1", "dev", "implement", 1, 4]);
+assert.equal(lanes[0].elapsedMs, 40 * 60000);
+assert.equal(lanes[0].overBudget, true); // 40 min against a 20 min budget
+const members = [{name: "dev-a", profile: "dev", adapter: "codex", role: "implementer"}, {name: "rev", profile: "reviewer", adapter: "claude", role: "reviewer"}, {name: "idle", profile: "other", adapter: "codex"}];
+const approvals = [{id: "a1", task_id: "t_5", state: "pending"}, {id: "a0", task_id: "t_9", state: "approved"}];
+const kpis = logic.cockpitKpis({tasks, approvals, members, workflows, usage: report, eventsByTask, nowMs: now});
+assert.deepEqual(kpis.tasks, {running: 1, queued: 1, awaiting: 1, paused: 0, failures: 1});
+// Both t_1 and t_5 belong to the dev profile; working outranks waiting.
+assert.deepEqual(kpis.agents.counts, {working: 1, idle: 2, waiting: 0, paused: 0});
+assert.deepEqual(logic.memberStates({members, tasks: [t5, {...t7, status: "paused_quota", step: 3}], workflows}).counts, {working: 0, idle: 1, waiting: 1, paused: 1});
+assert.equal(kpis.approvals.waiting, 1);
+assert.equal(kpis.approvals.oldestMs, 20 * 60000);
+const noRoster = logic.cockpitKpis({tasks, approvals, members: null, workflows, usage: null, eventsByTask, nowMs: now});
+assert.equal(noRoster.agents.rosterKnown, false);
+assert.equal(noRoster.tokens.available, false);
+assert.equal(logic.cockpitKpis({tasks: [], approvals: [], members, workflows, eventsByTask, nowMs: now}).approvals.oldestMs, null);
+
+// Providers and alerts.
+const gauges = logic.providerGauges({members, nowMs: now, report: {providers: [
+  {id: "codex", installed: true, auth: "ok", quota: {state: "available"}},
+  {id: "claude", installed: true, auth: "ok", quota: {state: "exhausted", renews_at: new Date(now + 125 * 60000).toISOString()}},
+  {id: "agy", installed: false, auth: "", quota: {state: "available"}},
+]}});
+assert.deepEqual(gauges.map((g) => [g.id, g.state]), [["codex", "available"], ["claude", "exhausted"], ["agy", "missing"]]);
+assert.deepEqual(gauges[0].members, ["dev-a", "idle"]);
+assert.deepEqual(gauges[1].countdown, {key: "task.countdown.hm", params: {hours: 2, minutes: 5}});
+assert.equal(gauges[0].countdown, null);
+const alerts = logic.cockpitAlerts({tasks, approvals, gauges, lanes});
+assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "provider", "stuck"]);
+assert.equal(alerts[0].taskId, "t_5");
+assert.deepEqual(logic.cockpitAlerts({tasks: [], approvals: [], gauges: [], lanes: []}), []);
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cockpit logic test failed: %v\n%s", err, out)
+	}
+}
+
+func TestCockpitIsWiredAndBilingual(t *testing.T) {
+	html := readFrontend(t, "index.html")
+	for _, id := range []string{"cockpit", "cockpit-alert-list", "cockpit-kpis", "cockpit-providers", "cockpit-lanes", "cockpit-window", "cockpit-timeline", "cockpit-legend"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html has no #%s", id)
+		}
+	}
+	if !strings.Contains(html, "app/views/cockpit.js") {
+		t.Error("index.html does not load the cockpit view")
+	}
+	c := catalogs(t)
+	// Every cockpit string the view builds from a variable key must exist in both languages.
+	for _, key := range []string{
+		"cockpit.alert.approval", "cockpit.alert.failed", "cockpit.alert.interrupted", "cockpit.alert.provider", "cockpit.alert.stuck",
+		"cockpit.kpi.agents_working", "cockpit.kpi.agents_idle", "cockpit.kpi.agents_waiting", "cockpit.kpi.agents_paused",
+		"cockpit.kpi.tasks_running", "cockpit.kpi.tasks_queued", "cockpit.kpi.tasks_awaiting", "cockpit.kpi.tasks_failures",
+		"cockpit.kpi.tokens_label", "cockpit.kpi.approvals_waiting",
+		"cockpit.providers.available", "cockpit.providers.exhausted", "cockpit.providers.missing",
+		"cockpit.outcome.running", "cockpit.outcome.done", "cockpit.outcome.repair", "cockpit.outcome.paused",
+		"cockpit.outcome.waiting", "cockpit.outcome.failed", "cockpit.outcome.cancelled",
+		"cockpit.mark.handoff", "cockpit.mark.approval", "cockpit.mark.quota",
+		"cockpit.queues.placeholder", "cockpit.coordinator.placeholder",
+	} {
+		for _, lang := range []string{"en", "es"} {
+			if c[lang][key] == "" {
+				t.Errorf("%s catalog lacks %q", lang, key)
+			}
+		}
+	}
+	view := readFrontend(t, "app/views/cockpit.js")
+	for _, key := range regexp.MustCompile(`"(cockpit\.[a-z_.]+)"`).FindAllStringSubmatch(view, -1) {
+		if c["en"][key[1]] == "" || c["es"][key[1]] == "" {
+			t.Errorf("cockpit.js names %q, which is missing from a catalog", key[1])
+		}
+	}
+}
+
 func TestHomeFailureCopyAndCatalogUsage(t *testing.T) {
 	c := catalogs(t)
 	wantCopy := map[string][2]string{

@@ -1450,7 +1450,358 @@
     return items;
   }
 
+
+  // ---- Pilot cockpit (Home) ----------------------------------------------------
+  // Pure helpers over data the desktop already receives: the snapshot, the event
+  // feed, /usage, /providers and /team. They never invent numbers: unknown stays null.
+
+  const COCKPIT_DEFAULT_BUDGET_MS = 30 * 60 * 1000; // agent profile default timeout (docs/CONFIGURATION.md)
+  const COCKPIT_CHECK_BUDGET_MS = 10 * 60 * 1000;
+
+  // parseDurationMs reads a Go duration such as "45s", "1h30m" or "500ms". Anything else is null.
+  function parseDurationMs(text) {
+    if (typeof text !== "string" || !text.trim()) return null;
+    const unit = { ns: 1e-6, us: 1e-3, "µs": 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 };
+    const pattern = /(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)/g;
+    let total = 0;
+    let consumed = 0;
+    for (const match of text.trim().matchAll(pattern)) {
+      total += Number(match[1]) * unit[match[2]];
+      consumed += match[0].length;
+    }
+    return consumed === text.trim().length && consumed > 0 ? Math.round(total) : null;
+  }
+
+  // expandSteps mirrors stepProgress: a check:true agent step is followed by its own check step,
+  // which belongs to the same profile.
+  function expandSteps(steps) {
+    if (!Array.isArray(steps)) return [];
+    return steps.flatMap((step) => step.type === "agent" && step.check === true
+      ? [step, { id: `${step.id}.check`, type: "check", profile: step.profile, parent: step }] : [step]);
+  }
+
+  // profileAt names the agent profile that owns a step of a task: the recorded step first,
+  // then the workflow definition, scanning back so approvals and checks inherit the previous agent.
+  function profileAt(task, index, workflows) {
+    const done = (task?.steps ?? []).find((step) => step.step === index && step.profile);
+    if (done) return done.profile;
+    const steps = expandSteps(workflows?.[task?.workflow]?.steps);
+    for (let i = Math.min(index, steps.length - 1); i >= 0; i--) {
+      if (steps[i].profile) return steps[i].profile;
+    }
+    return null;
+  }
+
+  function stepBudgetMs(task, index, workflows) {
+    const step = expandSteps(workflows?.[task?.workflow]?.steps)[index];
+    if (!step) return null;
+    if (step.type === "check") return COCKPIT_CHECK_BUDGET_MS;
+    if (step.type !== "agent") return null;
+    return parseDurationMs(step.timeout) ?? COCKPIT_DEFAULT_BUDGET_MS;
+  }
+
+  function eventTime(event) {
+    const time = new Date(event?.at).getTime();
+    return Number.isFinite(time) ? time : null;
+  }
+
+  // timelineSegments turns one task's events into bars (step runs) and markers.
+  // There is no step_started event, so a step starts when the previous boundary
+  // (running, step_completed, approval decision, fix attempt) happened.
+  function timelineSegments(task, events, workflows, nowMs) {
+    const bars = [];
+    const marks = [];
+    const steps = expandSteps(workflows?.[task.workflow]?.steps);
+    let open = null;
+    const push = (end, outcome, ongoing = false) => {
+      if (open && end >= open.start) bars.push({ taskId: task.id, step: open.step, start: open.start, end, outcome, ongoing });
+      open = null;
+    };
+    const mark = (kind, time, step) => marks.push({ taskId: task.id, kind, time, step });
+    for (const event of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
+      const time = eventTime(event);
+      if (time === null) continue;
+      const step = Number.isInteger(event.step) ? event.step : (open?.step ?? task.step);
+      switch (event.kind) {
+        case "running": {
+          if (open?.kind === "pause") push(time, "paused");
+          const prev = bars[bars.length - 1];
+          if (prev && prev.step !== step && profileAt(task, prev.step, workflows) !== profileAt(task, step, workflows)) mark("handoff", time, step);
+          if (!open || open.kind !== "run") open = { start: time, step, kind: "run" };
+          break;
+        }
+        case "step_completed": {
+          if (!open || open.kind !== "run") open = { start: marksEnd(bars, time), step, kind: "run" };
+          open.step = step;
+          push(time, "done");
+          const next = steps[step + 1];
+          if (next && profileAt(task, step + 1, workflows) !== profileAt(task, step, workflows)) mark("handoff", time, step);
+          open = { start: time, step: step + 1, kind: "run" };
+          break;
+        }
+        case "awaiting_approval":
+          open = { start: time, step, kind: "wait" };
+          mark("approval", time, step);
+          break;
+        case "approval_approved": case "approval_rejected": case "approval_expired":
+        case "approval_cancelled": case "approval_superseded": case "approval_changes_requested":
+          if (open?.kind === "wait") push(time, "waiting");
+          break;
+        case "paused_quota":
+          if (open) open.kind = "pause";
+          else open = { start: time, step, kind: "pause" };
+          mark("quota", time, step);
+          break;
+        case "check_failed":
+          push(time, "failed");
+          break;
+        case "fix_attempt_started":
+          if (open?.kind === "run") push(time, "failed");
+          open = { start: time, step, kind: "repair" };
+          break;
+        case "fix_attempt_completed":
+          if (open?.kind === "repair") push(time, "repair");
+          open = { start: time, step: step + 1, kind: "run" };
+          break;
+        case "failed": case "interrupted":
+          push(time, "failed");
+          break;
+        case "cancelled":
+          push(time, "cancelled");
+          break;
+        case "succeeded":
+          open = null;
+          break;
+        default:
+      }
+    }
+    if (open) {
+      const live = task.status === "running" || task.status === "cancelling";
+      if (live && (open.kind === "run" || open.kind === "repair")) push(nowMs, "running", true);
+      else if (open.kind === "wait" && task.status === "awaiting_approval") push(nowMs, "waiting", true);
+      else if (open.kind === "pause" && task.status === "paused_quota") push(nowMs, "paused", true);
+    }
+    return { bars, marks };
+  }
+
+  function marksEnd(bars, fallback) {
+    return bars.length ? bars[bars.length - 1].end : fallback;
+  }
+
+  // buildTimeline groups the bars of every task into one lane per profile over the last windowMs.
+  // order lists profile names that go first (for example the coordinator).
+  function buildTimeline({ tasks, eventsByTask, workflows, nowMs, windowMs, order = [] }) {
+    const start = nowMs - windowMs;
+    const lanes = new Map();
+    const lane = (profile) => {
+      const key = profile ?? "";
+      if (!lanes.has(key)) lanes.set(key, { profile: profile ?? null, bars: [], marks: [] });
+      return lanes.get(key);
+    };
+    for (const task of tasks ?? []) {
+      const events = eventsByTask?.get ? eventsByTask.get(task.id) : eventsByTask?.[task.id];
+      if (!events?.length) continue;
+      const { bars, marks } = timelineSegments(task, events, workflows, nowMs);
+      const stepsList = expandSteps(workflows?.[task.workflow]?.steps);
+      for (const bar of bars) {
+        if (bar.end < start) continue;
+        const owner = lane(profileAt(task, bar.step, workflows));
+        owner.bars.push({ ...bar, start: Math.max(bar.start, start), stepId: stepsList[bar.step]?.id ?? null, title: taskTitle(task) });
+      }
+      for (const m of marks) {
+        if (m.time < start) continue;
+        lane(profileAt(task, m.step, workflows)).marks.push({ ...m, title: taskTitle(task) });
+      }
+    }
+    const rank = (name) => { const i = order.indexOf(name); return i < 0 ? order.length : i; };
+    const list = [...lanes.values()].sort((a, b) => rank(a.profile) - rank(b.profile) || String(a.profile).localeCompare(String(b.profile)));
+    return { start, end: nowMs, lanes: list };
+  }
+
+  // timelineTicks returns evenly spaced time marks (aligned to whole minutes) for the axis.
+  function timelineTicks(start, end, count = 4) {
+    const span = end - start;
+    if (!(span > 0) || count < 1) return [];
+    const ticks = [];
+    for (let i = 0; i <= count; i++) {
+      ticks.push({ time: start + (span * i) / count, fraction: i / count });
+    }
+    return ticks;
+  }
+
+  // usageWindows sums today (UTC day) and the whole report into fresh, cached and output tokens.
+  // Fresh input is input minus the cached part. Cost is null until an attempt reports one.
+  function usageWindows(report, nowMs = Date.now()) {
+    const empty = () => ({ fresh: 0, cached: 0, out: 0, cost: 0, costKnown: false, attempts: 0 });
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+    const result = { today: empty(), week: empty(), available: Boolean(report) };
+    for (const row of report?.totals ?? []) {
+      const targets = [result.week];
+      if (row.day === today) targets.push(result.today);
+      for (const target of targets) {
+        const cached = Number(row.cached ?? 0);
+        target.fresh += Math.max(0, Number(row.tokens_in ?? 0) - cached);
+        target.cached += cached;
+        target.out += Number(row.tokens_out ?? 0);
+        target.attempts += Number(row.attempts ?? 0);
+        if (Number(row.attempts ?? 0) > Number(row.unknown_cost_attempts ?? 0)) {
+          target.cost += Number(row.cost_micro_usd ?? 0);
+          target.costKnown = true;
+        }
+      }
+    }
+    return result;
+  }
+
+  // taskStepStart is when the current step began: the last boundary event of the task.
+  function taskStepStart(events) {
+    const boundaries = new Set(["running", "step_completed", "fix_attempt_started", "fix_attempt_completed", "step_continued",
+      "approval_approved", "approval_changes_requested"]);
+    let latest = null;
+    let seq = -1;
+    for (const event of events ?? []) {
+      const time = eventTime(event);
+      if (boundaries.has(event.kind) && time !== null && event.seq > seq) { latest = time; seq = event.seq; }
+    }
+    return latest;
+  }
+
+  // awaitingSince is when the task last asked for approval, or null when the feed has not shown it.
+  function awaitingSince(events) {
+    let latest = null;
+    let seq = -1;
+    for (const event of events ?? []) {
+      const time = eventTime(event);
+      if (event.kind === "awaiting_approval" && time !== null && event.seq > seq) { latest = time; seq = event.seq; }
+    }
+    return latest;
+  }
+
+  // cockpitLanes derives one lane per running task from its step profile. Real member
+  // queues arrive with the team load endpoint; until then this is what the data supports.
+  function cockpitLanes({ tasks, eventsByTask, workflows, nowMs }) {
+    const lanes = [];
+    for (const task of tasks ?? []) {
+      if (task.status !== "running" && task.status !== "cancelling") continue;
+      const events = eventsByTask?.get ? eventsByTask.get(task.id) : eventsByTask?.[task.id];
+      const steps = expandSteps(workflows?.[task.workflow]?.steps);
+      const since = taskStepStart(events);
+      const budget = stepBudgetMs(task, task.step, workflows);
+      const elapsed = since === null ? null : Math.max(0, nowMs - since);
+      lanes.push({
+        taskId: task.id, title: taskTitle(task), project: task.project,
+        profile: profileAt(task, task.step, workflows),
+        stepId: steps[task.step]?.id ?? null, stepType: steps[task.step]?.type ?? null,
+        stepNumber: task.step + 1, stepTotal: steps.length || null,
+        elapsedMs: elapsed, budgetMs: budget,
+        overBudget: elapsed !== null && budget !== null && elapsed > budget,
+      });
+    }
+    return lanes;
+  }
+
+  // memberStates classifies every roster member from the tasks that use its profile.
+  // Priority: working, paused by quota, waiting for the human, idle.
+  function memberStates({ members, tasks, workflows }) {
+    const byProfile = new Map();
+    const rank = { working: 3, paused: 2, waiting: 1 };
+    const note = (profile, state) => {
+      if (!profile) return;
+      if ((rank[state] ?? 0) > (rank[byProfile.get(profile)] ?? 0)) byProfile.set(profile, state);
+    };
+    for (const task of tasks ?? []) {
+      const profile = profileAt(task, task.step, workflows);
+      if (task.status === "running" || task.status === "cancelling") note(profile, "working");
+      else if (task.status === "paused_quota") note(profile, "paused");
+      else if (task.status === "awaiting_approval") note(profile, "waiting");
+    }
+    const counts = { working: 0, idle: 0, waiting: 0, paused: 0 };
+    const known = Array.isArray(members);
+    for (const member of members ?? []) counts[byProfile.get(member.profile) ?? "idle"]++;
+    // Without a roster the busy profiles still count; idle is unknown.
+    if (!known) {
+      for (const state of byProfile.values()) counts[state]++;
+    }
+    return { counts, rosterKnown: known, byProfile };
+  }
+
+  // cockpitKpis is the instrument row. Open failures are failed or interrupted tasks: the
+  // daemon does not yet mark a failure as handled, so every one counts until it leaves that status.
+  function cockpitKpis({ tasks, approvals, members, workflows, usage, eventsByTask, nowMs }) {
+    const list = tasks ?? [];
+    const count = (...statuses) => list.filter((task) => statuses.includes(task.status)).length;
+    const pending = (approvals ?? []).filter((item) => item.state === "pending");
+    let oldest = null;
+    for (const item of pending) {
+      const events = eventsByTask?.get ? eventsByTask.get(item.task_id) : eventsByTask?.[item.task_id];
+      const since = awaitingSince(events);
+      if (since !== null && (oldest === null || since < oldest)) oldest = since;
+    }
+    return {
+      agents: memberStates({ members, tasks: list, workflows }),
+      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused_quota"), failures: count("failed", "interrupted") },
+      tokens: usageWindows(usage, nowMs),
+      approvals: { waiting: pending.length, oldestMs: oldest === null ? null : Math.max(0, nowMs - oldest) },
+    };
+  }
+
+  // providerGauges merges /providers with the roster so each gauge names who depends on it.
+  function providerGauges({ report, members, nowMs }) {
+    return (report?.providers ?? []).map((provider) => {
+      const exhausted = provider.quota?.state === "exhausted";
+      const renews = provider.quota?.renews_at ?? null;
+      return {
+        id: provider.id,
+        installed: provider.installed !== false,
+        auth: provider.auth ?? "",
+        exhausted,
+        state: !provider.installed ? "missing" : exhausted ? "exhausted" : "available",
+        renewsAt: renews,
+        countdown: exhausted ? quotaCountdown(renews, nowMs) : null,
+        reason: provider.quota?.reason ?? "",
+        members: (members ?? []).filter((member) => member.adapter === provider.id).map((member) => member.name),
+      };
+    });
+  }
+
+  // cockpitAlerts lists only what the pilot can act on, most urgent first.
+  function cockpitAlerts({ tasks, approvals, gauges, lanes }) {
+    const alerts = [];
+    const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
+    for (const item of approvals ?? []) {
+      if (item.state !== "pending") continue;
+      alerts.push({ kind: "approval", tone: "amber", taskId: item.task_id, params: { id: item.task_id, title: byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.task_id } });
+    }
+    for (const task of tasks ?? []) {
+      if (task.status === "failed" || task.status === "interrupted") {
+        alerts.push({ kind: task.status === "failed" ? "failed" : "interrupted", tone: "red", taskId: task.id, params: { id: task.id, title: taskTitle(task) } });
+      }
+    }
+    for (const gauge of gauges ?? []) {
+      if (gauge.exhausted) alerts.push({ kind: "provider", tone: "amber", params: { id: gauge.id }, countdown: gauge.countdown });
+    }
+    for (const lane of lanes ?? []) {
+      if (lane.overBudget) alerts.push({ kind: "stuck", tone: "amber", taskId: lane.taskId, params: { id: lane.taskId, title: lane.title, step: lane.stepId ?? "" }, elapsedMs: lane.elapsedMs, budgetMs: lane.budgetMs });
+    }
+    return alerts;
+  }
+
   const api = {
+    parseDurationMs,
+    expandSteps,
+    profileAt,
+    stepBudgetMs,
+    timelineSegments,
+    buildTimeline,
+    timelineTicks,
+    usageWindows,
+    taskStepStart,
+    awaitingSince,
+    cockpitLanes,
+    memberStates,
+    cockpitKpis,
+    providerGauges,
+    cockpitAlerts,
     authorityChangeItems,
     taskTitle,
     stepProgress,

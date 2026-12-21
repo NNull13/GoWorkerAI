@@ -39,6 +39,7 @@ async function loadUsage(force = false) {
     currentUsage = report;
     usageByTask = GoWorkerLogic.taskUsageMap(report);
     renderUsageStrip(report);
+    renderCockpit();
     if (currentSnapshot) {
       queueKey = "";
       renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
@@ -138,6 +139,7 @@ async function watchFeed() {
         if (event.task_id === shownTaskId) selected.push(event);
       }
       if (selected.length) appendEvents(selected);
+      if (page.events?.length) renderCockpit();
       if (configPublished) {
         checkHomeConfig(true);
         if (activeTab === "team" && !$("team-drawer")?.open) loadTeam();
