@@ -6,6 +6,7 @@ User-visible changes on `develop`.
 
 - Fixed tasks to pause when Codex, Claude Code, or Antigravity reported a usage limit, using the provider’s reset time when available.
 
+- Updated the desktop Home status banner to flag failed and interrupted tasks instead of showing "All good", and separated failed, cancelled, and interrupted tasks into a "Needs a look" group above completed tasks (EN/ES).
 - Replaced the CLI wording in desktop permission confirmations with a plain-language list of what changes, and made the Home task list use the full width when no task is selected.
 - Added step continuation: an agent step that reports `incomplete` runs again in the same session within the profile's `max_continues`, recorded as `step_continued` events in the feed, `goworker watch` and the desktop timeline (EN/ES).
 - Added board IDs to desktop task titles when available.
