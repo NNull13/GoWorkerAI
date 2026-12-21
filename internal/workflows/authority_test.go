@@ -1,7 +1,9 @@
 package workflows
 
 import (
+	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +21,89 @@ func authorityFixture() Catalog {
 				{ID: "review", Kind: StepApproval, Of: []string{"agent"}},
 			}},
 		},
+	}
+}
+
+func roleAuthorityFixture() Catalog {
+	cat := authorityFixture()
+	cat.Profiles["editor"] = Profile{Adapter: "fake", Access: AccessEdit}
+	cat.Profiles["alternate"] = cat.Profiles["agent"]
+	cat.Team = map[string]TeamMember{
+		"grace": {Profile: "editor", Role: "worker"},
+		"ada":   {Profile: "agent", Role: "worker"},
+		"lin":   {Profile: "agent", Role: "unused"},
+	}
+	cat.Workflows["flow"].Steps[0] = Step{ID: "agent", Kind: StepAgent, Role: "worker"}
+	return cat
+}
+
+func TestRoleAuthoritySortsMembersByName(t *testing.T) {
+	cat := roleAuthorityFixture()
+	step := cat.Workflows["flow"].Steps[0]
+	const want = `{"role":"worker","cross_provider":false,"members":[` +
+		`{"name":"ada","profile":"agent","authority":["fake","",{"access":"read_only","network":false},"",null]},` +
+		`{"name":"grace","profile":"editor","authority":["fake","",{"access":"edit","network":false},"",null]}]}`
+	for range 20 {
+		role, ok := roleAuthority(cat, step)
+		got, err := json.Marshal(role)
+		if !ok || err != nil || string(got) != want {
+			t.Fatalf("role authority = %s, %t, %v, want %s", got, ok, err, want)
+		}
+	}
+}
+
+func TestAuthorityChangesOnRoleSteps(t *testing.T) {
+	prior := roleAuthorityFixture()
+	for _, tc := range []struct {
+		name string
+		edit func(Catalog)
+		want []string
+	}{
+		{"add member with shared profile", func(c Catalog) { c.Team["sam"] = c.Team["ada"] }, []string{"workflow/flow/repo"}},
+		{"remove member", func(c Catalog) { delete(c.Team, "ada") }, []string{"workflow/flow/repo"}},
+		{"rename member", func(c Catalog) {
+			c.Team["sam"] = c.Team["ada"]
+			delete(c.Team, "ada")
+		}, []string{"workflow/flow/repo"}},
+		{"move member to unused role", func(c Catalog) {
+			c.Team["ada"] = TeamMember{Profile: "agent", Role: "unused"}
+		}, []string{"workflow/flow/repo"}},
+		{"switch to profile with equal permissions", func(c Catalog) {
+			c.Team["ada"] = TeamMember{Profile: "alternate", Role: "worker"}
+		}, []string{"workflow/flow/repo"}},
+		{"change member profile permissions", func(c Catalog) {
+			c.Profiles["editor"] = Profile{Adapter: "fake", Access: AccessEdit, Network: true}
+		}, []string{"profile/editor", "workflow/flow/repo"}},
+		{"toggle cross provider", func(c Catalog) { c.Workflows["flow"].Steps[0].CrossProvider = true }, []string{"workflow/flow/repo"}},
+		{"change member description", func(c Catalog) {
+			c.Team["ada"] = TeamMember{Profile: "agent", Role: "worker", Description: "Reviews changes."}
+		}, nil},
+		{"change member max parallel", func(c Catalog) {
+			c.Team["ada"] = TeamMember{Profile: "agent", Role: "worker", MaxParallel: 2}
+		}, nil},
+		{"change unused role member", func(c Catalog) {
+			c.Team["lin"] = TeamMember{Profile: "editor", Role: "unused"}
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := roleAuthorityFixture()
+			tc.edit(next)
+			if got := AuthorityChanges(prior, next); !slices.Equal(got, tc.want) {
+				t.Fatalf("AuthorityChanges = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthorityRequiresRoleMembersAndTheirProfiles(t *testing.T) {
+	cat := roleAuthorityFixture()
+	delete(cat.Profiles, "editor")
+	if hash, ok := Authority(cat, "repo", "flow"); ok || hash != "" {
+		t.Errorf("Authority with a missing role member profile = %q, %t", hash, ok)
+	}
+	cat.Workflows["flow"].Steps[0].Role = "missing"
+	if hash, ok := Authority(cat, "repo", "flow"); ok || hash != "" {
+		t.Errorf("Authority with a missing role = %q, %t", hash, ok)
 	}
 }
 

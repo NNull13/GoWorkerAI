@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,7 +128,7 @@ func TestTeamValidationErrors(t *testing.T) {
 	}
 }
 
-func TestTeamDoesNotChangeAuthorityHash(t *testing.T) {
+func TestTeamDoesNotChangeAuthorityHashWithoutRoleSteps(t *testing.T) {
 	beforeJSON := []byte(`{
 		"apiVersion": "goworker/v1",
 		"projects": {"app": {"root": "/work/app"}},
@@ -166,6 +167,45 @@ func TestTeamDoesNotChangeAuthorityHash(t *testing.T) {
 	}
 	if changes := workflows.AuthorityChanges(before, after); len(changes) != 0 {
 		t.Fatalf("authority changes = %v, want empty", changes)
+	}
+}
+
+func TestRoleAuthorityWithPublishedSnapshots(t *testing.T) {
+	_, snapshot, err := ParseSnapshot([]byte(teamRoleManifest), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, err := Parse(snapshot, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, old, new string
+		changed        bool
+	}{
+		{"add editor", `"team":{`, `"team":{"sam-edit":{"profile":"fake-edit","role":"editor","description":"Edits."},`, true},
+		{"rename reviewer", `"lin":`, `"lin-review":`, true},
+		{"toggle cross provider", `"cross_provider":true`, `"cross_provider":false`, true},
+		{"change reviewer limit", `"role":"reviewer","description":"Reviews."`, `"role":"reviewer","description":"Reviews.","max_parallel":2`, false},
+		{"change unused role", `"role":"coordinator"`, `"role":"dispatcher"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := strings.Replace(teamRoleManifest, tc.old, tc.new, 1)
+			if data == teamRoleManifest {
+				t.Fatal("fixture was unchanged")
+			}
+			next, _, err := ParseSnapshot([]byte(data), testAdapters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			if tc.changed {
+				want = []string{"workflow/fix/app"}
+			}
+			if got := workflows.AuthorityChanges(prior, next); !slices.Equal(got, want) {
+				t.Fatalf("authority changes = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
