@@ -400,9 +400,10 @@ button:focus-visible, summary:focus-visible {
   background: var(--inset);
   color: var(--text);
   font-size: 12px;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+  list-style: disc inside;
 }
+.authority-message li + li { margin-top: 4px; }
 .authority-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 
 @media (max-width: 480px) {
@@ -428,6 +429,7 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 #hub-state { color: var(--tone); }
 
 .workspace-grid { display: grid; grid-template-columns: minmax(250px, .84fr) minmax(0, 2.5fr); gap: 18px; align-items: start; }
+.workspace-grid:has(> #task-detail[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 .queue-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding: 14px 14px 11px; }
 .queue-heading h2, .section-heading h3 { font-size: 15px; font-weight: 680; letter-spacing: -.01em; }

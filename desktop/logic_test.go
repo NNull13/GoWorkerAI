@@ -607,6 +607,24 @@ assert.equal(agyStarter.profiles.dev.adapter, "antigravity");
 assert.equal(agyStarter.profiles.dev.access, "edit_and_run");
 assert.equal(agyStarter.profiles.dev.network, true);
 
+// authorityChangeItems
+assert.deepEqual(logic.authorityChangeItems(["project/repo", "profile/fake", "workflow/fix-issue/repo", "dispatch/max_slots", "dispatch/project/repo", "weird/thing"]), [
+  { key: "authority.change.project", params: { id: "repo" } },
+  { key: "authority.change.profile", params: { id: "fake" } },
+  { key: "authority.change.workflow", params: { workflow: "fix-issue", project: "repo" } },
+  { key: "authority.change.max_slots", params: {} },
+  { key: "authority.change.max_parallel", params: { id: "repo" } },
+  { key: "authority.change.other", params: { value: "weird/thing" } },
+]);
+assert.deepEqual(logic.authorityChangeItems(["project/"]), [{ key: "authority.change.other", params: { value: "project/" } }]);
+assert.deepEqual(logic.authorityChangeItems(["workflow/only-one"]), [{ key: "authority.change.other", params: { value: "workflow/only-one" } }]);
+assert.deepEqual(logic.authorityChangeItems([1, null, {}, "", "project/a"]), [{ key: "authority.change.project", params: { id: "a" } }]);
+assert.deepEqual(logic.authorityChangeItems(undefined), []);
+assert.deepEqual(logic.authorityChangeItems(null), []);
+assert.deepEqual(logic.authorityChangeItems("project/repo"), []);
+assert.deepEqual(logic.authorityChangeItems({}), []);
+assert.deepEqual(logic.authorityChangeItems([]), []);
+
 assert.throws(() => logic.starterManifest({ projectRoot: "relative/repo", projectName: "repo" }), /absolute path/);
 assert.throws(() => logic.starterManifest({ projectRoot: "/", projectName: "repo" }), /absolute path/);
 assert.throws(() => logic.starterManifest({ projectRoot: "/work/repo", projectName: "bad name!" }), /invalid project name/);

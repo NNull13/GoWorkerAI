@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Replaced the CLI wording in desktop permission confirmations with a plain-language list of what changes, and made the Home task list use the full width when no task is selected.
 - Added step continuation: an agent step that reports `incomplete` runs again in the same session within the profile's `max_continues`, recorded as `step_continued` events in the feed, `goworker watch` and the desktop timeline (EN/ES).
 - Added board IDs to desktop task titles when available.
 - Added `GET /providers`: CLI install, sign-in and active quota pause per provider, checked without spending tokens.
