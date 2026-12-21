@@ -23,6 +23,21 @@ import (
 	"time"
 )
 
+func TestCLIResubmitUsesCurrentRevision(t *testing.T) {
+	d := startDaemonTest(t)
+	firstRevision := d.publish(t, "none", "demo", "Implement the request.")
+	source := d.submit(t, "original", "resubmit this")
+	d.awaitTask(t, source.ID, client.TaskAwaitingApproval)
+	state := []string{"--state-dir", d.state}
+	requireCLIFailure(t, 1, "resubmit requires", append(state, "resubmit", source.ID)...)
+	cliJSON[client.Acceptance](t, append(state, "cancel", source.ID)...)
+	revision := d.publish(t, firstRevision.ID, "demo", "Use the updated configuration.")
+	result := cliJSON[client.Task](t, append(state, "resubmit", source.ID)...)
+	if result.ID == source.ID || result.Revision != revision.ID || result.Workflow != source.Workflow || result.Project != source.Project || !bytes.Equal(result.Inputs, source.Inputs) || result.Deduplicated {
+		t.Fatalf("resubmit = %+v, source = %+v, revision = %s", result, source, revision.ID)
+	}
+}
+
 func TestDaemonRestartKeepsAdmittedTask(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Implement the request.")

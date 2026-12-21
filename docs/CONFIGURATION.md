@@ -474,6 +474,10 @@ goworker submit investigate --project backend --input request.json --key investi
 goworker watch t_0001
 ```
 
+`goworker resubmit TASK [--cancel]` submits the source task's workflow, project, and inputs under the currently published revision. The source must be succeeded, failed, cancelled, interrupted, or paused for quota. A quota-paused source requires `--cancel` and is cancelled before submission. Publish the desired configuration first. The command prints the same task JSON as `submit`.
+
+Resubmit does not reuse the original idempotency key or supply a new one, so each invocation creates a new task rather than deduplicating against the source. The normal `submit --key` deduplication behavior remains unchanged. If submission fails after cancellation, the source remains cancelled.
+
 Task and approval IDs in examples are illustrative.
 
 ## Error codes
