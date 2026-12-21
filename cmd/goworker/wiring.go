@@ -57,7 +57,7 @@ func daemonDeps(stateDir string) serveDeps {
 func newRegistry() *agents.Registry {
 	return agents.NewRegistry(
 		agents.Entry{
-			Spec: agents.Spec{Name: agents.Fake, Manifest: true},
+			Spec: agents.Spec{Name: agents.Fake, Manifest: true, StepContinuation: true},
 			New:  func(agents.Options) (agents.Agent, error) { return fake.New(fake.Config{}), nil },
 		},
 		agents.Entry{
@@ -73,6 +73,7 @@ func newRegistry() *agents.Registry {
 			Spec: agents.Spec{
 				Name:              agents.Codex,
 				Manifest:          true,
+				StepContinuation:  true,
 				Policies:          codex.Policies(),
 				AcceptsExecutable: true,
 			},
@@ -89,6 +90,7 @@ func newRegistry() *agents.Registry {
 				Name:              claude.Name,
 				Manifest:          true,
 				MaxTurns:          true,
+				StepContinuation:  true,
 				Policies:          claude.Policies(),
 				AcceptsExecutable: true,
 			},
@@ -100,7 +102,7 @@ func newRegistry() *agents.Registry {
 			},
 			Version: claude.Version,
 		},
-		agents.Entry{Spec: agents.Spec{Name: antigravity.Name, Manifest: true, Policies: antigravity.Policies(), AcceptsExecutable: true}, New: func(o agents.Options) (agents.Agent, error) {
+		agents.Entry{Spec: agents.Spec{Name: antigravity.Name, Manifest: true, StepContinuation: true, Policies: antigravity.Policies(), AcceptsExecutable: true}, New: func(o agents.Options) (agents.Agent, error) {
 			if len(o.Argv) > 0 {
 				return nil, errors.New("antigravity: argv is fixed; Argv must be empty")
 			}
@@ -116,6 +118,7 @@ func manifestAdapters() manifest.Adapters {
 	for _, s := range newRegistry().Specs() {
 		out = append(out, manifest.Adapter{
 			MaxTurns:          s.MaxTurns,
+			StepContinuation:  s.StepContinuation,
 			Name:              s.Name,
 			Policies:          s.Policies,
 			AcceptsExecutable: s.AcceptsExecutable,

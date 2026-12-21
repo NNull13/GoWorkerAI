@@ -56,3 +56,17 @@ func TestRegistryNewAndLookup(t *testing.T) {
 		t.Errorf("Lookup(zeta) = %+v, %v", e, ok)
 	}
 }
+
+func TestValidSessionID(t *testing.T) {
+	for _, tc := range []struct {
+		id    string
+		valid bool
+	}{
+		{"00000000-0000-4000-8000-000000000001", true},
+		{"--last", false}, {"00000000-0000-4000-8000-00000000000z", false}, {"", false},
+	} {
+		if got := ValidSessionID(tc.id); got != tc.valid {
+			t.Errorf("ValidSessionID(%q) = %t", tc.id, got)
+		}
+	}
+}

@@ -78,3 +78,20 @@ func TestPromptEndsStepTextWithHandoffInstruction(t *testing.T) {
 		t.Fatalf("prompt = %s", got)
 	}
 }
+
+func TestCompletionInstructionsSurvivePromptAugmentation(t *testing.T) {
+	step := Step{CompletionStatus: true, Output: &Output{
+		MaxBytes: 128,
+		Fields:   []Input{{Name: "summary", Type: InputString, Required: true, MaxBytes: 64}},
+	}}
+	original := Prompt("Original instructions.", step, nil, nil, "")
+	// The executor preserves the original prompt when appending reviewer feedback.
+	review := original + "\n\nReviewer feedback: \"Add a summary.\""
+	for _, prompt := range []string{original, FixPrompt(original, "check output"), review} {
+		for _, want := range []string{`"status":"done"`, `{"status":"incomplete"}`, "every required field", "last fenced JSON block", "summary", "128 bytes"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("prompt missing %q: %s", want, prompt)
+			}
+		}
+	}
+}

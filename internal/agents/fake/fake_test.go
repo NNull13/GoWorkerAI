@@ -108,3 +108,36 @@ func TestQuotaEndsStepWithResult(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 }
+
+func TestScriptedInvocations(t *testing.T) {
+	var captured []agents.Step
+	var events []agents.Event
+	sink := func(e agents.Event) { events = append(events, e) }
+	firstUsage := agents.Usage{Known: true, TokensIn: 10}
+	secondUsage := agents.Usage{Known: true, TokensIn: 2}
+	a := New(Config{
+		Replies: []agents.Result{
+			{Message: "first", SessionID: "s", Usage: firstUsage},
+			{Message: "second", Usage: secondUsage},
+		},
+		Capture: func(s agents.Step) { captured = append(captured, s) },
+	})
+	ws := t.TempDir()
+	first, err := a.Run(t.Context(), agents.Step{Workspace: ws, Prompt: "one", PersistSession: true}, sink)
+	if err != nil || first.Message != "first" || first.SessionID != "s" || first.Usage != firstUsage ||
+		len(events) != 3 || events[0].SessionID != "s" || events[2].Usage != firstUsage {
+		t.Fatalf("first = %+v, events = %+v, err = %v", first, events, err)
+	}
+	events = nil
+	second, err := a.Run(t.Context(), agents.Step{Workspace: ws, Prompt: "two", PersistSession: true, Session: "s"}, sink)
+	if err != nil || second.Message != "second" || second.Usage != secondUsage ||
+		len(events) != 2 || events[0].Text != "second" || events[1].Usage != secondUsage {
+		t.Fatalf("second = %+v, events = %+v, err = %v", second, events, err)
+	}
+	if len(captured) != 2 || !captured[0].PersistSession || !captured[1].PersistSession ||
+		captured[0].Session != "" || captured[1].Session != "s" ||
+		captured[0].Prompt != "one" || captured[1].Prompt != "two" ||
+		captured[0].Workspace != ws || captured[1].Workspace != ws {
+		t.Fatalf("captured = %+v", captured)
+	}
+}

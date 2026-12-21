@@ -215,6 +215,13 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	}
 
 	checkDuration(errs, joinPath(path, "timeout"), p.Timeout, MaxRunTimeout)
+	if p.MaxContinues != nil {
+		if *p.MaxContinues < 0 || *p.MaxContinues > 4 {
+			errs.add(CodeInvalidValue, joinPath(path, "max_continues"), "must be between 0 and 4")
+		} else if *p.MaxContinues > 0 && knownAdapter && !adapter.StepContinuation {
+			errs.add(CodeUnsupported, joinPath(path, "max_continues"), "adapter %q cannot continue steps", p.Adapter)
+		}
+	}
 	if p.MaxTurns != nil {
 		if *p.MaxTurns < 1 || *p.MaxTurns > 500 {
 			errs.add(CodeInvalidValue, joinPath(path, "max_turns"), "must be between 1 and 500")
@@ -351,6 +358,14 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 
 	switch s.Type {
 	case StepAgent:
+		if p, ok := c.Profiles[s.Profile]; ok && p.MaxContinues != nil && *p.MaxContinues > 0 {
+			if w.FreshSession || (s.FreshSession != nil && *s.FreshSession) {
+				errs.add(CodeInvalidValue, joinPath(path, "fresh_session"), "continuation requires a persistent session")
+			}
+			if s.Output == nil || !slices.ContainsFunc(s.Output.Fields, isContinuationStatus) {
+				errs.add(CodeInvalidValue, joinPath(path, "output.fields"), "continuation requires status to be a required string with max_bytes 10 and enum [done, incomplete]")
+			}
+		}
 		profilePath := joinPath(path, "profile")
 		if s.Profile == "" {
 			errs.add(CodeRequired, profilePath, "agent steps need a profile")
@@ -385,6 +400,11 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q or %q",
 			s.Type, StepAgent, StepCheck, StepApproval)
 	}
+}
+
+func isContinuationStatus(f OutputField) bool {
+	return f.Name == "status" && f.Type == "string" && f.Required && f.MaxBytes == 10 &&
+		len(f.Enum) == 2 && slices.Contains(f.Enum, "done") && slices.Contains(f.Enum, "incomplete")
 }
 
 func (o Output) validate(errs *Errors, path string) {

@@ -147,6 +147,9 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		}
 		argv = append(argv, "--mcp-config", path)
 	}
+	if step.PersistSession && step.Session != "" {
+		argv = append(argv, "--resume", step.Session)
+	}
 	log, err := process.OpenLog(step.LogPath, 0)
 	if err != nil {
 		return res, err
@@ -201,6 +204,8 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		return nil, errors.New("claude: negative timeout")
 	case s.MaxTurns < 0:
 		return nil, errors.New("claude: negative turn limit")
+	case s.PersistSession && s.Session != "" && !agents.ValidSessionID(s.Session):
+		return nil, errors.New("claude: invalid session ID")
 	case s.Prompt == "":
 		return nil, errors.New("claude: needs a prompt")
 	case s.Model != "" && !validModel(s.Model):
@@ -268,10 +273,12 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		"--strict-mcp-config",
 		// Settings from the workspace (project and local) can define hooks
 		// and permission rules, and -p skips the workspace trust prompt, so
-		// only the operator's user settings load. Sessions are not saved.
+		// only the operator's user settings load.
 		"--setting-sources", "user",
-		"--no-session-persistence",
 	)
+	if !s.PersistSession {
+		argv = append(argv, "--no-session-persistence")
+	}
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
 	}

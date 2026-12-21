@@ -31,6 +31,8 @@ type Spec struct {
 	AcceptsExecutable bool
 	// MaxTurns reports whether the adapter can enforce a turn limit.
 	MaxTurns bool
+	// StepContinuation reports support for resuming an unfinished step.
+	StepContinuation bool
 }
 
 // Constructor builds an agent from opts.

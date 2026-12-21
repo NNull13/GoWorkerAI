@@ -93,12 +93,13 @@ func profileAuthority(p Profile) []any {
 		Network bool   `json:"network"`
 	}{p.Access, p.Network}
 	fields := []any{p.Adapter, p.Executable, policy, p.Isolation, p.Tools}
-	if p.MaxTurns != 0 || p.MaxOutputBytes != 0 {
+	if p.MaxTurns != 0 || p.MaxOutputBytes != 0 || p.MaxContinues != 0 {
 		// JSON tags define the canonical bytes of the limits; changing them changes the workflow authority hash.
 		fields = append(fields, struct {
 			MaxTurns       int `json:"max_turns,omitempty"`
 			MaxOutputBytes int `json:"max_output_bytes,omitempty"`
-		}{p.MaxTurns, p.MaxOutputBytes})
+			MaxContinues   int `json:"max_continues,omitempty"`
+		}{p.MaxTurns, p.MaxOutputBytes, p.MaxContinues})
 	}
 	if len(p.Skills) > 0 {
 		fields = append(fields, p.Skills)

@@ -79,6 +79,11 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 			Network:      p.Network,
 			Executable:   c.Executables[p.Adapter],
 		}
+		if p.MaxContinues != nil {
+			profile := cat.Profiles[id]
+			profile.MaxContinues = *p.MaxContinues
+			cat.Profiles[id] = profile
+		}
 		if p.MaxTurns != nil {
 			profile := cat.Profiles[id]
 			profile.MaxTurns = *p.MaxTurns
@@ -92,7 +97,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 	}
 
 	for _, id := range sortedKeys(c.Workflows) {
-		cat.Workflows[id] = c.Workflows[id].domain(id)
+		cat.Workflows[id] = c.Workflows[id].domain(id, cat.Profiles)
 	}
 	for _, name := range sortedKeys(c.Team) {
 		m := c.Team[name]
@@ -117,7 +122,7 @@ func (cmd Command) domain(path string) (workflows.Command, error) {
 	return workflows.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout}, nil
 }
 
-func (w Workflow) domain(id string) workflows.Workflow {
+func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workflows.Workflow {
 	out := workflows.Workflow{
 		ID:           id,
 		FreshSession: w.FreshSession,
@@ -144,6 +149,7 @@ func (w Workflow) domain(id string) workflows.Workflow {
 			From:    cloneStrings(s.From),
 			Of:      cloneStrings(s.Of),
 		}
+		step.CompletionStatus = s.Type == StepAgent && profiles[s.Profile].MaxContinues > 0
 		if s.FreshSession != nil {
 			step.FreshSession = *s.FreshSession
 		}
