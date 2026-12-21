@@ -37,7 +37,7 @@ function renderFilters(tasks) {
 let needsLookOpen = true;
 let doneOpen = false;
 
-function renderQueue(tasks) {
+function renderQueue(tasks, approvals) {
   renderFilters(tasks);
   document.querySelector(".queue-filters").hidden = !GoWorkerLogic.showFilters(tasks.length, filterProject, filterStatus);
   const filtered = GoWorkerLogic.filterTasks(tasks, filterProject, filterStatus);
@@ -46,6 +46,11 @@ function renderQueue(tasks) {
   $("task-count").textContent = tn("queue.count", {count: filtered.length});
   if (!GoWorkerLogic.groupTasks(tasks).needsLook.length) needsLookOpen = true;
   const groups = GoWorkerLogic.groupTasks(filtered);
+  // Waiting for you: the approval that has waited longest comes first, with its age.
+  const waiting = GoWorkerLogic.pendingApprovals({ tasks: filtered, approvals, eventsByTask: taskEvents, nowMs: Date.now() });
+  const rank = new Map(waiting.map((row, index) => [row.task.id, index]));
+  const ages = new Map(waiting.filter((row) => row.ageMs !== null).map((row) => [row.task.id, row.ageMs]));
+  groups.attention.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
   const attention = $("group-attention");
   attention.hidden = groups.attention.length === 0;
   attention.classList.toggle("group-urgent", groups.attention.length > 0);
@@ -65,13 +70,16 @@ function renderQueue(tasks) {
   if (groups.done.some((task) => task.id === selectedTaskId)) doneOpen = true;
   details.open = doneOpen;
   $("group-done-summary").textContent = `${t("group.done")} (${formatNumber(groups.done.length)})`;
-  renderTaskList(attention.querySelector("ol"), groups.attention);
+  renderTaskList(attention.querySelector("ol"), groups.attention, ages);
   renderTaskList($("group-active").querySelector("ol"), groups.active);
   renderTaskList($("group-needs-look"), groups.needsLook);
   renderTaskList($("group-done"), groups.done);
+  for (const button of document.querySelectorAll(".task-list button")) {
+    if (button.dataset.task === selectedTaskId) button.setAttribute("aria-current", "true");
+  }
 }
 
-function renderTaskList(list, tasks) {
+function renderTaskList(list, tasks, ages = new Map()) {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   list.replaceChildren();
   const buttons = tasks.map((task) => {
@@ -81,7 +89,10 @@ function renderTaskList(list, tasks) {
     button.dataset.task = task.id;
     const top = element("span", "queue-task-top");
     top.append(element("code", "", task.id), badge(task.status));
-    button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", task.project));
+    const project = ages.has(task.id)
+      ? t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ages.get(task.id), formatNumber, formatDecimal) })
+      : task.project;
+    button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", project));
     item.append(button);
     list.append(item);
     return button;

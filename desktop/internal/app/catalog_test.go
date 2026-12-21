@@ -21,7 +21,7 @@ func TestActiveCatalogMapsWorkflowForm(t *testing.T) {
     "priority":{"type":"integer","enum":["1","2"]},
     "dry_run":{"type":"boolean"},
     "mode":{"type":"string","max_bytes":4,"enum":["safe","fast"]}
-   },"steps":[{"id":"implement","type":"agent","profile":"dev","check":true},{"id":"verify","type":"check"}]}}
+   },"steps":[{"id":"implement","type":"agent","profile":"dev","check":true},{"id":"verify","type":"check"},{"id":"plan","type":"agent","role":"coordinator"}]}}
   }`)})
 	}))
 	b := NewClientBackend(client.New(client.SocketPath(dir)), dir, "")
@@ -34,12 +34,15 @@ func TestActiveCatalogMapsWorkflowForm(t *testing.T) {
 		form.Inputs["issue"].MaxBytes != 100 || !form.Inputs["issue"].Required ||
 		form.Inputs["priority"].Type != "integer" || len(form.Inputs["priority"].Enum) != 2 ||
 		form.Inputs["dry_run"].Type != "boolean" || form.Inputs["mode"].Enum[0] != "safe" ||
-		len(form.Steps) != 2 || form.Steps[0].Kind != "agent" || !form.Steps[0].Check ||
+		len(form.Steps) != 3 || form.Steps[0].Kind != "agent" || !form.Steps[0].Check ||
 		form.Steps[1].Kind != "check" || form.Steps[1].Check {
 		t.Fatalf("form = %+v", form)
 	}
 	if form.Steps[0].Profile != "dev" || form.Steps[0].Timeout != "45m" || form.Steps[1].Profile != "" || form.Steps[1].Timeout != "" {
 		t.Fatalf("step profile and budget = %+v", form.Steps)
+	}
+	if form.Steps[2].Role != "coordinator" || form.Steps[2].Profile != "" {
+		t.Fatalf("role step = %+v", form.Steps[2])
 	}
 	// The browser only receives the workflow form, not unrelated configuration.
 	raw, err := json.Marshal(cfg.Workflows)

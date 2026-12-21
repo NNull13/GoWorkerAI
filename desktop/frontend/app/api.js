@@ -38,8 +38,8 @@ async function loadUsage(force = false) {
     const report = await request("./usage?days=7");
     currentUsage = report;
     usageByTask = GoWorkerLogic.taskUsageMap(report);
-    renderUsageStrip(report);
     renderCockpit();
+    if ($("usage-dialog").open) renderUsageDialog();
     if (currentSnapshot) {
       queueKey = "";
       renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);

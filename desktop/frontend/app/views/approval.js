@@ -1,164 +1,226 @@
 "use strict";
 
-function renderApproval(approval) {
+const decisionModes = {
+  approve: { required: false, confirm: "decision.confirm_approve", label: "decision.label_approve", prompt: "decision.prompt_approve", tone: "action-primary" },
+  changes: { required: true, confirm: "decision.confirm_changes", label: "decision.label_changes", prompt: "decision.prompt_changes", tone: "action-primary" },
+  reject: { required: true, confirm: "decision.confirm_reject", label: "decision.label_reject", prompt: "decision.prompt_reject", tone: "action-danger" },
+};
+const maxFeedbackLength = 8192;
+let decisionMode = null;
+
+function renderApproval(approval, task) {
   activeApproval = approval ?? null;
-  const key = approval ? `${approval.id}/${approval.hash}/${approval.revisions ?? 0}/${approval.max_revisions ?? 0}` : "";
+  const key = approval ? `${approval.id}/${approval.hash}/${approval.state}/${approval.revisions ?? 0}/${approval.max_revisions ?? 0}` : "";
   if (key === shownApprovalKey) return;
   shownApprovalKey = key;
-  changesFormOpen = false;
+  decisionMode = null;
   const detail = $("approval-detail");
-  const status = $("approval-status");
+  const panel = $("decision-panel");
   detail.replaceChildren();
+  panel.replaceChildren();
+  panel.hidden = true;
   $("approval-subject").replaceChildren();
   $("task-diff-summary").textContent = "";
-  status.replaceChildren();
-  if (!approval) {
-    detail.append(element("p", "empty", t("approvals.none")));
-    return;
-  }
+  $("approval-status").replaceChildren();
+  $("approval-section").hidden = !approval;
+  if (!approval) return;
 
-  status.append(badge(approval.state));
+  $("approval-status").append(badge(approval.state));
   const subject = approval.subject ?? {};
-  const header = element("div", "approval-card");
-  const fields = element("dl", "approval-fields");
-  const expiry = element("span");
-  expiry.append(timestamp(approval.expires));
-  appendField(fields, t("approvals.expires"), expiry);
-  appendField(fields, t("approvals.step"), String(approval.step), "mono");
-  if (approval.max_revisions > 0) {
-    appendField(
-      fields,
-      t("approvals.request_changes"),
-      t("approvals.revisions_used", { used: formatNumber(approval.revisions ?? 0), max: formatNumber(approval.max_revisions) }),
-    );
-  }
-
   const subjectDetails = element("details", "subject-details");
   const subjectFields = element("dl", "subject-fields");
+  const expiry = element("span");
+  expiry.append(timestamp(approval.expires));
+  appendField(subjectFields, t("approvals.id"), approval.id, "mono");
+  appendField(subjectFields, t("approvals.expires"), expiry);
   appendField(subjectFields, t("approvals.hash"), approval.hash, "mono");
   appendField(subjectFields, t("approvals.policy"), subject.policy_revision, "mono");
   appendField(subjectFields, t("approvals.snapshot"), subject.snapshot, "mono");
   appendField(subjectFields, t("approvals.attempt"), approval.attempt_id, "mono");
   subjectDetails.append(element("summary", "", t("approvals.subject")), subjectFields);
   $("approval-subject").append(subjectDetails);
-  header.append(element("code", "approval-id", approval.id), fields);
 
   if (approval.state === "pending") {
-    header.append(buildApprovalControls(approval));
+    panel.hidden = false;
+    buildDecisionPanel(panel, approval, task);
   }
-
-  detail.append(header);
   const review = element("div", "review-detail");
   detail.append(review);
   loadApprovalReview(approval.id, review);
 }
 
-function buildApprovalControls(approval) {
-  const controls = element("div", "approval-controls");
-  const reasonLabel = element("label", "reason-label", t("approvals.reason_label"));
-  reasonLabel.htmlFor = "approval-reason";
-  const reasonInput = element("textarea", "reason-input");
-  reasonInput.id = "approval-reason";
-  reasonInput.rows = 2;
-  reasonInput.placeholder = t("approvals.reason_placeholder");
-
-  const actions = element("div", "approval-actions");
-  const approveButton = element("button", "action-button action-primary", t("approvals.approve"));
-  approveButton.type = "button";
-  approveButton.addEventListener("click", () => {
-    sendAction(
-      `./approvals/${encodeURIComponent(approval.id)}`,
-      { approve: true, hash: approval.hash, reason: reasonInput.value.trim() },
-      t("approvals.approved", { id: approval.id })
-    );
-  });
-
-  const rejectButton = element("button", "action-button action-danger", t("approvals.reject"));
-  rejectButton.type = "button";
-  rejectButton.addEventListener("click", () => {
-    const reason = reasonInput.value.trim();
-    if (!reason) {
-      setFeedback(`${t("errors.REASON_REQUIRED")} (REASON_REQUIRED)`, "red");
-      reasonInput.focus();
-      return;
-    }
-    sendAction(
-      `./approvals/${encodeURIComponent(approval.id)}`,
-      { approve: false, hash: approval.hash, reason },
-      t("approvals.rejected", { id: approval.id })
-    );
-  });
-  actions.append(approveButton);
-
-  let changesForm = null;
-  if (GoWorkerLogic.canRequestChanges(approval)) {
-    const changesButton = element("button", "action-button", t("approvals.request_changes"));
-    changesButton.type = "button";
-    changesButton.id = "request-changes-toggle";
-    changesForm = buildChangesForm(approval, changesButton);
-    actions.append(changesButton);
+// The decision panel sits at the top of the task and stays in view: who produced the work,
+// whether its checks passed, and the three decisions the pilot can take.
+function buildDecisionPanel(panel, approval, task) {
+  const ctx = GoWorkerLogic.decisionContext({ task, approval, workflows: currentSnapshot?.workflows });
+  const head = element("div", "decision-head");
+  const title = element("h3", "decision-title", ctx.profile ? t("decision.by", { who: ctx.profile }) : t("decision.title"));
+  title.id = "decision-title";
+  head.append(title);
+  if (ctx.stepId) head.append(element("code", "decision-step", ctx.stepId));
+  if (ctx.number !== null && ctx.total) head.append(element("span", "decision-position", t("decision.position", { n: ctx.number, total: ctx.total })));
+  const checks = element("span", "decision-checks", t("decision.checks_loading"));
+  checks.id = "decision-checks";
+  head.append(checks);
+  const meta = element("span", "decision-meta");
+  meta.append(t("approvals.expires"), " ", timestamp(approval.expires));
+  if (approval.max_revisions > 0) {
+    meta.append(" · ", t("approvals.revisions_used", { used: formatNumber(approval.revisions ?? 0), max: formatNumber(approval.max_revisions) }));
   }
+  head.append(meta);
 
-  actions.append(rejectButton);
-  controls.append(reasonLabel, reasonInput, actions);
-  if (changesForm) controls.append(changesForm);
-  return controls;
-}
+  const actions = element("div", "decision-actions");
+  const make = (mode, labelKey, className, hotkey) => {
+    const button = element("button", `action-button ${className}`);
+    button.type = "button";
+    button.dataset.mode = mode;
+    button.append(t(labelKey), " ", element("kbd", "", hotkey));
+    button.setAttribute("aria-keyshortcuts", hotkey.toLowerCase());
+    button.onclick = () => openDecisionMode(mode);
+    actions.append(button);
+  };
+  make("approve", "approvals.approve", "action-primary", "A");
+  if (GoWorkerLogic.canRequestChanges(approval)) make("changes", "approvals.request_changes", "", "C");
+  make("reject", "approvals.reject", "action-danger", "R");
 
-function buildChangesForm(approval, toggleButton) {
-  const form = element("div", "changes-form");
-  form.id = "request-changes-form";
+  const form = element("div", "decision-form");
+  form.id = "decision-form";
   form.hidden = true;
-  const fbLabel = element("label", "reason-label", t("approvals.changes_label"));
-  fbLabel.htmlFor = "approval-changes-feedback";
-  const fbInput = element("textarea", "reason-input");
-  fbInput.id = "approval-changes-feedback";
-  fbInput.rows = 3;
-  fbInput.placeholder = t("approvals.changes_placeholder");
-  const fbHint = element("p", "changes-hint", t("approvals.changes_hint"));
-  const fbActions = element("div", "approval-actions");
-  const sendBtn = element("button", "action-button action-primary", t("approvals.changes_send"));
-  sendBtn.type = "button";
-  const cancelBtn = element("button", "action-button", t("approvals.changes_cancel"));
-  cancelBtn.type = "button";
+  const prompt = element("p", "decision-prompt");
+  prompt.id = "decision-prompt";
+  const label = element("label", "reason-label");
+  label.htmlFor = "decision-text";
+  label.id = "decision-label";
+  const text = element("textarea", "reason-input");
+  text.id = "decision-text";
+  text.rows = 2;
+  text.setAttribute("aria-describedby", "decision-error");
+  const error = element("p", "field-error", "");
+  error.id = "decision-error";
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  const row = element("div", "approval-actions");
+  const confirm = element("button", "action-button");
+  confirm.type = "button";
+  confirm.id = "decision-confirm";
+  const cancel = element("button", "action-button", t("decision.cancel"));
+  cancel.type = "button";
+  row.append(confirm, cancel);
+  form.append(prompt, label, text, error, row);
 
-  const closeChanges = () => {
-    changesFormOpen = false;
-    form.hidden = true;
-  };
-  const sendChanges = async () => {
-    const feedback = fbInput.value.trim();
-    if (!feedback || feedback.length > 8192) {
-      setFeedback(`${t("errors.FEEDBACK_REQUIRED")} (FEEDBACK_REQUIRED)`, "red");
-      fbInput.focus();
-      return;
-    }
-    await sendAction(
-      `./approvals/${encodeURIComponent(approval.id)}/request-changes`,
-      { hash: approval.hash, feedback },
-      t("approvals.changes_sent", { id: approval.id })
-    );
-    closeChanges();
-  };
-  toggleButton.addEventListener("click", () => {
-    changesFormOpen = !changesFormOpen;
-    form.hidden = !changesFormOpen;
-    if (changesFormOpen) fbInput.focus();
-  });
-  sendBtn.addEventListener("click", sendChanges);
-  cancelBtn.addEventListener("click", closeChanges);
-  fbInput.addEventListener("keydown", (event) => {
+  confirm.onclick = () => submitDecision(approval);
+  cancel.onclick = () => closeDecisionMode();
+  text.addEventListener("input", () => clearDecisionError());
+  text.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      closeChanges();
+      event.stopPropagation();
+      closeDecisionMode();
     } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      sendChanges();
+      submitDecision(approval);
     }
   });
-  fbActions.append(sendBtn, cancelBtn);
-  form.append(fbLabel, fbInput, fbHint, fbActions);
-  return form;
+  panel.append(head, actions, form);
+}
+
+function showDecisionError(message) {
+  const error = $("decision-error");
+  const text = $("decision-text");
+  if (!error || !text) return;
+  error.textContent = message;
+  error.hidden = false;
+  text.setAttribute("aria-invalid", "true");
+}
+
+function clearDecisionError() {
+  const error = $("decision-error");
+  if (error) {
+    error.hidden = true;
+    error.textContent = "";
+  }
+  $("decision-text")?.removeAttribute("aria-invalid");
+}
+
+function closeDecisionMode() {
+  decisionMode = null;
+  const form = $("decision-form");
+  if (!form) return;
+  form.hidden = true;
+  clearDecisionError();
+  for (const button of document.querySelectorAll("#decision-panel .decision-actions button")) button.setAttribute("aria-pressed", "false");
+}
+
+// openDecisionMode is the one entry for the buttons and the a / c / r shortcuts. Every decision,
+// approving included, asks for a second click, and reject and request changes need a written reason.
+function openDecisionMode(mode) {
+  const config = decisionModes[mode];
+  const form = $("decision-form");
+  if (!config || !form || activeApproval?.state !== "pending") return;
+  if (mode === "changes" && !GoWorkerLogic.canRequestChanges(activeApproval)) return;
+  decisionMode = mode;
+  clearDecisionError();
+  form.hidden = false;
+  $("decision-prompt").textContent = t(config.prompt);
+  $("decision-label").textContent = t(config.label);
+  const confirm = $("decision-confirm");
+  confirm.className = `action-button ${config.tone}`;
+  confirm.textContent = t(config.confirm);
+  for (const button of document.querySelectorAll("#decision-panel .decision-actions button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  }
+  if (config.required) $("decision-text").focus();
+  else confirm.focus();
+}
+
+async function submitDecision(approval) {
+  const config = decisionModes[decisionMode];
+  const text = $("decision-text");
+  if (!config || !text) return;
+  const value = text.value.trim();
+  if (config.required && !value) {
+    showDecisionError(decisionMode === "reject" ? t("errors.REASON_REQUIRED") : t("errors.FEEDBACK_REQUIRED"));
+    text.focus();
+    return;
+  }
+  if (decisionMode === "changes" && value.length > maxFeedbackLength) {
+    showDecisionError(t("errors.FEEDBACK_REQUIRED"));
+    text.focus();
+    return;
+  }
+  const base = `./approvals/${encodeURIComponent(approval.id)}`;
+  const [url, body, done] = {
+    approve: [base, { approve: true, hash: approval.hash, reason: value }, t("approvals.approved", { id: approval.id })],
+    reject: [base, { approve: false, hash: approval.hash, reason: value }, t("approvals.rejected", { id: approval.id })],
+    changes: [`${base}/request-changes`, { hash: approval.hash, feedback: value }, t("approvals.changes_sent", { id: approval.id })],
+  }[decisionMode];
+  const confirm = $("decision-confirm");
+  confirm.disabled = true;
+  try {
+    await request(url, post(JSON.stringify(body)));
+    setFeedback(done, "green");
+    jumpToNextApproval(approval);
+  } catch (error) {
+    showDecisionError(errorText(error));
+  } finally {
+    confirm.disabled = false;
+  }
+}
+
+// After a decision the pilot lands on the approval that has waited longest.
+function jumpToNextApproval(decided) {
+  const next = GoWorkerLogic.pendingApprovals({
+    tasks: currentSnapshot?.tasks, approvals: currentSnapshot?.approvals, eventsByTask: taskEvents, nowMs: Date.now(),
+  }).find((row) => row.approval.id !== decided.id);
+  if (next) selectTask(next.task.id, false);
+}
+
+function setDecisionChecks(checks) {
+  const node = $("decision-checks");
+  if (!node) return;
+  const failed = checks.some((check) => check.status === "failed");
+  node.className = `decision-checks tone-${failed ? "red" : checks.length ? "green" : "neutral"}`;
+  node.textContent = failed ? t("decision.checks_failed") : checks.length ? t("decision.checks_passed") : t("decision.checks_none");
 }
 
 function renderDiff(review, files) {
@@ -177,6 +239,7 @@ async function loadApprovalReview(id, review) {
     const detail = await request(`./approvals/${encodeURIComponent(id)}`);
     if (!review.isConnected || activeApproval?.id !== id) return;
     review.replaceChildren();
+    setDecisionChecks(detail.checks ?? []);
     const changes = element("details");
     changes.open = (detail.files ?? []).reduce((n, file) => n + file.patch.split("\n").length, 0) < 400;
     changes.append(element("summary", "", t("review.changes")));
@@ -204,6 +267,7 @@ async function loadApprovalReview(id, review) {
       review.append(card);
     }
   } catch (error) {
+    if (activeApproval?.id === id && $("decision-checks")) $("decision-checks").textContent = "";
     review.replaceChildren(element("p", "empty", errorText(error, "errors.review_failed")),
       retryButton(() => loadApprovalReview(id, review)));
   }
@@ -219,10 +283,23 @@ function renderCheck(parent, check) {
   if (check.output) parent.append(element("pre", "review-output", check.output));
 }
 
+// A failure shows the last lines of the failing check; the whole output stays behind "Show log".
 async function loadFailedStep(id, detail) {
   try {
     const check = await request(`./tasks/${encodeURIComponent(id)}/check`);
-    if (check.status) renderCheck(detail, check);
+    if (!check.status) return;
+    const failed = check.status === "failed";
+    const status = failed ? t("check.failed") : check.status === "passed" ? t("check.passed") : check.status;
+    detail.append(element("p", failed ? "task-reason" : "", `${check.step} · ${status}`));
+    if (check.unavailable) detail.append(element("p", "empty", t("check.output_unavailable")));
+    if (!check.output) return;
+    const tail = GoWorkerLogic.tailLines(check.output, 20);
+    detail.append(element("p", "failure-lines", tn("failure.last_lines", { count: Math.min(tail.total, 20) })), element("pre", "review-output", tail.text));
+    if (tail.cut || check.truncated) {
+      const full = element("details", "failure-log");
+      full.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", check.output));
+      detail.append(full);
+    }
   } catch (error) {
     detail.append(element("p", "empty", errorText(error, "errors.failed_step")));
   }
