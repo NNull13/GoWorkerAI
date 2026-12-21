@@ -118,6 +118,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `root` | yes | Absolute path to the repository. |
 | `max_parallel` | no | Project reservation limit, from 1 to 64. Defaults to 1. |
 | `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
+| `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
 | `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
 
 ### `profiles`
@@ -223,6 +224,12 @@ Use either `touches` for a literal list or `touches_input` to name a declared st
 A list may contain up to 32 distinct, workspace-relative slash paths, each at most 256 UTF-8 bytes. A trailing `/` marks a directory prefix. Absolute and drive-prefixed paths, empty or dot segments, backslashes, glob characters (`* ? [ ] { }`), and control characters are invalid.
 
 `evidence: full` is the default. `evidence: references` keeps the selected evidence entries' step, snapshot, report and log references and any typed handoff in the prompt. It omits their inline prose reports. Task inputs, reviewer feedback, and stored evidence are preserved.
+
+When the preceding agent step declares paths through `touches` or `touches_input`, the hub compares failed Go packages and their local test dependencies with those paths and with workspace changes since the task began. A trailing slash covers descendants. If every failure is outside both sets, the task ends with `check_failed_out_of_scope` before a repair starts. Scope classification does not change access, approvals, or workflow authority. An eligible repair receives the resolved paths, parsed tests, and check excerpt.
+
+Scope classification requires a direct `go test` command with simple package selectors and optional `-json`, `-race`, or `-count=1`. The hub uses `go list -deps -test` with the same selectors and race setting. Ignored workspace files, non-Go file scopes, and possible test or embedded data can make the scope inconclusive. Leave the scope undeclared when the check can affect packages outside the Go import graph.
+
+With `check.format: go_test`, a wrapper can supply parsed test diagnostics for a repair. Wrapper build flags, working directories, and other checks cannot be determined from Go test output, so the wrapper retains the configured retry policy with `scope_result: unknown`. Use this format for wrappers whose failing exit status represents Go test failures. A wrapper that continues after a Go test failure to run linters or other checks may produce diagnostics that describe only the Go tests. The result also stays `unknown` when retries are disabled with `max_fix_attempts: 0` or when the retry budget is exhausted.
 
 ### Approval steps and revisions
 

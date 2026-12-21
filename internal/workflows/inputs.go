@@ -40,7 +40,7 @@ func (w Workflow) ValidateInputs(inputs json.RawMessage) (json.RawMessage, error
 			continue
 		}
 		checked[name] = true
-		if err := ValidateTouches(step.Context.readingList(canonical)); err != nil {
+		if err := ValidateTouches(step.Context.ResolveTouches(canonical)); err != nil {
 			errs = append(errs, InputError{"inputs." + name, err.Error()})
 		}
 	}
@@ -79,7 +79,11 @@ func hasDrivePrefix(path string) bool {
 		('a' <= path[0] && path[0] <= 'z' || 'A' <= path[0] && path[0] <= 'Z')
 }
 
-func (c StepContext) readingList(inputs json.RawMessage) []string {
+// ResolveTouches returns the literal or admission-validated paths for this step.
+func (c *StepContext) ResolveTouches(inputs json.RawMessage) []string {
+	if c == nil {
+		return nil
+	}
 	if c.TouchesInput == "" {
 		return c.Touches
 	}

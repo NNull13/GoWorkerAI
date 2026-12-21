@@ -170,6 +170,12 @@ func (p Project) validate(errs *Errors, path string) {
 
 func (cmd Command) validate(errs *Errors, path string) {
 	timeoutPath := joinPath(path, "timeout")
+	formatPath := joinPath(path, "format")
+	if cmd.Format != "" && cmd.Format != workflows.CheckFormatGoTest {
+		errs.add(CodeInvalidValue, formatPath, "format must be go_test")
+	} else if cmd.Format != "" && len(cmd.Argv) == 0 {
+		errs.add(CodeInvalidValue, formatPath, "format requires argv")
+	}
 	if len(cmd.Argv) == 0 {
 		if cmd.Timeout != "" {
 			errs.add(CodeInvalidValue, timeoutPath, "timeout requires argv")

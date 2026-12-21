@@ -72,6 +72,7 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 type authorityCommand struct {
 	Argv    []string `json:"argv,omitempty"`
 	Timeout string   `json:"timeout,omitempty"`
+	Format  string   `json:"format,omitempty"`
 }
 
 func projectAuthority(p Project) any {
@@ -81,7 +82,7 @@ func projectAuthority(p Project) any {
 		Check authorityCommand `json:"check,omitzero"`
 	}{Root: p.Root}
 	if len(p.Check.Argv) > 0 {
-		value.Check = authorityCommand{p.Check.Argv, p.Check.Timeout.String()}
+		value.Check = authorityCommand{p.Check.Argv, p.Check.Timeout.String(), p.Check.Format}
 	}
 	return value
 }
@@ -112,7 +113,7 @@ func AuthorityChanges(prior, next Catalog) []string {
 	changes := make([]string, 0)
 	for id, p := range next.Projects {
 		old, ok := prior.Projects[id]
-		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || !slices.Equal(old.Check.Argv, p.Check.Argv) {
+		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || old.Check.Format != p.Check.Format || !slices.Equal(old.Check.Argv, p.Check.Argv) {
 			changes = append(changes, "project/"+id)
 		}
 	}

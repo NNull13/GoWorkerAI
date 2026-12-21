@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -98,6 +99,71 @@ func (*Workspace) Evidence(ctx context.Context, path, artifacts, base string) ([
 	}
 	defer cleanup()
 	return run(ctx, path, index, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
+}
+
+// ChangedPaths lists paths that differ from base using the evidence index.
+// It returns an error if ignored files could make the inventory incomplete.
+func (*Workspace) ChangedPaths(ctx context.Context, path, artifacts, base string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	// Tests can read ignored files such as go.work, generated sources, or
+	// fixtures. Keeping them out of the evidence index must not hide them here.
+	ignored, err := run(ctx, path, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, err
+	}
+	if len(ignored) != 0 {
+		return nil, errors.New("workspace contains ignored files")
+	}
+	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	paths, err := changedPaths(ctx, path, index, base)
+	if err != nil {
+		return nil, err
+	}
+	// The evidence index reflects files on disk. Also consider staged changes
+	// whose working copies have since been edited back to their base versions.
+	staged, err := changedPaths(ctx, path, "", base)
+	if err != nil {
+		return nil, err
+	}
+	paths = append(paths, staged...)
+	slices.Sort(paths)
+	return slices.Compact(paths), nil
+}
+
+func changedPaths(ctx context.Context, path, index, base string) ([]string, error) {
+	args := []string{"-z", "--no-renames", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**"}
+	names, err := run(ctx, path, index, append([]string{"diff", "--cached", "--name-only"}, args...)...)
+	if err != nil || len(names) == 0 {
+		return nil, err
+	}
+	// Check both sides so a deleted symlink or a file that replaced one
+	// cannot be mistaken for an ordinary Go source change.
+	modes, err := run(ctx, path, index, append([]string{"diff", "--cached", "--raw"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	records := strings.Split(strings.TrimSuffix(string(modes), "\x00"), "\x00")
+	paths := strings.Split(strings.TrimSuffix(string(names), "\x00"), "\x00")
+	if len(records) != 2*len(paths) {
+		return nil, errors.New("incomplete Git change metadata")
+	}
+	for i, name := range paths {
+		fields := strings.Fields(records[2*i])
+		if len(fields) != 5 || records[2*i+1] != name ||
+			!regularGitMode(strings.TrimPrefix(fields[0], ":")) || !regularGitMode(fields[1]) {
+			return nil, errors.New("workspace contains a non-regular change")
+		}
+	}
+	return paths, nil
+}
+
+func regularGitMode(mode string) bool {
+	return mode == "000000" || mode == "100644" || mode == "100755"
 }
 
 // Deliver commits the same content staged for evidence and creates a local branch.

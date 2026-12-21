@@ -1,10 +1,11 @@
 package workflows
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 )
 
 func authorityFixture() Catalog {
@@ -18,6 +19,25 @@ func authorityFixture() Catalog {
 				{ID: "review", Kind: StepApproval, Of: []string{"agent"}},
 			}},
 		},
+	}
+}
+
+func TestAuthorityCheckFormat(t *testing.T) {
+	prior := authorityFixture()
+	project := prior.Projects["repo"]
+	project.Check = Command{Argv: []string{"go", "test", "./..."}, Timeout: time.Minute}
+	prior.Projects["repo"] = project
+	// This digest uses the canonical check encoding before Format was added.
+	const want = "cc41ac3c429c82516ab92d98210c09295a26e39fd14c15103c51a34af5cc3ffd"
+	if got, ok := Authority(prior, "repo", "flow"); !ok || got != want {
+		t.Fatalf("authority with omitted format = %q, %t, want %s", got, ok, want)
+	}
+
+	next := authorityFixture()
+	project.Check.Format = CheckFormatGoTest
+	next.Projects["repo"] = project
+	if got, want := AuthorityChanges(prior, next), []string{"project/repo", "workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
 	}
 }
 
