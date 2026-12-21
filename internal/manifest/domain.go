@@ -179,6 +179,7 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		if s.MaxRevisions != nil {
 			step.MaxRevisions = *s.MaxRevisions
 		}
+		step.Revise = s.Revise
 		out.Steps = append(out.Steps, step)
 	}
 	return out

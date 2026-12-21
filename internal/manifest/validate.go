@@ -353,6 +353,10 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		}
 	}
 
+	if s.Revise != "" {
+		c.validateRevise(errs, joinPath(path, "revise"), w, pos, s, first)
+	}
+
 	if s.Context != nil {
 		contextPath := joinPath(path, "context")
 		if s.Type != StepAgent {
@@ -415,6 +419,34 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q or %q",
 			s.Type, StepAgent, StepCheck, StepApproval)
 	}
+}
+
+// validateRevise checks that revise names an earlier agent step that may edit.
+func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
+	if s.Type != StepApproval {
+		errs.add(CodeInvalidValue, path, "revise is only valid on an approval step")
+		return
+	}
+	i, ok := first[s.Revise]
+	switch {
+	case !ok:
+		errs.add(CodeUnknownStep, path, "unknown step %q", s.Revise)
+	case i >= pos:
+		errs.add(CodeForwardRef, path, "step %q is not declared before this step", s.Revise)
+	case w.Steps[i].Type != StepAgent:
+		errs.add(CodeInvalidValue, path, "revise must name an agent step")
+	default:
+		if p, ok := c.Profiles[w.Steps[i].Profile]; ok && p.Access != AccessEdit && p.Access != AccessEditAndRun {
+			errs.add(CodeInvalidValue, path, "revise step %q uses profile %q with access %q; it needs %q or %q", s.Revise, w.Steps[i].Profile, accessOrDefault(p.Access), AccessEdit, AccessEditAndRun)
+		}
+	}
+}
+
+func accessOrDefault(a string) string {
+	if a == "" {
+		return AccessReadOnly
+	}
+	return a
 }
 
 func (c StepContext) validate(errs *Errors, path string, inputs map[string]Input) {

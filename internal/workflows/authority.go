@@ -36,6 +36,11 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 				MaxRevisions int `json:"max_revisions,omitempty"`
 			}{step.MaxRevisions})
 		}
+		if step.Revise != "" {
+			fields = append(fields, struct {
+				Revise string `json:"revise,omitempty"`
+			}{step.Revise})
+		}
 		if step.Output != nil {
 			// JSON tags define the canonical bytes of a step handoff; changing them changes the workflow authority hash.
 			type field struct {

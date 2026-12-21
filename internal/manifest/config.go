@@ -214,6 +214,10 @@ type Step struct {
 	MaxFixAttempts *int `json:"max_fix_attempts,omitempty" yaml:"max_fix_attempts,omitempty"`
 	// MaxRevisions limits the changes a reviewer can request at an approval step.
 	MaxRevisions *int `json:"max_revisions,omitempty" yaml:"max_revisions,omitempty"`
+	// Revise names the earlier agent step that runs again when a reviewer
+	// asks for changes at an approval step. It defaults to the last agent step
+	// before the approval.
+	Revise string `json:"revise,omitempty" yaml:"revise,omitempty"`
 }
 
 // StepContext declares the source of a reading list and the evidence mode.

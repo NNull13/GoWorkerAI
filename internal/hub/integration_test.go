@@ -3018,3 +3018,79 @@ func TestScopedCheckFixReplay(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestChangesRerunsTheNamedStepAndEverythingAfterIt(t *testing.T) {
+	const config = `{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo","check":{"argv":["fake-check"]}}},
+		"profiles":{"dev":{"adapter":"fake","access":"edit"},"rev":{"adapter":"fake"}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[
+			{"id":"implement","type":"agent","profile":"dev"},
+			{"id":"verify","type":"check"},
+			{"id":"audit","type":"agent","profile":"rev"},
+			{"id":"gate","type":"approval","of":["implement","verify","audit"],"revise":"implement"}
+		]}},
+		"approvals":{"timeout":"1h"}
+	}`
+	db := openTestStore(t)
+	log := &stepLog{}
+	h, _ := revisionHub(t, db, t.TempDir(), log, config, nil)
+	startHub(t, h)
+	publishConfig(t, h, config)
+	task := acceptanceSubmit(t, h)
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	first := soleApproval(t, db)
+	if first.Step != 3 {
+		t.Fatalf("approval step = %d, want 3", first.Step)
+	}
+	if _, err := h.RequestChanges(t.Context(), first.ID, first.Hash, hostileFeedback); err != nil {
+		t.Fatal(err)
+	}
+	second := nextApproval(t, db, first.ID)
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	if second.Revisions != 1 || second.Step != 3 {
+		t.Fatalf("second approval = %+v", second)
+	}
+
+	steps := log.all()
+	want := []string{agents.Fake, checkAdapter, agents.Fake, agents.Fake, checkAdapter, agents.Fake}
+	if len(steps) != len(want) {
+		t.Fatalf("ran %d steps, want %d: %+v", len(steps), len(want), steps)
+	}
+	for i, adapter := range want {
+		if steps[i].adapter != adapter {
+			t.Fatalf("step %d adapter = %q, want %q", i, steps[i].adapter, adapter)
+		}
+	}
+	encoded, _ := json.Marshal(hostileFeedback)
+	feedback := "Reviewer feedback (JSON string):\n" + string(encoded)
+	for i, wantFeedback := range []bool{false, false, false, true, false, false} {
+		if got := strings.Contains(steps[i].step.Prompt, feedback); got != wantFeedback {
+			t.Fatalf("step %d has feedback = %t, want %t: %q", i, got, wantFeedback, steps[i].step.Prompt)
+		}
+	}
+	if steps[3].step.Session != "" {
+		t.Fatalf("the revised step continued another profile's session %q", steps[3].step.Session)
+	}
+	events, err := db.Events(t.Context(), task.ID, tasks.StepCompleted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, event := range events {
+		var data struct {
+			Step string `json:"step"`
+		}
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		order = append(order, data.Step)
+	}
+	if got := strings.Join(order, ","); got != "implement,verify,audit,implement,verify,audit" {
+		t.Fatalf("completed steps = %s", got)
+	}
+	if _, err := h.Decide(t.Context(), second.ID, second.Hash, tasks.Approve, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, db, task.ID, tasks.Succeeded)
+}

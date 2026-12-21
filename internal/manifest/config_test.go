@@ -823,3 +823,44 @@ func TestCheckFormatSnapshotAndAuthority(t *testing.T) {
 		t.Fatalf("check format authority changes = %v", changes)
 	}
 }
+
+func TestReviseStep(t *testing.T) {
+	const twoProfiles = `"profiles": {"reader": {"access": "read_only", "adapter": "codex"},`
+	base := strings.Replace(specJSON, `"profiles": {`, twoProfiles, 1)
+	base = strings.Replace(base, `{"id": "test", "type": "check"},`,
+		`{"id": "test", "type": "check"}, {"type": "agent", "id": "audit", "profile": "reader"},`, 1)
+	base = strings.Replace(base, `"of": ["implement", "test"], "id": "review", "type": "approval"`,
+		`"of": ["implement", "test"], "id": "review", "type": "approval", "revise": "REVISE"`, 1)
+	for _, tt := range []struct {
+		name, revise, path, code, message string
+	}{
+		{"valid", "implement", "", "", ""},
+		{"unknown", "nope", "steps[3].revise", CodeUnknownStep, "unknown step"},
+		{"check step", "test", "steps[3].revise", CodeInvalidValue, "agent step"},
+		{"read only", "audit", "steps[3].revise", CodeInvalidValue, "access"},
+		{"itself", "review", "steps[3].revise", CodeForwardRef, "before"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cat, _, err := ParseSnapshot([]byte(strings.Replace(base, "REVISE", tt.revise, 1)), testAdapters)
+			if tt.code == "" {
+				if err != nil || cat.Workflows["fix"].Steps[3].Revise != "implement" {
+					t.Fatalf("catalog = %+v, %v", cat, err)
+				}
+				return
+			}
+			if problems, ok := err.(Errors); ok {
+				for _, p := range problems {
+					if p.Path == "workflows.fix."+tt.path && p.Code == tt.code && strings.Contains(p.Message, tt.message) {
+						return
+					}
+				}
+			}
+			t.Fatalf("error = %v, want %s at %s containing %q", err, tt.code, tt.path, tt.message)
+		})
+	}
+	data := strings.Replace(specJSON, `"id": "implement"`, `"id": "implement", "revise": "implement"`, 1)
+	_, _, err := ParseSnapshot([]byte(data), testAdapters)
+	if err == nil || !strings.Contains(err.Error(), "only valid on an approval step") {
+		t.Fatalf("revise on an agent step: %v", err)
+	}
+}

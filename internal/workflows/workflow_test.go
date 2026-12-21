@@ -35,3 +35,21 @@ func TestApprovalRevisions(t *testing.T) {
 		t.Error("RevisedStep found an agent step in a workflow without one")
 	}
 }
+
+func TestRevisedStepHonoursRevise(t *testing.T) {
+	w := Workflow{Steps: []Step{
+		{ID: "implement", Kind: StepAgent}, {ID: "test", Kind: StepCheck}, {ID: "audit", Kind: StepAgent},
+		{ID: "gate", Kind: StepApproval, Revise: "implement"},
+	}}
+	if i, ok := w.RevisedStep(3); !ok || i != 0 {
+		t.Errorf("RevisedStep(3) = %d, %v, want 0", i, ok)
+	}
+	w.Steps[3].Revise = ""
+	if i, ok := w.RevisedStep(3); !ok || i != 2 {
+		t.Errorf("RevisedStep(3) without revise = %d, %v, want 2", i, ok)
+	}
+	w.Steps[3].Revise = "test"
+	if _, ok := w.RevisedStep(3); ok {
+		t.Error("RevisedStep named a check step")
+	}
+}

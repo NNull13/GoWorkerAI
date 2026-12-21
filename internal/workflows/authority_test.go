@@ -178,3 +178,17 @@ func TestProfileAuthorityContinuationLimit(t *testing.T) {
 		t.Fatal("continuation limit must affect profile authority")
 	}
 }
+
+func TestAuthorityChangesOnRevise(t *testing.T) {
+	cat := authorityFixture()
+	base, _ := Authority(cat, "repo", "flow")
+	cat.Workflows["flow"].Steps[1].Revise = "agent"
+	revised, ok := Authority(cat, "repo", "flow")
+	if !ok || revised == base {
+		t.Fatalf("authority with revise = %q, base %q", revised, base)
+	}
+	cat.Workflows["flow"].Steps[1].Revise = ""
+	if again, _ := Authority(cat, "repo", "flow"); again != base {
+		t.Fatalf("authority without revise = %q, want %q", again, base)
+	}
+}
