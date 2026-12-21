@@ -182,10 +182,12 @@
           </aside>
 
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
+            <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
               <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button></div>
               <ol id="task-steps" class="step-progress"></ol>
+              <div id="task-cost" class="task-cost" hidden></div>
               <section id="task-summary" class="summary-card"></section>
               <dl id="task-meta" class="task-meta"></dl>
               <p id="task-reason" class="task-reason" hidden></p>
@@ -201,7 +203,7 @@
                 <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
                 <p class="empty" id="transcript-empty" data-i18n="transcript.empty">No agent output yet.</p>
               </section>
-              <section class="approval-section" aria-labelledby="approval-heading">
+              <section class="approval-section" id="approval-section" aria-labelledby="approval-heading">
                 <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Approval</h3><span id="approval-status"></span></div>
                 <div id="approval-detail"></div>
               </section>

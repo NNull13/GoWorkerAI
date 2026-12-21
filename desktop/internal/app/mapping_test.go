@@ -11,15 +11,25 @@ import (
 
 func TestViewTypesKeepEveryField(t *testing.T) {
 	at := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	resumeAt := time.Date(2026, 12, 18, 15, 30, 0, 0, time.UTC)
+	inTokens, outTokens := int64(1450), int64(320)
+	steps := []client.TaskStep{
+		{Step: 0, StepID: "implement", Profile: "dev", Provider: "codex", DurationMS: 4200, TokensIn: &inTokens, TokensOut: &outTokens},
+		{Step: 1, StepID: "review", Profile: "reviewer", Provider: "antigravity", DurationMS: 1800},
+	}
 	ct := client.Task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
 		Inputs: json.RawMessage(`{"a":1}`), Status: client.TaskAwaitingApproval,
-		Step: 2, AttemptID: "at_1", Reason: "why", Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"}, Deduplicated: true,
+		Step: 2, AttemptID: "at_1", Reason: "why", ResumeAt: &resumeAt,
+		Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"},
+		Steps:    steps, Deduplicated: true,
 	}
 	want := task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
 		Inputs: json.RawMessage(`{"a":1}`), Status: "awaiting_approval",
-		Step: 2, AttemptID: "at_1", Reason: "why", Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"}, Deduplicated: true,
+		Step: 2, AttemptID: "at_1", Reason: "why", ResumeAt: &resumeAt,
+		Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"},
+		Steps:    steps, Deduplicated: true,
 	}
 	if got := viewTasks([]client.Task{ct}); !reflect.DeepEqual(got, []task{want}) {
 		t.Fatalf("viewTasks = %+v, want %+v", got, want)

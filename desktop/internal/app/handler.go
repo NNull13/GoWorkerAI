@@ -24,18 +24,20 @@ type snapshot struct {
 }
 
 type task struct {
-	ID           string           `json:"id"`
-	Seq          int64            `json:"seq"`
-	Revision     string           `json:"revision"`
-	Workflow     string           `json:"workflow"`
-	Project      string           `json:"project"`
-	Inputs       json.RawMessage  `json:"inputs"`
-	Status       string           `json:"status"`
-	Step         int              `json:"step"`
-	AttemptID    string           `json:"attempt_id,omitempty"`
-	Reason       string           `json:"reason,omitempty"`
-	Delivery     *client.Delivery `json:"delivery,omitempty"`
-	Deduplicated bool             `json:"deduplicated"`
+	ID           string            `json:"id"`
+	Seq          int64             `json:"seq"`
+	Revision     string            `json:"revision"`
+	Workflow     string            `json:"workflow"`
+	Project      string            `json:"project"`
+	Inputs       json.RawMessage   `json:"inputs"`
+	Status       string            `json:"status"`
+	Step         int               `json:"step"`
+	AttemptID    string            `json:"attempt_id,omitempty"`
+	Reason       string            `json:"reason,omitempty"`
+	ResumeAt     *time.Time        `json:"resume_at,omitempty"`
+	Delivery     *client.Delivery  `json:"delivery,omitempty"`
+	Steps        []client.TaskStep `json:"steps,omitempty"`
+	Deduplicated bool              `json:"deduplicated"`
 }
 
 type approval struct {
@@ -86,6 +88,7 @@ type backend interface {
 	PublishConfig(context.Context, client.PublishConfigRequest) (configView, error)
 	Snapshot(context.Context) (snapshot, error)
 	Feed(context.Context, int64) (client.EventsPage, error)
+	Task(context.Context, string) (task, error)
 	Submit(context.Context, client.SubmitTaskRequest) (task, error)
 	Approval(context.Context, string) (approvalDetail, error)
 	TaskCheck(context.Context, string) (checkResult, error)
@@ -171,6 +174,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 			return
 		}
 		value, err := data.Submit(r.Context(), request)
+		writeResult(w, value, err)
+	})
+	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		value, err := data.Task(r.Context(), r.PathValue("id"))
 		writeResult(w, value, err)
 	})
 	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {

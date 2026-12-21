@@ -133,6 +133,17 @@ assert.deepEqual(usage.t2, { tokens_in: null, tokens_out: null, cost_micro_usd: 
 assert.equal(logic.formatTokenPair(usage.t1), "150 / 50");
 assert.equal(logic.formatTokenPair(usage.t2), "—");
 assert.equal(logic.formatTokenPair(undefined), "—");
+assert.equal(logic.taskStopBanner({ status: "running" }), null);
+assert.equal(logic.taskStopBanner({ status: "failed", reason: "boom" }).reason, "boom");
+assert.equal(logic.taskStopBanner({ status: "awaiting_approval" }).kind, "awaiting_approval");
+assert.equal(logic.taskStopBanner({ status: "paused_quota", resume_at: "2030-01-01T00:00:00Z" }).kind, "paused_quota");
+assert.equal(logic.quotaCountdown("2030-01-01T01:30:00Z", Date.parse("2030-01-01T00:00:00Z")).key, "task.countdown.hm");
+assert.equal(logic.stepCostTable([]), null);
+const table = logic.stepCostTable([{ step: 0, step_id: "a", tokens_in: 10, tokens_out: null, duration_ms: 0 }, { step: 1, step_id: "b", tokens_in: 5 }]);
+assert.equal(table.total.tokens_in, 15);
+assert.equal(table.columns.tokensOut, false);
+assert.equal(logic.formatInputPreview("x".repeat(300), 200).full.length, 300);
+assert.equal(logic.formatInputPreview("short", 200).full, null);
 assert.equal(logic.formatCost(null), "—");
 assert.equal(logic.formatCost(2500, (n, d) => n.toFixed(d)), "$0.0025");
 assert.equal(logic.formatCost(1_250_000, (n, d) => n.toFixed(d)), "$1.25");
