@@ -165,6 +165,9 @@ const (
 	FixAttemptStarted EventKind = "fix_attempt_started"
 	// FixAttemptCompleted records a finished retry without advancing the step cursor.
 	FixAttemptCompleted EventKind = "fix_attempt_completed"
+	// StepContinued authorizes one more invocation of an unfinished agent step. It
+	// leaves the cursor in place and carries no session ID or prompt.
+	StepContinued EventKind = "step_continued"
 
 	ApprovalApproved   EventKind = "approval_approved"
 	ApprovalRejected   EventKind = "approval_rejected"

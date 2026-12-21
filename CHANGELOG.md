@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added step continuation: an agent step that reports `incomplete` runs again in the same session within the profile's `max_continues`, recorded as `step_continued` events in the feed, `goworker watch` and the desktop timeline (EN/ES).
 - Added board IDs to desktop task titles when available.
 - Added `GET /providers`: CLI install, sign-in and active quota pause per provider, checked without spending tokens.
 - Added a structured `changes` list to `AUTHORITY_CONFIRMATION` errors.

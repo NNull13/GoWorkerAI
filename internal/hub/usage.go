@@ -87,6 +87,13 @@ func (l *attemptLedger) endStep(result agents.Result, step int, stepID, profile,
 	return row
 }
 
+// dropLastPending forgets the newest usage row after the store committed it.
+func (l *attemptLedger) dropLastPending() {
+	if n := len(l.pending); n > 0 {
+		l.pending = l.pending[:n-1]
+	}
+}
+
 // takePendingUsage returns and clears buffered agent step usage rows.
 func (l *attemptLedger) takePendingUsage() []storage.StepUsage {
 	if len(l.pending) == 0 {
