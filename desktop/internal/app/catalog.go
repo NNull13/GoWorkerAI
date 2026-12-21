@@ -15,7 +15,22 @@ type activeCatalog struct {
 	Projects map[string]struct {
 		Root string `json:"root"`
 	} `json:"projects"`
+	Profiles map[string]struct {
+		Timeout string `json:"timeout"`
+	} `json:"profiles"`
 	Workflows map[string]workflowForm `json:"workflows"`
+}
+
+// resolveStepBudgets copies each agent profile's timeout onto the workflow
+// steps that use it, so the browser can compare a step's running time with its budget.
+func resolveStepBudgets(cfg *activeCatalog) {
+	for _, form := range cfg.Workflows {
+		for i := range form.Steps {
+			if profile, ok := cfg.Profiles[form.Steps[i].Profile]; ok {
+				form.Steps[i].Timeout = profile.Timeout
+			}
+		}
+	}
 }
 
 type workflowForm struct {
@@ -25,6 +40,9 @@ type workflowForm struct {
 		ID    string `json:"id"`
 		Kind  string `json:"type"`
 		Check bool   `json:"check,omitempty"`
+		// Profile and Timeout let the cockpit name the agent of a step and its time budget.
+		Profile string `json:"profile,omitempty"`
+		Timeout string `json:"timeout,omitempty"`
 	} `json:"steps"`
 }
 
@@ -70,6 +88,7 @@ func (b *clientBackend) configForRevision(ctx context.Context, expectedID string
 	if err := json.Unmarshal(revision.Data, &cfg); err != nil {
 		return activeCatalog{}, &apiError{status: http.StatusInternalServerError, Code: "CONFIG_INVALID", Message: "could not read the active workflow catalog"}
 	}
+	resolveStepBudgets(&cfg)
 	if revision.ID != "" {
 		b.catalogMu.Lock()
 		b.cachedRev = revision.ID

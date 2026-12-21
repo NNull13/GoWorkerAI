@@ -111,6 +111,8 @@ function renderSnapshot(snapshot) {
   renderRecoveryBanner(snapshot);
   renderSubmitForm(snapshot);
   renderQueue(tasks, approvals);
+  renderCockpit();
+  loadCockpitSources(false);
   loadUsage(false);
   if (tasks.length) {
     if (submittedTaskId && tasks.some((task) => task.id === submittedTaskId)) {

@@ -101,6 +101,7 @@ type backend interface {
 	Recovery(context.Context, string) (client.Recovery, error)
 	Recover(context.Context, string, string) (client.RecoveryResult, error)
 	Usage(context.Context, int) (client.UsageReport, error)
+	Providers(context.Context) (client.ProviderReport, error)
 	Team(context.Context) (teamView, error)
 }
 
@@ -231,6 +232,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 			days = parsed
 		}
 		report, err := data.Usage(r.Context(), days)
+		writeResult(w, report, err)
+	})
+	mux.HandleFunc("GET /providers", func(w http.ResponseWriter, r *http.Request) {
+		report, err := data.Providers(r.Context())
 		writeResult(w, report, err)
 	})
 	mux.HandleFunc("GET /team", func(w http.ResponseWriter, r *http.Request) {

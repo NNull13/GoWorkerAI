@@ -74,10 +74,12 @@ onLanguageChange(() => {
   $("submit-feedback").textContent = "";
   renderConnection();
   renderUsageStrip(currentUsage);
+  renderCockpit();
   refreshOnboardingLanguage();
   refreshTeamLanguage();
   refreshWorkflowsLanguage();
   if (currentSnapshot) renderSnapshot(currentSnapshot);
 });
 
+startCockpitTimer();
 watchFeed();

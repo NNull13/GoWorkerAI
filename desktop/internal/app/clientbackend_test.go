@@ -629,6 +629,38 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 	}
 }
 
+func TestProvidersRouteMapsQuotaState(t *testing.T) {
+	checked := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	renews := checked.Add(2 * time.Hour)
+	version := "1.2.3"
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /providers", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("refresh") != "" {
+			t.Errorf("the desktop must not force a provider probe: %s", r.URL.RawQuery)
+		}
+		reply(w, http.StatusOK, client.ProviderReport{CheckedAt: checked, Providers: []client.Provider{
+			{ID: "codex", Installed: true, Version: &version, Auth: "ok", Quota: client.ProviderQuota{State: "available"}},
+			{ID: "claude", Installed: true, Auth: "ok", Quota: client.ProviderQuota{State: "exhausted", ExhaustedAt: &checked, RenewsAt: &renews, Reason: "limit"}},
+		}})
+	})
+	dir := stubDaemon(t, mux)
+	api := client.New(client.SocketPath(dir))
+	t.Cleanup(api.CloseIdleConnections)
+	h := newTestHandler(t, NewClientBackend(api, dir, ""))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /providers = %d %s", w.Code, w.Body)
+	}
+	var got client.ProviderReport
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Providers) != 2 || got.Providers[1].Quota.State != "exhausted" || got.Providers[1].Quota.RenewsAt == nil || !got.Providers[1].Quota.RenewsAt.Equal(renews) || got.Providers[0].Quota.RenewsAt != nil {
+		t.Fatalf("providers = %+v", got)
+	}
+}
+
 func TestMapAuthorityChanges(t *testing.T) {
 	b := &clientBackend{}
 	err := b.mapError(&client.APIError{StatusCode: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}})
