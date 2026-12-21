@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added typed placeholder handoffs to fake agent reports for dry runs.
 - Used the project Git identity and descriptive task metadata for delivery commits.
 
 - Fixed tasks to pause when Codex, Claude Code, or Antigravity reported a usage limit, using the provider’s reset time when available.

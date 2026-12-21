@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
@@ -54,5 +56,30 @@ func TestExtractHandoffNeverTruncates(t *testing.T) {
 	exact := strings.Repeat("y", 64)
 	if got, err := extractHandoff(`{"text":"`+exact+`"}`, out); err != nil || !strings.Contains(string(got), exact) {
 		t.Fatalf("handoff = %s, %v", got, err)
+	}
+}
+
+func TestFakeTypedHandoff(t *testing.T) {
+	out := workflows.Output{Fields: []workflows.Input{
+		{Name: "verdict", Type: workflows.InputString, Required: true, MaxBytes: 8, Enum: []string{"ok", "fail"}},
+		{Name: "text", Type: workflows.InputString, Required: true, MaxBytes: 8},
+		{Name: "count", Type: workflows.InputInteger, Required: true},
+		{Name: "passed", Type: workflows.InputBoolean, Required: true},
+	}}
+	var report string
+	result, err := fake.New(fake.Config{}).Run(t.Context(), agents.Step{Output: &out}, func(e agents.Event) {
+		if e.Kind == agents.EventMessage {
+			report = e.Text
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := extractHandoff(report, out)
+	if err != nil || string(got) != `{"count":0,"passed":false,"text":"fake","verdict":"ok"}` {
+		t.Fatalf("handoff %s: %v", got, err)
+	}
+	if report != result.Message {
+		t.Fatalf("report differs from message")
 	}
 }

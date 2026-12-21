@@ -232,6 +232,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	)
 	switch step.Kind {
 	case workflows.StepAgent:
+		agentStep.Output = step.Output
 		profile := cfg.Profiles[step.Profile]
 		name = profile.Adapter
 		opts.Executable = profile.Executable

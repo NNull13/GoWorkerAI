@@ -2867,3 +2867,18 @@ func TestQuotaDuringFixAttributesAgent(t *testing.T) {
 		t.Fatalf("fix pause = %+v, quota = %+v, %v", paused, rows, err)
 	}
 }
+
+func TestFakeTypedReviewReachesApproval(t *testing.T) {
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"reviewer":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer","output":{"fields":[{"name":"verdict","type":"string","required":true,"max_bytes":8,"enum":["ok","fail"]},{"name":"count","type":"integer","required":true},{"name":"passed","type":"boolean","required":true}]}},{"id":"approval","type":"approval","of":["review"]}]}},"approvals":{"timeout":"1h"}}`
+	db := openTestStore(t)
+	h := New(Deps{Store: db, Workspace: deliveryWorkspace{stubWorkspace{diff: []byte("diff")}}, StateDir: t.TempDir(), Specs: testAdapters(), NewAgent: fakeFactory})
+	startHub(t, h)
+	if _, err := h.Publish(t.Context(), []byte(config), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+}

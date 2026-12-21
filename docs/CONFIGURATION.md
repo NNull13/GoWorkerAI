@@ -282,6 +282,8 @@ Codex and Claude Code keep opted-in conversations in their usual local session s
 
 ## Example: fake smoke
 
+The fake adapter returns deterministic typed placeholder handoffs for agent steps with an `output` schema. String fields use the first enum value or `fake`; integer and boolean fields use `0` and `false`.
+
 A minimal hand-written manifest without credentials. The [README quickstart](../README.md#quickstart-fake-smoke) generates a fuller one with `goworker init`. The `root` path must be an existing Git repository with a commit.
 
 ```yaml
