@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -23,7 +25,74 @@ import (
 // only. An empty payload counts as an empty object. Null is never a valid
 // value. Every problem is reported in InputErrors.
 func (w Workflow) ValidateInputs(inputs json.RawMessage) (json.RawMessage, error) {
-	return ValidateObject("inputs", w.Inputs, inputs, MaxInputsPayloadBytes)
+	canonical, err := ValidateObject("inputs", w.Inputs, inputs, MaxInputsPayloadBytes)
+	if err != nil {
+		return nil, err
+	}
+	var errs InputErrors
+	checked := make(map[string]bool)
+	for _, step := range w.Steps {
+		if step.Context == nil {
+			continue
+		}
+		name := step.Context.TouchesInput
+		if name == "" || checked[name] {
+			continue
+		}
+		checked[name] = true
+		if err := ValidateTouches(step.Context.readingList(canonical)); err != nil {
+			errs = append(errs, InputError{"inputs." + name, err.Error()})
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	return canonical, nil
+}
+
+const maxTouches = 32
+
+// ValidateTouches checks each path's spelling without accessing the workspace.
+func ValidateTouches(paths []string) error {
+	if len(paths) > maxTouches {
+		return fmt.Errorf("at most %d touches paths are allowed", maxTouches)
+	}
+	seen := make(map[string]bool, len(paths))
+	for i, value := range paths {
+		path := strings.TrimSuffix(value, "/")
+		switch {
+		case len(value) > 256:
+			return fmt.Errorf("touches path %d exceeds 256 bytes", i+1)
+		case path == ".", !fs.ValidPath(path), hasDrivePrefix(path),
+			strings.ContainsAny(path, `\*?[]{}`), strings.ContainsFunc(path, unicode.IsControl):
+			return fmt.Errorf("touches path %d must be a canonical workspace-relative slash path", i+1)
+		case seen[value]:
+			return fmt.Errorf("touches path %d is a duplicate", i+1)
+		}
+		seen[value] = true
+	}
+	return nil
+}
+
+func hasDrivePrefix(path string) bool {
+	return len(path) >= 2 && path[1] == ':' &&
+		('a' <= path[0] && path[0] <= 'z' || 'A' <= path[0] && path[0] <= 'Z')
+}
+
+func (c StepContext) readingList(inputs json.RawMessage) []string {
+	if c.TouchesInput == "" {
+		return c.Touches
+	}
+	// The input object and its string field have already been type-checked.
+	var values map[string]json.RawMessage
+	if json.Unmarshal(inputs, &values) != nil {
+		return nil
+	}
+	var value string
+	if json.Unmarshal(values[c.TouchesInput], &value) != nil {
+		return nil
+	}
+	return strings.SplitN(strings.TrimSuffix(value, "\n"), "\n", maxTouches+1)
 }
 
 // ValidateObject checks a JSON object against declared fields and returns it

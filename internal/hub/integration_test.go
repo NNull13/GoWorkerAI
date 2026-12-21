@@ -2149,8 +2149,20 @@ func TestRequestChangesRerunsTheAgentStepWithFeedbackAndOpensANewApproval(t *tes
 	log := &stepLog{}
 	h, _ := revisionHub(t, db, t.TempDir(), log, runConfig, nil)
 	startHub(t, h)
-	publishConfig(t, h, runConfig)
-	task := acceptanceSubmit(t, h)
+	config := strings.Replace(runConfig, `"projects":["repo"]`, `"projects":["repo"],"inputs":{"paths":{"type":"string","max_bytes":256}}`, 1)
+	config = strings.Replace(config, `"profile":"agent"`, `"profile":"agent","context":{"touches_input":"paths"}`, 1)
+	publishConfig(t, h, config)
+	req := storage.Request{Workflow: "demo", Project: "repo", Key: "revision", Inputs: json.RawMessage(`{"paths":"../repo"}`)}
+	_, _, err := h.Submit(t.Context(), req)
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Kind != InputInvalid {
+		t.Fatalf("invalid touches admission error = %v", err)
+	}
+	req.Inputs = json.RawMessage(`{"paths":"internal/\nREADME.md"}`)
+	task, duplicate, err := h.Submit(t.Context(), req)
+	if err != nil || duplicate {
+		t.Fatalf("valid touches admission = %+v, duplicate %t, error %v", task, duplicate, err)
+	}
 	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
 	first := soleApproval(t, db)
 	if first.Revisions != 0 || first.MaxRevisions != 2 {
@@ -2180,6 +2192,9 @@ func TestRequestChangesRerunsTheAgentStepWithFeedbackAndOpensANewApproval(t *tes
 		t.Fatalf("steps = %+v, want implement, check, revised implement, check", steps)
 	}
 	original, revised := steps[0].step, steps[2].step
+	if !strings.HasPrefix(original.Prompt, "Workspace reading list (JSON data):\n"+`["internal/","README.md"]`) {
+		t.Fatalf("reading list missing from original prompt: %s", original.Prompt)
+	}
 	if original.Session != "" || revised.Session != "sess-1" {
 		t.Fatalf("sessions = %q then %q, want a fresh one then sess-1", original.Session, revised.Session)
 	}

@@ -153,6 +153,16 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		if s.FreshSession != nil {
 			step.FreshSession = *s.FreshSession
 		}
+		if s.Context != nil {
+			ctx := workflows.StepContext{Touches: cloneStrings(s.Context.Touches)}
+			if s.Context.TouchesInput != nil {
+				ctx.TouchesInput = *s.Context.TouchesInput
+			}
+			if s.Context.Evidence != nil {
+				ctx.Evidence = *s.Context.Evidence
+			}
+			step.Context = &ctx
+		}
 		if s.Output != nil {
 			out := workflows.Output{MaxBytes: s.Output.MaxBytes}
 			for _, f := range s.Output.Fields {

@@ -3,6 +3,7 @@ package workflows
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -135,6 +136,57 @@ func TestCanonicalInputs(t *testing.T) {
 	} {
 		if _, err := CanonicalInputs(json.RawMessage(raw)); err == nil {
 			t.Errorf("CanonicalInputs(%q) accepted invalid input", raw)
+		}
+	}
+}
+
+func TestValidateTouches(t *testing.T) {
+	if err := ValidateTouches([]string{"README.md", "internal/", "path with spaces/é.go", strings.Repeat("é", 128)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"", ".", "..", "./src", "src/../a", "src/./a", "src//a", "src//",
+		"/", "/src", "C:/src", "C:src", "src\\file", "src/*", "src/?", "src/[ab]",
+		"src/{a,b}", "src/\t", "src/\u0085", "src/\x00", "src/\xff", strings.Repeat("é", 129),
+	} {
+		if err := ValidateTouches([]string{path}); err == nil {
+			t.Errorf("accepted invalid path %q", path)
+		}
+	}
+	if err := ValidateTouches([]string{"src/", "src/"}); err == nil {
+		t.Error("accepted duplicate paths")
+	}
+	paths := make([]string, 33)
+	for i := range paths {
+		paths[i] = strconv.Itoa(i)
+	}
+	if err := ValidateTouches(paths[:32]); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateTouches(paths); err == nil {
+		t.Error("accepted more than 32 paths")
+	}
+}
+
+func TestValidateInputsChecksDynamicTouches(t *testing.T) {
+	w := Workflow{
+		Inputs: []Input{{Name: "paths", Type: InputString, MaxBytes: 1024}},
+		Steps:  []Step{{Context: &StepContext{TouchesInput: "paths"}}},
+	}
+	for _, raw := range []string{`{}`, `{"paths":"cmd/\nREADME.md\n"}`} {
+		got, err := w.ValidateInputs(json.RawMessage(raw))
+		if err != nil || string(got) != raw {
+			t.Fatalf("ValidateInputs(%s) = %s, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"paths":""}`, `{"paths":"cmd/\n\nREADME.md"}`, `{"paths":"cmd/\ncmd/"}`,
+		`{"paths":"cmd/\n../README.md"}`, `{"paths":"cmd/\r\nREADME.md"}`, `{"paths":[]}`,
+	} {
+		_, err := w.ValidateInputs(json.RawMessage(raw))
+		var problems InputErrors
+		if !errors.As(err, &problems) || len(problems) != 1 || problems[0].Path != "inputs.paths" {
+			t.Errorf("ValidateInputs(%s) error = %v", raw, err)
 		}
 	}
 }
