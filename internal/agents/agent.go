@@ -79,7 +79,7 @@ type Step struct {
 	LogPath        string            // optional raw log, created exclusively with mode 0600 and capped
 	Timeout        time.Duration     // zero means the adapter default (30 minutes)
 	MaxTurns       int               // zero means no explicit turn limit
-	PersistSession bool              // keep the provider session for step continuation
+	PersistSession bool              // keep the provider session for continuation and named revisions
 	Session        string            // provider session to continue after a pause; empty starts a new one
 }
 

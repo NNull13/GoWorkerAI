@@ -98,18 +98,30 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if task.Step < 0 || task.Step > len(workflow.Steps) {
 		return tasks.Failed, errors.New("task step is outside its workflow")
 	}
+	reviseTarget := ""
+	for _, step := range workflow.Steps[task.Step:] {
+		if step.Kind == workflows.StepApproval {
+			reviseTarget = step.Revise
+			break
+		}
+	}
+	if revision != nil && revision.named && !revision.quotaPaused {
+		// A named revision uses its own checkpoint. The gate's legacy session
+		// belongs to the last agent that ran before approval.
+		output.resume = sessionRef{}
+	}
 	defer output.flushUsage(ctx)
 	members, err := s.newMemberRun(ctx, task, cfg, workflow)
 	if err != nil {
 		return executionFailure(err), err
 	}
 	defer members.release()
-	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, error) {
+	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, string, error) {
 		member := step.Profile
 		if step.Kind == workflows.StepAgent && step.Role != "" {
 			held, err := members.hold(ctx, step, index, policy)
 			if err != nil {
-				return workflows.StepEvidence{}, err
+				return workflows.StepEvidence{}, "", err
 			}
 			member, step.Profile = held, cfg.Team[held].Profile
 			step.CompletionStatus = cfg.Profiles[step.Profile].MaxContinues > 0
@@ -127,8 +139,14 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		feedback := ""
 		if revision != nil && revision.step == step.ID {
 			feedback = revision.feedback
+			// The checkpoint is the original run's session, so only the first run of
+			// the step resumes it; a fix attempt starts its own conversation.
+			if revision.named && !revision.quotaPaused && fixAttempt == 0 {
+				stream.resumeRevision = revisionSessionID(task.ReviseSession, step.Profile, member)
+			}
 		}
-		return s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, failure, feedback)
+		data, err := s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, failure, feedback)
+		return data, stream.reviseSession, err
 	}
 	for index := task.Step; index < len(workflow.Steps); index++ {
 		step := workflow.Steps[index]
@@ -145,7 +163,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			}
 			return tasks.AwaitingApproval, nil
 		}
-		data, err := runStep(step, index, 0, nil)
+		data, session, err := runStep(step, index, 0, nil)
 		var fixStep workflows.Step
 		if step.Kind == workflows.StepCheck && index > 0 {
 			fixStep = workflow.Steps[index-1]
@@ -185,7 +203,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			if err := s.recordStepObservation(ctx, task, tasks.FixAttemptStarted, index-1, started); err != nil {
 				return executionFailure(err), err
 			}
-			fix, fixErr := runStep(fixStep, index-1, attempt, failed)
+			fix, _, fixErr := runStep(fixStep, index-1, attempt, failed)
 			if fixErr != nil {
 				return executionFailure(fixErr), fixErr
 			}
@@ -197,7 +215,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			if err := s.requirePolicy(ctx, task, policy); err != nil {
 				return executionFailure(err), err
 			}
-			data, err = runStep(step, index, attempt, nil)
+			data, _, err = runStep(step, index, attempt, nil)
 		}
 		if err != nil {
 			return executionFailure(err), err
@@ -207,7 +225,11 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			return tasks.Failed, err
 		}
 		pending := output.takePendingUsage()
-		if err := s.db.Advance(ctx, task.ID, task.AttemptID, payload, pending...); err != nil {
+		completion := storage.StepCompletion{Evidence: payload}
+		if step.ID == reviseTarget {
+			completion.ReviseSession = &session
+		}
+		if err := s.db.Advance(ctx, task.ID, task.AttemptID, completion, pending...); err != nil {
 			output.pending = append(pending, output.pending...)
 			return executionFailure(err), err
 		}
@@ -305,10 +327,11 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		stream.attempt.fresh = cfg.Workflows[task.Workflow].Fresh(step)
 		continuing = step.Output != nil && step.CompletionStatus
 		if continuing {
-			// The continuation session lives only in this call. It never reaches
-			// tasks.provider_session, and every initial invocation starts a new conversation.
+			// Continuations and revision resumes use an explicit session, never the
+			// legacy provider session, and stay out of the quota ledger.
 			agentStep.PersistSession = true
 			stream.attempt.fresh = true
+			agentStep.Session = stream.resumeRevision
 		}
 		if !stream.attempt.fresh && fixAttempt == 0 {
 			agentStep.Session = stream.attempt.takeSession(step.Profile)
@@ -413,16 +436,19 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
-		if !incomplete {
-			data.Output, data.Handoff = string(handoff), true
-			break
-		}
 		session := result.SessionID
 		switch {
 		case session == "":
 			session = agentStep.Session
 		case agentStep.Session != "" && session != agentStep.Session:
 			session = ""
+		}
+		if !incomplete {
+			data.Output, data.Handoff = string(handoff), true
+			if agentStep.PersistSession && session != "" {
+				stream.reviseSession = sessionRef{step.Profile, stream.member + ":" + session}.String()
+			}
+			break
 		}
 		if session == "" {
 			return workflows.StepEvidence{}, fmt.Errorf("continuation_session_unavailable: step %s reported no usable provider session; see %s", step.ID, logRel)
@@ -559,12 +585,15 @@ func (s *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, ti
 // pendingRevision is a reviewer's request for changes that the task has not
 // yet answered: the agent step runs again with the feedback in its prompt.
 type pendingRevision struct {
-	step     string
-	feedback string
+	step        string
+	feedback    string
+	named       bool
+	quotaPaused bool
 }
 
 func (s *Hub) restore(ctx context.Context, id string, workflow workflows.Workflow) (executionEvidence, *tasks.Subject[workflows.StepEvidence], *pendingRevision, error) {
-	events, err := s.db.Events(ctx, id, tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted, tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested)
+	events, err := s.db.Events(ctx, id, tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
+		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.EventKind(tasks.PausedQuota))
 	if err != nil {
 		return executionEvidence{}, nil, nil, err
 	}
@@ -603,6 +632,10 @@ func (s *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 			}
 		case tasks.ApprovalSuperseded:
 			approved = nil
+		case tasks.EventKind(tasks.PausedQuota):
+			if revision != nil {
+				revision.quotaPaused = true
+			}
 		case tasks.ApprovalChangesRequested:
 			var data struct {
 				ID string `json:"approval_id"`
@@ -615,12 +648,12 @@ func (s *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 				return executionEvidence{}, nil, nil, err
 			}
 			index, ok := workflow.RevisedStep(event.Step)
-			if !ok || row.State != tasks.ChangesRequested {
+			if !ok || event.Step >= len(workflow.Steps) || row.State != tasks.ChangesRequested {
 				return executionEvidence{}, nil, nil, fmt.Errorf("revision request %s has no agent step to run again", data.ID)
 			}
 			// The next approval shows the revision's attempts, not the history it replaces.
 			approved, evidence.ordered = nil, nil
-			revision = &pendingRevision{step: workflow.Steps[index].ID, feedback: row.Feedback}
+			revision = &pendingRevision{step: workflow.Steps[index].ID, feedback: row.Feedback, named: workflow.Steps[event.Step].Revise != ""}
 		}
 	}
 	return evidence, approved, revision, nil

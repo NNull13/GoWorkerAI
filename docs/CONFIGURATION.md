@@ -253,7 +253,7 @@ Step types:
 
 A role step runs on one team member of its role, with that member's profile: its adapter, model, access, tools, skills, and limits. The hub picks the member when the task reaches the step:
 
-1. The member that already ran this step in the same task. A revision therefore goes back to the same implementer, and to its provider session when the gate stored one (the gate keeps the session of the last agent step before it).
+1. The member that already ran this step in the same task. A revision therefore goes back to the same implementer and can resume its provider session under the [approval revision rules](#approval-steps-and-revisions).
 2. Otherwise, any member of the role that passes the cross-provider rule and has a free place: the one running the fewest role steps, then the first by name.
 
 With `cross_provider: true`, members on the adapter that ran the task's nearest earlier edit-capable agent step are not eligible. A role step whose role has several adapters can therefore pair, for example, a Codex implementer with a Claude reviewer and the reverse.
@@ -296,11 +296,13 @@ With `check.format: go_test`, a wrapper can supply parsed test diagnostics for a
 
 ### Approval steps and revisions
 
-An approval can end in three ways: approve, reject, or request changes. Requesting changes sends the reviewer's feedback (nonblank, at most 8 KiB) back to the work. The last agent step before the approval runs again. Its prompt gets a "Reviewer feedback" section, which is data like the inputs and never changes tools or approvals, and the step continues the stored provider session when there is one. The steps after it, including the check and its `max_fix_attempts` retries, run again, and a new approval opens for the new evidence. That approval lists only the revision's attempts.
+An approval can end in three ways: approve, reject, or request changes. Requesting changes sends the reviewer's feedback (nonblank, at most 8 KiB) back to the work. By default, the last agent step before the approval runs again and continues its stored provider session when available. Its prompt gets a "Reviewer feedback" section, which is data like the inputs and never changes tools or approvals. The steps after it, including the check and its `max_fix_attempts` retries, run again, and a new approval opens for the new evidence. That approval lists only the revision's attempts.
 
 `max_revisions` accepts an integer from 1 through 5 on an approval step. Omit it to allow 2. A request beyond the limit fails with `REVISION_LIMIT` and leaves the approval pending, so it can still be approved or rejected. An explicit `max_revisions` is part of the workflow authority, like `max_fix_attempts`. A workflow needs an agent step before the approval to accept change requests.
 
-`revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes, instead of the last agent step before the approval. Use it when a read-only reviewer step sits between the implementation and the approval: the implementer receives the feedback, then every following step (check, reviewer, and so on) runs again in order before a new approval opens. The named step must be an agent step declared before the approval. Its profile or every member of its role must allow edits (`edit` or `edit_and_run`). The field is part of the workflow authority; omitting it leaves the authority unchanged. The step continues a stored provider session only when that session belongs to the same profile.
+`revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes. Use it when a read-only reviewer step sits between the implementation and the approval. The implementer receives the feedback, then every following step runs again in order before a new approval opens. The named step must be an agent step declared before the approval. Its profile or every member of its role must allow edits (`edit` or `edit_and_run`). The field is part of the workflow authority.
+
+When the named step completes on the way to its approval, the step's provider session is saved for change requests at the gate, but only when its profile has a positive `max_continues` and the step declares a handoff `output` (a positive `max_continues` already requires one). A revision resumes the conversation when the same member and profile run the step again. It starts a new conversation if either condition is missing or no matching session is available. A quota restart of the revised step also starts a new conversation.
 
 ### Input definitions
 
@@ -470,31 +472,14 @@ approvals:
 
 ## Generated manifest: `goworker init`
 
-`goworker init [--dir DIR] [--template basic|coordinator] [--force]` writes `goworker.yaml` at the Git root that contains `--dir` (default: the current directory). It fails with Git's own message outside a Git repository, and it names a missing `--dir` separately. It fails if the file exists unless `--force` is set. `--force` replaces the file atomically (new file, then rename) and refuses a symbolic link or any non-regular file. It needs no daemon.
-
-Both templates set the project and the check the same way:
+`goworker init [--dir DIR] [--force]` writes `goworker.yaml` at the Git root that contains `--dir` (default: the current directory). It fails with Git's own message outside a Git repository, and it names a missing `--dir` separately. It fails if the file exists unless `--force` is set. `--force` replaces the file atomically (new file, then rename) and refuses a symbolic link or any non-regular file. It needs no daemon.
 
 - **Project.** The ID is the repository directory name, sanitized to the ID pattern, with a `project-` prefix when it starts with a digit or looks like a YAML scalar. `root` is the Git root.
 - **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
+- **Profiles.** A `fake` profile (no credentials) that every workflow uses, and a commented `codex` profile. Uncomment it and change `profile: fake` to `profile: codex` for a real agent.
+- **Workflows.** `fix-issue` (input `issue`: agent, check, approval), `write-tests` (input `target`: agent, check, approval), and `review-only` (input `focus`: agent, approval).
 
-### Basic template
-
-The default, `--template basic`, uses a `fake` profile for all three workflows. `fix-issue` (input `issue`) and `write-tests` (input `target`) run an agent, a check, and an approval. `review-only` (input `focus`) runs an agent and an approval. To run with Codex, uncomment the `codex` profile and change the workflow's `profile: fake` to `profile: codex`. Standalone manifests are available in [examples](../examples/README.md).
-
-### Coordinator template
-
-Use `--template coordinator` to generate a role-based team for Codex and Claude Code. Profiles use the provider CLI's default model until you uncomment and edit `model`. The Codex implementer uses `edit_and_run`, the access level Codex requires for workspace writes.
-
-| Workflow | Input | Steps |
-| --- | --- | --- |
-| `implement` | `brief` | Implementer, project check, reviewer on a different provider, human approval. Change requests go back to the implementer. |
-| `frontend` | `brief` | Frontend implementer, reviewer, human approval. |
-| `simple` | `brief` | Helper, project check. |
-| `design` | `brief` | Read-only design report. |
-| `review` | `diff` | Read-only review of the supplied diff. |
-| `coordinate` | `brief` | Read-only coordinator that can queue up to five `implement` or `frontend` child tasks in the same project. |
-
-Both templates pass `goworker config validate`. The coordinator template starts with one dispatch slot and one project reservation. Validation reports the [team sizing warnings](#role-steps-and-member-queues) for these limits.
+The output passes `goworker config validate`. The same workflows exist as standalone files in [examples](../examples/README.md).
 
 ## Validation
 

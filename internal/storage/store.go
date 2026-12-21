@@ -47,11 +47,18 @@ type Gate struct {
 	Hash    string
 	Subject json.RawMessage
 	Expires time.Time
-	// Session is the provider session of the reviewed work. A request for
-	// changes resumes it. It may be empty.
+	// Session is the provider session of the last agent before the gate.
+	// An unnamed revision may resume it. It may be empty.
 	Session string
 	// MaxRevisions is the number of revisions a reviewer can request here.
 	MaxRevisions int
+}
+
+// StepCompletion records a step's evidence and its optional revision checkpoint.
+type StepCompletion struct {
+	Evidence json.RawMessage
+	// ReviseSession replaces the checkpoint when set. An empty value clears it.
+	ReviseSession *string
 }
 
 // FeedEvent pairs a sequenced audit event with its task, if any.
@@ -169,7 +176,7 @@ type Store interface {
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
 	Claim(ctx context.Context, retiring ...string) (tasks.Task, error)
-	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage, usage ...StepUsage) error
+	Advance(ctx context.Context, id, attempt string, completion StepCompletion, usage ...StepUsage) error
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error
 	Recover(ctx context.Context) error
