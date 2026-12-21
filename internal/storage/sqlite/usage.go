@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -283,4 +284,54 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
 		}
 	}
 	return out, nil
+}
+
+// RecordContinuation commits the next invocation's authorization together with
+// the prior invocation's usage. The count of committed step_continued events
+// for the task step is the durable budget, so it survives attempts and pauses.
+func (s *Store) RecordContinuation(ctx context.Context, id, attempt string, step, limit int, next storage.Continuation, usage storage.StepUsage) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	attemptNum, err := parseID(attemptPrefix, attempt)
+	if err != nil {
+		return fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := ownedTask(ctx, tx, taskNum, attemptNum)
+		if err != nil {
+			return err
+		}
+		switch task.Status {
+		case tasks.Cancelling:
+			return storage.ErrCancelRequested
+		case tasks.Running:
+		default:
+			return fmt.Errorf("%w: task %s is %s", storage.ErrConflict, id, task.Status)
+		}
+		var used int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ? AND step = ?`,
+			taskNum, tasks.StepContinued, step).Scan(&used); err != nil {
+			return err
+		}
+		if used >= limit {
+			return storage.ErrContinueLimit
+		}
+		if err := insertStepUsage(ctx, tx, taskNum, attemptNum, usage); err != nil {
+			return err
+		}
+		data, err := json.Marshal(struct {
+			Step        string `json:"step"`
+			Profile     string `json:"profile"`
+			Provider    string `json:"provider"`
+			Ordinal     int    `json:"ordinal"`
+			FixAttempt  int    `json:"fix_attempt"`
+			PreviousLog string `json:"previous_log"`
+		}{next.StepID, next.Profile, next.Provider, used + 1, next.FixAttempt, next.PreviousLog})
+		if err != nil {
+			return err
+		}
+		return record(ctx, tx, taskNum, attemptNum, step, tasks.StepContinued, data, s.nowMillis())
+	})
 }

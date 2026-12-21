@@ -24,6 +24,8 @@ var (
 	// ErrRevisionLimit reports that a gate has no revisions left. It is a conflict:
 	// the approval stays pending and can still be approved or rejected.
 	ErrRevisionLimit = fmt.Errorf("%w: revision limit reached", ErrConflict)
+	// ErrContinueLimit reports that a step used every continuation its profile allows.
+	ErrContinueLimit = fmt.Errorf("%w: continuation limit reached", ErrConflict)
 	// ErrCancelRequested reports that an active attempt was interrupted by cancellation.
 	ErrCancelRequested = errors.New("cancellation requested")
 )
@@ -69,6 +71,16 @@ type HubStatus struct {
 	MaxSlots    int
 	Queued      int
 	Revision    *string
+}
+
+// Continuation identifies the unfinished invocation that a further one follows.
+// It never carries a provider session ID or prompt text.
+type Continuation struct {
+	StepID      string
+	Profile     string
+	Provider    string
+	PreviousLog string // state-relative path of the finished invocation's raw log
+	FixAttempt  int
 }
 
 // StepUsage is what one agent step consumed. A nil count or cost is unknown,
@@ -173,6 +185,12 @@ type Store interface {
 	RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
+	// RecordContinuation authorizes the next invocation of an unfinished step.
+	// In one transaction it rejects a cancelling or stale attempt, enforces limit
+	// against the committed step_continued events of the task step, then writes the
+	// prior invocation's usage and the event. It returns ErrContinueLimit when the
+	// budget is spent and ErrCancelRequested when the task is cancelling.
+	RecordContinuation(ctx context.Context, taskID, attemptID string, step, limit int, record Continuation, usage StepUsage) error
 	// RecordStepUsage stores what one agent step consumed. It works after the attempt closed.
 	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
 	// PauseQuota moves a running attempt's task to paused_quota until resumeAt,

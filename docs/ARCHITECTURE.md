@@ -114,4 +114,6 @@ On restart, the hub interrupts all orphaned running and cancelling attempts in o
 
 The socket uses owner-only permissions. The runtime trusts the local operator. Other processes running under that same OS user are within that trust boundary. The audit records task transitions and gate decisions. It does not provide an independently authenticated operator identity for each decision. No real notification transport is part of the current runtime.
 
+Continuation runs inside the agent step executor. After a successful invocation of a profile with `max_continues`, a valid `{"status":"incomplete"}` handoff starts another invocation with a fixed prompt on the session that invocation reported, in the same worktree, with its own numbered log. The executor rechecks cancellation and authority, then asks the store to commit the `step_continued` event and the prior invocation's usage before launching. Only a `done` handoff captures evidence for checks, approvals, and delivery. Exit failures, protocol errors, timeouts, output caps, turn limits, and malformed handoffs follow their ordinary paths. A reviewer revision or quota restart of such a step starts a new conversation. See [State](STATE.md) for the budget.
+
 Provider session continuity is scoped to a task and bound to the profile that produced the session. Sessions never carry across tasks.
