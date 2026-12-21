@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/NNull13/GoWorkerAI/client"
 	"net/http"
 	"net/http/httptest"
@@ -52,11 +53,50 @@ func TestConfigRoutes(t *testing.T) {
 	}
 }
 
-func TestMapAuthorityChanges(t *testing.T) {
-	b := &clientBackend{}
-	err := b.mapError(&client.APIError{StatusCode: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}})
-	got := err.(*apiError)
-	if len(got.Changes) != 1 || got.Changes[0] != "profile/a" {
-		t.Fatalf("changes: %v", got.Changes)
+func TestAssetHandlerRoutes(t *testing.T) {
+	b, rec := newStubBackend(t)
+	h := newTestHandler(t, b)
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+	if w := do(http.MethodGet, "/", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Daemon") {
+		t.Fatalf("frontend: %d", w.Code)
+	}
+	w := do(http.MethodGet, "/snapshot.json", "")
+	var snap snapshot
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &snap) != nil || snap.Mode != "live" {
+		t.Fatalf("snapshot: %d %s", w.Code, w.Body)
+	}
+	if w := do(http.MethodPost, "/snapshot.json", ""); w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("snapshot write: %d", w.Code)
+	}
+	if w := do(http.MethodPost, "/approvals/a_1", `{"approve":true,"hash":"fullhash"}`); w.Code != 200 {
+		t.Fatalf("approve: %d %s", w.Code, w.Body)
+	}
+	if w := do(http.MethodPost, "/approvals/a_1", `{"approve":false,"hash":"fullhash"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "REASON_REQUIRED") {
+		t.Fatalf("reject without reason: %d %s", w.Code, w.Body)
+	}
+	if w := do(http.MethodPost, "/approvals/a_1", `{"approve":true,"hash":"h","extra":1}`); w.Code != 400 {
+		t.Fatalf("unknown field: %d", w.Code)
+	}
+	if w := do(http.MethodPost, "/tasks/t_done/cancel", ""); w.Code != 409 {
+		t.Fatalf("cancel conflict: %d", w.Code)
+	}
+	if w := do(http.MethodPost, "/resume", ""); w.Code != 200 {
+		t.Fatalf("resume: %d", w.Code)
+	}
+	if !rec.has("POST /resume") {
+		t.Fatal("resume did not reach the daemon")
+	}
+}
+
+func TestSnapshotRouteReportsAnUnreachableDaemon(t *testing.T) {
+	b := NewClientBackend(client.New(client.SocketPath(shortDir(t))), "", "Run: goworker serve")
+	w := httptest.NewRecorder()
+	newTestHandler(t, b).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/snapshot.json", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "DAEMON_UNAVAILABLE") {
+		t.Fatalf("response %d %s", w.Code, w.Body)
 	}
 }
