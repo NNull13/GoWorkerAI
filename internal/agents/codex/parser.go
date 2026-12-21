@@ -5,6 +5,9 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
@@ -20,6 +23,7 @@ type parser struct {
 	bad       int
 	completed bool
 	failure   string
+	quota     *agents.QuotaError
 	message   string
 	session   string
 	usage     agents.Usage
@@ -88,7 +92,7 @@ func (p *parser) line(line []byte, tooLong bool) {
 		p.itemCompleted(ev, line)
 	case "turn.started":
 	case "turn.completed":
-		p.completed, p.failure = true, ""
+		p.completed, p.failure, p.quota = true, "", nil
 		if ev.Usage != nil {
 			p.usage = agents.Usage{
 				Known: true, TokensIn: ev.Usage.Input, TokensOut: ev.Usage.Output,
@@ -101,7 +105,7 @@ func (p *parser) line(line []byte, tooLong bool) {
 		if ev.Error != nil && ev.Error.Message != "" {
 			p.failure = ev.Error.Message
 		}
-		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
+		p.reportFailure()
 	case "error":
 		// A transient error such as "Reconnecting… 2/5" is followed by a
 		// normal turn.completed, which clears the failure. An error with no
@@ -110,10 +114,26 @@ func (p *parser) line(line []byte, tooLong bool) {
 		if ev.Message != "" {
 			p.failure = ev.Message
 		}
-		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
+		p.reportFailure()
 	default:
 		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
 	}
+}
+
+var quotaResetPattern = regexp.MustCompile(`(?i)try again at ([a-z]{3} \d{1,2})(?:st|nd|rd|th)(, \d{4} \d{1,2}:\d{2} [ap]m)\b`)
+
+func (p *parser) reportFailure() {
+	if strings.Contains(strings.ToLower(p.failure), "usage limit") {
+		q := &agents.QuotaError{Message: process.Clip(p.failure, 300)}
+		if m := quotaResetPattern.FindStringSubmatch(p.failure); m != nil {
+			q.ResumeAt, _ = time.ParseInLocation("Jan 2, 2006 3:04 PM", strings.ToUpper(m[1]+m[2]), time.Local)
+		}
+		// A follow-up error may omit the reset already reported for this turn.
+		if p.quota == nil || !q.ResumeAt.IsZero() {
+			p.quota = q
+		}
+	}
+	p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
 }
 
 func (p *parser) itemStarted(ev event, line []byte) {

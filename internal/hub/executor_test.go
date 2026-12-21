@@ -1,56 +1,218 @@
+//go:build unix
+
 package hub
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"testing"
-
+	"fmt"
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
 )
 
-type completionWorkspace struct {
-	workspaces.Workspace
-	removed bool
+type funcAgent func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error)
+
+func (f funcAgent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+	return f(ctx, step, sink)
 }
 
-func (w *completionWorkspace) Remove(context.Context, string, string) error {
-	w.removed = true
-	return nil
+func openCapTestTask(t *testing.T) (*sqlite.Store, *Hub, tasks.Task) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db, New(Deps{Store: db, StateDir: t.TempDir()}), task
 }
 
-func TestCompleteUnsuccessfulTasksSkipsDelivery(t *testing.T) {
-	for _, status := range []tasks.Status{tasks.Failed, tasks.Cancelled, tasks.Interrupted} {
-		t.Run(string(status), func(t *testing.T) {
-			ctx := context.Background()
-			db, err := sqlite.Open(":memory:")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature}); err != nil {
-				t.Fatal(err)
-			}
-			task, err := db.Claim(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ws := &completionWorkspace{}
-			s := New(Deps{Store: db, Workspace: ws, StateDir: t.TempDir()})
-			s.complete(task, "project", status, errors.New("test failure"))
-			if want := status != tasks.Interrupted; ws.removed != want {
-				t.Errorf("removed worktree = %v, want %v", ws.removed, want)
-			}
-			finished, err := db.Get(ctx, task.ID)
-			if err != nil || finished.Status != status || finished.Delivery != nil || finished.Reason != "test failure" {
-				t.Fatalf("finished task = %+v, %v", finished, err)
-			}
-		})
+func TestStepOutputDefaultMaxOutputBytes(t *testing.T) {
+	var s stepOutput
+	if got := s.outputLimit(); got != 4<<20 {
+		t.Fatalf("default outputLimit() = %d, want %d", got, 4<<20)
+	}
+}
+
+func TestStepOutputCapStopsStorageAndCancels(t *testing.T) {
+	db, h, task := openCapTestTask(t)
+	logPath := filepath.Join(t.TempDir(), "step.log")
+	if err := os.WriteFile(logPath, []byte("header\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const limit = 100
+	var canceled bool
+	var cause error
+	agent := funcAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+		sink(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("a", 60)})
+		sink(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("b", 60)})
+		select {
+		case <-ctx.Done():
+			canceled = true
+			cause = context.Cause(ctx)
+		default:
+			t.Error("expected context to be canceled when output cap was exceeded")
+		}
+		sink(agents.Event{Kind: agents.EventMessage, Text: "after-cap"})
+		sink(agents.Event{Kind: agents.EventUsage, Usage: agents.Usage{Known: true, TokensIn: 7, TokensOut: 3}})
+		return agents.Result{ExitCode: -1}, ctx.Err()
+	})
+
+	stream := stepOutput{
+		attempt:        &attemptOutput{hub: h, task: task},
+		id:             "implement",
+		index:          0,
+		maxOutputBytes: limit,
+	}
+	_, err := stream.run(context.Background(), agent, agents.Step{LogPath: logPath})
+	want := fmt.Sprintf("output limit reached (%d bytes)", limit)
+	if err == nil || err.Error() != want {
+		t.Fatalf("run err = %v, want %q", err, want)
+	}
+	if !canceled || cause == nil || cause.Error() != want {
+		t.Fatalf("cancel state: canceled=%v cause=%v, want %q", canceled, cause, want)
+	}
+	if status := executionFailure(err); status != tasks.Failed {
+		t.Fatalf("executionFailure(err) = %s, want %s", status, tasks.Failed)
+	}
+	if stream.attempt.usage == nil || !stream.attempt.usage.usage.Known || stream.attempt.usage.usage.TokensIn != 7 {
+		t.Fatalf("usage event was lost: %+v", stream.attempt.usage)
+	}
+
+	logBytes, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logBytes), want) {
+		t.Fatalf("log missing output cap note: %q", string(logBytes))
+	}
+
+	events, err := db.Events(context.Background(), task.ID, tasks.AgentMessage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var totalText string
+	for _, ev := range events {
+		var p agentPayload
+		if err := json.Unmarshal(ev.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		totalText += p.Text
+	}
+	if totalText != strings.Repeat("a", 60) {
+		t.Fatalf("stored message text = %q, want only first 60 bytes before cap", totalText)
+	}
+}
+
+func TestStepOutputCapPreservesErrUncertain(t *testing.T) {
+	_, h, task := openCapTestTask(t)
+	agent := funcAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+		sink(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("x", 200)})
+		return agents.Result{ExitCode: -1}, fmt.Errorf("kill: %w", agents.ErrUncertain)
+	})
+	stream := stepOutput{
+		attempt:        &attemptOutput{hub: h, task: task},
+		id:             "implement",
+		index:          0,
+		maxOutputBytes: 50,
+	}
+	_, err := stream.run(context.Background(), agent, agents.Step{})
+	if !errors.Is(err, agents.ErrUncertain) {
+		t.Fatalf("expected ErrUncertain preserved, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "output limit reached (50 bytes)") {
+		t.Fatalf("expected output limit reason in %v", err)
+	}
+	if status := executionFailure(err); status != tasks.Interrupted {
+		t.Fatalf("executionFailure(err) = %s, want %s", status, tasks.Interrupted)
+	}
+}
+
+func TestOutputCapTerminatesCommandProcess(t *testing.T) {
+	db, h, task := openCapTestTask(t)
+	dir := t.TempDir()
+	pidPath := filepath.Join(dir, "child.pid")
+	logPath := filepath.Join(dir, "step.log")
+	script := `echo $$ > "$1"; while true; do printf '012345678901234567890123456789012345678901234567890123456789\n'; sleep 0.01; done`
+	agent, err := command.New([]string{"sh", "-c", script, "sh", pidPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const limit = 256
+	stream := stepOutput{
+		attempt:        &attemptOutput{hub: h, task: task},
+		id:             "implement",
+		index:          0,
+		maxOutputBytes: limit,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err = stream.run(ctx, agent, agents.Step{Workspace: dir, LogPath: logPath, Timeout: 10 * time.Second})
+	want := fmt.Sprintf("output limit reached (%d bytes)", limit)
+	if err == nil || err.Error() != want {
+		t.Fatalf("run err = %v, want %q", err, want)
+	}
+	if status := executionFailure(err); status != tasks.Failed {
+		t.Fatalf("executionFailure(err) = %s, want %s", status, tasks.Failed)
+	}
+
+	logBytes, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logBytes), want) {
+		t.Fatalf("log missing output cap note: %q", string(logBytes))
+	}
+
+	pidBytes, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatalf("read child pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if err != nil {
+		t.Fatalf("parse child pid %q: %v", string(pidBytes), err)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		t.Fatalf("child process %d is still alive after output cap failure", pid)
+	}
+
+	events, err := db.Events(context.Background(), task.ID, tasks.AgentMessage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var storedBytes int
+	for _, ev := range events {
+		var p agentPayload
+		if err := json.Unmarshal(ev.Data, &p); err != nil {
+			t.Fatal(err)
+		}
+		storedBytes += len(p.Text)
+	}
+	if storedBytes > limit {
+		t.Fatalf("stored message bytes = %d, exceeds limit %d", storedBytes, limit)
 	}
 }

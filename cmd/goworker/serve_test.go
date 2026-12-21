@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/api"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,10 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/api"
-	"github.com/NNull13/GoWorkerAI/internal/hub"
 )
 
 func TestServeRequiresDependencies(t *testing.T) {

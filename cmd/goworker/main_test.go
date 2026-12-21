@@ -1,0 +1,2218 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+
+	"errors"
+	"flag"
+	"fmt"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
+
+	"github.com/NNull13/GoWorkerAI/internal/api"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
+	"github.com/NNull13/GoWorkerAI/internal/eval"
+
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/internal/tools/script"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+	"io"
+	"net"
+
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAgentHelpGolden(t *testing.T) {
+	info := agentmcp.AgentHelpPayload{
+		Member: "reviewer",
+		TaskID: "t_0001",
+		Tools: []struct {
+			Name        string `json:"name"`
+			Description string `json:"description,omitempty"`
+		}{
+			{Name: "echo", Description: "echo input"},
+			{Name: "read_diff"},
+		},
+		Commands: []string{
+			"help",
+			"tools [query]",
+			"describe <tool>",
+			"call <tool> --json <json|->",
+			"task submit --workflow W --inputs <json|->",
+			"task status <id>",
+			"note <text|->",
+			"mcp",
+			"team",
+		},
+	}
+	got := agentmcp.FormatAgentHelp(info)
+	if lines := strings.Count(got, "\n"); lines > 20 {
+		t.Fatalf("agent help has %d lines, want <= 20:\n%s", lines, got)
+	}
+	golden, err := os.ReadFile(filepath.Join("testdata", "agent_help.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(golden) {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, string(golden))
+	}
+}
+
+func TestAgentMissingEnvExits2(t *testing.T) {
+	t.Setenv("GOWORKER_SOCKET", "")
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
+	err := agentmcp.Run(context.Background(), []string{"help"})
+	if code := cli.ExitStatus(err); code != 2 {
+		t.Fatalf("exit code = %d, err = %v", code, err)
+	}
+}
+
+func TestAgentPlaceholders(t *testing.T) {
+	for _, sub := range []string{"skill"} {
+		t.Run(sub, func(t *testing.T) {
+			old := os.Stdout
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.Stdout = w
+			runErr := agentmcp.Run(context.Background(), []string{sub})
+			_ = w.Close()
+			os.Stdout = old
+			var buf bytes.Buffer
+			_, _ = buf.ReadFrom(r)
+			_ = r.Close()
+			if runErr != nil {
+				t.Fatalf("err = %v", runErr)
+			}
+			if strings.TrimSpace(buf.String()) != "not available yet" {
+				t.Fatalf("output = %q", buf.String())
+			}
+		})
+	}
+}
+
+func TestAgentExitStatusUnauthorized(t *testing.T) {
+	err := &client.APIError{StatusCode: http.StatusUnauthorized, Code: "UNAUTHORIZED", Message: "nope"}
+	if got := cli.ExitStatus(err); got != 6 {
+		t.Fatalf("cli.ExitStatus(401) = %d, want 6", got)
+	}
+}
+
+type testWS struct{ workspaces.Workspace }
+
+func (testWS) Ensure(context.Context, string, string) error                     { return nil }
+func (testWS) Base(context.Context, string, string, bool) (string, error)       { return "base", nil }
+func (testWS) Evidence(context.Context, string, string, string) ([]byte, error) { return nil, nil }
+func (testWS) Deliver(context.Context, string, string, string, string, string) (string, error) {
+	return "", workspaces.ErrNoChanges
+}
+func (testWS) Remove(context.Context, string, string) error { return nil }
+
+type liveAgent struct {
+	started chan agents.Step
+	release chan struct{}
+}
+
+func (a liveAgent) Run(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+	a.started <- step
+	<-a.release
+	return agents.Result{ExitCode: 0, Output: "done"}, nil
+}
+
+// startAgentTestDaemon spins up a real Unix-socket daemon with a live agent session.
+func startAgentTestDaemon(t *testing.T) (socketPath, tokenFile, taskID string, step agents.Step, db *sqlite.Store, stop func()) {
+	t.Helper()
+	stateDir, err := os.MkdirTemp("/tmp", "gwa-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	socketPath = client.SocketPath(stateDir)
+	db, err = sqlite.Open(filepath.Join(stateDir, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	listener, err := listenControlSocket(socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	// Script tool echoes stdin JSON.
+	scriptPath := filepath.Join(stateDir, "echo.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\ncat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	agent := liveAgent{started: make(chan agents.Step, 1), release: make(chan struct{})}
+	h := hub.New(hub.Deps{
+		StateDir:   stateDir,
+		SocketPath: socketPath,
+		Store:      db,
+		Workspace:  testWS{},
+		Specs:      manifest.Adapters{{Name: agents.Fake}},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return agent, nil
+		},
+		NewBroker: func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
+			return tools.New(c, map[string]tools.Runner{"script": script.Runner{}}, a)
+		},
+	})
+	srv := &http.Server{Handler: api.NewHandler(h, db)}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	<-h.Ready()
+
+	manifestJSON := []byte(`{
+		"apiVersion": "goworker/v1",
+		"projects": {"proj": {"root": "/tmp/proj"}},
+		"tools": [
+			{"name": "echo", "kind": "script", "argv": ["` + scriptPath + `"], "input_schema": {"type": "object"}, "effect": false},
+			{"name": "forbidden", "kind": "script", "argv": ["` + scriptPath + `"], "input_schema": {"type": "object"}, "effect": false}
+		],
+		"profiles": {"member": {"adapter": "fake", "access": "read_only", "instructions": "Be brief.", "tools": ["echo"]}},
+		"workflows": {"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "member"}]}}
+	}`)
+	rev, err := h.Publish(ctx, manifestJSON, "none", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID = task.ID
+
+	select {
+	case step = <-agent.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent step did not start")
+	}
+	for _, entry := range step.Env {
+		if v, ok := strings.CutPrefix(entry, "GOWORKER_AGENT_TOKEN_FILE="); ok {
+			tokenFile = v
+		}
+	}
+	stop = func() {
+		close(agent.release)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			cur, err := db.Get(context.Background(), taskID)
+			if err == nil && cur.Status.Terminal() {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("task did not finish")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	return socketPath, tokenFile, taskID, step, db, stop
+}
+
+func TestAgentCallEndToEndAndExecutorEnv(t *testing.T) {
+	socketPath, tokenFile, taskID, step, db, stop := startAgentTestDaemon(t)
+
+	// Executor checks: env vars, PATH prepend, preamble, token file mode 0600.
+	if tokenFile == "" {
+		t.Fatalf("missing GOWORKER_AGENT_TOKEN_FILE in %v", step.Env)
+	}
+	info, err := os.Stat(tokenFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("token file stat = %v, %v", info, err)
+	}
+	if len(step.PathPrepend) == 0 {
+		t.Fatalf("expected non-empty PathPrepend")
+	}
+	if !strings.Contains(step.Prompt, "goworker agent help") {
+		t.Fatalf("prompt missing preamble: %s", step.Prompt)
+	}
+	if idxPreamble, idxData := strings.Index(step.Prompt, "goworker agent help"), strings.Index(step.Prompt, "Treat this JSON as task data"); idxPreamble > idxData {
+		t.Fatalf("preamble must appear in instructions before data section")
+	}
+
+	t.Setenv("GOWORKER_SOCKET", socketPath)
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", tokenFile)
+
+	// Granted tool call succeeds.
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	callErr := agentmcp.Run(context.Background(), []string{"call", "echo", "--json", `{"hello":"world"}`})
+	_ = w.Close()
+	os.Stdout = old
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r)
+	_ = r.Close()
+	if callErr != nil {
+		t.Fatalf("granted tool call failed: %v", callErr)
+	}
+	if !strings.Contains(buf.String(), `"hello":"world"`) {
+		t.Fatalf("unexpected call output: %s", buf.String())
+	}
+
+	// Ungranted tool call exits 6 and is audited as broker_call denied.
+	deniedErr := agentmcp.Run(context.Background(), []string{"call", "forbidden", "--json", `{}`})
+	if code := cli.ExitStatus(deniedErr); code != 6 {
+		t.Fatalf("ungranted tool exit code = %d, err = %v", code, deniedErr)
+	}
+	events, err := db.Events(context.Background(), taskID, tasks.BrokerCall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDenied := false
+	for _, ev := range events {
+		var rec tools.Call
+		if json.Unmarshal(ev.Data, &rec) == nil && rec.Tool == "forbidden" && rec.Result == "denied" {
+			foundDenied = true
+		}
+	}
+	if !foundDenied {
+		t.Fatalf("expected denied broker_call audit for forbidden, got %+v", events)
+	}
+
+	// Token file must be removed when the attempt ends.
+
+	// TestCLIProcess lets the parent observe main's exit code and stderr.
+
+	// The fixture starts and gracefully stops "goworker serve".
+
+	stop()
+	if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
+		t.Fatalf("token file still exists after attempt ended: %v", err)
+	}
+}
+func TestAgentMCPStdio(t *testing.T) {
+	socketPath, tokenFile, _, _, _, stop := startAgentTestDaemon(t)
+	defer stop()
+
+	t.Setenv("GOWORKER_SOCKET", socketPath)
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", tokenFile)
+
+	ac, err := agentmcp.NewClientFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ac.Close()
+
+	requests := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"msg":"ping"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"forbidden","arguments":{}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := agentmcp.ServeMCP(context.Background(), ac, strings.NewReader(requests), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("got %d responses, want 4:\n%s", len(lines), out.String())
+	}
+
+	var initResp, listResp, callResp, errResp struct {
+		ID     int             `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &initResp); err != nil || !strings.Contains(string(initResp.Result), `"protocolVersion"`) {
+		t.Fatalf("init = %s, %v", lines[0], err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil || !strings.Contains(string(listResp.Result), `"echo"`) || strings.Contains(string(listResp.Result), "forbidden") {
+		t.Fatalf("tools/list = %s, %v", lines[1], err)
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &callResp); err != nil || !strings.Contains(string(callResp.Result), `"isError":false`) || !strings.Contains(string(callResp.Result), `ping`) {
+		t.Fatalf("tools/call ok = %s, %v", lines[2], err)
+	}
+	if err := json.Unmarshal([]byte(lines[3]), &errResp); err != nil || !strings.Contains(string(errResp.Result), `"isError":true`) {
+		t.Fatalf("tools/call err = %s, %v", lines[3], err)
+	}
+}
+
+func TestCLIProcess(t *testing.T) {
+	if len(os.Args) < 3 || os.Args[2] != "--" {
+		return
+	}
+	os.Args = append([]string{"goworker"}, os.Args[3:]...)
+	main()
+	os.Exit(0)
+}
+
+func cliProcess(t *testing.T, wantCode int, args ...string) (stdout, stderr string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^TestCLIProcess$", "--"}, args...)...)
+	var out, diagnostic bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diagnostic
+	err = cmd.Run()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode || ctx.Err() != nil {
+		t.Fatalf("%q: want exit %d, got %v (%v)\nstdout: %s\nstderr: %s",
+			args, wantCode, cmd.ProcessState, err, &out, &diagnostic)
+	}
+	return out.String(), diagnostic.String()
+}
+
+func requireCLIFailure(t *testing.T, code int, hint string, args ...string) {
+	t.Helper()
+	stdout, stderr := cliProcess(t, code, args...)
+	if stdout != "" || !strings.Contains(stderr, hint) {
+		t.Fatalf("%q: stdout = %q, stderr = %q, want empty stdout and stderr containing %q", args, stdout, stderr, hint)
+	}
+}
+
+func cliSuccess(t *testing.T, args ...string) (stdout, stderr string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stderr = captureCLIStream(t, &os.Stderr, func() {
+		stdout = captureStdout(t, func() {
+			if err := run(ctx, args); err != nil {
+				t.Fatalf("%q: exit %d: %v", args, cli.ExitStatus(err), err)
+			}
+		})
+	})
+	return stdout, stderr
+}
+
+func cliJSON[T any](t *testing.T, args ...string) T {
+	t.Helper()
+	stdout, stderr := cliSuccess(t, args...)
+	if stderr != "" {
+		t.Fatalf("%q: unexpected stderr: %s", args, stderr)
+	}
+	return decodeCLIJSON[T](t, stdout)
+}
+
+func decodeCLIJSON[T any](t *testing.T, stdout string) T {
+	t.Helper()
+	var value T
+	if err := json.Unmarshal([]byte(stdout), &value); err != nil {
+		t.Fatalf("stdout is not the expected JSON: %q: %v", stdout, err)
+	}
+	return value
+}
+
+func writeCLIFixture(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIInvalidArguments(t *testing.T) {
+	dir := t.TempDir()
+	manifest := writeDoctorManifest(t, dir, "fake", nil)
+	for _, tt := range []struct {
+		name string
+		args []string
+		hint string
+	}{
+		{"serve", []string{"serve", "extra"}, "usage: goworker [--state-dir DIR] serve"},
+		{"init", []string{"init", "--unknown"}, "usage: goworker init"},
+		{"config_validate", []string{"config", "validate", manifest, "extra"}, "usage: goworker config validate FILE"},
+		{"config_apply", []string{"config", "apply", manifest}, "--expect REV|none|current"},
+		{"config_show", []string{"config", "show", "extra"}, "usage: goworker config"},
+		{"submit", []string{"submit", "demo", "--input", "-"}, "--project ID"},
+		{"list", []string{"list", "extra"}, "invalid arguments for list"},
+		{"status", []string{"status", "one", "two"}, "invalid arguments for status"},
+		{"watch", []string{"watch"}, "usage: goworker watch TASK"},
+		{"cancel", []string{"cancel"}, "invalid arguments for cancel"},
+		{"resume", []string{"resume", "extra"}, "invalid arguments for resume"},
+		{"doctor", []string{"doctor", manifest, "extra"}, "usage: goworker doctor [FILE]"},
+		{"approvals_list", []string{"approvals", "list", "extra"}, "invalid arguments for approvals"},
+		{"approvals_show", []string{"approvals", "show"}, "invalid arguments for approvals"},
+		{"approve", []string{"approve", "a_0001"}, "--hash HASH"},
+		{"reject", []string{"reject", "a_0001"}, "--reason REASON"},
+		{"global_flag", []string{"--bogus", "list"}, "flag provided but not defined"},
+		{"unknown_command", []string{"unknown"}, "unknown command: unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			requireCLIFailure(t, 2, tt.hint, append([]string{"--state-dir", dir}, tt.args...)...)
+		})
+	}
+}
+
+func TestCLIContractSmoke(t *testing.T) {
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	offline := []string{"--state-dir", filepath.Join(d.state, "absent")}
+
+	generated := cliJSON[struct {
+		Manifest  string   `json:"manifest"`
+		Project   string   `json:"project"`
+		Workflows []string `json:"workflows"`
+	}](t, append(offline, "init", "--dir", d.repo)...)
+	root, err := filepath.EvalSymlinks(d.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if generated.Manifest != filepath.Join(root, "goworker.yaml") || generated.Project == "" ||
+		!slices.Equal(generated.Workflows, []string{"fix-issue", "write-tests", "review-only"}) {
+		t.Fatalf("init output = %+v", generated)
+	}
+	requireCLIFailure(t, 2, "--force", append(offline, "init", "--dir", d.repo)...)
+	stdout, stderr := cliProcess(t, 0, append(offline, "config", "validate", generated.Manifest)...)
+	if stderr != "" || !decodeCLIJSON[map[string]bool](t, stdout)["valid"] {
+		t.Fatalf("config validate: stdout = %q, stderr = %q", stdout, stderr)
+	}
+
+	manifest := filepath.Join(d.repo, "fixture.yaml")
+	d.check = []string{"/bin/sh", "-c", "echo 'Smoke test passed.' > smoke-result.txt"}
+	writeCLIFixture(t, manifest, d.manifest(t, "demo", "Implement the request."))
+	revision := cliJSON[map[string]string](t, append(state, "config", "apply", manifest, "--expect", "current")...)["revision"]
+	shown := cliJSON[struct {
+		Revision string `json:"revision"`
+		Config   struct {
+			Projects map[string]struct {
+				Root string `json:"root"`
+			} `json:"projects"`
+		} `json:"config"`
+	}](t, append(state, "config", "show")...)
+	if revision == "" || shown.Revision != revision || shown.Config.Projects["sandbox"].Root != d.repo {
+		t.Fatalf("config apply revision = %q, config show = %+v", revision, shown)
+	}
+	requireCLIFailure(t, 4, "REVISION_CONFLICT", append(state, "config", "apply", manifest, "--expect", "none")...)
+
+	for _, args := range [][]string{append(state, "doctor"), append(offline, "doctor", manifest)} {
+		profile := cliJSON[map[string]string](t, args...)
+		flags, hasFlags := profile["flags"]
+		if profile["profile"] != "fake" || profile["adapter"] != "fake" || profile["version"] != "built-in" ||
+			profile["access"] != "read_only" || profile["network"] != "false" || !hasFlags || flags != "" {
+			t.Fatalf("doctor %q output = %v", args, profile)
+		}
+	}
+
+	input := filepath.Join(d.repo, "request.json")
+	writeCLIFixture(t, input, []byte(`{"issue":"Smoke test"}`))
+	submit := append(state, "submit", "demo", "--project", "sandbox", "--input", input)
+	task := cliJSON[client.Task](t, append(submit, "--key", "smoke")...)
+	if task.ID == "" || task.Workflow != "demo" || task.Project != "sandbox" || task.Revision != revision ||
+		decodeCLIJSON[map[string]string](t, string(task.Inputs))["issue"] != "Smoke test" {
+		t.Fatalf("submit output = %+v", task)
+	}
+	t.Run("submit_stdin_retry", func(t *testing.T) {
+		stdin, err := os.Open(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stdin.Close()
+		original := os.Stdin
+		defer func() { os.Stdin = original }()
+		os.Stdin = stdin
+		retry := cliJSON[client.Task](t, append(state, "submit", "demo", "--project", "sandbox", "--input", "-", "--key", "smoke")...)
+		if retry.ID != task.ID || !retry.Deduplicated {
+			t.Fatalf("retry output = %+v, original ID = %s", retry, task.ID)
+		}
+	})
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	listed := cliJSON[[]client.Task](t, append(state, "list")...)
+	if len(listed) != 1 || listed[0].ID != task.ID || listed[0].Status != client.TaskAwaitingApproval {
+		t.Fatalf("list output = %+v", listed)
+	}
+
+	approvals := cliJSON[[]client.Approval](t, append(state, "approvals", "list")...)
+	if len(approvals) != 1 || approvals[0].TaskID != task.ID || approvals[0].State != client.ApprovalPending ||
+		approvals[0].ID == "" || approvals[0].Hash == "" {
+		t.Fatalf("approvals list output = %+v", approvals)
+	}
+	approval := approvals[0]
+	stdout, stderr = cliSuccess(t, append(state, "approvals", "show", approval.ID)...)
+	detail := decodeCLIJSON[client.Approval](t, stdout)
+	if detail.ID != approval.ID || detail.Hash != approval.Hash || detail.TaskID != task.ID ||
+		detail.State != client.ApprovalPending || len(detail.Subject) == 0 {
+		t.Fatalf("approvals show output = %+v", detail)
+	}
+	requireCLIHints(t, stderr,
+		"approve: goworker --state-dir "+cli.ShellQuote(d.state)+" approve "+approval.ID+" --hash "+approval.Hash,
+		"reject:  goworker --state-dir "+cli.ShellQuote(d.state)+" reject "+approval.ID+" --reason \"...\"")
+	if !cliJSON[client.Acceptance](t, append(state, "approve", approval.ID, "--hash", approval.Hash)...).Accepted {
+		t.Fatal("approve did not report acceptance")
+	}
+
+	stdout, stderr = cliSuccess(t, append(state, "watch", task.ID)...)
+	requireCLIWatch(t, stdout, task.ID, client.TaskSucceeded)
+	hubOut, _ := cliSuccess(t, append(state, "status")...)
+	hubStatus := decodeCLIJSON[client.HubStatus](t, hubOut)
+	if hubStatus.ActiveTasks == nil || len(hubStatus.ActiveTasks) != 0 || hubStatus.MaxSlots < 1 || hubStatus.ActiveTask != nil {
+		t.Fatalf("hub status output = %s", hubOut)
+	}
+	statusOut, statusErr := cliSuccess(t, append(state, "status", task.ID)...)
+	finished := decodeCLIJSON[client.Task](t, statusOut)
+	if finished.ID != task.ID || finished.Status != client.TaskSucceeded || finished.Delivery == nil ||
+		finished.Delivery.Branch != "goworker/"+task.ID || len(finished.Delivery.Commit) < 7 {
+		t.Fatalf("status output = %+v", finished)
+	}
+	branch := "branch: " + finished.Delivery.Branch + " (commit " + finished.Delivery.Commit[:7] + ")"
+	checkout := "checkout: git -C " + cli.ShellQuote(d.repo) + " switch " + finished.Delivery.Branch
+	requireCLIHints(t, stderr, branch, checkout)
+	requireCLIHints(t, statusErr, branch, checkout)
+	data, err := exec.Command("git", "-C", d.repo, "show", finished.Delivery.Branch+":smoke-result.txt").CombinedOutput()
+	if err != nil || string(data) != "Smoke test passed.\n" {
+		t.Fatalf("delivered result = %q, %v", data, err)
+	}
+}
+
+func requireCLIHints(t *testing.T, stderr string, hints ...string) {
+	t.Helper()
+	lines := strings.Split(stderr, "\n")
+	for _, hint := range hints {
+		if !slices.Contains(lines, hint) {
+			t.Errorf("stderr = %q; missing line %q", stderr, hint)
+		}
+	}
+}
+
+func requireCLIWatch(t *testing.T, stdout, task string, want client.TaskStatus) {
+	t.Helper()
+	lines := bufio.NewScanner(strings.NewReader(stdout))
+	var seq int64
+	var kind string
+	var message, usage bool
+	for lines.Scan() {
+		event := decodeCLIJSON[client.Event](t, lines.Text())
+		if event.TaskID == nil || *event.TaskID != task || event.Seq <= seq {
+			t.Fatalf("unexpected event following sequence %d: %+v", seq, event)
+		}
+		seq, kind = event.Seq, event.Kind
+		message = message || kind == "agent_message" && bytes.Contains(event.Data, []byte("fake: ok"))
+		usage = usage || kind == "agent_usage"
+	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if kind != string(want) || (want == client.TaskSucceeded && (!message || !usage)) {
+		t.Fatalf("watch did not report %s with the expected events:\n%s", want, stdout)
+	}
+}
+
+func TestCLIErrorExitCodes(t *testing.T) {
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	t.Run("internal", func(t *testing.T) {
+		requireCLIFailure(t, 1, "already owned by a daemon", append(state, "serve")...)
+	})
+	t.Run("missing", func(t *testing.T) {
+		requireCLIFailure(t, 3, "NOT_FOUND", append(state, "status", "t_9999")...)
+	})
+	t.Run("unavailable", func(t *testing.T) {
+		d.stop()
+		requireCLIFailure(t, 5, "daemon request failed", append(state, "submit", "demo", "--project", "sandbox")...)
+	})
+}
+
+func TestCLIReservedPolicyExitCode(t *testing.T) {
+	// The daemon does not currently send HTTP 403.
+
+	// Doctor asks only the entry that has a Version. A fake profile must pass
+	// with no codex anywhere on PATH.
+
+	// Doctor with a claude profile prints the version and auth rows without
+	// failing on a logged-out CLI.
+
+	// Doctor prints the effective policy and the flags that enforce it.
+
+	// One --version probe + one auth status probe across all 3 claude profiles.
+
+	// A stale explicit revision still conflicts: compare-and-set is unchanged.
+
+	// A transport failure is not "no active revision".
+
+	// Another operator publishes a different revision after the CLI read the
+	// current one and before it writes.
+
+	// initAndLoad runs init in root and loads the manifest it wrote.
+
+	// currentUmask reads the process umask without leaving it changed.
+
+	// nextPending waits for a pending approval other than prior.
+
+	// Two revisions used: a third request is a conflict and the approval stays pending.
+
+	// Age the task's artifact files so --older-than matches them.
+
+	// Start agent step to run `goworker agent team`.
+
+	// The daemon trusts manifest.Parse for every timeout and keeps no defaults of
+	// its own: a manifest that omits them must come back with the config defaults.
+
+	// The fake agent reports tokens but no cost.
+
+	// An adapter that cannot report usage is simulated in the store while the daemon is down.
+
+	// TestWatchPrintsContinuationEvents serves a feed from a stand-in daemon: the
+	// fake adapter always reports done, so it cannot produce a continuation.
+
+	if got := cli.ExitStatus(&client.APIError{StatusCode: http.StatusForbidden}); got != 6 {
+		t.Fatalf("exit status for HTTP 403 = %d, want 6", got)
+	}
+}
+
+func TestCLIWatchErrorExits(t *testing.T) {
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	d.check = []string{"/bin/sh", "-c", "echo changed > result.txt"}
+	d.publish(t, "none", "demo", "Implement the request.")
+
+	rejected := d.submit(t, "reject", "Review this request")
+	d.awaitTask(t, rejected.ID, client.TaskAwaitingApproval)
+	approval := d.pendingApproval(t, rejected.ID)
+	cancelled := d.submit(t, "cancel", "Keep this queued until cancelled")
+	if !cliJSON[client.Acceptance](t, append(state, "cancel", cancelled.ID)...).Accepted {
+		t.Fatal("cancel did not report acceptance")
+	}
+	if !cliJSON[client.Acceptance](t, append(state, "reject", approval.ID, "--reason", "Needs changes")...).Accepted {
+		t.Fatal("reject did not report acceptance")
+	}
+
+	for _, tt := range []struct {
+		status client.TaskStatus
+		id     string
+		code   int
+		hint   string
+	}{
+		{client.TaskFailed, rejected.ID, 10, "Needs changes"},
+		{client.TaskCancelled, cancelled.ID, 11, ""},
+	} {
+		t.Run(string(tt.status), func(t *testing.T) {
+			task := d.awaitTask(t, tt.id, tt.status)
+			stdout, stderr := cliProcess(t, tt.code, append(state, "watch", task.ID)...)
+			requireCLIWatch(t, stdout, task.ID, tt.status)
+			if (tt.hint != "" && !strings.Contains(stderr, tt.hint)) || stderr != task.Reason+"\n" {
+				t.Fatalf("watch stderr = %q, reason = %q, hint = %q", stderr, task.Reason, tt.hint)
+			}
+		})
+	}
+
+	t.Run("interrupted", func(t *testing.T) {
+		task := d.submit(t, "interrupt", "Try to deliver to an existing branch")
+		d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+		approval := d.pendingApproval(t, task.ID)
+		if out, err := exec.Command("git", "-C", d.repo, "branch", "goworker/"+task.ID).CombinedOutput(); err != nil {
+			t.Fatalf("create conflicting branch: %v: %s", err, out)
+		}
+		d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecideApprovalRequest{
+			Approve: true, Hash: approval.Hash,
+		}, http.StatusOK, nil)
+		task = d.awaitTask(t, task.ID, client.TaskInterrupted)
+		stdout, stderr := cliProcess(t, 12, append(state, "watch", task.ID)...)
+		requireCLIWatch(t, stdout, task.ID, client.TaskInterrupted)
+		requireCLIHints(t, stderr, task.Reason)
+		if !strings.Contains(stderr, "deliver: git update-ref") {
+			t.Fatalf("watch did not explain interruption: %q", stderr)
+		}
+
+		if !cliJSON[client.ResumeResult](t, append(state, "resume", "--force")...).Resumed {
+			t.Fatal("resume did not report success")
+		}
+		next := d.submit(t, "after-resume", "Show that dispatch resumed")
+		d.awaitTask(t, next.ID, client.TaskAwaitingApproval)
+	})
+}
+func TestDoctorResolvesCodexExecutable(t *testing.T) {
+	executable := filepath.Join(t.TempDir(), "codex")
+	script := "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'codex-cli 9.9.9'\n"
+	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		path    string
+		binding map[string]string
+	}{
+		{name: "PATH", path: filepath.Dir(executable)},
+		{name: "absolute path", path: t.TempDir(), binding: map[string]string{agents.Codex: executable}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", tc.path)
+			root := t.TempDir()
+			path := writeDoctorManifest(t, root, agents.Codex, tc.binding)
+			if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestDoctorSkipsAdaptersWithoutVersion(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	root := t.TempDir()
+	path := writeDoctorManifest(t, root, agents.Fake, nil)
+	if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeDoctorManifest(t *testing.T, root, adapter string, binding map[string]string) string {
+	t.Helper()
+	return writeDoctorPolicyManifest(t, root, adapter, binding, "", false)
+}
+
+func writeDoctorPolicyManifest(t *testing.T, root, adapter string, binding map[string]string, access string, network bool) string {
+	t.Helper()
+	executables := ""
+	if binding != nil {
+		data, err := json.Marshal(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		executables = fmt.Sprintf(`"executables":%s,`, data)
+	}
+	data := fmt.Appendf(nil, `{
+		"apiVersion":"goworker/v1",
+		%s
+		"projects":{"repo":{"root":%q}},
+		"profiles":{"agent":{"adapter":%q,"access":%q,"network":%t}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"agent","type":"agent","profile":"agent"}]}}
+	}`, executables, root, adapter, access, network)
+	path := filepath.Join(root, "config.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDoctorReportsCodexAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name, login, want string
+	}{
+		{"authenticated", "exit 0", `"auth":"authenticated"`},
+		{"not authenticated", "exit 1", `"auth":"not authenticated"`},
+		{"unknown", "exit 2", `"auth":"unknown (`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executable := filepath.Join(t.TempDir(), "codex")
+			script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'codex-cli 9.9.9'; exit 0; }\n" +
+				"[ \"$1 $2\" = \"login status\" ] || exit 9\n" + tc.login + "\n"
+			if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if got := codexAuth(context.Background(), executable); !strings.HasPrefix(`"auth":"`+got+`"`, tc.want) {
+				t.Fatalf("auth = %q, want %s", got, tc.want)
+			}
+		})
+	}
+	if got := codexAuth(context.Background(), filepath.Join(t.TempDir(), "nope")); !strings.HasPrefix(got, "unknown (") {
+		t.Fatalf("missing executable: %q", got)
+	}
+}
+
+func TestClaudeAuthRow(t *testing.T) {
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "claude")
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	tests := []struct{ name, exe, auth string }{
+		{"logged in", write(`echo '{"loggedIn":true,"authMethod":"claude.ai","email":"x@y.z"}'`), "logged in (claude.ai)"},
+		{"logged out", write(`echo '{"loggedIn":false}'; exit 1`), "not logged in"},
+		{"unreadable", write(`echo nope`), "unknown"},
+		{"missing", "/nonexistent/claude", "unknown ("},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := claudeAuth(context.Background(), tc.exe)
+			if !strings.HasPrefix(got, tc.auth) {
+				t.Fatalf("auth = %q, want %q", got, tc.auth)
+			}
+			if strings.Contains(got, "x@y.z") {
+				t.Fatal("auth leaks the account")
+			}
+		})
+	}
+}
+
+func TestDoctorClaudeProfile(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "claude")
+	body := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.0 (Claude Code)'; else echo '{\"loggedIn\":false}'; exit 1; fi\n"
+	if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	path := writeDoctorManifest(t, root, claude.Name, map[string]string{claude.Name: exe})
+	out := captureStdout(t, func() {
+		if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, want := range []string{`"version":"2.1.0 (Claude Code)"`, `"auth":"not logged in"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("doctor output missing %s:\n%s", want, out)
+		}
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	return captureCLIStream(t, &os.Stdout, fn)
+}
+
+func captureCLIStream(t *testing.T, stream **os.File, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	old := *stream
+	*stream = w
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() { b, err := io.ReadAll(r); done <- result{b, err} }()
+	func() {
+		defer func() { *stream = old; w.Close() }()
+		fn()
+	}()
+	output := <-done
+	if output.err != nil {
+		t.Fatal(output.err)
+	}
+	return string(output.data)
+}
+
+func TestDoctorPrintsPolicyAndFlags(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "tool")
+	body := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '1.0.0'; else exit 1; fi\n"
+	if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		adapter, access string
+		network         bool
+		want            []string
+	}{
+		{agents.Codex, "edit_and_run", false, []string{`"access":"edit_and_run"`, `"network":"false"`, `"flags":"--sandbox workspace-write"`}},
+		{agents.Codex, "edit_and_run", true, []string{`"network":"true"`, `"flags":"--sandbox workspace-write -c sandbox_workspace_write.network_access=true"`}},
+		{claude.Name, "edit", false, []string{`"access":"edit"`, `--tools Read,Grep,Glob,Edit,Write`, `--disallowedTools Bash,NotebookEdit,WebFetch,WebSearch`}},
+		{agents.Fake, "edit", true, []string{`"access":"edit"`, `"network":"true"`, `"flags":""`}},
+	} {
+		t.Run(tc.adapter+"/"+tc.access, func(t *testing.T) {
+			root := t.TempDir()
+			path := writeDoctorPolicyManifest(t, root, tc.adapter, map[string]string{tc.adapter: exe}, tc.access, tc.network)
+			if tc.adapter == agents.Fake {
+				path = writeDoctorPolicyManifest(t, root, tc.adapter, nil, tc.access, tc.network)
+			}
+			out := captureStdout(t, func() {
+				if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
+					t.Fatal(err)
+				}
+			})
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("doctor output missing %s:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
+	root := t.TempDir()
+	counter := filepath.Join(root, "invocations")
+	exe := filepath.Join(root, "claude")
+	script := fmt.Sprintf("#!/bin/sh\necho x >> %q\nif [ \"$1\" = --version ]; then echo '2.1.0'; else echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'; fi\n", counter)
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifestData := fmt.Appendf(nil, `{
+		"apiVersion":"goworker/v1",
+		"executables":{"claude":%q},
+		"projects":{"repo":{"root":%q}},
+		"profiles":{
+			"implementer":{"adapter":"claude","access":"edit"},
+			"reviewer":{"adapter":"claude","access":"read_only"},
+			"tester":{"adapter":"claude","access":"edit_and_run"}
+		},
+		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"s","type":"agent","profile":"reviewer"}]}}
+	}`, exe, root)
+	manifestPath := filepath.Join(root, "config.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() {
+		if err := run(context.Background(), []string{"--state-dir", root, "doctor", manifestPath}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if got := len(strings.Split(strings.TrimSpace(out), "\n")); got != 3 {
+		t.Fatalf("doctor rows = %d, want 3:\n%s", got, out)
+	}
+	calls, err := os.ReadFile(counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := strings.Count(string(calls), "x"); got != 2 {
+		t.Fatalf("claude subprocess invocations = %d, want 2", got)
+	}
+}
+
+func TestServeExtraArgsAndOfflineCommandsWithoutStateDir(t *testing.T) {
+	if err := run(context.Background(), []string{"serve", "unexpected"}); cli.ExitStatus(err) != 2 || strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("serve extra args = %v (exit %d)", err, cli.ExitStatus(err))
+	}
+
+	t.Setenv("GOWORKER_STATE_DIR", "")
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	root := t.TempDir()
+	path := writeDoctorManifest(t, root, agents.Fake, nil)
+	_ = captureStdout(t, func() {
+		if err := run(context.Background(), []string{"config", "validate", path}); err != nil {
+			t.Fatalf("offline config validate without state dir failed: %v", err)
+		}
+		if err := run(context.Background(), []string{"doctor", path}); err != nil {
+			t.Fatalf("offline doctor without state dir failed: %v", err)
+		}
+	})
+}
+func TestApplyExpectCurrent(t *testing.T) {
+	repo := gitRepo(t, "go.mod")
+	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(repo, cli.DefaultManifestName)
+	ctx, c := startDaemon(t)
+
+	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != "none" {
+		t.Fatalf("currentRevision with no config = %q, %v", id, err)
+	}
+	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "current"}); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	first, err := c.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != first.ID {
+		t.Fatalf("currentRevision = %q, %v; want %q", id, err, first.ID)
+	}
+
+	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "rev_stale"})
+	var api *client.APIError
+	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
+		t.Fatalf("stale expect err = %v, want REVISION_CONFLICT", err)
+	}
+}
+
+func TestCurrentRevisionOnlyTreatsNotFoundAsNone(t *testing.T) {
+	ctx, c := startDaemon(t)
+
+	broken := client.New(filepath.Join(t.TempDir(), "missing.sock"))
+	if id, err := cli.CurrentRevision(ctx, broken); err == nil {
+		t.Fatalf("currentRevision on a dead socket = %q, nil; want an error", id)
+	}
+	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != "none" {
+		t.Fatalf("currentRevision = %q, %v; want none", id, err)
+	}
+}
+
+func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
+	repo := gitRepo(t, "go.mod")
+	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(repo, cli.DefaultManifestName)
+	ctx, c := startDaemon(t)
+	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "none"}); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(repo, "other.yaml")
+	changed := strings.Replace(string(data), "timeout: 24h", "timeout: 12h", 1)
+	if changed == string(data) {
+		t.Fatal("test manifest edit did not apply")
+	}
+	if err := os.WriteFile(other, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cli.AfterCurrentRevision = func() {} })
+	cli.AfterCurrentRevision = func() {
+		cli.AfterCurrentRevision = func() {}
+		if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", other, "--expect", "current", "--yes"}); err != nil {
+			t.Errorf("concurrent publish: %v", err)
+		}
+	}
+
+	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "current"})
+	var api *client.APIError
+	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
+		t.Fatalf("err = %v, want REVISION_CONFLICT", err)
+	}
+	if got := cli.ExitStatus(err); got != 4 {
+		t.Fatalf("exit status = %d, want 4", got)
+	}
+}
+
+func TestConfigDirectMCPWarnings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	data := `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":["server.read"]}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[{"name":"server","kind":"mcp","command":"/bin/server","protocol_version":"v1","mode":"direct","expose":["read"],"effect":false}]}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	warning := "direct MCP server server bypasses the broker: calls are not checked or audited by GoWorkerAI"
+	ctx, c := startDaemon(t)
+	for _, args := range [][]string{{"validate", path}, {"apply", path, "--expect", "none"}} {
+		var stdout, stderr string
+		stderr = captureCLIStream(t, &os.Stderr, func() {
+			stdout = captureStdout(t, func() {
+				if err := cli.ConfigCommand(ctx, manifestAdapters(), c, args); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+		var result map[string]any
+		if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+			t.Fatal(err)
+		}
+		warnings, ok := result["warnings"].([]any)
+		if !ok || len(warnings) != 1 || warnings[0] != warning || stderr != "warning: "+warning+"\n" {
+			t.Fatalf("%s: stdout %q stderr %q", args[0], stdout, stderr)
+		}
+		if args[0] == "validate" && result["valid"] != true {
+			t.Fatalf("result: %v", result)
+		}
+		if args[0] == "apply" && result["revision"] == "" {
+			t.Fatalf("result: %v", result)
+		}
+	}
+}
+func TestEvalGoldenCasesFail(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs Go tests in fixtures")
+	}
+	cases, err := eval.Cases("../../evals/cases")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) != 6 {
+		t.Fatalf("got %d cases", len(cases))
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			repo := filepath.Join(t.TempDir(), "repo")
+			if err := eval.CopyRepo(c, repo); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("go", "test", "./...")
+			cmd.Dir = repo
+			if output, err := cmd.CombinedOutput(); err == nil {
+				t.Fatalf("fixture unexpectedly passed: %s", output)
+			}
+		})
+	}
+}
+func TestEvalList(t *testing.T) {
+	var out bytes.Buffer
+	err := eval.Run(t.Context(), nil, "", manifestAdapters(), []string{"list", "--cases", "../../evals/cases"}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "comparison\nerror-check\nnil-map\noff-by-one\noverflow\nstring-trim\n"
+	if out.String() != want {
+		t.Fatalf("got %q", out.String())
+	}
+}
+func TestEvalRejectsApproval(t *testing.T) {
+	d := startDaemonTest(t)
+	d.publish(t, "none", "demo", "Fix it")
+	c := client.New(client.SocketPath(d.state))
+	defer c.CloseIdleConnections()
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "approval") {
+		t.Fatalf("got %v", err)
+	}
+}
+func TestEvalRefusesWhileWorkIsUnfinished(t *testing.T) {
+	d := startDaemonTest(t)
+	d.publish(t, "none", "demo", "Fix it")
+	c := client.New(client.SocketPath(d.state))
+	defer c.CloseIdleConnections()
+	if _, err := c.SubmitTask(t.Context(), client.SubmitTaskRequest{Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":"pending"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "idle hub") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestEvalRunFake(t *testing.T) {
+	d := startDaemonTest(t)
+	raw := d.manifest(t, "demo", "Fix it")
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	wf := cfg["workflows"].(map[string]any)["demo"].(map[string]any)
+	wf["steps"] = wf["steps"].([]any)[:2]
+	raw, _ = json.Marshal(cfg)
+	c := client.New(client.SocketPath(d.state))
+	defer c.CloseIdleConnections()
+	if _, err := c.PublishConfig(context.Background(), client.PublishConfigRequest{Expected: "none", Config: raw}); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(t.TempDir(), "result.jsonl")
+	var out bytes.Buffer
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases", "--out", report}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 6 {
+		t.Fatalf("got %d rows: %s", len(lines), data)
+	}
+	for _, line := range lines {
+		var row map[string]any
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"case", "check_pass", "fix_attempts", "tokens_in", "tokens_out", "cost_micro_usd", "wall_time_ms"} {
+			if _, ok := row[key]; !ok {
+				t.Fatalf("missing %s", key)
+			}
+		}
+		if row["check_pass"] != false {
+			t.Fatalf("fake unexpectedly fixed case: %s", line)
+		}
+	}
+	if !strings.Contains(out.String(), "TOTAL") {
+		t.Fatal(out.String())
+	}
+}
+
+func initAndLoad(t *testing.T, root string) workflows.Catalog {
+	t.Helper()
+	if err := cli.InitCommand(context.Background(), []string{"--dir", root}); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	cfg, err := manifest.Load(filepath.Join(root, cli.DefaultManifestName), manifestAdapters())
+	if err != nil {
+		t.Fatalf("generated manifest does not validate: %v", err)
+	}
+	return cfg
+}
+
+func TestInitDetectsEcosystems(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  []string
+	}{
+		{"node", []string{"package.json"}, []string{"npm", "test"}},
+		{"python pyproject", []string{"pyproject.toml"}, []string{"pytest"}},
+		{"python pytest.ini", []string{"pytest.ini"}, []string{"pytest"}},
+		{"rust", []string{"Cargo.toml"}, []string{"cargo", "test"}},
+		{"go", []string{"go.mod"}, []string{"go", "test", "./..."}},
+		{"placeholder", nil, cli.CheckPlaceholder},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gitRepo(t, tc.files...)
+			cfg := initAndLoad(t, root)
+			got := cfg.Projects[cli.ProjectID(root)].Check.Argv
+			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Fatalf("check argv = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitHostileDirectoryNames(t *testing.T) {
+	for _, name := range []string{
+		"my project", `it's "quoted"`, "a:b", "naïve-プロジェクト", "yes", "No", "null", "123", "~", "true", "#x", "- a", "{a}", "key: value",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Join(parent, name)
+			if err := os.Mkdir(root, 0o700); err != nil {
+				t.Skipf("filesystem rejects %q: %v", name, err)
+			}
+			if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v: %s", err, out)
+			}
+			cfg := initAndLoad(t, root)
+			id := cli.ProjectID(root)
+			project, ok := cfg.Projects[id]
+			if !ok || len(cfg.Projects) != 1 {
+				t.Fatalf("projects = %v, want only %q", cfg.Projects, id)
+			}
+			if project.Root != root {
+				t.Fatalf("root = %q, want %q", project.Root, root)
+			}
+			for wf, w := range cfg.Workflows {
+				if len(w.Projects) != 1 || w.Projects[0] != id {
+					t.Errorf("workflow %s projects = %v, want [%s]", wf, w.Projects, id)
+				}
+			}
+		})
+	}
+}
+
+func TestInitManifestMode(t *testing.T) {
+	root := gitRepo(t)
+	initAndLoad(t, root)
+	info, err := os.Stat(filepath.Join(root, cli.DefaultManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o644&^currentUmask(t) {
+		t.Fatalf("mode = %v, want 0644 under the process umask", got)
+	}
+}
+
+func currentUmask(t *testing.T) os.FileMode {
+	t.Helper()
+	probe := filepath.Join(t.TempDir(), "probe")
+	f, err := os.OpenFile(probe, os.O_CREATE|os.O_WRONLY, 0o777)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	info, err := os.Stat(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return 0o777 &^ info.Mode().Perm()
+}
+
+func TestInitForceReplacesAtomically(t *testing.T) {
+	root := gitRepo(t)
+	path := filepath.Join(root, cli.DefaultManifestName)
+	if err := os.WriteFile(path, []byte("mine"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(path)
+	if err := cli.InitCommand(context.Background(), []string{"--dir", root, "--force"}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Error("--force rewrote the file in place; want a rename of a new file")
+	}
+	if after.Mode().Perm() != before.Mode().Perm() {
+		t.Errorf("mode = %v, want preserved %v", after.Mode().Perm(), before.Mode().Perm())
+	}
+	if _, err := manifest.Load(path, manifestAdapters()); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(root)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "."+cli.DefaultManifestName) {
+			t.Errorf("temporary file left behind: %s", e.Name())
+		}
+	}
+}
+
+func TestInitForceRefusesSymlinkAndNonRegular(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, path string) (guard string)
+	}{
+		{"symlink to file", func(t *testing.T, path string) string {
+			target := filepath.Join(t.TempDir(), "elsewhere.yaml")
+			if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			return target
+		}},
+		{"dangling symlink", func(t *testing.T, path string) string {
+			target := filepath.Join(t.TempDir(), "missing.yaml")
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			return target
+		}},
+		{"directory", func(t *testing.T, path string) string {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return ""
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gitRepo(t)
+			path := filepath.Join(root, cli.DefaultManifestName)
+			guard := tc.setup(t, path)
+			err := cli.InitCommand(context.Background(), []string{"--dir", root, "--force"})
+			var ee cli.ExitError
+			if !errors.As(err, &ee) || ee.Code != 2 {
+				t.Fatalf("err = %v, want usage error", err)
+			}
+			if got, err := os.ReadFile(guard); guard != "" && err == nil && strings.Contains(string(got), "apiVersion") {
+				t.Fatalf("symlink target was written: %q", got)
+			}
+			if info, err := os.Lstat(path); err != nil || info.Mode().IsRegular() {
+				t.Fatalf("path was replaced: %v, %v", info, err)
+			}
+		})
+	}
+}
+
+func TestInitWithoutForceKeepsExclusiveCreate(t *testing.T) {
+	root := gitRepo(t)
+	target := filepath.Join(t.TempDir(), "elsewhere.yaml")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, cli.DefaultManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	err := cli.InitCommand(context.Background(), []string{"--dir", root})
+	var ee cli.ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err = %v, want already exists", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "keep" {
+		t.Fatalf("target changed: %q", got)
+	}
+}
+
+func TestInitGitDetectionErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+	notRepo := t.TempDir()
+	file := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		dir  string
+		want string
+		deny string
+	}{
+		{"missing directory", missing, "directory " + missing, "not inside a Git repository"},
+		{"not a directory", file, "is not a directory", "not inside a Git repository"},
+		{"not a repository", notRepo, "not inside a Git repository", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(tc.dir))
+			err := cli.InitCommand(context.Background(), []string{"--dir", tc.dir})
+			var ee cli.ExitError
+			if !errors.As(err, &ee) || ee.Code != 2 {
+				t.Fatalf("err = %v, want exit 2", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) || (tc.deny != "" && strings.Contains(err.Error(), tc.deny)) {
+				t.Fatalf("err = %q, want %q without %q", err, tc.want, tc.deny)
+			}
+		})
+	}
+}
+
+func TestGitRootIncludesGitStderr(t *testing.T) {
+	_, err := cli.GitRoot(context.Background(), t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
+		t.Fatalf("err = %v, want git's own message", err)
+	}
+}
+func gitRepo(t *testing.T, files ...string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(root, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestDetectCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		files    []string
+		want     string
+		detected bool
+	}{
+		{"go", []string{"go.mod"}, "go test ./...", true},
+		{"node", []string{"package.json"}, "npm test", true},
+		{"pyproject", []string{"pyproject.toml"}, "pytest", true},
+		{"pytest.ini", []string{"pytest.ini"}, "pytest", true},
+		{"cargo", []string{"Cargo.toml"}, "cargo test", true},
+		{"go wins", []string{"package.json", "go.mod"}, "go test ./...", true},
+		{"unknown", nil, "sh", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, f := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			argv, detected := cli.DetectCheck(dir)
+			if detected != tc.detected || !strings.HasPrefix(strings.Join(argv, " "), tc.want) {
+				t.Fatalf("detectCheck = %v, %v", argv, detected)
+			}
+		})
+	}
+}
+
+func TestProjectID(t *testing.T) {
+	for in, want := range map[string]string{
+		"/work/my repo": "my-repo", "/work/api": "api", "/work/_x_": "x", "/": "project", "/w/001": "project-001", "/w/Yes": "project-Yes",
+	} {
+		if got := cli.ProjectID(in); got != want {
+			t.Errorf("cli.ProjectID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestInitWritesValidManifest(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+	}{{"go", []string{"go.mod"}}, {"placeholder", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gitRepo(t, tc.files...)
+			sub := filepath.Join(root, "pkg")
+			if err := os.Mkdir(sub, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := cli.InitCommand(context.Background(), []string{"--dir", sub}); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := manifest.Load(filepath.Join(root, cli.DefaultManifestName), manifestAdapters())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Workflows) != 3 || cfg.Projects[cli.ProjectID(root)].Root != root {
+				t.Fatalf("unexpected config: %+v", cfg)
+			}
+			for _, name := range []string{"fix-issue", "write-tests", "review-only"} {
+				if _, ok := cfg.Workflows[name]; !ok {
+					t.Errorf("missing workflow %s", name)
+				}
+			}
+		})
+	}
+}
+
+func TestInitDoesNotOverwriteWithoutForce(t *testing.T) {
+	root := gitRepo(t)
+	path := filepath.Join(root, cli.DefaultManifestName)
+	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := cli.InitCommand(context.Background(), []string{"--dir", root})
+	var ee cli.ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 {
+		t.Fatalf("err = %v, want usage error", err)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "mine" {
+		t.Fatalf("manifest was overwritten: %q", got)
+	}
+	if err := cli.InitCommand(context.Background(), []string{"--dir", root, "--force"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Contains(got, []byte("apiVersion")) {
+		t.Fatalf("--force did not rewrite: %q", got)
+	}
+}
+
+func TestInitRejectsNonRepoAndExtraArgs(t *testing.T) {
+	for _, args := range [][]string{{"--dir", t.TempDir()}, {"extra"}, {"--bogus"}} {
+		var ee cli.ExitError
+		if err := cli.InitCommand(context.Background(), args); !errors.As(err, &ee) || ee.Code != 2 {
+			t.Errorf("args %v: err = %v, want exit 2", args, err)
+		}
+	}
+}
+
+func TestExamplesValidate(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "examples", "*.yaml"))
+	if err != nil || len(files) != 3 {
+		t.Fatalf("examples = %v, %v", files, err)
+	}
+	for _, f := range files {
+		if _, err := manifest.Load(f, manifestAdapters()); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+}
+
+func TestPrintDecisionHints(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		globals string
+		want    []string
+	}{
+		{"default daemon", "", []string{"goworker approve a_1 --hash abc123", `goworker reject a_1 --reason "..."`}},
+		{"explicit state dir", "--state-dir /s/dir ", []string{
+			"goworker --state-dir /s/dir approve a_1 --hash abc123",
+			`goworker --state-dir /s/dir reject a_1 --reason "..."`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			cli.PrintDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, tc.globals)
+			for _, want := range tc.want {
+				if !strings.Contains(buf.String(), want) {
+					t.Errorf("hints missing %q: %s", want, buf.String())
+				}
+			}
+		})
+	}
+}
+
+func TestGlobalArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"not passed", nil, ""},
+		{"plain", []string{"--state-dir", "/var/gw"}, "--state-dir /var/gw "},
+		{"spaces and quote", []string{"--state-dir", "/a b/it's"}, `--state-dir '/a b/it'\''s' `},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			flags := flag.NewFlagSet("goworker", flag.ContinueOnError)
+			flags.String("state-dir", "", "")
+			if err := flags.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			state := "/default"
+			if len(tc.args) == 2 {
+				state = tc.args[1]
+			}
+			if got := globalArgs(flags, state); got != tc.want {
+				t.Fatalf("globalArgs = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+func TestRecoveryCLI(t *testing.T) {
+	state, err := os.MkdirTemp("", "gwr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	listener, err := net.Listen("unix", filepath.Join(state, "hub.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan string, 10)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(client.Recovery{ProcessGroup: "unknown"})
+		case r.URL.Path == "/resume":
+			_ = json.NewEncoder(w).Encode(client.ResumeResult{Resumed: true})
+		default:
+			_ = json.NewEncoder(w).Encode(client.RecoveryResult{Accepted: true, TaskID: "t_0002"})
+		}
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	for _, action := range []string{"show", "discard", "keep", "retry"} {
+		t.Run(action, func(t *testing.T) {
+			stdout, _ := cliProcess(t, 0, "--state-dir", state, "recover", action, "t_0001")
+			if !json.Valid([]byte(stdout)) {
+				t.Fatalf("invalid JSON: %q", stdout)
+			}
+			method, suffix := "POST", "/"+action
+			if action == "show" {
+				method, suffix = "GET", ""
+			}
+			if got := <-seen; got != method+" /tasks/t_0001/recovery"+suffix {
+				t.Fatalf("request = %q", got)
+			}
+		})
+	}
+	_, _ = cliProcess(t, 0, "--state-dir", state, "resume", "--force")
+	if got := <-seen; got != "POST /resume?force=true" {
+		t.Fatalf("force request = %q", got)
+	}
+	for _, args := range [][]string{{"recover"}, {"recover", "show"}, {"recover", "other", "t_1"}, {"recover", "keep", "t_1", "extra"}, {"resume", "--force", "extra"}} {
+		_, stderr := cliProcess(t, 2, append([]string{"--state-dir", state}, args...)...)
+		if !strings.Contains(stderr, "usage") && !strings.Contains(stderr, "invalid arguments") {
+			t.Fatalf("stderr = %q", stderr)
+		}
+	}
+}
+func TestRequestChangesUsageErrors(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.txt")
+	large := filepath.Join(dir, "large.txt")
+	if err := os.WriteFile(empty, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(large, []byte(strings.Repeat("x", tasks.MaxFeedbackBytes+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const hint = "usage: goworker request-changes ID --hash HASH"
+	for _, tt := range []struct {
+		name string
+		args []string
+		hint string
+	}{
+		{"no id", []string{"request-changes"}, hint},
+		{"no hash", []string{"request-changes", "ap_0001", "--feedback", "x"}, hint},
+		{"no feedback", []string{"request-changes", "ap_0001", "--hash", "h"}, hint},
+		{"both feedback sources", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback", "x", "--feedback-file", empty}, hint},
+		{"extra argument", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback", "x", "more"}, hint},
+		{"blank feedback", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback", "  "}, "must not be empty"},
+		{"blank file", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback-file", empty}, "must not be empty"},
+		{"large file", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback-file", large}, "at most 8192 bytes"},
+		{"missing file", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback-file", filepath.Join(dir, "absent")}, "absent"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			requireCLIFailure(t, 2, tt.hint, append([]string{"--state-dir", dir}, tt.args...)...)
+		})
+	}
+}
+
+func TestPrintDecisionHintsShowsRevisions(t *testing.T) {
+	var out strings.Builder
+	cli.PrintDecisionHints(&out, client.Approval{ID: "a_1", Hash: "abc", Revisions: 1, MaxRevisions: 2}, "--state-dir /s ")
+	for _, want := range []string{
+		"revisions: 1 of 2 requested",
+		`changes: goworker --state-dir /s request-changes a_1 --hash abc --feedback "..."`,
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("hints = %q, missing %q", out.String(), want)
+		}
+	}
+	out.Reset()
+	cli.PrintDecisionHints(&out, client.Approval{ID: "a_1", Hash: "abc", Revisions: 2, MaxRevisions: 2}, "")
+	if !strings.Contains(out.String(), "revisions: 2 of 2 requested") || strings.Contains(out.String(), "request-changes") {
+		t.Errorf("hints at the limit = %q", out.String())
+	}
+}
+
+func (d *daemonTestClient) nextPending(t *testing.T, prior string) client.Approval {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var approvals []client.Approval
+		d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &approvals)
+		if len(approvals) == 1 && approvals[0].ID != prior {
+			return approvals[0]
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("no approval after %s", prior)
+	return client.Approval{}
+}
+
+func TestCLIRequestChangesFlow(t *testing.T) {
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	d.check = []string{"/bin/sh", "-c", "echo changed > result.txt"}
+	d.publish(t, "none", "demo", "Implement the request.")
+	task := d.submit(t, "changes", "Review this request")
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	first := d.pendingApproval(t, task.ID)
+	if first.Revisions != 0 || first.MaxRevisions != 2 {
+		t.Fatalf("first approval = %+v", first)
+	}
+
+	_, stderr := cliSuccess(t, append(state, "approvals", "show", first.ID)...)
+	requireCLIHints(t, stderr,
+		"revisions: 0 of 2 requested",
+		"changes: goworker --state-dir "+cli.ShellQuote(d.state)+" request-changes "+first.ID+" --hash "+first.Hash+" --feedback \"...\"")
+	requireCLIFailure(t, 4, "EVIDENCE_CHANGED", append(state, "request-changes", first.ID, "--hash", "stale", "--feedback", "x")...)
+	if !cliJSON[client.Acceptance](t, append(state, "request-changes", first.ID, "--hash", first.Hash, "--feedback", "Rename the helper")...).Accepted {
+		t.Fatal("request-changes did not report acceptance")
+	}
+
+	second := d.nextPending(t, first.ID)
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	if second.Revisions != 1 || second.MaxRevisions != 2 {
+		t.Fatalf("second approval = %+v", second)
+	}
+	var stored client.Approval
+	d.call(t, http.MethodGet, "/approvals/"+first.ID, nil, http.StatusOK, &stored)
+	if stored.State != client.ApprovalChangesRequested || stored.Feedback != "Rename the helper" {
+		t.Fatalf("first approval after the request = %+v", stored)
+	}
+
+	feedback := filepath.Join(d.repo, "feedback.txt")
+	writeCLIFixture(t, feedback, []byte("Add a test.\n"))
+	if !cliJSON[client.Acceptance](t, append(state, "request-changes", second.ID, "--hash", second.Hash, "--feedback-file", feedback)...).Accepted {
+		t.Fatal("request-changes with a file did not report acceptance")
+	}
+	third := d.nextPending(t, second.ID)
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+
+	requireCLIFailure(t, 4, "REVISION_LIMIT", append(state, "request-changes", third.ID, "--hash", third.Hash, "--feedback", "Once more")...)
+	if still := d.pendingApproval(t, task.ID); still.ID != third.ID || still.Revisions != 2 {
+		t.Fatalf("approval after the refusal = %+v", still)
+	}
+	if !cliJSON[client.Acceptance](t, append(state, "approve", third.ID, "--hash", third.Hash)...).Accepted {
+		t.Fatal("approve did not report acceptance")
+	}
+	d.awaitTask(t, task.ID, client.TaskSucceeded)
+}
+
+func TestRequestChangesLegacyApproveBodyStillWorks(t *testing.T) {
+	d := startDaemonTest(t)
+	d.check = []string{"/bin/sh", "-c", "echo changed > result.txt"}
+	d.publish(t, "none", "demo", "Implement the request.")
+	task := d.submit(t, "legacy", "Review this request")
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	approval := d.pendingApproval(t, task.ID)
+	d.call(t, http.MethodPost, "/approvals/"+approval.ID, map[string]any{
+		"approve": true, "decision": "request_changes", "hash": approval.Hash, "feedback": "x",
+	}, http.StatusBadRequest, nil)
+	d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+	d.awaitTask(t, task.ID, client.TaskSucceeded)
+}
+
+func TestReadFeedbackFromStdin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "in.txt")
+	writeCLIFixture(t, path, []byte("from stdin\n"))
+	stdin, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	original := os.Stdin
+	defer func() { os.Stdin = original }()
+	os.Stdin = stdin
+	got, err := cli.ReadFeedback("-")
+	if err != nil || got != "from stdin\n" {
+		t.Fatalf("cli.ReadFeedback(-) = %q, %v", got, err)
+	}
+}
+func TestStorageInvalidArguments(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"storage"},
+		{"storage", "bogus"},
+		{"storage", "stats", "extra"},
+		{"storage", "prune", "extra"},
+		{"storage", "prune", "--older-than", "not-a-duration"},
+		{"storage", "prune", "--older-than", "-1h"},
+		{"storage", "prune", "--max-bytes", "-5"},
+		{"storage", "prune", "--max-bytes", "abc"},
+		{"storage", "prune", "--bogus"},
+	} {
+		requireCLIFailure(t, 2, "usage: goworker storage", append([]string{"--state-dir", dir}, args...)...)
+	}
+}
+
+func TestStorageStatsAndPruneCLI(t *testing.T) {
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	d.check = []string{"/bin/sh", "-c", "echo changed > result.txt"}
+	d.publish(t, "none", "demo", "Implement the request.")
+
+	task := d.submit(t, "prune-cli", "Create artifact files")
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	cliJSON[client.Acceptance](t, append(state, "cancel", task.ID)...)
+	d.awaitTask(t, task.ID, client.TaskCancelled)
+
+	taskDir := filepath.Join(d.state, "artifacts", task.ID)
+	oldTime := time.Now().Add(-48 * time.Hour)
+	entries, err := os.ReadDir(taskDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			p := filepath.Join(taskDir, e.Name())
+			if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	stats := cliJSON[client.StorageStats](t, append(state, "storage", "stats")...)
+	if stats.FileCount == 0 || stats.EligibleBytes == 0 || stats.TotalBytes != stats.EligibleBytes || stats.ProtectedBytes != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+
+	dry := cliJSON[client.PruneResult](t, append(state, "storage", "prune", "--older-than", "24h", "--dry-run")...)
+	if !dry.DryRun || dry.PrunedCount != stats.FileCount || dry.PrunedBytes != stats.EligibleBytes {
+		t.Fatalf("dry prune = %+v", dry)
+	}
+
+	pruned := cliJSON[client.PruneResult](t, append(state, "storage", "prune", "--older-than", "24h")...)
+	if pruned.DryRun || pruned.PrunedCount != stats.FileCount || pruned.RemainingBytes != 0 {
+		t.Fatalf("prune = %+v", pruned)
+	}
+
+	after := cliJSON[client.StorageStats](t, append(state, "storage", "stats")...)
+	if after.FileCount != 0 || after.TotalBytes != 0 {
+		t.Fatalf("stats after prune = %+v", after)
+	}
+}
+func i64(v int64) *int64 { return &v }
+
+func TestTeamTableGolden(t *testing.T) {
+	resp := client.TeamResponse{
+		Members: []client.TeamMember{
+			{
+				Name:        "ada",
+				Role:        "Engineer",
+				Description: "Implements requested changes.",
+				Profile:     "dev",
+				Adapter:     "claude",
+				Model:       "sonnet",
+				Access:      "edit_and_run",
+				Network:     false,
+				Tools:       []string{"task.status"},
+				MCP:         []string{"docs"},
+				Skills:      []string{"review"},
+				Usage7d:     client.TeamUsage{TokensIn: i64(1200), TokensOut: i64(340), CostMicroUSD: i64(5000)},
+			},
+			{
+				Name:        "zoe",
+				Role:        "Observer",
+				Description: "Watches checks and summarizes.",
+				Profile:     "ops",
+				Adapter:     "fake",
+				Model:       "",
+				Access:      "read_only",
+				Network:     true,
+				Tools:       []string{},
+				MCP:         []string{},
+				Skills:      []string{},
+			},
+		},
+	}
+	got := cli.FormatTeamTable(resp)
+	wantBytes, err := os.ReadFile(filepath.Join("testdata", "team_table.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(wantBytes) {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, string(wantBytes))
+	}
+}
+
+func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
+	stateDir, err := os.MkdirTemp("/tmp", "gwt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	socketPath := client.SocketPath(stateDir)
+	db, err := sqlite.Open(filepath.Join(stateDir, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	listener, err := listenControlSocket(socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+
+	agent := liveAgent{started: make(chan agents.Step, 1), release: make(chan struct{})}
+	h := hub.New(hub.Deps{
+		StateDir:   stateDir,
+		SocketPath: socketPath,
+		Store:      db,
+		Workspace:  testWS{},
+		Specs:      manifest.Adapters{{Name: agents.Fake}},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return agent, nil
+		},
+		NewBroker: func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
+			return tools.New(c, map[string]tools.Runner{}, a)
+		},
+	})
+	srv := &http.Server{Handler: api.NewHandler(h, db)}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	<-h.Ready()
+
+	manifestJSON := []byte(`{
+		"apiVersion": "goworker/v1",
+		"projects": {"proj": {"root": "/tmp/proj"}},
+		"tools": [{"name": "task.status", "kind": "hub"}],
+		"profiles": {"member": {"adapter": "fake", "access": "read_only", "tools": ["task.status"]}},
+		"team": {"ada": {"profile": "member", "role": "Engineer", "description": "Implements changes."}},
+		"workflows": {"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "member"}]}}
+	}`)
+	rev, err := h.Publish(ctx, manifestJSON, "none", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := client.New(socketPath)
+	t.Cleanup(c.CloseIdleConnections)
+	var tableBuf bytes.Buffer
+	if err := cli.TeamCommand(ctx, c, nil, &tableBuf); err != nil {
+		t.Fatalf("teamCommand: %v", err)
+	}
+	if !strings.Contains(tableBuf.String(), "NAME") || !strings.Contains(tableBuf.String(), "ada") || !strings.Contains(tableBuf.String(), "task.status") {
+		t.Fatalf("unexpected team table:\n%s", tableBuf.String())
+	}
+
+	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature}); err != nil {
+		t.Fatal(err)
+	}
+	var step agents.Step
+	select {
+	case step = <-agent.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent step did not start")
+	}
+	defer close(agent.release)
+
+	var tokenFile string
+	for _, entry := range step.Env {
+		if v, ok := strings.CutPrefix(entry, "GOWORKER_AGENT_TOKEN_FILE="); ok {
+			tokenFile = v
+		}
+	}
+	t.Setenv("GOWORKER_SOCKET", socketPath)
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", tokenFile)
+
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	runErr := agentmcp.Run(ctx, []string{"team"})
+	_ = w.Close()
+	os.Stdout = old
+	var agentBuf bytes.Buffer
+	_, _ = agentBuf.ReadFrom(r)
+	_ = r.Close()
+	if runErr != nil {
+		t.Fatalf("agent team: %v", runErr)
+	}
+
+	var parsed struct {
+		Members []map[string]any `json:"members"`
+	}
+	if err := json.Unmarshal(agentBuf.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid agent team json: %v\n%s", err, agentBuf.String())
+	}
+	if len(parsed.Members) != 1 {
+		t.Fatalf("members = %d, want 1", len(parsed.Members))
+	}
+	keys := make([]string, 0, len(parsed.Members[0]))
+	for k := range parsed.Members[0] {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	want := []string{"description", "name", "role"}
+	if !slices.Equal(keys, want) {
+		t.Fatalf("agent team keys = %v, want %v", keys, want)
+	}
+}
+
+func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
+	cfg, err := manifest.Parse([]byte(`{
+  "apiVersion": "goworker/v1",
+  "projects": {"p": {"root": "/srv/p", "check": {"argv": ["/usr/bin/true"]}}},
+  "profiles": {"a": {"adapter": "fake", "instructions": "x"}},
+  "workflows": {"w": {"projects": ["p"], "steps": [{"id": "s", "type": "agent", "profile": "a"}]}}
+}`), manifestAdapters())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ got, want time.Duration }{
+		"profile":  {cfg.Profiles["a"].Timeout, manifest.DefaultProfileTimeout},
+		"check":    {cfg.Projects["p"].Check.Timeout, manifest.DefaultCheckTimeout},
+		"approval": {cfg.ApprovalTimeout, manifest.DefaultApprovalTimeout},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s timeout = %s, want %s", name, tc.got, tc.want)
+		}
+	}
+}
+func TestUsageInvalidArguments(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"usage", "extra"}, {"usage", "--days", "-1"}, {"usage", "--days", "x"}, {"usage", "--bogus"}} {
+		requireCLIFailure(t, 2, "usage: goworker usage [--days N]", append([]string{"--state-dir", dir}, args...)...)
+	}
+}
+
+func TestUsageReportsAttemptsAndKeepsUnknownDistinct(t *testing.T) {
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	d.check = []string{"/bin/sh", "-c", "echo changed > result.txt"}
+	d.publish(t, "none", "demo", "Implement the request.")
+
+	task := d.submit(t, "known", "Report usage")
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	cliJSON[client.Acceptance](t, append(state, "cancel", task.ID)...)
+	d.awaitTask(t, task.ID, client.TaskCancelled)
+
+	d.stop()
+	store, err := sqlite.Open(filepath.Join(d.state, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := store.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Submit(t.Context(), revision.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: testSignature}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.Claim(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordStepUsage(t.Context(), claimed.ID, claimed.AttemptID, storage.StepUsage{
+		Step: 0, StepID: "implement", Member: "fake", Profile: "fake", Provider: "fake", StartedAt: time.Now(), Duration: time.Second,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Finish(t.Context(), claimed.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d.start(t)
+
+	report := cliJSON[client.UsageReport](t, append(state, "usage", "--days", "3")...)
+	if report.Days != 3 || len(report.Attempts) != 2 || len(report.Totals) != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	known, unknown := report.Attempts[0], report.Attempts[1]
+	if known.TaskID != task.ID || known.Attempt != 1 || known.TokensIn == nil || *known.TokensIn <= 0 || known.CostMicroUSD != nil {
+		t.Errorf("known attempt = %+v", known)
+	}
+	if unknown.TaskID != claimed.ID || unknown.TokensIn != nil || unknown.TokensOut != nil || unknown.CostMicroUSD != nil {
+		t.Errorf("unknown attempt = %+v", unknown)
+	}
+	total := report.Totals[0]
+	if total.Attempts != 2 || total.UnknownAttempts != 1 || total.UnknownCostAttempts != 2 || total.TokensIn != *known.TokensIn ||
+		total.Profile != "fake" || total.Provider != "fake" || total.Day != known.StartedAt.UTC().Format(time.DateOnly) {
+		t.Errorf("totals = %+v", total)
+	}
+	if def := cliJSON[client.UsageReport](t, append(state, "usage")...); def.Days != 7 || len(def.Attempts) != 2 {
+		t.Errorf("default report = %+v", def)
+	}
+}
+func TestWatchTerminalExitCodes(t *testing.T) {
+	for status, want := range map[client.TaskStatus]int{
+		client.TaskSucceeded:   0,
+		client.TaskFailed:      10,
+		client.TaskCancelled:   11,
+		client.TaskInterrupted: 12,
+	} {
+		err := cli.WatchResult(client.Task{Status: status, Reason: "test reason"})
+		got := 0
+		if err != nil {
+			got = cli.ExitStatus(err)
+		}
+		if got != want {
+			t.Errorf("%s exit code = %d, want %d", status, got, want)
+		}
+		if err != nil && err.Error() != "test reason" {
+			t.Errorf("%s error = %v", status, err)
+		}
+	}
+}
+
+func TestWatchPrintsContinuationEvents(t *testing.T) {
+	state, err := os.MkdirTemp("/tmp", "gw-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	listener, err := net.Listen("unix", client.SocketPath(state))
+	if err != nil {
+		t.Skipf("cannot listen on a Unix socket: %v", err)
+	}
+	id := "t_0001"
+	data := `{"step":"implement","profile":"dev","provider":"fake","ordinal":1,"fix_attempt":0,"previous_log":"artifacts/t_0001/implement.log"}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(client.EventsPage{Next: 2, Events: []client.Event{
+			{Seq: 1, TaskID: &id, Kind: "step_continued", Step: 0, Data: json.RawMessage(data)},
+			{Seq: 2, TaskID: &id, Kind: "failed", Step: 0, Data: json.RawMessage(`{}`)},
+		}})
+	})
+	mux.HandleFunc("/tasks/"+id, func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(client.Task{ID: id, Status: client.TaskFailed, Reason: "continuation_limit_reached: step implement"})
+	})
+	server := &http.Server{Handler: mux}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var runErr error
+	output := captureStdout(t, func() { runErr = run(ctx, []string{"--state-dir", state, "watch", id}) })
+	if cli.ExitStatus(runErr) != 10 {
+		t.Fatalf("watch error = %v", runErr)
+	}
+	first, _, _ := strings.Cut(output, "\n")
+	var event client.Event
+	if err := json.Unmarshal([]byte(first), &event); err != nil || event.Kind != "step_continued" || string(event.Data) != data {
+		t.Fatalf("first watch line = %q (%v)", first, err)
+	}
+}
