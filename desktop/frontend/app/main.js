@@ -1,32 +1,30 @@
 "use strict";
 
-const tabNames = ["home", "team", "workflows", "settings"];
+const tabNames = ["cockpit", "work", "team", "workflows"];
 
 function setTab(next) {
-  activeTab = tabNames.includes(next) ? next : "home";
+  activeTab = tabNames.includes(next) ? next : "cockpit";
   for (const name of tabNames) {
     $("tab-" + name).setAttribute("aria-selected", String(activeTab === name));
     $("panel-" + name).hidden = activeTab !== name;
   }
   if (activeTab === "team") loadTeam();
   if (activeTab === "workflows") loadWorkflows();
-  if (activeTab === "settings") loadUsage(true);
+  if (activeTab === "work" && currentSnapshot) renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
 }
+
+// a / c / r start a decision on the open approval; each one still asks for confirmation.
+const decisionShortcuts = { a: "approve", c: "changes", r: "reject" };
 
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (activeTab !== "home" || document.querySelector("dialog[open]")) return;
+  if (activeTab !== "work" || document.querySelector("dialog[open]")) return;
   const tag = event.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
-  if ((event.key === "c" || event.key === "C") && GoWorkerLogic.canRequestChanges(activeApproval)) {
-    const form = $("request-changes-form");
-    const input = $("approval-changes-feedback");
-    if (!form || !input) return;
-    event.preventDefault();
-    changesFormOpen = true;
-    form.hidden = false;
-    input.focus();
-  }
+  const mode = decisionShortcuts[event.key.toLowerCase()];
+  if (!mode || activeApproval?.state !== "pending") return;
+  event.preventDefault();
+  openDecisionMode(mode);
 });
 
 initOnboardingView();
@@ -53,13 +51,23 @@ for (const [idx, name] of tabNames.entries()) {
 let newTaskOpener = null;
 $("new-task-button").onclick = () => {
   newTaskOpener = $("new-task-button");
-  $("new-task-dialog").showModal();
+  openNewTask();
 };
 $("dialog-close").onclick = () => $("new-task-dialog").close();
 $("new-task-dialog").addEventListener("close", () => {
   if (newTaskOpener?.isConnected) newTaskOpener.focus();
   newTaskOpener = null;
 });
+
+$("settings-button").onclick = openSettings;
+$("settings-close").onclick = () => $("settings-drawer").close();
+$("usage-close").onclick = () => $("usage-dialog").close();
+for (const id of ["settings-drawer", "usage-dialog"]) {
+  // A click on the backdrop closes the panel.
+  $(id).addEventListener("click", (event) => {
+    if (event.target === $(id)) $(id).close();
+  });
+}
 
 // Language changes redraw everything from the cached snapshot and events without a reload.
 onLanguageChange(() => {
@@ -73,7 +81,7 @@ onLanguageChange(() => {
   setFeedback("");
   $("submit-feedback").textContent = "";
   renderConnection();
-  renderUsageStrip(currentUsage);
+  if ($("usage-dialog").open) renderUsageDialog();
   renderCockpit();
   refreshOnboardingLanguage();
   refreshTeamLanguage();

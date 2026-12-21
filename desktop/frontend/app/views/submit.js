@@ -4,9 +4,15 @@ function randomKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// "Ask the team" sends one brief to the coordinator flow; "Advanced" is the explicit workflow form.
+let submitMode = "ask";
+let askTarget = null;
+let askKey = "";
+
 function renderSubmitForm(snapshot) {
   const workflows = snapshot.workflows ?? {};
   const key = JSON.stringify(workflows);
+  refreshAskTarget();
   if (catalogKey === key) return;
   catalogKey = key;
   const form = $("submit-form");
@@ -17,8 +23,8 @@ function renderSubmitForm(snapshot) {
   const previous = workflow.value;
   workflow.replaceChildren(...ids.map((id) => option(id)));
   if (ids.includes(previous)) workflow.value = previous;
-  form.hidden = !ids.length;
   $("submit-empty").hidden = ids.length > 0;
+  applySubmitMode();
   if (!ids.length) return;
   if (!idempotency.value) idempotency.value = randomKey();
 
@@ -30,7 +36,7 @@ function renderSubmitForm(snapshot) {
     if (selected.projects.includes(previousProject)) project.value = previousProject;
     const inputs = $("submit-inputs");
     inputs.replaceChildren();
-    fields = Object.entries(selected.inputs ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, schema]) => {
+    fields = GoWorkerLogic.sortInputs(Object.entries(selected.inputs ?? {})).map(([name, schema]) => {
       const choices = schema.enum ?? (schema.type === "boolean" ? ["true", "false"] : []);
       const control = element(choices.length ? "select" : schema.type === "string" ? "textarea" : "input");
       if (choices.length) {
@@ -42,7 +48,8 @@ function renderSubmitForm(snapshot) {
         control.rows = 2;
       }
       control.required = schema.required;
-      const labelText = element("span", "", schema.required ? t("submit.field_required", { name }) : name);
+      const shown = inputLabelText(name);
+      const labelText = element("span", "", schema.required ? t("submit.field_required", { name: shown }) : shown);
       const fieldLabel = element("label", "form-field");
       fieldLabel.append(labelText, control);
       if (schema.max_bytes) fieldLabel.append(element("small", "", t("submit.max_bytes", { count: formatNumber(schema.max_bytes) })));
@@ -70,31 +77,116 @@ function renderSubmitForm(snapshot) {
         return;
       }
     }
-    // Keep integer values exact, including values larger than Number can hold.
-    const requestBody = JSON.stringify({ workflow: workflow.value, project: project.value, key: idempotency.value });
-    const body = `${requestBody.slice(0, -1)},"inputs":{${entries.join(",")}}}`;
-    button.disabled = true;
-    try {
-      const task = await request("./tasks", post(body));
-      feedback.textContent = task.deduplicated ? t("submit.deduplicated", { id: task.id }) : t("submit.submitted", { id: task.id });
-      $("new-task-dialog").close();
-      setFeedback(feedback.textContent, "green");
-      idempotency.value = randomKey();
-      if (currentSnapshot.tasks.some((item) => item.id === task.id)) selectTask(task.id, false);
-      else submittedTaskId = task.id;
-    } catch (error) {
-      const problem = error.payload;
-      const detail = has(`errors.${problem?.code}`) ? t(`errors.${problem.code}`) : problem?.message;
-      feedback.textContent = problem
-        ? [problem.code, problem.path && t("submit.at", { path: problem.path }), detail && `— ${detail}`].filter(Boolean).join(" ")
-        : t("errors.backend_unreachable");
-      const field = fields.find(({ name }) => `inputs.${name}` === problem?.path);
-      if (field) field.control.focus();
-    } finally {
-      button.disabled = false;
-    }
+    await postTask({ workflow: workflow.value, project: project.value, key: idempotency.value, entries, feedback, button, fields,
+      renewKey: () => { idempotency.value = randomKey(); } });
   };
 }
+
+// postTask submits a task and reports the daemon's answer next to the form that sent it.
+async function postTask({ workflow, project, key, entries, feedback, button, fields, renewKey }) {
+  // Keep integer values exact, including values larger than Number can hold.
+  const requestBody = JSON.stringify({ workflow, project, key });
+  const body = `${requestBody.slice(0, -1)},"inputs":{${entries.join(",")}}}`;
+  button.disabled = true;
+  try {
+    const task = await request("./tasks", post(body));
+    feedback.textContent = task.deduplicated ? t("submit.deduplicated", { id: task.id }) : t("submit.submitted", { id: task.id });
+    $("new-task-dialog").close();
+    setFeedback(feedback.textContent, "green");
+    feedback.textContent = "";
+    renewKey();
+    setTab("work");
+    if (currentSnapshot.tasks.some((item) => item.id === task.id)) selectTask(task.id, false);
+    else submittedTaskId = task.id;
+  } catch (error) {
+    const problem = error.payload;
+    const detail = has(`errors.${problem?.code}`) ? t(`errors.${problem.code}`) : problem?.message;
+    feedback.textContent = problem
+      ? [problem.code, problem.path && t("submit.at", { path: problem.path }), detail && `— ${detail}`].filter(Boolean).join(" ")
+      : t("errors.backend_unreachable");
+    const field = fields?.find(({ name }) => `inputs.${name}` === problem?.path);
+    if (field) field.control.focus();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function refreshAskTarget() {
+  askTarget = GoWorkerLogic.coordinatorFlow(currentSnapshot?.workflows, currentMembers);
+  if (!askTarget && submitMode === "ask") submitMode = "advanced";
+  renderAskForm();
+}
+
+function renderAskForm() {
+  const target = askTarget;
+  $("submit-modes").hidden = !target;
+  if (!target) {
+    applySubmitMode();
+    return;
+  }
+  const flow = currentSnapshot.workflows[target.workflow];
+  const project = $("ask-project");
+  const previous = project.value;
+  project.replaceChildren(...flow.projects.map((id) => option(id)));
+  if (flow.projects.includes(previous)) project.value = previous;
+  $("ask-routing").textContent = t("ask.routing", { workflow: target.workflow });
+  $("ask-form").onsubmit = submitAsk;
+  if (!askKey) askKey = randomKey();
+  applySubmitMode();
+}
+
+async function submitAsk(event) {
+  event.preventDefault();
+  const feedback = $("ask-feedback");
+  const brief = $("ask-brief");
+  feedback.textContent = "";
+  const value = brief.value.trim();
+  if (!value) {
+    feedback.textContent = t("ask.required");
+    brief.focus();
+    return;
+  }
+  const { workflow, input } = askTarget;
+  const schema = currentSnapshot.workflows[workflow].inputs[input];
+  let entry;
+  try {
+    entry = `${JSON.stringify(input)}:${inputJSON(schema, value)}`;
+  } catch (error) {
+    feedback.textContent = error.message;
+    brief.focus();
+    return;
+  }
+  await postTask({ workflow, project: $("ask-project").value, key: askKey, entries: [entry], feedback, button: $("ask-button"),
+    renewKey: () => { askKey = randomKey(); brief.value = ""; } });
+}
+
+function applySubmitMode() {
+  const hasWorkflows = Object.keys(currentSnapshot?.workflows ?? {}).length > 0;
+  const ask = hasWorkflows && askTarget !== null && submitMode === "ask";
+  $("ask-form").hidden = !ask;
+  $("submit-form").hidden = !hasWorkflows || ask;
+  $("mode-ask").setAttribute("aria-pressed", String(ask));
+  $("mode-advanced").setAttribute("aria-pressed", String(!ask));
+}
+
+function setSubmitMode(mode) {
+  submitMode = mode;
+  applySubmitMode();
+  if (!$("ask-form").hidden) $("ask-brief").focus();
+}
+
+// New task opens in "Ask the team" when the config has a coordinator flow, otherwise in Advanced.
+async function openNewTask() {
+  const dialog = $("new-task-dialog");
+  if (!dialog.open) dialog.showModal();
+  if (!currentMembers) await loadCockpitSources(true);
+  submitMode = "ask";
+  refreshAskTarget();
+  if (!$("ask-form").hidden) $("ask-brief").focus();
+}
+
+$("mode-ask").onclick = () => setSubmitMode("ask");
+$("mode-advanced").onclick = () => setSubmitMode("advanced");
 
 function inputJSON(schema, value) {
   switch (schema.type) {

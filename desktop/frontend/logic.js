@@ -1786,7 +1786,147 @@
     return alerts;
   }
 
+  // groupAlerts folds every kind with more than `limit` alerts into one grouped entry
+  // ("7 failed tasks"), so a flood of failures cannot bury the rest of the list.
+  function groupAlerts(alerts, limit = 3) {
+    const counts = new Map();
+    for (const alert of alerts ?? []) counts.set(alert.kind, (counts.get(alert.kind) ?? 0) + 1);
+    const out = [];
+    const folded = new Set();
+    for (const alert of alerts ?? []) {
+      if ((counts.get(alert.kind) ?? 0) <= limit) {
+        out.push(alert);
+      } else if (!folded.has(alert.kind)) {
+        folded.add(alert.kind);
+        out.push({ kind: alert.kind, tone: alert.tone, grouped: true, count: counts.get(alert.kind) });
+      }
+    }
+    return out;
+  }
+
+  // pendingApprovals lists tasks waiting for a decision, oldest wait first. A task whose
+  // wait the feed has not shown yet sorts after the known ones, in snapshot order.
+  function pendingApprovals({ tasks, approvals, eventsByTask, nowMs }) {
+    const byTask = new Map((tasks ?? []).map((task) => [task.id, task]));
+    const rows = [];
+    for (const approval of approvals ?? []) {
+      if (approval.state !== "pending" || !byTask.has(approval.task_id)) continue;
+      const events = eventsByTask?.get ? eventsByTask.get(approval.task_id) : eventsByTask?.[approval.task_id];
+      const since = awaitingSince(events);
+      rows.push({ task: byTask.get(approval.task_id), approval, since, ageMs: since === null ? null : Math.max(0, nowMs - since), order: rows.length });
+    }
+    return rows.sort((a, b) => (a.since === null) - (b.since === null) || (a.since ?? 0) - (b.since ?? 0) || a.order - b.order);
+  }
+
+  // decisionContext names what an approval is about: the step id, who produced the work and where it sits.
+  function decisionContext({ task, approval, workflows }) {
+    const steps = expandSteps(workflows?.[task?.workflow]?.steps);
+    const index = Number.isInteger(approval?.step) ? approval.step : task?.step;
+    return {
+      stepId: steps[index]?.id ?? null,
+      profile: profileAt(task, index, workflows),
+      number: Number.isInteger(index) ? index + 1 : null,
+      total: steps.length || null,
+    };
+  }
+
+  // tailLines keeps the last `count` lines of a log and says whether anything was cut.
+  function tailLines(text, count = 20) {
+    const lines = String(text ?? "").replace(/\s+$/, "").split("\n");
+    if (lines.length === 1 && lines[0] === "") return { text: "", total: 0, cut: false };
+    return { text: lines.slice(-count).join("\n"), total: lines.length, cut: lines.length > count };
+  }
+
+  // firstLine is the one-line reason shown by default; the rest stays behind "Show log".
+  function firstLine(text, max = 200) {
+    const line = String(text ?? "").split("\n").find((part) => part.trim()) ?? "";
+    return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim();
+  }
+
+  const BRIEF_KEYS = ["brief", "request", "issue", "summary", "description", "task", "prompt", "goal"];
+
+  // inputLabel turns an input key such as board_id into "Board id" when the catalog has no name for it.
+  function inputLabel(key) {
+    const text = String(key ?? "").replace(/[_-]+/g, " ").trim();
+    return text ? text[0].toUpperCase() + text.slice(1) : "";
+  }
+
+  // sortInputs puts the brief first, then the rest by name.
+  function sortInputs(entries) {
+    const rank = (key) => { const i = BRIEF_KEYS.indexOf(key); return i < 0 ? BRIEF_KEYS.length : i; };
+    return [...entries].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+  }
+
+  // briefInput names the one text input an "Ask the team" brief fills, or null when the
+  // workflow also needs other required inputs that a single brief cannot supply.
+  function briefInput(inputs) {
+    const entries = Object.entries(inputs ?? {});
+    const strings = entries.filter(([, schema]) => schema.type === "string" && !(schema.enum?.length));
+    const key = BRIEF_KEYS.find((name) => strings.some(([n]) => n === name))
+      ?? strings.find(([, schema]) => schema.required)?.[0]
+      ?? strings[0]?.[0];
+    if (!key) return null;
+    return entries.some(([name, schema]) => name !== key && schema.required) ? null : key;
+  }
+
+  // coordinatorFlow finds the workflow that takes a brief for the team: its first agent step
+  // runs a member or profile with the coordinator role, or its name matches a coordinator's.
+  function coordinatorFlow(workflows, members) {
+    const coordinators = (members ?? []).filter((member) => String(member.role ?? "").toLowerCase() === "coordinator");
+    if (!coordinators.length) return null;
+    const names = new Set(coordinators.flatMap((member) => [member.name, member.profile]).filter(Boolean));
+    const ids = Object.keys(workflows ?? {}).sort();
+    const pick = (id) => {
+      const input = briefInput(workflows[id].inputs);
+      return input === null ? null : { workflow: id, input };
+    };
+    for (const id of ids) {
+      const first = (workflows[id].steps ?? []).find((step) => step.type === "agent");
+      const byRole = String(first?.role ?? "").toLowerCase() === "coordinator";
+      if (first && (byRole || names.has(first.profile) || names.has(first.member))) {
+        const found = pick(id);
+        if (found) return found;
+      }
+    }
+    for (const id of ids) {
+      if ([...names].some((name) => id.toLowerCase().includes(String(name).toLowerCase()))) {
+        const found = pick(id);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  // usageBreakdown groups the loaded usage report per day, per member (profile) and per workflow.
+  function usageBreakdown(report, tasks, members) {
+    const memberOf = new Map((members ?? []).map((member) => [member.profile, member.name]));
+    const workflowOf = new Map((tasks ?? []).map((task) => [task.id, task.workflow]));
+    const add = (map, key, tokensIn, tokensOut, attempts) => {
+      const row = map.get(key) ?? { key, attempts: 0, tokens_in: 0, tokens_out: 0 };
+      row.attempts += attempts;
+      row.tokens_in += Number(tokensIn ?? 0);
+      row.tokens_out += Number(tokensOut ?? 0);
+      map.set(key, row);
+    };
+    const profiles = new Map();
+    for (const row of report?.totals ?? []) add(profiles, memberOf.get(row.profile) ?? row.profile ?? "—", row.tokens_in, row.tokens_out, Number(row.attempts ?? 0));
+    const flows = new Map();
+    for (const attempt of report?.attempts ?? []) add(flows, workflowOf.get(attempt.task_id) ?? "—", attempt.tokens_in, attempt.tokens_out, 1);
+    const sorted = (map) => [...map.values()].sort((a, b) => (b.tokens_in + b.tokens_out) - (a.tokens_in + a.tokens_out) || a.key.localeCompare(b.key));
+    return { days: dailyTotals(report?.totals, 7), members: sorted(profiles), workflows: sorted(flows) };
+  }
+
   const api = {
+    groupAlerts,
+    pendingApprovals,
+    decisionContext,
+    tailLines,
+    firstLine,
+    inputLabel,
+    sortInputs,
+    briefInput,
+    coordinatorFlow,
+    usageBreakdown,
     parseDurationMs,
     expandSteps,
     profileAt,

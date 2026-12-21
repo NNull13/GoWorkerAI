@@ -1418,7 +1418,7 @@ function initWorkflowsView() {
   $("workflow-new-button").addEventListener("click", () => openTemplatePicker($("workflow-new-button")));
   $("workflow-add-card").addEventListener("click", () => openTemplatePicker($("workflow-add-card")));
   $("workflows-go-home").addEventListener("click", () => {
-    setTab("home");
+    setTab("cockpit");
     $("onboarding-project-root")?.focus();
   });
 

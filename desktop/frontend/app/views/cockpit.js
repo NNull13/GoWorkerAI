@@ -32,8 +32,20 @@ function spanText(ms) {
   return GoWorkerLogic.formatStepDuration(ms, formatNumber, formatDecimal);
 }
 
-function kpiCard(titleKey, stats, note, tone) {
-  const card = element("section", `panel cockpit-kpi${tone ? ` tone-${tone}` : ""}`);
+function kpiCard(titleKey, stats, note, tone, onOpen) {
+  const card = element("section", `panel cockpit-kpi${tone ? ` tone-${tone}` : ""}${onOpen ? " is-link" : ""}`);
+  if (onOpen) {
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-label", `${t(titleKey)} · ${t("cockpit.kpi.tokens_open")}`);
+    card.onclick = onOpen;
+    card.onkeydown = (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onOpen();
+      }
+    };
+  }
   card.append(element("h3", "cockpit-label", t(titleKey)));
   const row = element("div", "cockpit-stats");
   for (const stat of stats) {
@@ -52,12 +64,13 @@ function renderKpis(kpis) {
   const usage = kpis.tokens;
   const tokenCard = (key, window) => {
     if (!usage.available) {
-      return kpiCard(key, [{ value: "—", label: "cockpit.kpi.tokens_label" }], t("cockpit.kpi.tokens_unavailable"));
+      return kpiCard(key, [{ value: "—", label: "cockpit.kpi.tokens_label" }], t("cockpit.kpi.tokens_unavailable"), "", openUsageDialog);
     }
     const total = window.fresh + window.cached + window.out;
     const split = t("cockpit.kpi.tokens_split", { fresh: compactNumber(window.fresh), cached: compactNumber(window.cached), out: compactNumber(window.out) });
-    const cost = window.costKnown ? t("cockpit.kpi.cost", { cost: GoWorkerLogic.formatCost(window.cost, formatDecimal) }) : t("cockpit.kpi.cost_unknown");
-    return kpiCard(key, [{ value: compactNumber(total), label: "cockpit.kpi.tokens_label" }], [split, cost]);
+    // Subscriptions report no cost, so a cost line only shows when the daemon knows one.
+    const cost = window.costKnown ? t("cockpit.kpi.cost", { cost: GoWorkerLogic.formatCost(window.cost, formatDecimal) }) : "";
+    return kpiCard(key, [{ value: compactNumber(total), label: "cockpit.kpi.tokens_label" }], [split, cost, t("cockpit.kpi.tokens_open")], "", openUsageDialog);
   };
   const cards = [
     kpiCard("cockpit.kpi.agents", [
@@ -82,20 +95,32 @@ function renderKpis(kpis) {
   $("cockpit-kpis").replaceChildren(...cards);
 }
 
+// The cockpit is the overview; a task opens in the Work tab, where it can be handled.
 function openCockpitTask(id) {
+  setTab("work");
   selectTask(id);
-  $("task-detail").scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
+
+const groupedAlertKeys = {
+  approval: "cockpit.alert.group.approval",
+  failed: "cockpit.alert.group.failed",
+  interrupted: "cockpit.alert.group.interrupted",
+  stuck: "cockpit.alert.group.stuck",
+  provider: "cockpit.alert.group.provider",
+};
 
 function renderAlerts(alerts) {
   const list = $("cockpit-alert-list");
   list.replaceChildren();
   $("cockpit-alerts-clear").hidden = alerts.length > 0;
   $("cockpit-alerts").classList.toggle("has-alerts", alerts.length > 0);
-  for (const alert of alerts) {
+  // More than three of one kind collapse into one line that leads to the Work tab.
+  for (const alert of GoWorkerLogic.groupAlerts(alerts, 3)) {
     const item = element("li", `cockpit-alert tone-${alert.tone}`);
     let text;
-    if (alert.kind === "provider") {
+    if (alert.grouped) {
+      text = tn(groupedAlertKeys[alert.kind], { count: alert.count });
+    } else if (alert.kind === "provider") {
       const time = alert.countdown ? t(alert.countdown.key, alert.countdown.params) : t("cockpit.providers.back_unknown");
       text = t("cockpit.alert.provider", { id: alert.params.id, time });
     } else if (alert.kind === "stuck") {
@@ -106,7 +131,12 @@ function renderAlerts(alerts) {
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
     item.append(dot, element("span", "cockpit-alert-text", text));
-    if (alert.taskId) {
+    if (alert.grouped) {
+      const review = element("button", "action-button", t("cockpit.alert.review"));
+      review.type = "button";
+      review.onclick = () => setTab("work");
+      item.append(review);
+    } else if (alert.taskId) {
       const open = element("button", "action-button", t("cockpit.alert.open"));
       open.type = "button";
       open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: alert.taskId }));
@@ -120,7 +150,7 @@ function renderAlerts(alerts) {
 function renderProviders(gauges) {
   const list = $("cockpit-providers");
   list.replaceChildren();
-  $("cockpit-providers-empty").hidden = gauges.length > 0;
+  $("cockpit-providers-card").hidden = gauges.length === 0;
   for (const gauge of gauges) {
     const tone = gauge.state === "available" ? "green" : gauge.state === "exhausted" ? "amber" : "neutral";
     const item = element("li", `cockpit-provider tone-${tone}`);
@@ -148,7 +178,7 @@ function renderProviders(gauges) {
 function renderLanes(lanes) {
   const list = $("cockpit-lanes");
   list.replaceChildren();
-  $("cockpit-lanes-empty").hidden = lanes.length > 0;
+  $("cockpit-lanes-card").hidden = lanes.length === 0;
   for (const lane of lanes) {
     const item = element("li", `cockpit-lane${lane.overBudget ? " tone-amber is-over" : ""}`);
     const button = element("button", "cockpit-lane-button");
@@ -276,17 +306,27 @@ function renderCockpit() {
   renderKpis(GoWorkerLogic.cockpitKpis({ tasks, approvals, members: currentMembers, workflows, usage: currentUsage, eventsByTask: taskEvents, nowMs: now }));
   renderProviders(gauges);
   renderLanes(lanes);
+  // Panels without data stay hidden instead of announcing work that is not there.
+  $("cockpit-grid").hidden = gauges.length === 0 && lanes.length === 0;
+  $("cockpit-timeline-card").hidden = tasks.length === 0;
   renderWindowPicker();
   renderLegend();
   const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").map((member) => member.profile);
   renderTimeline(GoWorkerLogic.buildTimeline({ tasks, eventsByTask: taskEvents, workflows, nowMs: now, windowMs: cockpitWindowHours * 3600000, order }));
 }
 
-// Relative times and countdowns move without new events, so redraw on a slow tick while Home is visible.
+// Relative times and countdowns move without new events, so redraw on a slow tick while the Cockpit or Work tab is visible.
 function startCockpitTimer() {
   if (cockpitTimer) return;
   cockpitTimer = setInterval(() => {
-    if (activeTab !== "home" || document.hidden) return;
+    if (document.hidden) return;
+    if (activeTab === "work" && currentSnapshot) {
+      // Waiting ages move without new events.
+      queueKey = "";
+      renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+      return;
+    }
+    if (activeTab !== "cockpit") return;
     loadCockpitSources(false);
     renderCockpit();
   }, cockpitTickMs);

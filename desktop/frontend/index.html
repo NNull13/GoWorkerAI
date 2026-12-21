@@ -29,63 +29,12 @@
       <div class="masthead-tools">
         <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span><span data-i18n="header.live">Live</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
         <button id="new-task-button" type="button" class="action-button action-primary" data-i18n="new.button">+ New task</button>
-        <div class="lang-switch" role="group" data-i18n-aria-label="lang.group">
-          <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
-          <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
-        </div>
+        <button type="button" id="settings-button" class="icon-button" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><span aria-hidden="true">⚙</span></button>
       </div>
     </header>
     <main>
       <p class="load-status" id="load-status" role="status" data-i18n="load.connecting">Connecting to the daemon…</p>
       <div id="workspace" hidden>
-        <nav class="view-tabs" role="tablist" data-i18n-aria-label="tabs.label">
-          <button type="button" id="tab-home" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-home" data-i18n="tabs.home">Home</button>
-          <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
-          <button type="button" id="tab-workflows" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-workflows" data-i18n="tabs.workflows">Workflows</button>
-          <button type="button" id="tab-settings" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-settings" data-i18n="tabs.settings">Usage &amp; Settings</button>
-        </nav>
-        <div id="panel-home" role="tabpanel" aria-labelledby="tab-home">
-        <section id="status-bar" class="status-bar" role="status"><span id="status-text"></span><button type="button" id="resume-button" class="action-button action-primary" hidden data-i18n="hub.resume">Resume hub</button></section>
-
-        <section id="cockpit" class="cockpit" aria-labelledby="cockpit-heading" hidden>
-          <header class="cockpit-header">
-            <h2 id="cockpit-heading" data-i18n="cockpit.heading">Cockpit</h2>
-            <p class="cockpit-subtitle" data-i18n="cockpit.subtitle">What your agents do, what waits on you and what it costs.</p>
-          </header>
-          <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
-            <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
-            <ul id="cockpit-alert-list" class="cockpit-alert-list"></ul>
-            <p id="cockpit-alerts-clear" class="cockpit-clear" data-i18n="cockpit.alerts.clear">Nothing needs you right now.</p>
-          </div>
-          <div id="cockpit-kpis" class="cockpit-kpis"></div>
-          <div class="cockpit-grid">
-            <section class="panel cockpit-card" aria-labelledby="cockpit-providers-heading">
-              <h3 id="cockpit-providers-heading" class="cockpit-label" data-i18n="cockpit.providers.heading">Providers</h3>
-              <ul id="cockpit-providers" class="cockpit-providers"></ul>
-              <p id="cockpit-providers-empty" class="empty" data-i18n="cockpit.providers.empty" hidden>No provider data yet.</p>
-            </section>
-            <section class="panel cockpit-card" aria-labelledby="cockpit-lanes-heading">
-              <h3 id="cockpit-lanes-heading" class="cockpit-label" data-i18n="cockpit.lanes.heading">Agents at work</h3>
-              <ul id="cockpit-lanes" class="cockpit-lanes"></ul>
-              <p id="cockpit-lanes-empty" class="empty" data-i18n="cockpit.lanes.empty" hidden>No agent is running a task.</p>
-              <div class="cockpit-placeholders">
-                <div class="cockpit-placeholder"><strong data-i18n="cockpit.queues.heading">Member queues</strong><span data-i18n="cockpit.queues.placeholder">Queued work per member needs the team load data from the daemon. It arrives in the next cockpit phase.</span></div>
-                <div class="cockpit-placeholder"><strong data-i18n="cockpit.coordinator.heading">Coordinator requests</strong><span data-i18n="cockpit.coordinator.placeholder">Task trees with progress per child arrive in the next cockpit phase.</span></div>
-              </div>
-            </section>
-          </div>
-          <section class="panel cockpit-card cockpit-timeline" aria-labelledby="cockpit-timeline-heading">
-            <div class="cockpit-timeline-head">
-              <h3 id="cockpit-timeline-heading" class="cockpit-label" data-i18n="cockpit.timeline.heading">Last hours</h3>
-              <div id="cockpit-window" class="cockpit-window" role="group" data-i18n-aria-label="cockpit.timeline.window"></div>
-            </div>
-            <div id="cockpit-timeline" class="cockpit-timeline-body"></div>
-            <p id="cockpit-timeline-empty" class="empty" data-i18n="cockpit.timeline.empty" hidden>No task activity in this window.</p>
-            <ul id="cockpit-legend" class="cockpit-legend" data-i18n-aria-label="cockpit.timeline.legend"></ul>
-          </section>
-        </section>
-
-        <section id="active-strip" class="panel active-strip" aria-labelledby="active-strip-heading" hidden><h2 id="active-strip-heading"></h2><ul id="active-list" class="active-list"></ul></section>
         <section id="recovery-banner" class="recovery-banner panel" role="alert" hidden>
           <div class="recovery-header">
             <div>
@@ -100,20 +49,6 @@
           <div id="recovery-confirm-force" class="recovery-confirm" hidden></div>
           <ul id="recovery-list" class="recovery-list"></ul>
         </section>
-
-        <dialog id="new-task-dialog">
-          <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" data-i18n-aria-label="new.close">×</button></div>
-          <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
-          <form id="submit-form" hidden>
-            <div class="submit-selectors">
-              <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow"></select></label>
-              <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
-            </div>
-            <details class="advanced"><summary data-i18n="new.advanced">Advanced options</summary><label class="form-field"><span data-i18n="new.request">Request ID (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label></details>
-            <div id="submit-inputs" class="submit-fields"></div>
-            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button" data-i18n="submit.button">Submit task</button><p id="submit-feedback" role="status"></p></div>
-          </form>
-        </dialog>
 
         <p id="action-feedback" class="action-feedback" role="status" aria-live="polite" hidden></p>
 
@@ -204,6 +139,46 @@
           </form>
         </section>
 
+        <nav class="view-tabs" role="tablist" data-i18n-aria-label="tabs.label">
+          <button type="button" id="tab-cockpit" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-cockpit" data-i18n="tabs.cockpit">Cockpit</button>
+          <button type="button" id="tab-work" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-work" data-i18n="tabs.work">Work</button>
+          <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
+          <button type="button" id="tab-workflows" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-workflows" data-i18n="tabs.workflows">Flows</button>
+        </nav>
+        <div id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit">
+        <section id="cockpit" class="cockpit" aria-labelledby="cockpit-heading" hidden>
+          <header class="cockpit-header">
+            <h2 id="cockpit-heading" data-i18n="cockpit.heading">Cockpit</h2>
+            <p class="cockpit-subtitle" data-i18n="cockpit.subtitle">What your agents do, what waits on you and what it costs.</p>
+          </header>
+          <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
+            <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
+            <ul id="cockpit-alert-list" class="cockpit-alert-list"></ul>
+            <p id="cockpit-alerts-clear" class="cockpit-clear" data-i18n="cockpit.alerts.clear">Nothing needs you right now.</p>
+          </div>
+          <div id="cockpit-kpis" class="cockpit-kpis"></div>
+          <div id="cockpit-grid" class="cockpit-grid" hidden>
+            <section id="cockpit-providers-card" class="panel cockpit-card" aria-labelledby="cockpit-providers-heading" hidden>
+              <h3 id="cockpit-providers-heading" class="cockpit-label" data-i18n="cockpit.providers.heading">Providers</h3>
+              <ul id="cockpit-providers" class="cockpit-providers"></ul>
+            </section>
+            <section id="cockpit-lanes-card" class="panel cockpit-card" aria-labelledby="cockpit-lanes-heading" hidden>
+              <h3 id="cockpit-lanes-heading" class="cockpit-label" data-i18n="cockpit.lanes.heading">Agents at work</h3>
+              <ul id="cockpit-lanes" class="cockpit-lanes"></ul>
+            </section>
+          </div>
+          <section id="cockpit-timeline-card" class="panel cockpit-card cockpit-timeline" aria-labelledby="cockpit-timeline-heading">
+            <div class="cockpit-timeline-head">
+              <h3 id="cockpit-timeline-heading" class="cockpit-label" data-i18n="cockpit.timeline.heading">Last hours</h3>
+              <div id="cockpit-window" class="cockpit-window" role="group" data-i18n-aria-label="cockpit.timeline.window"></div>
+            </div>
+            <div id="cockpit-timeline" class="cockpit-timeline-body"></div>
+            <p id="cockpit-timeline-empty" class="empty" data-i18n="cockpit.timeline.empty" hidden>No task activity in this window.</p>
+            <ul id="cockpit-legend" class="cockpit-legend" data-i18n-aria-label="cockpit.timeline.legend"></ul>
+          </section>
+        </section>
+        </div>
+        <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
         <div class="workspace-grid">
           <aside class="work-lists">
           <nav class="queue panel" aria-labelledby="queue-heading">
@@ -212,22 +187,23 @@
               <select id="filter-project" data-i18n-aria-label="filters.project"></select>
               <select id="filter-status" data-i18n-aria-label="filters.status"></select>
             </div>
-            <div id="group-attention"><h3 data-i18n="group.attention">Needs your attention</h3><ol class="task-list"></ol></div>
-            <div id="group-active"><h3 data-i18n="group.active">In progress &amp; waiting</h3><ol class="task-list"></ol><p id="active-empty" data-i18n="group.empty">Nothing running.</p></div>
+            <div id="group-attention"><h3 data-i18n="group.attention">Waiting for you</h3><ol class="task-list"></ol></div>
             <details id="group-needs-look-details" open><summary id="group-needs-look-summary"></summary><ol id="group-needs-look" class="task-list"></ol></details>
+            <div id="group-active"><h3 data-i18n="group.active">Running &amp; queued</h3><ol class="task-list"></ol><p id="active-empty" data-i18n="group.empty">Nothing running.</p></div>
             <details id="group-done-details"><summary id="group-done-summary"></summary><ol id="group-done" class="task-list"></ol></details>
             <p class="empty queue-empty" id="queue-empty" data-i18n="queue.empty" hidden></p><p class="empty queue-empty" id="queue-filtered-empty" data-i18n="queue.filtered_empty" hidden></p>
           </nav>
           </aside>
 
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
+            <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
             <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
               <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button></div>
+              <section id="task-summary" class="summary-card"></section>
               <ol id="task-steps" class="step-progress"></ol>
               <div id="task-cost" class="task-cost" hidden></div>
-              <section id="task-summary" class="summary-card"></section>
               <dl id="task-meta" class="task-meta"></dl>
               <p id="task-reason" class="task-reason" hidden></p>
               <div id="failed-step"></div>
@@ -242,8 +218,8 @@
                 <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
                 <p class="empty" id="transcript-empty" data-i18n="transcript.empty">No agent output yet.</p>
               </section>
-              <section class="approval-section" id="approval-section" aria-labelledby="approval-heading">
-                <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Approval</h3><span id="approval-status"></span></div>
+              <section class="approval-section" id="approval-section" aria-labelledby="approval-heading" hidden>
+                <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Review</h3><span id="approval-status"></span></div>
                 <div id="approval-detail"></div>
               </section>
               <details id="task-technical" class="technical"><summary data-i18n="task.technical">Technical details</summary><dl id="task-technical-fields"></dl><div id="approval-subject"></div>
@@ -620,28 +596,63 @@
             </div>
           </dialog>
         </section>
-        <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-          <section id="usage-strip" class="usage-strip panel" aria-labelledby="usage-daily-heading" hidden>
-            <h2 id="usage-daily-heading" data-i18n="usage.daily_heading">Daily usage (last 7 days)</h2>
-            <ol id="usage-daily-list" class="usage-daily-list"></ol>
-            <p id="usage-daily-empty" class="empty" data-i18n="usage.daily_empty" hidden>No usage recorded in the last 7 days.</p>
-          </section>
-          <section class="panel">
-            <h2 data-i18n="settings.hub">Hub</h2>
-            <dl>
-              <dt data-i18n="settings.daemon">Daemon</dt><dd id="settings-daemon"></dd>
-              <dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code></dd>
-              <dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd>
-            </dl>
-          </section>
-          <section class="panel">
-            <h2 data-i18n="settings.language">Language</h2>
-            <div class="lang-switch" role="group" data-i18n-aria-label="lang.group">
-              <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
-              <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
+        <dialog id="new-task-dialog">
+          <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" data-i18n-aria-label="new.close">×</button></div>
+          <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
+          <div id="submit-modes" class="submit-modes" role="group" data-i18n-aria-label="new.mode_group" hidden>
+            <button type="button" id="mode-ask" class="action-button" aria-pressed="true" data-i18n="new.mode_ask">Ask the team</button>
+            <button type="button" id="mode-advanced" class="action-button" aria-pressed="false" data-i18n="new.mode_advanced">Advanced</button>
+          </div>
+          <form id="ask-form" class="ask-form" novalidate hidden>
+            <label class="form-field"><span data-i18n="ask.brief">What should the team do?</span><textarea id="ask-brief" rows="5" data-i18n-placeholder="ask.placeholder"></textarea></label>
+            <p id="ask-routing" class="cockpit-note"></p>
+            <label class="form-field"><span data-i18n="submit.project">Project</span><select id="ask-project"></select></label>
+            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="ask-button" data-i18n="ask.button">Send to the team</button><p id="ask-feedback" class="field-error" role="alert"></p></div>
+          </form>
+          <form id="submit-form" hidden>
+            <div class="submit-selectors">
+              <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow"></select></label>
+              <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
             </div>
-          </section>
-        </section>
+            <details class="advanced"><summary data-i18n="new.advanced">Advanced options</summary><label class="form-field"><span data-i18n="new.request">Request ID (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label></details>
+            <div id="submit-inputs" class="submit-fields"></div>
+            <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button" data-i18n="submit.button">Submit task</button><p id="submit-feedback" role="status"></p></div>
+          </form>
+        </dialog>
+
+        <dialog id="settings-drawer" class="team-drawer settings-drawer" aria-labelledby="settings-title">
+          <div class="drawer-header">
+            <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+            <button type="button" id="settings-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+          </div>
+          <div class="drawer-body settings-body">
+            <section class="settings-group" aria-labelledby="settings-conn-heading">
+              <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>
+              <dl>
+                <div><dt data-i18n="settings.daemon">Daemon</dt><dd id="settings-daemon"></dd></div>
+                <div><dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd></div>
+                <div><dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code> <button type="button" id="settings-copy-revision" class="action-button" data-i18n="settings.copy" hidden>Copy</button></dd></div>
+              </dl>
+              <div id="settings-paused" class="settings-paused" hidden>
+                <p data-i18n="settings.paused">The hub is paused.</p>
+                <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
+              </div>
+            </section>
+            <section class="settings-group" aria-labelledby="settings-lang-heading">
+              <h3 id="settings-lang-heading" class="cockpit-label" data-i18n="settings.language">Language</h3>
+              <div class="lang-switch" role="group" data-i18n-aria-label="lang.group">
+                <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
+                <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
+              </div>
+            </section>
+          </div>
+        </dialog>
+
+        <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">
+          <div class="dialog-heading"><h2 id="usage-title" data-i18n="usage.title">Token usage, last 7 days</h2><button type="button" id="usage-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <div id="usage-body" class="usage-body"></div>
+        </dialog>
+
         <dialog id="workflow-authority-dialog" class="authority-dialog" aria-labelledby="workflow-authority-title">
           <div class="dialog-heading">
             <h2 id="workflow-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>

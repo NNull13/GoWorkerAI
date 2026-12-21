@@ -12,90 +12,76 @@ function renderConnection() {
   status.hidden = !connectionError && Boolean(currentSnapshot);
 }
 
-function renderHub(snapshot, active, queued, approvals) {
-  const tasks = snapshot.tasks ?? [];
-  const count = (...statuses) => tasks.filter((task) => statuses.includes(task.status)).length;
-  const summary = GoWorkerLogic.statusSummary({
-    paused: snapshot.hub.paused,
-    failed: count("failed"),
-    interrupted: count("interrupted"),
-    needsReview: count("awaiting_approval"),
-    running: count("running", "cancelling"),
-    waiting: count("queued", "ready", "paused_quota"),
-  });
-  $("status-bar").className = `status-bar tone-${summary.tone}`;
-  $("status-text").textContent = summary.parts.map((part) => part.count === undefined ? t(part.key) : tn(part.key, {count: part.count})).join(" · ");
-  const resume = $("resume-button");
-  resume.hidden = !snapshot.hub.paused;
-  resume.onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
-  $("settings-revision").textContent = snapshot.hub.revision || t("settings.none");
+// The settings drawer holds what the pilot rarely needs: the connection, the configuration
+// revision, the language and the way to resume a paused hub.
+function renderHub(snapshot) {
+  const paused = Boolean(snapshot.hub.paused);
+  $("settings-paused").hidden = !paused;
+  $("settings-button").classList.toggle("has-alert", paused);
+  $("resume-button").onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
+  const revision = snapshot.hub.revision || "";
+  $("settings-revision").textContent = revision ? revision.slice(0, 12) : t("settings.none");
+  $("settings-revision").title = revision;
+  $("settings-copy-revision").hidden = !revision;
+  $("settings-copy-revision").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(revision);
+      setFeedback(t("settings.copied"), "green");
+    } catch {
+      setFeedback(t("settings.copy_failed"), "red");
+    }
+  };
   $("snapshot-time").replaceChildren(timestamp(snapshot.at));
 }
 
-function taskStepLabel(step) {
-  const suffix = ".check";
-  return step.type === "check" && step.id?.endsWith(suffix)
-    ? t("task.kind.agent_check", {id: step.id.slice(0, -suffix.length)})
-    : t(`task.kind.${step.type}`);
+function openSettings() {
+  const dialog = $("settings-drawer");
+  if (!dialog.open) dialog.showModal();
 }
 
-function renderActiveTasks(slots) {
-  const strip = $("active-strip");
-  strip.hidden = slots.tasks.length === 0;
-  const list = $("active-list");
-  list.replaceChildren();
-  if (strip.hidden) return;
-  $("active-strip-heading").textContent = t("active.capacity", {used: slots.used, max: slots.max});
-  for (const task of slots.tasks) {
-    const item = element("li", "active-item");
-    const button = element("button", "task-button");
-    button.type = "button";
-    button.dataset.task = task.id;
-    const top = element("span", "queue-task-top");
-    top.append(element("code", "", task.id), badge(task.status));
-    const steps = currentSnapshot.workflows?.[task.workflow]?.steps;
-    const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status);
-    const stepText = !progress.length ? t("task.progress_short", {n: task.step + 1})
-      : task.step >= progress.length ? t("task.progress_done", {total: progress.length})
-      : t("task.progress", {n: task.step + 1, total: progress.length, kind: taskStepLabel(progress[task.step])});
-    button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", `${task.project} · ${stepText}`));
-    button.onclick = () => selectTask(task.id);
-    item.append(button);
-    if (cancellableStatuses.has(task.status)) {
-      const cancel = element("button", "action-button action-danger", t("task.cancel"));
-      cancel.type = "button";
-      cancel.setAttribute("aria-label", t("active.cancel_aria", {id: task.id}));
-      cancel.onclick = () => sendAction(`./tasks/${encodeURIComponent(task.id)}/cancel`, undefined, t("task.cancel_requested", {id: task.id}));
-      item.append(cancel);
-    }
-    list.append(item);
-  }
-}
-
-function renderUsageStrip(report) {
-  const strip = $("usage-strip");
-  const list = $("usage-daily-list");
-  const empty = $("usage-daily-empty");
-  if (!report) {
-    strip.hidden = true;
+// The usage panel opens from the Tokens cards: per day, per member and per workflow over the loaded 7 days.
+function renderUsageDialog() {
+  const body = $("usage-body");
+  body.replaceChildren();
+  if (!currentUsage) {
+    body.append(element("p", "empty", t("cockpit.kpi.tokens_unavailable")));
     return;
   }
-  strip.hidden = false;
-  const rows = GoWorkerLogic.dailyTotals(report.totals, 7);
-  empty.hidden = rows.length > 0;
-  list.replaceChildren();
-  for (const row of rows) {
-    const item = element("li", "usage-daily-item");
-    const tokens = GoWorkerLogic.formatTokenPair(row, formatNumber);
-    const cost = GoWorkerLogic.formatCost(row.cost_micro_usd, formatDecimal);
-    item.append(
-      element("span", "usage-day mono", row.day),
-      element("span", "usage-attempts", tn("usage.attempts", { count: row.attempts })),
-      element("span", "usage-tokens numeric", `${t("usage.tokens_pair")} ${tokens}`),
-      element("span", "usage-cost numeric", `${t("usage.cost")} ${cost}`),
-    );
-    list.append(item);
-  }
+  const breakdown = GoWorkerLogic.usageBreakdown(currentUsage, currentSnapshot?.tasks, currentMembers);
+  const table = (headingKey, rows, name) => {
+    const section = element("section", "usage-section");
+    section.append(element("h3", "cockpit-label", t(headingKey)));
+    if (!rows.length) {
+      section.append(element("p", "empty", t("usage.daily_empty")));
+      body.append(section);
+      return;
+    }
+    const list = element("table", "usage-table");
+    const head = element("tr");
+    head.append(element("th", "", name), element("th", "num", t("usage.attempts_col")), element("th", "num", t("usage.tokens_pair")));
+    list.append(head);
+    for (const row of rows) {
+      const tr = element("tr");
+      tr.append(
+        element("td", "mono", row.key ?? row.day),
+        element("td", "num numeric", formatNumber(row.attempts)),
+        element("td", "num numeric", GoWorkerLogic.formatTokenPair(row, formatNumber)),
+      );
+      list.append(tr);
+    }
+    section.append(list);
+    body.append(section);
+  };
+  table("usage.by_day", breakdown.days, t("usage.col_day"));
+  table("usage.by_member", breakdown.members, t("usage.col_member"));
+  table("usage.by_workflow", breakdown.workflows, t("usage.col_workflow"));
+}
+
+function openUsageDialog() {
+  loadUsage(true);
+  renderUsageDialog();
+  const dialog = $("usage-dialog");
+  if (!dialog.open) dialog.showModal();
 }
 
 function renderSnapshot(snapshot) {
@@ -106,8 +92,7 @@ function renderSnapshot(snapshot) {
   checkHomeConfig(configMismatch);
   const { tasks, approvals } = snapshot;
   const slots = GoWorkerLogic.activeSlots(snapshot.hub, tasks);
-  renderActiveTasks(slots);
-  renderHub(snapshot, undefined, tasks.filter((task) => task.status === "queued"), approvals);
+  renderHub(snapshot);
   renderRecoveryBanner(snapshot);
   renderSubmitForm(snapshot);
   renderQueue(tasks, approvals);
@@ -119,7 +104,9 @@ function renderSnapshot(snapshot) {
       selectedTaskId = submittedTaskId;
       submittedTaskId = null;
     }
-    const chosen = GoWorkerLogic.chooseTask(tasks, selectedTaskId, snapshot.hub, slots);
+    // Without a choice yet, open the approval that has waited longest.
+    const oldest = GoWorkerLogic.pendingApprovals({ tasks, approvals, eventsByTask: taskEvents, nowMs: Date.now() })[0]?.task;
+    const chosen = tasks.find((task) => task.id === selectedTaskId) ?? oldest ?? GoWorkerLogic.chooseTask(tasks, selectedTaskId, snapshot.hub, slots);
     selectTask(chosen.id, false);
     const chosenGroup = GoWorkerLogic.groupTasks([chosen]);
     if (chosenGroup.needsLook.length) {
