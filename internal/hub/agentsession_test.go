@@ -21,7 +21,7 @@ func TestAgentSessionLifecycle(t *testing.T) {
 	h := New(Deps{StateDir: dir})
 	task := tasks.Task{ID: "t_0001", AttemptID: "attempt-1", Project: "proj"}
 
-	hash, tokenFile, cleanup, err := h.startAgentSession(task, dir)
+	hash, tokenFile, cleanup, err := h.startAgentSession(task, dir, workflows.Catalog{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestAgentSessionLifecycle(t *testing.T) {
 	if len(token) < 32 {
 		t.Fatalf("token too short: %d", len(token))
 	}
-	h.setAgentSessionProfile(task.ID, "reviewer")
+	revoke := h.bindAgentProfile(t.Context(), task, "reviewer")
 	sess, ok := h.AgentSession(token)
 	if !ok {
 		t.Fatal("expected live session")
@@ -61,6 +61,7 @@ func TestAgentSessionLifecycle(t *testing.T) {
 	if _, ok := h.AgentSession("unknown-token"); ok {
 		t.Fatal("unknown token matched a session")
 	}
+	revoke()
 	cleanup()
 	if _, ok := h.AgentSession(token); ok {
 		t.Fatal("revoked token still matched a session")
@@ -83,8 +84,7 @@ func TestAgentToolsFilterAndDescribe(t *testing.T) {
 		},
 	}
 	h := New(Deps{StateDir: t.TempDir()})
-	h.broker = &attemptBroker{taskID: "t_1", catalog: catalog}
-	sess := AgentSession{TaskID: "t_1", Profile: "member"}
+	sess := bindTestSession(t, h, tasks.Task{ID: "t_1", AttemptID: "attempt"}, catalog)
 
 	all, err := h.AgentTools(sess, "")
 	if err != nil {
@@ -148,7 +148,7 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess := AgentSession{TaskID: parent.ID, AttemptID: parent.AttemptID, Profile: "member", Project: "proj"}
+	sess := bindTestSession(t, h, parent, workflows.Catalog{})
 
 	var children []string
 	for i := range AgentFollowUpLimit {
@@ -184,4 +184,19 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 	if err != nil || len(notes) != 1 || !strings.Contains(string(notes[0].Data), "hello note") {
 		t.Fatalf("notes = %+v, %v", notes, err)
 	}
+}
+
+func bindTestSession(t *testing.T, h *Hub, task tasks.Task, catalog workflows.Catalog) AgentSession {
+	t.Helper()
+	_, _, cleanup, err := h.startAgentSession(task, t.TempDir(), catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	t.Cleanup(h.bindAgentProfile(t.Context(), task, "member"))
+	sess, ok := h.AgentSessionForAttempt(task.ID, task.AttemptID)
+	if !ok {
+		t.Fatal("expected live attempt")
+	}
+	return sess
 }

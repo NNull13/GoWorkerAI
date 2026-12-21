@@ -4,18 +4,24 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/NNull13/GoWorkerAI/internal/cli"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/antigravity"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
+	"github.com/NNull13/GoWorkerAI/internal/cli"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
@@ -151,5 +157,83 @@ func TestAntigravityDoctorRow(t *testing.T) {
 	row, err := cli.DoctorProfileRow(context.Background(), cliDeps(), workflows.Catalog{}, "review", workflows.Profile{Adapter: antigravity.Name, Access: workflows.AccessReadOnly, Network: true}, probes)
 	if err != nil || row["version"] != "agy 1.6.1" || !strings.Contains(row["warning"], "keychain") || !strings.Contains(row["flags"], "run_command") {
 		t.Fatalf("row %v, error %v", row, err)
+	}
+}
+
+func TestDaemonBrokerRoutesFollowUpsToOwningAttempt(t *testing.T) {
+	state := t.TempDir()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	agent := liveAgent{started: make(chan agents.Step, 2), release: make(chan struct{})}
+	var app *hub.Hub
+	deps := daemonDeps(state)
+	app = hub.New(hub.Deps{
+		Store: db, Workspace: testWS{}, StateDir: state, Specs: deps.Specs,
+		BrokerFactory: deps.NewBrokerForHub(func() *hub.Hub { return app }),
+		NewAgent:      func(string, agents.Options) (agents.Agent, error) { return agent, nil },
+	})
+	config := []byte(`{
+  "apiVersion":"goworker/v1","max_slots":2,
+  "projects":{"repo":{"root":"/repo","max_parallel":2}},
+  "tools":[{"name":"task.status","kind":"hub"}],
+  "profiles":{"member":{"adapter":"fake","tools":["task.status"]}},
+  "workflows":{"demo":{"projects":["repo"],"steps":[{"id":"work","type":"agent","profile":"member"}]}}
+ }`)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := app.Publish(ctx, config, "none", true); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, _, err := app.Submit(ctx, storage.Request{Workflow: "demo", Project: "repo"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- app.Run(ctx) }()
+	defer func() {
+		cancel()
+		close(agent.release)
+		if err := <-done; err != nil {
+			t.Errorf("run hub: %v", err)
+		}
+	}()
+	sessions := make([]hub.AgentSession, 0, 2)
+	for range 2 {
+		select {
+		case step := <-agent.started:
+			task, err := db.Get(ctx, filepath.Base(step.Workspace))
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, ok := app.AgentSessionForAttempt(task.ID, task.AttemptID)
+			if !ok {
+				t.Fatalf("missing session for %s", task.ID)
+			}
+			sessions = append(sessions, session)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	for i, session := range sessions {
+		child, err := app.AgentSubmitTask(ctx, session, "demo", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := fmt.Appendf(nil, `{"id":%q}`, child.ID)
+		result, err := app.CallTool(ctx, session, "task.status", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var status struct{ ID, Source string }
+		if err := json.Unmarshal(result.Output, &status); err != nil || status.ID != child.ID || status.Source != "agent/"+session.TaskID {
+			t.Fatalf("follow-up result = %s %v", result.Output, err)
+		}
+		if result, err := app.CallTool(ctx, sessions[1-i], "task.status", input); err == nil {
+			t.Fatalf("other attempt inspected child %s: %s", child.ID, result.Output)
+		}
 	}
 }

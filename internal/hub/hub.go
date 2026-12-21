@@ -27,7 +27,8 @@ import (
 type Deps struct {
 	ProviderProbes map[string]func(context.Context) agents.Connection
 	ProbeContext   context.Context
-	NewBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker
+	BrokerFactory  BrokerFactory
+	NewBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker // For factories that need no attempt identity.
 	Store          storage.Store
 	Workspace      workspaces.Workspace
 	NewAgent       agents.Factory
@@ -38,19 +39,17 @@ type Deps struct {
 	Now            func() time.Time
 }
 
-// Hub owns the use cases and the single task scheduler for a state directory.
+// Hub owns the use cases and the task dispatcher for a state directory.
 type Hub struct {
 	providerMu     sync.Mutex
 	providerProbes map[string]func(context.Context) agents.Connection
 	probeContext   context.Context
 	providerCache  ProviderReport
 	providerFlight chan struct{}
-	brokerMu       sync.Mutex
-	broker         *attemptBroker
 	sessionsMu     sync.Mutex
-	sessions       map[[32]byte]AgentSession
-	sessionFiles   map[string]string
-	newBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker
+	sessions       map[[32]byte]*attemptBroker
+	brokers        map[string]*attemptBroker
+	newBroker      BrokerFactory
 	db             storage.Store
 	ws             workspaces.Workspace
 	newAgent       agents.Factory
@@ -64,6 +63,7 @@ type Hub struct {
 	feed           Feed
 	policy         sync.Mutex
 	recovery       sync.Mutex
+	gitMu          sync.Mutex
 	runOnce        sync.Once
 	ready          chan struct{}
 }
@@ -80,11 +80,15 @@ func New(deps Deps) *Hub {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
+	factory := deps.BrokerFactory
+	if factory == nil && deps.NewBroker != nil {
+		factory = func(c workflows.Catalog, a tools.Auditor, _ tasks.Task) *tools.Broker { return deps.NewBroker(c, a) }
+	}
 	h := &Hub{
 		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
-		newBroker: deps.NewBroker, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
+		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
 		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now,
-		sessions: make(map[[32]byte]AgentSession), sessionFiles: make(map[string]string),
+		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 	}
 	if h.db != nil {

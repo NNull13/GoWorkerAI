@@ -152,7 +152,7 @@ type Store interface {
 	Revision(ctx context.Context, id string) (tasks.Revision, error)
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
-	Claim(ctx context.Context) (tasks.Task, error)
+	Claim(ctx context.Context, retiring ...string) (tasks.Task, error)
 	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage, usage ...StepUsage) error
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error

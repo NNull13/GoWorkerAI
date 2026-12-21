@@ -25,9 +25,11 @@ func TestCallToolUsesProfileGrantsAndAuditsDenial(t *testing.T) {
 	store := &brokerStore{}
 	task := tasks.Task{ID: "task", AttemptID: "attempt"}
 	catalog := workflows.Catalog{Profiles: map[string]workflows.Profile{"member": {}}, Tools: []workflows.Tool{{Name: "read", Kind: "script"}}}
-	b := tools.New(catalog, nil, brokerAuditor{store: store, task: task})
-	h := &Hub{broker: &attemptBroker{taskID: task.ID, catalog: catalog, broker: b}}
-	_, err := h.CallTool(context.Background(), tools.Request{TaskID: task.ID, Member: "member", Tool: "read", Grants: []string{"read"}, Input: json.RawMessage(`{}`)})
+	h := New(Deps{BrokerFactory: func(c workflows.Catalog, _ tools.Auditor, task tasks.Task) *tools.Broker {
+		return tools.New(c, nil, brokerAuditor{store: store, task: task})
+	}})
+	sess := bindTestSession(t, h, task, catalog)
+	_, err := h.CallTool(t.Context(), sess, "read", json.RawMessage(`{}`))
 	if !errors.Is(err, tools.ErrNotGranted) || len(store.events) != 1 || store.events[0].Kind != tasks.BrokerCall {
 		t.Fatalf("error %v events %+v", err, store.events)
 	}

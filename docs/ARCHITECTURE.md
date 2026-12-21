@@ -1,6 +1,6 @@
 # Architecture
 
-GoWorkerAI v2 runs one task at a time through local agent CLIs. The daemon owns durable state and keeps running across client disconnects. The CLI is an operator client over a private Unix socket.
+GoWorkerAI v2 runs workflow tasks through local agent CLIs. The daemon owns durable state and keeps running across client disconnects. The CLI is an operator client over a private Unix socket.
 
 ## Package boundaries
 
@@ -14,7 +14,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/agentmcp` | Agent HTTP client and stdio JSON-RPC/MCP server for in-task tool calls. |
 | `client` | Typed Go client for the Unix control socket and the source of its JSON request and response types. |
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
-| `internal/hub` | Configuration publication, task admission, approval policy, recovery, and single-task scheduling and execution. Uses domain packages, manifest validation, and capability ports. |
+| `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
 | `internal/skills` | Skill values, front matter validation, and private installation. |
@@ -34,7 +34,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 
 `cmd/goworker` is the only place that names concrete adapters. It wires the SQLite store, Git workspace, agent registry's constructor, and registry's manifest specs into the hub. It serves `api.NewHandler` on the control socket and uses the same registry entries for manifest validation and `doctor`.
 
-A daemon owns its private state directory through an exclusive process lock. It waits for the hub to recover orphaned attempts before serving requests. The hub scheduler selects work and runs steps serially. SQLite commits state changes and their audit events together before clients get success.
+A daemon owns its private state directory through an exclusive process lock. It waits for the hub to recover orphaned attempts before serving requests. The dispatcher fills the configured execution slots. Each worker runs its own workflow steps in order. SQLite commits state changes and their audit events together before clients get success.
 
 ## Dependency rules
 
@@ -85,20 +85,20 @@ stateDiagram-v2
   running --> cancelling: cancel
   cancelling --> cancelled: process and cleanup complete
   running --> paused_quota: provider usage limit
-  paused_quota --> queued: resume time reached
+  paused_quota --> ready: resume time reached
   paused_quota --> cancelled: cancel
   paused_quota --> failed: authority changed while paused
   running --> interrupted: recovery or uncertain outcome
   cancelling --> interrupted: termination or cleanup uncertain
 ```
 
-Only running and cancelling tasks occupy the single execution slot. A waiting approval holds no slot and no agent process, so a task on another project can run while it waits. Each project has at most one unfinished task: running, cancelling, awaiting approval, ready, or paused for a usage limit. The scheduler skips queued tasks whose project has one, starts ready work first, and keeps FIFO order among the rest. The task runs on its own goroutine, so approvals still expire and paused tasks still resume while it runs. See [Durable task state](STATE.md) for the SQLite invariants.
+Running and cancelling tasks hold execution slots up to `max_slots`. Awaiting approval, ready, and quota-paused tasks retain their project reservation under `max_parallel` while releasing the slot. Both limits default to one. The dispatcher claims the oldest eligible task across ready and queued states. It skips projects at capacity when selecting queued work. It also excludes any task whose prior worker is still tearing down. Approval expiry, quota renewal, and terminal worktree sweeps run on ticks while workers are active. On shutdown the dispatcher cancels and joins all workers.
 
 ## Admission and execution
 
 Admission pins the active immutable revision and assigns a FIFO sequence. The hub caches a bounded set of parsed workflow catalogs by revision ID. Retrying the same normalized request with the same local idempotency key returns the original task. Reusing the key with different inputs returns a conflict.
 
-Each task uses a detached Git worktree created from the configured project. Agent adapters start commands with an argument vector and an allowlisted environment. Each command runs in its own process group with bounded output, a deadline, and signal escalation. Git runs with the same allowlisted environment and process-group handling, so hooks never see daemon secrets. The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB, and a larger diff fails the task. The daemon cleans up the worktree as part of completing an active attempt, or before subsequent dispatch when a waiting task terminates. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
+Each task uses a detached Git worktree created from the configured project. Agent adapters start commands with an argument vector and an allowlisted environment. Each command runs in its own process group with bounded output, a deadline, and signal escalation. Git runs with the same allowlisted environment and process-group handling, so hooks never see daemon secrets. The daemon keeps bounded logs and diff evidence under its state directory. Diff evidence is capped at 4 MiB, and a larger diff fails the task. The hub serializes Git worktree creation, delivery, and removal, including recovery mutations. Agent execution and task-local evidence capture can run concurrently. Completing attempts clean up their worktrees, and a periodic sweep retries removals for terminal tasks whose workers have exited. Instructions, inputs, and evidence are sent to the agent CLI in its prompt.
 
 An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The hub checks the workspace before taking the policy lock for the active-policy check and decision. Execution restores step evidence and approval state from the relevant audit events and rechecks the workspace and active policy before continuing approved work. A stale hash or changed workspace returns a conflict on approval.
 
@@ -106,11 +106,11 @@ A reviewer can instead request changes with feedback. The approval ends as `chan
 
 ## Usage limits
 
-When an agent reports that the provider usage limit is reached, the attempt ends and the task becomes `paused_quota` with a `resume_at` time. The provider's own time is used when it gives one; otherwise the task waits 15 minutes. The task keeps its workspace and the provider session ID, releases the slot, and the next queued task runs. On each tick the scheduler queues paused tasks whose `resume_at` has passed, keeping their original FIFO position. The retried attempt restarts the interrupted step and passes the stored session ID to the agent. If the workflow's authority changed while the task was paused, the task ends `failed` with the reason `policy_changed` instead. Cancel works on a paused task. The daemon records what each attempt consumed; see [Usage](API.md#usage).
+When an agent reports that the provider usage limit is reached, the attempt ends and the task becomes `paused_quota` with a `resume_at` time. The provider's own time is used when it gives one; otherwise the task waits 15 minutes. The task keeps its workspace and the provider session ID, releases the slot, and the next queued task runs. On each tick the dispatcher moves due quota-paused tasks to ready, keeping their original FIFO position and project reservation. The retried attempt restarts the interrupted step and passes the stored session ID to the agent. If the workflow's authority changed while the task was paused, the task ends `failed` with the reason `policy_changed` instead. Cancel works on a paused task. The daemon records what each attempt consumed; see [Usage](API.md#usage).
 
 ## Recovery and trust
 
-On restart, the hub marks an orphaned running or cancelling attempt as interrupted and pauses dispatch. Pending approvals and queued tasks remain durable. Uncertain termination or cleanup during execution can also interrupt a task and pause dispatch. An interrupted worktree can be left in place for investigation. The operator reconciles processes and workspaces before using `goworker resume`. The daemon does not retry interrupted tasks automatically.
+On restart, the hub interrupts all orphaned running and cancelling attempts in one transaction before serving requests. It retains their worktrees and pauses dispatch. Pending approvals, quota pauses, and queued tasks remain durable. Uncertain termination or cleanup during execution can also interrupt a task and pause dispatch. An interrupted worktree can be left in place for investigation. The operator reconciles processes and workspaces before using `goworker resume`. The daemon does not retry interrupted tasks automatically.
 
 The socket uses owner-only permissions. The runtime trusts the local operator. Other processes running under that same OS user are within that trust boundary. The audit records task transitions and gate decisions. It does not provide an independently authenticated operator identity for each decision. No real notification transport is part of the current runtime.
 

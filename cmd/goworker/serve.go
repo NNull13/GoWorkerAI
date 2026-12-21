@@ -34,7 +34,7 @@ type serveDeps struct {
 	ProviderProbes  map[string]func(context.Context) agents.Connection
 	ProbeContext    context.Context
 	NewBroker       func(workflows.Catalog, tools.Auditor) *tools.Broker
-	NewBrokerForHub func(func() *hub.Hub) func(workflows.Catalog, tools.Auditor) *tools.Broker
+	NewBrokerForHub func(func() *hub.Hub) hub.BrokerFactory
 	// Dir is the private state directory the daemon owns.
 	Dir string
 	// OpenStore opens the durable store at path, inside Dir.
@@ -72,8 +72,8 @@ func serve(ctx context.Context, deps serveDeps) error {
 	defer listener.Close()
 
 	var app *hub.Hub
-	newBroker := deps.NewBroker
-	if newBroker == nil && deps.NewBrokerForHub != nil {
+	var newBroker hub.BrokerFactory
+	if deps.NewBroker == nil && deps.NewBrokerForHub != nil {
 		newBroker = deps.NewBrokerForHub(func() *hub.Hub { return app })
 	}
 	probeContext := deps.ProbeContext
@@ -81,7 +81,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 		probeContext = ctx
 	}
 	app = hub.New(hub.Deps{
-		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, NewBroker: newBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
+		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
 	httpServer := &http.Server{
 		Handler:           api.NewHandler(app, db),

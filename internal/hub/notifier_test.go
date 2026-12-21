@@ -18,7 +18,7 @@ func TestNotifierStopsOnlyTheActiveTask(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	n := notifier{}
-	n.start("active", cancel)
+	n.start("active", "attempt", cancel)
 	n.stopTask("other")
 	if ctx.Err() != nil {
 		t.Fatal("cancelled another task")
@@ -30,8 +30,17 @@ func TestNotifierStopsOnlyTheActiveTask(t *testing.T) {
 
 	ctx, cancel = context.WithCancel(t.Context())
 	defer cancel()
-	n.start("active", cancel)
-	n.clear()
+	n.start("active", "attempt", cancel)
+	n.clear("active", "old-attempt")
+	n.stopTask("active")
+	if ctx.Err() != context.Canceled {
+		t.Fatal("stale cleanup removed the current cancellation registration")
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	n.start("active", "attempt", cancel)
+	n.clear("active", "attempt")
 	n.stopTask("active")
 	if ctx.Err() != nil {
 		t.Fatal("cancelled a cleared task")

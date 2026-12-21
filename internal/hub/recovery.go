@@ -131,23 +131,7 @@ func (s *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 			return RecoveryActionResult{}, statErr
 		}
-		if action == "keep" {
-			ws, ok := s.ws.(recoveryWorkspace)
-			if !ok {
-				return RecoveryActionResult{}, errors.New("workspace does not support recovery commits")
-			}
-			branch := "goworker/" + task.ID + "-recovered"
-			artifacts := filepath.Join(s.artifactsDir, task.ID)
-			if err := os.MkdirAll(artifacts, 0o700); err != nil {
-				return RecoveryActionResult{}, err
-			}
-			commit, err := ws.RecoverCommit(ctx, project.Root, path, artifacts, branch)
-			if err != nil {
-				return RecoveryActionResult{}, err
-			}
-			fields["branch"], fields["commit"] = branch, commit
-		}
-		if err := s.ws.Remove(ctx, project.Root, path); err != nil {
+		if err := s.reconcileWorkspace(ctx, task.ID, project.Root, path, action, fields); err != nil {
 			return RecoveryActionResult{}, err
 		}
 	}
@@ -156,4 +140,28 @@ func (s *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 		s.notify.signal()
 	}
 	return RecoveryActionResult{Task: replacement, Branch: fields["branch"], Commit: fields["commit"]}, err
+}
+
+// RecoverAction owns recovery before this method takes the Git lock.
+func (s *Hub) reconcileWorkspace(ctx context.Context, id, root, path, action string, fields map[string]string) error {
+	if action == "discard" {
+		return s.removeWorkspace(ctx, root, path)
+	}
+	ws, ok := s.ws.(recoveryWorkspace)
+	if !ok {
+		return errors.New("workspace does not support recovery commits")
+	}
+	branch := "goworker/" + id + "-recovered"
+	artifacts := filepath.Join(s.artifactsDir, id)
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		return err
+	}
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
+	commit, err := ws.RecoverCommit(ctx, root, path, artifacts, branch)
+	if err != nil {
+		return err
+	}
+	fields["branch"], fields["commit"] = branch, commit
+	return s.ws.Remove(ctx, root, path)
 }

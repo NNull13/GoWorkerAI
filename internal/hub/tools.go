@@ -24,23 +24,30 @@ func (a brokerAuditor) Record(ctx context.Context, taskID string, call tools.Cal
 	return a.store.RecordAgentEvents(ctx, taskID, a.task.AttemptID, []tasks.Event{{Kind: tasks.BrokerCall, Step: a.task.Step, Data: data}})
 }
 
+// BrokerFactory builds a broker with resources scoped to the supplied attempt.
+type BrokerFactory func(workflows.Catalog, tools.Auditor, tasks.Task) *tools.Broker
+
 // attemptBroker pins grants to the revision being executed.
 type attemptBroker struct {
-	taskID  string
-	catalog workflows.Catalog
-	broker  *tools.Broker
+	session   AgentSession
+	tokenFile string
+	catalog   workflows.Catalog
+	broker    *tools.Broker
 }
 
-// CallTool invokes a tool for a profile in the active attempt's revision.
-func (s *Hub) CallTool(ctx context.Context, req tools.Request) (tools.Result, error) {
-	// Hold the lock only to read the active broker: a tool call can run for
-	// minutes and must not block other calls or the end of the attempt.
-	s.brokerMu.Lock()
-	active := s.broker
-	s.brokerMu.Unlock()
-	if active == nil || active.taskID != req.TaskID {
+// CallTool invokes a tool with the exact live profile's pinned grants.
+func (s *Hub) CallTool(ctx context.Context, session AgentSession, tool string, input json.RawMessage) (tools.Result, error) {
+	ctx, active, release, err := s.agentOperation(ctx, session)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	defer release()
+	if active.broker == nil {
 		return tools.Result{}, errors.New("task has no active broker")
 	}
-	req.Grants = active.catalog.Profiles[req.Member].Tools
-	return active.broker.Call(ctx, req)
+	return active.broker.Call(ctx, tools.Request{
+		TaskID: session.TaskID, Member: session.Profile,
+		Grants: active.catalog.Profiles[session.Profile].Tools,
+		Tool:   tool, Input: input,
+	})
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/tools"
 	hubtool "github.com/NNull13/GoWorkerAI/internal/tools/hub"
 	"github.com/NNull13/GoWorkerAI/internal/tools/mcp"
@@ -29,10 +30,10 @@ func daemonDeps(stateDir string) serveDeps {
 	return serveDeps{
 		Dir:            stateDir,
 		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": codex.Connection, "claude": claude.Connection, "antigravity": antigravity.Connection},
-		NewBrokerForHub: func(getHub func() *hub.Hub) func(workflows.Catalog, tools.Auditor) *tools.Broker {
-			return func(c workflows.Catalog, a tools.Auditor) *tools.Broker {
+		NewBrokerForHub: func(getHub func() *hub.Hub) hub.BrokerFactory {
+			return func(c workflows.Catalog, a tools.Auditor, task tasks.Task) *tools.Broker {
 				return tools.New(c, map[string]tools.Runner{
-					"hub":    hubtool.Runner{Tasks: hubTasks{getHub: getHub}},
+					"hub":    hubtool.Runner{Tasks: hubTasks{getHub: getHub, taskID: task.ID, attemptID: task.AttemptID}},
 					"mcp":    &mcp.Runner{},
 					"script": script.Runner{},
 				}, a)
@@ -167,7 +168,8 @@ func claudeAuth(ctx context.Context, executable string) string {
 
 // hubTasks adapts the hub's agent task operations to internal/tools/hub.Tasks.
 type hubTasks struct {
-	getHub func() *hub.Hub
+	getHub            func() *hub.Hub
+	taskID, attemptID string
 }
 
 func (t hubTasks) session() (*hub.Hub, hub.AgentSession, error) {
@@ -175,7 +177,7 @@ func (t hubTasks) session() (*hub.Hub, hub.AgentSession, error) {
 	if h == nil {
 		return nil, hub.AgentSession{}, errors.New("hub unavailable")
 	}
-	sess, ok := h.ActiveAgentSession()
+	sess, ok := h.AgentSessionForAttempt(t.taskID, t.attemptID)
 	if !ok {
 		return nil, hub.AgentSession{}, errors.New("no active agent session")
 	}

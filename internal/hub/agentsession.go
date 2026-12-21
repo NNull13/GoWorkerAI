@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
@@ -33,10 +35,11 @@ var ErrFollowUpLimit = storage.ErrFollowUpLimit
 
 // AgentSession identifies the live attempt and profile behind an agent bearer token.
 type AgentSession struct {
-	TaskID    string
-	AttemptID string
-	Profile   string
-	Project   string
+	TaskID     string
+	AttemptID  string
+	Profile    string
+	Project    string
+	invocation *agentInvocation
 }
 
 // AgentTool describes a tool granted to an agent profile.
@@ -71,11 +74,10 @@ func (s *Hub) AgentSession(token string) (AgentSession, bool) {
 	sum := sha256.Sum256([]byte(token))
 	s.sessionsMu.Lock()
 	defer s.sessionsMu.Unlock()
-	sess, ok := s.sessions[sum]
-	return sess, ok
+	return s.sessions[sum].liveSession()
 }
 
-func (s *Hub) startAgentSession(task tasks.Task, artifactsDir string) (hash [32]byte, tokenFile string, cleanup func(), err error) {
+func (s *Hub) startAgentSession(task tasks.Task, artifactsDir string, catalog workflows.Catalog) (hash [32]byte, tokenFile string, cleanup func(), err error) {
 	if err := os.MkdirAll(artifactsDir, 0o700); err != nil {
 		return hash, "", nil, fmt.Errorf("create agent artifacts dir: %w", err)
 	}
@@ -103,60 +105,129 @@ func (s *Hub) startAgentSession(task tasks.Task, artifactsDir string) (hash [32]
 		_ = os.Remove(tokenFile)
 		return hash, "", nil, fmt.Errorf("close agent token file: %w", err)
 	}
+	active := &attemptBroker{
+		session:   AgentSession{TaskID: task.ID, AttemptID: task.AttemptID, Project: task.Project},
+		tokenFile: tokenFile,
+		catalog:   catalog,
+	}
+	if s.newBroker != nil {
+		active.broker = s.newBroker(catalog, brokerAuditor{store: s.db, task: task}, task)
+	}
 	s.sessionsMu.Lock()
-	if s.sessions == nil {
-		s.sessions = make(map[[32]byte]AgentSession)
-	}
-	if s.sessionFiles == nil {
-		s.sessionFiles = make(map[string]string)
-	}
-	s.sessions[hash] = AgentSession{
-		TaskID:    task.ID,
-		AttemptID: task.AttemptID,
-		Project:   task.Project,
-	}
-	s.sessionFiles[task.ID] = tokenFile
+	s.sessions[hash] = active
+	s.brokers[task.AttemptID] = active
 	s.sessionsMu.Unlock()
 	cleanup = func() {
 		s.sessionsMu.Lock()
 		delete(s.sessions, hash)
-		if s.sessionFiles[task.ID] == tokenFile {
-			delete(s.sessionFiles, task.ID)
+		if s.brokers[task.AttemptID] == active {
+			delete(s.brokers, task.AttemptID)
 		}
+		invocation := active.session.invocation
 		s.sessionsMu.Unlock()
+		invocation.drain()
 		_ = os.Remove(tokenFile)
+		if active.broker != nil {
+			active.broker.Close(task.ID)
+		}
 	}
 	return hash, tokenFile, cleanup, nil
 }
 
-func (s *Hub) setAgentSessionProfile(taskID, profile string) {
-	s.sessionsMu.Lock()
-	defer s.sessionsMu.Unlock()
-	for hash, sess := range s.sessions {
-		if sess.TaskID == taskID {
-			sess.Profile = profile
-			s.sessions[hash] = sess
-		}
+type agentInvocation struct {
+	ctx        context.Context
+	cancel     context.CancelFunc
+	operations sync.WaitGroup
+}
+
+func (i *agentInvocation) drain() {
+	if i != nil {
+		i.cancel()
+		i.operations.Wait()
 	}
 }
 
-func (s *Hub) agentTokenFile(taskID string) string {
+// bindAgentProfile is owned by the worker. Revocation prevents further leases
+// before cancellation and draining begin, including for repeated profile names.
+func (s *Hub) bindAgentProfile(ctx context.Context, task tasks.Task, profile string) func() {
 	s.sessionsMu.Lock()
-	defer s.sessionsMu.Unlock()
-	return s.sessionFiles[taskID]
+	active := s.brokers[task.AttemptID]
+	if active == nil || active.session.TaskID != task.ID {
+		s.sessionsMu.Unlock()
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	invocation := &agentInvocation{ctx: ctx, cancel: cancel}
+	active.session.Profile = profile
+	active.session.invocation = invocation
+	s.sessionsMu.Unlock()
+	return func() {
+		s.sessionsMu.Lock()
+		active.session.Profile = ""
+		active.session.invocation = nil
+		s.sessionsMu.Unlock()
+		invocation.drain()
+	}
 }
 
-// ActiveAgentSession returns the live session for the currently running task, if any.
-func (s *Hub) ActiveAgentSession() (AgentSession, bool) {
-	if s == nil {
+func (s *Hub) agentTokenFile(task tasks.Task) string {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if active := s.brokers[task.AttemptID]; active != nil && active.session.TaskID == task.ID {
+		return active.tokenFile
+	}
+	return ""
+}
+
+// AgentSessionForAttempt returns the profile currently running in the specified attempt.
+func (s *Hub) AgentSessionForAttempt(taskID, attemptID string) (AgentSession, bool) {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	session, ok := s.brokers[attemptID].liveSession()
+	if !ok || session.TaskID != taskID {
 		return AgentSession{}, false
 	}
-	s.sessionsMu.Lock()
-	defer s.sessionsMu.Unlock()
-	for _, sess := range s.sessions {
-		return sess, true
+	return session, true
+}
+
+func (b *attemptBroker) liveSession() (AgentSession, bool) {
+	if b == nil || b.session.invocation == nil || b.session.invocation.ctx.Err() != nil {
+		return AgentSession{}, false
 	}
-	return AgentSession{}, false
+	return b.session, true
+}
+
+func (s *Hub) matchingAttempt(session AgentSession) *attemptBroker {
+	active := s.brokers[session.AttemptID]
+	if live, ok := active.liveSession(); ok && live == session {
+		return active
+	}
+	return nil
+}
+
+// ErrAgentSession reports that the calling profile is no longer active.
+var ErrAgentSession = errors.New("agent session is no longer active")
+
+func (s *Hub) agentOperation(ctx context.Context, session AgentSession) (context.Context, *attemptBroker, func(), error) {
+	s.sessionsMu.Lock()
+	active := s.matchingAttempt(session)
+	if active == nil {
+		s.sessionsMu.Unlock()
+		return nil, nil, nil, ErrAgentSession
+	}
+	invocation := session.invocation
+	invocation.operations.Add(1)
+	s.sessionsMu.Unlock()
+	opCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(invocation.ctx, cancel)
+	if invocation.ctx.Err() != nil {
+		cancel()
+	}
+	return opCtx, active, func() {
+		stop()
+		cancel()
+		invocation.operations.Done()
+	}, nil
 }
 
 // AgentHelp returns the caller's profile, granted tool summaries, and available agent commands.
@@ -244,20 +315,21 @@ func mcpToolGranted(grants []string, serverName, fullName string) bool {
 }
 
 func (s *Hub) activeSessionCatalog(session AgentSession) (workflows.Catalog, error) {
-	s.brokerMu.Lock()
-	active := s.broker
-	s.brokerMu.Unlock()
-	if active != nil && active.taskID == session.TaskID {
+	s.sessionsMu.Lock()
+	defer s.sessionsMu.Unlock()
+	if active := s.matchingAttempt(session); active != nil {
 		return active.catalog, nil
 	}
-	return workflows.Catalog{}, errors.New("task has no active broker")
+	return workflows.Catalog{}, ErrAgentSession
 }
 
 // AgentSubmitTask queues a follow-up task in the same project with source agent/<task_id>.
 func (s *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflow string, inputs json.RawMessage) (tasks.Task, error) {
-	if s.db == nil {
-		return tasks.Task{}, errors.New("task store unavailable")
+	ctx, _, release, err := s.agentOperation(ctx, session)
+	if err != nil {
+		return tasks.Task{}, err
 	}
+	defer release()
 	task, _, err := s.Submit(ctx, storage.Request{
 		Workflow:      workflow,
 		Project:       session.Project,
@@ -273,7 +345,11 @@ func (s *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	if err := s.db.RecordAgentEvents(ctx, session.TaskID, session.AttemptID, []tasks.Event{{
+	// The child is already durable. Persist its lineage before releasing the lease,
+	// even when the calling invocation has been cancelled in the meantime.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.db.RecordAgentEvents(auditCtx, session.TaskID, session.AttemptID, []tasks.Event{{
 		Kind: tasks.AgentFollowUp,
 		Data: data,
 	}}); err != nil {
@@ -284,9 +360,11 @@ func (s *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 
 // AgentTaskStatus returns the status of the agent's own task or one of its follow-up tasks.
 func (s *Hub) AgentTaskStatus(ctx context.Context, session AgentSession, taskID string) (tasks.Task, string, error) {
-	if s.db == nil {
-		return tasks.Task{}, "", errors.New("task store unavailable")
+	ctx, _, release, err := s.agentOperation(ctx, session)
+	if err != nil {
+		return tasks.Task{}, "", err
 	}
+	defer release()
 	source := ""
 	if taskID != session.TaskID {
 		followUps, err := s.followUpEvents(ctx, session.TaskID)
@@ -329,9 +407,11 @@ func (s *Hub) followUpEvents(ctx context.Context, parentID string) ([]followUpRe
 
 // AgentAddNote appends a bounded note event to the agent's task.
 func (s *Hub) AgentAddNote(ctx context.Context, session AgentSession, text string) error {
-	if s.db == nil {
-		return errors.New("task store unavailable")
+	ctx, _, release, err := s.agentOperation(ctx, session)
+	if err != nil {
+		return err
 	}
+	defer release()
 	if strings.TrimSpace(text) == "" {
 		return &Error{Kind: InputInvalid, Err: errors.New("note text must not be empty")}
 	}

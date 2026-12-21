@@ -213,21 +213,19 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 		t.Fatalf("note = %d %s", w.Code, w.Body.String())
 	}
 
-	// Finish attempt; token must now be revoked (401) and file removed.
+	// Invocation authority can end before the worker removes the token file.
 	close(gate.release)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		w := do("GET", "/agent/v1/help", "")
-		if w.Code == http.StatusUnauthorized {
+		_, err := os.Stat(tokenFile)
+		if w.Code == http.StatusUnauthorized && os.IsNotExist(err) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("token was not revoked after attempt ended: last %d %s", w.Code, w.Body.String())
+			t.Fatalf("token teardown: last response %d %s, token file error %v", w.Code, w.Body.String(), err)
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-	if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
-		t.Fatalf("token file still exists after attempt ended: %v", err)
 	}
 	events, err := db.Events(ctx, other.ID, tasks.AgentNote)
 	if err != nil || len(events) != 1 {
