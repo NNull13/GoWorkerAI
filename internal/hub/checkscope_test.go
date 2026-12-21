@@ -27,6 +27,12 @@ func TestParseCheckOutput(t *testing.T) {
 	}{
 		{"text", text + "FAIL\n", false, true, 1},
 		{"mixed packages", text + "--- FAIL: TestTwo (0.00s)\nFAIL example.org/two 0.01s\nFAIL\n", false, true, 2},
+		{"padded pass and no tests", "ok  \texample.org/pass\t0.001s\n?   \texample.org/empty\t[no test files]\n" + text, false, true, 1},
+		{"padded pass after failure", text + "ok  \texample.org/one\t0.001s\n", false, false, 1},
+		{"padded skip before failure", "?   \texample.org/one\t[no test files]\n" + text, false, false, 1},
+		{"printed failure before pass", "--- FAIL: TestFake (0.00s)\nok  \texample.org/pass\t0.001s\nFAIL example.org/one 0.001s\n", false, false, 1},
+		{"printed failure before compiler output", "--- FAIL: TestFake (0.00s)\n# example.org/other\nFAIL example.org/one 0.001s\n", false, false, 1},
+		{"printed failure before build failure", "--- FAIL: TestFake (0.00s)\nFAIL example.org/other [build failed]\nFAIL example.org/one 0.001s\n", false, false, 1},
 		{"build failure", text + "FAIL example.org/two [build failed]\nFAIL\n", false, false, 1},
 		{"package only", text + "FAIL example.org/two 0.01s\n", false, false, 2},
 		{"orphan", text + "--- FAIL: TestTwo (0.00s)\nFAIL\n", false, false, 1},
@@ -48,6 +54,9 @@ func TestParseCheckOutput(t *testing.T) {
 			}
 			if tc.name == "json" && strings.Join(got[0].Tests, ",") != "TestOne/sub" {
 				t.Fatalf("tests = %v", got[0].Tests)
+			}
+			if strings.HasPrefix(tc.name, "printed failure") && len(got[0].Tests) != 0 {
+				t.Fatalf("test leaked across package boundary: %+v", got)
 			}
 		})
 	}
@@ -94,6 +103,8 @@ func (scopeTestWorkspace) Ensure(_ context.Context, _, root string) error {
 		"internal/agents/agents.go":      "package agents\n",
 		"internal/agents/agents_test.go": "package agents_test\nimport (\n\"testing\"\n_ \"github.com/NNull13/GoWorkerAI/helper\"\n)\nfunc TestOne(*testing.T) {}\n",
 		"helper/helper.go":               "package helper\n",
+		"internal/agents/race_test.go":   "//go:build race\n\npackage agents_test\nimport _ \"github.com/NNull13/GoWorkerAI/racehelper\"\n",
+		"racehelper/helper.go":           "package racehelper\n",
 		"internal/hub/hub.go":            "package hub\n",
 	}
 	for name, data := range files {
@@ -129,10 +140,14 @@ func TestClassifyCheck(t *testing.T) {
 		{"unrelated", agentFail, scopeOut, []string{"internal/hub/"}, []string{"internal/hub/hub.go"}, nil},
 		{"test-only local dependency", agentFail, scopeIn, []string{"internal/hub/"}, []string{"helper/helper.go"}, nil},
 		{"mixed including root", agentFail + rootFail, scopeIn, []string{"root.go"}, nil, nil},
-		{"root and unrelated subdirectory", rootFail, scopeOut, []string{"internal/"}, []string{"internal/hub/hub.go"}, nil},
+		{"root can read subdirectory", rootFail, scopeUnknown, []string{"internal/"}, []string{"internal/hub/hub.go"}, nil},
 		{"declared directory", agentFail, scopeIn, []string{"internal/"}, nil, nil},
 		{"component boundary", agentFail, scopeOut, []string{"internal/agents2/"}, nil, nil},
 		{"metadata", agentFail, scopeUnknown, []string{"internal/hub/"}, []string{"go.work.sum"}, nil},
+		{"declared module file", agentFail, scopeUnknown, []string{"go.mod"}, nil, nil},
+		{"declared test data file", agentFail, scopeUnknown, []string{"internal/agents/testdata/case.json"}, nil, nil},
+		{"declared test data directory", agentFail, scopeUnknown, []string{"internal/agents/testdata/"}, nil, nil},
+		{"declared embedded file", agentFail, scopeUnknown, []string{"desktop/frontend/app/view.js"}, nil, nil},
 		{"vendor", agentFail, scopeUnknown, []string{"internal/hub/"}, []string{"vendor/example/source.go"}, nil},
 		{"missing metadata", strings.ReplaceAll(agentFail, "/agents", "/missing"), scopeUnknown, []string{"internal/hub/"}, nil, nil},
 		{"workspace error", agentFail, scopeUnknown, []string{"internal/hub/"}, nil, errors.New("workspace unavailable")},
@@ -151,15 +166,36 @@ func TestClassifyCheck(t *testing.T) {
 			if err := h.classifyCheck(t.Context(), &failed, workflows.Command{Argv: argv}, tc.touches, root, "", "", true); err != nil || failed.ScopeResult != tc.want {
 				t.Fatalf("classification = %+v, %v, want %s", failed, err, tc.want)
 			}
-			if len(failed.Failures) == 0 {
-				t.Fatal("raw log diagnostics missing")
+			if want := tc.name != "truncated"; failed.parsed != want || (len(failed.Failures) != 0) != want {
+				t.Fatalf("parsed = %v, diagnostics = %+v, want diagnostics %t", failed.parsed, failed.Failures, want)
 			}
 		})
 	}
-	var failed checkFailure
+	failed := checkFailure{Output: agentFail, ExitCode: 1}
 	h := New(Deps{StateDir: state, Workspace: scopeTestWorkspace{}})
-	if err := h.classifyCheck(t.Context(), &failed, workflows.Command{Argv: argv}, []string{"internal/hub/"}, root, "", "", true); err != nil || failed.ScopeResult != scopeUnknown {
-		t.Fatalf("unreadable log classified as %s, %v", failed.ScopeResult, err)
+	if err := h.classifyCheck(t.Context(), &failed, workflows.Command{Argv: argv}, []string{"internal/hub/"}, root, "", "", true); err != nil || failed.ScopeResult != scopeUnknown || len(failed.Failures) != 0 {
+		t.Fatalf("unreadable log classified as %+v, %v", failed, err)
+	}
+}
+
+func TestCheckPackageDirsRaceDependency(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (scopeTestWorkspace{}).Ensure(t.Context(), "", root); err != nil {
+		t.Fatal(err)
+	}
+	goPath, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures := []workflows.CheckTestFailure{{Package: "github.com/NNull13/GoWorkerAI/internal/agents", Tests: []string{"TestOne"}}}
+	for _, race := range []bool{false, true} {
+		dirs, err := checkPackageDirs(t.Context(), goPath, root, []string{"./internal/agents"}, race, failures)
+		if err != nil || dirs["racehelper"] != race {
+			t.Fatalf("race = %t: directories = %v, %v", race, dirs, err)
+		}
 	}
 }
 

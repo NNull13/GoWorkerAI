@@ -2938,7 +2938,7 @@ func TestScopedCheckFixReplay(t *testing.T) {
 	}{
 		{"direct replay", `"go","test","-race","./internal/agents"`, `"touches":["internal/hub/"]`, scopeOut, "", direct, 0, tasks.Failed},
 		{"wrapper with automatic detection", `"/bin/sh","check.sh"`, `"touches":["internal/hub/"]`, scopeUnknown, "", wrapper, 2, tasks.Failed},
-		{"wrapper with go_test and dynamic scope", `"/bin/sh","check.sh"`, `"touches_input":"paths"`, scopeOut, workflows.CheckFormatGoTest, wrapper, 0, tasks.Failed},
+		{"wrapper with go_test and dynamic scope", `"/bin/sh","check.sh"`, `"touches_input":"paths"`, scopeUnknown, workflows.CheckFormatGoTest, wrapper, 2, tasks.Failed},
 		{"scoped repair reaches approval", `"go","test","-race","./internal/agents"`, `"touches":["internal/agents/"]`, scopeIn, "", direct[:1], 1, tasks.AwaitingApproval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3004,6 +3004,15 @@ func TestScopedCheckFixReplay(t *testing.T) {
 				approval := soleApproval(t, db)
 				if strings.Contains(string(approval.Subject), "scope_result") || strings.Contains(string(approval.Subject), "TestProbeArgv") {
 					t.Fatalf("structured diagnostics reached approval: %s", approval.Subject)
+				}
+			case scopeUnknown:
+				if tc.format == workflows.CheckFormatGoTest && len(failure.Failures) != 1 {
+					t.Fatalf("wrapper diagnostics = %+v", failure.Failures)
+				}
+				last := events[len(events)-1]
+				var exhausted checkFailure
+				if last.Kind != tasks.CheckFailed || json.Unmarshal(last.Data, &exhausted) != nil || exhausted.ScopeResult != scopeUnknown {
+					t.Fatalf("last event after retry exhaustion = %+v", last)
 				}
 			}
 		})

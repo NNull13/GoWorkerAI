@@ -481,6 +481,18 @@ func TestChangedPaths(t *testing.T) {
 	if after := gitIn(t, path, "status", "--porcelain"); after != before {
 		t.Fatalf("status changed: %q -> %q", before, after)
 	}
+	if err := os.WriteFile(filepath.Join(path, ".gitignore"), []byte("go.work\ngenerated.go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"go.work", "generated.go"} {
+		write(name)
+		if _, err := New().ChangedPaths(t.Context(), path, artifacts, base); err == nil || !strings.Contains(err.Error(), "ignored files") {
+			t.Fatalf("ignored %s did not prevent an incomplete inventory: %v", name, err)
+		}
+		if err := os.Remove(filepath.Join(path, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Symlink("edited.go", filepath.Join(path, "link.go")); err != nil {
 		t.Fatal(err)
 	}

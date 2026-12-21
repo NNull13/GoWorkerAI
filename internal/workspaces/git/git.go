@@ -102,9 +102,19 @@ func (*Workspace) Evidence(ctx context.Context, path, artifacts, base string) ([
 }
 
 // ChangedPaths lists paths that differ from base using the evidence index.
+// It returns an error if ignored files could make the inventory incomplete.
 func (*Workspace) ChangedPaths(ctx context.Context, path, artifacts, base string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	// Tests can read ignored files such as go.work, generated sources, or
+	// fixtures. Keeping them out of the evidence index must not hide them here.
+	ignored, err := run(ctx, path, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, err
+	}
+	if len(ignored) != 0 {
+		return nil, errors.New("workspace contains ignored files")
+	}
 	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
 	if err != nil {
 		return nil, err

@@ -37,6 +37,7 @@ var (
 	packageName    = regexp.MustCompile(`^[[:alnum:]_][[:alnum:]_./+-]*$`)
 	testFailure    = regexp.MustCompile(`^\s*--- FAIL: (\S+) \([0-9]+(\.[0-9]+)?s\)$`)
 	packageFailure = regexp.MustCompile(`^FAIL\s+(\S+)\s+[0-9]+(\.[0-9]+)?s$`)
+	packagePass    = regexp.MustCompile(`^(ok|\?) *\t(\S+)(\s|$)`)
 )
 
 func goCheck(argv []string) (selectors []string, jsonOutput, race, supported bool) {
@@ -156,6 +157,7 @@ func parseCheckOutput(output string, jsonOutput bool) ([]workflows.CheckTestFail
 		switch {
 		case checkCrash(line):
 			findings.unknown = true
+			pending = nil
 		case testFailure.MatchString(line):
 			pending = append(pending, testFailure.FindStringSubmatch(line)[1])
 		case packageFailure.MatchString(line):
@@ -169,13 +171,13 @@ func parseCheckOutput(output string, jsonOutput bool) ([]workflows.CheckTestFail
 			// Go may print a test binary summary before the package summary.
 		case strings.HasPrefix(line, "FAIL"), strings.HasPrefix(line, "#"), strings.HasPrefix(strings.TrimSpace(line), "--- FAIL:"):
 			findings.unknown = true
-		case strings.HasPrefix(line, "ok\t"), strings.HasPrefix(line, "?\t"):
-			fields := strings.Fields(line)
-			if len(fields) < 2 || len(pending) != 0 {
+			pending = nil
+		case packagePass.MatchString(line):
+			if len(pending) != 0 {
 				findings.unknown = true
-			} else {
-				findings.add(fields[1], "", "pass")
 			}
+			pending = nil
+			findings.add(packagePass.FindStringSubmatch(line)[2], "", "pass")
 		}
 	}
 	failures, complete := findings.boundedFailures()
@@ -219,20 +221,20 @@ func (f checkFindings) boundedFailures() ([]workflows.CheckTestFailure, bool) {
 func (s *Hub) checkOutput(failed *checkFailure, executable string, argv []string) (string, bool) {
 	filename, err := s.absState(failed.Log)
 	if err != nil {
-		return failed.Output, false
+		return "", false
 	}
 	info, err := os.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() {
-		return failed.Output, false
+		return "", false
 	}
 	file, err := os.Open(filename)
 	if err != nil {
-		return failed.Output, false
+		return "", false
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, process.DefaultLogLimit+256))
 	if err != nil {
-		return failed.Output, false
+		return "", false
 	}
 	header, output, found := strings.Cut(string(data), "\n---\n")
 	want := fmt.Sprintf("adapter: command\nargv: %q\n", append([]string{executable}, argv[1:]...))
@@ -252,10 +254,7 @@ func (s *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 		return nil
 	}
 	selectors, jsonOutput, race, supported := goCheck(argv)
-	if check.Format == workflows.CheckFormatGoTest {
-		selectors, jsonOutput, race, supported = []string{"./..."}, false, false, true
-	}
-	if !supported {
+	if !supported && check.Format != workflows.CheckFormatGoTest {
 		return nil
 	}
 	executable, err := exec.LookPath(argv[0])
@@ -263,10 +262,18 @@ func (s *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 		return nil
 	}
 	output, full := s.checkOutput(failed, executable, argv)
+	if !full {
+		return nil
+	}
 	failures, complete := parseCheckOutput(output, jsonOutput)
+	if !complete {
+		return nil
+	}
 	failed.Failures = failures
-	failed.parsed = full && complete
-	if !retry || !full || !complete || len(touches) == 0 {
+	failed.parsed = true
+	// Wrapper output identifies tests, but cannot establish the build flags,
+	// working directories, or other commands that contributed to the exit status.
+	if !retry || !supported || len(touches) == 0 || slices.ContainsFunc(touches, unsafeTouch) {
 		return nil
 	}
 	ws, ok := s.ws.(changedPathWorkspace)
@@ -284,28 +291,27 @@ func (s *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 	if err != nil {
 		return nil
 	}
-	goExecutable := executable
-	if check.Format == workflows.CheckFormatGoTest {
-		goExecutable, err = exec.LookPath("go")
-		if err != nil {
-			return nil
-		}
-	}
-	dirs, err := checkPackageDirs(ctx, goExecutable, root, selectors, race, failures)
+	dirs, err := checkPackageDirs(ctx, executable, root, selectors, race, failures)
 	if fatal := scopeProcessError(ctx, err); fatal != nil {
 		return fatal
 	}
 	if err != nil {
 		return nil
 	}
-	failed.ScopeResult = scopeOut
+	possibleData := false
 	for _, name := range slices.Concat(touches, paths) {
 		for dir := range dirs {
 			if pathInPackage(name, dir) {
 				failed.ScopeResult = scopeIn
 				return nil
 			}
+			// Go tests and embedded files can use descendants without
+			// importing their directories as packages.
+			possibleData = possibleData || dir == "." || strings.HasPrefix(name, dir+"/")
 		}
+	}
+	if !possibleData {
+		failed.ScopeResult = scopeOut
 	}
 	return nil
 }
@@ -321,8 +327,19 @@ func scopeProcessError(ctx context.Context, err error) error {
 }
 
 func unsafeChangedPath(name string) bool {
+	return unsafeScopePath(name) || path.Ext(name) != ".go"
+}
+
+func unsafeScopePath(name string) bool {
 	return name == "" || path.Clean(name) != name || !filepath.IsLocal(name) ||
-		path.Ext(name) != ".go" || slices.Contains(strings.Split(name, "/"), "vendor")
+		slices.Contains(strings.Split(name, "/"), "vendor")
+}
+
+func unsafeTouch(name string) bool {
+	if dir, ok := strings.CutSuffix(name, "/"); ok {
+		return unsafeScopePath(dir)
+	}
+	return unsafeChangedPath(name)
 }
 
 func pathInPackage(name, dir string) bool {
@@ -352,7 +369,8 @@ func checkPackageDirs(ctx context.Context, executable, root string, selectors []
 	const outputLimit = 4 << 20
 	out := process.Tail{Max: outputLimit}
 	stderr := process.Tail{Max: process.ErrLimit}
-	argv := []string{executable, "list", "-deps", "-test", "-json", "-buildvcs=false"}
+	argv := []string{executable, "list", "-deps", "-test",
+		"-json=Dir,ImportPath,ForTest,Name,Deps,Incomplete,Standard,Error,DepsErrors,Module", "-buildvcs=false"}
 	if race {
 		argv = append(argv, "-race")
 	}
