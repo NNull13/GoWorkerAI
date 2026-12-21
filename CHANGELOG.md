@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The desktop app now follows the system "Reduce motion" setting and turns off its slide and fade transitions.
 - Required an operator token on every operator request that changes state, such as approving, rejecting, requesting changes, cancelling, marking a task handled, applying configuration, recovering, resuming, and pruning storage. The daemon writes a new token to `STATE_DIR/operator.token` (mode 0600) at each start; the CLI, desktop app, `goworker mcp`, and the Go client send it automatically, nobody handles it by hand, agents never receive it, a client refused right after a daemon restart re-reads it and retries once, and requests without it fail with `401 OPERATOR_TOKEN_REQUIRED` or `401 OPERATOR_TOKEN_INVALID`. Publishing now refuses tool `env` entries that name `GOWORKER_STATE_DIR`; revisions stored earlier still load, and the daemon withholds those entries at run time. See [Security](docs/SECURITY.md).
 - Bounded each JSON-RPC message from a brokered MCP server to 4 MiB. A server that sends a longer message, or output with no newline, now fails the call and is stopped instead of growing daemon memory without limit; the next call starts it again.
 - Added `goworker handle TASK --note "..."` and `POST /tasks/{id}/handle` to mark a failed, cancelled, or interrupted task handled, exposed `handled` on tasks so clients count only open failures, hid handled tasks from `goworker list` unless `--all`, and ended a rejected approval as the new terminal status `rejected` instead of `failed`.

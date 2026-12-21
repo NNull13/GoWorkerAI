@@ -1235,3 +1235,13 @@ kbd {
 .usage-table td { padding: 5px 8px; border-bottom: 1px solid #1c2530; }
 .usage-table .num { text-align: right; }
 .task-body:has(> .approval-section[hidden]) { grid-template-columns: minmax(0, 1fr); }
+
+/* Honor the system "Reduce motion" setting: state changes apply at once, without slides or fades. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1302,3 +1302,20 @@ func TestNavigationAndDrawers(t *testing.T) {
 		t.Error("the cockpit must not show a \"cost unknown\" line")
 	}
 }
+
+func TestStyleHonorsReducedMotion(t *testing.T) {
+	css := readFrontend(t, "style.css")
+	start := strings.Index(css, "@media (prefers-reduced-motion: reduce)")
+	if start < 0 {
+		t.Fatal("style.css has no prefers-reduced-motion: reduce block")
+	}
+	block := css[start:]
+	for _, rule := range []string{"transition-duration: 0.01ms !important", "animation-duration: 0.01ms !important"} {
+		if !strings.Contains(block, rule) {
+			t.Errorf("reduced-motion block lacks %q", rule)
+		}
+	}
+	if !strings.HasSuffix(strings.TrimSpace(css), "}") || strings.LastIndex(css, "@media (prefers-reduced-motion: reduce)") != start {
+		t.Error("keep a single reduced-motion block")
+	}
+}
