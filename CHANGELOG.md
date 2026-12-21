@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Replaced the CLI wording in desktop permission confirmations with a plain-language list of what changes, and made the Home task list use the full width when no task is selected.
 - Added board IDs to desktop task titles when available.
 - Added `GET /providers`: CLI install, sign-in and active quota pause per provider, checked without spending tokens.
 - Added a structured `changes` list to `AUTHORITY_CONFIRMATION` errors.

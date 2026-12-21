@@ -1271,7 +1271,31 @@
     return manifest;
   }
 
+  function authorityChangeItems(changes) {
+    if (!Array.isArray(changes)) return [];
+    const items = [];
+    for (const raw of changes) {
+      if (typeof raw !== "string" || raw === "") continue;
+      const parts = raw.split("/");
+      if (parts.length === 2 && parts[0] === "project" && parts[1]) {
+        items.push({ key: "authority.change.project", params: { id: parts[1] } });
+      } else if (parts.length === 2 && parts[0] === "profile" && parts[1]) {
+        items.push({ key: "authority.change.profile", params: { id: parts[1] } });
+      } else if (parts.length === 3 && parts[0] === "workflow" && parts[1] && parts[2]) {
+        items.push({ key: "authority.change.workflow", params: { workflow: parts[1], project: parts[2] } });
+      } else if (raw === "dispatch/max_slots") {
+        items.push({ key: "authority.change.max_slots", params: {} });
+      } else if (parts.length === 3 && parts[0] === "dispatch" && parts[1] === "project" && parts[2]) {
+        items.push({ key: "authority.change.max_parallel", params: { id: parts[2] } });
+      } else {
+        items.push({ key: "authority.change.other", params: { value: raw } });
+      }
+    }
+    return items;
+  }
+
   const api = {
+    authorityChangeItems,
     taskTitle,
     stepProgress,
     parseDiff,

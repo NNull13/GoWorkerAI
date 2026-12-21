@@ -194,7 +194,7 @@ async function submitOnboardingForm(event) {
       openWorkflowAuthorityModal({
         expected: "none",
         config: manifest,
-        message: error.payload?.message || t("errors.AUTHORITY_CONFIRMATION"),
+        changes: error.payload?.changes,
         opener: publishBtn,
         onConfirmed: (resp) => finishOnboardingPublish(resp, manifest, projectName),
         onError: (err) => handleOnboardingError(err),

@@ -503,7 +503,7 @@ async function submitTeamDrawer(event) {
         isNew,
         regularToolsCount: toolsList.length,
       };
-      $("team-authority-message").textContent = error.payload?.message || t("errors.AUTHORITY_CONFIRMATION");
+      renderAuthorityChanges($("team-authority-changes"), error.payload?.changes);
       $("team-authority-dialog").showModal();
       $("team-authority-confirm").focus();
     } else {

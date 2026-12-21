@@ -97,3 +97,14 @@ function setFeedback(text, tone = "info") {
   node.textContent = text;
   node.className = `action-feedback tone-${tone}`;
 }
+
+// renderAuthorityChanges fills a <ul> with plain-language authority changes (textContent only).
+function renderAuthorityChanges(list, changes) {
+  list.replaceChildren();
+  const items = GoWorkerLogic.authorityChangeItems(changes);
+  if (items.length === 0) {
+    list.append(element("li", "", t("authority.change.generic")));
+    return;
+  }
+  for (const item of items) list.append(element("li", "", t(item.key, item.params)));
+}
