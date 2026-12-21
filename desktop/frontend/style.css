@@ -454,6 +454,40 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .queue-task-top code { color: var(--muted); }
 .queue-task-title { display: block; margin: 5px 0 1px; font-size: 13px; font-weight: 640; overflow-wrap: anywhere; }
 .queue-project { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.queue-subtasks, .queue-parent { display: block; margin-top: 3px; color: var(--blue); font-size: 12px; overflow-wrap: anywhere; }
+.queue-parent { color: var(--muted); }
+.subtask-toggle {
+  margin: 4px 0 0 10px;
+  padding: 2px 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+.subtask-toggle:hover { color: var(--text); }
+.subtask-toggle:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.subtask-list { display: grid; gap: 5px; margin: 5px 0 0 14px; padding: 0 0 0 9px; list-style: none; border-left: 1px solid var(--line); }
+.task-children { margin-top: 14px; }
+.task-children h3 { font-size: 13px; }
+.task-children-progress { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.task-children-list { display: grid; gap: 6px; margin-top: 8px; padding: 0; list-style: none; }
+.task-child { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.task-child code { color: var(--muted); font-size: 12px; }
+.task-link {
+  padding: 0;
+  cursor: pointer;
+  color: var(--blue);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.task-link:hover { color: var(--text); }
+.task-link:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .queue-empty { padding: 0 14px 14px; }
 .badge {
   display: inline-flex;
