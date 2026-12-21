@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -23,6 +24,10 @@ const defaultTimeout = 30 * time.Minute
 // Config scripts the fake agent. The zero value emits a deterministic message
 // and usage event derived from the prompt.
 type Config struct {
+	// Replies provides successive invocation results, then falls back to the default script.
+	Replies []agents.Result
+	// Capture observes each invocation and may be called concurrently.
+	Capture   func(agents.Step)
 	Events    []agents.Event     // emitted in order; nil means the default script
 	Message   string             // final message; empty derives one from the prompt
 	Usage     *agents.Usage      // reported in the Result; nil derives it from the prompt
@@ -33,13 +38,18 @@ type Config struct {
 }
 
 // Agent is the fake adapter.
-type Agent struct{ cfg Config }
+type Agent struct {
+	cfg        Config
+	mu         sync.Mutex
+	invocation int
+}
 
 var _ agents.Agent = (*Agent)(nil)
 
 // New returns a fake agent that follows cfg.
 func New(cfg Config) *Agent {
 	cfg.Events = slices.Clone(cfg.Events)
+	cfg.Replies = slices.Clone(cfg.Replies)
 	if cfg.Usage != nil {
 		u := *cfg.Usage
 		cfg.Usage = &u
@@ -65,6 +75,13 @@ func FullScript() []agents.Event {
 // Run emits the scripted events and returns the scripted result. It starts
 // nothing, but honors cancellation, the step timeout, and the raw log.
 func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
+	a.mu.Lock()
+	index := a.invocation
+	a.invocation++
+	a.mu.Unlock()
+	if a.cfg.Capture != nil {
+		a.cfg.Capture(step)
+	}
 	res.ExitCode = -1
 	if step.Timeout < 0 {
 		return res, errors.New("fake: negative timeout")
@@ -85,11 +102,23 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	if a.cfg.Usage != nil {
 		usage = *a.cfg.Usage
 	}
+	reply := agents.Result{
+		Message: process.Clip(message, process.TailLimit), Output: process.Clip(message, process.OutputLimit),
+		Usage: usage, SessionID: a.cfg.SessionID, ExitCode: a.cfg.ExitCode,
+	}
+	scripted := index < len(a.cfg.Replies)
+	if scripted {
+		reply = a.cfg.Replies[index]
+		message, usage = reply.Message, reply.Usage
+	}
 	events := a.cfg.Events
 	if events == nil {
 		events = []agents.Event{
 			{Kind: agents.EventMessage, Text: message},
 			{Kind: agents.EventUsage, Usage: usage},
+		}
+		if scripted && reply.SessionID != "" {
+			events = append([]agents.Event{{Kind: agents.EventSession, SessionID: reply.SessionID}}, events...)
 		}
 	}
 	log.Write([]byte("adapter: fake\n---\n" + summary + "\n"))
@@ -103,11 +132,8 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		log.Close("stopped")
 		return res, fmt.Errorf("fake: stopped: %w", context.Cause(ctx))
 	}
-	log.Close(fmt.Sprintf("exit status %d", a.cfg.ExitCode))
-	res = agents.Result{
-		Message: process.Clip(message, process.TailLimit), Output: process.Clip(message, process.OutputLimit),
-		Usage: usage, SessionID: a.cfg.SessionID, ExitCode: a.cfg.ExitCode,
-	}
+	log.Close(fmt.Sprintf("exit status %d", reply.ExitCode))
+	res = reply
 	if a.cfg.Quota != nil {
 		quota := *a.cfg.Quota
 		return res, &quota

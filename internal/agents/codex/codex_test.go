@@ -344,3 +344,56 @@ func TestArgvMemoryIsolation(t *testing.T) {
 		})
 	}
 }
+
+func TestContinuationInvocation(t *testing.T) {
+	initial, err := os.ReadFile("testdata/codex/v0.174.0-alpha.17-readonly-success.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "01a29357-9958-7ba3-bcf1-685b4304c9c1"
+	const resumed = `{"type":"thread.started","thread_id":"` + id + `"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done"}}
+{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":4,"output_tokens":7}}`
+	base := []string{"-a", "never", "-c", `approval_policy="never"`, "--disable", "memories", "--disable", "external_agent_memory_import",
+		"-c", "sandbox_workspace_write.network_access=true", "-c", `mcp_servers."search".command="test-server"`,
+		"-c", `mcp_servers."search".args=[]`, "-c", `mcp_servers."search".default_tools_approval_mode="approve"`}
+	for _, tc := range []struct {
+		name, session, output string
+		persist               bool
+		suffix                []string
+		in, out               int64
+	}{
+		{"default", id, string(initial), false, []string{"exec", "--json", "--ephemeral", "--sandbox", "workspace-write", "--model", "gpt-x", "-"}, 65159, 128},
+		{"initial", "", string(initial), true, []string{"exec", "--json", "--sandbox", "workspace-write", "--model", "gpt-x", "-"}, 65159, 128},
+		{"resume", id, resumed, true, []string{"-c", `sandbox_mode="workspace-write"`, "exec", "resume", "--json", "--model", "gpt-x", id, "-"}, 30, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := New(agenttest.RecordingCLI(t, "codex", tc.output))
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := agents.Step{Workspace: t.TempDir(), Prompt: "Prompt for " + tc.name + "\n", Model: "gpt-x", Access: "edit_and_run", Network: true,
+				Session: tc.session, PersistSession: tc.persist, MCPServers: []agents.MCPServer{{Name: "search", Command: "test-server"}}}
+			res, err := a.Run(t.Context(), step, nil)
+			if err != nil || res.ExitCode != 0 || res.SessionID != id || !res.Usage.Known || res.Usage.TokensIn != tc.in || res.Usage.TokensOut != tc.out {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			agenttest.CheckInvocation(t, step.Workspace, step.Prompt, append(append([]string(nil), base...), tc.suffix...))
+		})
+	}
+}
+
+func TestRejectsInvalidResumeIDBeforeLaunch(t *testing.T) {
+	a := agent(t, "touch")
+	for _, id := range []string{"--last", "01a29357-9958-7ba3-bcf1-685b4304c9cz"} {
+		workspace := t.TempDir()
+		res, err := a.Run(t.Context(), agents.Step{Workspace: workspace, Prompt: "p", PersistSession: true, Session: id}, nil)
+		if err == nil || !strings.Contains(err.Error(), "invalid session ID") || res.ExitCode != -1 {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+		if _, err := os.Stat(filepath.Join(workspace, "launched")); !os.IsNotExist(err) {
+			t.Fatalf("launch check: %v", err)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
 	"github.com/NNull13/GoWorkerAI/internal/skills"
 )
 
@@ -413,5 +414,71 @@ func TestAutoMemoryDisabled(t *testing.T) {
 	}
 	if len(env) != 1 || backing[0] != "EXAMPLE=value" || backing[1] != "unchanged" {
 		t.Fatalf("caller environment mutated: %v", backing)
+	}
+}
+
+func TestContinuationInvocation(t *testing.T) {
+	initial, err := os.ReadFile("testdata/claude/v2.1.353-readonly-success.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "00000000-0000-4000-8000-000000000001"
+	const resumed = `{"type":"system","subtype":"init","session_id":"` + id + `"}
+` + successResult
+	base := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--restricted",
+		"--tools", "Read,Grep,Glob,Edit,Write,Bash,mcp__search__*", "--allowedTools", "Read,Grep,Glob,Edit,Write,Bash,mcp__search__*",
+		"--disallowedTools", "NotebookEdit,WebFetch,WebSearch", "--settings",
+		`{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true}}`,
+		"--strict-mcp-config", "--setting-sources", "user"}
+	for _, tc := range []struct {
+		name, session, output string
+		persist               bool
+		in, out, microUSD     int64
+	}{
+		{"default", id, string(initial), false, 44112, 60, 113528},
+		{"initial", "", string(initial), true, 44112, 60, 113528},
+		{"resume", id, resumed, true, 8, 2, 500000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := New(agenttest.RecordingCLI(t, "claude", tc.output))
+			if err != nil {
+				t.Fatal(err)
+			}
+			workspace, logs := t.TempDir(), t.TempDir()
+			step := agents.Step{Workspace: workspace, LogPath: filepath.Join(logs, "run.log"), Prompt: "Prompt for " + tc.name + "\n",
+				Model: "sonnet", Access: "edit_and_run", MaxTurns: 7, Session: tc.session, PersistSession: tc.persist,
+				MCPServers: []agents.MCPServer{{Name: "search", Command: "test-server"}}}
+			res, err := a.Run(t.Context(), step, nil)
+			if err != nil || res.ExitCode != 0 || res.SessionID != id || !res.Usage.Known || res.Usage.TokensIn != tc.in ||
+				res.Usage.TokensOut != tc.out || res.Usage.Cost != (agents.Cost{Known: true, MicroUSD: tc.microUSD}) {
+				t.Fatalf("result = %+v, %v", res, err)
+			}
+			argv := slices.Clone(base)
+			if !tc.persist {
+				argv = append(argv, "--no-session-persistence")
+			}
+			argv = append(argv, "--model", "sonnet", "--max-turns", "7", "--mcp-config", filepath.Join(logs, "mcp.json"))
+			if tc.persist && tc.session != "" {
+				argv = append(argv, "--resume", tc.session)
+			}
+			agenttest.CheckInvocation(t, workspace, step.Prompt, argv)
+			if memory, err := os.ReadFile(filepath.Join(workspace, "recorded-auto-memory")); err != nil || string(memory) != "1" {
+				t.Fatalf("auto memory disable setting = %q, %v", memory, err)
+			}
+		})
+	}
+}
+
+func TestRejectsInvalidResumeIDBeforeLaunch(t *testing.T) {
+	a := script(t, "touch launched")
+	for _, id := range []string{"--resume", "00000000-0000-4000-8000-00000000000z"} {
+		workspace := t.TempDir()
+		res, err := a.Run(t.Context(), agents.Step{Workspace: workspace, Prompt: "p", PersistSession: true, Session: id}, nil)
+		if err == nil || !strings.Contains(err.Error(), "invalid session ID") || res.ExitCode != -1 {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+		if _, err := os.Stat(filepath.Join(workspace, "launched")); !os.IsNotExist(err) {
+			t.Fatalf("launch check: %v", err)
+		}
 	}
 }

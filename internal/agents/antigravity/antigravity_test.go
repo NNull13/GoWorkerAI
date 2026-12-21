@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,5 +77,34 @@ func TestRefusesTemporaryWorkspace(t *testing.T) {
 	_, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "hello"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "system temporary directory") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestContinuationInvocation(t *testing.T) {
+	const ws, home, attempt, exe = "/workspace", "/home/test", "/tmp/attempt", "/home/test/.local/bin/agy"
+	const prompt = "Continue work.\n"
+	step := agents.Step{Prompt: prompt, Model: "model", Access: workflows.AccessReadOnly, Network: true, PersistSession: true}
+	base := []string{"/usr/bin/sandbox-exec", "-p", profile(step.Access, exe, home), "-D", "WORKSPACE=" + ws,
+		"-D", "HOME=" + home, "-D", "TMP=" + attempt, exe, "--output-format", "stream-json", "--input-format",
+		"stream-json", "--no-server", "--disable-slash-commands", "--model", "model"}
+	flags, err := Flags(step.Access, step.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []string{"", "explicit-session"} {
+		step.Session = session
+		want := slices.Clone(base)
+		if session != "" {
+			want = append(want, "--conversation", session)
+		}
+		want = append(want, flags...)
+		got, err := (&Agent{}).argv(step, ws, home, attempt, exe)
+		if err != nil || !slices.Equal(want, got) {
+			t.Fatalf("session %q: argv = %q, %v; want %q", session, got, err, want)
+		}
+	}
+	wantStdin := `{"event":"user","message":{"content":"Continue work.\n","role":"user"}}` + "\n"
+	if raw := promptMessage(prompt); raw != wantStdin {
+		t.Fatalf("stdin = %q", raw)
 	}
 }

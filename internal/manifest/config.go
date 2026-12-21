@@ -148,6 +148,8 @@ type Profile struct {
 
 	// MaxTurns limits agent turns; only adapters that can enforce it accept it.
 	MaxTurns *int `json:"max_turns,omitempty" yaml:"max_turns,omitempty"`
+	// MaxContinues limits additional invocations of an unfinished step.
+	MaxContinues *int `json:"max_continues,omitempty" yaml:"max_continues,omitempty"`
 	// MaxOutputBytes bounds the agent output of one step (default 4 MiB).
 	MaxOutputBytes *int `json:"max_output_bytes,omitempty" yaml:"max_output_bytes,omitempty"`
 
@@ -382,6 +384,9 @@ func (cmd Command) normalized() Command {
 }
 
 func (p Profile) normalized() Profile {
+	if p.MaxContinues != nil && *p.MaxContinues == 0 {
+		p.MaxContinues = nil
+	}
 	p.InstructionsFile = cleanPath(p.InstructionsFile)
 	if p.Isolation == "" {
 		p.Isolation = IsolationNone
