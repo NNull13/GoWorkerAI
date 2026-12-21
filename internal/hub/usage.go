@@ -62,7 +62,7 @@ func (l *attemptLedger) takeSession(profile string) string {
 
 // endStep captures one finished agent step as a StepUsage row. The adapter's
 // result wins over streamed usage when it knows the numbers.
-func (l *attemptLedger) endStep(result agents.Result, step int, stepID, profile, provider string, started time.Time, duration time.Duration) storage.StepUsage {
+func (l *attemptLedger) endStep(result agents.Result, step int, stepID, member, profile, provider string, started time.Time, duration time.Duration) storage.StepUsage {
 	usage := result.Usage
 	if !usage.Known && l.step != nil {
 		usage = *l.step
@@ -72,7 +72,7 @@ func (l *attemptLedger) endStep(result agents.Result, step int, stepID, profile,
 		l.session = sessionRef{profile, result.SessionID}
 	}
 	row := storage.StepUsage{
-		Step: step, StepID: stepID, Member: profile, Profile: profile, Provider: provider,
+		Step: step, StepID: stepID, Member: cmp.Or(member, profile), Profile: profile, Provider: provider,
 		StartedAt: started, Duration: duration,
 	}
 	if usage.Known {

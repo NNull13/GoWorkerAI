@@ -61,6 +61,7 @@ type Hub struct {
 	catalogs       catalogMemo
 	notify         notifier
 	feed           Feed
+	members        memberQueue
 	policy         sync.Mutex
 	recovery       sync.Mutex
 	gitMu          sync.Mutex

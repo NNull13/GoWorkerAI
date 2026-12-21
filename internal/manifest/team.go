@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -92,4 +93,41 @@ func checkTeamText(errs *Errors, path, value string, maxChars int) {
 	if n := utf8.RuneCountInString(value); n > maxChars {
 		errs.add(CodeTooLarge, path, "%d characters exceeds the limit of %d", n, maxChars)
 	}
+}
+
+// memberSizingWarnings reports dispatch limits below the places of the team
+// members that run role steps. A task waiting for a member keeps its dispatch
+// slot and project reservation, so such limits can leave members idle.
+func memberSizingWarnings(c workflows.Catalog) []string {
+	places := func(projects ...string) int {
+		roles := make(map[string]bool)
+		for _, w := range c.Workflows {
+			if len(projects) > 0 && !w.AllowsProject(projects[0]) {
+				continue
+			}
+			for _, step := range w.Steps {
+				if step.Kind == workflows.StepAgent && step.Role != "" {
+					roles[step.Role] = true
+				}
+			}
+		}
+		total := 0
+		for _, member := range c.Team {
+			if roles[member.Role] {
+				total += max(1, member.MaxParallel)
+			}
+		}
+		return total
+	}
+	var warnings []string
+	if total := places(); max(1, c.MaxSlots) < total {
+		warnings = append(warnings, fmt.Sprintf("max_slots %d is below the %d places of team members that run role steps; tasks waiting for a member keep their slot, so some members can stay idle", max(1, c.MaxSlots), total))
+	}
+	for _, id := range sortedKeys(c.Projects) {
+		limit := max(1, c.Projects[id].MaxParallel)
+		if total := places(id); limit < total {
+			warnings = append(warnings, fmt.Sprintf("project %s max_parallel %d is below the %d places of team members that run its role steps; tasks waiting for a member keep their reservation, so some members can stay idle", id, limit, total))
+		}
+	}
+	return warnings
 }

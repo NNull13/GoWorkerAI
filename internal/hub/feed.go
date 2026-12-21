@@ -202,6 +202,7 @@ type stepOutput struct {
 	attempt        *attemptOutput
 	id             string
 	index          int
+	member         string // team member name for role steps, else the profile ID
 	maxOutputBytes int
 	bindProfile    func(context.Context) func()
 

@@ -4,6 +4,10 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Ran agent steps that name a `role` on a team member of that role, with the member's profile. A step runs again on the member that ran it before in the same task, and `cross_provider: true` skips members on the adapter of the task's latest edit step.
+- Added per-member queues: a member runs at most `max_parallel` role steps at once, and other tasks wait in submission order while keeping their slot and project reservation. Waiting does not count toward the step timeout, and cancelling removes a waiting task.
+- Added `member_queued` and `member_assigned` events, recorded the member name in per-step usage for role steps, and added `max_parallel`, `running`, and `queued` to `GET /team` and LOAD and QUEUED columns to `goworker team`.
+- Added a `config validate` and `config apply` warning when `max_slots` or a project's `max_parallel` is below the sum of member limits for role steps.
 - Included each role step's team members, profile authority, and `cross_provider` setting in workflow authority. Changes to this authority require confirmation on `config apply` and supersede stale approvals when approval is attempted.
 - Added implicit checks on edit-capable agent steps with `check: true`. They use the existing repair flow and appear in approval evidence and desktop task progress.
 - Added manifest validation for agent roles, cross-provider review, and per-member `max_parallel`. Required a configured `task.submit` grant on at least one member of every non-empty team.

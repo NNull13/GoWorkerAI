@@ -37,9 +37,9 @@ func TeamCommand(ctx context.Context, c *client.Client, args []string, out io.Wr
 func FormatTeamTable(resp client.TeamResponse) string {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tROLE\tPROVIDER\tMODEL\tACCESS\tTOOLS\tMCP\tSKILLS\tTOKENS-7D")
+	_, _ = fmt.Fprintln(w, "NAME\tROLE\tPROVIDER\tMODEL\tACCESS\tTOOLS\tMCP\tSKILLS\tLOAD\tQUEUED\tTOKENS-7D")
 	for _, m := range resp.Members {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			dashEmpty(m.Name),
 			dashEmpty(m.Role),
 			dashEmpty(m.Adapter),
@@ -48,11 +48,21 @@ func FormatTeamTable(resp client.TeamResponse) string {
 			joinOrDash(m.Tools),
 			joinOrDash(m.MCP),
 			joinOrDash(m.Skills),
+			formatMemberLoad(m),
+			len(m.Queued),
 			formatTeamTokens(m.Usage7d),
 		)
 	}
 	_ = w.Flush()
 	return b.String()
+}
+
+// formatMemberLoad shows running role steps against the member's limit.
+func formatMemberLoad(m client.TeamMember) string {
+	if m.MaxParallel <= 0 {
+		return "-"
+	}
+	return strconv.Itoa(len(m.Running)) + "/" + strconv.Itoa(m.MaxParallel)
 }
 
 func dashEmpty(s string) string {

@@ -30,6 +30,7 @@ type teamConfigView struct {
 		Profile     string `json:"profile"`
 		Role        string `json:"role"`
 		Description string `json:"description"`
+		MaxParallel *int   `json:"max_parallel"`
 	} `json:"team"`
 }
 
@@ -80,6 +81,11 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var load map[string]hub.MemberLoad
+	if s.hub != nil {
+		load = s.hub.MemberLoad()
+	}
+
 	mcpServers := make([]string, 0)
 	for _, tool := range cfg.Tools {
 		if tool.Kind == "mcp" && tool.Name != "" {
@@ -103,6 +109,17 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 			skills = []string{}
 		}
 		slices.Sort(skills)
+		limit := 1
+		if m.MaxParallel != nil {
+			limit = *m.MaxParallel
+		}
+		running, queued := load[name].Running, load[name].Queued
+		if running == nil {
+			running = []string{}
+		}
+		if queued == nil {
+			queued = []string{}
+		}
 		members = append(members, client.TeamMember{
 			Name:        name,
 			Role:        m.Role,
@@ -116,6 +133,9 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 			MCP:         grantedMCP,
 			Skills:      skills,
 			Usage7d:     usageByProfile[m.Profile],
+			MaxParallel: limit,
+			Running:     running,
+			Queued:      queued,
 		})
 	}
 	writeJSON(w, http.StatusOK, client.TeamResponse{Members: members})
