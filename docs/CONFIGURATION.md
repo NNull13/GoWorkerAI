@@ -511,7 +511,7 @@ After the first publication, review the reported authority changes before repeat
 
 An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a first publication or a newly added project, the comparison starts from the default of 1. Review the reported entries `dispatch/max_slots` and `dispatch/project/<id>` before confirming.
 
-Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest leased slot ID or a project's effective `max_parallel` is below its current reservation count. Removing a project restores its dispatch limit to 1. Tasks reserve their project while running, cancelling, awaiting approval, ready to resume, or paused for a usage limit. The current scheduler runs one task at a time, and the store enforces these limits whenever a task claims a slot.
+Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest leased slot ID or a project's effective `max_parallel` is below its current reservation count. Removing a project restores its dispatch limit to 1. Tasks reserve their project while running, cancelling, awaiting approval, ready to resume, or paused for a usage limit. The store enforces these limits whenever a task claims a slot.
 
 ## Operator MCP server
 
