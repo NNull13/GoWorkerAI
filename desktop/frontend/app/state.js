@@ -28,7 +28,7 @@ const transcriptKinds = new Set([
 
 const stateKinds = new Set([
   "queued", "running", "cancelling", "awaiting_approval", "ready", "succeeded", "failed",
-  "cancelled", "interrupted", "step_completed", "approval_approved", "approval_rejected",
+  "cancelled", "interrupted", "handled", "step_completed", "approval_approved", "approval_rejected",
   "approval_expired", "approval_cancelled", "approval_superseded", "approval_changes_requested",
   "config_published", "hub_paused", "hub_resumed",
 ]);

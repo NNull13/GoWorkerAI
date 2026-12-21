@@ -183,6 +183,10 @@ type Store interface {
 	Advance(ctx context.Context, id, attempt string, completion StepCompletion, usage ...StepUsage) error
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error
+	// Handle marks a failed, interrupted, or cancelled task handled
+	// with an operator note of 1 to tasks.MaxHandledNoteBytes bytes and records a
+	// handled event. It returns ErrConflict for any other status.
+	Handle(ctx context.Context, id, note string) error
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error
 	// ResumeRecovery checks reconciliation and resumes dispatch in one transaction.

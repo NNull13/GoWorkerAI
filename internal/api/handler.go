@@ -48,6 +48,7 @@ func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
 		respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", s.handleCancel)
+	mux.HandleFunc("POST /tasks/{id}/handle", s.handleHandle)
 	mux.HandleFunc("GET /tasks/{id}/recovery", s.handleRecovery)
 	mux.HandleFunc("POST /tasks/{id}/recovery/{action}", s.handleRecoverAction)
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
@@ -197,6 +198,15 @@ func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	respond(w, client.Acceptance{Accepted: err == nil}, err)
 }
 
+func (s *server) handleHandle(w http.ResponseWriter, r *http.Request) {
+	var req client.HandleTaskRequest
+	if !decode(w, r, &req, client.MaxHandleTaskBytes) {
+		return
+	}
+	err := s.hub.Handle(r.Context(), r.PathValue("id"), req.Note)
+	respond(w, client.Acceptance{Accepted: err == nil}, err)
+}
+
 func (s *server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	days, err := usageDays(r.URL.Query())
 	if err != nil {
@@ -305,6 +315,8 @@ func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
 		return http.StatusConflict, "POLICY_CHANGED"
 	case hub.FeedbackInvalid:
 		return http.StatusBadRequest, "FEEDBACK_INVALID"
+	case hub.NoteInvalid:
+		return http.StatusBadRequest, "NOTE_INVALID"
 	case hub.RevisionLimit:
 		return http.StatusConflict, "REVISION_LIMIT"
 	default:

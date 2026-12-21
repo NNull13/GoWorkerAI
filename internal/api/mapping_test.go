@@ -20,7 +20,7 @@ func TestStateWireFormat(t *testing.T) {
 			ID: "t_0001", Seq: 1, Revision: "revision", Workflow: "test",
 			Project: "project", Inputs: json.RawMessage(`{"limit":10}`), Status: tasks.Queued,
 		}
-		assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0001","seq":1,"revision":"revision","workflow":"test","project":"project","inputs":{"limit":10},"status":"queued","step":0,"deduplicated":false}`)
+		assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0001","seq":1,"revision":"revision","workflow":"test","project":"project","inputs":{"limit":10},"status":"queued","step":0,"deduplicated":false,"handled":false}`)
 	})
 	t.Run("cancelling task", func(t *testing.T) {
 		task := tasks.Task{
@@ -28,7 +28,7 @@ func TestStateWireFormat(t *testing.T) {
 			Project: "project", Inputs: json.RawMessage(`{}`), Status: tasks.Cancelling,
 			Step: 1, AttemptID: "attempt", Reason: "requested", Deduplicated: true,
 		}
-		assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0002","seq":2,"revision":"revision","workflow":"test","project":"project","inputs":{},"status":"cancelling","step":1,"attempt_id":"attempt","reason":"requested","deduplicated":true}`)
+		assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0002","seq":2,"revision":"revision","workflow":"test","project":"project","inputs":{},"status":"cancelling","step":1,"attempt_id":"attempt","reason":"requested","deduplicated":true,"handled":false}`)
 	})
 	t.Run("approval", func(t *testing.T) {
 		approval := tasks.Approval{
@@ -51,12 +51,12 @@ func TestStateWireFormat(t *testing.T) {
 
 func TestWireTaskLineage(t *testing.T) {
 	task := tasks.Task{ID: "t_0002", Seq: 2, Inputs: json.RawMessage(`{}`), Status: tasks.Queued, Source: "agent", ParentID: "t_0001"}
-	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0002","seq":2,"revision":"","workflow":"","project":"","inputs":{},"status":"queued","step":0,"deduplicated":false,"source":"agent","parent_id":"t_0001"}`)
+	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0002","seq":2,"revision":"","workflow":"","project":"","inputs":{},"status":"queued","step":0,"deduplicated":false,"source":"agent","parent_id":"t_0001","handled":false}`)
 }
 
 func TestWireTaskDelivery(t *testing.T) {
 	task := tasks.Task{Inputs: json.RawMessage(`{}`), Status: tasks.Succeeded, Delivery: &tasks.Delivery{Branch: "goworker/t_0001", Commit: "commit"}}
-	assertJSONRoundTrip(t, wireTask(task), `{"id":"","seq":0,"revision":"","workflow":"","project":"","inputs":{},"status":"succeeded","step":0,"delivery":{"branch":"goworker/t_0001","commit":"commit"},"deduplicated":false}`)
+	assertJSONRoundTrip(t, wireTask(task), `{"id":"","seq":0,"revision":"","workflow":"","project":"","inputs":{},"status":"succeeded","step":0,"delivery":{"branch":"goworker/t_0001","commit":"commit"},"deduplicated":false,"handled":false}`)
 }
 
 func TestWireTaskSteps(t *testing.T) {
@@ -96,7 +96,7 @@ func assertJSONRoundTrip[T any](t *testing.T, value T, wire string) {
 func TestWirePausedTaskAndUsage(t *testing.T) {
 	at := time.Date(2026, 12, 19, 12, 30, 0, 0, time.UTC)
 	task := tasks.Task{ID: "t_0001", Seq: 1, Inputs: json.RawMessage(`{}`), Status: tasks.PausedQuota, ResumeAt: at, Reason: "limit"}
-	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0001","seq":1,"revision":"","workflow":"","project":"","inputs":{},"status":"paused_quota","step":0,"reason":"limit","resume_at":"2026-12-19T12:30:00Z","deduplicated":false}`)
+	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0001","seq":1,"revision":"","workflow":"","project":"","inputs":{},"status":"paused_quota","step":0,"reason":"limit","resume_at":"2026-12-19T12:30:00Z","deduplicated":false,"handled":false}`)
 
 	zero := int64(0)
 	report := hub.UsageReport{

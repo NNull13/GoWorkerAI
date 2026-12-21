@@ -25,6 +25,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `NO_ACTIVE_CONFIG` | 400 | 2 | New admission requires a published configuration. |
 | `REASON_REQUIRED` | 400 | 2 | Rejecting an approval requires a nonblank reason. |
 | `FEEDBACK_INVALID` | 400 | 2 | Requesting changes needs nonblank feedback of at most 8 KiB. |
+| `NOTE_INVALID` | 400 | 2 | Marking a task handled needs a nonblank note of at most 500 bytes. |
 | `NOT_FOUND` | 404 | 3 | The task, approval, or configuration is missing. |
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries. |
@@ -44,14 +45,14 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, children?}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, children?, handled, handled_at?, handled_note?}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires, revisions?, max_revisions?, feedback?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
 ```
 
 
-Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `cancelled`, `interrupted`, `paused_quota`. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval, `max_revisions` is the gate's limit, and `feedback` holds the reviewer's request once the state is `changes_requested`. `revisions` is omitted when zero.
+Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `rejected`, `cancelled`, `interrupted`, `paused_quota`. `rejected` is terminal and means the operator rejected the task's approval; an expired approval still ends the task as `failed`. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval, `max_revisions` is the gate's limit, and `feedback` holds the reviewer's request once the state is `changes_requested`. `revisions` is omitted when zero.
 
 The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
 
@@ -60,6 +61,8 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 - `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the state-relative diff path in `report`, the state-relative log path in `log` (slash-separated, such as `artifacts/t_0001/implement.log`), and an optional bounded `output` excerpt.
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created.
+
+A task in `failed`, `cancelled`, or `interrupted` can be marked handled. Every task carries `handled` (`false` until then); a handled task also carries `handled_at` (UTC RFC 3339) and `handled_note`. Clients count only unhandled tasks of those statuses as open failures.
 
 Task `source` says who admitted the task: `operator`, `agent` (launched by an agent step with `task.submit`), or `recovery` (a retried interrupted task). `parent_id` names the task that launched it, or the interrupted task it retries, and is omitted for operator submissions.
 
@@ -82,6 +85,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. | Implemented |
+| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled. Operator only. | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | Implemented |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Implemented |
 | `GET /approvals` | Pending approvals. | Implemented |
@@ -104,6 +108,8 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 ### Recovery
 
 `GET /tasks/{id}/recovery` returns `workspace` when the retained worktree exists, `has_changes` (null if there is no worktree or Git cannot inspect it), optional `changes_error`, `process_group`, the last 20 `events`, available `actions`, and `reconciled`. The process-group state is `unknown`: the store does not record proof that a process group is gone. Inspect possible orphan processes before acting.
+
+`POST /tasks/{id}/handle` takes `{"note":"..."}` and answers `{"accepted":true}`. It records a `handled` event whose `data` holds `note`. It fails with `409 CONFLICT` for any other task status. Handling a handled task again replaces the note and records another event. Agent tokens get `403 FORBIDDEN_AGENT`. Handling changes no task status and does not release a dispatch pause.
 
 `POST /tasks/{id}/recovery/discard` removes the worktree. `keep` creates `goworker/<task_id>-recovered` at a new commit of its current contents using the project Git identity, then removes the worktree. `retry` queues a new task with the original workflow, project, inputs, and revision, and records `source: recovery/<task_id>` on its queued event. The response is `{"accepted":true}` with `task_id` for a retry and `branch` and `commit` for keep. Each action is available only once, on an interrupted task, and records `recovery_discarded`, `recovery_kept` (with `branch` and `commit`), or `recovery_retried` (with `task_id`), followed by `reconciled`.
 
@@ -177,7 +183,7 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 {"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
 ```
 
-`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, `rejected`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
 
 ```json
 {"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"events_deleted":0,"remaining_bytes":3072}

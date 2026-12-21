@@ -183,7 +183,7 @@ func (s *Store) PruneEvents(ctx context.Context, opts storage.EventPruneOptions)
 		rows, err := tx.QueryContext(ctx, `SELECT e.seq, e.created_at, octet_length(e.data)
 			FROM events e
 			JOIN tasks t ON t.id = e.task_id
-			WHERE e.ephemeral = 1 AND t.status IN ('succeeded', 'failed', 'cancelled')
+			WHERE e.ephemeral = 1 AND t.status IN ('succeeded', 'failed', 'cancelled', 'rejected')
 			ORDER BY e.created_at, e.seq`)
 		if err != nil {
 			return false, err

@@ -71,6 +71,8 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(task(strings.TrimPrefix(r.URL.Path, "/tasks/"), "failed")))
 		case "GET /tasks/t_run":
 			_, _ = w.Write([]byte(task("t_run", status)))
+		case "GET /tasks/t_rej":
+			_, _ = w.Write([]byte(task("t_rej", "rejected")))
 		case "GET /tasks/t_live":
 			_, _ = w.Write([]byte(task("t_live", "running")))
 		case "GET /tasks/t_1/events":
@@ -202,6 +204,9 @@ func TestOperatorToolRouting(t *testing.T) {
 
 	if r := f.call(t, "task_resubmit", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, "t_new") {
 		t.Fatalf("task_resubmit = %+v", r)
+	}
+	if r := f.call(t, "task_resubmit", `{"id":"t_rej"}`); r.IsError || !strings.Contains(r.Text, "t_new") {
+		t.Fatalf("resubmit of rejected task = %+v", r)
 	}
 	if r := f.call(t, "task_resubmit", `{"id":"t_live"}`); !r.IsError || !strings.Contains(r.Text, "terminal") {
 		t.Fatalf("resubmit of running task = %+v", r)

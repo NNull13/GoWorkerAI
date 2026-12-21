@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 4
+	schemaVersion = 5
 
 	taskPrefix     = "t"
 	approvalPrefix = "ap"
@@ -79,7 +79,7 @@ CREATE TABLE tasks (
 	signature        TEXT    NOT NULL CHECK (length(signature) = 64),
 	source           TEXT    NOT NULL DEFAULT 'operator' CHECK (source <> ''),
 	parent_task_id   INTEGER REFERENCES tasks(id),
-	status           TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+	status           TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota', 'succeeded', 'failed', 'cancelled', 'interrupted', 'rejected')),
 	step             INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
 	reason           TEXT    NOT NULL DEFAULT '',
 	resume_at        INTEGER,
@@ -90,13 +90,17 @@ CREATE TABLE tasks (
 	created_at       INTEGER NOT NULL,
 	finished_at      INTEGER,
 	reconciled_at    INTEGER,
+	handled_at       INTEGER,
+	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
 	CHECK ((resume_at IS NOT NULL) = (status = 'paused_quota')),
 	CHECK (provider_session IS NULL OR status IN ('paused_quota', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
 	CHECK (revise_session IS NULL OR status IN ('paused_quota', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
 	CHECK ((delivered_branch IS NULL) = (delivered_commit IS NULL)),
 	CHECK (delivered_branch IS NULL OR status IN ('succeeded', 'interrupted')),
-	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted'))),
-	CHECK (reconciled_at IS NULL OR status = 'interrupted')
+	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted', 'rejected'))),
+	CHECK (reconciled_at IS NULL OR status = 'interrupted'),
+	CHECK ((handled_at IS NULL) = (handled_note IS NULL)),
+	CHECK (handled_at IS NULL OR status IN ('failed', 'cancelled', 'interrupted'))
 ) STRICT;
 CREATE TABLE project_dispatch_limits (
  project TEXT PRIMARY KEY CHECK (project <> ''),

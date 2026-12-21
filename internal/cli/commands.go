@@ -49,6 +49,8 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 		return doctor(ctx, deps, c, args[1:])
 	case "list", "status", "cancel", "resume", "approvals":
 		return control(ctx, deps.Adapters, c, args, globals)
+	case "handle":
+		return handleTask(ctx, c, args[1:])
 	case "approve", "reject":
 		return decide(ctx, c, args)
 	case "request-changes":
@@ -196,6 +198,44 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 	return printJSON(task)
 }
 
+// visibleTasks hides handled tasks unless all is set. It keeps an empty list
+// a JSON array.
+func visibleTasks(list []client.Task, all bool) []client.Task {
+	if all {
+		return list
+	}
+	open := make([]client.Task, 0, len(list))
+	for _, task := range list {
+		if !task.Handled {
+			open = append(open, task)
+		}
+	}
+	return open
+}
+
+func handleTask(ctx context.Context, c *client.Client, args []string) error {
+	const hint = `usage: goworker handle TASK --note "..."`
+	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return usage(hint)
+	}
+	flags := flag.NewFlagSet("handle", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	note := flags.String("note", "", "why the task needs no further action")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || strings.TrimSpace(*note) == "" {
+		return usage(hint)
+	}
+	// The daemon checks the submitted length before it trims; do the same.
+	if len(*note) > client.MaxHandledNoteBytes {
+		return usage(fmt.Sprintf("note is longer than %d bytes", client.MaxHandledNoteBytes))
+	}
+	trimmed := strings.TrimSpace(*note)
+	response, err := c.HandleTask(ctx, args[0], trimmed)
+	if err != nil {
+		return err
+	}
+	return printJSON(response)
+}
+
 func resubmit(ctx context.Context, c *client.Client, args []string) error {
 	const hint = "usage: goworker resubmit TASK [--cancel]"
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
@@ -230,7 +270,7 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 		if current.Status != client.TaskCancelled {
 			return fmt.Errorf("source task is %s after cancellation; retry once it is terminal", current.Status)
 		}
-	case client.TaskFailed, client.TaskCancelled, client.TaskInterrupted, client.TaskSucceeded:
+	case client.TaskFailed, client.TaskRejected, client.TaskCancelled, client.TaskInterrupted, client.TaskSucceeded:
 	default:
 		return fmt.Errorf("task %s is %s; resubmit requires a terminal or quota-paused task", source.ID, source.Status)
 	}
@@ -268,8 +308,10 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 	var response any
 	var err error
 	switch {
-	case args[0] == "list" && len(args) == 1:
-		response, err = c.ListTasks(ctx)
+	case args[0] == "list" && (len(args) == 1 || len(args) == 2 && args[1] == "--all"):
+		var list []client.Task
+		list, err = c.ListTasks(ctx)
+		response = visibleTasks(list, len(args) == 2)
 	case args[0] == "status" && len(args) == 1:
 		response, err = c.Hub(ctx)
 	case args[0] == "status" && len(args) == 2:

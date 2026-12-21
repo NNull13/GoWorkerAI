@@ -1,0 +1,173 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+func TestVisibleTasksHidesHandledUnlessAll(t *testing.T) {
+	list := []client.Task{{ID: "t_0001"}, {ID: "t_0002", Handled: true}, {ID: "t_0003", Status: client.TaskFailed}}
+	if got := visibleTasks(list, false); len(got) != 2 || got[0].ID != "t_0001" || got[1].ID != "t_0003" {
+		t.Fatalf("open tasks = %+v", got)
+	}
+	if got := visibleTasks(list, true); len(got) != 3 {
+		t.Fatalf("all tasks = %+v", got)
+	}
+	if got := visibleTasks([]client.Task{{Handled: true}}, false); got == nil || len(got) != 0 {
+		t.Fatalf("empty result must be an empty list, got %#v", got)
+	}
+}
+
+func TestHandleCommandRequiresATaskAndANote(t *testing.T) {
+	for _, args := range [][]string{
+		nil, {"--note", "x"}, {"t_0001"}, {"t_0001", "--note", " "}, {"t_0001", "--note", "x", "extra"},
+		{"t_0001", "--bogus"},
+	} {
+		if err := handleTask(t.Context(), nil, args); ExitStatus(err) != 2 {
+			t.Errorf("handle %q = %v, want usage error", args, err)
+		}
+	}
+	long := make([]byte, client.MaxHandledNoteBytes+1)
+	for i := range long {
+		long[i] = 'x'
+	}
+	if err := handleTask(t.Context(), nil, []string{"t_0001", "--note", string(long)}); ExitStatus(err) != 2 {
+		t.Errorf("long note = %v, want usage error", err)
+	}
+}
+
+func TestWatchResultCoversRejected(t *testing.T) {
+	if got := ExitStatus(watchResult(client.Task{Status: client.TaskRejected, Reason: "no"})); got != 13 {
+		t.Fatalf("rejected exit code = %d, want 13", got)
+	}
+}
+
+// captureStdout returns what fn prints to os.Stdout.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	fn()
+	os.Stdout = old
+	w.Close()
+	out, _ := io.ReadAll(r)
+	return string(out)
+}
+
+func TestRunHandleThenListHidesAndAllIncludes(t *testing.T) {
+	dir, err := os.MkdirTemp("", "gw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	var mu sync.Mutex
+	handled := map[string]string{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		list := []client.Task{{ID: "t_0001", Status: client.TaskFailed}, {ID: "t_0002", Status: client.TaskFailed}}
+		for i := range list {
+			_, list[i].Handled = handled[list[i].ID]
+		}
+		json.NewEncoder(w).Encode(list)
+	})
+	mux.HandleFunc("POST /tasks/{id}/handle", func(w http.ResponseWriter, r *http.Request) {
+		var body client.HandleTaskRequest
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Note == "" {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		handled[r.PathValue("id")] = body.Note
+		mu.Unlock()
+		json.NewEncoder(w).Encode(client.Acceptance{Accepted: true})
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(listener)
+	defer srv.Close()
+	c := client.New(socket)
+	ids := func(args ...string) []string {
+		var list []client.Task
+		out := captureStdout(t, func() {
+			if err := Run(t.Context(), Deps{}, c, args, ""); err != nil {
+				t.Fatalf("%v: %v", args, err)
+			}
+		})
+		if err := json.Unmarshal([]byte(out), &list); err != nil {
+			t.Fatalf("%v output %q: %v", args, out, err)
+		}
+		var got []string
+		for _, task := range list {
+			got = append(got, task.ID)
+		}
+		return got
+	}
+	if got := ids("list"); len(got) != 2 {
+		t.Fatalf("list before = %v", got)
+	}
+	var accepted client.Acceptance
+	out := captureStdout(t, func() {
+		if err := Run(t.Context(), Deps{}, c, []string{"handle", "t_0001", "--note", " fixed by hand "}, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := json.Unmarshal([]byte(out), &accepted); err != nil || !accepted.Accepted {
+		t.Fatalf("handle output %q: %v", out, err)
+	}
+	if handled["t_0001"] != "fixed by hand" {
+		t.Fatalf("daemon note = %q", handled["t_0001"])
+	}
+	boundary := strings.Repeat("x", client.MaxHandledNoteBytes)
+	captureStdout(t, func() {
+		if err := Run(t.Context(), Deps{}, c, []string{"handle", "t_0002", "--note", boundary}, ""); err != nil {
+			t.Fatalf("500 bytes: %v", err)
+		}
+	})
+	if err := Run(t.Context(), Deps{}, c, []string{"handle", "t_0002", "--note", boundary + " "}, ""); ExitStatus(err) != 2 {
+		t.Fatalf("500 bytes plus a trailing space = %v, want usage error", err)
+	}
+	if err := Run(t.Context(), Deps{}, c, []string{"handle", "t_0002", "--note", strings.Repeat("é", 251)}, ""); ExitStatus(err) != 2 {
+		t.Fatalf("502 multibyte bytes = %v, want usage error", err)
+	}
+	captureStdout(t, func() {
+		if err := Run(t.Context(), Deps{}, c, []string{"handle", "t_0003", "--note", strings.Repeat("é", 250)}, ""); err != nil {
+			t.Fatalf("500 multibyte bytes: %v", err)
+		}
+	})
+	if handled["t_0002"] != boundary {
+		t.Fatalf("boundary note length = %d", len(handled["t_0002"]))
+	}
+	if err := Run(t.Context(), Deps{}, c, []string{"handle", "t_0002", "--note", boundary + "y"}, ""); ExitStatus(err) != 2 {
+		t.Fatalf("501 bytes = %v, want usage error", err)
+	}
+	if got := ids("list"); len(got) != 0 {
+		t.Fatalf("list after both = %v", got)
+	}
+	delete(handled, "t_0002")
+	if got := ids("list"); len(got) != 1 || got[0] != "t_0002" {
+		t.Fatalf("list after = %v", got)
+	}
+	handled["t_0002"] = "x"
+	if got := ids("list", "--all"); len(got) != 2 {
+		t.Fatalf("list --all = %v", got)
+	}
+}

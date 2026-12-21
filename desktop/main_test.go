@@ -75,6 +75,10 @@ assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approv
 assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota"]);
 assert.deepEqual(grouped.needsLook.map((task) => task.status), ["interrupted", "failed", "cancelled", "unknown"]);
 assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded"]);
+// A handled failure leaves "Needs a look"; the cockpit failure total agrees.
+const handledGroups = logic.groupTasks([{status: "failed", handled: true}, {status: "interrupted", handled: true}, {status: "cancelled", handled: true}, {status: "failed", handled: false}, {status: "rejected"}]);
+assert.deepEqual(handledGroups.needsLook.map((task) => task.status), ["failed", "rejected"]);
+assert.deepEqual(handledGroups.done.map((task) => task.status), ["failed", "interrupted", "cancelled"]);
 assert.equal(logic.showFilters(3, "", ""), false);
 assert.equal(logic.showFilters(4, "", ""), true);
 assert.equal(logic.showFilters(1, "project", ""), true);
@@ -852,6 +856,11 @@ const alerts = logic.cockpitAlerts({tasks, approvals, gauges, lanes});
 assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "provider", "stuck"]);
 assert.equal(alerts[0].taskId, "t_5");
 assert.deepEqual(logic.cockpitAlerts({tasks: [], approvals: [], gauges: [], lanes: []}), []);
+// A handled failure is neither an open failure nor an alert.
+const handledTasks = [{...t7, status: "failed", handled: true}];
+assert.equal(logic.cockpitKpis({tasks: handledTasks, approvals: [], members, workflows, eventsByTask, nowMs: now}).tasks.failures, 0);
+assert.deepEqual(logic.cockpitAlerts({tasks: handledTasks, approvals: [], gauges: [], lanes: []}), []);
+assert.equal(logic.cockpitKpis({tasks: [{...t7, status: "failed", handled: false}], approvals: [], members, workflows, eventsByTask, nowMs: now}).tasks.failures, 1);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

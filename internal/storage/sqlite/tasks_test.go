@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -262,5 +263,105 @@ func TestConcurrentClaimsRespectProjectReservation(t *testing.T) {
 	next, err := s.Claim(ctx)
 	if err != nil || next.Project != "a" || seen[next.ID] {
 		t.Fatalf("next = %+v, %v", next, err)
+	}
+}
+
+func TestRejectedApprovalEndsTheTaskAsRejected(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	revision := publishTestRevision(t, s, "none", "{}")
+	submitTestTask(t, s, revision)
+	task, approval := awaitGate(t, s, 1, storage.Gate{Hash: testHash("reject")})
+	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Reject, "not this"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != tasks.TaskRejected || got.Reason != "not this" || !got.Status.Terminal() {
+		t.Fatalf("rejected task = %+v", got)
+	}
+	if _, err := s.Claim(ctx); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("claim after rejection = %v", err)
+	}
+	events, err := s.Events(ctx, task.ID, tasks.EventKind(tasks.TaskRejected), tasks.ApprovalRejected)
+	if err != nil || len(events) != 2 {
+		t.Fatalf("rejection events = %+v, %v", events, err)
+	}
+}
+
+func TestHandleMarksUnsuccessfulTasksAndRecordsTheNote(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	revision := publishTestRevision(t, s, "none", "{}")
+	for _, status := range []tasks.Status{tasks.Failed, tasks.Cancelled, tasks.Interrupted} {
+		submitTestTask(t, s, revision)
+		task, err := s.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Handle(ctx, task.ID, "too early"); !errors.Is(err, storage.ErrConflict) {
+			t.Fatalf("handle running task = %v", err)
+		}
+		if err := s.Finish(ctx, task.ID, task.AttemptID, status, "boom", tasks.Delivery{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Handle(ctx, task.ID, "fixed by hand"); err != nil {
+			t.Fatalf("handle %s: %v", status, err)
+		}
+		got, err := s.Get(ctx, task.ID)
+		if err != nil || !got.Handled() || got.HandledNote != "fixed by hand" || got.Status != status {
+			t.Fatalf("handled %s task = %+v, %v", status, got, err)
+		}
+		events, err := s.Events(ctx, task.ID, tasks.TaskHandled)
+		if err != nil || len(events) != 1 || string(events[0].Data) != `{"note":"fixed by hand"}` {
+			t.Fatalf("handled events = %+v, %v", events, err)
+		}
+		listed, err := s.List(ctx)
+		if err != nil || !listed[len(listed)-1].Handled() {
+			t.Fatalf("list does not expose handled: %+v, %v", listed, err)
+		}
+		if status == tasks.Interrupted {
+			if err := s.Resume(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestHandleRejectsOtherStatesAndBadNotes(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	revision := publishTestRevision(t, s, "none", "{}")
+	submitTestTask(t, s, revision)
+	task, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Handle(ctx, task.ID, "note"); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("handle succeeded task = %v", err)
+	}
+	if err := s.Handle(ctx, "t_9999", "note"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("handle missing task = %v", err)
+	}
+	submitTestTask(t, s, revision)
+	failed, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(ctx, failed.ID, failed.AttemptID, tasks.Failed, "boom", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, note := range []string{"", strings.Repeat("x", tasks.MaxHandledNoteBytes+1)} {
+		if err := s.Handle(ctx, failed.ID, note); err == nil {
+			t.Errorf("note of %d bytes accepted", len(note))
+		}
+	}
+	if err := s.Handle(ctx, failed.ID, strings.Repeat("x", tasks.MaxHandledNoteBytes)); err != nil {
+		t.Fatalf("note at the limit: %v", err)
 	}
 }

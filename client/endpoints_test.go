@@ -124,3 +124,21 @@ func TestProvidersRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestHandleTaskPostsTheNote(t *testing.T) {
+	var method, path, body string
+	c := &Client{http: &http.Client{Timeout: time.Second}}
+	c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		method, path = r.Method, r.URL.Path
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"accepted":true}`))}, nil
+	})
+	got, err := c.HandleTask(t.Context(), "t_0001", "fixed")
+	if err != nil || !got.Accepted || method != http.MethodPost || path != "/tasks/t_0001/handle" || strings.TrimSpace(body) != `{"note":"fixed"}` {
+		t.Fatalf("handle = %+v, %v; %s %s %q", got, err, method, path, body)
+	}
+	if _, err := c.HandleTask(t.Context(), "", "x"); err == nil {
+		t.Fatal("empty ID accepted")
+	}
+}

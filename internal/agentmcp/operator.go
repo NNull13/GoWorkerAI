@@ -311,7 +311,7 @@ func opTaskResubmit(ctx context.Context, c *client.Client, raw json.RawMessage) 
 		return nil, err
 	}
 	switch source.Status {
-	case client.TaskFailed, client.TaskCancelled, client.TaskInterrupted, client.TaskSucceeded:
+	case client.TaskFailed, client.TaskCancelled, client.TaskInterrupted, client.TaskSucceeded, client.TaskRejected:
 	default:
 		return nil, fmt.Errorf("task %s is %s; resubmit requires a terminal task", source.ID, source.Status)
 	}

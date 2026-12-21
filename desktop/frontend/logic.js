@@ -93,7 +93,7 @@
     for (const task of tasks ?? []) {
       const group = task.status === "awaiting_approval" ? "attention"
         : ["queued", "running", "cancelling", "ready", "paused_quota"].includes(task.status) ? "active"
-        : task.status === "succeeded" ? "done" : "needsLook";
+        : task.status === "succeeded" || task.handled === true ? "done" : "needsLook";
       groups[group].push(task);
     }
     return groups;
@@ -1725,8 +1725,8 @@
     return { counts, rosterKnown: known, byProfile };
   }
 
-  // cockpitKpis is the instrument row. Open failures are failed or interrupted tasks: the
-  // daemon does not yet mark a failure as handled, so every one counts until it leaves that status.
+  // cockpitKpis is the instrument row. Open failures are failed or interrupted tasks the
+  // operator has not marked handled, matching the "Needs a look" grouping.
   function cockpitKpis({ tasks, approvals, members, workflows, usage, eventsByTask, nowMs }) {
     const list = tasks ?? [];
     const count = (...statuses) => list.filter((task) => statuses.includes(task.status)).length;
@@ -1739,7 +1739,7 @@
     }
     return {
       agents: memberStates({ members, tasks: list, workflows }),
-      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused_quota"), failures: count("failed", "interrupted") },
+      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused_quota"), failures: list.filter((task) => (task.status === "failed" || task.status === "interrupted") && !task.handled).length },
       tokens: usageWindows(usage, nowMs),
       approvals: { waiting: pending.length, oldestMs: oldest === null ? null : Math.max(0, nowMs - oldest) },
     };
@@ -1773,7 +1773,7 @@
       alerts.push({ kind: "approval", tone: "amber", taskId: item.task_id, params: { id: item.task_id, title: byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.task_id } });
     }
     for (const task of tasks ?? []) {
-      if (task.status === "failed" || task.status === "interrupted") {
+      if ((task.status === "failed" || task.status === "interrupted") && !task.handled) {
         alerts.push({ kind: task.status === "failed" ? "failed" : "interrupted", tone: "red", taskId: task.id, params: { id: task.id, title: taskTitle(task) } });
       }
     }

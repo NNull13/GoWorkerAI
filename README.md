@@ -95,6 +95,7 @@ These are the exit codes of the built `goworker` binary. The `go run` wrapper re
 | 10 | `watch` ended in `failed`. |
 | 11 | `watch` ended in `cancelled`. |
 | 12 | `watch` ended in `interrupted`. |
+| 13 | `watch` ended in `rejected`. |
 
 ## Quickstart: fake smoke
 

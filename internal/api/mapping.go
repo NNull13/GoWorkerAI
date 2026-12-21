@@ -18,6 +18,10 @@ func wireTask(value tasks.Task) client.Task {
 	if value.Delivery != nil {
 		result.Delivery = &client.Delivery{Branch: value.Delivery.Branch, Commit: value.Delivery.Commit}
 	}
+	if !value.HandledAt.IsZero() {
+		at := value.HandledAt
+		result.Handled, result.HandledAt, result.HandledNote = true, &at, value.HandledNote
+	}
 	if !value.ResumeAt.IsZero() {
 		at := value.ResumeAt
 		result.ResumeAt = &at
