@@ -866,6 +866,28 @@ func TestReviseStep(t *testing.T) {
 	}
 }
 
+func TestAllowEmptyIsAgentOnly(t *testing.T) {
+	data := strings.Replace(specJSON, `"profile": "senior-dev"`, `"profile": "senior-dev","allow_empty":true`, 1)
+	cat, err := Parse([]byte(data), testAdapters)
+	if err != nil {
+		t.Fatalf("allow_empty on an agent step: %v", err)
+	}
+	if !cat.Workflows["fix"].Steps[0].AllowEmpty {
+		t.Error("allow_empty did not reach the workflow step")
+	}
+	var bad Step
+	bad.Type, bad.AllowEmpty = StepApproval, new(true)
+	var errs Errors
+	configDTO{}.validateStep(&errs, "step", Workflow{}, 0, bad, map[string]int{"": 0})
+	found := false
+	for _, e := range errs {
+		found = found || e.Path == "step.allow_empty"
+	}
+	if !found {
+		t.Errorf("approval step with allow_empty: errors = %v", errs)
+	}
+}
+
 func TestModelListValidation(t *testing.T) {
 	for _, test := range []struct {
 		name     string

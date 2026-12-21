@@ -202,7 +202,9 @@ type Input struct {
 // whose handoff they receive), and MaxFixAttempts. Check steps run the project check command.
 // Approval steps need Of, the earlier steps whose evidence is reviewed.
 type Step struct {
-	FreshSession  *bool    `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
+	FreshSession *bool `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
+	// AllowEmpty lets an editing agent step finish without changing the workspace.
+	AllowEmpty    *bool    `json:"allow_empty,omitempty" yaml:"allow_empty,omitempty"`
 	ID            string   `json:"id" yaml:"id"`
 	Type          string   `json:"type" yaml:"type"`
 	Profile       string   `json:"profile,omitempty" yaml:"profile,omitempty"`
@@ -477,6 +479,9 @@ func (w Workflow) normalized() Workflow {
 			}
 			if s.FreshSession != nil {
 				s.FreshSession = new(*s.FreshSession)
+			}
+			if s.AllowEmpty != nil {
+				s.AllowEmpty = new(*s.AllowEmpty)
 			}
 			if s.Check != nil {
 				s.Check = new(*s.Check)

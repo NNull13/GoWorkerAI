@@ -34,7 +34,7 @@ workflows:
     inputs:
       target: {type: string, required: true, max_bytes: 4000}
     steps:
-      - {id: write, type: agent, profile: fake, prompt: "Add tests for the named target. Do not change production code."}
+      - {id: write, type: agent, profile: fake, allow_empty: true, prompt: "Add tests for the named target. Do not change production code."}
       - {id: test, type: check}
       - {id: review, type: approval, of: [write, test]}
 

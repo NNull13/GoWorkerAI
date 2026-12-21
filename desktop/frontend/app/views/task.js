@@ -36,7 +36,8 @@ function appendTranscript(list, event) {
   const names = [t(`transcript.${event.kind.replace("agent_", "")}`), data.step_id, data.tool, data.call_id].filter(Boolean);
   header.append(element("strong", "", names.join(" · ")), timestamp(event.at, formatTime));
   row.append(header);
-  const text = data.usage ? showUsage(data.usage) : data.path ? `${data.change ?? ""} ${data.path}` : data.text;
+  const reasonKey = `transcript.reason.${data.reason}`;
+  const text = data.usage ? showUsage(data.usage) : data.path ? `${data.change ?? ""} ${data.path}` : data.reason && has(reasonKey) ? t(reasonKey) : data.text;
   if (text) row.append(element("pre", "", text));
   if (data.truncated) row.append(element("span", "empty", t("transcript.truncated")));
   list.append(row);

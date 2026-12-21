@@ -297,7 +297,7 @@ func TestExecutorPassesTheProfilePolicyToTheAgent(t *testing.T) {
 	db := openTestStore(t)
 	rec := recordingAgent{steps: make(chan agents.Step, 4)}
 	h := New(Deps{
-		Store: db, Workspace: stubWorkspace{}, StateDir: t.TempDir(), Specs: testAdapters(),
+		Store: db, Workspace: &acceptanceWorkspace{diff: []byte("original")}, StateDir: t.TempDir(), Specs: testAdapters(),
 		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
 			if name == agents.Fake || name == checkAdapter {
 				return rec, nil
@@ -835,16 +835,22 @@ type continueHub struct {
 
 func startContinueHub(t *testing.T, config string, script invocationScript) *continueHub {
 	t.Helper()
-	return startContinueHubOn(t, config, script, func(db storage.Store) storage.Store { return db })
+	return startContinueHubOn(t, config, script, "original", func(db storage.Store) storage.Store { return db })
 }
 
-// startContinueHubOn lets a test wrap the store the hub writes through.
-func startContinueHubOn(t *testing.T, config string, script invocationScript, wrap func(storage.Store) storage.Store) *continueHub {
+// startContinueHubDiff is startContinueHub with a chosen workspace diff.
+func startContinueHubDiff(t *testing.T, config string, script invocationScript, diff string) *continueHub {
+	t.Helper()
+	return startContinueHubOn(t, config, script, diff, func(db storage.Store) storage.Store { return db })
+}
+
+// startContinueHubOn lets a test choose the workspace diff and wrap the store the hub writes through.
+func startContinueHubOn(t *testing.T, config string, script invocationScript, diff string, wrap func(storage.Store) storage.Store) *continueHub {
 	t.Helper()
 	db := openTestStore(t)
 	agent := &continueAgent{script: script, counts: map[string]int{}}
 	clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
-	ws := &acceptanceWorkspace{diff: []byte("original")}
+	ws := &acceptanceWorkspace{diff: []byte(diff)}
 	h := New(Deps{
 		Store: wrap(db), Workspace: ws, StateDir: t.TempDir(), Now: clock.Now,
 		Specs: manifest.Adapters{{Name: agents.Fake, StepContinuation: true, MaxTurns: true}},
@@ -968,7 +974,7 @@ func TestContinuationBudgetExhaustionFailsWithUsage(t *testing.T) {
 	c := startContinueHub(t, continueConfig(1, ""), sequence(reply(incompleteReport, "s", 1), reply(incompleteReport, "s", 10)))
 	task := c.submit(t, "repo")
 	failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
-	if !strings.HasPrefix(failed.Reason, "continuation_limit_reached:") {
+	if !strings.HasPrefix(failed.Reason, "incomplete:") {
 		t.Fatalf("reason = %q", failed.Reason)
 	}
 	if got := len(c.agent.steps()); got != 2 {
@@ -987,10 +993,10 @@ func TestContinuationBudgetExhaustionFailsWithUsage(t *testing.T) {
 
 func TestInvalidReportsNeverContinue(t *testing.T) {
 	for name, report := range map[string]string{
-		"incomplete with extra fields": "```json\n{\"status\":\"incomplete\",\"summary\":\"x\"}\n```",
-		"no json":                      "all done, trust me",
-		"done without required field":  "```json\n{\"status\":\"done\"}\n```",
-		"unknown status":               "```json\n{\"status\":\"later\",\"summary\":\"x\"}\n```",
+		"incomplete with undeclared field": "```json\n{\"status\":\"incomplete\",\"note\":\"x\"}\n```",
+		"no json":                          "all done, trust me",
+		"done without required field":      "```json\n{\"status\":\"done\"}\n```",
+		"unknown status":                   "```json\n{\"status\":\"later\",\"summary\":\"x\"}\n```",
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := startContinueHub(t, continueConfig(2, ""), sequence(reply(report, "s", 1)))
@@ -1173,7 +1179,7 @@ func TestBudgetSurvivesAQuotaPauseAcrossAttempts(t *testing.T) {
 	c.clock.Advance(3 * time.Hour)
 	c.notify.signal()
 	failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
-	if !strings.HasPrefix(failed.Reason, "continuation_limit_reached:") || len(c.continued(t, task.ID)) != 1 {
+	if !strings.HasPrefix(failed.Reason, "incomplete:") || len(c.continued(t, task.ID)) != 1 {
 		t.Fatalf("reason = %q, continued = %d", failed.Reason, len(c.continued(t, task.ID)))
 	}
 }
@@ -1253,7 +1259,7 @@ func TestReviewRevisionsShareTheStepBudget(t *testing.T) {
 	// The revision starts a new conversation, then needs two continuations but only one is left.
 	failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
 	calls := c.agent.steps()
-	if !strings.HasPrefix(failed.Reason, "continuation_limit_reached:") || len(calls) != 4 {
+	if !strings.HasPrefix(failed.Reason, "incomplete:") || len(calls) != 4 {
 		t.Fatalf("reason = %q, invocations = %d", failed.Reason, len(calls))
 	}
 	if !strings.Contains(calls[2].Prompt, "Reviewer feedback") || calls[2].Session != "" || calls[3].Prompt != continuationPrompt || calls[3].Session != "s2" {

@@ -34,7 +34,7 @@ workflows:
     inputs:
       focus: {type: string, required: true, max_bytes: 4000}
     steps:
-      - {id: review-code, type: agent, profile: fake, prompt: "Review the named focus area and report findings. Do not edit files."}
+      - {id: review-code, type: agent, profile: fake, allow_empty: true, prompt: "Review the named focus area and report findings. Do not edit files."}
       - {id: review, type: approval, of: [review-code]}
 
 approvals:

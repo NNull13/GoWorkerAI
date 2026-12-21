@@ -182,6 +182,7 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		if s.FreshSession != nil {
 			step.FreshSession = *s.FreshSession
 		}
+		step.AllowEmpty = s.AllowEmpty != nil && *s.AllowEmpty
 		if s.Context != nil {
 			ctx := workflows.StepContext{Touches: cloneStrings(s.Context.Touches)}
 			if s.Context.TouchesInput != nil {

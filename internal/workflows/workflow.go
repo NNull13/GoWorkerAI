@@ -145,10 +145,12 @@ type Step struct {
 	// whose profile permits continuation.
 	CompletionStatus bool
 	FreshSession     bool
-	ID               string
-	Kind             StepKind
-	Profile          string
-	Role             string
+	// AllowEmpty lets an editing step finish without changing the workspace.
+	AllowEmpty bool
+	ID         string
+	Kind       StepKind
+	Profile    string
+	Role       string
 	// CrossProvider requires a member on a different adapter from the preceding editor.
 	CrossProvider bool
 	// Check indicates that the manifest inserted a check step immediately after this agent.

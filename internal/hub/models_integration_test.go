@@ -240,6 +240,8 @@ func TestProviderScopedQuotaSkipsAllFallbackModels(t *testing.T) {
 
 func TestFallbackModelSurvivesRestartAndRevision(t *testing.T) {
 	cfg := strings.Replace(runConfig, `"adapter":"fake"`, twoModelRun, 1)
+	// The stub workspace reports no changes.
+	cfg = strings.Replace(cfg, `"profile":"agent"}`, `"profile":"agent","allow_empty":true}`, 1)
 	dir := t.TempDir()
 	db := openTestStore(t)
 	agent := &continueAgent{counts: map[string]int{}, script: sequence(

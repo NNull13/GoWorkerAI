@@ -382,7 +382,7 @@ output:
     - {name: status, type: string, required: true, max_bytes: 10, enum: [done, incomplete]}
 ```
 
-The first prompt, including one for a check fix or reviewer feedback, asks for the full declared handoff with `"status":"done"` when the work is complete. If work remains, the handoff object must be exactly `{"status":"incomplete"}`. The object can appear on its own or in the last fenced JSON block. Both forms use the existing handoff byte limit.
+The first prompt, including one for a check fix or reviewer feedback, asks for the full declared handoff with `"status":"done"` when the work is complete. If work remains, the handoff object is `{"status":"incomplete"}`, or a handoff that is valid under the declared fields with `"status":"incomplete"`; both use the continuation budget. The object can appear on its own or in the last fenced JSON block. Every form uses the handoff byte limit and strict JSON parsing (a duplicate key is invalid), also without a continuation budget.
 
 A profile with a positive limit requires a persistent session. Validation rejects it if `fresh_session: true` is set on the workflow or on any agent step using the profile. A zero limit keeps the usual typed handoff rules.
 
@@ -641,3 +641,7 @@ Keep credentials out of manifests and task inputs. The daemon stores normalized 
 Codex disables memories and external agent memory import. Claude Code disables auto memory. Codex uses `--ephemeral` and Claude Code uses `--no-session-persistence` by default. [Step continuation](#step-continuation) explains when profiles can opt into provider-managed session persistence.
 
 A task starts a new provider conversation. Within a task, after a usage-limit pause or requested change, the daemon continues a conversation only for the profile that produced it. Set `fresh_session: true` on a workflow or an agent step to turn off continuation for that step. It then relies on worktree files, handoffs, and reviewer feedback.
+
+### Empty and unfinished edits
+
+An agent step whose profile has `edit` or `edit_and_run` access must change the workspace, because every workflow ends in approval or direct delivery of the diff. If the workspace diff against the task base is empty when the step ends, the task fails with `no_changes: the agent made no changes` and never reaches a later step, approval, or delivery. Set `allow_empty: true` on the step (agent steps only, default `false`; part of the workflow's authority, so changing it supersedes pending approvals) when an empty result is acceptable. An editing step that stays `{"status":"incomplete"}` after its profile's `max_continues` (including 0, and including a bare status reply when the schema requires more fields) fails with `incomplete`; read-only steps keep their own `status` values. The simulated `fake` agent edits no files, so the starter workflows from `goworker init` set `allow_empty: true` on its steps. Both failures add an `agent_error` event with a `reason` of `no_changes` or `incomplete`, so the desktop feed shows why the step stopped, in the desktop language.

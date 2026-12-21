@@ -144,7 +144,7 @@ func TestRoleRevisionResumesOnlyTheMemberThatWroteTheCheckpoint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := startContinueHubOn(t, teamReviseConfig, sequence(
-				reply(doneReport, "implementer-session", 1), reply(doneReport, "implementer-session-2", 1)), tc.wrap)
+				reply(doneReport, "implementer-session", 1), reply(doneReport, "implementer-session-2", 1)), "original", tc.wrap)
 			task := c.submit(t, "repo")
 			if gated := waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval); gated.ReviseSession == "" {
 				t.Fatalf("the role step stored no checkpoint: %+v", gated)

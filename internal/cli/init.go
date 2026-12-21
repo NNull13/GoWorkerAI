@@ -175,7 +175,7 @@ workflows:
     inputs:
       issue: {type: string, required: true, max_bytes: 8000}
     steps:
-      - {id: implement, type: agent, profile: fake, prompt: "Fix the reported issue with the smallest correct change."}
+      - {id: implement, type: agent, profile: fake, allow_empty: true, prompt: "Fix the reported issue with the smallest correct change."}
       - {id: test, type: check}
       - {id: review, type: approval, of: [implement, test]}
 
@@ -185,7 +185,7 @@ workflows:
     inputs:
       target: {type: string, required: true, max_bytes: 4000}
     steps:
-      - {id: write, type: agent, profile: fake, prompt: "Add tests for the named target. Do not change production code."}
+      - {id: write, type: agent, profile: fake, allow_empty: true, prompt: "Add tests for the named target. Do not change production code."}
       - {id: test, type: check}
       - {id: review, type: approval, of: [write, test]}
 
@@ -195,7 +195,7 @@ workflows:
     inputs:
       focus: {type: string, required: true, max_bytes: 4000}
     steps:
-      - {id: review-code, type: agent, profile: fake, prompt: "Review the named focus area and report findings. Do not edit files."}
+      - {id: review-code, type: agent, profile: fake, allow_empty: true, prompt: "Review the named focus area and report findings. Do not edit files."}
       - {id: review, type: approval, of: [review-code]}
 `
 

@@ -228,6 +228,7 @@ case "$*" in
   *) exit 1 ;;
 esac
 [ -f README.md ] || exit 1
+echo edited > codex-edit.txt
 printf '%s\n' '{"type":"turn.completed"}'
 `
 	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
