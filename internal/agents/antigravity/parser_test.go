@@ -139,4 +139,21 @@ func TestDeniedReadDoesNotFail(t *testing.T) {
 	}
 	want(t, events, agents.EventToolResult, func(e agents.Event) bool { return strings.Contains(e.Text, ".git/HEAD") })
 	want(t, events, agents.EventMessage, func(e agents.Event) bool { return strings.Contains(e.Text, "Warning: policy denied read") })
+	if last := events[len(events)-1]; last.Kind != agents.EventMessage || last.Text != "review complete" {
+		t.Fatalf("last event = %+v, want report after the warning", last)
+	}
+}
+
+func TestEmptyResultAfterDeniedRead(t *testing.T) {
+	data, err := os.ReadFile("testdata/empty-denied-read.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newParser("/workspace", nil)
+	p.lines.Write([]byte(`{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"I will review the changes."}}` + "\n"))
+	p.lines.Write(data)
+	p.lines.Flush()
+	if !p.result || p.message != "" || p.failure != "" || p.emptyAfterDenied != "read_file" {
+		t.Fatalf("result=%v message=%q failure=%q denied=%q", p.result, p.message, p.failure, p.emptyAfterDenied)
+	}
 }
