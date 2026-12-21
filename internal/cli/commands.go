@@ -61,6 +61,8 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 		return usageReport(ctx, c, args[1:])
 	case "team":
 		return TeamCommand(ctx, c, args[1:], os.Stdout)
+	case "triggers":
+		return triggersCommand(ctx, c, args[1:])
 	case "storage":
 		return storageCommand(ctx, c, args[1:])
 	case "watch":

@@ -150,6 +150,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 		checkID(errs, path, id)
 		c.validateWorkflow(errs, path, c.Workflows[id])
 	}
+	c.validateTriggers(errs)
 
 	checkDuration(errs, "approvals.timeout", c.Approvals.Timeout, MaxApprovalTimeout)
 }

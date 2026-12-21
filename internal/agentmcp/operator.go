@@ -130,6 +130,14 @@ func operatorTools() []operatorTool {
 		{mcpToolDef{Name: "team", Description: "Team roster of the active configuration.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.Team(ctx)
 		}},
+		{mcpToolDef{Name: "triggers_list", Description: "List active triggers and their recent audit events.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+			return c.ListTriggers(ctx)
+		}},
+		{mcpToolDef{Name: "trigger_run", Description: "Send a manual event to a fire trigger and return the admitted task.", InputSchema: objectSchema([]string{"id", "request_id"}, map[string]any{
+			"id":         typed("string", "Fire trigger ID."),
+			"request_id": typed("string", "Stable ID for retries of the same event."),
+			"data":       typed("object", "Optional event data for input templates."),
+		})}, opTriggerRun},
 		{mcpToolDef{Name: "task_submit", Description: "Submit a task to a workflow. Returns the task JSON.", InputSchema: objectSchema([]string{"workflow", "project"}, map[string]any{
 			"workflow": typed("string", "Workflow name."),
 			"project":  typed("string", "Project ID."),
@@ -178,6 +186,20 @@ func opHubStatus(ctx context.Context, c *client.Client, _ json.RawMessage) (any,
 		return nil, err
 	}
 	return map[string]any{"hub": hub, "providers": providers}, nil
+}
+
+func opTriggerRun(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var args struct {
+		ID string `json:"id"`
+		client.FireTriggerRequest
+	}
+	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	if args.ID == "" || args.RequestID == "" {
+		return nil, errors.New("id and request_id are required")
+	}
+	return c.FireTrigger(ctx, args.ID, args.FireTriggerRequest)
 }
 
 func opTaskSubmit(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {

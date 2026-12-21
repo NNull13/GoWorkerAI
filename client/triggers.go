@@ -1,0 +1,63 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+)
+
+// Trigger reports a configured source, its runtime state and up to 20 audit events.
+type Trigger struct {
+	ID           string     `json:"id"`
+	Source       string     `json:"source"`
+	Project      string     `json:"project"`
+	Workflow     string     `json:"workflow"`
+	Paused       bool       `json:"paused"`
+	Cursor       string     `json:"cursor,omitempty"`
+	Pending      string     `json:"pending,omitempty"`
+	Deferred     string     `json:"deferred,omitempty"`
+	NextPollAt   *time.Time `json:"next_poll_at,omitempty"`
+	LastPolledAt *time.Time `json:"last_polled_at,omitempty"`
+	LastError    string     `json:"last_error,omitempty"`
+	Failures     int        `json:"failures"`
+	Events       []Event    `json:"events"`
+}
+
+// FireTriggerRequest identifies a manual event and supplies its template data.
+type FireTriggerRequest struct {
+	RequestID string          `json:"request_id"`
+	Data      json.RawMessage `json:"data,omitempty"`
+}
+
+// ListTriggers returns active triggers with their recent audit history.
+func (c *Client) ListTriggers(ctx context.Context) ([]Trigger, error) {
+	return call[[]Trigger](ctx, c, http.MethodGet, "/triggers", nil, 0)
+}
+
+// FireTrigger submits a manual event to a fire trigger.
+func (c *Client) FireTrigger(ctx context.Context, id string, req FireTriggerRequest) (Task, error) {
+	path, err := resourcePath("triggers", id)
+	if err != nil {
+		return Task{}, err
+	}
+	return call[Task](ctx, c, http.MethodPost, path+"/fire", req, MaxSubmitTaskBytes)
+}
+
+// PauseTrigger durably pauses a trigger.
+func (c *Client) PauseTrigger(ctx context.Context, id string) (Acceptance, error) {
+	return c.setTriggerPause(ctx, id, "pause")
+}
+
+// ResumeTrigger lifts a trigger's runtime pause.
+func (c *Client) ResumeTrigger(ctx context.Context, id string) (Acceptance, error) {
+	return c.setTriggerPause(ctx, id, "resume")
+}
+
+func (c *Client) setTriggerPause(ctx context.Context, id, action string) (Acceptance, error) {
+	path, err := resourcePath("triggers", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path+"/"+action, nil, 0)
+}

@@ -212,6 +212,12 @@ const (
 	// ApprovalChangesRequested records a revision request. Its data holds the
 	// approval ID, the revision number, and the feedback length, not the feedback.
 	ApprovalChangesRequested EventKind = "approval_changes_requested"
+	TriggerFired             EventKind = "trigger_fired"
+	TriggerSkipped           EventKind = "trigger_skipped"
+	TriggerAdmitted          EventKind = "trigger_admitted"
+	TriggerError             EventKind = "trigger_error"
+	TriggerPaused            EventKind = "trigger_paused"
+	TriggerResumed           EventKind = "trigger_resumed"
 	ConfigPublished          EventKind = "config_published"
 	HubPaused                EventKind = "hub_paused"
 	HubResumed               EventKind = "hub_resumed"

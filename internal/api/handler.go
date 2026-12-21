@@ -73,6 +73,10 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 	operator("GET /storage", s.handleStorageStats)
 	operator("POST /storage/prune", s.handleStoragePrune)
 	operator("POST /resume", s.handleResume)
+	operator("GET /triggers", s.handleTriggers)
+	operator("POST /triggers/{id}/fire", s.handleTriggerFire)
+	operator("POST /triggers/{id}/pause", s.handleTriggerPause(true))
+	operator("POST /triggers/{id}/resume", s.handleTriggerPause(false))
 	s.registerAgentRoutes(mux)
 	return mux
 }
@@ -306,6 +310,10 @@ func respond(w http.ResponseWriter, value any, err error) {
 		problem(w, http.StatusNotFound, "TOOL_NOT_FOUND", err)
 	case errors.Is(err, tools.ErrTimeout):
 		problem(w, http.StatusGatewayTimeout, "TOOL_TIMEOUT", err)
+	case errors.Is(err, storage.ErrTriggerLimit):
+		problem(w, http.StatusTooManyRequests, "TRIGGER_LIMIT", err)
+	case errors.Is(err, storage.ErrTriggerPaused):
+		problem(w, http.StatusConflict, "TRIGGER_PAUSED", err)
 	case errors.Is(err, storage.ErrNotFound):
 		problem(w, http.StatusNotFound, "NOT_FOUND", err)
 	case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrPaused):

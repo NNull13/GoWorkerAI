@@ -150,6 +150,9 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	if err != nil {
 		return tasks.Revision{}, &Error{Kind: ConfigInvalid, Err: err}
 	}
+	if err := checkSchedules(next, s.now()); err != nil {
+		return tasks.Revision{}, &Error{Kind: ConfigInvalid, Err: err}
+	}
 	s.policy.Lock()
 	defer s.policy.Unlock()
 	var prior workflows.Catalog
@@ -169,6 +172,7 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		if expect != "none" {
 			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
 		}
+		changed = workflows.AuthorityChanges(prior, workflows.Catalog{Triggers: next.Triggers})
 	default:
 		return tasks.Revision{}, err
 	}
@@ -208,6 +212,9 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	if req.Workflow == "" || req.Project == "" || len(req.Key) > 128 {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: errors.New("workflow and project are required and key must be at most 128 bytes")}
 	}
+	if strings.HasPrefix(req.Key, "trig/") && req.Trigger == nil {
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: errors.New("trig/ is reserved for trigger request keys")}
+	}
 	inputs, err := workflows.CanonicalInputs(req.Inputs)
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
@@ -222,8 +229,11 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 		if err == nil {
 			return value, true, nil
 		}
-		if !errors.Is(err, storage.ErrNotFound) {
+		if errors.Is(err, storage.ErrConflict) {
 			return tasks.Task{}, false, &Error{Kind: IdempotencyConflict, Err: err}
+		}
+		if !errors.Is(err, storage.ErrNotFound) {
+			return tasks.Task{}, false, err
 		}
 	}
 	active, err := s.db.Active(ctx)

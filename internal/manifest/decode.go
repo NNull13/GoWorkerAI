@@ -58,7 +58,9 @@ func decode(data []byte, f format) (configDTO, error) {
 		return configDTO{}, newErrors(CodeSyntax, "", "re-encode document: %v", err)
 	}
 	var c configDTO
-	if err := json.Unmarshal(raw, &c); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&c); err != nil {
 		return configDTO{}, newErrors(CodeInvalidType, "", "%v", err)
 	}
 	return c, nil

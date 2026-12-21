@@ -33,9 +33,11 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `REASON_REQUIRED` | 400 | 2 | Rejecting an approval requires a nonblank reason. |
 | `FEEDBACK_INVALID` | 400 | 2 | Requesting changes needs nonblank feedback of at most 8 KiB. |
 | `NOTE_INVALID` | 400 | 2 | Marking a task handled needs a nonblank note of at most 500 bytes. |
-| `NOT_FOUND` | 404 | 3 | The task, approval, or configuration is missing. |
+| `NOT_FOUND` | 404 | 3 | The task, approval, trigger, or configuration is missing. |
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries. |
+| `TRIGGER_PAUSED` | 409 | 4 | The trigger is paused. |
+| `TRIGGER_LIMIT` | 429 | 4 | A trigger admission limit was reached. Retry the same request ID later. |
 | `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
 | `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. A changed workspace supersedes the pending approval. |
 | `POLICY_CHANGED` | 409 | 4 | Execution authority changed and the approval was superseded. |
@@ -73,7 +75,7 @@ Task `delivery`, when present, contains `branch` and the full `commit` ID record
 
 A task in `failed`, `cancelled`, or `interrupted` can be marked handled. Every task carries `handled` (`false` until then); a handled task also carries `handled_at` (UTC RFC 3339) and `handled_note`. Clients count only unhandled tasks of those statuses as open failures.
 
-Task `source` says who admitted the task: `operator`, `agent` (launched by an agent step with `task.submit`), or `recovery` (a retried interrupted task). `parent_id` names the task that launched it, or the interrupted task it retries, and is omitted for operator submissions.
+Task `source` says who admitted the task: `operator`, `agent` (launched by an agent step with `task.submit`), `recovery` (a retried interrupted task), or `trigger/<id>` (a configured trigger). `parent_id` names the task that launched it, or the interrupted task it retries, and is omitted for operator submissions.
 
 `GET /tasks/{id}` also returns `steps` when agent step usage has been recorded. Each entry is `{step, step_id, profile, provider, duration_ms, tokens_in, tokens_out, tokens_cached, cost_micro_usd}` in execution order (`attempt_no`, then `seq`). `tokens_cached` counts input tokens served from the provider's cache. Unknown token counts and costs stay `null`, not `0`. It also returns `children`, the IDs of the tasks this task launched, oldest first, when there are any. `GET /tasks` and `POST /tasks` omit `steps` and `children`.
 
@@ -89,6 +91,10 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required | Implemented |
 | `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | None | Implemented |
 | `GET /hub` | Read the hub's dispatch state and active revision. | None | Implemented |
+| `GET /triggers` | Active trigger state and recent audit events. | None | Implemented |
+| `POST /triggers/{id}/fire` | Admit a manual event with `{request_id, data?}`. Body limit 128 KiB. | Required | Implemented |
+| `POST /triggers/{id}/pause` | Pause a trigger. | Required | Implemented |
+| `POST /triggers/{id}/resume` | Resume a trigger. | Required | Implemented |
 | `GET /tasks` | All tasks in `seq` order. | None | Implemented |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Required | Implemented |
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | None | Implemented |
@@ -210,6 +216,16 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 ```
 
 `paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. `active_task` is kept for older clients: the first entry of `active_tasks`, otherwise the oldest awaiting-approval or ready task, otherwise `null`. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
+
+## Triggers
+
+`GET /triggers` returns a list sorted by ID. Each entry includes `id`, `source`, `project`, `workflow`, `paused`, `failures`, and an `events` array with up to 20 recent trigger events, newest first. Schedule state can also include `cursor`, `pending`, `deferred` (the limit holding back the pending slot: `max_per_hour`, `max_per_day`, or `max_open`), `next_poll_at`, `last_polled_at`, and `last_error` (one line of at most 300 bytes, kept until a slot is admitted).
+
+`POST /triggers/{id}/fire` accepts events for triggers configured with `source: fire`. Its JSON body contains a required `request_id` and an optional `data` object. Request IDs start with an ASCII letter or digit and may also contain dots, underscores, or hyphens. The full key `trig/<trigger-id>/<request-id>` is limited to 128 bytes. The `trig/` key prefix is reserved for trigger admissions. The response is the admitted task. Repeating a request ID with the same mapped inputs returns the original task with `deduplicated: true`, while different mapped inputs return `IDEMPOTENCY_CONFLICT`.
+
+The pause and resume routes take no body and return `{"accepted":true}`. Both routes persist the runtime setting and retain the schedule cursor and any pending slot. A change records `trigger_paused` or `trigger_resumed`; repeating the current setting records nothing. Triggers use the same admission and task queue as direct submissions.
+
+`trigger_fired`, `trigger_skipped`, `trigger_admitted`, `trigger_error`, `trigger_paused`, and `trigger_resumed` also appear in the global event feed. The event envelope has `task_id: null`, and `data` includes `trigger_id` and the item key where available. Admission events include the admitted task identifier inside `data`. Skips and errors carry a reason: `duplicate`, the limit name for a deferral, `catch_up: skip` or `catch_up: once` for passed-over slots, `schedule changed` for a dropped pending slot, or a bounded error message.
 
 ## Provider connections
 

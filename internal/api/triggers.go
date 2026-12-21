@@ -1,0 +1,40 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+func (s *server) handleTriggers(w http.ResponseWriter, r *http.Request) {
+	items, err := s.hub.Triggers(r.Context())
+	respond(w, wireList(items, func(item hub.TriggerStatus) client.Trigger {
+		state := item.State
+		return client.Trigger{
+			ID: state.ID, Source: item.Source, Project: item.Project, Workflow: item.Workflow,
+			Paused: state.Paused, Cursor: state.Cursor, Pending: state.Pending, Deferred: state.Deferred, Failures: state.Failures,
+			NextPollAt: state.NextPollAt, LastPolledAt: state.LastPolledAt, LastError: state.LastError,
+			Events: wireList(item.Events, func(event tasks.Event) client.Event { return wireEvent(event, nil) }),
+		}
+	}), err)
+}
+
+func (s *server) handleTriggerFire(w http.ResponseWriter, r *http.Request) {
+	var req client.FireTriggerRequest
+	if !decode(w, r, &req, client.MaxSubmitTaskBytes) {
+		return
+	}
+	task, duplicate, err := s.hub.FireTrigger(r.Context(), r.PathValue("id"), req.RequestID, req.Data)
+	result := wireTask(task)
+	result.Deduplicated = duplicate
+	respond(w, result, err)
+}
+
+func (s *server) handleTriggerPause(paused bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := s.hub.PauseTrigger(r.Context(), r.PathValue("id"), paused)
+		respond(w, client.Acceptance{Accepted: err == nil}, err)
+	}
+}

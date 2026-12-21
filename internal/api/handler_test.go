@@ -72,6 +72,7 @@ var operatorMutations = []struct{ method, path string }{
 	{"POST", "/config"}, {"POST", "/tasks"}, {"POST", "/tasks/id/cancel"}, {"POST", "/tasks/id/handle"},
 	{"POST", "/tasks/id/recovery/retry"}, {"POST", "/approvals/id"},
 	{"POST", "/storage/prune"}, {"POST", "/resume"},
+	{"POST", "/triggers/id/fire"}, {"POST", "/triggers/id/pause"}, {"POST", "/triggers/id/resume"},
 }
 
 func TestOperatorMutationsRequireOperatorToken(t *testing.T) {
@@ -150,7 +151,7 @@ func TestOperatorRoutesRejectForeignBearer(t *testing.T) {
 	routes := []struct{ method, path string }{
 		{"GET", "/config"}, {"GET", "/events"}, {"GET", "/hub"}, {"GET", "/tasks"},
 		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"GET", "/approvals"},
-		{"GET", "/approvals/id"}, {"GET", "/usage"},
+		{"GET", "/approvals/id"}, {"GET", "/usage"}, {"GET", "/triggers"},
 	}
 	handler := NewHandler(nil, nil, testOperatorToken)
 	for _, route := range append(routes, operatorMutations...) {
