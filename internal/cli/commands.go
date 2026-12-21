@@ -40,6 +40,8 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 		return configCommand(ctx, deps.Adapters, c, args[1:])
 	case "submit":
 		return submit(ctx, c, args[1:])
+	case "resubmit":
+		return resubmit(ctx, c, args[1:])
 	case "doctor":
 		if len(args) > 2 {
 			return usage("usage: goworker doctor [FILE]")
@@ -187,6 +189,53 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 	}
 	task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{
 		Workflow: args[0], Project: *project, Inputs: json.RawMessage(data), Key: *key,
+	})
+	if err != nil {
+		return err
+	}
+	return printJSON(task)
+}
+
+func resubmit(ctx context.Context, c *client.Client, args []string) error {
+	const hint = "usage: goworker resubmit TASK [--cancel]"
+	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return usage(hint)
+	}
+	flags := flag.NewFlagSet("resubmit", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	cancel := flags.Bool("cancel", false, "cancel a quota-paused task first")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+		return usage(hint)
+	}
+	source, err := c.GetTask(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	switch source.Status {
+	case client.TaskPausedQuota:
+		if !*cancel {
+			return fmt.Errorf("task %s is paused_quota; use --cancel to cancel it before resubmitting", source.ID)
+		}
+		accepted, err := c.CancelTask(ctx, source.ID)
+		if err != nil {
+			return fmt.Errorf("cancel source task: %w", err)
+		}
+		if !accepted.Accepted {
+			return fmt.Errorf("cancel source task: cancellation was not accepted")
+		}
+		current, err := c.GetTask(ctx, source.ID)
+		if err != nil {
+			return err
+		}
+		if current.Status != client.TaskCancelled {
+			return fmt.Errorf("source task is %s after cancellation; retry once it is terminal", current.Status)
+		}
+	case client.TaskFailed, client.TaskCancelled, client.TaskInterrupted, client.TaskSucceeded:
+	default:
+		return fmt.Errorf("task %s is %s; resubmit requires a terminal or quota-paused task", source.ID, source.Status)
+	}
+	task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{
+		Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs,
 	})
 	if err != nil {
 		return err
