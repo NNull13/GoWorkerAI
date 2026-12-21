@@ -637,3 +637,50 @@ func TestMapAuthorityChanges(t *testing.T) {
 		t.Fatalf("changes: %v", got.Changes)
 	}
 }
+
+func TestTaskDetailCarriesStepsAndResumeAt(t *testing.T) {
+	resumeAt := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	inTokens, outTokens := int64(2400), int64(610)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "t_missing" {
+			reply(w, http.StatusNotFound, client.ErrorResponse{Code: "NOT_FOUND", Message: "task not found"})
+			return
+		}
+		reply(w, http.StatusOK, client.Task{
+			ID:       r.PathValue("id"),
+			Status:   client.TaskPausedQuota,
+			Inputs:   json.RawMessage(`{}`),
+			Reason:   "codex: usage limit reached",
+			ResumeAt: &resumeAt,
+			Steps: []client.TaskStep{
+				{Step: 0, StepID: "implement", Profile: "dev", Provider: "codex", DurationMS: 3500, TokensIn: &inTokens, TokensOut: &outTokens},
+			},
+		})
+	})
+	dir := stubDaemon(t, mux)
+	api := client.New(client.SocketPath(dir))
+	t.Cleanup(api.CloseIdleConnections)
+	b := NewClientBackend(api, dir, "")
+
+	h := newTestHandler(t, b)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_1", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /tasks/t_1 = %d %s", w.Code, w.Body)
+	}
+	var got task
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ResumeAt == nil || !got.ResumeAt.Equal(resumeAt) || len(got.Steps) != 1 ||
+		got.Steps[0].StepID != "implement" || got.Steps[0].TokensIn == nil || *got.Steps[0].TokensIn != 2400 {
+		t.Fatalf("got task = %+v", got)
+	}
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_missing", nil))
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "NOT_FOUND") {
+		t.Fatalf("missing task = %d %s", w.Code, w.Body)
+	}
+}

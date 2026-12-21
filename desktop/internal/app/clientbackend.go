@@ -69,6 +69,11 @@ func (b *clientBackend) Feed(ctx context.Context, after int64) (client.EventsPag
 	return page, b.mapError(err)
 }
 
+func (b *clientBackend) Task(ctx context.Context, id string) (task, error) {
+	value, err := b.api.GetTask(ctx, id)
+	return viewTask(value), b.mapError(err)
+}
+
 func (b *clientBackend) Submit(ctx context.Context, req client.SubmitTaskRequest) (task, error) {
 	value, err := b.api.SubmitTask(ctx, req)
 	return viewTask(value), b.mapError(err)

@@ -20,6 +20,13 @@ function appendEvents(events, reset = false) {
   $("event-count").textContent = tn("events.count", { count: audit.childElementCount });
   if (follow) transcript.scrollTop = transcript.scrollHeight;
   updateSummaryTimes(taskEvents.get(shownTaskId) ?? []);
+  if (!reset && shownTaskId && events.some((e) => e.kind === "agent_usage" || e.kind === "step_completed" || e.kind === "step_continued")) {
+    const active = currentSnapshot?.tasks?.find((item) => item.id === shownTaskId);
+    if (active && !Array.isArray(active.steps)) {
+      shownStepsKey = `${active.id}/${active.step}/${active.status}/${active.attempt_id ?? ""}/${usageEventRevision(active.id)}`;
+      loadTaskSteps(active.id);
+    }
+  }
 }
 
 function appendTranscript(list, event) {
@@ -65,9 +72,199 @@ function updateSummaryTimes(events) {
   if (events.length) appendField(fields, t("task.last_event"), timestamp(events.at(-1).at));
 }
 
+let stepsRequestSeq = 0;
+
+function usageEventRevision(taskId) {
+  let count = 0;
+  for (const ev of taskEvents.get(taskId) ?? []) {
+    if (ev.kind === "agent_usage" || ev.kind === "step_completed" || ev.kind === "step_continued") count++;
+  }
+  return count;
+}
+
+async function loadTaskSteps(taskId) {
+  const reqId = ++stepsRequestSeq;
+  try {
+    const detail = await request(`./tasks/${encodeURIComponent(taskId)}`);
+    const steps = Array.isArray(detail?.steps) ? detail.steps : [];
+    taskSteps.set(taskId, steps);
+    if (reqId === stepsRequestSeq && selectedTaskId === taskId) {
+      renderTaskCost(steps);
+    }
+  } catch {
+    // Keep cached or snapshot step rows if the detail request fails transiently.
+  }
+}
+
+function stopQuotaCountdown() {
+  if (quotaCountdownTimer !== null) {
+    clearInterval(quotaCountdownTimer);
+    quotaCountdownTimer = null;
+  }
+}
+
+function formatCountdownText(countdown) {
+  if (!countdown) return "";
+  const params = {};
+  for (const [k, v] of Object.entries(countdown.params ?? {})) {
+    params[k] = typeof v === "number" ? formatNumber(v) : v;
+  }
+  return `(${t(countdown.key, params)})`;
+}
+
+function startQuotaCountdown(resumeAt) {
+  stopQuotaCountdown();
+  quotaCountdownTimer = setInterval(() => {
+    if (!currentSnapshot || $("task-detail").hidden) {
+      stopQuotaCountdown();
+      return;
+    }
+    const active = currentSnapshot.tasks?.find((item) => item.id === selectedTaskId);
+    if (!active || active.status !== "paused_quota" || !active.resume_at) {
+      stopQuotaCountdown();
+      return;
+    }
+    const node = $("task-quota-countdown");
+    if (!node) {
+      stopQuotaCountdown();
+      return;
+    }
+    node.textContent = formatCountdownText(GoWorkerLogic.quotaCountdown(resumeAt, Date.now()));
+  }, 60_000);
+}
+
+function renderStopBanner(task) {
+  const node = $("task-stop-banner");
+  node.replaceChildren();
+  const banner = GoWorkerLogic.taskStopBanner(task, Date.now());
+  if (!banner) {
+    stopQuotaCountdown();
+    node.hidden = true;
+    node.className = "task-stop-banner";
+    return;
+  }
+  node.hidden = false;
+  node.className = `task-stop-banner tone-${banner.tone}`;
+
+  if (banner.kind === "paused_quota") {
+    const main = element("div", "stop-banner-main");
+    const dot = element("span", "dot");
+    dot.setAttribute("aria-hidden", "true");
+    const copy = element("span", "stop-banner-copy");
+    if (banner.resumeAt) {
+      const [before, after] = t("task.banner.paused_quota", { time: "\0" }).split("\0");
+      copy.append(before ?? "", timestamp(banner.resumeAt), after ?? "");
+      const countdown = element("span", "stop-banner-countdown numeric", formatCountdownText(banner.countdown));
+      countdown.id = "task-quota-countdown";
+      copy.append(" ", countdown);
+      startQuotaCountdown(banner.resumeAt);
+    } else {
+      stopQuotaCountdown();
+      copy.textContent = t("task.banner.paused_quota_unknown");
+    }
+    main.append(dot, copy);
+    node.append(main);
+    return;
+  }
+
+  stopQuotaCountdown();
+  if (banner.kind === "awaiting_approval") {
+    const main = element("div", "stop-banner-main");
+    const dot = element("span", "dot");
+    dot.setAttribute("aria-hidden", "true");
+    main.append(dot, element("strong", "stop-banner-title", t("task.banner.awaiting_approval")));
+    const link = element("a", "action-button action-primary stop-banner-link", t("task.banner.jump_approval"));
+    link.href = "#approval-section";
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      const target = $("approval-detail").querySelector(".approval-card") ?? $("approval-section");
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      const focusable = $("approval-reason") ?? $("approval-detail").querySelector("button");
+      focusable?.focus({ preventScroll: true });
+    });
+    node.append(main, link);
+    return;
+  }
+
+  const stack = element("div", "stop-banner-stack");
+  const head = element("div", "stop-banner-head");
+  const dot = element("span", "dot");
+  dot.setAttribute("aria-hidden", "true");
+  head.append(dot, element("strong", "stop-banner-title", label(banner.kind)));
+  const reasonText = banner.reason || t(`task.banner.no_reason.${banner.kind}`);
+  stack.append(head, element("p", "stop-banner-reason", reasonText));
+  node.append(stack);
+}
+
+function renderTaskCost(steps) {
+  const container = $("task-cost");
+  container.replaceChildren();
+  const model = GoWorkerLogic.stepCostTable(steps);
+  if (!model) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+  const { columns, rows, total } = model;
+  const table = element("table", "step-cost-table");
+  table.append(element("caption", "sr-only", t("task.cost.caption")));
+
+  const thead = element("thead");
+  const headRow = element("tr");
+  headRow.append(element("th", "", t("task.cost.step")));
+  if (columns.profile) headRow.append(element("th", "", t("task.cost.profile")));
+  if (columns.duration) headRow.append(element("th", "num", t("task.cost.duration")));
+  if (columns.tokensIn) headRow.append(element("th", "num", t("task.cost.tokens_in")));
+  if (columns.tokensOut) headRow.append(element("th", "num", t("task.cost.tokens_out")));
+  if (columns.cost) headRow.append(element("th", "num", t("usage.cost")));
+  thead.append(headRow);
+
+  const tbody = element("tbody");
+  for (const row of rows) {
+    const tr = element("tr");
+    tr.append(element("td", "mono", row.step));
+    if (columns.profile) tr.append(element("td", "mono", row.profile ?? "—"));
+    if (columns.duration) {
+      tr.append(element("td", "num numeric", GoWorkerLogic.formatStepDuration(row.duration_ms, formatNumber, formatDecimal)));
+    }
+    if (columns.tokensIn) {
+      tr.append(element("td", "num numeric", row.tokens_in !== null ? formatNumber(row.tokens_in) : "—"));
+    }
+    if (columns.tokensOut) {
+      tr.append(element("td", "num numeric", row.tokens_out !== null ? formatNumber(row.tokens_out) : "—"));
+    }
+    if (columns.cost) {
+      tr.append(element("td", "num numeric", GoWorkerLogic.formatCost(row.cost_micro_usd, formatDecimal)));
+    }
+    tbody.append(tr);
+  }
+
+  const tfoot = element("tfoot");
+  const footRow = element("tr");
+  footRow.append(element("th", "", t("task.cost.total")));
+  if (columns.profile) footRow.append(element("td", "", ""));
+  if (columns.duration) {
+    footRow.append(element("td", "num numeric", GoWorkerLogic.formatStepDuration(total.duration_ms, formatNumber, formatDecimal)));
+  }
+  if (columns.tokensIn) {
+    footRow.append(element("td", "num numeric", formatNumber(total.tokens_in)));
+  }
+  if (columns.tokensOut) {
+    footRow.append(element("td", "num numeric", formatNumber(total.tokens_out)));
+  }
+  if (columns.cost) {
+    footRow.append(element("td", "num numeric", GoWorkerLogic.formatCost(total.cost_micro_usd, formatDecimal)));
+  }
+  tfoot.append(footRow);
+
+  table.append(thead, tbody, tfoot);
+  container.append(table);
+}
+
 function renderTask(task, approval) {
   selectedTaskId = task.id;
   $("task-detail").hidden = false;
+  renderStopBanner(task);
   $("task-id").textContent = task.id;
   $("task-project").textContent = task.project;
   $("task-title").textContent = taskTitle(task);
@@ -98,13 +295,43 @@ function renderTask(task, approval) {
     : task.step >= steps.length ? t("task.progress_done", { total: steps.length })
     : t("task.progress", { n: task.step + 1, total: steps.length, kind: t(`task.kind.${steps[task.step].type}`) });
   appendField(meta, t("task.step"), stepText);
+
+  if (Array.isArray(task.steps)) {
+    taskSteps.set(task.id, task.steps);
+  }
+  renderTaskCost(taskSteps.get(task.id) ?? []);
+  const stepsKey = `${task.id}/${task.step}/${task.status}/${task.attempt_id ?? ""}/${usageEventRevision(task.id)}`;
+  if (stepsKey !== shownStepsKey) {
+    shownStepsKey = stepsKey;
+    if (!Array.isArray(task.steps)) {
+      loadTaskSteps(task.id);
+    }
+  }
+
   const summary = $("task-summary");
   const previousDiffSummary = shownTaskId === task.id ? $("task-diff-summary")?.textContent ?? "" : "";
   summary.replaceChildren();
   const fields = element("dl");
   for (const [name, value] of Object.entries(task.inputs ?? {})) {
-    const text = typeof value === "string" ? value : JSON.stringify(value);
-    appendField(fields, name, text.length > 200 ? text.slice(0, 200) + "…" : text);
+    const { preview, full } = GoWorkerLogic.formatInputPreview(value, 200);
+    if (full === null) {
+      appendField(fields, name, preview);
+    } else {
+      const wrap = element("div", "input-expandable");
+      wrap.append(element("span", "input-preview", preview));
+      const details = element("details", "input-full");
+      const inputKey = `${task.id}:${name}`;
+      details.open = openTaskInputs.has(inputKey);
+      details.addEventListener("toggle", () => {
+        if (details.open) openTaskInputs.add(inputKey);
+        else openTaskInputs.delete(inputKey);
+      });
+      const body = element("pre", "input-full-body", full);
+      body.tabIndex = 0;
+      details.append(element("summary", "", t("task.input.show_all")), body);
+      wrap.append(details);
+      appendField(fields, name, wrap);
+    }
   }
   const times = element("dl");
   times.id = "task-summary-times";
@@ -118,9 +345,13 @@ function renderTask(task, approval) {
   technical.replaceChildren();
   appendField(technical, t("task.config_revision"), revision);
   if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
+  if (task.status === "paused_quota" && task.reason) {
+    appendField(technical, t("status.paused_quota"), task.reason, "mono");
+  }
+  const showInlineReason = Boolean(task.reason) && !["failed", "interrupted", "cancelled", "paused_quota"].includes(task.status);
   const reason = $("task-reason");
-  reason.hidden = !task.reason;
-  reason.textContent = task.reason ? t("task.reason", { reason: task.reason }) : "";
+  reason.hidden = !showInlineReason;
+  reason.textContent = showInlineReason ? t("task.reason", { reason: task.reason }) : "";
   const delivery = $("task-delivery");
   delivery.hidden = !task.delivery;
   if (task.delivery) {

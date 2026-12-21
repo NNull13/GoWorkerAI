@@ -187,6 +187,11 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 	if snap.Tasks[0].Delivery == nil {
 		t.Fatalf("delivery missing: %+v", snap.Tasks[0])
 	}
+	var detailTask task
+	call("GET", "/tasks/"+submitted.ID, "", &detailTask)
+	if len(detailTask.Steps) != 1 || detailTask.Steps[0].Profile != "fake" || detailTask.Steps[0].TokensIn == nil {
+		t.Fatalf("task detail steps: %+v", detailTask.Steps)
+	}
 	branch := snap.Tasks[0].Delivery.Branch
 	call("POST", "/tasks/"+submitted.ID+"/copy-checkout", "", nil)
 	canonicalProject, err := filepath.EvalSymlinks(project)

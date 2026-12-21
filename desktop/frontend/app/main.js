@@ -65,6 +65,7 @@ $("new-task-dialog").addEventListener("close", () => {
 onLanguageChange(() => {
   shownApprovalKey = null;
   shownFailureKey = "";
+  shownStepsKey = "";
   shownTaskId = null;
   catalogKey = "";
   queueKey = "";
