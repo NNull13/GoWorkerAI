@@ -61,3 +61,21 @@ func TestAuditAndErrorsExcludeSecrets(t *testing.T) {
 		t.Fatalf("error %v audit %s", err, data)
 	}
 }
+
+var errHubLimit = errors.New("child limit reached")
+
+type hubFailingRunner struct{}
+
+func (hubFailingRunner) Run(context.Context, string, workflows.Tool, string, json.RawMessage) ([]byte, bool, error) {
+	return nil, false, errHubLimit
+}
+func (hubFailingRunner) Close(string) {}
+
+func TestHubToolErrorsReachTheAgent(t *testing.T) {
+	a := &recorder{}
+	b := New(workflows.Catalog{Tools: []workflows.Tool{{Name: "task.submit", Kind: "hub"}}}, map[string]Runner{"hub": hubFailingRunner{}}, a)
+	_, err := b.Call(context.Background(), Request{Tool: "task.submit", Grants: []string{"task.submit"}, Input: json.RawMessage(`{}`)})
+	if !errors.Is(err, errHubLimit) || len(a.calls) != 1 || a.calls[0].Result != "error" {
+		t.Fatalf("error %v audit %+v", err, a.calls)
+	}
+}

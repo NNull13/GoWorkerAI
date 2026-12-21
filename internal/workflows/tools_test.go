@@ -18,3 +18,27 @@ func TestToolChangesAuthority(t *testing.T) {
 		t.Fatal("tool change did not change authority")
 	}
 }
+
+func TestSubmitGrantAndChildLimit(t *testing.T) {
+	submit := Tool{Name: TaskSubmitTool, Kind: "hub", Workflows: []string{"build"}}
+	c := Catalog{
+		Profiles: map[string]Profile{"lead": {Tools: []string{TaskSubmitTool}}, "dev": {Tools: []string{"task.status"}}},
+		Tools:    []Tool{{Name: "task.status", Kind: "hub"}, submit},
+	}
+	grant, ok := c.SubmitGrant("lead")
+	if !ok || grant.Name != TaskSubmitTool || grant.ChildLimit() != DefaultMaxChildren {
+		t.Fatalf("lead grant = %+v %v", grant, ok)
+	}
+	for _, profile := range []string{"dev", "missing"} {
+		if _, ok := c.SubmitGrant(profile); ok {
+			t.Fatalf("%s holds no task.submit grant", profile)
+		}
+	}
+	c.Tools[1].Workflows = nil
+	if _, ok := c.SubmitGrant("lead"); ok {
+		t.Fatal("task.submit without workflows granted a launch")
+	}
+	if limit := (Tool{MaxChildren: 7}).ChildLimit(); limit != 7 {
+		t.Fatalf("child limit = %d", limit)
+	}
+}

@@ -13,11 +13,11 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, '')`
+const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, ''), t.source, COALESCE(t.parent_task_id, 0)`
 
 const taskFrom = `FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id`
 
-const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, '')`
+const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), source, COALESCE(parent_task_id, 0)`
 
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
@@ -128,12 +128,13 @@ func getTask(ctx context.Context, db taskQueryer, taskNum int64) (tasks.Task, er
 
 func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	var task tasks.Task
-	var taskNum, attemptNum int64
+	var taskNum, attemptNum, parentNum int64
 	var inputs string
 	var branch, commit sql.NullString
 	var resumeAt sql.NullInt64
 	fields := []any{&taskNum, &task.Revision, &task.Workflow, &task.Project,
-		&inputs, &task.Status, &task.Step, &attemptNum, &task.Reason, &branch, &commit, &resumeAt, &task.SessionID}
+		&inputs, &task.Status, &task.Step, &attemptNum, &task.Reason, &branch, &commit, &resumeAt, &task.SessionID,
+		&task.Source, &parentNum}
 	err := row.Scan(append(fields, extra...)...)
 	if err != nil {
 		return tasks.Task{}, findError(err)
@@ -144,6 +145,9 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	if attemptNum > 0 {
 		task.AttemptID = formatID(attemptPrefix, attemptNum)
 	}
+	if parentNum > 0 {
+		task.ParentID = formatID(taskPrefix, parentNum)
+	}
 	if resumeAt.Valid {
 		task.ResumeAt = time.UnixMilli(resumeAt.Int64).UTC()
 	}
@@ -151,6 +155,28 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 		task.Delivery = &tasks.Delivery{Branch: branch.String, Commit: commit.String}
 	}
 	return task, nil
+}
+
+// Children returns the IDs of the tasks whose parent is id, oldest first.
+func (s *Store) Children(ctx context.Context, id string) ([]string, error) {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.readDB.QueryContext(ctx, "SELECT id FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ? ORDER BY id", taskNum)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	children := []string{}
+	for rows.Next() {
+		var child int64
+		if err := rows.Scan(&child); err != nil {
+			return nil, err
+		}
+		children = append(children, formatID(taskPrefix, child))
+	}
+	return children, rows.Err()
 }
 
 // List returns all tasks ordered by FIFO sequence number.

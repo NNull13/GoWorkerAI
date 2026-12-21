@@ -107,8 +107,14 @@ func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
+	children, err := s.reader.Children(r.Context(), id)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
 	task := wireTask(value)
 	task.Steps = wireTaskSteps(steps)
+	task.Children = children
 	respond(w, task, nil)
 }
 

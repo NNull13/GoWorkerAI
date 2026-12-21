@@ -26,6 +26,35 @@ type Tool struct {
 	ProtocolVersion string            `json:"protocol_version,omitempty"`
 	Mode            string            `json:"mode,omitempty"`
 	Expose          []string          `json:"expose,omitempty"`
+	// Workflows lists the workflows a granted agent may launch with the
+	// task.submit hub tool. Each must end with an approval step.
+	Workflows []string `json:"workflows,omitempty"`
+	// MaxChildren limits the tasks one parent may launch with task.submit.
+	// It defaults to 3.
+	MaxChildren *int `json:"max_children,omitempty"`
+}
+
+// Bounds for the task.submit hub tool.
+const (
+	MaxSubmitWorkflows = 16
+	MaxChildrenLimit   = 20
+)
+
+// submitSchema is the input schema of a task.submit definition with workflows.
+func submitSchema(ids []string) map[string]any {
+	enum := make([]any, len(ids))
+	for i, id := range ids {
+		enum[i] = id
+	}
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"workflow": map[string]any{"type": "string", "enum": enum},
+			"inputs":   map[string]any{"type": "object"},
+		},
+		"required":             []any{"workflow"},
+		"additionalProperties": false,
+	}
 }
 
 func (t Tool) domain() (workflows.Tool, error) {
@@ -33,8 +62,17 @@ func (t Tool) domain() (workflows.Tool, error) {
 	if t.Effect != nil {
 		d.Effect = *t.Effect
 	}
-	if t.Kind == "hub" && t.Name == "task.submit" {
+	if t.Kind == "hub" && t.Name == workflows.TaskSubmitTool {
+		// Without a list of workflows task.submit is refused by the broker.
 		d.Effect = true
+		if len(t.Workflows) > 0 {
+			d.Effect = false
+			d.Workflows = slices.Clone(t.Workflows)
+			d.InputSchema = submitSchema(t.Workflows)
+			if t.MaxChildren != nil {
+				d.MaxChildren = *t.MaxChildren
+			}
+		}
 	}
 	if t.Kind == "script" {
 		var err error
@@ -74,9 +112,19 @@ func (c configDTO) validateTools(errs *Errors) {
 			errs.add(CodeInvalidValue, joinPath(p, "name"), "duplicate tool name")
 		}
 		seen[t.Name] = true
+		if t.Kind != "hub" || t.Name != workflows.TaskSubmitTool {
+			if t.Workflows != nil {
+				errs.add(CodeUnsupported, joinPath(p, "workflows"), "workflows is only supported on the task.submit hub tool")
+			}
+			if t.MaxChildren != nil {
+				errs.add(CodeUnsupported, joinPath(p, "max_children"), "max_children is only supported on the task.submit hub tool")
+			}
+		} else {
+			c.validateSubmitTool(errs, p, t)
+		}
 		switch t.Kind {
 		case "hub":
-			if !slices.Contains([]string{"task.submit", "task.status", "task.note"}, t.Name) {
+			if !slices.Contains([]string{workflows.TaskSubmitTool, "task.status", "task.note"}, t.Name) {
 				errs.add(CodeInvalidValue, joinPath(p, "name"), "unknown hub tool")
 			}
 		case "script":
@@ -120,6 +168,51 @@ func (c configDTO) validateTools(errs *Errors) {
 		}
 	}
 }
+
+// validateSubmitTool checks the workflows a task.submit definition may
+// launch. Every listed workflow must end with a human approval, and none may
+// run an agent step that could launch tasks itself.
+func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
+	if t.Workflows == nil {
+		if t.MaxChildren != nil {
+			errs.add(CodeRequired, joinPath(p, "workflows"), "max_children requires workflows")
+		}
+		return
+	}
+	if t.InputSchema != nil {
+		errs.add(CodeConflict, joinPath(p, "input_schema"), "task.submit with workflows has a built-in input schema")
+	}
+	if t.MaxChildren != nil && (*t.MaxChildren < 1 || *t.MaxChildren > MaxChildrenLimit) {
+		errs.add(CodeInvalidValue, joinPath(p, "max_children"), "max_children must be between 1 and %d", MaxChildrenLimit)
+	}
+	if len(t.Workflows) == 0 || len(t.Workflows) > MaxSubmitWorkflows {
+		errs.add(CodeInvalidValue, joinPath(p, "workflows"), "list between 1 and %d workflows", MaxSubmitWorkflows)
+	}
+	seen := map[string]bool{}
+	for j, id := range t.Workflows {
+		wp := indexPath(joinPath(p, "workflows"), j)
+		if seen[id] {
+			errs.add(CodeInvalidValue, wp, "duplicate workflow %q", id)
+			continue
+		}
+		seen[id] = true
+		w, ok := c.Workflows[id]
+		if !ok {
+			errs.add(CodeInvalidValue, wp, "unknown workflow %q", id)
+			continue
+		}
+		if len(w.Steps) == 0 || w.Steps[len(w.Steps)-1].Type != StepApproval {
+			errs.add(CodeInvalidValue, wp, "workflow %q must end with an approval step", id)
+		}
+		for _, s := range w.Steps {
+			if s.Type == StepAgent && slices.Contains(c.Profiles[s.Profile].Tools, workflows.TaskSubmitTool) {
+				errs.add(CodeConflict, wp, "workflow %q step %q runs profile %q, which holds the task.submit grant", id, s.ID, s.Profile)
+				break
+			}
+		}
+	}
+}
+
 func validateSchema(errs *Errors, path string, schema map[string]any) {
 	for k, v := range schema {
 		p := joinPath(path, k)

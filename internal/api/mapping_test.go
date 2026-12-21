@@ -49,20 +49,25 @@ func TestStateWireFormat(t *testing.T) {
 	})
 }
 
+func TestWireTaskLineage(t *testing.T) {
+	task := tasks.Task{ID: "t_0002", Seq: 2, Inputs: json.RawMessage(`{}`), Status: tasks.Queued, Source: "agent", ParentID: "t_0001"}
+	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0002","seq":2,"revision":"","workflow":"","project":"","inputs":{},"status":"queued","step":0,"deduplicated":false,"source":"agent","parent_id":"t_0001"}`)
+}
+
 func TestWireTaskDelivery(t *testing.T) {
 	task := tasks.Task{Inputs: json.RawMessage(`{}`), Status: tasks.Succeeded, Delivery: &tasks.Delivery{Branch: "goworker/t_0001", Commit: "commit"}}
 	assertJSONRoundTrip(t, wireTask(task), `{"id":"","seq":0,"revision":"","workflow":"","project":"","inputs":{},"status":"succeeded","step":0,"delivery":{"branch":"goworker/t_0001","commit":"commit"},"deduplicated":false}`)
 }
 
 func TestWireTaskSteps(t *testing.T) {
-	in, outTokens, cost := int64(100), int64(25), int64(0)
+	in, outTokens, cached, cost := int64(100), int64(25), int64(60), int64(0)
 	steps := wireTaskSteps([]storage.StepUsage{
-		{Step: 0, StepID: "write", Profile: "writer", Provider: "claude", Duration: 1200 * time.Millisecond, TokensIn: &in, TokensOut: &outTokens, CostMicroUSD: &cost},
+		{Step: 0, StepID: "write", Profile: "writer", Provider: "claude", Duration: 1200 * time.Millisecond, TokensIn: &in, TokensOut: &outTokens, Cached: &cached, CostMicroUSD: &cost},
 		{Step: 1, StepID: "review", Profile: "reviewer", Provider: "fake", Duration: 300 * time.Millisecond},
 	})
 	assertJSONRoundTrip(t, steps, `[`+
-		`{"step":0,"step_id":"write","profile":"writer","provider":"claude","duration_ms":1200,"tokens_in":100,"tokens_out":25,"cost_micro_usd":0},`+
-		`{"step":1,"step_id":"review","profile":"reviewer","provider":"fake","duration_ms":300,"tokens_in":null,"tokens_out":null,"cost_micro_usd":null}]`)
+		`{"step":0,"step_id":"write","profile":"writer","provider":"claude","duration_ms":1200,"tokens_in":100,"tokens_out":25,"tokens_cached":60,"cost_micro_usd":0},`+
+		`{"step":1,"step_id":"review","profile":"reviewer","provider":"fake","duration_ms":300,"tokens_in":null,"tokens_out":null,"tokens_cached":null,"cost_micro_usd":null}]`)
 }
 
 func TestWireListPreservesEmptyShapes(t *testing.T) {

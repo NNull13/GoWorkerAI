@@ -13,6 +13,7 @@ func wireTask(value tasks.Task) client.Task {
 		Workflow: value.Workflow, Project: value.Project, Inputs: value.Inputs,
 		Status: client.TaskStatus(value.Status), Step: value.Step,
 		AttemptID: value.AttemptID, Reason: value.Reason, Deduplicated: value.Deduplicated,
+		Source: value.Source, ParentID: value.ParentID,
 	}
 	if value.Delivery != nil {
 		result.Delivery = &client.Delivery{Branch: value.Delivery.Branch, Commit: value.Delivery.Commit}
@@ -30,7 +31,7 @@ func wireTaskSteps(steps []storage.StepUsage) []client.TaskStep {
 		out = append(out, client.TaskStep{
 			Step: s.Step, StepID: s.StepID, Profile: s.Profile, Provider: s.Provider,
 			DurationMS: s.Duration.Milliseconds(),
-			TokensIn:   s.TokensIn, TokensOut: s.TokensOut, CostMicroUSD: s.CostMicroUSD,
+			TokensIn:   s.TokensIn, TokensOut: s.TokensOut, TokensCached: s.Cached, CostMicroUSD: s.CostMicroUSD,
 		})
 	}
 	return out

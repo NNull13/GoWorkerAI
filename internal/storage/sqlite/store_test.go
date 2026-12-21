@@ -11,6 +11,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -575,6 +576,39 @@ func TestConcurrentFollowUpLimit(t *testing.T) {
 	}
 	if successes != 1 || limits != 1 {
 		t.Fatalf("successes=%d limits=%d", successes, limits)
+	}
+}
+
+func TestTaskLineageAndChildKeys(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	rev := publishTestRevision(t, s, "none", "{}")
+	parent := submitProjectTask(t, s, rev, "parent")
+	if parent.Source != "operator" || parent.ParentID != "" {
+		t.Fatalf("parent = %+v", parent)
+	}
+	request := storage.Request{Workflow: "demo", Project: "child", Key: "child/" + parent.ID + "/a", Signature: strings.Repeat("a", 64), Source: "agent", ParentTaskID: parent.ID, FollowUpLimit: 1}
+	child, err := s.Submit(ctx, rev.ID, request)
+	if err != nil || child.Source != "agent" || child.ParentID != parent.ID || child.Deduplicated {
+		t.Fatalf("child = %+v, %v", child, err)
+	}
+	// The same key returns the child before the limit is counted.
+	again, err := s.Submit(ctx, rev.ID, request)
+	if err != nil || again.ID != child.ID || !again.Deduplicated || again.ParentID != parent.ID {
+		t.Fatalf("retried child = %+v, %v", again, err)
+	}
+	request.Key, request.Signature = "child/"+parent.ID+"/b", strings.Repeat("b", 64)
+	if _, err := s.Submit(ctx, rev.ID, request); !errors.Is(err, storage.ErrFollowUpLimit) {
+		t.Fatalf("second child err = %v", err)
+	}
+	if got, err := s.Get(ctx, child.ID); err != nil || got.ParentID != parent.ID || got.Source != "agent" {
+		t.Fatalf("get child = %+v, %v", got, err)
+	}
+	if children, err := s.Children(ctx, parent.ID); err != nil || !slices.Equal(children, []string{child.ID}) {
+		t.Fatalf("children = %v, %v", children, err)
+	}
+	if children, err := s.Children(ctx, child.ID); err != nil || len(children) != 0 {
+		t.Fatalf("grandchildren = %v, %v", children, err)
 	}
 }
 

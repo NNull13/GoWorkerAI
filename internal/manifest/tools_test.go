@@ -1,8 +1,12 @@
 package manifest
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,5 +71,139 @@ func TestDirectMCPWarnings(t *testing.T) {
 	warnings, err := LoadWarnings(path, testAdapters)
 	if err != nil || len(warnings) != 1 || warnings[0] != "direct MCP server server bypasses the broker: calls are not checked or audited by GoWorkerAI" {
 		t.Fatalf("warnings %v, error %v", warnings, err)
+	}
+}
+
+// submitManifest builds a manifest where profile lead may launch the
+// workflows listed in tool, a task.submit definition.
+func submitManifest(tool string) []byte {
+	return []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},
+ "profiles":{"lead":{"adapter":"fake","tools":["task.submit"]},"dev":{"adapter":"fake"}},
+ "tools":[` + tool + `],
+ "workflows":{
+  "plan":{"projects":["p"],"steps":[{"id":"plan","type":"agent","profile":"lead"}]},
+  "build":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"},{"id":"ok","type":"approval","of":["work"]}]},
+  "fix":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"},{"id":"ok","type":"approval","of":["work"]}]},
+  "open":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"}]},
+  "nested":{"projects":["p"],"steps":[{"id":"again","type":"agent","profile":"lead"},{"id":"ok","type":"approval","of":["again"]}]}
+ }}`)
+}
+
+func TestTaskSubmitToolValidation(t *testing.T) {
+	cases := []struct {
+		name, tool, path, code string
+	}{
+		{"valid", `{"name":"task.submit","kind":"hub","workflows":["build","fix"],"max_children":20}`, "", ""},
+		{"refused without workflows", `{"name":"task.submit","kind":"hub"}`, "", ""},
+		{"empty", `{"name":"task.submit","kind":"hub","workflows":[]}`, "tools[0].workflows", CodeInvalidValue},
+		{"too many", `{"name":"task.submit","kind":"hub","workflows":["build","build","build","build","build","build","build","build","build","build","build","build","build","build","build","build","build"]}`, "tools[0].workflows", CodeInvalidValue},
+		{"duplicate", `{"name":"task.submit","kind":"hub","workflows":["build","build"]}`, "tools[0].workflows[1]", CodeInvalidValue},
+		{"unknown", `{"name":"task.submit","kind":"hub","workflows":["missing"]}`, "tools[0].workflows[0]", CodeInvalidValue},
+		{"no approval", `{"name":"task.submit","kind":"hub","workflows":["open"]}`, "tools[0].workflows[0]", CodeInvalidValue},
+		{"nested grant", `{"name":"task.submit","kind":"hub","workflows":["nested"]}`, "tools[0].workflows[0]", CodeConflict},
+		{"schema", `{"name":"task.submit","kind":"hub","workflows":["build"],"input_schema":{"type":"object"}}`, "tools[0].input_schema", CodeConflict},
+		{"max children low", `{"name":"task.submit","kind":"hub","workflows":["build"],"max_children":0}`, "tools[0].max_children", CodeInvalidValue},
+		{"max children high", `{"name":"task.submit","kind":"hub","workflows":["build"],"max_children":21}`, "tools[0].max_children", CodeInvalidValue},
+		{"max children alone", `{"name":"task.submit","kind":"hub","max_children":2}`, "tools[0].workflows", CodeRequired},
+		{"other hub tool", `{"name":"task.status","kind":"hub","workflows":["build"]},{"name":"task.submit","kind":"hub"}`, "tools[0].workflows", CodeUnsupported},
+		{"script max children", `{"name":"task.submit","kind":"hub"},{"name":"run","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false,"max_children":2}`, "tools[1].max_children", CodeUnsupported},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse(submitManifest(tc.tool), testAdapters)
+			if tc.path == "" {
+				if err != nil {
+					t.Fatalf("validation: %v", err)
+				}
+				return
+			}
+			var errs Errors
+			if !errors.As(err, &errs) || !slices.ContainsFunc(errs, func(e *Error) bool { return e.Path == tc.path && e.Code == tc.code }) {
+				t.Fatalf("error = %v, want %s at %s", err, tc.code, tc.path)
+			}
+		})
+	}
+}
+
+func TestTaskSubmitToolDomain(t *testing.T) {
+	cat, err := Parse(submitManifest(`{"name":"task.submit","kind":"hub","workflows":["build","fix"],"max_children":5}`), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := cat.Tools[0]
+	if tool.Effect || tool.ChildLimit() != 5 || !slices.Equal(tool.Workflows, []string{"build", "fix"}) {
+		t.Fatalf("tool = %+v", tool)
+	}
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"workflow": map[string]any{"type": "string", "enum": []any{"build", "fix"}},
+			"inputs":   map[string]any{"type": "object"},
+		},
+		"required":             []any{"workflow"},
+		"additionalProperties": false,
+	}
+	if !reflect.DeepEqual(tool.InputSchema, schema) {
+		t.Fatalf("schema = %#v", tool.InputSchema)
+	}
+	if grant, ok := cat.SubmitGrant("lead"); !ok || grant.Name != "task.submit" {
+		t.Fatalf("lead grant = %+v %v", grant, ok)
+	}
+	if _, ok := cat.SubmitGrant("dev"); ok {
+		t.Fatal("dev holds no task.submit grant")
+	}
+
+	defaults, err := Parse(submitManifest(`{"name":"task.submit","kind":"hub","workflows":["build"]}`), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := defaults.Tools[0].ChildLimit(); limit != workflows.DefaultMaxChildren {
+		t.Fatalf("default child limit = %d", limit)
+	}
+
+	refused, err := Parse(submitManifest(`{"name":"task.submit","kind":"hub"}`), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tool := refused.Tools[0]; !tool.Effect || tool.InputSchema != nil {
+		t.Fatalf("refused tool = %+v", tool)
+	}
+	if _, ok := refused.SubmitGrant("lead"); ok {
+		t.Fatal("task.submit without workflows granted a launch")
+	}
+}
+
+func TestTaskSubmitToolDigest(t *testing.T) {
+	// A definition without workflows or max_children hashes as before they existed.
+	plain := []workflows.Tool{{Name: "task.submit", Kind: "hub", Effect: true}}
+	data, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `[{"name":"task.submit","kind":"hub","effect":true}]` {
+		t.Fatalf("canonical bytes = %s", data)
+	}
+	refused, err := Parse(submitManifest(`{"name":"task.submit","kind":"hub"}`), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workflows.ToolsDigest(refused.Tools) != workflows.ToolsDigest(plain) {
+		t.Fatal("digest changed for task.submit without workflows")
+	}
+	digests := map[string]bool{workflows.ToolsDigest(plain): true}
+	for _, tool := range []string{
+		`{"name":"task.submit","kind":"hub","workflows":["build"]}`,
+		`{"name":"task.submit","kind":"hub","workflows":["build","fix"]}`,
+		`{"name":"task.submit","kind":"hub","workflows":["build"],"max_children":3}`,
+	} {
+		cat, err := Parse(submitManifest(tool), testAdapters)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := workflows.ToolsDigest(cat.Tools)
+		if digests[digest] {
+			t.Fatalf("digest of %s is not distinct", tool)
+		}
+		digests[digest] = true
 	}
 }
