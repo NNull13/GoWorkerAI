@@ -131,7 +131,11 @@ func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.readDB.QueryContext(ctx, `SELECT u.step, u.step_id, u.member, u.profile, u.provider, u.model,
+	return queryTaskSteps(ctx, s.readDB, taskNum)
+}
+
+func queryTaskSteps(ctx context.Context, q queryer, taskNum int64) ([]storage.StepUsage, error) {
+	rows, err := q.QueryContext(ctx, `SELECT a.attempt_no, u.step, u.step_id, u.member, u.profile, u.provider, u.model,
 		u.started_at, u.duration_ms, u.tokens_in, u.tokens_out, u.cached, u.reasoning, u.cost_micro_usd
 		FROM step_usage u
 		JOIN attempts a ON a.id = u.attempt_id
@@ -146,7 +150,7 @@ func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, 
 		var u storage.StepUsage
 		var started, duration int64
 		var in, outTokens, cached, reasoning, cost sql.NullInt64
-		if err := rows.Scan(&u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider, &u.Model,
+		if err := rows.Scan(&u.Attempt, &u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider, &u.Model,
 			&started, &duration, &in, &outTokens, &cached, &reasoning, &cost); err != nil {
 			return nil, err
 		}

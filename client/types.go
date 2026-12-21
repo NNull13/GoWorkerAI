@@ -382,3 +382,163 @@ type ProviderQuota struct {
 	RenewsAt    *time.Time `json:"renews_at,omitempty"`
 	Reason      string     `json:"reason,omitempty"`
 }
+
+// TaskReport is the audit report of a task and the tasks it launched. A null
+// token count is unknown, which is not the same as zero.
+type TaskReport struct {
+	Task ReportTask `json:"task"`
+	// Brief is the task's own brief when it has one. Choices lists the tasks a
+	// coordinator launched. Both are omitted for tasks without them.
+	Brief   string         `json:"brief,omitempty"`
+	Choices []ReportChoice `json:"choices,omitempty"`
+	// OmittedChoices counts choices cut from the end of Choices to keep the
+	// report under MaxReportBytes.
+	OmittedChoices int              `json:"omitted_choices,omitempty"`
+	Steps          []ReportStep     `json:"steps"`
+	Checks         []ReportCheck    `json:"checks"`
+	Repairs        []ReportRepair   `json:"repairs"`
+	Handoffs       []ReportHandoff  `json:"handoffs"`
+	Approvals      []ReportApproval `json:"approvals"`
+	OutOfScope     []ReportNote     `json:"out_of_scope"`
+	// Totals covers this task alone. TreeTotals adds every child, recursively.
+	Totals     ReportTotals `json:"totals"`
+	TreeTotals ReportTotals `json:"tree_totals"`
+	Children   []TaskReport `json:"children,omitempty"`
+	// DetailOmitted says the report would exceed MaxReportBytes, so this task
+	// keeps its row and totals but not its steps, checks or other evidence.
+	DetailOmitted bool `json:"detail_omitted,omitempty"`
+	// OmittedTasks counts the descendants that are in TreeTotals but not in
+	// Children because the tree nests deeper than a report can carry.
+	OmittedTasks int `json:"omitted_tasks,omitempty"`
+	// Truncated says the report was trimmed to stay under MaxReportBytes: the
+	// root carries it whenever anything was cut, and a task whose own detail
+	// was cut carries it too.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// MaxReportBytes is the size a serialized report is kept under, half of what the client reads.
+const MaxReportBytes = MaxResponseBytes / 2
+
+// ReportTask is the task row of a report.
+type ReportTask struct {
+	ID       string     `json:"id"`
+	Workflow string     `json:"workflow"`
+	Summary  string     `json:"summary,omitempty"`
+	BoardID  string     `json:"board_id,omitempty"`
+	Status   TaskStatus `json:"status"`
+	Reason   string     `json:"reason,omitempty"`
+	ParentID string     `json:"parent_id,omitempty"`
+	Source   string     `json:"source,omitempty"`
+	Branch   string     `json:"branch,omitempty"`
+	Commit   string     `json:"commit,omitempty"`
+	// Handled is true once the operator marked the task handled, with HandledNote.
+	Handled     bool   `json:"handled,omitempty"`
+	HandledNote string `json:"handled_note,omitempty"`
+}
+
+// ReportChoice is a task a coordinator launched.
+type ReportChoice struct {
+	ID       string `json:"id"`
+	Workflow string `json:"workflow"`
+	Brief    string `json:"brief,omitempty"`
+	Touches  string `json:"touches,omitempty"`
+}
+
+// ReportStep is what one agent step consumed. WaitedMS is the time the step
+// waited for a team member and is zero for steps without a role.
+type ReportStep struct {
+	Step         int    `json:"step"`
+	StepID       string `json:"step_id"`
+	Member       string `json:"member,omitempty"`
+	Profile      string `json:"profile"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model,omitempty"`
+	WaitedMS     int64  `json:"waited_ms"`
+	DurationMS   int64  `json:"duration_ms"`
+	TokensIn     *int64 `json:"tokens_in"`
+	TokensCached *int64 `json:"tokens_cached"`
+	TokensOut    *int64 `json:"tokens_out"`
+}
+
+// ReportCheck is one run of the project check that ended the step: Result is
+// "failed" or "passed". ScopeResult classifies a failure. Repaired says a
+// completed repair followed the failure.
+type ReportCheck struct {
+	Step        int                 `json:"step"`
+	StepID      string              `json:"step_id"`
+	Result      string              `json:"result"`
+	ExitCode    int                 `json:"exit_code"`
+	ScopeResult string              `json:"scope_result,omitempty"`
+	Repaired    bool                `json:"repaired"`
+	Failures    []ReportTestFailure `json:"failures,omitempty"`
+}
+
+// ReportRepair is one automated repair of a step after a failed check. State is
+// "completed"; "incomplete" while it runs; "failed" when it started and the
+// task ended without finishing it.
+// Excerpt is the repair's handoff or report, bounded like ReportHandoff.
+type ReportRepair struct {
+	Step    int    `json:"step"`
+	StepID  string `json:"step_id"`
+	Attempt int    `json:"attempt"`
+	State   string `json:"state"`
+	// ScopeResult is the scope classification of the failed check that
+	// triggered this repair.
+	ScopeResult string `json:"scope_result,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Excerpt     string `json:"excerpt,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+}
+
+// ReportTestFailure names a failed package and its tests.
+type ReportTestFailure struct {
+	Package string   `json:"package"`
+	Tests   []string `json:"tests,omitempty"`
+}
+
+// MaxReportExcerptBytes bounds each handoff and report excerpt of a report.
+const MaxReportExcerptBytes = 2 << 10
+
+// ReportHandoff is the output of a completed step. Kind is "handoff" for a
+// validated typed handoff and "report" for the agent's report text.
+type ReportHandoff struct {
+	Step      int    `json:"step"`
+	StepID    string `json:"step_id"`
+	Kind      string `json:"kind"`
+	Excerpt   string `json:"excerpt"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// ReportApproval is one approval gate with its decision.
+type ReportApproval struct {
+	ID           string        `json:"id"`
+	Step         int           `json:"step"`
+	State        ApprovalState `json:"state"`
+	Revisions    int           `json:"revisions"`
+	MaxRevisions int           `json:"max_revisions"`
+	Feedback     string        `json:"feedback,omitempty"`
+	Reason       string        `json:"reason,omitempty"`
+}
+
+// ReportNote is an out-of-scope observation: a note an agent recorded that
+// starts with "out_of_scope", or the out_of_scope field of a handoff.
+type ReportNote struct {
+	Step   int    `json:"step"`
+	Source string `json:"source"` // "note" or "handoff"
+	Text   string `json:"text"`
+}
+
+// ReportTotals sums usage and counts. A token total is null when no step of
+// the scope reported that count.
+type ReportTotals struct {
+	Tasks        int    `json:"tasks"`
+	Steps        int    `json:"steps"`
+	DurationMS   int64  `json:"duration_ms"`
+	WaitedMS     int64  `json:"waited_ms"`
+	TokensIn     *int64 `json:"tokens_in"`
+	TokensCached *int64 `json:"tokens_cached"`
+	TokensOut    *int64 `json:"tokens_out"`
+	FailedChecks int    `json:"failed_checks"`
+	Repairs      int    `json:"repairs"`
+	Revisions    int    `json:"revisions"`
+}

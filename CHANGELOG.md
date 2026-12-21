@@ -28,6 +28,7 @@ User-visible changes on `develop`.
 - Added `source` and `parent_id` to tasks, `children` to `GET /tasks/{id}` and `goworker status ID`, `parent_id` and `deduplicated` to agent submit replies, and `tokens_cached` to per-step usage.
 - Returned the daemon's reason when a hub tool call fails, such as reaching the child limit, instead of a generic error.
 - Added `goworker mcp`, an operator MCP server that lets an external coordinator submit and follow tasks and request changes, while approving, rejecting and cancelling stay human-only.
+- Added `goworker report TASK [--json]`, `GET /tasks/{id}/report` and the `task_report` MCP tool: an audit report of a task and the tasks it launched, with per-step member, wait, duration and tokens, checks and repairs, handoff excerpts, approvals and revisions, out-of-scope notes, and totals for the task tree.
 - Added `goworker resubmit` to submit a terminal or quota-paused task under the current configuration.
 
 - Added an optional `revise` field on approval steps that names which earlier editing agent step reruns, with the steps after it, when changes are requested.

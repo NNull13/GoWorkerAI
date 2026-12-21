@@ -150,7 +150,7 @@ func TestOperatorReadsStayOpen(t *testing.T) {
 func TestOperatorRoutesRejectForeignBearer(t *testing.T) {
 	routes := []struct{ method, path string }{
 		{"GET", "/config"}, {"GET", "/events"}, {"GET", "/hub"}, {"GET", "/tasks"},
-		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"GET", "/approvals"},
+		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"GET", "/tasks/id/report"}, {"GET", "/approvals"},
 		{"GET", "/approvals/id"}, {"GET", "/usage"}, {"GET", "/triggers"},
 	}
 	handler := NewHandler(nil, nil, testOperatorToken)

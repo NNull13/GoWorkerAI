@@ -180,7 +180,11 @@ func (s *Store) Children(ctx context.Context, id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.readDB.QueryContext(ctx, "SELECT id FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ? ORDER BY id", taskNum)
+	return queryChildren(ctx, s.readDB, taskNum)
+}
+
+func queryChildren(ctx context.Context, q queryer, taskNum int64) ([]string, error) {
+	rows, err := q.QueryContext(ctx, "SELECT id FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ? ORDER BY id", taskNum)
 	if err != nil {
 		return nil, err
 	}

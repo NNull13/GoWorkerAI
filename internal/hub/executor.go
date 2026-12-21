@@ -257,6 +257,14 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		if err != nil {
 			return executionFailure(err), err
 		}
+		if step.Kind == workflows.StepCheck {
+			passed := struct {
+				Step string `json:"step"`
+			}{step.ID}
+			if err := s.recordStepObservation(ctx, task, tasks.CheckPassed, index, passed); err != nil {
+				return executionFailure(err), err
+			}
+		}
 		payload, err := json.Marshal(data)
 		if err != nil {
 			return tasks.Failed, err

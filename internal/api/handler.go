@@ -55,6 +55,7 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 		value, err := s.reader.Events(r.Context(), id)
 		respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
 	})
+	operator("GET /tasks/{id}/report", s.handleReport)
 	operator("POST /tasks/{id}/cancel", s.handleCancel)
 	operator("POST /tasks/{id}/handle", s.handleHandle)
 	operator("GET /tasks/{id}/recovery", s.handleRecovery)
@@ -369,4 +370,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (s *server) handleReport(w http.ResponseWriter, r *http.Request) {
+	report, err := s.hub.Report(r.Context(), r.PathValue("id"))
+	respond(w, report, err)
 }

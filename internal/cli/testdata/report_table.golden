@@ -1,0 +1,79 @@
+TASK t_0001
+  workflow  coordinate
+  summary   Ship the report
+  board     T-1
+  status    succeeded
+  reason    -
+  parent    -
+  source    operator
+  branch    goworker/t_0001
+  commit    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+BRIEF
+  Split the work
+
+CHOICES
+TASK    WORKFLOW   TOUCHES
+t_0002  implement  internal/cli/, internal/hub/
+  t_0002 brief:
+    Build the table
+
+STEPS
+STEP       MEMBER    PROFILE   PROVIDER  MODEL  WAITED  DURATION  IN   CACHED  OUT
+implement  alice     coder     fake      -      250ms   2s        100  40      20
+review     reviewer  reviewer  fake      -      0s      1s        -    -       -
+implement  alice     coder     fake      -      0s      3s        50   -       5
+review     reviewer  reviewer  fake      -      0s      1s        -    -       -
+
+CHECKS
+STEP   RESULT  EXIT  SCOPE     REPAIRED  FAILED
+check  failed  1     in_scope  true      p/x
+check  passed  0     -         false     -
+
+REPAIRS
+STEP       ATTEMPT  STATE      SCOPE     KIND
+implement  1        completed  in_scope  report
+  implement repair 1:
+    fixed the helper
+
+HANDOFFS
+  implement handoff:
+    {"status":"done","out_of_scope":["docs are stale"]}
+  review report [truncated]:
+    éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé
+
+APPROVALS
+APPROVAL  STEP  STATE              REVISIONS
+ap_0001   2     changes_requested  0/1
+ap_0002   2     approved           1/1
+  ap_0001 feedback:
+    rename the helper
+
+OUT OF SCOPE
+  step 0 note:
+    out_of_scope: flaky test in y
+  step 0 handoff:
+    docs are stale
+
+TASK t_0002
+  workflow  implement
+  summary   -
+  board     -
+  status    failed
+  reason    boom
+  parent    t_0001
+  source    agent/t_0001
+  branch    -
+  commit    -
+
+BRIEF
+  Build the table
+
+STEPS
+STEP       MEMBER  PROFILE  PROVIDER  MODEL  WAITED  DURATION  IN  CACHED  OUT
+implement  bob     coder    fake      -      10ms    1s        7   2       3
+
+TOTALS
+SCOPE  TASKS  STEPS  WAITED  DURATION  IN   CACHED  OUT  FAILED-CHECKS  REPAIRS  REVISIONS
+TASK   1      4      250ms   7s        150  40      25   1              1        1
+TREE   2      5      260ms   8s        157  42      28   1              1        1

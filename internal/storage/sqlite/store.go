@@ -537,6 +537,12 @@ type taskQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// queryer is satisfied by both a database handle and a transaction.
+type queryer interface {
+	taskQueryer
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 type scanner interface {
 	Scan(...any) error
 }
@@ -584,7 +590,20 @@ func (s *Store) Events(ctx context.Context, id string, kinds ...tasks.EventKind)
 	if _, err := getTask(ctx, s.readDB, taskNum); err != nil {
 		return nil, err
 	}
-	query := `SELECT seq, kind, step, data, created_at FROM events WHERE task_id = ?`
+	audit, err := queryEvents(ctx, s.readDB, taskNum, kinds)
+	if err != nil {
+		return nil, err
+	}
+	events := make([]tasks.Event, len(audit))
+	for i, event := range audit {
+		events[i] = event.Event
+	}
+	return events, nil
+}
+
+func queryEvents(ctx context.Context, q queryer, taskNum int64, kinds []tasks.EventKind) ([]storage.AuditEvent, error) {
+	query := `SELECT e.seq, e.kind, e.step, e.data, e.created_at, COALESCE(a.attempt_no, 0)
+		FROM events e LEFT JOIN attempts a ON a.id = e.attempt_id WHERE e.task_id = ?`
 	args := []any{taskNum}
 	if len(kinds) > 0 {
 		allMilestones := true
@@ -595,24 +614,24 @@ func (s *Store) Events(ctx context.Context, id string, kinds ...tasks.EventKind)
 			}
 		}
 		if allMilestones {
-			query += " AND ephemeral = 0"
+			query += " AND e.ephemeral = 0"
 		}
-		query += " AND kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ")"
+		query += " AND e.kind IN (?" + strings.Repeat(", ?", len(kinds)-1) + ")"
 		for _, kind := range kinds {
 			args = append(args, kind)
 		}
 	}
-	rows, err := s.readDB.QueryContext(ctx, query+" ORDER BY seq", args...)
+	rows, err := q.QueryContext(ctx, query+" ORDER BY e.seq", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	events := []tasks.Event{}
+	events := []storage.AuditEvent{}
 	for rows.Next() {
-		var event tasks.Event
+		var event storage.AuditEvent
 		var data string
 		var createdAt int64
-		if err := rows.Scan(&event.Seq, &event.Kind, &event.Step, &data, &createdAt); err != nil {
+		if err := rows.Scan(&event.Seq, &event.Kind, &event.Step, &data, &createdAt, &event.Attempt); err != nil {
 			return nil, err
 		}
 		event.Data = json.RawMessage(data)
