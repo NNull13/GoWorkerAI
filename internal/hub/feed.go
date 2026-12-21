@@ -207,6 +207,8 @@ type stepOutput struct {
 	model          string
 	modelFallback  bool
 	bindProfile    func(context.Context) func()
+	resumeRevision string
+	reviseSession  string
 
 	mu            sync.Mutex
 	pending       []agentObservation

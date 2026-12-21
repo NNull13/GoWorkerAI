@@ -113,7 +113,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if err != nil || running.ID != first.ID {
 		t.Fatalf("claim = %+v, %v", running, err)
 	}
-	if err := s.Advance(ctx, first.ID, running.AttemptID, json.RawMessage(`{"artifact":"one"}`)); err != nil {
+	if err := s.Advance(ctx, first.ID, running.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{"artifact":"one"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	expires := time.Now().Add(time.Hour).Truncate(time.Millisecond)
@@ -159,7 +159,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if err != nil || approved.ID != first.ID || approved.Step != 2 || approved.AttemptID == running.AttemptID {
 		t.Fatalf("post-approval claim = %+v, %v", approved, err)
 	}
-	if err := s.Advance(ctx, first.ID, running.AttemptID, json.RawMessage(`{}`)); !errors.Is(err, storage.ErrConflict) {
+	if err := s.Advance(ctx, first.ID, running.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{}`)}); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("stale advance = %v", err)
 	}
 	if err := s.Recover(ctx); err != nil {
@@ -210,7 +210,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 	if err := s.Cancel(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); !errors.Is(err, storage.ErrCancelRequested) {
+	if err := s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{}`)}); !errors.Is(err, storage.ErrCancelRequested) {
 		t.Fatalf("advance while cancelling = %v", err)
 	}
 	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
@@ -412,7 +412,7 @@ func TestAuditFixesLimitsAndReadPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Advance(ctx, task.ID, task.AttemptID, make([]byte, (64<<10)+1)); err == nil {
+	if err = s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: make([]byte, (64<<10)+1)}); err == nil {
 		t.Fatal("oversized evidence accepted")
 	}
 	if err = s.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: testHash("g"), Subject: make([]byte, (256<<10)+1), Expires: time.Now().Add(time.Minute)}); err == nil {
@@ -464,7 +464,7 @@ func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
 	}
 	s.SetClock(func() time.Time { return now })
 	task = claimTestTask(t, s)
-	if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); err != nil {
+	if err := s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	h := testHash("h")
@@ -710,7 +710,7 @@ func TestBootstrapPragmasFileModeAndUnsupportedVersion(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
 		t.Fatal(err)
 	}
-	if appID != 1196900681 || version != 3 || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
+	if appID != 1196900681 || version != 4 || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
 		t.Fatalf("pragmas: appID=%d version=%d auto_vacuum=%d journal_mode=%q synchronous=%d",
 			appID, version, autoVacuum, journalMode, synchronous)
 	}

@@ -13,11 +13,11 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, ''), t.source, COALESCE(t.parent_task_id, 0)`
+const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, ''), COALESCE(t.revise_session, ''), t.source, COALESCE(t.parent_task_id, 0)`
 
 const taskFrom = `FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id`
 
-const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), source, COALESCE(parent_task_id, 0)`
+const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), COALESCE(revise_session, ''), source, COALESCE(parent_task_id, 0)`
 
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
@@ -134,7 +134,7 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	var resumeAt sql.NullInt64
 	fields := []any{&taskNum, &task.Revision, &task.Workflow, &task.Project,
 		&inputs, &task.Status, &task.Step, &attemptNum, &task.Reason, &branch, &commit, &resumeAt, &task.SessionID,
-		&task.Source, &parentNum}
+		&task.ReviseSession, &task.Source, &parentNum}
 	err := row.Scan(append(fields, extra...)...)
 	if err != nil {
 		return tasks.Task{}, findError(err)
@@ -281,7 +281,8 @@ func ownedTask(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64) (task
 
 // Advance records evidence for the current step under the owning attempt.
 // Any usage entries are written in the same transaction.
-func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.RawMessage, usage ...storage.StepUsage) error {
+func (s *Store) Advance(ctx context.Context, id, attempt string, completion storage.StepCompletion, usage ...storage.StepUsage) error {
+	evidence := completion.Evidence
 	if len(evidence) > maxEvidenceBytes {
 		return errors.New("step evidence exceeds 64 KiB")
 	}
@@ -304,7 +305,9 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, evidence json.R
 		if !json.Valid(evidence) {
 			return errors.New("step evidence must be valid JSON")
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET step = step + 1 WHERE id = ?", taskNum); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET step = step + 1,
+			revise_session = CASE WHEN ? IS NULL THEN revise_session ELSE NULLIF(?, '') END WHERE id = ?`,
+			completion.ReviseSession, completion.ReviseSession, taskNum); err != nil {
 			return err
 		}
 		if err := record(ctx, tx, taskNum, attemptNum, task.Step, tasks.StepCompleted, evidence, s.nowMillis()); err != nil {
@@ -361,7 +364,7 @@ func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attempt
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks
-		SET status = ?, reason = ?, resume_at = NULL, provider_session = NULL,
+		SET status = ?, reason = ?, resume_at = NULL, provider_session = NULL, revise_session = NULL,
 		    delivered_branch = NULLIF(?, ''), delivered_commit = NULLIF(?, ''),
 		    finished_at = ?
 		WHERE id = ?`, status, reason, delivery.Branch, delivery.Commit, now, task.Seq); err != nil {

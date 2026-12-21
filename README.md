@@ -38,7 +38,7 @@ Implemented commands. Global flag: `--state-dir DIR` selects the state directory
 
 ```text
 go run ./cmd/goworker --state-dir DIR serve
-go run ./cmd/goworker init [--dir DIR] [--force]
+go run ./cmd/goworker init [--dir DIR] [--template basic|coordinator] [--force]
 go run ./cmd/goworker config validate FILE
 go run ./cmd/goworker --state-dir DIR config apply FILE --expect REVISION|none|current [--yes]
 go run ./cmd/goworker --state-dir DIR config show
@@ -153,6 +153,17 @@ The fake smoke flow needs no credentials and no installed agent CLI. You need a 
    ```
 
 To use a real agent, uncomment the `codex` profile in the generated manifest and point the workflows at it. See the [example workflows](examples/README.md) and [Configuration](docs/CONFIGURATION.md).
+
+### Quickstart with a coordinator team
+
+With the Codex and Claude Code CLIs installed and signed in, generate and validate a team manifest from the GoWorkerAI checkout.
+
+```sh
+go run ./cmd/goworker init --template coordinator --dir /path/to/repo
+go run ./cmd/goworker config validate /path/to/repo/goworker.yaml
+```
+
+Review the detected check and optional model settings before applying the manifest. Submit `coordinate` with a plain-text `brief` to let the coordinator queue up to five implementation or frontend tasks for human approval. See [Coordinator template](docs/CONFIGURATION.md#coordinator-template).
 
 ## Install
 

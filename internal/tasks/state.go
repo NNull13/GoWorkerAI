@@ -47,6 +47,8 @@ type Task struct {
 	Source string
 	// ParentID is the task that launched this one, if any.
 	ParentID string
+	// ReviseSession is the provider session for the named revision target.
+	ReviseSession string
 }
 
 // Delivery identifies the local branch created for a task and its original tip.

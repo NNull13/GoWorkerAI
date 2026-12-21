@@ -20,7 +20,7 @@ func awaitGate(t *testing.T, s *Store, step int, gate storage.Gate) (tasks.Task,
 		t.Fatal(err)
 	}
 	for range step {
-		if err := s.Advance(ctx, task.ID, task.AttemptID, json.RawMessage(`{}`)); err != nil {
+		if err := s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{}`)}); err != nil {
 			t.Fatal(err)
 		}
 	}

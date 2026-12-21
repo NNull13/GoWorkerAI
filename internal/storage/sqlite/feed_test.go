@@ -97,7 +97,7 @@ func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`)); err != nil {
+	if err := s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: []byte(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	events := []tasks.Event{

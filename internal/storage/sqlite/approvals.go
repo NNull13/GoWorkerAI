@@ -168,7 +168,7 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 }
 
 // RequestChanges ends a pending approval with feedback and readies the task to
-// run its step again, resuming the provider session stored on the task.
+// run its step again with the sessions already stored on the task.
 func (s *Store) RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error) {
 	if feedback == "" || len(feedback) > maxFeedbackBytes || step < 0 {
 		return tasks.Approval{}, fmt.Errorf("%w: invalid request for changes", storage.ErrConflict)
@@ -207,7 +207,6 @@ func (s *Store) RequestChanges(ctx context.Context, id, hash, feedback string, s
 		if err := requireChange(result); err != nil {
 			return err
 		}
-		// Keep tasks.provider_session so the resumed step continues the reviewed session.
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = ? WHERE id = ?", step, taskNum); err != nil {
 			return err
 		}
@@ -334,7 +333,7 @@ func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, ap
 		return err
 	}
 	if status == tasks.Ready {
-		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = step + 1, provider_session = NULL WHERE id = ?", task.Seq)
+		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = step + 1, provider_session = NULL, revise_session = NULL WHERE id = ?", task.Seq)
 		return err
 	}
 	return s.finish(ctx, tx, task, 0, status, reason, tasks.Delivery{})
