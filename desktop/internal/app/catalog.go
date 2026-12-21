@@ -43,6 +43,8 @@ type workflowForm struct {
 		// Profile and Timeout let the cockpit name the agent of a step and its time budget.
 		Profile string `json:"profile,omitempty"`
 		Timeout string `json:"timeout,omitempty"`
+		// Role names the team role of a role step, so the desktop can find the coordinator flow.
+		Role string `json:"role,omitempty"`
 	} `json:"steps"`
 }
 

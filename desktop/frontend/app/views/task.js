@@ -137,7 +137,8 @@ function renderStopBanner(task) {
   const node = $("task-stop-banner");
   node.replaceChildren();
   const banner = GoWorkerLogic.taskStopBanner(task, Date.now());
-  if (!banner) {
+  // A pending approval is shown by the decision panel above, so it needs no banner.
+  if (!banner || banner.kind === "awaiting_approval") {
     stopQuotaCountdown();
     node.hidden = true;
     node.className = "task-stop-banner";
@@ -168,31 +169,18 @@ function renderStopBanner(task) {
   }
 
   stopQuotaCountdown();
-  if (banner.kind === "awaiting_approval") {
-    const main = element("div", "stop-banner-main");
-    const dot = element("span", "dot");
-    dot.setAttribute("aria-hidden", "true");
-    main.append(dot, element("strong", "stop-banner-title", t("task.banner.awaiting_approval")));
-    const link = element("a", "action-button action-primary stop-banner-link", t("task.banner.jump_approval"));
-    link.href = "#approval-section";
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      const target = $("approval-detail").querySelector(".approval-card") ?? $("approval-section");
-      target?.scrollIntoView({ behavior: "smooth", block: "start" });
-      const focusable = $("approval-reason") ?? $("approval-detail").querySelector("button");
-      focusable?.focus({ preventScroll: true });
-    });
-    node.append(main, link);
-    return;
-  }
-
   const stack = element("div", "stop-banner-stack");
   const head = element("div", "stop-banner-head");
   const dot = element("span", "dot");
   dot.setAttribute("aria-hidden", "true");
   head.append(dot, element("strong", "stop-banner-title", label(banner.kind)));
   const reasonText = banner.reason || t(`task.banner.no_reason.${banner.kind}`);
-  stack.append(head, element("p", "stop-banner-reason", reasonText));
+  stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(reasonText)));
+  if (reasonText.trim() !== GoWorkerLogic.firstLine(reasonText)) {
+    const more = element("details", "failure-log");
+    more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", reasonText));
+    stack.append(more);
+  }
   node.append(stack);
 }
 
@@ -312,10 +300,11 @@ function renderTask(task, approval) {
   const previousDiffSummary = shownTaskId === task.id ? $("task-diff-summary")?.textContent ?? "" : "";
   summary.replaceChildren();
   const fields = element("dl");
-  for (const [name, value] of Object.entries(task.inputs ?? {})) {
+  for (const [name, value] of GoWorkerLogic.sortInputs(Object.entries(task.inputs ?? {}))) {
     const { preview, full } = GoWorkerLogic.formatInputPreview(value, 200);
+    const labelText = inputLabelText(name);
     if (full === null) {
-      appendField(fields, name, preview);
+      appendField(fields, labelText, preview);
     } else {
       const wrap = element("div", "input-expandable");
       wrap.append(element("span", "input-preview", preview));
@@ -330,7 +319,7 @@ function renderTask(task, approval) {
       body.tabIndex = 0;
       details.append(element("summary", "", t("task.input.show_all")), body);
       wrap.append(details);
-      appendField(fields, name, wrap);
+      appendField(fields, labelText, wrap);
     }
   }
   const times = element("dl");
@@ -378,14 +367,27 @@ function renderTask(task, approval) {
     appendEvents(taskEvents.get(task.id) ?? [], true);
     $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
-  renderApproval(approval);
+  renderApproval(approval, task);
+}
+
+// inputLabelText names a workflow input for people: the catalog knows the usual keys, the rest is made readable.
+function inputLabelText(key) {
+  return has(`input.label.${key}`) ? t(`input.label.${key}`) : GoWorkerLogic.inputLabel(key);
+}
+
+function taskStepLabel(step) {
+  const suffix = ".check";
+  return step.type === "check" && step.id?.endsWith(suffix)
+    ? t("task.kind.agent_check", {id: step.id.slice(0, -suffix.length)})
+    : t(`task.kind.${step.type}`);
 }
 
 function selectTask(id, clearFeedback = true) {
   const task = currentSnapshot.tasks.find((item) => item.id === id);
   if (!task) return;
   if (clearFeedback) setFeedback("");
-  renderTask(task, currentSnapshot.approvals.find((item) => item.task_id === id));
+  const approvals = currentSnapshot.approvals.filter((item) => item.task_id === id);
+  renderTask(task, approvals.find((item) => item.state === "pending") ?? approvals[0]);
   for (const button of document.querySelectorAll(".task-list button")) {
     if (button.dataset.task === id) button.setAttribute("aria-current", "true");
     else button.removeAttribute("aria-current");

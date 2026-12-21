@@ -873,7 +873,7 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 		"cockpit.outcome.running", "cockpit.outcome.done", "cockpit.outcome.repair", "cockpit.outcome.paused",
 		"cockpit.outcome.waiting", "cockpit.outcome.failed", "cockpit.outcome.cancelled",
 		"cockpit.mark.handoff", "cockpit.mark.approval", "cockpit.mark.quota",
-		"cockpit.queues.placeholder", "cockpit.coordinator.placeholder",
+		"cockpit.alert.review", "cockpit.kpi.tokens_open",
 	} {
 		for _, lang := range []string{"en", "es"} {
 			if c[lang][key] == "" {
@@ -883,8 +883,11 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 	}
 	view := readFrontend(t, "app/views/cockpit.js")
 	for _, key := range regexp.MustCompile(`"(cockpit\.[a-z_.]+)"`).FindAllStringSubmatch(view, -1) {
-		if c["en"][key[1]] == "" || c["es"][key[1]] == "" {
-			t.Errorf("cockpit.js names %q, which is missing from a catalog", key[1])
+		for _, lang := range []string{"en", "es"} {
+			// A plural key is stored as .one and .other.
+			if c[lang][key[1]] == "" && c[lang][key[1]+".one"] == "" {
+				t.Errorf("cockpit.js names %q, which is missing from the %s catalog", key[1], lang)
+			}
 		}
 	}
 }
@@ -1145,11 +1148,137 @@ func TestIndexTranslatedElementsAreLeaves(t *testing.T) {
 	}
 }
 
-func TestActiveCapacityCopyIsBilingual(t *testing.T) {
-	c := catalogs(t)
-	for lang, want := range map[string]string{"en": "{used} of {max} running", "es": "{used} de {max} en ejecución"} {
-		if got := c[lang]["active.capacity"]; got != want {
-			t.Errorf("%s active.capacity = %q, want %q", lang, got, want)
+func TestWorkbenchLogicHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const base = Date.parse("2026-12-21T12:00:00Z");
+const at = (minutes) => new Date(base + minutes * 60000).toISOString();
+
+// More than three alerts of one kind fold into one line; smaller groups stay as they are.
+const failed = (n) => ({kind: "failed", tone: "red", taskId: "t_" + n});
+const mixed = [{kind: "approval", tone: "amber", taskId: "a"}, ...[1, 2, 3, 4, 5, 6, 7].map(failed), {kind: "provider", tone: "amber"}];
+assert.deepEqual(logic.groupAlerts(mixed, 3), [
+  {kind: "approval", tone: "amber", taskId: "a"}, {kind: "failed", tone: "red", grouped: true, count: 7}, {kind: "provider", tone: "amber"},
+]);
+assert.equal(logic.groupAlerts([1, 2, 3].map(failed), 3).length, 3);
+assert.deepEqual(logic.groupAlerts([], 3), []);
+
+// Approvals wait oldest first; one whose wait the feed has not shown goes last.
+const tasks = [{id: "t_1"}, {id: "t_2"}, {id: "t_3"}, {id: "t_4"}];
+const approvals = [
+  {id: "ap_1", task_id: "t_1", state: "pending"}, {id: "ap_2", task_id: "t_2", state: "pending"},
+  {id: "ap_3", task_id: "t_3", state: "pending"}, {id: "ap_4", task_id: "t_4", state: "approved"},
+];
+const events = new Map([
+  ["t_2", [{seq: 1, kind: "awaiting_approval", at: at(-30)}]],
+  ["t_3", [{seq: 2, kind: "awaiting_approval", at: at(-5)}]],
+]);
+const rows = logic.pendingApprovals({tasks, approvals, eventsByTask: events, nowMs: base});
+assert.deepEqual(rows.map((row) => row.approval.id), ["ap_2", "ap_3", "ap_1"]);
+assert.deepEqual(rows.map((row) => row.ageMs), [30 * 60000, 5 * 60000, null]);
+
+// The decision names the step id, who worked on it and where it sits.
+const workflows = {flow: {steps: [{id: "implement", type: "agent", profile: "dev-codex"}, {id: "review", type: "agent", profile: "reviewer-claude"}, {id: "approve", type: "approval"}]}};
+assert.deepEqual(logic.decisionContext({task: {workflow: "flow", step: 2}, approval: {step: 2}, workflows}), {stepId: "approve", profile: "reviewer-claude", number: 3, total: 3});
+assert.deepEqual(logic.decisionContext({task: {workflow: "gone", step: 0}, approval: {step: 0}, workflows}), {stepId: null, profile: null, number: 1, total: null});
+
+// A failure shows one line and the last 20 lines of its log.
+const log = Array.from({length: 45}, (_, i) => "line " + (i + 1)).join("\n") + "\n";
+const tail = logic.tailLines(log, 20);
+assert.deepEqual([tail.total, tail.cut, tail.text.split("\n")[0], tail.text.split("\n").at(-1)], [45, true, "line 26", "line 45"]);
+assert.deepEqual(logic.tailLines("one\ntwo", 20), {text: "one\ntwo", total: 2, cut: false});
+assert.deepEqual(logic.tailLines("", 20), {text: "", total: 0, cut: false});
+assert.equal(logic.firstLine("\n  boom: it broke \nargv: [...]"), "boom: it broke");
+assert.equal(logic.firstLine("x".repeat(300), 10), "xxxxxxxxx…");
+
+// Inputs read as labels, brief first.
+assert.equal(logic.inputLabel("board_id"), "Board id");
+assert.deepEqual(logic.sortInputs([["zeta", 1], ["summary", 2], ["issue", 3]]).map(([key]) => key), ["issue", "summary", "zeta"]);
+
+// "Ask the team" needs a coordinator flow with one text input to fill.
+const members = [{name: "lead", profile: "coord-claude", role: "Coordinator"}, {name: "dev", profile: "dev-codex", role: "Engineer"}];
+const str = (required) => ({type: "string", required, max_bytes: 4000});
+const flows = {
+  "team-implement": {inputs: {issue: str(true)}, steps: [{id: "implement", type: "agent", role: "engineer"}]},
+  "ask-lead": {inputs: {request: str(true), notes: str(false)}, steps: [{id: "plan", type: "check"}, {id: "triage", type: "agent", profile: "coord-claude"}]},
+};
+assert.deepEqual(logic.coordinatorFlow(flows, members), {workflow: "ask-lead", input: "request"});
+// A coordinator role step counts too, and so does a workflow named after the coordinator.
+assert.deepEqual(logic.coordinatorFlow({a: {inputs: {issue: str(true)}, steps: [{id: "s", type: "agent", role: "Coordinator"}]}}, members), {workflow: "a", input: "issue"});
+assert.deepEqual(logic.coordinatorFlow({"lead-flow": {inputs: {summary: str(true)}, steps: []}}, members), {workflow: "lead-flow", input: "summary"});
+assert.equal(logic.coordinatorFlow(flows, [members[1]]), null);
+assert.equal(logic.coordinatorFlow(flows, undefined), null);
+// Another required input leaves nothing to put one brief in.
+assert.equal(logic.coordinatorFlow({"ask-lead": {inputs: {request: str(true), repo: str(true)}, steps: [{id: "t", type: "agent", profile: "coord-claude"}]}}, members), null);
+assert.equal(logic.briefInput({count: {type: "integer", required: true}}), null);
+
+// Usage panel rows per day, member and workflow.
+const report = {
+  totals: [
+    {day: "2026-12-21", profile: "dev-codex", provider: "codex", attempts: 2, unknown_attempts: 0, unknown_cost_attempts: 2, tokens_in: 100, tokens_out: 50},
+    {day: "2026-12-20", profile: "coord-claude", provider: "claude", attempts: 1, unknown_attempts: 0, unknown_cost_attempts: 1, tokens_in: 30, tokens_out: 10},
+  ],
+  attempts: [{task_id: "t_1", tokens_in: 70, tokens_out: 20}, {task_id: "t_1", tokens_in: 30, tokens_out: 30}, {task_id: "gone", tokens_in: 5, tokens_out: 5}],
+};
+const usage = logic.usageBreakdown(report, [{id: "t_1", workflow: "flow"}], members);
+assert.deepEqual(usage.days.map((row) => row.day), ["2026-12-21", "2026-12-20"]);
+assert.deepEqual(usage.members.map((row) => [row.key, row.tokens_in, row.tokens_out, row.attempts]), [["dev", 100, 50, 2], ["lead", 30, 10, 1]]);
+assert.deepEqual(usage.workflows.map((row) => [row.key, row.tokens_in + row.tokens_out, row.attempts]), [["flow", 150, 2], ["—", 10, 1]]);
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("workbench logic test failed: %v\n%s", err, out)
+	}
+}
+
+// TestNavigationAndDrawers pins the information architecture: four tabs, no usage tab, settings behind the gear.
+func TestNavigationAndDrawers(t *testing.T) {
+	html := readFrontend(t, "index.html")
+	for _, id := range []string{
+		"tab-cockpit", "tab-work", "tab-team", "tab-workflows", "panel-cockpit", "panel-work", "panel-team", "panel-workflows",
+		"settings-button", "settings-drawer", "settings-revision", "settings-copy-revision", "resume-button", "usage-dialog", "usage-body",
+		"decision-panel", "ask-form", "submit-form", "submit-modes", "group-attention", "group-needs-look-details", "group-active", "group-done-details",
+	} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html has no #%s", id)
 		}
+	}
+	for _, gone := range []string{"tab-settings", "tab-home", "panel-settings", "panel-home", "status-bar", "active-strip", "usage-strip", "cockpit-placeholder"} {
+		if strings.Contains(html, gone) {
+			t.Errorf("index.html still has %q", gone)
+		}
+	}
+	if n := strings.Count(html, `data-lang="en"`); n != 1 {
+		t.Errorf("the language switch appears %d times, want once (settings drawer)", n)
+	}
+	if strings.Index(html, `id="group-attention"`) > strings.Index(html, `id="group-needs-look-details"`) ||
+		strings.Index(html, `id="group-needs-look-details"`) > strings.Index(html, `id="group-active"`) ||
+		strings.Index(html, `id="group-active"`) > strings.Index(html, `id="group-done-details"`) {
+		t.Error("the inbox must list waiting, failures, running, then done")
+	}
+	if strings.Index(html, `id="decision-panel"`) > strings.Index(html, `id="task-title"`) {
+		t.Error("the decision panel must come before the task body")
+	}
+	main := readFrontend(t, "app/main.js")
+	if !strings.Contains(main, `["cockpit", "work", "team", "workflows"]`) {
+		t.Error("main.js does not define the four tabs")
+	}
+	c := catalogs(t)
+	for _, key := range []string{"tabs.cockpit", "tabs.work", "tabs.team", "tabs.workflows"} {
+		if c["en"][key] == "" || c["es"][key] == "" {
+			t.Errorf("catalog lacks %q", key)
+		}
+	}
+	if c["en"]["cockpit.kpi.cost_unknown"] != "" {
+		t.Error("the cockpit must not show a \"cost unknown\" line")
 	}
 }
