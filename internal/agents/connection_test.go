@@ -108,7 +108,7 @@ func TestProbeArgv(t *testing.T) {
 			if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			got := Probe(context.Background(), path, tc.provider)
+			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tc.provider)
 			b, err := os.ReadFile(record)
 			if err != nil {
 				t.Fatal(err)
@@ -137,7 +137,7 @@ func TestProbeOverflow(t *testing.T) {
 			if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			got := Probe(context.Background(), path, provider)
+			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, provider)
 			if got.Version != nil || (provider != "codex" && got.Auth != AuthUnknown) {
 				t.Fatalf("got %+v", got)
 			}
@@ -151,7 +151,7 @@ func TestProbeAntigravityHelpOnStderr(t *testing.T) {
 	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if got := Probe(context.Background(), path, "antigravity"); got.Auth != AuthSignedIn {
+	if got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, "antigravity"); got.Auth != AuthSignedIn {
 		t.Fatalf("got %+v", got)
 	}
 }

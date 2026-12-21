@@ -2,15 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/tools"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/NNull13/GoWorkerAI/internal/hub"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func TestStateWireFormat(t *testing.T) {
@@ -121,4 +120,12 @@ func TestBrokerErrorsHTTP(t *testing.T) {
 			t.Errorf("%v: %d", tc.err, w.Code)
 		}
 	}
+}
+
+func TestWireApprovalCarriesRevisions(t *testing.T) {
+	approval := tasks.Approval{
+		ID: "ap_0002", TaskID: "t_0001", State: tasks.ChangesRequested, Expires: time.Date(2026, 12, 19, 12, 30, 0, 0, time.UTC),
+		Revisions: 1, MaxRevisions: 2, Feedback: "rename it", Subject: []byte(`{}`),
+	}
+	assertJSONRoundTrip(t, wireApproval(approval), `{"id":"ap_0002","task_id":"t_0001","attempt_id":"","step":0,"hash":"","subject":{},"state":"changes_requested","expires":"2026-12-19T12:30:00Z","revisions":1,"max_revisions":2,"feedback":"rename it"}`)
 }
