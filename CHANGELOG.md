@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Fixed Antigravity reviews to continue after a denied read while reporting a warning.
+
 - Added typed placeholder handoffs to fake agent reports for dry runs.
 - Used the project Git identity and descriptive task metadata for delivery commits.
 

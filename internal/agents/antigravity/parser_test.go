@@ -124,3 +124,19 @@ func TestAGYErrorQuota(t *testing.T) {
 		})
 	}
 }
+
+func TestDeniedReadDoesNotFail(t *testing.T) {
+	var events []agents.Event
+	p := newParser("/workspace", func(e agents.Event) { events = append(events, e) })
+	stream := `{"event":"step_update","step_update":{"step_index":1,"step_type":"tool","state":"DONE","tool_name":"read_file","tool_info":{"output":"contents"}}}
+{"event":"step_update","step_update":{"step_index":2,"step_type":"tool","state":"ERROR","tool_name":"read_file","tool_info":{"error":{"message":"user denied permission for /workspace/.git/HEAD"}}}}
+{"event":"result","result":{"status":"SUCCESS","response":"review complete","denied_actions":[{"action":"read_file"}]}}
+`
+	p.lines.Write([]byte(stream))
+	p.lines.Flush()
+	if !p.result || p.failure != "" || p.message != "review complete" {
+		t.Fatalf("result=%v failure=%q message=%q", p.result, p.failure, p.message)
+	}
+	want(t, events, agents.EventToolResult, func(e agents.Event) bool { return strings.Contains(e.Text, ".git/HEAD") })
+	want(t, events, agents.EventMessage, func(e agents.Event) bool { return strings.Contains(e.Text, "Warning: policy denied read") })
+}
