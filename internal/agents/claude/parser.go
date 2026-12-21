@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -157,7 +158,7 @@ func toolText(raw json.RawMessage) string {
 func (p *parser) final(ev event) {
 	p.result = true
 	p.turnLimit = ev.Subtype == "error_max_turns"
-	p.quota = resultQuota(ev.Result, ev.IsError)
+	p.quota = resultQuota(ev.Result, ev.IsError, ev.APIError)
 	if ev.Result != "" {
 		p.message = ev.Result
 	}
@@ -187,10 +188,20 @@ func (p *parser) final(ev event) {
 	}
 }
 
-func resultQuota(result string, isError bool) *agents.QuotaError {
+func resultQuota(result string, isError bool, apiError string) *agents.QuotaError {
+	return resultQuotaAt(result, isError, apiError, time.Now())
+}
+
+// resultQuotaAt recognizes the usage-limit results Claude Code reports: the
+// legacy "Claude AI usage limit reached|<unix>" sentinel, the
+// "usage_limit_reached" API error, and the plain-text form "You've hit your
+// 5-hour limit · resets 9:50pm (America/Montevideo)".
+func resultQuotaAt(result string, isError bool, apiError string, now time.Time) *agents.QuotaError {
 	message, reset, hasReset := strings.Cut(strings.TrimSpace(result), "|")
 	explicit := hasReset && strings.EqualFold(message, "Claude AI usage limit reached")
-	if !explicit && !(isError && strings.Contains(strings.ToLower(result), "usage limit")) {
+	lower := strings.ToLower(result)
+	limitText := strings.Contains(lower, "usage limit") || (strings.Contains(lower, "hit your") && strings.Contains(lower, "limit"))
+	if !explicit && apiError != "usage_limit_reached" && !(isError && limitText) {
 		return nil
 	}
 	q := &agents.QuotaError{Message: process.Clip(result, 300)}
@@ -198,8 +209,55 @@ func resultQuota(result string, isError bool) *agents.QuotaError {
 		if seconds, err := strconv.ParseInt(strings.TrimSpace(reset), 10, 64); err == nil && seconds > 0 {
 			q.ResumeAt = time.Unix(seconds, 0)
 		}
+		return q
 	}
+	q.ResumeAt = textReset(result, now)
 	return q
+}
+
+var resetText = regexp.MustCompile(`(?i)resets\s+(?:([a-z]{3})\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)`)
+
+// textReset reads "resets 9:50pm (Zone)" or "resets Dec 27, 9am (Zone)" and
+// returns the next such moment after now, or the zero time when it cannot.
+func textReset(result string, now time.Time) time.Time {
+	m := resetText.FindStringSubmatch(result)
+	if m == nil {
+		return time.Time{}
+	}
+	loc, err := time.LoadLocation(strings.TrimSpace(m[6]))
+	if err != nil {
+		return time.Time{}
+	}
+	hour, _ := strconv.Atoi(m[3])
+	minute := 0
+	if m[4] != "" {
+		minute, _ = strconv.Atoi(m[4])
+	}
+	if hour < 1 || hour > 12 || minute > 59 {
+		return time.Time{}
+	}
+	hour %= 12
+	if strings.EqualFold(m[5], "pm") {
+		hour += 12
+	}
+	local := now.In(loc)
+	if m[1] != "" {
+		month, err := time.Parse("Jan", strings.ToUpper(m[1][:1])+strings.ToLower(m[1][1:]))
+		day, derr := strconv.Atoi(m[2])
+		if err != nil || derr != nil || day < 1 || day > 31 {
+			return time.Time{}
+		}
+		at := time.Date(local.Year(), month.Month(), day, hour, minute, 0, 0, loc)
+		if !at.After(now) {
+			at = at.AddDate(1, 0, 0)
+		}
+		return at
+	}
+	at := time.Date(local.Year(), local.Month(), local.Day(), hour, minute, 0, 0, loc)
+	if !at.After(now) {
+		at = at.AddDate(0, 0, 1)
+	}
+	return at
 }
 
 func microUSD(usd float64) (int64, bool) {
