@@ -1,0 +1,410 @@
+package agentmcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+const (
+	operatorServerName   = "goworker-operator"
+	operatorReasonLimit  = 300
+	operatorEvidenceCap  = 4 << 10
+	operatorFeedbackCap  = 8 << 10
+	operatorListDefault  = 20
+	operatorListMax      = 100
+	operatorWaitDefault  = 120
+	operatorWaitMax      = 300
+	operatorEventsInTask = 10
+	operatorUsageMaxDays = 90
+)
+
+// operatorPollInterval is how often task_wait re-reads the task.
+var operatorPollInterval = 2 * time.Second
+
+// operatorHumanOnly lists the actions an external coordinator never gets.
+var operatorHumanOnly = []string{
+	"approve", "reject", "cancel", "config_apply", "resume", "recover", "storage_prune", "service",
+}
+
+type operatorTool struct {
+	def mcpToolDef
+	run func(ctx context.Context, c *client.Client, args json.RawMessage) (any, error)
+}
+
+// RunOperator serves the operator MCP over stdio, backed by the daemon API.
+// It refuses to start inside an agent step.
+func RunOperator(ctx context.Context, c *client.Client, in io.Reader, out io.Writer) error {
+	if os.Getenv("GOWORKER_AGENT_TOKEN_FILE") != "" {
+		return usage("operator MCP is not available inside agent steps")
+	}
+	return serve(ctx, in, out, func(ctx context.Context, req mcpRequest) mcpResponse {
+		return handleOperator(ctx, c, req)
+	})
+}
+
+func handleOperator(ctx context.Context, c *client.Client, req mcpRequest) mcpResponse {
+	resp := mcpResponse{JSONRPC: "2.0", ID: req.ID}
+	switch req.Method {
+	case "initialize":
+		resp.Result = map[string]any{
+			"protocolVersion": agentMCPProtocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}},
+			"serverInfo":      map[string]string{"name": operatorServerName, "version": "1"},
+		}
+	case "tools/list":
+		tools := operatorTools()
+		defs := make([]mcpToolDef, len(tools))
+		for i, t := range tools {
+			defs[i] = t.def
+		}
+		resp.Result = map[string]any{"tools": defs}
+	case "tools/call":
+		var params struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
+			resp.Result = mcpToolError("invalid tools/call parameters")
+			return resp
+		}
+		resp.Result = callOperatorTool(ctx, c, params.Name, params.Arguments)
+	default:
+		resp.Error = &mcpRPCError{Code: -32601, Message: "method not found: " + req.Method}
+	}
+	return resp
+}
+
+func callOperatorTool(ctx context.Context, c *client.Client, name string, args json.RawMessage) any {
+	if slices.Contains(operatorHumanOnly, strings.ReplaceAll(name, "-", "_")) {
+		return mcpToolError(name + " is human-only: a person decides it with the goworker CLI or the desktop app")
+	}
+	for _, t := range operatorTools() {
+		if t.def.Name != name {
+			continue
+		}
+		if len(args) == 0 {
+			args = json.RawMessage("{}")
+		}
+		value, err := t.run(ctx, c, args)
+		if err != nil {
+			return mcpToolError(err.Error())
+		}
+		text, err := json.Marshal(value)
+		if err != nil {
+			return mcpToolError(err.Error())
+		}
+		return map[string]any{
+			"content": []map[string]string{{"type": "text", "text": string(text)}},
+			"isError": false,
+		}
+	}
+	return mcpToolError("unknown tool: " + name)
+}
+
+func objectSchema(required []string, props map[string]any) map[string]any {
+	schema := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return schema
+}
+
+func typed(kind, description string) map[string]any {
+	return map[string]any{"type": kind, "description": description}
+}
+
+func operatorTools() []operatorTool {
+	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task or approval ID.")})
+	return []operatorTool{
+		{mcpToolDef{Name: "hub_status", Description: "Hub dispatch state and provider connection and quota state, without probing providers.", InputSchema: objectSchema(nil, map[string]any{})}, opHubStatus},
+		{mcpToolDef{Name: "team", Description: "Team roster of the active configuration.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+			return c.Team(ctx)
+		}},
+		{mcpToolDef{Name: "task_submit", Description: "Submit a task to a workflow. Returns the task JSON.", InputSchema: objectSchema([]string{"workflow", "project"}, map[string]any{
+			"workflow": typed("string", "Workflow name."),
+			"project":  typed("string", "Project ID."),
+			"inputs":   typed("object", "Workflow inputs. Defaults to {}."),
+			"key":      typed("string", "Optional idempotency key."),
+		})}, opTaskSubmit},
+		{mcpToolDef{Name: "task_list", Description: "Recent tasks, newest first.", InputSchema: objectSchema(nil, map[string]any{
+			"status": typed("string", "Only tasks with this status."),
+			"limit":  typed("integer", "Maximum tasks, default 20, at most 100."),
+		})}, opTaskList},
+		{mcpToolDef{Name: "task_status", Description: "A task with per-step usage and its last 10 events.", InputSchema: idSchema}, opTaskStatus},
+		{mcpToolDef{Name: "task_wait", Description: "Wait until a task's status changes, then return it. Returns the current task when the timeout passes.", InputSchema: objectSchema([]string{"id"}, map[string]any{
+			"id":              typed("string", "Task ID."),
+			"timeout_seconds": typed("integer", "Default 120, at most 300."),
+		})}, opTaskWait},
+		{mcpToolDef{Name: "task_resubmit", Description: "Submit a terminal task again under the current configuration.", InputSchema: idSchema}, opTaskResubmit},
+		{mcpToolDef{Name: "approvals_list", Description: "Approvals with their state and hash.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+			return c.ListApprovals(ctx)
+		}},
+		{mcpToolDef{Name: "approval_show", Description: "An approval with its hash and the step evidence it covers (output and report, each cut at 4 KiB).", InputSchema: idSchema}, opApprovalShow},
+		{mcpToolDef{Name: "approval_request_changes", Description: "Ask for changes at an approval gate. Approving or rejecting is human-only.", InputSchema: objectSchema([]string{"id", "hash", "feedback"}, map[string]any{
+			"id":       typed("string", "Approval ID."),
+			"hash":     typed("string", "Full approval hash from approval_show."),
+			"feedback": typed("string", "What to change, at most 8 KiB."),
+		})}, opRequestChanges},
+		{mcpToolDef{Name: "usage", Description: "Token and cost usage over the last days.", InputSchema: objectSchema(nil, map[string]any{
+			"days": typed("integer", "1 to 90, default 7."),
+		})}, opUsage},
+	}
+}
+
+func decodeArgs(raw json.RawMessage, dst any) error {
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("invalid arguments: %w", err)
+	}
+	return nil
+}
+
+func opHubStatus(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+	hub, err := c.Hub(ctx)
+	if err != nil {
+		return nil, err
+	}
+	providers, err := c.Providers(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"hub": hub, "providers": providers}, nil
+}
+
+func opTaskSubmit(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		Workflow string          `json:"workflow"`
+		Project  string          `json:"project"`
+		Inputs   json.RawMessage `json:"inputs"`
+		Key      string          `json:"key"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.Workflow == "" || a.Project == "" {
+		return nil, errors.New("workflow and project are required")
+	}
+	return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: a.Workflow, Project: a.Project, Inputs: a.Inputs, Key: a.Key})
+}
+
+type taskSummary struct {
+	ID       string            `json:"id"`
+	Workflow string            `json:"workflow"`
+	Summary  string            `json:"summary,omitempty"`
+	Status   client.TaskStatus `json:"status"`
+	Step     int               `json:"step"`
+	Reason   string            `json:"reason,omitempty"`
+}
+
+func opTaskList(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		Status string `json:"status"`
+		Limit  int    `json:"limit"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.Limit <= 0 {
+		a.Limit = operatorListDefault
+	}
+	a.Limit = min(a.Limit, operatorListMax)
+	tasks, err := c.ListTasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]taskSummary, 0, a.Limit)
+	for i := len(tasks) - 1; i >= 0 && len(out) < a.Limit; i-- {
+		t := tasks[i]
+		if a.Status != "" && string(t.Status) != a.Status {
+			continue
+		}
+		var in struct {
+			Summary string `json:"summary"`
+		}
+		_ = json.Unmarshal(t.Inputs, &in)
+		out = append(out, taskSummary{
+			ID: t.ID, Workflow: t.Workflow, Summary: in.Summary, Status: t.Status,
+			Step: t.Step, Reason: truncateText(t.Reason, operatorReasonLimit),
+		})
+	}
+	return out, nil
+}
+
+func opTaskStatus(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	id, err := requireID(raw)
+	if err != nil {
+		return nil, err
+	}
+	task, err := c.GetTask(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	events, err := c.TaskEvents(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(events) > operatorEventsInTask {
+		events = events[len(events)-operatorEventsInTask:]
+	}
+	return map[string]any{"task": task, "events": events}, nil
+}
+
+func opTaskWait(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		ID      string `json:"id"`
+		Timeout int    `json:"timeout_seconds"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.ID == "" {
+		return nil, errors.New("id is required")
+	}
+	if a.Timeout <= 0 {
+		a.Timeout = operatorWaitDefault
+	}
+	a.Timeout = min(a.Timeout, operatorWaitMax)
+	task, err := c.GetTask(ctx, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	initial := task.Status
+	deadline := time.NewTimer(time.Duration(a.Timeout) * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(operatorPollInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+			return map[string]any{"changed": false, "timed_out": true, "task": task}, nil
+		case <-tick.C:
+			next, err := c.GetTask(ctx, a.ID)
+			if err != nil {
+				return nil, err
+			}
+			task = next
+			if task.Status != initial {
+				return map[string]any{"changed": true, "task": task}, nil
+			}
+		}
+	}
+}
+
+func opTaskResubmit(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	id, err := requireID(raw)
+	if err != nil {
+		return nil, err
+	}
+	source, err := c.GetTask(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	switch source.Status {
+	case client.TaskFailed, client.TaskCancelled, client.TaskInterrupted, client.TaskSucceeded:
+	default:
+		return nil, fmt.Errorf("task %s is %s; resubmit requires a terminal task", source.ID, source.Status)
+	}
+	return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs})
+}
+
+func opApprovalShow(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	id, err := requireID(raw)
+	if err != nil {
+		return nil, err
+	}
+	ap, err := c.GetApproval(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var subject struct {
+		Evidence []struct {
+			Step   string `json:"step"`
+			Report string `json:"report"`
+			Output string `json:"output"`
+		} `json:"evidence"`
+	}
+	if err := json.Unmarshal(ap.Subject, &subject); err != nil {
+		return nil, errors.New("could not read the approval subject")
+	}
+	type evidence struct {
+		Step   string `json:"step"`
+		Output string `json:"output,omitempty"`
+		Report string `json:"report,omitempty"`
+	}
+	ev := make([]evidence, 0, len(subject.Evidence))
+	for _, e := range subject.Evidence {
+		ev = append(ev, evidence{Step: e.Step, Output: truncateText(e.Output, operatorEvidenceCap), Report: truncateText(e.Report, operatorEvidenceCap)})
+	}
+	return map[string]any{
+		"id": ap.ID, "task_id": ap.TaskID, "step": ap.Step, "hash": ap.Hash, "state": ap.State,
+		"expires": ap.Expires, "revisions": ap.Revisions, "max_revisions": ap.MaxRevisions,
+		"feedback": ap.Feedback, "evidence": ev,
+	}, nil
+}
+
+func opRequestChanges(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		ID       string `json:"id"`
+		Hash     string `json:"hash"`
+		Feedback string `json:"feedback"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.ID == "" || a.Hash == "" || strings.TrimSpace(a.Feedback) == "" {
+		return nil, errors.New("id, hash and feedback are required")
+	}
+	if len(a.Feedback) > operatorFeedbackCap {
+		return nil, fmt.Errorf("feedback exceeds %d bytes", operatorFeedbackCap)
+	}
+	return c.Decide(ctx, a.ID, client.DecisionRequest{Decision: client.DecisionRequestChanges, Hash: a.Hash, Feedback: a.Feedback})
+}
+
+func opUsage(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		Days int `json:"days"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.Days < 0 || a.Days > operatorUsageMaxDays {
+		return nil, fmt.Errorf("days must be between 1 and %d", operatorUsageMaxDays)
+	}
+	return c.Usage(ctx, a.Days)
+}
+
+func requireID(raw json.RawMessage) (string, error) {
+	var a struct {
+		ID string `json:"id"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return "", err
+	}
+	if a.ID == "" {
+		return "", errors.New("id is required")
+	}
+	return a.ID, nil
+}
+
+// truncateText cuts s to at most limit bytes on a rune boundary.
+func truncateText(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
