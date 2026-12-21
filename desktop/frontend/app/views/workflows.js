@@ -1320,7 +1320,7 @@ async function submitWorkflowDrawer(event) {
       openWorkflowAuthorityModal({
         expected,
         config: nextConfig,
-        message: error.payload?.message || t("errors.AUTHORITY_CONFIRMATION"),
+        changes: error.payload?.changes,
         opener: $("workflow-drawer-publish"),
         onConfirmed: (resp) => finishWorkflowSave(resp, nextConfig, workflowName, isNew),
         onError: (err) => handleWorkflowSaveError(err, workflowName),
@@ -1336,7 +1336,7 @@ async function submitWorkflowDrawer(event) {
 
 function openWorkflowAuthorityModal(pending) {
   pendingWorkflowAuthority = pending;
-  $("workflow-authority-message").textContent = pending.message;
+  renderAuthorityChanges($("workflow-authority-changes"), pending.changes);
   const dialog = $("workflow-authority-dialog");
   if (!dialog.open) dialog.showModal();
   $("workflow-authority-confirm").focus();
