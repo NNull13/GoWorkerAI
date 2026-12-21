@@ -57,7 +57,7 @@ func TestArgvAndPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustContain(t, res.Output, "done: fix the test")
-	if res.Message != "done: fix the test" || res.SessionID != "t1" || res.Usage != (agents.Usage{Known: true, TokensIn: 1, TokensOut: 1}) {
+	if res.Message != "done: fix the test" || res.SessionID != "t1" || res.Usage != (agents.Usage{Known: true, TokensIn: 1, TokensOut: 1, CacheUnknown: true}) {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -586,6 +586,30 @@ func TestReplayFixtures(t *testing.T) {
 				if kinds[k] != n {
 					t.Fatalf("event kinds %v, want %v", kinds, tc.kinds)
 				}
+			}
+		})
+	}
+}
+
+func TestUsagePresenceAndCacheBounds(t *testing.T) {
+	for _, tc := range []struct {
+		usage          string
+		known, unknown bool
+		cached         int64
+	}{
+		{`{"output_tokens":1}`, false, false, 0},
+		{`{"input_tokens":-1}`, false, false, 0},
+		{`{"input_tokens":5}`, true, true, 0},
+		{`{"input_tokens":5,"cached_input_tokens":-1}`, true, true, 0},
+		{`{"input_tokens":5,"cached_input_tokens":6}`, true, true, 0},
+		{`{"input_tokens":5,"cached_input_tokens":0}`, true, false, 0},
+		{`{"input_tokens":5,"cached_input_tokens":3}`, true, false, 3},
+	} {
+		t.Run(tc.usage, func(t *testing.T) {
+			p := newParser(nil)
+			p.line([]byte(`{"type":"turn.completed","usage":`+tc.usage+`}`), false)
+			if p.usage.Known != tc.known || p.usage.CacheUnknown != tc.unknown || p.usage.Cached != tc.cached {
+				t.Fatalf("usage = %+v", p.usage)
 			}
 		})
 	}

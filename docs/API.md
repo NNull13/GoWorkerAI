@@ -137,10 +137,10 @@ Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `
 | `agent_message`, `agent_error` | `text` |
 | `agent_tool_call`, `agent_tool_result` | `tool`, `call_id`, `text` |
 | `agent_file_change` | `path`, `change` |
-| `agent_usage` | `usage` with `known`, `tokens_in`, `tokens_out`, `cached`, `reasoning`, and `cost` (`known`, `micro_usd`) |
+| `agent_usage` | `prompt_bytes`, `fix_attempt`, `continuation`, and `usage` with `known`, `tokens_in`, `tokens_out`, `cached`, `reasoning`, and `cost` (`known`, `micro_usd`); `fresh_input_tokens` is present when the cache split is known |
 | `agent_session` | `session_id` |
 
-Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated: true` when text or another field is shortened. Consecutive message chunks can share an event. Per attempt the feed keeps the first 500 observations, up to 100 additional tool calls, and up to 50 sampled observations from the rest. The latest reported usage is appended before the attempt closes. Agent observations do not change task state.
+Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated: true` when text or another field is shortened. Consecutive message chunks can share an event. Per attempt the feed keeps the first 500 observations, up to 100 additional tool calls, and up to 50 sampled observations from the rest. One usage event is recorded per agent invocation, including invocations without reported usage. Initial fix and continuation ordinals are zero; prompt bytes count the actual invocation prompt. Events correspond to step usage rows in invocation order within each task attempt and step. For Codex, absent or invalid input is unknown; absent or invalid cache counts leave the split unknown. Newly observed unknown cache counts are stored as null. Historical zero cache counts are ambiguous when the raw log is unavailable. Agent observations do not change task state.
 
 ### Usage
 

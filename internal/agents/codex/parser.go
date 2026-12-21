@@ -46,10 +46,10 @@ type event struct {
 		Kind     string `json:"kind"`
 	} `json:"item"`
 	Usage *struct {
-		Input     int64 `json:"input_tokens"`
-		Cached    int64 `json:"cached_input_tokens"`
-		Output    int64 `json:"output_tokens"`
-		Reasoning int64 `json:"reasoning_output_tokens"`
+		Input     *int64 `json:"input_tokens"`
+		Cached    *int64 `json:"cached_input_tokens"`
+		Output    int64  `json:"output_tokens"`
+		Reasoning int64  `json:"reasoning_output_tokens"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -93,10 +93,12 @@ func (p *parser) line(line []byte, tooLong bool) {
 	case "turn.started":
 	case "turn.completed":
 		p.completed, p.failure, p.quota = true, "", nil
-		if ev.Usage != nil {
-			p.usage = agents.Usage{
-				Known: true, TokensIn: ev.Usage.Input, TokensOut: ev.Usage.Output,
-				Cached: ev.Usage.Cached, Reasoning: ev.Usage.Reasoning,
+		p.usage = agents.Usage{}
+		if ev.Usage != nil && ev.Usage.Input != nil && *ev.Usage.Input >= 0 {
+			p.usage = agents.Usage{Known: true, TokensIn: *ev.Usage.Input,
+				TokensOut: ev.Usage.Output, Reasoning: ev.Usage.Reasoning, CacheUnknown: true}
+			if ev.Usage.Cached != nil && *ev.Usage.Cached >= 0 && *ev.Usage.Cached <= p.usage.TokensIn {
+				p.usage.Cached, p.usage.CacheUnknown = *ev.Usage.Cached, false
 			}
 			p.emit(agents.Event{Kind: agents.EventUsage, Usage: p.usage})
 		}

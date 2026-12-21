@@ -77,7 +77,10 @@ func (l *attemptLedger) endStep(result agents.Result, step int, stepID, profile,
 	}
 	if usage.Known {
 		tokensIn, tokensOut, cached, reasoning := usage.TokensIn, usage.TokensOut, usage.Cached, usage.Reasoning
-		row.TokensIn, row.TokensOut, row.Cached, row.Reasoning = &tokensIn, &tokensOut, &cached, &reasoning
+		row.TokensIn, row.TokensOut, row.Reasoning = &tokensIn, &tokensOut, &reasoning
+		if !usage.CacheUnknown {
+			row.Cached = &cached
+		}
 		if usage.Cost.Known {
 			cost := usage.Cost.MicroUSD
 			row.CostMicroUSD = &cost

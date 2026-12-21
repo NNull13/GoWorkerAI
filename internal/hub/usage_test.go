@@ -1,7 +1,12 @@
 package hub
 
 import (
+	"context"
+	"encoding/json"
 	"os"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"path/filepath"
 	"testing"
 	"time"
@@ -81,5 +86,57 @@ func TestFreshSessionDoesNotRecordProviderSession(t *testing.T) {
 	l.endStep(agents.Result{SessionID: "result"}, 0, "a", "a", "fake", time.Now(), 0)
 	if got := l.sessionToKeep(); got != "" {
 		t.Fatal(got)
+	}
+}
+
+func TestLedgerUnknownCachePreservesInput(t *testing.T) {
+	var ledger attemptLedger
+	row := ledger.endStep(agents.Result{Usage: agents.Usage{Known: true, TokensIn: 5, CacheUnknown: true}}, 0, "a", "a", "codex", time.Now(), 0)
+	if row.TokensIn == nil || *row.TokensIn != 5 || row.Cached != nil {
+		t.Fatalf("usage = %+v", row)
+	}
+}
+
+func TestUsageEventSplitAndOrdinals(t *testing.T) {
+	ctx := context.Background()
+	db := openTestStore(t)
+	revision, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Submit(ctx, revision.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := attemptOutput{hub: New(Deps{Store: db}), task: task}
+	for _, usage := range []agents.Usage{{Known: true, TokensIn: 9, Cached: 4}, {Known: true, TokensIn: 9, CacheUnknown: true}, {}} {
+		output.usage = &usageObservation{stepID: "step", usage: usage, promptBytes: 42, fixAttempt: 2, continuation: 1}
+		output.flushUsage(ctx)
+	}
+	events, err := db.Events(ctx, task.ID, tasks.AgentUsage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("events = %d", len(events))
+	}
+	for i, event := range events {
+		var data struct {
+			PromptBytes  int            `json:"prompt_bytes"`
+			FixAttempt   int            `json:"fix_attempt"`
+			Continuation int            `json:"continuation"`
+			Usage        map[string]any `json:"usage"`
+		}
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		fresh, ok := data.Usage["fresh_input_tokens"]
+		if data.PromptBytes != 42 || data.FixAttempt != 2 || data.Continuation != 1 || ok != (i == 0) || (ok && fresh != float64(5)) {
+			t.Fatalf("event %d: %+v", i, data)
+		}
 	}
 }

@@ -140,9 +140,10 @@ type attemptOutput struct {
 }
 
 type usageObservation struct {
-	stepID string
-	step   int
-	usage  agents.Usage
+	stepID                                string
+	step                                  int
+	usage                                 agents.Usage
+	promptBytes, fixAttempt, continuation int
 }
 
 func (a *attemptOutput) admit(kind tasks.EventKind) bool {
@@ -179,6 +180,10 @@ func (a *attemptOutput) flushUsage(ctx context.Context) {
 			"cost": map[string]any{"known": u.Cost.Known, "micro_usd": u.Cost.MicroUSD},
 		},
 	}
+	if u.Known && !u.CacheUnknown && u.Cached >= 0 && u.Cached <= u.TokensIn {
+		payload.Usage["fresh_input_tokens"] = u.TokensIn - u.Cached
+	}
+	payload.PromptBytes, payload.FixAttempt, payload.Continuation = &last.promptBytes, &last.fixAttempt, &last.continuation
 	a.persist(ctx, []tasks.Event{payload.event(tasks.AgentUsage, last.step)})
 	a.usage = nil
 }
@@ -221,16 +226,19 @@ type agentObservation struct {
 }
 
 type agentPayload struct {
-	AttemptID string         `json:"attempt_id"`
-	StepID    string         `json:"step_id"`
-	Text      string         `json:"text,omitempty"`
-	Tool      string         `json:"tool,omitempty"`
-	CallID    string         `json:"call_id,omitempty"`
-	Path      string         `json:"path,omitempty"`
-	Change    string         `json:"change,omitempty"`
-	SessionID string         `json:"session_id,omitempty"`
-	Usage     map[string]any `json:"usage,omitempty"`
-	Truncated bool           `json:"truncated,omitempty"`
+	AttemptID    string         `json:"attempt_id"`
+	StepID       string         `json:"step_id"`
+	Text         string         `json:"text,omitempty"`
+	Tool         string         `json:"tool,omitempty"`
+	CallID       string         `json:"call_id,omitempty"`
+	Path         string         `json:"path,omitempty"`
+	Change       string         `json:"change,omitempty"`
+	SessionID    string         `json:"session_id,omitempty"`
+	Usage        map[string]any `json:"usage,omitempty"`
+	Truncated    bool           `json:"truncated,omitempty"`
+	PromptBytes  *int           `json:"prompt_bytes,omitempty"`
+	FixAttempt   *int           `json:"fix_attempt,omitempty"`
+	Continuation *int           `json:"continuation,omitempty"`
 }
 
 func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.Step) (agents.Result, error) {

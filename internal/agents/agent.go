@@ -42,12 +42,13 @@ type Event struct {
 // Usage reports what a step consumed. Known false means the adapter could not
 // tell; it is distinct from a known zero and all other fields are then zero.
 type Usage struct {
-	Known     bool
-	TokensIn  int64
-	TokensOut int64
-	Cached    int64 // input tokens served from a cache, a subset of TokensIn
-	Reasoning int64 // output tokens the model spent reasoning, when the provider reports them
-	Cost      Cost
+	Known        bool
+	TokensIn     int64
+	TokensOut    int64
+	Cached       int64 // input tokens served from a cache, a subset of TokensIn
+	CacheUnknown bool  // cache split was not reported or was invalid
+	Reasoning    int64 // output tokens the model spent reasoning, when the provider reports them
+	Cost         Cost
 }
 
 // Cost is a monetary amount in millionths of a US dollar. Known false means
