@@ -205,7 +205,7 @@ The optional `team` section maps member names to profiles and roles. The revisio
 - `profile` must reference a profile defined in `profiles`. Two members may share the same profile.
 - `role` must be 1 to 64 characters on a single line.
 - `description` must be 1 to 200 characters on a single line.
-- `max_parallel` accepts integers from 1 through 8 and defaults to 1. The catalog records the value for future member-level dispatch.
+- `max_parallel` accepts integers from 1 through 8 and defaults to 1. It is how many role steps the member runs at once. See [Role steps and member queues](#role-steps-and-member-queues).
 - A non-empty team needs at least one member whose profile grants the `task.submit` hub tool with a non-empty `workflows` list. See [Launching tasks from an agent](#launching-tasks-from-an-agent).
 
 ```yaml
@@ -239,7 +239,7 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, and `max_fix_attempts` | Runs the configured profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. Role-based execution is pending. |
+| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, and `max_fix_attempts` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
@@ -247,7 +247,30 @@ Step types:
 
 `max_fix_attempts` accepts an integer from 1 through 5 on an agent step with `check: true` or an immediately following explicit check. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output, then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
 
-`role` matches the role of one or more team members exactly. On a role step, `cross_provider: true` requires an earlier edit-capable agent step. For each member of that step's role, or its fixed profile, the reviewer role must have at least one member on a different adapter. Validation uses the nearest earlier agent step with an edit-capable profile or member. The hub returns an error if execution reaches a role step.
+`role` matches the role of one or more team members exactly. On a role step, `cross_provider: true` requires an earlier edit-capable agent step. For each member of that step's role, or its fixed profile, the reviewer role must have at least one member on a different adapter. Validation uses the nearest earlier agent step with an edit-capable profile or member.
+
+### Role steps and member queues
+
+A role step runs on one team member of its role, with that member's profile: its adapter, model, access, tools, skills, and limits. The hub picks the member when the task reaches the step:
+
+1. The member that already ran this step in the same task. A revision therefore goes back to the same implementer, and to its provider session when the gate stored one (the gate keeps the session of the last agent step before it).
+2. Otherwise, any member of the role that passes the cross-provider rule and has a free place: the one running the fewest role steps, then the first by name.
+
+With `cross_provider: true`, members on the adapter that ran the task's nearest earlier edit-capable agent step are not eligible. A role step whose role has several adapters can therefore pair, for example, a Codex implementer with a Claude reviewer and the reverse.
+
+Each member runs at most `max_parallel` role steps at once. When every eligible member is busy, the task waits in an in-memory queue. Waiting tasks are served in submission order. A waiting task stays `running` at the step, keeps its dispatch slot and project reservation, and records `member_queued`. The step timeout starts only when the agent runs. The member's place lasts through the agent run, the check that immediately follows the step (including `check: true`), and its repairs. The place is freed when the task moves on, pauses for an approval or a usage limit, or ends. Cancelling a waiting task removes it from the queue. Tasks that resume after a daemon restart join the queues again in submission order. Members are identified by name across revisions.
+
+Size dispatch limits for the queues. A waiting task holds a slot, so `max_slots` and each project's `max_parallel` should be at least the sum of `max_parallel` of the members whose roles the workflows use. Otherwise members can stay idle while waiting tasks fill the slots. `goworker config validate` and `config apply` print a warning in that case. To review more work in parallel, add `role: reviewer` members or raise their `max_parallel`.
+
+```yaml
+workflows:
+  implement:
+    projects: [app]
+    steps:
+      - {id: implement, type: agent, role: implementer, check: true, max_fix_attempts: 2}
+      - {id: review, type: agent, role: reviewer, cross_provider: true}
+      - {id: gate, type: approval, of: [implement, review], revise: implement}
+```
 
 ### Agent step context
 
@@ -488,7 +511,7 @@ After the first publication, review the reported authority changes before repeat
 
 An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a first publication or a newly added project, the comparison starts from the default of 1. Review the reported entries `dispatch/max_slots` and `dispatch/project/<id>` before confirming.
 
-Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest leased slot ID or a project's effective `max_parallel` is below its current reservation count. Removing a project restores its dispatch limit to 1. Tasks reserve their project while running, cancelling, awaiting approval, ready to resume, or paused for a usage limit. The current scheduler runs one task at a time, and the store enforces these limits whenever a task claims a slot.
+Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest leased slot ID or a project's effective `max_parallel` is below its current reservation count. Removing a project restores its dispatch limit to 1. Tasks reserve their project while running, cancelling, awaiting approval, ready to resume, or paused for a usage limit. The store enforces these limits whenever a task claims a slot.
 
 ## Operator MCP server
 

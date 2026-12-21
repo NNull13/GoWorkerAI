@@ -99,6 +99,7 @@ team:
     profile: ops
     role: Observer
     description: Watches checks and summarizes.
+    max_parallel: 2
   ada:
     profile: dev
     role: Engineer
@@ -109,7 +110,7 @@ workflows:
     steps:
       - id: s1
         type: agent
-        profile: dev
+        role: Engineer
       - {id: gate, type: approval, of: [s1]}
 `
 	manifestFile := filepath.Join(filepath.Dir(filepath.Dir(skillDir)), "goworker.yaml")
@@ -160,6 +161,9 @@ workflows:
 	if resp.Members[1].Name != "zoe" || resp.Members[1].Network != true {
 		t.Fatalf("unexpected zoe member: %+v", resp.Members[1])
 	}
+	if ada.MaxParallel != 1 || resp.Members[1].MaxParallel != 2 || ada.Running == nil || len(ada.Running) != 0 || ada.Queued == nil || len(ada.Queued) != 0 {
+		t.Fatalf("idle member load: ada %+v, zoe %+v", ada, resp.Members[1])
+	}
 
 	// Unauthenticated agent route returns 401.
 	w = httptest.NewRecorder()
@@ -184,6 +188,16 @@ workflows:
 		t.Fatal("agent step did not start")
 	}
 	defer close(gate.release)
+
+	// The role step holds a place on its member while it runs.
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/team", nil))
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if busy := resp.Members[0]; !slices.Equal(busy.Running, []string{"t_0001"}) || len(busy.Queued) != 0 {
+		t.Fatalf("busy member load = %+v", busy)
+	}
 
 	var tokenFile string
 	for _, entry := range step.Env {

@@ -268,3 +268,30 @@ func TestTeamMemberParallelLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestMemberSizingWarnings(t *testing.T) {
+	cat, _, err := ParseSnapshot([]byte(teamRoleManifest), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// editor and reviewer members run role steps; the coordinator does not.
+	want := []string{
+		"max_slots 1 is below the 4 places of team members that run role steps; tasks waiting for a member keep their slot, so some members can stay idle",
+		"project app max_parallel 1 is below the 4 places of team members that run its role steps; tasks waiting for a member keep their reservation, so some members can stay idle",
+	}
+	if got := Warnings(cat); !slices.Equal(got, want) {
+		t.Fatalf("warnings = %q", got)
+	}
+	sized := strings.Replace(teamRoleManifest, `"apiVersion":"goworker/v1",`, `"apiVersion":"goworker/v1","max_slots":4,`, 1)
+	sized = strings.Replace(sized, `"root":"/work/app",`, `"root":"/work/app","max_parallel":4,`, 1)
+	if cat, _, err = ParseSnapshot([]byte(sized), testAdapters); err != nil {
+		t.Fatal(err)
+	}
+	if got := Warnings(cat); len(got) != 0 {
+		t.Fatalf("warnings for sized limits = %q", got)
+	}
+	cat.Team["ada"] = workflows.TeamMember{Profile: "codex-edit", Role: "editor", MaxParallel: 2}
+	if got := Warnings(cat); len(got) != 2 || !strings.Contains(got[0], "below the 5 places") {
+		t.Fatalf("warnings after raising a member limit = %q", got)
+	}
+}

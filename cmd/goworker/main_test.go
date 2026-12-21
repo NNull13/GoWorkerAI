@@ -1925,6 +1925,9 @@ func TestTeamTableGolden(t *testing.T) {
 				MCP:         []string{"docs"},
 				Skills:      []string{"review"},
 				Usage7d:     client.TeamUsage{TokensIn: i64(1200), TokensOut: i64(340), CostMicroUSD: i64(5000)},
+				MaxParallel: 2,
+				Running:     []string{"t_0001"},
+				Queued:      []string{"t_0002", "t_0003"},
 			},
 			{
 				Name:        "zoe",

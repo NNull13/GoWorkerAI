@@ -317,6 +317,13 @@ type TeamMember struct {
 	MCP         []string  `json:"mcp"`
 	Skills      []string  `json:"skills"`
 	Usage7d     TeamUsage `json:"usage_7d"`
+	// MaxParallel is how many role steps the member runs at once.
+	MaxParallel int `json:"max_parallel"`
+	// Running lists the tasks that hold a place on the member.
+	Running []string `json:"running"`
+	// Queued lists, in service order, the tasks waiting for the member. A task
+	// that may run on any member of its role appears under each of them.
+	Queued []string `json:"queued"`
 }
 
 // TeamResponse is the JSON body returned by GET /team.

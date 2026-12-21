@@ -123,6 +123,35 @@ func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
 	}
 }
 
+func TestMemberObservationsAreMilestones(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "none", "{}")
+	submitTestTask(t, s, revision)
+	task, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []tasks.Event{
+		{Kind: tasks.MemberQueued, Data: []byte(`{"role":"implementer","position":1}`)},
+		{Kind: tasks.MemberAssigned, Data: []byte(`{"member":"ada","profile":"impl","provider":"fake","waited_ms":12}`)},
+	}
+	if err := s.RecordAgentEvents(ctx, task.ID, task.AttemptID, events); err != nil {
+		t.Fatal(err)
+	}
+	var ephemeral int
+	if err := s.readDB.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE kind IN ('member_queued', 'member_assigned') AND ephemeral = 1`).Scan(&ephemeral); err != nil || ephemeral != 0 {
+		t.Fatalf("ephemeral member events = %d, %v", ephemeral, err)
+	}
+	recorded, err := s.Events(ctx, task.ID, tasks.MemberQueued, tasks.MemberAssigned)
+	if err != nil || len(recorded) != 2 || string(recorded[1].Data) != string(events[1].Data) {
+		t.Fatalf("recorded = %+v, %v", recorded, err)
+	}
+	if err := s.RecordAgentEvents(ctx, task.ID, "at_9999", events[:1]); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("stale attempt err = %v", err)
+	}
+}
+
 func TestBrokerCallInFeed(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")

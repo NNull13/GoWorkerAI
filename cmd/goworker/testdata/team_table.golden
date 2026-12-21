@@ -1,3 +1,3 @@
-NAME  ROLE      PROVIDER  MODEL   ACCESS        TOOLS        MCP   SKILLS  TOKENS-7D
-ada   Engineer  claude    sonnet  edit_and_run  task.status  docs  review  1200/340
-zoe   Observer  fake      -       read_only     -            -     -       -
+NAME  ROLE      PROVIDER  MODEL   ACCESS        TOOLS        MCP   SKILLS  LOAD  QUEUED  TOKENS-7D
+ada   Engineer  claude    sonnet  edit_and_run  task.status  docs  review  1/2   2       1200/340
+zoe   Observer  fake      -       read_only     -            -     -       -     0       -

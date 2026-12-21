@@ -172,6 +172,10 @@ const (
 	// StepContinued authorizes one more invocation of an unfinished agent step. It
 	// leaves the cursor in place and carries no session ID or prompt.
 	StepContinued EventKind = "step_continued"
+	// MemberQueued records that a role step waits for a free team member.
+	MemberQueued EventKind = "member_queued"
+	// MemberAssigned records the team member that runs a role step.
+	MemberAssigned EventKind = "member_assigned"
 
 	ApprovalApproved   EventKind = "approval_approved"
 	ApprovalRejected   EventKind = "approval_rejected"

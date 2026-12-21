@@ -209,7 +209,8 @@ func LoadWarnings(path string, adapters Adapters) ([]string, error) {
 	return Warnings(c), nil
 }
 
-// Warnings reports direct servers granted to profiles in a validated catalog.
+// Warnings reports direct servers granted to profiles and dispatch limits
+// that leave team members idle in a validated catalog.
 func Warnings(c workflows.Catalog) []string {
 	var warnings []string
 	for _, id := range sortedKeys(c.Profiles) {
@@ -225,7 +226,7 @@ func Warnings(c workflows.Catalog) []string {
 			}
 		}
 	}
-	return warnings
+	return append(warnings, memberSizingWarnings(c)...)
 }
 
 // readSkill rejects symlinks in every component and bounds files as they are read.

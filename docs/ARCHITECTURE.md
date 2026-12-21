@@ -92,7 +92,7 @@ stateDiagram-v2
   cancelling --> interrupted: termination or cleanup uncertain
 ```
 
-Running and cancelling tasks hold execution slots up to `max_slots`. Awaiting approval, ready, and quota-paused tasks retain their project reservation under `max_parallel` while releasing the slot. Both limits default to one. The dispatcher claims the oldest eligible task across ready and queued states. It skips projects at capacity when selecting queued work. It also excludes any task whose prior worker is still tearing down. Approval expiry, quota renewal, and terminal worktree sweeps run on ticks while workers are active. On shutdown the dispatcher cancels and joins all workers.
+Running and cancelling tasks hold execution slots up to `max_slots`. Awaiting approval, ready, and quota-paused tasks retain their project reservation under `max_parallel` while releasing the slot. Both limits default to one. The dispatcher claims the oldest eligible task across ready and queued states. It skips projects at capacity when selecting queued work. It also excludes any task whose prior worker is still tearing down. Approval expiry, quota renewal, and terminal worktree sweeps run on ticks while workers are active. On shutdown the dispatcher cancels and joins all workers. Inside a running task, a role step waits in an in-memory member queue for a free team member of its role; the task keeps its slot and reservation while it waits (see [Role steps and member queues](CONFIGURATION.md#role-steps-and-member-queues)).
 
 ## Admission and execution
 

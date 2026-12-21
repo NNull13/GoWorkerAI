@@ -99,7 +99,21 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		return tasks.Failed, errors.New("task step is outside its workflow")
 	}
 	defer output.flushUsage(ctx)
+	members, err := s.newMemberRun(ctx, task, cfg, workflow)
+	if err != nil {
+		return executionFailure(err), err
+	}
+	defer members.release()
 	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, error) {
+		member := step.Profile
+		if step.Kind == workflows.StepAgent && step.Role != "" {
+			held, err := members.hold(ctx, step, index, policy)
+			if err != nil {
+				return workflows.StepEvidence{}, err
+			}
+			member, step.Profile = held, cfg.Team[held].Profile
+			step.CompletionStatus = cfg.Profiles[step.Profile].MaxContinues > 0
+		}
 		if step.From == nil {
 			for prior := index - 1; prior >= 0; prior-- {
 				id := workflow.Steps[prior].ID
@@ -109,7 +123,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 		}
-		stream := stepOutput{attempt: output, id: step.ID, index: index, maxOutputBytes: cfg.Profiles[step.Profile].MaxOutputBytes}
+		stream := stepOutput{attempt: output, id: step.ID, index: index, member: member, maxOutputBytes: cfg.Profiles[step.Profile].MaxOutputBytes}
 		feedback := ""
 		if revision != nil && revision.step == step.ID {
 			feedback = revision.feedback
@@ -118,6 +132,8 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	}
 	for index := task.Step; index < len(workflow.Steps); index++ {
 		step := workflow.Steps[index]
+		// A member place lasts through the agent step's check and repairs.
+		members.settle(index)
 		if err := s.requirePolicy(ctx, task, policy); err != nil {
 			return executionFailure(err), err
 		}
@@ -221,8 +237,9 @@ func (s *Hub) recordStepObservation(ctx context.Context, task tasks.Task, kind t
 }
 
 func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, failure *checkFailure, feedback string) (workflows.StepEvidence, error) {
-	if step.Kind == workflows.StepAgent && step.Role != "" {
-		return workflows.StepEvidence{}, fmt.Errorf("step %s: role-based execution is not supported yet (role %q)", step.ID, step.Role)
+	if step.Kind == workflows.StepAgent && step.Profile == "" {
+		// Role steps reach this point with the assigned member's profile.
+		return workflows.StepEvidence{}, fmt.Errorf("step %s: no team member is assigned to role %q", step.ID, step.Role)
 	}
 	stepArtifacts := artifacts
 	if fixAttempt > 0 {
@@ -362,7 +379,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			if !observed.Known && stream.attempt.step != nil {
 				observed = *stream.attempt.step
 			}
-			usage = stream.attempt.endStep(result, stream.index, step.ID, profileName, provider, stepStarted, stepDuration)
+			usage = stream.attempt.endStep(result, stream.index, step.ID, stream.member, profileName, provider, stepStarted, stepDuration)
 			stream.attempt.usage = &usageObservation{stepID: step.ID, step: stream.index, usage: observed,
 				promptBytes: len(agentStep.Prompt), fixAttempt: fixAttempt, continuation: continuation}
 			stream.attempt.flushUsage(ctx)
