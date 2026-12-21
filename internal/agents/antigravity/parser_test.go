@@ -1,12 +1,13 @@
 package antigravity
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
 )
 
 // TestReplay feeds streams recorded from agy 1.6.1 through the parser.
@@ -89,5 +90,37 @@ func TestUnknown(t *testing.T) {
 	p.lines.Write([]byte("not json\n"))
 	if !strings.Contains(got, "not json") {
 		t.Fatal(got)
+	}
+}
+
+func TestAGYErrorQuota(t *testing.T) {
+	const fixture = `AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h44m31s.","status":"RESOURCE_EXHAUSTED","error_code":429,"code_kind":"http","retryable":true}`
+	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, line string
+		stderr     bool
+		want       time.Time
+	}{
+		{"stdout", fixture, false, now.Add(3*time.Hour + 44*time.Minute + 31*time.Second)},
+		{"stderr", fixture, true, now.Add(3*time.Hour + 44*time.Minute + 31*time.Second)},
+		{"minutes and seconds", strings.ReplaceAll(fixture, "3h44m31s", "44m 31s"), true, now.Add(44*time.Minute + 31*time.Second)},
+		{"hours", strings.ReplaceAll(fixture, "3h44m31s", "3h"), true, now.Add(3 * time.Hour)},
+		{"invalid duration", strings.ReplaceAll(fixture, "3h44m31s", "99999999999999999999h"), true, time.Time{}},
+		{"status only", `AGY_ERROR: {"status":"RESOURCE_EXHAUSTED"}`, false, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newParser("/workspace", nil)
+			var stderr string
+			if tc.stderr {
+				stderr = tc.line
+			} else {
+				p.lines.Write([]byte(tc.line + "\n"))
+				p.lines.Flush()
+			}
+			q := p.quotaError(stderr, now)
+			if q == nil || !q.ResumeAt.Equal(tc.want) {
+				t.Fatalf("quota %+v, want resume at %v", q, tc.want)
+			}
+		})
 	}
 }

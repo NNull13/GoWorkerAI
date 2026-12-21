@@ -16,6 +16,7 @@ type parser struct {
 	lines                                *process.Lines
 	sink                                 func(agents.Event)
 	workspace, session, message, failure string
+	providerError                        string
 	usage                                agents.Usage
 	result                               bool
 	calls                                map[int]bool
@@ -72,6 +73,11 @@ func (p *parser) emit(e agents.Event) {
 }
 func (p *parser) line(b []byte, long bool) {
 	if long {
+		return
+	}
+	if line := strings.TrimSpace(string(b)); strings.HasPrefix(line, "AGY_ERROR:") {
+		p.providerError = line
+		p.emit(agents.Event{Kind: agents.EventError, Text: process.Clip(line, process.TailLimit)})
 		return
 	}
 	var e streamEvent
@@ -176,7 +182,11 @@ func jsonText(b json.RawMessage) string {
 	return string(b)
 }
 
-var resetPattern = regexp.MustCompile(`(?i)resets in\s+(?:(\d+)h\s*)?(?:(\d+)m)?`)
+var resetPattern = regexp.MustCompile(`(?i)resets in[ \t]+(\d+[hms](?:[ \t]*\d+[hms])*)\b`)
+
+func (p *parser) quotaError(stderr string, now time.Time) *agents.QuotaError {
+	return quota(p.providerError+"\n"+p.failure+"\n"+stderr, now)
+}
 
 func quota(text string, now time.Time) *agents.QuotaError {
 	lower := strings.ToLower(text)
@@ -184,11 +194,10 @@ func quota(text string, now time.Time) *agents.QuotaError {
 		return nil
 	}
 	q := &agents.QuotaError{Message: process.Clip(strings.TrimSpace(text), 300)}
-	m := resetPattern.FindStringSubmatch(text)
-	if len(m) > 0 && (m[1] != "" || m[2] != "") {
-		h, _ := strconv.Atoi(m[1])
-		min, _ := strconv.Atoi(m[2])
-		q.ResumeAt = now.Add(time.Duration(h)*time.Hour + time.Duration(min)*time.Minute)
+	if m := resetPattern.FindStringSubmatch(lower); m != nil {
+		if delay, err := time.ParseDuration(strings.Join(strings.Fields(m[1]), "")); err == nil {
+			q.ResumeAt = now.Add(delay)
+		}
 	}
 	return q
 }

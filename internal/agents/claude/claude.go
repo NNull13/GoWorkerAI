@@ -179,7 +179,11 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	if p.turnLimit && step.MaxTurns > 0 {
 		return res, fmt.Errorf("turn limit reached (%d)", step.MaxTurns)
 	}
-	if err = agents.FromProcess(o.Err()); err == nil && res.ExitCode == 0 && !p.ok() {
+	err = agents.FromProcess(o.Err())
+	if err == nil && p.quota != nil {
+		return res, p.quota
+	}
+	if err == nil && res.ExitCode == 0 && !p.ok() {
 		err = fmt.Errorf("%w: %s", ErrIncomplete, cmp.Or(process.Clip(p.failure, 300), "missing result"))
 	}
 	return res, err

@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
@@ -24,6 +26,7 @@ type parser struct {
 	result    bool // a result event arrived
 	turnLimit bool
 	failure   string
+	quota     *agents.QuotaError
 	message   string
 	session   string
 	usage     agents.Usage
@@ -154,10 +157,11 @@ func toolText(raw json.RawMessage) string {
 func (p *parser) final(ev event) {
 	p.result = true
 	p.turnLimit = ev.Subtype == "error_max_turns"
+	p.quota = resultQuota(ev.Result, ev.IsError)
 	if ev.Result != "" {
 		p.message = ev.Result
 	}
-	if ev.IsError || ev.Subtype != "success" {
+	if ev.IsError || ev.Subtype != "success" || p.quota != nil {
 		p.failure = ev.Result
 		if p.failure == "" {
 			p.failure = cmp.Or(ev.APIError, ev.Subtype, "result reported an error")
@@ -181,6 +185,21 @@ func (p *parser) final(ev event) {
 		}
 		p.emit(agents.Event{Kind: agents.EventUsage, Usage: p.usage})
 	}
+}
+
+func resultQuota(result string, isError bool) *agents.QuotaError {
+	message, reset, hasReset := strings.Cut(strings.TrimSpace(result), "|")
+	explicit := hasReset && strings.EqualFold(message, "Claude AI usage limit reached")
+	if !explicit && !(isError && strings.Contains(strings.ToLower(result), "usage limit")) {
+		return nil
+	}
+	q := &agents.QuotaError{Message: process.Clip(result, 300)}
+	if explicit {
+		if seconds, err := strconv.ParseInt(strings.TrimSpace(reset), 10, 64); err == nil && seconds > 0 {
+			q.ResumeAt = time.Unix(seconds, 0)
+		}
+	}
+	return q
 }
 
 func microUSD(usd float64) (int64, bool) {
