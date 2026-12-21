@@ -43,7 +43,7 @@ const runConfig = `{
 
 type deliveryWorkspace struct{ stubWorkspace }
 
-func (deliveryWorkspace) Deliver(_ context.Context, _, _, _, base, branch string) (string, error) {
+func (deliveryWorkspace) Deliver(_ context.Context, _, _, _, base, branch, message string) (string, error) {
 	if base != "0123abc" || !strings.HasPrefix(branch, "goworker/") {
 		return "", fmt.Errorf("unexpected delivery base %q or branch %q", base, branch)
 	}
@@ -335,8 +335,8 @@ func (w *acceptanceWorkspace) Evidence(context.Context, string, string, string) 
 	return append([]byte(nil), w.diff...), nil
 }
 
-func (w *acceptanceWorkspace) Deliver(ctx context.Context, root, workspace, artifacts, base, branch string) (string, error) {
-	commit, err := w.deliveryWorkspace.Deliver(ctx, root, workspace, artifacts, base, branch)
+func (w *acceptanceWorkspace) Deliver(ctx context.Context, root, workspace, artifacts, base, branch, message string) (string, error) {
+	commit, err := w.deliveryWorkspace.Deliver(ctx, root, workspace, artifacts, base, branch, message)
 	if err == nil {
 		w.mu.Lock()
 		if w.delivered == nil {

@@ -38,7 +38,7 @@ func (stubWorkspace) Base(context.Context, string, string, bool) (string, error)
 func (stubWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
 	return nil, nil
 }
-func (stubWorkspace) Deliver(context.Context, string, string, string, string, string) (string, error) {
+func (stubWorkspace) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
 	return "", workspaces.ErrNoChanges
 }
 func (stubWorkspace) Remove(context.Context, string, string) error { return nil }

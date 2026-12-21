@@ -166,6 +166,7 @@ func TestRecoverCommit(t *testing.T) {
 }
 
 func TestDeliverMatchesEvidence(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	ctx := context.Background()
 	project, artifacts := repo(t), t.TempDir()
 	path := filepath.Join(t.TempDir(), "workspace")
@@ -195,7 +196,7 @@ func TestDeliverMatchesEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	const branch = "goworker/t_0001"
-	commit, err := w.Deliver(ctx, project, path, artifacts, base, branch)
+	commit, err := w.Deliver(ctx, project, path, artifacts, base, branch, "test message")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestDeliverMatchesEvidence(t *testing.T) {
 		t.Errorf("delivered diff did not preserve file selection and kinds: %q", diff)
 	}
 	if got := gitIn(t, project, "show", "-s", "--format=%P%n%an <%ae>%n%cn <%ce>%n%s", commit); got !=
-		base+"\ngoworker <goworker@localhost>\ngoworker <goworker@localhost>\ngoworker: task t_0001" {
+		base+"\ngoworker <goworker@localhost>\ngoworker <goworker@localhost>\ntest message" {
 		t.Errorf("delivery metadata = %q", got)
 	}
 	if got := gitIn(t, project, "symbolic-ref", "HEAD"); got != head {
@@ -227,7 +228,7 @@ func TestDeliverMatchesEvidence(t *testing.T) {
 	if err := os.Remove(filepath.Join(path, "new.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Deliver(ctx, project, path, artifacts, base, branch); err == nil {
+	if _, err := w.Deliver(ctx, project, path, artifacts, base, branch, "test message"); err == nil {
 		t.Fatal("delivery replaced an existing branch")
 	}
 	if got := gitIn(t, project, "rev-parse", branch); got != commit {
@@ -243,18 +244,18 @@ func TestDeliverRejectsEmptyAndInvalidBranches(t *testing.T) {
 	project, artifacts := repo(t), t.TempDir()
 	base := gitIn(t, project, "rev-parse", "HEAD")
 	w := New()
-	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/empty"); !errors.Is(err, workspaces.ErrNoChanges) {
+	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/empty", "test message"); !errors.Is(err, workspaces.ErrNoChanges) {
 		t.Fatalf("empty delivery = %v", err)
 	}
 	if got := gitIn(t, project, "branch", "--list", "goworker/*"); got != "" {
 		t.Errorf("empty delivery created %q", got)
 	}
-	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/.."); err == nil || errors.Is(err, workspaces.ErrNoChanges) {
+	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/..", "test message"); err == nil || errors.Is(err, workspaces.ErrNoChanges) {
 		t.Fatalf("invalid branch = %v", err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := w.Deliver(canceled, project, project, artifacts, base, "goworker/cancelled"); err == nil {
+	if _, err := w.Deliver(canceled, project, project, artifacts, base, "goworker/cancelled", "test message"); err == nil {
 		t.Fatal("delivery ignored cancellation")
 	}
 }
@@ -424,5 +425,27 @@ func TestEvidencePreservesFileKinds(t *testing.T) {
 	}
 	if normalized != string(want) {
 		t.Errorf("evidence differs from testdata/preserve.golden:\n%s", normalized)
+	}
+}
+
+func TestDeliverProjectIdentity(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx := context.Background()
+	project, artifacts := repo(t), t.TempDir()
+	gitIn(t, project, "config", "user.name", "Project User")
+	gitIn(t, project, "config", "user.email", "project@example.test")
+	base := gitIn(t, project, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(project, "a.txt"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	message := "Subject\n\nTask: t_0001\nWorkflow: demo"
+	commit, err := New().Deliver(ctx, project, project, artifacts, base, "goworker/t_0001", message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := gitIn(t, project, "show", "-s", "--format=%an <%ae>%n%cn <%ce>%n%B", commit)
+	want := "Project User <project@example.test>\nProject User <project@example.test>\n" + message
+	if got != want {
+		t.Fatalf("metadata = %q, want %q", got, want)
 	}
 }

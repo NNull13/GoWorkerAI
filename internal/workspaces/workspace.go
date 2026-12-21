@@ -30,5 +30,5 @@ type Workspace interface {
 	// Deliver commits workspace content measured against base to a new local
 	// branch and returns its commit. It fails if the branch exists and leaves
 	// the project checkout, index, and HEAD untouched.
-	Deliver(ctx context.Context, project, path, artifacts, base, branch string) (commit string, err error)
+	Deliver(ctx context.Context, project, path, artifacts, base, branch, message string) (commit string, err error)
 }

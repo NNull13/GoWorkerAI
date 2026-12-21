@@ -101,7 +101,7 @@ func (*Workspace) Evidence(ctx context.Context, path, artifacts, base string) ([
 }
 
 // Deliver commits the same content staged for evidence and creates a local branch.
-func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, branch string) (string, error) {
+func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, branch, message string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	name, err := run(ctx, project, "", "check-ref-format", "--branch", branch)
@@ -127,8 +127,23 @@ func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, b
 	if bytes.Equal(tree, baseTree) {
 		return "", workspaces.ErrNoChanges
 	}
-	commit, err := run(ctx, project, "", "commit-tree", strings.TrimSpace(string(tree)), "-p", base,
-		"--no-gpg-sign", "-m", "goworker: task "+strings.TrimPrefix(branch, "goworker/"))
+	// Recovery uses Git's project-root configuration without the service identity.
+	// Only use that path when both identity fields are configured.
+	configured := true
+	for _, key := range []string{"user.name", "user.email"} {
+		value, configErr := run(ctx, project, "", "config", "--get", key)
+		if configErr != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(configErr, &exitErr) || exitErr.ExitCode() != 1 {
+				return "", configErr
+			}
+			configured = false
+		} else if strings.TrimSpace(string(value)) == "" {
+			configured = false
+		}
+	}
+	commit, err := runGit(ctx, project, "", !configured, "commit-tree", strings.TrimSpace(string(tree)), "-p", base,
+		"--no-gpg-sign", "-m", message)
 	if err != nil {
 		return "", err
 	}

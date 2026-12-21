@@ -15,7 +15,7 @@ import (
 
 type memoWorkspace struct{ stubWorkspace }
 
-func (memoWorkspace) Deliver(context.Context, string, string, string, string, string) (string, error) {
+func (memoWorkspace) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
 	return "", workspaces.ErrNoChanges
 }
 

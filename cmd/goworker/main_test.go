@@ -125,7 +125,7 @@ type testWS struct{ workspaces.Workspace }
 func (testWS) Ensure(context.Context, string, string) error                     { return nil }
 func (testWS) Base(context.Context, string, string, bool) (string, error)       { return "base", nil }
 func (testWS) Evidence(context.Context, string, string, string) ([]byte, error) { return nil, nil }
-func (testWS) Deliver(context.Context, string, string, string, string, string) (string, error) {
+func (testWS) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
 	return "", workspaces.ErrNoChanges
 }
 func (testWS) Remove(context.Context, string, string) error { return nil }
