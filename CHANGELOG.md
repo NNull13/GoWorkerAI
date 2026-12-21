@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Skipped automated repairs for out-of-scope Go test failures, including wrapper checks configured with `format: go_test`.
 - Recorded per-invocation prompt sizes and fresh versus cached input telemetry when available.
 
 - Fixed Antigravity reviews to continue after a denied read while reporting a warning.

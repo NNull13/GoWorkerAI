@@ -118,6 +118,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `root` | yes | Absolute path to the repository. |
 | `max_parallel` | no | Project reservation limit, from 1 to 64. Defaults to 1. |
 | `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
+| `check.format` | no | Set to `go_test` when a wrapper reports test failures as Go test text output. Omit to detect supported direct `go test` commands from argv. |
 | `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
 
 ### `profiles`
@@ -223,6 +224,10 @@ Use either `touches` for a literal list or `touches_input` to name a declared st
 A list may contain up to 32 distinct, workspace-relative slash paths, each at most 256 UTF-8 bytes. A trailing `/` marks a directory prefix. Absolute and drive-prefixed paths, empty or dot segments, backslashes, glob characters (`* ? [ ] { }`), and control characters are invalid.
 
 `evidence: full` is the default. `evidence: references` keeps the selected evidence entries' step, snapshot, report and log references and any typed handoff in the prompt. It omits their inline prose reports. Task inputs, reviewer feedback, and stored evidence are preserved.
+
+When the preceding agent step declares paths through `touches` or `touches_input`, the hub compares failed Go packages and their local test dependencies with those paths and with workspace changes since the task began. A trailing slash covers descendants. If every failure is outside both sets, the task ends with `check_failed_out_of_scope` before a repair starts. Scope classification does not change access, approvals, or workflow authority. An eligible repair receives the resolved paths, parsed tests, and check excerpt.
+
+With `check.format: go_test`, the hub takes the failed package names from the check log and resolves their dependencies using `go list -deps -test ./...` at the workspace root. Without a format, it recognizes direct `go test` checks with simple package selectors and optional `-json`, `-race`, or `-count=1`. Inconclusive results retain the configured retry policy. Leave the scope undeclared when the check can affect packages outside the Go import graph.
 
 ### Approval steps and revisions
 

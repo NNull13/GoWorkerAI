@@ -449,3 +449,42 @@ func TestDeliverProjectIdentity(t *testing.T) {
 		t.Fatalf("metadata = %q, want %q", got, want)
 	}
 }
+
+func TestChangedPaths(t *testing.T) {
+	path := repo(t)
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(path, name), []byte("package example\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"old.go", "deleted.go", "edited.go"} {
+		write(name)
+	}
+	gitIn(t, path, "add", ".")
+	gitIn(t, path, "commit", "-qm", "sources")
+	base := gitIn(t, path, "rev-parse", "HEAD")
+	gitIn(t, path, "mv", "old.go", "new.go")
+	if err := os.Remove(filepath.Join(path, "deleted.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "edited.go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write("untracked.go")
+	artifacts := t.TempDir()
+	before := gitIn(t, path, "status", "--porcelain")
+	paths, err := New().ChangedPaths(t.Context(), path, artifacts, base)
+	if err != nil || strings.Join(paths, ",") != "deleted.go,edited.go,new.go,old.go,untracked.go" {
+		t.Fatalf("paths = %v, %v", paths, err)
+	}
+	if after := gitIn(t, path, "status", "--porcelain"); after != before {
+		t.Fatalf("status changed: %q -> %q", before, after)
+	}
+	if err := os.Symlink("edited.go", filepath.Join(path, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New().ChangedPaths(t.Context(), path, artifacts, base); err == nil {
+		t.Fatal("accepted a symlink named like a Go source file")
+	}
+}

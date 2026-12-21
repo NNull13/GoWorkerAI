@@ -56,7 +56,11 @@ const (
 type Command struct {
 	Argv    []string
 	Timeout time.Duration
+	Format  string
 }
+
+// CheckFormatGoTest enables Go test text diagnostics for a check command.
+const CheckFormatGoTest = "go_test"
 
 // Project is an authorized repository.
 type Project struct {

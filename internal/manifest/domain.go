@@ -119,7 +119,7 @@ func (cmd Command) domain(path string) (workflows.Command, error) {
 	if err != nil {
 		return workflows.Command{}, err
 	}
-	return workflows.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout}, nil
+	return workflows.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout, Format: cmd.Format}, nil
 }
 
 func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workflows.Workflow {

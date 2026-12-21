@@ -99,7 +99,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		return tasks.Failed, errors.New("task step is outside its workflow")
 	}
 	defer output.flushUsage(ctx)
-	runStep := func(step workflows.Step, index, fixAttempt int, checkOutput string) (workflows.StepEvidence, error) {
+	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, error) {
 		if step.From == nil {
 			for prior := index - 1; prior >= 0; prior-- {
 				id := workflow.Steps[prior].ID
@@ -114,7 +114,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		if revision != nil && revision.step == step.ID {
 			feedback = revision.feedback
 		}
-		return s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, checkOutput, feedback)
+		return s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, failure, feedback)
 	}
 	for index := task.Step; index < len(workflow.Steps); index++ {
 		step := workflow.Steps[index]
@@ -129,7 +129,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			}
 			return tasks.AwaitingApproval, nil
 		}
-		data, err := runStep(step, index, 0, "")
+		data, err := runStep(step, index, 0, nil)
 		var fixStep workflows.Step
 		if step.Kind == workflows.StepCheck && index > 0 {
 			fixStep = workflow.Steps[index-1]
@@ -146,8 +146,14 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 					return executionFailure(err), err
 				}
 			}
+			if err := s.classifyCheck(ctx, failed, project.Check, fixStep.Context.ResolveTouches(task.Inputs), workspace, artifacts, base, retry); err != nil {
+				return executionFailure(err), err
+			}
 			if err := s.recordStepObservation(ctx, task, tasks.CheckFailed, index, failed); err != nil {
 				return executionFailure(err), err
+			}
+			if failed.ScopeResult == scopeOut {
+				return tasks.Failed, fmt.Errorf("check_failed_out_of_scope: step %s; see %s", failed.Step, failed.Log)
 			}
 			if !retry {
 				break
@@ -163,7 +169,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			if err := s.recordStepObservation(ctx, task, tasks.FixAttemptStarted, index-1, started); err != nil {
 				return executionFailure(err), err
 			}
-			fix, fixErr := runStep(fixStep, index-1, attempt, failed.Output)
+			fix, fixErr := runStep(fixStep, index-1, attempt, failed)
 			if fixErr != nil {
 				return executionFailure(fixErr), fixErr
 			}
@@ -175,7 +181,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			if err := s.requirePolicy(ctx, task, policy); err != nil {
 				return executionFailure(err), err
 			}
-			data, err = runStep(step, index, attempt, "")
+			data, err = runStep(step, index, attempt, nil)
 		}
 		if err != nil {
 			return executionFailure(err), err
@@ -196,7 +202,10 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 
 type checkFailure struct {
 	workflows.StepEvidence
-	ExitCode int `json:"exit_code"`
+	ExitCode    int                          `json:"exit_code"`
+	Failures    []workflows.CheckTestFailure `json:"failures,omitempty"`
+	ScopeResult string                       `json:"scope_result"`
+	parsed      bool
 }
 
 func (e *checkFailure) Error() string {
@@ -211,7 +220,7 @@ func (s *Hub) recordStepObservation(ctx context.Context, task tasks.Task, kind t
 	return s.db.RecordAgentEvents(ctx, task.ID, task.AttemptID, []tasks.Event{{Kind: kind, Step: index, Data: payload}})
 }
 
-func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, checkOutput, feedback string) (workflows.StepEvidence, error) {
+func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, failure *checkFailure, feedback string) (workflows.StepEvidence, error) {
 	stepArtifacts := artifacts
 	if fixAttempt > 0 {
 		// A separate directory keeps retries from overwriting the original artifacts
@@ -311,8 +320,13 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		if feedback != "" {
 			agentStep.Prompt = revisionPrompt(agentStep.Prompt, feedback)
 		}
-		if fixAttempt > 0 {
-			agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, checkOutput)
+		if failure != nil {
+			touches := step.Context.ResolveTouches(task.Inputs)
+			if failure.parsed && len(touches) > 0 {
+				agentStep.Prompt = workflows.ScopedFixPrompt(agentStep.Prompt, failure.Output, touches, failure.Failures)
+			} else {
+				agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, failure.Output)
+			}
 		}
 	case workflows.StepCheck:
 		name = checkAdapter

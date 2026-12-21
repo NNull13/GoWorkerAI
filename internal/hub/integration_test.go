@@ -5,6 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
@@ -18,15 +29,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 	gitws "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
-	"os"
-	"path/filepath"
-	"reflect"
-	"slices"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 const runConfig = `{
@@ -1316,7 +1318,7 @@ func TestExecuteStepDirectMCPGrants(t *testing.T) {
 				{Name: "broker", Kind: "mcp", Mode: "brokered", Command: "/bin/broker"},
 			}}
 			stream := &stepOutput{attempt: &attemptOutput{hub: h}}
-			_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, stream, 0, "", "")
+			_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, stream, 0, nil, "")
 			if err == nil {
 				t.Fatal("expected capture error")
 			}
@@ -1336,7 +1338,7 @@ func TestExecuteStepDirectMCPMissingEnvironment(t *testing.T) {
 	}
 	cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": {Tools: []string{"direct"}}}, Tools: []workflows.Tool{{Name: "direct", Kind: "mcp", Mode: "direct", Env: map[string]string{"TOKEN": "env:" + source}}}}
 	h := New(Deps{})
-	_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, "", "")
+	_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, nil, "")
 	if err == nil || !strings.Contains(err.Error(), source) || strings.Contains(err.Error(), "temporary") {
 		t.Fatalf("error = %v", err)
 	}
@@ -1351,7 +1353,7 @@ func TestExecuteStepSkillsResolution(t *testing.T) {
 			profile.Skills = []skills.Skill{{Name: "review"}}
 		}
 		cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": profile}}
-		_, _ = h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{hub: h}}, 0, "", "")
+		_, _ = h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{hub: h}}, 0, nil, "")
 		if !reflect.DeepEqual(capture.step.Skills, profile.Skills) {
 			t.Fatalf("skills: %#v", capture.step.Skills)
 		}
@@ -2902,4 +2904,108 @@ func TestFakeTypedReviewReachesApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+}
+
+func TestScopedCheckFixReplay(t *testing.T) {
+	goPath, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("testdata", "scoped-check", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	original := []string{read("check.log"), read("fix-1-check.log"), read("fix-2-check.log")}
+	direct := slices.Clone(original)
+	wrapper := slices.Clone(original)
+	const wrapperHeader = `argv: ["<HOME>/Documents/GoWorkerAI/.dev/agents/check.sh"]`
+	for i, log := range original {
+		wrapper[i] = strings.Replace(log, wrapperHeader, `argv: ["/bin/sh" "check.sh"]`, 1)
+		log = strings.Replace(log, wrapperHeader, fmt.Sprintf("argv: %q", []string{goPath, "test", "-race", "./internal/agents"}), 1)
+		direct[i] = strings.Replace(log, "CHECK FAILED: go test -race\n", "", 1)
+	}
+	changed := strings.Fields(read("changed-paths.txt"))
+	for _, tc := range []struct {
+		name, configArgv, context, scope string
+		format                           string
+		logs                             []string
+		repairs                          int
+		status                           tasks.Status
+	}{
+		{"direct replay", `"go","test","-race","./internal/agents"`, `"touches":["internal/hub/"]`, scopeOut, "", direct, 0, tasks.Failed},
+		{"wrapper with automatic detection", `"/bin/sh","check.sh"`, `"touches":["internal/hub/"]`, scopeUnknown, "", wrapper, 2, tasks.Failed},
+		{"wrapper with go_test and dynamic scope", `"/bin/sh","check.sh"`, `"touches_input":"paths"`, scopeOut, workflows.CheckFormatGoTest, wrapper, 0, tasks.Failed},
+		{"scoped repair reaches approval", `"go","test","-race","./internal/agents"`, `"touches":["internal/agents/"]`, scopeIn, "", direct[:1], 1, tasks.AwaitingApproval},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := &replayCheck{logs: tc.logs}
+			agent := &continueAgent{counts: make(map[string]int), script: func(_ string, n int, step agents.Step) (fake.Config, error) {
+				if tc.scope == scopeIn && n > 0 && (!strings.Contains(step.Prompt, `"touches":["internal/agents/"]`) ||
+					!strings.Contains(step.Prompt, "TestProbeArgv/codex") ||
+					!strings.Contains(step.Prompt, "excerpt without test names")) {
+					return fake.Config{}, fmt.Errorf("missing scoped repair data: %s", step.Prompt)
+				}
+				return fake.Config{Message: "agent report"}, nil
+			}}
+			db := openTestStore(t)
+			h := New(Deps{
+				Store: db, Workspace: scopeTestWorkspace{paths: changed}, StateDir: t.TempDir(), Specs: testAdapters(),
+				NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+					if name == checkAdapter {
+						return check, nil
+					}
+					return agent, nil
+				},
+			})
+			startHub(t, h)
+			cfg := strings.Replace(runConfig, `"fake-check"`, tc.configArgv, 1)
+			cfg = strings.Replace(cfg, `"profile":"agent"`, `"profile":"agent","max_fix_attempts":2,"context":{`+tc.context+`}`, 1)
+			req := storage.Request{Workflow: "demo", Project: "repo"}
+			if tc.format != "" {
+				cfg = strings.Replace(cfg, `"check":{"argv":`, fmt.Sprintf(`"check":{"format":%q,"argv":`, tc.format), 1)
+				cfg = strings.Replace(cfg, `"demo":{"projects":`, `"demo":{"inputs":{"paths":{"type":"string","required":true,"max_bytes":8192}},"projects":`, 1)
+				req.Inputs = json.RawMessage(`{"paths":"internal/hub/\n"}`)
+			}
+			if _, err := h.Publish(t.Context(), []byte(cfg), "none", false); err != nil {
+				t.Fatal(err)
+			}
+			task, _, err := h.Submit(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task = waitForStatus(t, db, task.ID, tc.status)
+			events, err := db.Events(t.Context(), task.ID, tasks.CheckFailed, tasks.FixAttemptStarted, tasks.FixAttemptCompleted, tasks.StepCompleted)
+			if err != nil || int(check.calls.Load()) != 1+tc.repairs || len(agent.steps()) != 1+tc.repairs {
+				t.Fatalf("unexpected replay: %+v, check calls %d, %v", task, check.calls.Load(), err)
+			}
+			if len(events) < 2 || events[0].Kind != tasks.StepCompleted || events[1].Kind != tasks.CheckFailed {
+				t.Fatalf("unexpected event order: %+v", events)
+			}
+			var failure checkFailure
+			if err := json.Unmarshal(events[1].Data, &failure); err != nil || failure.ScopeResult != tc.scope || failure.Report == "" {
+				t.Fatalf("failure event = %+v, %v", failure, err)
+			}
+			switch tc.scope {
+			case scopeOut:
+				if len(events) != 2 || task.Step != 1 || !strings.Contains(task.Reason, "check_failed_out_of_scope: step verify; see "+failure.Log) ||
+					len(failure.Failures) != 1 || !slices.Contains(failure.Failures[0].Tests, "TestProbeAntigravityHelpOnStderr") ||
+					!slices.Contains(failure.Failures[0].Tests, "TestProbeArgv") {
+					t.Fatalf("out-of-scope replay = %+v, %+v, %+v", task, events, failure)
+				}
+			case scopeIn:
+				if len(events) != 5 || events[2].Kind != tasks.FixAttemptStarted || events[3].Kind != tasks.FixAttemptCompleted ||
+					events[4].Kind != tasks.StepCompleted || events[4].Step != 1 {
+					t.Fatalf("repair event order = %+v", events)
+				}
+				approval := soleApproval(t, db)
+				if strings.Contains(string(approval.Subject), "scope_result") || strings.Contains(string(approval.Subject), "TestProbeArgv") {
+					t.Fatalf("structured diagnostics reached approval: %s", approval.Subject)
+				}
+			}
+		})
+	}
 }

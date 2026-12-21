@@ -96,6 +96,19 @@ func TestCompletionInstructionsSurvivePromptAugmentation(t *testing.T) {
 	}
 }
 
+func TestScopedFixPrompt(t *testing.T) {
+	got := ScopedFixPrompt("Original", "an excerpt", []string{"hub/"}, []CheckTestFailure{{Package: "example.org/hub", Tests: []string{"TestA/sub"}}})
+	for _, want := range []string{
+		"Original\n\nThe project check failed. Fix in-scope failures and report any required work outside scope.",
+		`{"touches":["hub/"],"failures":[{"package":"example.org/hub","tests":["TestA/sub"]}]}`,
+		`"an excerpt"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("expected %q in %q", want, got)
+		}
+	}
+}
+
 func TestPromptReadingListAndEvidenceReferences(t *testing.T) {
 	inputs := json.RawMessage(`{"paths":"cmd/\nfile\"name.go","issue":"complete request"}`)
 	evidence := map[string]StepEvidence{

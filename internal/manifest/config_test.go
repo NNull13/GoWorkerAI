@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -108,6 +109,12 @@ func TestValidateRejects(t *testing.T) {
 		{"file system root", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/"} }, CodeInvalidPath},
 		{"relative executable", func(c *configDTO) { c.Executables = map[string]string{"codex": "bin/codex"} }, CodeInvalidPath},
 		{"fake executable", func(c *configDTO) { c.Executables = map[string]string{"fake": "/bin/true"} }, CodeUnknownAdapter},
+		{"unknown check format", func(c *configDTO) {
+			c.Projects["docs"] = Project{Root: "/d", Check: Command{Argv: []string{"make"}, Format: "unknown"}}
+		}, CodeInvalidValue},
+		{"check format without argv", func(c *configDTO) {
+			c.Projects["docs"] = Project{Root: "/d", Check: Command{Format: workflows.CheckFormatGoTest}}
+		}, CodeInvalidValue},
 		{"check timeout without argv", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/d", Check: Command{Timeout: "1m"}} }, CodeInvalidValue},
 		{"empty argument", func(c *configDTO) {
 			c.Projects["docs"] = Project{Root: "/d", Check: Command{Argv: []string{"make", ""}}}
@@ -791,5 +798,28 @@ func TestStepContextSnapshotAndAuthority(t *testing.T) {
 	n.Workflows["fix"].Steps[0].Context.Touches[0] = "changed/"
 	if got := domain.Workflows["fix"].Steps[0].Context.Touches[0]; got != "src/" {
 		t.Fatalf("domain context aliases normalized context: %s", got)
+	}
+}
+
+func TestCheckFormatSnapshotAndAuthority(t *testing.T) {
+	c := validConfig()
+	oldData := mustCanonical(t, c)
+	prior, err := Parse(oldData, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := c.Projects["backend"]
+	project.Check.Format = workflows.CheckFormatGoTest
+	c.Projects["backend"] = project
+	data := mustCanonical(t, c)
+	next, roundTrip, err := ParseSnapshot(data, testAdapters)
+	if err != nil || !bytes.Equal(data, roundTrip) ||
+		!bytes.Contains(data, []byte(`"format":"go_test"`)) || bytes.Contains(oldData, []byte(`"format"`)) ||
+		next.Projects["backend"].Check.Format != workflows.CheckFormatGoTest {
+		t.Fatalf("check format snapshot = %s, %v", roundTrip, err)
+	}
+	if changes := workflows.AuthorityChanges(prior, next); !slices.Contains(changes, "project/backend") ||
+		!slices.Contains(changes, "workflow/fix/backend") {
+		t.Fatalf("check format authority changes = %v", changes)
 	}
 }
