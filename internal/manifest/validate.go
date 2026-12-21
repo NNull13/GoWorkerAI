@@ -718,7 +718,11 @@ func checkText(errs *Errors, path, s string, limit int, singleLine bool) {
 func (p Profile) validateModels(errs *Errors, path string, adapter Adapter) {
 	modelsPath := joinPath(path, "models")
 	if p.Model != nil {
+		before := len(*errs)
 		checkText(errs, joinPath(path, "model"), *p.Model, MaxModelBytes, true)
+		if len(*errs) == before && *p.Model != "" && adapter.ValidModel != nil && !adapter.ValidModel(*p.Model) {
+			errs.add(CodeInvalidValue, joinPath(path, "model"), "adapter %q does not accept model %q", p.Adapter, *p.Model)
+		}
 		if p.Models != nil {
 			errs.add(CodeConflict, path, "model and models are mutually exclusive")
 		}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
@@ -104,6 +105,74 @@ func TestAllModelsExhaustedResumeAtEarliestReset(t *testing.T) {
 	}
 	if got := c.eventCount(t, task.ID, tasks.ModelFallback); got != 2 {
 		t.Fatalf("fallback count = %d", got)
+	}
+}
+
+func TestReversedResetOrderRestartsKeptModelWithPreamble(t *testing.T) {
+	cfg := continueConfig(1, `,"models":["a","b"]`)
+	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	secondReset := now.Add(time.Hour)
+	c := startContinueHub(t, cfg, sequence(
+		fake.Config{QuotaByModel: map[string]agents.QuotaError{"a": {ResumeAt: now.Add(2 * time.Hour)}}},
+		fake.Config{QuotaByModel: map[string]agents.QuotaError{"b": {ResumeAt: secondReset}}},
+		reply(doneReport, "b-new", 10),
+	))
+	task := c.submit(t, "repo")
+	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	if !paused.ResumeAt.Equal(secondReset) {
+		t.Fatalf("paused task = %+v", paused)
+	}
+	c.clock.Advance(time.Hour)
+	c.notify.signal()
+	waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval)
+	calls := c.agent.steps()
+	if len(calls) != 3 || calls[2].Model != "b" || calls[2].Session != "" ||
+		!strings.HasPrefix(calls[2].Prompt, modelFallbackPreamble) {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+func TestModelExhaustionIsSharedAcrossTasks(t *testing.T) {
+	cfg := continueConfig(1, `,"models":["a","b"]`)
+	c := startContinueHub(t, cfg, func(_ string, _ int, step agents.Step) (fake.Config, error) {
+		if step.Model == "a" {
+			return fake.Config{Quota: &agents.QuotaError{Scope: agents.QuotaModel, ResumeAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}}, nil
+		}
+		return reply(doneReport, "b-session", 10), nil
+	})
+	x := c.submit(t, "repo")
+	waitForStatus(t, c.db, x.ID, tasks.AwaitingApproval)
+	y := c.submit(t, "other")
+	waitForStatus(t, c.db, y.ID, tasks.AwaitingApproval)
+	calls := c.agent.steps()
+	if len(calls) != 3 || calls[0].Model != "a" || calls[1].Model != "b" || calls[2].Model != "b" {
+		t.Fatalf("calls = %+v", calls)
+	}
+	events, err := c.db.Events(t.Context(), y.ID, tasks.ModelSelected)
+	if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"skipped":["a"]`) {
+		t.Fatalf("task Y selection = %+v, %v", events, err)
+	}
+}
+
+func TestDefaultModelPauseMarksProviderExhausted(t *testing.T) {
+	cfg := continueConfig(1, `,"models":["a","b"]`)
+	cfg = strings.Replace(cfg, `"profiles":{"dev":`, `"profiles":{"plain":{"adapter":"fake","access":"edit"},"dev":`, 1)
+	cfg = strings.Replace(cfg, `"workflows":{"demo":`, `"workflows":{"plain":{"projects":["repo"],"steps":[{"id":"only","type":"agent","profile":"plain","prompt":"Go."}]},"demo":`, 1)
+	reset := time.Date(2026, 3, 1, 11, 0, 0, 0, time.UTC)
+	c := startContinueHub(t, cfg, sequence(fake.Config{Quota: &agents.QuotaError{ResumeAt: reset}}))
+	task, _, err := c.Submit(t.Context(), storage.Request{Workflow: "plain", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	providers, err := c.Providers(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := providers.Providers[3]
+	if f.Quota.State != "exhausted" || f.Quota.RenewsAt == nil || !f.Quota.RenewsAt.Equal(reset) ||
+		len(f.Models) != 2 || f.Models[0].State != "exhausted" || f.Models[1].State != "exhausted" {
+		t.Fatalf("fake provider = %+v", f)
 	}
 }
 

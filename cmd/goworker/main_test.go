@@ -1957,6 +1957,10 @@ func TestTeamTableGolden(t *testing.T) {
 	if table := cli.FormatTeamTable(resp); !strings.Contains(table, "sonnet > opus (fallback)") {
 		t.Fatalf("missing model list and strategy in %s", table)
 	}
+	resp.Members[0].ModelStrategy = "rotate"
+	if table := cli.FormatTeamTable(resp); !strings.Contains(table, "sonnet, opus (rotate)") {
+		t.Fatalf("missing rotate model list in %s", table)
+	}
 }
 
 func TestTeamCommandAndAgentTeamOutput(t *testing.T) {

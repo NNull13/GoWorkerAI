@@ -95,8 +95,16 @@ type modelFallback struct {
 	ResumeAt time.Time `json:"resume_at"`
 }
 
+type stepProfile struct {
+	step    int
+	profile string
+}
+
 type modelRun struct {
-	chosen map[int]string
+	chosen map[stepProfile]string
+	// refusedBefore marks steps that already changed models in an earlier
+	// attempt, until the first invocation of this run consumes the mark.
+	refusedBefore map[stepProfile]bool
 }
 
 func (r *modelRun) restore(ctx context.Context, db storage.Store, task tasks.Task) error {
@@ -107,15 +115,29 @@ func (r *modelRun) restore(ctx context.Context, db storage.Store, task tasks.Tas
 	if err != nil {
 		return err
 	}
-	r.chosen = make(map[int]string)
+	r.chosen = make(map[stepProfile]string)
+	r.refusedBefore = make(map[stepProfile]bool)
 	for _, event := range events {
-		var choice struct{ Model, To string }
+		var choice struct{ Profile, Model, To string }
 		if err := json.Unmarshal(event.Data, &choice); err != nil {
 			return err
 		}
-		r.chosen[event.Step] = cmp.Or(choice.To, choice.Model)
+		key := stepProfile{event.Step, choice.Profile}
+		r.chosen[key] = cmp.Or(choice.To, choice.Model)
+		if event.Kind == tasks.ModelFallback {
+			r.refusedBefore[key] = true
+		}
 	}
 	return nil
+}
+
+// remembered returns the model chosen earlier for the step and profile, or ""
+// when it is unknown or no longer listed by the profile.
+func (r *modelRun) remembered(key stepProfile, models []string) string {
+	if model := r.chosen[key]; slices.Contains(models, model) {
+		return model
+	}
+	return ""
 }
 
 // chooseModel selects a model once for a task step and replaces it on quota.
@@ -134,10 +156,19 @@ func (h *Hub) chooseModel(ctx context.Context, task tasks.Task, profile workflow
 			windows[key] = window
 		}
 	}
-	sticky := run.chosen[stream.index]
+	key := stepProfile{stream.index, profile.ID}
+	sticky := run.remembered(key, profile.Models)
 	stickyQuota := quotaFor(windows, profile.Adapter, sticky)
 	if sticky != "" && stickyQuota.end.IsZero() {
 		stream.model = sticky
+		// The worktree holds partial work from a refused model. If the kept
+		// model has no conversation of its own, restart it with the preamble.
+		if run.refusedBefore[key] {
+			delete(run.refusedBefore, key)
+			if ref := stream.attempt.resume; ref.id == "" || ref.profile != profile.ID+"/"+sticky {
+				stream.modelFallback = true
+			}
+		}
 		return nil
 	}
 
@@ -183,7 +214,8 @@ func (h *Hub) chooseModel(ctx context.Context, task tasks.Task, profile workflow
 			return err
 		}
 	}
-	run.chosen[stream.index], stream.model = chosen, chosen
+	run.chosen[key], stream.model = chosen, chosen
+	delete(run.refusedBefore, key)
 	return nil
 }
 

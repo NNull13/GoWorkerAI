@@ -65,11 +65,8 @@ func (h *Hub) projectProviderQuotas(ctx context.Context, now time.Time, provider
 		windows = make(map[quotaKey]quotaWindow)
 	}
 	for _, q := range quotas {
-		// A single-model pause with an unnamed default cannot be attributed
-		// to any configured model. Explicit provider limits are in windows.
-		if q.Model == "" && len(models[q.Provider]) > 0 {
-			continue
-		}
+		// A pause with an unnamed model came from a profile on the adapter's
+		// default model, so it marks the whole provider.
 		key := quotaKey{q.Provider, q.Model}
 		if q.RenewsAt.After(windows[key].end) {
 			windows[key] = quotaWindow{start: q.ExhaustedAt, end: q.RenewsAt, reason: q.Reason}

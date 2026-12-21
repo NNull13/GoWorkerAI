@@ -137,7 +137,7 @@ CREATE TABLE step_usage (
 	member         TEXT    NOT NULL DEFAULT '',
 	profile        TEXT    NOT NULL CHECK (profile <> ''),
 	provider       TEXT    NOT NULL CHECK (provider <> ''),
-model          TEXT    NOT NULL DEFAULT '',
+	model          TEXT    NOT NULL DEFAULT '',
 	started_at     INTEGER NOT NULL,
 	duration_ms    INTEGER NOT NULL CHECK (duration_ms >= 0),
 	tokens_in      INTEGER CHECK (tokens_in >= 0),

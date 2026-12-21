@@ -153,7 +153,7 @@ func TestProvidersQuotaFresh(t *testing.T) {
 	}
 }
 
-func TestProviderQuotaWithNamedModelsAndAnUnattributedPause(t *testing.T) {
+func TestProviderQuotaWithNamedModelsAndADefaultModelPause(t *testing.T) {
 	now := time.Now().UTC()
 	db := &quotaStore{Store: openTestStore(t), rows: []storage.ProviderQuota{
 		{Provider: "fake", ExhaustedAt: now, RenewsAt: now.Add(time.Hour), Reason: "provider_limit"},
@@ -164,7 +164,7 @@ func TestProviderQuotaWithNamedModelsAndAnUnattributedPause(t *testing.T) {
 	for _, test := range []struct {
 		scope string
 		want  string
-	}{{agents.QuotaModel, "available"}, {agents.QuotaProvider, "exhausted"}} {
+	}{{agents.QuotaModel, "exhausted"}, {agents.QuotaProvider, "exhausted"}} {
 		h.markModelQuota("fake", "a", &agents.QuotaError{Scope: test.scope, ResumeAt: now.Add(time.Hour)})
 		report, err := h.Providers(t.Context(), false)
 		if err != nil {
