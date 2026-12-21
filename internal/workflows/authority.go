@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Authority returns the digest of the permissions and gates for one workflow
@@ -68,6 +69,13 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 			}
 			fields = append(fields, profileAuthority(profile))
 		}
+		if step.Role != "" {
+			role, ok := roleAuthority(cat, step)
+			if !ok {
+				return "", false
+			}
+			fields = append(fields, role)
+		}
 	}
 	data, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(data)), true
@@ -111,6 +119,37 @@ func profileAuthority(p Profile) []any {
 		fields = append(fields, p.Skills)
 	}
 	return fields
+}
+
+func roleAuthority(cat Catalog, step Step) (any, bool) {
+	// These fields define the canonical bytes of a role step's authority.
+	type memberAuthority struct {
+		Name      string `json:"name"`
+		Profile   string `json:"profile"`
+		Authority []any  `json:"authority"`
+	}
+	var members []memberAuthority
+	for name, member := range cat.Team {
+		if member.Role != step.Role {
+			continue
+		}
+		profile, ok := cat.Profiles[member.Profile]
+		if !ok {
+			return nil, false
+		}
+		members = append(members, memberAuthority{name, member.Profile, profileAuthority(profile)})
+	}
+	if len(members) == 0 {
+		return nil, false
+	}
+	slices.SortFunc(members, func(a, b memberAuthority) int {
+		return strings.Compare(a.Name, b.Name)
+	})
+	return struct {
+		Role          string            `json:"role"`
+		CrossProvider bool              `json:"cross_provider"`
+		Members       []memberAuthority `json:"members"`
+	}{step.Role, step.CrossProvider, members}, true
 }
 
 // AuthorityChanges lists new or changed project, profile, and workflow authority.

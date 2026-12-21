@@ -30,7 +30,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `max_slots` | no | Global dispatch slot limit, from 1 to 64. Defaults to 1. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
-| `team` | no | Optional map from member name to `{profile, role, description, max_parallel}`. A non-empty team needs a member with a configured `task.submit` grant. |
+| `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. A non-empty team needs a member with a configured `task.submit` grant. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `approvals` | no | `timeout` for pending approvals. Default: `24h`. |
 
@@ -199,7 +199,7 @@ The macOS sandbox restricts writes to the workspace (except in `read_only`), a p
 
 ### Team
 
-The optional `team` section maps member names to profiles and roles. The revision snapshot stores the roster for `goworker team` and `GET /team`. Team membership grants no permissions and is outside the workflow authority hash.
+The optional `team` section maps member names to profiles and roles. The revision snapshot stores the roster for `goworker team` and `GET /team`. For each role step, workflow authority includes the role, its `cross_provider` flag, and each matching member's name, profile reference, and profile authority in member name order. Member descriptions and `max_parallel` are excluded from the authority hash, as are members of roles the workflow does not use.
 
 - Member names must match `^[a-z][a-z0-9-]{0,31}$`.
 - `profile` must reference a profile defined in `profiles`. Two members may share the same profile.
@@ -483,7 +483,7 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, fix attempt limits, revision limits, and approval timeout. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, role step settings and matching members, evidence references, fix attempt limits, revision limits, and approval timeout. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a first publication or a newly added project, the comparison starts from the default of 1. Review the reported entries `dispatch/max_slots` and `dispatch/project/<id>` before confirming.

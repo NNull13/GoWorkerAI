@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Included each role step's team members, profile authority, and `cross_provider` setting in workflow authority. Changes to this authority require confirmation on `config apply` and supersede stale approvals when approval is attempted.
 - Added implicit checks on edit-capable agent steps with `check: true`. They use the existing repair flow and appear in approval evidence and desktop task progress.
 - Added manifest validation for agent roles, cross-provider review, and per-member `max_parallel`. Required a configured `task.submit` grant on at least one member of every non-empty team.
 - Fixed `goworker config apply` and tasks pinned to a revision published before the coordinator rule failing with `REQUIRED at team`; the rule now applies only to new publications.
