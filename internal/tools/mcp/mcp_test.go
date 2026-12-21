@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -92,5 +94,36 @@ func TestMissingExposedTool(t *testing.T) {
 	_, _, err := r.Run(context.Background(), "task", workflows.Tool{Command: path, Expose: []string{"absent"}}, "absent", json.RawMessage(`{}`))
 	if err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("error: %v", err)
+	}
+}
+
+func TestReadLineBoundsMessage(t *testing.T) {
+	fits := strings.Repeat("x", maxResponseLine-1) + "\n"
+	line, err := readLine(bufio.NewReader(strings.NewReader(fits + "next\n")))
+	if err != nil || len(line) != maxResponseLine {
+		t.Fatalf("message at the limit: len %d, %v", len(line), err)
+	}
+	_, err = readLine(bufio.NewReader(strings.NewReader(fits[:len(fits)-1] + "xx\n")))
+	if !errors.Is(err, errResponseTooLarge) {
+		t.Fatalf("message over the limit: %v", err)
+	}
+	_, err = readLine(bufio.NewReader(strings.NewReader(strings.Repeat("x", maxResponseLine+1))))
+	if !errors.Is(err, errResponseTooLarge) {
+		t.Fatalf("unterminated message over the limit: %v", err)
+	}
+}
+
+func TestCallRejectsOversizedResponse(t *testing.T) {
+	inR, inW := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, inR) }()
+	outR, outW := io.Pipe()
+	defer outW.Close()
+	go func() { _, _ = outW.Write([]byte(strings.Repeat("x", maxResponseLine+64<<10))) }()
+	s := &server{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var result json.RawMessage
+	if err := s.call(ctx, "tools/list", map[string]any{}, &result); !errors.Is(err, errResponseTooLarge) {
+		t.Fatalf("call error = %v, want errResponseTooLarge", err)
 	}
 }
