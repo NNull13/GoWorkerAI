@@ -3,6 +3,7 @@ package manifest
 import (
 	"bytes"
 	"errors"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"reflect"
 	"strings"
 	"testing"
@@ -369,5 +370,354 @@ func TestCanonicalDispatchLimits(t *testing.T) {
 	}
 	if !reflect.DeepEqual(parsed, c.normalized()) || !bytes.Equal(mustCanonical(t, parsed), data) {
 		t.Fatalf("dispatch limits did not round trip: %s", data)
+	}
+}
+
+func TestProfileLimits(t *testing.T) {
+	turnAdapters := append(Adapters{}, testAdapters...)
+	for i := range turnAdapters {
+		if turnAdapters[i].Name == adapterCodex {
+			turnAdapters[i].MaxTurns = true
+		}
+	}
+	for _, tt := range []struct {
+		name, field string
+		adapters    Adapters
+		code, key   string
+	}{
+		{"turns valid", `"max_turns": 40`, turnAdapters, "", ""},
+		{"turns zero", `"max_turns": 0`, turnAdapters, CodeInvalidValue, "max_turns"},
+		{"turns too many", `"max_turns": 501`, turnAdapters, CodeInvalidValue, "max_turns"},
+		{"turns unsupported", `"max_turns": 40`, testAdapters, CodeUnsupported, "max_turns"},
+		{"output valid", `"max_output_bytes": 1048576`, testAdapters, "", ""},
+		{"output too small", `"max_output_bytes": 1023`, testAdapters, CodeInvalidValue, "max_output_bytes"},
+		{"output too large", `"max_output_bytes": 16777217`, testAdapters, CodeInvalidValue, "max_output_bytes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := strings.Replace(specJSON, `"adapter": "codex",`, `"adapter": "codex", `+tt.field+`,`, 1)
+			cat, _, err := ParseSnapshot([]byte(data), tt.adapters)
+			if tt.code == "" {
+				p := cat.Profiles["senior-dev"]
+				if err != nil || (p.MaxTurns != 40 && p.MaxOutputBytes != 1048576) {
+					t.Fatalf("profile = %+v, %v", p, err)
+				}
+				return
+			}
+			if problems, ok := err.(Errors); ok {
+				for _, problem := range problems {
+					if problem.Path == "profiles.senior-dev."+tt.key && problem.Code == tt.code {
+						return
+					}
+				}
+			}
+			t.Fatalf("error = %v, want %s at profiles.senior-dev.%s", err, tt.code, tt.key)
+		})
+	}
+}
+
+func TestContinuationProfileLimits(t *testing.T) {
+	supported := continuationAdapters()
+	for _, tc := range []struct {
+		name, field string
+		adapters    Adapters
+		want        string
+	}{
+		{"negative", `"max_continues": -1`, supported, CodeInvalidValue},
+		{"above maximum", `"max_continues": 5`, supported, CodeInvalidValue},
+		{"unsupported", `"max_continues": 1`, testAdapters, CodeUnsupported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := strings.Replace(specJSON, `"adapter": "codex",`, `"adapter": "codex", `+tc.field+`,`, 1)
+			_, _, err := ParseSnapshot([]byte(data), tc.adapters)
+			problems, ok := err.(Errors)
+			if ok {
+				for _, p := range problems {
+					if p.Path == "profiles.senior-dev.max_continues" && p.Code == tc.want {
+						return
+					}
+				}
+			}
+			t.Fatalf("error = %v, want %s", err, tc.want)
+		})
+	}
+}
+
+func continuationAdapters() Adapters {
+	adapters := append(Adapters{}, testAdapters...)
+	for i := range adapters {
+		if adapters[i].Name == adapterCodex {
+			adapters[i].StepContinuation = true
+		}
+	}
+	return adapters
+}
+
+const continuationStatus = `{"name":"status","type":"string","required":true,"max_bytes":10,"enum":["done","incomplete"]}`
+
+func continuationManifest(limit string, fields string) string {
+	data := specJSON
+	if limit != "" {
+		data = strings.Replace(data, `"adapter": "codex",`, `"adapter": "codex", "max_continues": `+limit+",", 1)
+	}
+	if fields != "" {
+		data = strings.Replace(data, `"profile": "senior-dev"`, `"profile": "senior-dev", "output":{"fields":[`+fields+`]}`, 1)
+	}
+	return data
+}
+
+func TestContinuationSnapshotAndAuthority(t *testing.T) {
+	var baseline, authority string
+	for _, tc := range []struct {
+		limit string
+		want  int
+	}{{"", 0}, {"0", 0}, {"1", 1}, {"4", 4}} {
+		cat, snapshot, err := ParseSnapshot([]byte(continuationManifest(tc.limit, continuationStatus)), continuationAdapters())
+		if err != nil || cat.Profiles["senior-dev"].MaxContinues != tc.want {
+			t.Fatalf("limit %q: profile = %+v, err = %v", tc.limit, cat.Profiles["senior-dev"], err)
+		}
+		hash, ok := workflows.Authority(cat, "backend", "fix")
+		if !ok {
+			t.Fatal("missing workflow authority")
+		}
+		switch tc.limit {
+		case "":
+			baseline, authority = string(snapshot), hash
+			if strings.Contains(baseline, "max_continues") {
+				t.Fatalf("default limit present in %s", snapshot)
+			}
+		case "0":
+			if string(snapshot) != baseline || hash != authority {
+				t.Fatal("explicit zero changed snapshot or authority")
+			}
+		default:
+			if !strings.Contains(string(snapshot), "max_continues") || hash == authority {
+				t.Fatalf("limit %s missing from snapshot or authority", tc.limit)
+			}
+			authority = hash
+		}
+	}
+}
+
+func TestContinuationStepValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, limit, fields, workflowFresh, stepFresh, want string
+	}{
+		{name: "valid", limit: "1", fields: continuationStatus},
+		{name: "reversed enum", limit: "1", fields: strings.Replace(continuationStatus, `"done","incomplete"`, `"incomplete","done"`, 1)},
+		{name: "disabled", limit: "0", workflowFresh: "true"},
+		{name: "missing output", limit: "1", want: "output.fields"},
+		{name: "missing status", limit: "1", fields: `{"name":"summary","type":"string","max_bytes":20}`, want: "output.fields"},
+		{name: "wrong type", limit: "1", fields: strings.Replace(continuationStatus, "string", "boolean", 1), want: "output.fields"},
+		{name: "optional status", limit: "1", fields: strings.Replace(continuationStatus, "true", "false", 1), want: "output.fields"},
+		{name: "wrong size", limit: "1", fields: strings.Replace(continuationStatus, "10", "11", 1), want: "output.fields"},
+		{name: "missing enum member", limit: "1", fields: strings.Replace(continuationStatus, `,"incomplete"`, "", 1), want: "output.fields"},
+		{name: "extra enum member", limit: "1", fields: strings.Replace(continuationStatus, `"incomplete"`, `"incomplete","extra"`, 1), want: "output.fields"},
+		{name: "workflow fresh", limit: "1", fields: continuationStatus, workflowFresh: "true", want: "fresh_session"},
+		{name: "workflow fresh with step false", limit: "1", fields: continuationStatus, workflowFresh: "true", stepFresh: "false", want: "fresh_session"},
+		{name: "step fresh", limit: "1", fields: continuationStatus, workflowFresh: "false", stepFresh: "true", want: "fresh_session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := continuationManifest(tc.limit, tc.fields)
+			if tc.workflowFresh != "" {
+				data = strings.Replace(data, `"fix": {`, `"fix": {"fresh_session":`+tc.workflowFresh+",", 1)
+			}
+			if tc.stepFresh != "" {
+				data = strings.Replace(data, `"profile": "senior-dev"`, `"profile": "senior-dev","fresh_session":`+tc.stepFresh, 1)
+			}
+			_, _, err := ParseSnapshot([]byte(data), continuationAdapters())
+			if tc.want == "" && err == nil {
+				return
+			}
+			if problems, ok := err.(Errors); ok && tc.want != "" {
+				for _, p := range problems {
+					if p.Code == CodeInvalidValue && p.Path == "workflows.fix.steps[0]."+tc.want {
+						return
+					}
+				}
+			}
+			t.Fatalf("error = %v, want invalid field %q", err, tc.want)
+		})
+	}
+}
+
+func TestContinuationPromptFromManifest(t *testing.T) {
+	const summary = `{"name":"summary","type":"string","required":true,"max_bytes":100}`
+	for _, limit := range []string{"0", "1"} {
+		cat, _, err := ParseSnapshot([]byte(continuationManifest(limit, continuationStatus+","+summary)), continuationAdapters())
+		if err != nil {
+			t.Fatal(err)
+		}
+		step := cat.Workflows["fix"].Steps[0]
+		prompt := workflows.Prompt("Implement the requested change.", step, nil, nil, "")
+		if got := strings.Contains(prompt, `{"status":"incomplete"}`); got != (limit == "1") {
+			t.Fatalf("limit %s: prompt = %s", limit, prompt)
+		}
+	}
+}
+
+func TestMaxRevisions(t *testing.T) {
+	for _, tt := range []struct {
+		name, field, insertAfter, path, code, message string
+	}{
+		{"zero", "0", `"id": "review"`, "steps[2]", CodeInvalidValue, "from 1 to 5"},
+		{"too many", "6", `"id": "review"`, "steps[2]", CodeInvalidValue, "from 1 to 5"},
+		{"fraction", "1.5", `"id": "review"`, "steps[2]", CodeInvalidType, "integer"},
+		{"agent step", "1", `"id": "implement"`, "steps[0]", CodeInvalidValue, "only valid on an approval step"},
+		{"check step", "1", `"id": "test"`, "steps[1]", CodeInvalidValue, "only valid on an approval step"},
+		{"valid", "5", `"id": "review"`, "", "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := strings.Replace(specJSON, tt.insertAfter, tt.insertAfter+`, "max_revisions": `+tt.field, 1)
+			cat, _, err := ParseSnapshot([]byte(data), testAdapters)
+			if tt.code == "" {
+				if err != nil || cat.Workflows["fix"].Steps[2].MaxRevisions != 5 {
+					t.Fatalf("catalog = %+v, %v", cat, err)
+				}
+				return
+			}
+			if problems, ok := err.(Errors); ok {
+				for _, problem := range problems {
+					if problem.Path == "workflows.fix."+tt.path+".max_revisions" &&
+						problem.Code == tt.code && strings.Contains(problem.Message, tt.message) {
+						return
+					}
+				}
+			}
+			t.Fatalf("error = %v, want %s at %s containing %q", err, tt.code, tt.path, tt.message)
+		})
+	}
+}
+
+func TestMaxRevisionsDefaultsToUnset(t *testing.T) {
+	cat, _, err := ParseSnapshot([]byte(specJSON), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step := cat.Workflows["fix"].Steps[2]; step.MaxRevisions != 0 || step.RevisionLimit() != 2 {
+		t.Fatalf("approval step = %+v", step)
+	}
+}
+
+func TestMaxRevisionsYAML(t *testing.T) {
+	manifest := strings.Replace(specYAML, "of: [implement, test]}", "of: [implement, test], max_revisions: 3}", 1)
+	path := writeFile(t, t.TempDir(), "valid.yaml", manifest)
+	snapshot, err := LoadSnapshot(path, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := Parse(snapshot, testAdapters)
+	if err != nil || cat.Workflows["fix"].Steps[2].RevisionLimit() != 3 {
+		t.Fatalf("catalog = %+v, %v", cat, err)
+	}
+}
+
+func TestFreshSessionManifest(t *testing.T) {
+	data := strings.Replace(specJSON, `"id": "implement"`, `"id": "implement", "fresh_session": true`, 1)
+	data = strings.Replace(data, `"workflows": {"fix": {`, `"workflows": {"fix": {"fresh_session": true,`, 1)
+	cat, _, err := ParseSnapshot([]byte(data), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := cat.Workflows["fix"]
+	if !w.FreshSession || !w.Steps[0].FreshSession {
+		t.Fatalf("workflow = %+v", w)
+	}
+	for _, tc := range []struct{ id, path string }{{"test", "steps[1]"}, {"review", "steps[2]"}} {
+		data := strings.Replace(specJSON, `"id": "`+tc.id+`"`, `"id": "`+tc.id+`", "fresh_session": false`, 1)
+		_, _, err := ParseSnapshot([]byte(data), testAdapters)
+		found := false
+		if problems, ok := err.(Errors); ok {
+			for _, p := range problems {
+				if p.Path == "workflows.fix."+tc.path+".fresh_session" && p.Code == CodeInvalidValue {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: %v", tc.id, err)
+		}
+	}
+}
+
+const outputFields = `"output": {"fields": [
+	{"name": "verdict", "type": "string", "required": true, "max_bytes": 16, "enum": ["ok", "fail"]},
+	{"name": "issues", "type": "integer"}
+], "max_bytes": 2048}`
+
+func withOutput(after, output string) string {
+	return strings.Replace(specJSON, after, after+`, `+output, 1)
+}
+
+func TestOutputValid(t *testing.T) {
+	cat, _, err := ParseSnapshot([]byte(withOutput(`"id": "implement"`, outputFields)), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := cat.Workflows["fix"].Steps[0].Output
+	if out == nil || out.MaxBytes != 2048 || len(out.Fields) != 2 || out.Fields[0].Name != "verdict" ||
+		!out.Fields[0].Required || out.Fields[0].MaxBytes != 16 || out.Fields[1].Type != "integer" {
+		t.Fatalf("output = %+v", out)
+	}
+	if other := cat.Workflows["fix"].Steps[1].Output; other != nil {
+		t.Fatalf("check step output = %+v", other)
+	}
+}
+
+func TestOutputYAML(t *testing.T) {
+	manifest := strings.Replace(specYAML, "profile: senior-dev}",
+		"profile: senior-dev, output: {fields: [{name: verdict, type: string, max_bytes: 8}]}}", 1)
+	path := writeFile(t, t.TempDir(), "valid.yaml", manifest)
+	snapshot, err := LoadSnapshot(path, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := Parse(snapshot, testAdapters)
+	if out := cat.Workflows["fix"].Steps[0].Output; err != nil || out == nil || out.Limit() != 16384 {
+		t.Fatalf("output = %+v, %v", out, err)
+	}
+}
+
+func TestOutputErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name, after, output, path, code, message string
+	}{
+		{"bad type", `"id": "implement"`, `"output": {"fields": [{"name": "a", "type": "float"}]}`,
+			"steps[0].output.fields[0].type", CodeInvalidValue, "unknown input type"},
+		{"missing type", `"id": "implement"`, `"output": {"fields": [{"name": "a"}]}`,
+			"steps[0].output.fields[0].type", CodeRequired, "type is required"},
+		{"string without max_bytes", `"id": "implement"`, `"output": {"fields": [{"name": "a", "type": "string"}]}`,
+			"steps[0].output.fields[0].max_bytes", CodeRequired, "max_bytes"},
+		{"duplicate field", `"id": "implement"`, `"output": {"fields": [{"name": "a", "type": "boolean"}, {"name": "a", "type": "boolean"}]}`,
+			"steps[0].output.fields[1].name", CodeInvalidValue, "more than once"},
+		{"no fields", `"id": "implement"`, `"output": {}`,
+			"steps[0].output.fields", CodeRequired, "at least one field"},
+		{"check step", `"id": "test"`, outputFields,
+			"steps[1].output", CodeInvalidValue, "only valid on an agent step"},
+		{"approval step", `"id": "review"`, outputFields,
+			"steps[2].output", CodeInvalidValue, "only valid on an agent step"},
+		{"max_bytes over limit", `"id": "implement"`, `"output": {"fields": [{"name": "a", "type": "boolean"}], "max_bytes": 65537}`,
+			"steps[0].output.max_bytes", CodeTooLarge, "65536"},
+		{"negative max_bytes", `"id": "implement"`, `"output": {"fields": [{"name": "a", "type": "boolean"}], "max_bytes": -1}`,
+			"steps[0].output.max_bytes", CodeTooLarge, "65536"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := ParseSnapshot([]byte(withOutput(tt.after, tt.output)), testAdapters)
+			if problems, ok := err.(Errors); ok {
+				for _, problem := range problems {
+					if problem.Path == "workflows.fix."+tt.path && problem.Code == tt.code &&
+						strings.Contains(problem.Message, tt.message) {
+						return
+					}
+				}
+			}
+			t.Fatalf("error = %v, want %s at %s containing %q", err, tt.code, tt.path, tt.message)
+		})
+	}
+}
+
+func TestOutputMaxBytesAtLimit(t *testing.T) {
+	data := withOutput(`"id": "implement"`, `"output": {"fields": [{"name": "a", "type": "boolean"}], "max_bytes": 65536}`)
+	if _, _, err := ParseSnapshot([]byte(data), testAdapters); err != nil {
+		t.Fatal(err)
 	}
 }
