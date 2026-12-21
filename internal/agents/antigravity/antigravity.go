@@ -204,11 +204,15 @@ func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event))
 	res.SessionID = p.session
 	res.Message = process.Clip(p.message, process.TailLimit)
 	res.Usage = p.usage
-	res.Output = process.Clip(p.message+"\n"+p.failure+"\n"+stderr, process.OutputLimit)
+	output := p.message + "\n" + p.failure + "\n" + stderr
+	if p.providerError != "" {
+		output += "\n" + p.providerError
+	}
+	res.Output = process.Clip(output, process.OutputLimit)
 	if e = agents.FromProcess(o.Err()); e != nil {
 		return res, e
 	}
-	if q := quota(p.failure+"\n"+stderr, time.Now()); q != nil {
+	if q := p.quotaError(stderr, time.Now()); q != nil {
 		return res, q
 	}
 	if p.failure != "" {

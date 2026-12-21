@@ -482,3 +482,36 @@ func TestRejectsInvalidResumeIDBeforeLaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageLimitResult(t *testing.T) {
+	for _, tc := range []struct {
+		name, result string
+		exit         int
+		want         time.Time
+		ok           bool
+	}{
+		{"unix reset", `{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|1797811200"}`, 1, time.Unix(1797811200, 0), false},
+		{"sentinel without error flag", `{"type":"result","subtype":"success","result":"Claude AI usage limit reached|1797811200"}`, 0, time.Unix(1797811200, 0), false},
+		{"without reset", `{"type":"result","subtype":"success","is_error":true,"result":"USAGE LIMIT reached"}`, 0, time.Time{}, false},
+		{"invalid reset", `{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|unknown"}`, 1, time.Time{}, false},
+		{"normal result text", `{"type":"result","subtype":"success","result":"I documented the usage limit."}`, 0, time.Time{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := script(t, emit(tc.exit, tc.result))
+			_, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+			if tc.ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var quota *agents.QuotaError
+			if !errors.Is(err, agents.ErrQuota) || !errors.As(err, &quota) {
+				t.Fatalf("want quota error, got %v", err)
+			}
+			if !quota.ResumeAt.Equal(tc.want) {
+				t.Fatalf("resume at %v, want %v", quota.ResumeAt, tc.want)
+			}
+		})
+	}
+}

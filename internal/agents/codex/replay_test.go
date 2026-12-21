@@ -4,6 +4,7 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,6 +41,7 @@ func TestReplayFixtures(t *testing.T) {
 		exit    int
 		session string
 		failure string // text that must reach Result.Output
+		quota   bool
 		kinds   map[agents.EventKind]int
 		message string       // final message, success runs only
 		usage   agents.Usage // zero for failed runs
@@ -48,11 +50,13 @@ func TestReplayFixtures(t *testing.T) {
 		{
 			name: "edit-usage-limit", exit: 1, session: "01a29116-d32f-7c53-8c0e-39f79efdba23",
 			failure: usageLimit + " Upgrade to Pro",
+			quota:   true,
 			kinds:   map[agents.EventKind]int{agents.EventSession: 1, agents.EventError: 2},
 		},
 		{
 			name: "readonly-usage-limit", exit: 1, session: "01a29116-fe3b-7773-b8c3-667272a09cdd",
 			failure: "try again at <RESET_TIME>",
+			quota:   true,
 			kinds:   map[agents.EventKind]int{agents.EventSession: 1, agents.EventError: 2},
 		},
 		{
@@ -118,7 +122,12 @@ func TestReplayFixtures(t *testing.T) {
 						results = append(results, e)
 					}
 				})
-			if err != nil {
+			if tc.quota {
+				var quota *agents.QuotaError
+				if !errors.As(err, &quota) || !quota.ResumeAt.IsZero() {
+					t.Fatalf("want quota error with redacted reset time, got %v", err)
+				}
+			} else if err != nil {
 				t.Fatalf("err = %v", err)
 			}
 			if res.ExitCode != tc.exit || res.SessionID != tc.session {

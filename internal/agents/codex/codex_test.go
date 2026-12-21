@@ -397,3 +397,53 @@ func TestRejectsInvalidResumeIDBeforeLaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageLimitStream(t *testing.T) {
+	const message = "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 21st, 2026 12:26 AM."
+	const first = `{"type":"error","message":"` + message + `"}`
+	const failed = `{"type":"turn.failed","error":{"message":"` + message + `"}}`
+	reset := time.Date(2026, time.December, 21, 0, 26, 0, 0, time.Local)
+	for _, tc := range []struct {
+		name, stream string
+		want         time.Time
+		recovered    bool
+	}{
+		{"full stream", first + "\n" + failed, reset, false},
+		{"error only", first, reset, false},
+		{"turn failed only", failed, reset, false},
+		{"without reset", `{"type":"turn.failed","error":{"message":"USAGE LIMIT reached"}}`, time.Time{}, false},
+		{"invalid date", strings.ReplaceAll(failed, "Dec 21st", "Feb 31st"), time.Time{}, false},
+		{"follow-up without reset", first + "\n" + `{"type":"turn.failed"}`, reset, false},
+		{"recovered turn", first + "\n" + `{"type":"turn.completed"}`, time.Time{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := filepath.Join(t.TempDir(), "codex")
+			exit := "1"
+			if tc.recovered {
+				exit = "0"
+			}
+			body := "#!/bin/sh\ncat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit " + exit + "\n"
+			if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			a, err := New(exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+			if tc.recovered {
+				if err != nil || res.ExitCode != 0 {
+					t.Fatalf("recovered turn: exit=%d, err=%v", res.ExitCode, err)
+				}
+				return
+			}
+			var quota *agents.QuotaError
+			if res.ExitCode != 1 || !errors.Is(err, agents.ErrQuota) || !errors.As(err, &quota) {
+				t.Fatalf("exit=%d, want quota error, got %v", res.ExitCode, err)
+			}
+			if !quota.ResumeAt.Equal(tc.want) {
+				t.Fatalf("resume at %v, want %v", quota.ResumeAt, tc.want)
+			}
+		})
+	}
+}

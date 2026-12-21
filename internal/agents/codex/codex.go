@@ -107,7 +107,11 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	res.SessionID = p.session
 	res.Usage = p.usage
 	res.Output = summary(p, errs, o.Status())
-	if err = agents.FromProcess(o.Err()); err == nil && res.ExitCode == 0 && !p.ok() {
+	err = agents.FromProcess(o.Err())
+	if err == nil && p.quota != nil {
+		return res, p.quota
+	}
+	if err == nil && res.ExitCode == 0 && !p.ok() {
 		err = ErrIncomplete
 	}
 	return res, err
