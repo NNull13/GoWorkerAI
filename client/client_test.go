@@ -19,7 +19,8 @@ import (
 
 func TestEndpoints(t *testing.T) {
 	const revision = `{"id":"rev1","data":"e30="}`
-	const task = `{"id":"t_0001","seq":1,"revision":"rev1","workflow":"plan","project":"demo","inputs":{"active":true},"status":"queued","step":0,"attempt_id":"a1","reason":"example","deduplicated":true}`
+	const task = `{"id":"t_0001","seq":1,"revision":"rev1","workflow":"plan","project":"demo","inputs":{"active":true},"status":"queued","step":0,"attempt_id":"a1","reason":"example","deduplicated":true,"source":"agent","parent_id":"t_0000"}`
+	const taskDetail = `{"id":"t_0000","seq":0,"revision":"rev1","workflow":"plan","project":"demo","inputs":{},"status":"running","step":0,"steps":[{"step":0,"step_id":"plan","profile":"lead","provider":"fake","duration_ms":5,"tokens_in":10,"tokens_out":2,"tokens_cached":8,"cost_micro_usd":null}],"deduplicated":false,"source":"operator","children":["t_0001"]}`
 	const event = `{"seq":1,"task_id":"t_0001","kind":"submitted","step":0,"data":{"action":"queue"},"at":"2026-12-19T12:00:00Z"}`
 	const approval = `{"id":"ap1","task_id":"t_0001","attempt_id":"a1","step":2,"hash":"full-hash","subject":{"step":2},"state":"pending","expires":"2026-12-19T12:00:00Z"}`
 
@@ -44,6 +45,10 @@ func TestEndpoints(t *testing.T) {
 		{"get task", http.MethodGet, "/tasks/t_0001", "", task,
 			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
 				return c.GetTask(ctx, "t_0001")
+			})},
+		{"get parent task", http.MethodGet, "/tasks/t_0000", "", taskDetail,
+			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
+				return c.GetTask(ctx, "t_0000")
 			})},
 		{"task events", http.MethodGet, "/tasks/t_0001/events", "", "[" + event + "]",
 			asAny(func(c *client.Client, ctx context.Context) ([]client.Event, error) {

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -21,6 +22,42 @@ type Tool struct {
 	ProtocolVersion string            `json:"protocol_version,omitempty"`
 	Mode            string            `json:"mode,omitempty"`
 	Expose          []string          `json:"expose,omitempty"`
+	// Workflows lists the workflows the task.submit hub tool may launch.
+	// Without it task.submit is refused.
+	Workflows []string `json:"workflows,omitempty"`
+	// MaxChildren limits the tasks one parent may launch with task.submit.
+	// Zero means DefaultMaxChildren.
+	MaxChildren int `json:"max_children,omitempty"`
+}
+
+// TaskSubmitTool names the hub tool that lets a granted agent queue tasks.
+const TaskSubmitTool = "task.submit"
+
+// DefaultMaxChildren is the number of tasks one parent may launch when the
+// task.submit definition does not set max_children.
+const DefaultMaxChildren = 3
+
+// ChildLimit returns the number of tasks one parent may launch through t.
+func (t Tool) ChildLimit() int {
+	if t.MaxChildren > 0 {
+		return t.MaxChildren
+	}
+	return DefaultMaxChildren
+}
+
+// SubmitGrant returns the task.submit definition when profile holds the grant
+// and the definition lists workflows it may launch.
+func (c Catalog) SubmitGrant(profile string) (Tool, bool) {
+	p, ok := c.Profiles[profile]
+	if !ok || !slices.Contains(p.Tools, TaskSubmitTool) {
+		return Tool{}, false
+	}
+	for _, t := range c.Tools {
+		if t.Kind == "hub" && t.Name == TaskSubmitTool && len(t.Workflows) > 0 {
+			return t, true
+		}
+	}
+	return Tool{}, false
 }
 
 // ToolsDigest hashes the canonical JSON representation of the definitions.

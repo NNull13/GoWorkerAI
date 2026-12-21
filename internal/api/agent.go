@@ -38,6 +38,9 @@ type agentTaskResponse struct {
 	Status   string `json:"status"`
 	Step     int    `json:"step"`
 	Source   string `json:"source,omitempty"`
+	ParentID string `json:"parent_id,omitempty"`
+	// Deduplicated reports that an identical earlier call already queued the task.
+	Deduplicated bool `json:"deduplicated,omitempty"`
 }
 
 func (s *server) registerAgentRoutes(mux *http.ServeMux) {
@@ -128,12 +131,14 @@ func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	writeJSON(w, http.StatusOK, agentTaskResponse{
-		ID:       task.ID,
-		Workflow: task.Workflow,
-		Project:  task.Project,
-		Status:   string(task.Status),
-		Step:     task.Step,
-		Source:   "agent/" + session.TaskID,
+		ID:           task.ID,
+		Workflow:     task.Workflow,
+		Project:      task.Project,
+		Status:       string(task.Status),
+		Step:         task.Step,
+		Source:       "agent/" + session.TaskID,
+		ParentID:     task.ParentID,
+		Deduplicated: task.Deduplicated,
 	})
 }
 

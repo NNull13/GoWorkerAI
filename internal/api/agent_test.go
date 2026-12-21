@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
@@ -115,10 +118,18 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 		"projects": {"proj": {"root": "/tmp/proj"}},
 		"tools": [
 			{"name": "echo", "kind": "script", "argv": ["/bin/echo"], "input_schema": {"type": "object"}, "effect": false},
-			{"name": "secret", "kind": "script", "argv": ["/bin/echo"], "input_schema": {"type": "object"}, "effect": false}
+			{"name": "secret", "kind": "script", "argv": ["/bin/echo"], "input_schema": {"type": "object"}, "effect": false},
+			{"name": "task.submit", "kind": "hub", "workflows": ["child"]}
 		],
-		"profiles": {"member": {"adapter": "fake", "access": "read_only", "tools": ["echo"]}},
-		"workflows": {"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "member"}]}}
+		"profiles": {
+			"member": {"adapter": "fake", "access": "read_only", "tools": ["echo", "task.submit"]},
+			"worker": {"adapter": "fake"}
+		},
+		"workflows": {
+			"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "member"}]},
+			"child": {"projects": ["proj"], "inputs": {"n": {"type": "integer"}},
+				"steps": [{"id": "work", "type": "agent", "profile": "worker"}, {"id": "ok", "type": "approval", "of": ["work"]}]}
+		}
 	}`)
 	rev, err := h.Publish(ctx, manifestJSON, "none", false)
 	if err != nil {
@@ -185,9 +196,9 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 		t.Fatalf("call secret = %d %s", w.Code, w.Body.String())
 	}
 
-	var childID string
+	var childIDs []string
 	for i := range hub.AgentFollowUpLimit {
-		w := do("POST", "/agent/v1/tasks", `{"workflow":"wf","inputs":{}}`)
+		w := do("POST", "/agent/v1/tasks", fmt.Sprintf(`{"workflow":"child","inputs":{"n":%d}}`, i))
 		if w.Code != http.StatusOK {
 			t.Fatalf("submit follow-up %d = %d %s", i, w.Code, w.Body.String())
 		}
@@ -195,13 +206,40 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 			t.Fatal(err)
 		}
-		if resp.Source != "agent/"+other.ID {
-			t.Fatalf("source = %q, want agent/%s", resp.Source, other.ID)
+		if resp.Source != "agent/"+other.ID || resp.ParentID != other.ID || resp.Deduplicated {
+			t.Fatalf("follow-up %d = %+v, want parent %s", i, resp, other.ID)
 		}
-		childID = resp.ID
+		childIDs = append(childIDs, resp.ID)
 	}
-	if w := do("POST", "/agent/v1/tasks", `{"workflow":"wf","inputs":{}}`); w.Code != http.StatusConflict {
+	childID := childIDs[0]
+	if w := do("POST", "/agent/v1/tasks", `{"workflow":"child","inputs":{"n":0}}`); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `"id":"`+childID+`"`) || !strings.Contains(w.Body.String(), `"deduplicated":true`) {
+		t.Fatalf("retried follow-up = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("POST", "/agent/v1/tasks", `{"workflow":"child","inputs":{"n":9}}`); w.Code != http.StatusConflict {
 		t.Fatalf("4th follow-up = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("POST", "/agent/v1/tasks", `{"workflow":"wf","inputs":{}}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"TOOL_DENIED"`) {
+		t.Fatalf("unlisted workflow = %d %s", w.Code, w.Body.String())
+	}
+	if w := do("POST", "/agent/v1/tools/task.submit/call", `{"workflow":"wf","inputs":{}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"TOOL_INVALID_INPUT"`) {
+		t.Fatalf("broker unlisted workflow = %d %s", w.Code, w.Body.String())
+	}
+	operator := func(path string) client.Task {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		var task client.Task
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &task) != nil {
+			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body.String())
+		}
+		return task
+	}
+	if parent := operator("/tasks/" + other.ID); !slices.Equal(parent.Children, childIDs) || parent.Source != "operator" || parent.ParentID != "" {
+		t.Fatalf("parent = %+v, want children %v", parent, childIDs)
+	}
+	if child := operator("/tasks/" + childID); child.ParentID != other.ID || child.Source != "agent" || child.Children != nil {
+		t.Fatalf("child = %+v", child)
 	}
 	if w := do("GET", "/agent/v1/tasks/"+childID, ""); w.Code != http.StatusOK {
 		t.Fatalf("child status = %d %s", w.Code, w.Body.String())

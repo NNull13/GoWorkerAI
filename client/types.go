@@ -86,18 +86,26 @@ type Task struct {
 	Delivery     *Delivery       `json:"delivery,omitempty"`
 	Steps        []TaskStep      `json:"steps,omitempty"`
 	Deduplicated bool            `json:"deduplicated"`
+	// Source is who admitted the task: operator, agent, or recovery.
+	Source string `json:"source,omitempty"`
+	// ParentID is the task that launched this one, if any.
+	ParentID string `json:"parent_id,omitempty"`
+	// Children lists the tasks this one launched. Only GET /tasks/{id} sets it.
+	Children []string `json:"children,omitempty"`
 }
 
 // TaskStep is what one agent step of a task consumed. A null count or cost is
 // unknown, which is not the same as zero.
 type TaskStep struct {
-	Step         int    `json:"step"`
-	StepID       string `json:"step_id"`
-	Profile      string `json:"profile"`
-	Provider     string `json:"provider"`
-	DurationMS   int64  `json:"duration_ms"`
-	TokensIn     *int64 `json:"tokens_in"`
-	TokensOut    *int64 `json:"tokens_out"`
+	Step       int    `json:"step"`
+	StepID     string `json:"step_id"`
+	Profile    string `json:"profile"`
+	Provider   string `json:"provider"`
+	DurationMS int64  `json:"duration_ms"`
+	TokensIn   *int64 `json:"tokens_in"`
+	TokensOut  *int64 `json:"tokens_out"`
+	// TokensCached counts input tokens served from the provider cache.
+	TokensCached *int64 `json:"tokens_cached"`
 	CostMicroUSD *int64 `json:"cost_micro_usd"`
 }
 
@@ -288,8 +296,10 @@ type RecoveryResult struct {
 // TeamUsage summarizes the last 7 days of usage for a team member's profile.
 // A nil field means no attempt reported that value.
 type TeamUsage struct {
-	TokensIn     *int64 `json:"tokens_in"`
-	TokensOut    *int64 `json:"tokens_out"`
+	TokensIn  *int64 `json:"tokens_in"`
+	TokensOut *int64 `json:"tokens_out"`
+	// TokensCached counts input tokens served from the provider cache.
+	TokensCached *int64 `json:"tokens_cached"`
 	CostMicroUSD *int64 `json:"cost_micro_usd"`
 }
 

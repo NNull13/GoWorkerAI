@@ -35,7 +35,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
 | `UNAUTHORIZED` | 401 | 6 | Missing, malformed, unknown, or revoked agent bearer token on `/agent/v1/`. |
 | `FORBIDDEN_AGENT` | 403 | 6 | Agent bearer token sent to an operator route. |
-| `TOOL_DENIED` | 403 | 6 | Tool is not granted to the caller's profile or requires approval. |
+| `TOOL_DENIED` | 403 | 6 | Tool is not granted to the caller's profile or requires approval, or the profile may not submit the requested workflow. |
 | `TOOL_INVALID_INPUT` | 400 | 2 | Tool input failed schema validation. |
 | `TOOL_NOT_FOUND` | 404 | 3 | Tool is unknown or not granted to the caller's profile. |
 | `TOOL_TIMEOUT` | 504 | 1 | Tool execution timed out. |
@@ -44,7 +44,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, children?}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires, revisions?, max_revisions?, feedback?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
@@ -61,7 +61,9 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created.
 
-`GET /tasks/{id}` also returns `steps` when agent step usage has been recorded. Each entry is `{step, step_id, profile, provider, duration_ms, tokens_in, tokens_out, cost_micro_usd}` in execution order (`attempt_no`, then `seq`). Unknown token counts and costs stay `null`, not `0`. `GET /tasks` and `POST /tasks` omit `steps`.
+Task `source` says who admitted the task: `operator`, `agent` (launched by an agent step with `task.submit`), or `recovery` (a retried interrupted task). `parent_id` names the task that launched it, or the interrupted task it retries, and is omitted for operator submissions.
+
+`GET /tasks/{id}` also returns `steps` when agent step usage has been recorded. Each entry is `{step, step_id, profile, provider, duration_ms, tokens_in, tokens_out, tokens_cached, cost_micro_usd}` in execution order (`attempt_no`, then `seq`). `tokens_cached` counts input tokens served from the provider's cache. Unknown token counts and costs stay `null`, not `0`. It also returns `children`, the IDs of the tasks this task launched, oldest first, when there are any. `GET /tasks` and `POST /tasks` omit `steps` and `children`.
 
 Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `data` is a JSON object whose fields depend on the event `kind`. Step completion events can include a bounded output excerpt and paths to the log and diff.
 
@@ -77,7 +79,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /hub` | Read the hub's dispatch state and active revision. | Implemented |
 | `GET /tasks` | All tasks in `seq` order. | Implemented |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Implemented |
-| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded. | Implemented |
+| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | Implemented |
@@ -94,8 +96,8 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Implemented |
 | `GET /agent/v1/tools/{name}` | Tool description and input schema (404 if not granted). | Implemented |
 | `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. | Implemented |
-| `POST /agent/v1/tasks` | Submit a follow-up task in the same project (`source: agent/<task_id>`, limit 3). | Implemented |
-| `GET /agent/v1/tasks/{id}` | Status of the calling task or its follow-ups (404 otherwise). | Implemented |
+| `POST /agent/v1/tasks` | Submit `{workflow, inputs?}` as a child task in the same project. The calling profile needs the `task.submit` grant with the workflow listed in its definition (`TOOL_DENIED` otherwise). Replies `{id, workflow, project, status, step, source: agent/<task_id>, parent_id, deduplicated?}`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Implemented |
+| `GET /agent/v1/tasks/{id}` | Status of the calling task or the children it launched (404 otherwise). | Implemented |
 | `POST /agent/v1/notes` | Append `{text}` (max 4 KiB) as an `agent_note` event on the calling task. | Implemented |
 | `GET /agent/v1/team` | List team members with only `{name, role, description}`. Never exposes profiles, tools, MCP servers, skills, models, or usage. | Implemented |
 

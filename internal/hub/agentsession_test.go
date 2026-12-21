@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,30 +119,45 @@ func TestAgentToolsFilterAndDescribe(t *testing.T) {
 	}
 }
 
-func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
-	ctx := context.Background()
+// submitTestHub publishes a manifest where profile member runs workflow wf and
+// may launch workflow child, and returns the running parent task, another
+// queued task, and the parent's catalog.
+func submitTestHub(t *testing.T, submitTool string) (*Hub, *sqlite.Store, tasks.Task, tasks.Task, workflows.Catalog) {
+	t.Helper()
+	ctx := t.Context()
 	db, err := sqlite.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-
+	t.Cleanup(func() { db.Close() })
 	manifestJSON := []byte(`{
 		"apiVersion": "goworker/v1",
 		"projects": {"proj": {"root": "/tmp/proj"}},
-		"profiles": {"member": {"adapter": "fake", "access": "read_only"}},
-		"workflows": {"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "member", "prompt": "do it"}]}}
+		"tools": [` + submitTool + `],
+		"profiles": {
+			"member": {"adapter": "fake", "access": "read_only", "tools": ["task.submit"]},
+			"worker": {"adapter": "fake"}
+		},
+		"workflows": {
+			"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "member", "prompt": "do it"}]},
+			"child": {"projects": ["proj"], "inputs": {"n": {"type": "string", "max_bytes": 8}},
+				"steps": [{"id": "work", "type": "agent", "profile": "worker"}, {"id": "ok", "type": "approval", "of": ["work"]}]},
+			"other": {"projects": ["proj"], "steps": [{"id": "work", "type": "agent", "profile": "worker"}, {"id": "ok", "type": "approval", "of": ["work"]}]}
+		}
 	}`)
 	h := New(Deps{Store: db, StateDir: t.TempDir(), Specs: testAdapters()})
 	rev, err := h.Publish(ctx, manifestJSON, "none", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature})
+	catalog, err := h.catalog(rev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, err = db.Claim(ctx)
+	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature}); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := db.Claim(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,18 +165,44 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess := bindTestSession(t, h, parent, workflows.Catalog{})
+	return h, db, parent, other, catalog
+}
+
+func childInputs(n int) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"n":"%d"}`, n))
+}
+
+func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
+	ctx := context.Background()
+	h, db, parent, other, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`)
+	sess := bindTestSession(t, h, parent, catalog)
 
 	var children []string
 	for i := range AgentFollowUpLimit {
-		child, err := h.AgentSubmitTask(ctx, sess, "wf", json.RawMessage(`{}`))
+		child, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(i))
 		if err != nil {
 			t.Fatalf("follow-up %d: %v", i, err)
 		}
+		if child.Deduplicated || child.ParentID != parent.ID || child.Source != "agent" {
+			t.Fatalf("follow-up %d = %+v", i, child)
+		}
 		children = append(children, child.ID)
 	}
-	if _, err := h.AgentSubmitTask(ctx, sess, "wf", json.RawMessage(`{}`)); !errors.Is(err, storage.ErrConflict) || !errors.Is(err, ErrFollowUpLimit) {
+	// A retried identical call returns the first child, even at the limit.
+	retried, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(0))
+	if err != nil || !retried.Deduplicated || retried.ID != children[0] || retried.ParentID != parent.ID {
+		t.Fatalf("retried follow-up = %+v, %v", retried, err)
+	}
+	if _, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(AgentFollowUpLimit)); !errors.Is(err, storage.ErrConflict) || !errors.Is(err, ErrFollowUpLimit) {
 		t.Fatalf("4th follow-up err = %v", err)
+	}
+	launched, err := db.Children(ctx, parent.ID)
+	if err != nil || !slices.Equal(launched, children) {
+		t.Fatalf("children = %v, %v; want %v", launched, err, children)
+	}
+	followUps, err := db.Events(ctx, parent.ID, tasks.AgentFollowUp)
+	if err != nil || len(followUps) != AgentFollowUpLimit {
+		t.Fatalf("agent_followup events = %d, %v", len(followUps), err)
 	}
 
 	got, source, err := h.AgentTaskStatus(ctx, sess, parent.ID)
@@ -186,14 +229,77 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 	}
 }
 
+func TestAgentSubmitTaskRequiresGrant(t *testing.T) {
+	ctx := t.Context()
+	cases := []struct {
+		name, tool, profile, workflow string
+	}{
+		{"no grant", `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`, "worker", "child"},
+		{"unlisted workflow", `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`, "member", "other"},
+		{"refused definition", `{"name": "task.submit", "kind": "hub"}`, "member", "child"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, db, parent, _, catalog := submitTestHub(t, tc.tool)
+			sess := bindTestProfile(t, h, parent, catalog, tc.profile)
+			if _, err := h.AgentSubmitTask(ctx, sess, tc.workflow, childInputs(1)); !errors.Is(err, tools.ErrNotGranted) {
+				t.Fatalf("err = %v, want not granted", err)
+			}
+			if launched, err := db.Children(ctx, parent.ID); err != nil || len(launched) != 0 {
+				t.Fatalf("children = %v, %v", launched, err)
+			}
+		})
+	}
+}
+
+func TestAgentSubmitTaskMaxChildren(t *testing.T) {
+	ctx := t.Context()
+	h, _, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"], "max_children": 5}`)
+	sess := bindTestSession(t, h, parent, catalog)
+	for i := range 5 {
+		if _, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(i)); err != nil {
+			t.Fatalf("child %d: %v", i, err)
+		}
+	}
+	if _, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(5)); !errors.Is(err, ErrFollowUpLimit) {
+		t.Fatalf("6th child err = %v", err)
+	}
+}
+
+func TestAgentSubmitTaskAfterInvocation(t *testing.T) {
+	h, db, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`)
+	_, _, cleanup, err := h.startAgentSession(parent, t.TempDir(), catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	revoke := h.bindAgentProfile(t.Context(), parent, "member")
+	sess, ok := h.AgentSessionForAttempt(parent.ID, parent.AttemptID)
+	if !ok {
+		t.Fatal("expected live attempt")
+	}
+	revoke()
+	if _, err := h.AgentSubmitTask(t.Context(), sess, "child", childInputs(1)); !errors.Is(err, ErrAgentSession) {
+		t.Fatalf("err = %v, want ended session", err)
+	}
+	if launched, err := db.Children(t.Context(), parent.ID); err != nil || len(launched) != 0 {
+		t.Fatalf("children = %v, %v", launched, err)
+	}
+}
+
 func bindTestSession(t *testing.T, h *Hub, task tasks.Task, catalog workflows.Catalog) AgentSession {
+	t.Helper()
+	return bindTestProfile(t, h, task, catalog, "member")
+}
+
+func bindTestProfile(t *testing.T, h *Hub, task tasks.Task, catalog workflows.Catalog, profile string) AgentSession {
 	t.Helper()
 	_, _, cleanup, err := h.startAgentSession(task, t.TempDir(), catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(cleanup)
-	t.Cleanup(h.bindAgentProfile(t.Context(), task, "member"))
+	t.Cleanup(h.bindAgentProfile(t.Context(), task, profile))
 	sess, ok := h.AgentSessionForAttempt(task.ID, task.AttemptID)
 	if !ok {
 		t.Fatal("expected live attempt")

@@ -17,6 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"path/filepath"
 	"slices"
@@ -178,9 +179,12 @@ func TestDaemonBrokerRoutesFollowUpsToOwningAttempt(t *testing.T) {
 	config := []byte(`{
   "apiVersion":"goworker/v1","max_slots":2,
   "projects":{"repo":{"root":"/repo","max_parallel":2}},
-  "tools":[{"name":"task.status","kind":"hub"}],
-  "profiles":{"member":{"adapter":"fake","tools":["task.status"]}},
-  "workflows":{"demo":{"projects":["repo"],"steps":[{"id":"work","type":"agent","profile":"member"}]}}
+  "tools":[{"name":"task.status","kind":"hub"},{"name":"task.submit","kind":"hub","workflows":["child"]}],
+  "profiles":{"member":{"adapter":"fake","tools":["task.status","task.submit"]},"worker":{"adapter":"fake"}},
+  "workflows":{
+   "demo":{"projects":["repo"],"steps":[{"id":"work","type":"agent","profile":"member"}]},
+   "child":{"projects":["repo"],"inputs":{"n":{"type":"integer"}},"steps":[{"id":"work","type":"agent","profile":"worker"},{"id":"ok","type":"approval","of":["work"]}]}
+  }
  }`)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -218,22 +222,46 @@ func TestDaemonBrokerRoutesFollowUpsToOwningAttempt(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
+	// The first parent launches through the broker, the second through the agent route.
+	submitted, err := app.CallTool(ctx, sessions[0], "task.submit", json.RawMessage(`{"workflow":"child","inputs":{"n":1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var launched struct {
+		ID, Source   string
+		ParentID     string `json:"parent_id"`
+		Deduplicated bool
+	}
+	if err := json.Unmarshal(submitted.Output, &launched); err != nil || launched.ParentID != sessions[0].TaskID || launched.Source != "agent/"+sessions[0].TaskID || launched.Deduplicated {
+		t.Fatalf("broker submit = %s %v", submitted.Output, err)
+	}
+	retried, err := app.CallTool(ctx, sessions[0], "task.submit", json.RawMessage(`{"workflow":"child","inputs":{"n":1}}`))
+	if err != nil || !strings.Contains(string(retried.Output), `"deduplicated":true`) || !strings.Contains(string(retried.Output), launched.ID) {
+		t.Fatalf("retried broker submit = %s %v", retried.Output, err)
+	}
+	if _, err := app.CallTool(ctx, sessions[0], "task.submit", json.RawMessage(`{"workflow":"demo","inputs":{}}`)); !errors.Is(err, tools.ErrInvalidInput) {
+		t.Fatalf("unlisted broker submit err = %v", err)
+	}
+	second, err := app.AgentSubmitTask(ctx, sessions[1], "child", json.RawMessage(`{"n":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, session := range sessions {
-		child, err := app.AgentSubmitTask(ctx, session, "demo", json.RawMessage(`{}`))
-		if err != nil {
-			t.Fatal(err)
+		childID := launched.ID
+		if i == 1 {
+			childID = second.ID
 		}
-		input := fmt.Appendf(nil, `{"id":%q}`, child.ID)
+		input := fmt.Appendf(nil, `{"id":%q}`, childID)
 		result, err := app.CallTool(ctx, session, "task.status", input)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var status struct{ ID, Source string }
-		if err := json.Unmarshal(result.Output, &status); err != nil || status.ID != child.ID || status.Source != "agent/"+session.TaskID {
+		if err := json.Unmarshal(result.Output, &status); err != nil || status.ID != childID || status.Source != "agent/"+session.TaskID {
 			t.Fatalf("follow-up result = %s %v", result.Output, err)
 		}
 		if result, err := app.CallTool(ctx, sessions[1-i], "task.status", input); err == nil {
-			t.Fatalf("other attempt inspected child %s: %s", child.ID, result.Output)
+			t.Fatalf("other attempt inspected child %s: %s", childID, result.Output)
 		}
 	}
 }

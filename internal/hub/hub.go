@@ -210,6 +210,10 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
 	req.Signature = hashJSON([]any{req.Workflow, req.Project, inputs})
+	if req.ParentTaskID != "" && req.Key == "" {
+		// A retried identical launch from the same parent returns the first child.
+		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
+	}
 	if req.Key != "" {
 		value, err := s.db.Existing(ctx, req.Key, req.Signature)
 		if err == nil {

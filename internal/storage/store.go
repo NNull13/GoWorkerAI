@@ -140,6 +140,8 @@ type Reader interface {
 	UsageSince(ctx context.Context, since time.Time) ([]AttemptUsage, error)
 	// TaskSteps returns per-step usage rows for one task in execution order.
 	TaskSteps(ctx context.Context, id string) ([]StepUsage, error)
+	// Children returns the IDs of the tasks launched by one task, oldest first.
+	Children(ctx context.Context, id string) ([]string, error)
 }
 
 // QuotaNotice attributes a quota pause to its provider and deadline type.

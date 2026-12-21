@@ -24,8 +24,9 @@ import (
 const (
 	// AgentTokenFile is the per-attempt token file name inside the task artifacts directory.
 	AgentTokenFile = "agent.token"
-	// AgentFollowUpLimit is the maximum number of follow-up tasks an agent task may submit.
-	AgentFollowUpLimit = 3
+	// AgentFollowUpLimit is the number of child tasks an agent task may submit
+	// when the task.submit definition does not set max_children.
+	AgentFollowUpLimit = workflows.DefaultMaxChildren
 	// MaxAgentNoteBytes is the maximum UTF-8 size of an agent note payload.
 	MaxAgentNoteBytes = 4 << 10
 )
@@ -323,32 +324,54 @@ func (s *Hub) activeSessionCatalog(session AgentSession) (workflows.Catalog, err
 	return workflows.Catalog{}, ErrAgentSession
 }
 
-// AgentSubmitTask queues a follow-up task in the same project with source agent/<task_id>.
+// AgentSubmitTask queues a child task in the same project with source agent/<task_id>.
+// The calling profile must hold the task.submit grant with workflow listed in
+// its definition; otherwise it fails with tools.ErrNotGranted. An identical
+// call from the same parent returns the existing child, marked Deduplicated,
+// before the definition's child limit is counted.
 func (s *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflow string, inputs json.RawMessage) (tasks.Task, error) {
-	ctx, _, release, err := s.agentOperation(ctx, session)
+	ctx, active, release, err := s.agentOperation(ctx, session)
 	if err != nil {
 		return tasks.Task{}, err
 	}
 	defer release()
+	grant, ok := active.catalog.SubmitGrant(session.Profile)
+	if !ok || !slices.Contains(grant.Workflows, workflow) {
+		return tasks.Task{}, fmt.Errorf("%w: %s may not submit workflow %q", tools.ErrNotGranted, workflows.TaskSubmitTool, workflow)
+	}
 	task, _, err := s.Submit(ctx, storage.Request{
 		Workflow:      workflow,
 		Project:       session.Project,
 		Inputs:        inputs,
 		Source:        "agent",
 		ParentTaskID:  session.TaskID,
-		FollowUpLimit: AgentFollowUpLimit,
+		FollowUpLimit: grant.ChildLimit(),
 	})
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	data, err := json.Marshal(followUpRecord{ChildID: task.ID, Source: "agent/" + session.TaskID})
-	if err != nil {
-		return tasks.Task{}, err
+	if task.ParentID != session.TaskID {
+		// The request key belongs to a task launched by someone else.
+		return tasks.Task{}, &Error{Kind: IdempotencyConflict, Err: errors.New("request key belongs to another task")}
 	}
 	// The child is already durable. Persist its lineage before releasing the lease,
 	// even when the calling invocation has been cancelled in the meantime.
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	if task.Deduplicated {
+		// A retried call records the lineage only if the first call could not.
+		followUps, err := s.followUpEvents(auditCtx, session.TaskID)
+		if err != nil {
+			return tasks.Task{}, err
+		}
+		if slices.ContainsFunc(followUps, func(rec followUpRecord) bool { return rec.ChildID == task.ID }) {
+			return task, nil
+		}
+	}
+	data, err := json.Marshal(followUpRecord{ChildID: task.ID, Source: "agent/" + session.TaskID})
+	if err != nil {
+		return tasks.Task{}, err
+	}
 	if err := s.db.RecordAgentEvents(auditCtx, session.TaskID, session.AttemptID, []tasks.Event{{
 		Kind: tasks.AgentFollowUp,
 		Data: data,
@@ -358,36 +381,24 @@ func (s *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 	return task, nil
 }
 
-// AgentTaskStatus returns the status of the agent's own task or one of its follow-up tasks.
+// AgentTaskStatus returns the status of the agent's own task or one of its child tasks.
 func (s *Hub) AgentTaskStatus(ctx context.Context, session AgentSession, taskID string) (tasks.Task, string, error) {
 	ctx, _, release, err := s.agentOperation(ctx, session)
 	if err != nil {
 		return tasks.Task{}, "", err
 	}
 	defer release()
-	source := ""
-	if taskID != session.TaskID {
-		followUps, err := s.followUpEvents(ctx, session.TaskID)
-		if err != nil {
-			return tasks.Task{}, "", err
-		}
-		found := false
-		for _, rec := range followUps {
-			if rec.ChildID == taskID {
-				found = true
-				source = rec.Source
-				break
-			}
-		}
-		if !found {
-			return tasks.Task{}, "", storage.ErrNotFound
-		}
-	}
 	task, err := s.db.Get(ctx, taskID)
 	if err != nil {
 		return tasks.Task{}, "", err
 	}
-	return task, source, nil
+	if taskID == session.TaskID {
+		return task, "", nil
+	}
+	if task.ParentID != session.TaskID || task.Source != "agent" {
+		return tasks.Task{}, "", storage.ErrNotFound
+	}
+	return task, "agent/" + task.ParentID, nil
 }
 
 func (s *Hub) followUpEvents(ctx context.Context, parentID string) ([]followUpRecord, error) {

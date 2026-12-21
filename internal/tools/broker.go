@@ -143,6 +143,11 @@ func (b *Broker) Call(ctx context.Context, req Request) (result Result, err erro
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
+		if def.Kind == "hub" {
+			// Hub tools fail with the daemon's own errors, which name no secrets
+			// and tell the agent why a task was not queued.
+			return result, fmt.Errorf("tool execution failed: %w", err)
+		}
 		return result, errors.New("tool execution failed")
 	}
 	status = "ok"

@@ -43,6 +43,10 @@ type Task struct {
 	Reason       string
 	Delivery     *Delivery
 	Deduplicated bool
+	// Source is who admitted the task: operator, agent, or recovery.
+	Source string
+	// ParentID is the task that launched this one, if any.
+	ParentID string
 }
 
 // Delivery identifies the local branch created for a task and its original tip.

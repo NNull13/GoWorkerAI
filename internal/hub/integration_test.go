@@ -1665,11 +1665,14 @@ func TestParallelWorkersIsolateAttemptsAndDeliverSameRepository(t *testing.T) {
   "projects":{"repo":{"root":%q,"max_parallel":2},"other":{"root":%q}},
   "tools":[
     {"name":"read","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false},
-    {"name":"review","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false}
+    {"name":"review","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false},
+    {"name":"task.submit","kind":"hub","workflows":["followup"]}
   ],
-  "profiles":{"writer":{"adapter":"fake","tools":["read"]},"reviewer":{"adapter":"fake","tools":["review"]}},
+  "profiles":{"writer":{"adapter":"fake","tools":["read","task.submit"]},"reviewer":{"adapter":"fake","tools":["review"]}},
   "workflows":{"demo":{"projects":["repo","other"],"steps":[
     {"id":"write","type":"agent","profile":"writer"},{"id":"review","type":"agent","profile":"reviewer"}
+  ]},"followup":{"projects":["repo","other"],"steps":[
+    {"id":"look","type":"agent","profile":"reviewer"},{"id":"ok","type":"approval","of":["look"]}
   ]}}
  }`, repo, other)
 	if _, err := h.Publish(ctx, []byte(config), "none", true); err != nil {
@@ -1720,9 +1723,9 @@ func TestParallelWorkersIsolateAttemptsAndDeliverSameRepository(t *testing.T) {
 			t.Fatalf("tool response for %s = %s %v", task.ID, result.Output, err)
 		}
 	}
-	child, err := h.AgentSubmitTask(ctx, sessions[left.ID], "demo", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
+	child, err := h.AgentSubmitTask(ctx, sessions[left.ID], "followup", json.RawMessage(`{}`))
+	if err != nil || child.ParentID != left.ID {
+		t.Fatalf("child = %+v, %v", child, err)
 	}
 	if _, source, err := h.AgentTaskStatus(ctx, sessions[left.ID], child.ID); err != nil || source != "agent/"+left.ID {
 		t.Fatalf("child source = %q %v", source, err)

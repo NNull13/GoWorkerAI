@@ -4,6 +4,11 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added `workflows` and `max_children` to the `task.submit` hub tool so a granted coordinator profile can launch the listed workflows, each ending with an approval, up to `max_children` tasks (default 3). See [Configuration](docs/CONFIGURATION.md#launching-tasks-from-an-agent).
+- Changed agent task submission to require the `task.submit` grant with the requested workflow listed. Agents without the grant can no longer submit tasks through `goworker agent task submit` or `POST /agent/v1/tasks`, which now fail with `403 TOOL_DENIED`.
+- Made a repeated identical submission from the same parent task return the existing child with `deduplicated: true` instead of queuing a duplicate.
+- Added `source` and `parent_id` to tasks, `children` to `GET /tasks/{id}` and `goworker status ID`, `parent_id` and `deduplicated` to agent submit replies, and `tokens_cached` to per-step usage.
+- Returned the daemon's reason when a hub tool call fails, such as reaching the child limit, instead of a generic error.
 - Added `goworker mcp`, an operator MCP server that lets an external coordinator submit and follow tasks and request changes, while approving, rejecting and cancelling stay human-only.
 - Added `goworker resubmit` to submit a terminal or quota-paused task under the current configuration.
 

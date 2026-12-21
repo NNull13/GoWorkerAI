@@ -63,7 +63,36 @@ profiles:
     tools: [task.status, inspect, server.*, server.read]
 ```
 
-Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters. Hub names are `task.submit`, `task.status`, and `task.note`. Scripts require an absolute executable, an object input schema, and an explicit `effect`; timeout defaults to 30 seconds and cannot exceed 10 minutes. Environment values must be `env:VAR` references. MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
+Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters. Hub names are `task.submit`, `task.status`, and `task.note`. `task.status` and `task.note` run when granted. `task.submit` is refused, even when granted, unless its definition lists `workflows` (see [Launching tasks from an agent](#launching-tasks-from-an-agent)). Scripts require an absolute executable, an object input schema, and an explicit `effect`; timeout defaults to 30 seconds and cannot exceed 10 minutes. Environment values must be `env:VAR` references. MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
+
+### Launching tasks from an agent
+
+A coordinator profile can queue tasks of its own when the `task.submit` hub tool lists the workflows it may launch:
+
+```yaml
+tools:
+  - name: task.submit
+    kind: hub
+    workflows: [implement-review, review-diff]
+    max_children: 3
+profiles:
+  coordinator:
+    adapter: claude
+    access: read_only
+    tools: [task.submit, task.status, task.note]
+```
+
+The profile calls `goworker agent task submit --workflow W --inputs <json>` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows and `inputs` is an object checked against that workflow's inputs. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
+
+- `workflows` is only valid on `task.submit`. It lists 1 to 16 unique, existing workflows.
+- Every listed workflow must end with an approval step, so each launched task stops for a person before it is delivered.
+- No listed workflow may run an agent step whose profile holds the `task.submit` grant, so launched tasks cannot launch tasks themselves.
+- `input_schema` cannot be combined with `workflows`.
+- `max_children` limits how many tasks one parent may launch, from 1 to 20. It defaults to 3 and requires `workflows`.
+- An identical submission from the same parent (same workflow and inputs) returns the existing child with `deduplicated: true`, before the limit is counted, so a retried call never queues a duplicate.
+- `workflows` and `max_children` are part of the tool definition, so changing them changes workflow authority. Definitions without them hash as before.
+
+Agents can launch and follow tasks and add notes. Approving, rejecting, cancelling, applying configuration, and resuming the hub stay with a person: agent tokens are refused on those operator routes. The operator socket itself accepts any process of the same user, so with `isolation: none` keep coordinator profiles at `access: read_only` so they cannot run commands that reach the socket directly.
 
 ### Skills
 

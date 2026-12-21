@@ -204,12 +204,14 @@ func (t hubTasks) Submit(ctx context.Context, input json.RawMessage) (json.RawMe
 		return nil, err
 	}
 	return json.Marshal(map[string]any{
-		"id":       task.ID,
-		"workflow": task.Workflow,
-		"project":  task.Project,
-		"status":   string(task.Status),
-		"step":     task.Step,
-		"source":   "agent/" + sess.TaskID,
+		"id":           task.ID,
+		"workflow":     task.Workflow,
+		"project":      task.Project,
+		"status":       string(task.Status),
+		"step":         task.Step,
+		"source":       "agent/" + sess.TaskID,
+		"parent_id":    task.ParentID,
+		"deduplicated": task.Deduplicated,
 	})
 }
 
