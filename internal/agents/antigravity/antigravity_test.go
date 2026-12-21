@@ -3,14 +3,17 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"errors"
 	"os"
+	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func TestPoliciesAndArgv(t *testing.T) {
@@ -20,7 +23,7 @@ func TestPoliciesAndArgv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			args, err := (&Agent{}).argv(agents.Step{Prompt: "secret", Model: "model", Access: p.Access, Network: p.Network, Session: "session"}, "/workspace", "/home/test", "/tmp/attempt", "/home/test/.local/bin/agy")
+			args, err := (&Agent{}).argv(agents.Step{Prompt: "secret", Model: "model", Access: p.Access, Network: p.Network}, "/workspace", "/home/test", "/tmp/attempt", "/home/test/.local/bin/agy")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -81,32 +84,108 @@ func TestRefusesTemporaryWorkspace(t *testing.T) {
 	}
 }
 
-func TestContinuationInvocation(t *testing.T) {
-	const ws, home, attempt, exe = "/workspace", "/home/test", "/tmp/attempt", "/home/test/.local/bin/agy"
-	const prompt = "Continue work.\n"
-	step := agents.Step{Prompt: prompt, Model: "model", Access: workflows.AccessReadOnly, Network: true, PersistSession: true}
-	base := []string{"/usr/bin/sandbox-exec", "-p", profile(step.Access, exe, home), "-D", "WORKSPACE=" + ws,
-		"-D", "HOME=" + home, "-D", "TMP=" + attempt, exe, "--output-format", "stream-json", "--input-format",
-		"stream-json", "--no-server", "--disable-slash-commands", "--model", "model"}
-	flags, err := Flags(step.Access, step.Network)
+func TestRunTurnsAfterDeniedRead(t *testing.T) {
+	const script = `
+read -r prompt
+printf '%s\n' "$prompt" >> prompts
+if [ -f started ]; then
+    [ "$#" -eq 2 ] && [ "$1" = "--conversation" ] && [ "$2" = "review-id" ] || exit 8
+    cat retry
+else
+    if [ -s expected-session ]; then
+        [ "$#" -eq 2 ] && [ "$1" = "--conversation" ] && [ "$2" = "$(cat expected-session)" ] || exit 9
+    else
+        [ "$#" -eq 0 ] || exit 9
+    fi
+    touch started
+    cat initial
+fi
+`
+	denied, err := os.ReadFile("testdata/empty-denied-read.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, session := range []string{"", "explicit-session"} {
-		step.Session = session
-		want := slices.Clone(base)
-		if session != "" {
-			want = append(want, "--conversation", session)
-		}
-		want = append(want, flags...)
-		got, err := (&Agent{}).argv(step, ws, home, attempt, exe)
-		if err != nil || !slices.Equal(want, got) {
-			t.Fatalf("session %q: argv = %q, %v; want %q", session, got, err, want)
-		}
-	}
-	wantStdin := `{"event":"user","message":{"content":"Continue work.\n","role":"user"}}` + "\n"
-	if raw := promptMessage(prompt); raw != wantStdin {
-		t.Fatalf("stdin = %q", raw)
+	const initSession = `{"event":"init","conversation_id":"review-id"}` + "\n"
+	const report = `{"event":"result","result":{"status":"SUCCESS","response":"final report","usage":{"input_tokens":7}}}` + "\n"
+	withUsage := strings.Replace(string(denied), `"denied_actions":`, `"usage":{"input_tokens":3},"denied_actions":`, 1)
+	for _, tc := range []struct {
+		name, initial, retry, access, session, wantError string
+		cancel                                           bool
+		turns                                            int
+		tokens                                           int64
+	}{
+		{name: "recovered", initial: initSession + withUsage, retry: report, turns: 2, tokens: 10},
+		{name: "still empty", initial: initSession + string(denied), retry: string(denied), turns: 2, wantError: "antigravity: empty response after denied actions: read_file"},
+		{name: "missing session", initial: string(denied), turns: 1, wantError: "no usable conversation ID"},
+		{name: "explicit session", initial: string(denied), retry: report, session: "review-id", turns: 2, tokens: 7},
+		{name: "cancelled", initial: initSession + string(denied), cancel: true, turns: 1},
+		{name: "editable successful", initial: report, access: workflows.AccessEdit, turns: 1, tokens: 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for file, data := range map[string]string{"agy": script, "initial": tc.initial, "retry": tc.retry, "expected-session": tc.session} {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logPath := filepath.Join(dir, "run.log")
+			log, err := process.OpenLog(logPath, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var lastMessage string
+			var usage agents.Usage
+			step := agents.Step{Access: tc.access, Session: tc.session, Prompt: "Original review", Timeout: 5 * time.Second}
+			spec := process.Spec{Argv: []string{"/bin/sh", "agy"}, Dir: dir}
+			res, err := runTurns(ctx, step, spec, log, func(e agents.Event) {
+				if e.Kind == agents.EventUsage {
+					usage = e.Usage
+				}
+				if e.Kind == agents.EventMessage {
+					lastMessage = e.Text
+					if tc.cancel {
+						cancel()
+					}
+				}
+			})
+			switch {
+			case tc.cancel:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("error = %v, want cancellation", err)
+				}
+			case tc.wantError != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("error = %v, want %q", err, tc.wantError)
+				}
+			default:
+				if err != nil || res.ExitCode != 0 || res.Message != "final report" || lastMessage != res.Message || res.Usage.TokensIn != tc.tokens || res.Usage != usage {
+					t.Fatalf("result = %+v, last message = %q, error = %v", res, lastMessage, err)
+				}
+			}
+			prompts, err := os.ReadFile(filepath.Join(dir, "prompts"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := step.Prompt
+			if tc.access == "" {
+				first = readOnlyPreamble + "\n\n" + first
+			}
+			expected := promptMessage(first)
+			if tc.turns == 2 {
+				expected += promptMessage(reportOnlyPrompt)
+			}
+			if string(prompts) != expected {
+				t.Fatalf("prompts = %q, want %q", prompts, expected)
+			}
+			if tc.turns == 2 {
+				raw, err := os.ReadFile(logPath)
+				if err != nil || !strings.Contains(string(raw), `"--conversation" "review-id"`) || strings.Count(string(raw), `"event":"result"`) != 2 {
+					t.Fatalf("raw log = %q, error = %v", raw, err)
+				}
+			}
+		})
 	}
 }
 

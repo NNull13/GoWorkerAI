@@ -7,6 +7,7 @@ User-visible changes on `develop`.
 - Skipped automated repairs for confidently out-of-scope failures in direct Go test checks. Wrapper checks can report Go test diagnostics and retain their configured retries.
 - Recorded per-invocation prompt sizes and fresh versus cached input telemetry when available.
 
+- Retried empty Antigravity reports once in the same conversation after a denied read and added Git metadata guidance for read-only reviews.
 - Fixed Antigravity reviews to continue after a denied read while reporting a warning.
 - Added agent-step reading lists and a reference mode for prior evidence in prompts.
 

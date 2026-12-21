@@ -17,6 +17,7 @@ type parser struct {
 	sink                                 func(agents.Event)
 	workspace, session, message, failure string
 	providerError                        string
+	emptyAfterDenied                     string
 	usage                                agents.Usage
 	result                               bool
 	calls                                map[int]bool
@@ -146,6 +147,7 @@ func isRead(tool string) bool {
 func (p *parser) finish(e streamEvent) {
 	r := e.Result
 	p.result = true
+	previous := p.message
 	if r.Response != "" {
 		p.message = r.Response
 	}
@@ -153,10 +155,11 @@ func (p *parser) finish(e streamEvent) {
 		p.failure = cmpText(jsonText(r.Error), "result reported an error")
 		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
 	}
-	var blocked []string
+	var blocked, deniedReads []string
 	for _, d := range r.Denied {
 		name := cmpText(d.Action, d.Display)
 		if isRead(d.Action) {
+			deniedReads = append(deniedReads, name)
 			p.emit(agents.Event{Kind: agents.EventMessage, Text: "Warning: policy denied read: " + name})
 		} else {
 			blocked = append(blocked, name)
@@ -165,6 +168,14 @@ func (p *parser) finish(e streamEvent) {
 	if len(blocked) > 0 {
 		p.failure = "policy blocked actions: " + strings.Join(blocked, ", ")
 		p.emit(agents.Event{Kind: agents.EventError, Text: p.failure})
+	}
+	if r.Status == "SUCCESS" && len(deniedReads) > 0 && strings.TrimSpace(r.Response) == "" {
+		p.emptyAfterDenied = strings.Join(deniedReads, ", ")
+		p.message = ""
+	}
+	// The hub uses the last message event as the report, so warnings must precede it.
+	if strings.TrimSpace(p.message) != "" && (len(deniedReads) > 0 || p.message != previous) {
+		p.emit(agents.Event{Kind: agents.EventMessage, Text: p.message})
 	}
 	if u := r.Usage; u != nil {
 		p.usage = agents.Usage{Known: true, TokensIn: u.In, TokensOut: u.Out, Cached: u.Cached, Reasoning: u.Thinking}
