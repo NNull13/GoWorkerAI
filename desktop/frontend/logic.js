@@ -523,7 +523,7 @@
         profile.instructions = String(edit.instructions);
       }
     }
-    if (edit.model !== undefined) {
+    if (edit.model !== undefined && !Array.isArray(profile.models)) {
       const model = edit.model === null ? "" : String(edit.model).trim();
       if (model === "") delete profile.model;
       else profile.model = model;

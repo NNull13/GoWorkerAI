@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -149,5 +150,30 @@ func TestProvidersQuotaFresh(t *testing.T) {
 	r, err = h.Providers(t.Context(), false)
 	if err != nil || r.Providers[0].Quota.State != "available" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestProviderQuotaWithNamedModelsAndADefaultModelPause(t *testing.T) {
+	now := time.Now().UTC()
+	db := &quotaStore{Store: openTestStore(t), rows: []storage.ProviderQuota{
+		{Provider: "fake", ExhaustedAt: now, RenewsAt: now.Add(time.Hour), Reason: "provider_limit"},
+	}}
+	h := New(Deps{Store: db, Specs: testAdapters(), Now: func() time.Time { return now }})
+	cfg := strings.Replace(runConfig, `"adapter":"fake"`, twoModelRun, 1)
+	publishConfig(t, h, cfg)
+	for _, test := range []struct {
+		scope string
+		want  string
+	}{{agents.QuotaModel, "exhausted"}, {agents.QuotaProvider, "exhausted"}} {
+		h.markModelQuota("fake", "a", &agents.QuotaError{Scope: test.scope, ResumeAt: now.Add(time.Hour)})
+		report, err := h.Providers(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		provider := report.Providers[3]
+		if len(provider.Models) != 2 || provider.Quota.State != test.want ||
+			provider.Models[0].State != "exhausted" || provider.Models[1].State != test.want {
+			t.Fatalf("scope %q: provider = %+v", test.scope, provider)
+		}
 	}
 }

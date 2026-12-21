@@ -178,6 +178,9 @@ const (
 	MemberQueued EventKind = "member_queued"
 	// MemberAssigned records the team member that runs a role step.
 	MemberAssigned EventKind = "member_assigned"
+	// ModelSelected and ModelFallback record the sticky model for a task step.
+	ModelSelected EventKind = "model_selected"
+	ModelFallback EventKind = "model_fallback"
 
 	ApprovalApproved   EventKind = "approval_approved"
 	ApprovalRejected   EventKind = "approval_rejected"

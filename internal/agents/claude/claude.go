@@ -212,7 +212,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		return nil, errors.New("claude: invalid session ID")
 	case s.Prompt == "":
 		return nil, errors.New("claude: needs a prompt")
-	case s.Model != "" && !validModel(s.Model):
+	case s.Model != "" && !ValidModel(s.Model):
 		return nil, fmt.Errorf("claude: invalid model %q", s.Model)
 	}
 	flags, err := Flags(s.Access, s.Network)
@@ -374,7 +374,8 @@ func lookPath(exe string) (string, error) {
 	return path, nil
 }
 
-func validModel(m string) bool {
+// ValidModel reports whether a model name is safe to pass as a CLI argument.
+func ValidModel(m string) bool {
 	if strings.HasPrefix(m, "-") {
 		return false
 	}

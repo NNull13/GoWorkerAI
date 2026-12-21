@@ -566,3 +566,62 @@ func TestRecordContinuationRollsBackUsageWhenEventFails(t *testing.T) {
 		t.Fatalf("retry after rollback: %v", err)
 	}
 }
+
+func TestModelTokensSinceUsesAdapterAndRollingWindow(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-24 * time.Hour)
+	for _, row := range []storage.StepUsage{
+		{Profile: "one", Provider: "fake", Model: "a", StartedAt: since, TokensIn: new(int64(5)), TokensOut: new(int64(2)), Cached: new(int64(1))},
+		{Profile: "two", Provider: "fake", Model: "a", StartedAt: now, TokensOut: new(int64(3))},
+		{Profile: "one", Provider: "fake", Model: "a", StartedAt: since.Add(-time.Millisecond), TokensIn: new(int64(100))},
+		{Profile: "one", Provider: "codex", Model: "a", StartedAt: now, TokensIn: new(int64(100))},
+		{Profile: "one", Provider: "fake", Model: "b", StartedAt: now},
+		{Profile: "one", Provider: "fake", StartedAt: now, TokensIn: new(int64(100))},
+	} {
+		if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ModelTokensSince(ctx, "fake", since)
+	if err != nil || len(got) != 2 || got["a"] != 10 || got["b"] != 0 {
+		t.Fatalf("tokens = %v, %v", got, err)
+	}
+}
+
+func TestActiveProviderQuotasModelAttribution(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	revision := tasks.Revision{}
+	pause := func(task tasks.Task, until time.Time, notice storage.QuotaNotice) {
+		t.Helper()
+		if err := s.PauseQuota(ctx, task.ID, task.AttemptID, until, "", "limit", notice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pause(claimTestTask(t, s), now.Add(time.Hour), storage.QuotaNotice{Provider: "claude", Model: "opus", Reason: "quota_limit"})
+	revision.ID = mustActive(t, s)
+	next := func(project string) tasks.Task {
+		t.Helper()
+		submitProjectTask(t, s, revision, project)
+		task, err := s.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	pause(next("other"), now.Add(2*time.Hour), storage.QuotaNotice{Provider: "claude", Model: "sonnet", Reason: "provider_limit"})
+	// Every configured model is exhausted: not attributable to a single model.
+	pause(next("third"), now.Add(3*time.Hour), storage.QuotaNotice{Provider: "claude", Model: "opus", Reason: "quota_limit", Exhausted: []string{"opus", "sonnet"}})
+	rows, err := s.ActiveProviderQuotas(ctx, now)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %+v, %v", rows, err)
+	}
+	if rows[0].Model != "opus" || !rows[0].RenewsAt.Equal(now.Add(time.Hour)) || rows[0].Reason != "quota_limit" ||
+		rows[1].Model != "sonnet" || !rows[1].RenewsAt.Equal(now.Add(2*time.Hour)) || rows[1].Reason != "provider_limit" {
+		t.Fatalf("rows = %+v", rows)
+	}
+}

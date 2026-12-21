@@ -4,30 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func TestLedgerCapturesStepUsageAndKeepsUnknown(t *testing.T) {
 	var l attemptLedger
 	started := time.Unix(100, 0).UTC()
-	u0 := l.endStep(agents.Result{}, 0, "plan", "", "a", "fake", started, time.Second)
-	if u0.TokensIn != nil || u0.CostMicroUSD != nil || u0.Member != "a" || u0.Step != 0 || u0.StepID != "plan" {
+	u0 := l.endStep(agents.Result{}, 0, "plan", "", "a", "fake", "chosen", started, time.Second)
+	if u0.TokensIn != nil || u0.CostMicroUSD != nil || u0.Model != "chosen" || u0.Member != "a" || u0.Step != 0 || u0.StepID != "plan" {
 		t.Fatalf("unknown step usage = %+v", u0)
 	}
 	l.observe(agents.Event{Kind: agents.EventUsage, Usage: agents.Usage{Known: true, TokensIn: 3, TokensOut: 1}})
 	l.observe(agents.Event{Kind: agents.EventUsage, Usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2}})
-	u1 := l.endStep(agents.Result{}, 1, "impl", "", "a", "fake", started.Add(time.Second), 2*time.Second)
+	u1 := l.endStep(agents.Result{}, 1, "impl", "", "a", "fake", "chosen", started.Add(time.Second), 2*time.Second)
 	if u1.TokensIn == nil || *u1.TokensIn != 5 || u1.TokensOut == nil || *u1.TokensOut != 2 || u1.CostMicroUSD != nil {
 		t.Fatalf("streamed step usage = %+v", u1)
 	}
-	u2 := l.endStep(agents.Result{Usage: agents.Usage{Known: true, TokensIn: 7, Cost: agents.Cost{Known: true, MicroUSD: 9}}}, 2, "review", "", "b", "fake", started.Add(3*time.Second), 3*time.Second)
+	u2 := l.endStep(agents.Result{Usage: agents.Usage{Known: true, TokensIn: 7, Cost: agents.Cost{Known: true, MicroUSD: 9}}}, 2, "review", "", "b", "fake", "chosen", started.Add(3*time.Second), 3*time.Second)
 	if u2.Member != "b" || u2.TokensIn == nil || *u2.TokensIn != 7 || u2.CostMicroUSD == nil || *u2.CostMicroUSD != 9 {
 		t.Fatalf("result step usage = %+v", u2)
 	}
@@ -49,7 +48,7 @@ func TestLedgerSessions(t *testing.T) {
 	if l.sessionToKeep() != "a:new" {
 		t.Fatalf("kept %q, want the newest session", l.sessionToKeep())
 	}
-	l.endStep(agents.Result{SessionID: "final"}, 0, "impl", "", "a", "fake", time.Unix(1, 0), time.Second)
+	l.endStep(agents.Result{SessionID: "final"}, 0, "impl", "", "a", "fake", "chosen", time.Unix(1, 0), time.Second)
 	if l.sessionToKeep() != "a:final" {
 		t.Fatalf("kept %q, want the result session", l.sessionToKeep())
 	}
@@ -80,10 +79,22 @@ func TestSessionProfileMismatchRetainsReference(t *testing.T) {
 	}
 }
 
+func TestModelFallbackDiscardsOnlyThatProfilesSessions(t *testing.T) {
+	ledger := attemptLedger{
+		resume:  sessionRef{"review", "review-session"},
+		taken:   sessionRef{"edit/a", "old-session"},
+		session: sessionRef{"edit/a", "latest-session"},
+	}
+	ledger.discardProfileSessions("edit")
+	if ledger.sessionToKeep() != "" || ledger.takeSession("review") != "review-session" {
+		t.Fatalf("sessions after fallback = %+v", ledger)
+	}
+}
+
 func TestFreshSessionDoesNotRecordProviderSession(t *testing.T) {
 	l := attemptLedger{profile: "a", fresh: true}
 	l.observe(agents.Event{Kind: agents.EventSession, SessionID: "streamed"})
-	l.endStep(agents.Result{SessionID: "result"}, 0, "a", "", "a", "fake", time.Now(), 0)
+	l.endStep(agents.Result{SessionID: "result"}, 0, "a", "", "a", "fake", "chosen", time.Now(), 0)
 	if got := l.sessionToKeep(); got != "" {
 		t.Fatal(got)
 	}
@@ -91,7 +102,7 @@ func TestFreshSessionDoesNotRecordProviderSession(t *testing.T) {
 
 func TestLedgerUnknownCachePreservesInput(t *testing.T) {
 	var ledger attemptLedger
-	row := ledger.endStep(agents.Result{Usage: agents.Usage{Known: true, TokensIn: 5, CacheUnknown: true}}, 0, "a", "", "a", "codex", time.Now(), 0)
+	row := ledger.endStep(agents.Result{Usage: agents.Usage{Known: true, TokensIn: 5, CacheUnknown: true}}, 0, "a", "", "a", "codex", "chosen", time.Now(), 0)
 	if row.TokensIn == nil || *row.TokensIn != 5 || row.Cached != nil {
 		t.Fatalf("usage = %+v", row)
 	}

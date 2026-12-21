@@ -305,18 +305,21 @@ type TeamUsage struct {
 
 // TeamMember describes a member of the active configuration's team roster.
 type TeamMember struct {
-	Name        string    `json:"name"`
-	Role        string    `json:"role"`
-	Description string    `json:"description"`
-	Profile     string    `json:"profile"`
-	Adapter     string    `json:"adapter"`
-	Model       string    `json:"model"`
-	Access      string    `json:"access"`
-	Network     bool      `json:"network"`
-	Tools       []string  `json:"tools"`
-	MCP         []string  `json:"mcp"`
-	Skills      []string  `json:"skills"`
-	Usage7d     TeamUsage `json:"usage_7d"`
+	Name          string       `json:"name"`
+	Role          string       `json:"role"`
+	Description   string       `json:"description"`
+	Profile       string       `json:"profile"`
+	Adapter       string       `json:"adapter"`
+	Model         string       `json:"model"`
+	Models        []string     `json:"models"`
+	ModelStrategy string       `json:"model_strategy,omitempty"`
+	ModelState    []ModelQuota `json:"model_state"`
+	Access        string       `json:"access"`
+	Network       bool         `json:"network"`
+	Tools         []string     `json:"tools"`
+	MCP           []string     `json:"mcp"`
+	Skills        []string     `json:"skills"`
+	Usage7d       TeamUsage    `json:"usage_7d"`
 	// MaxParallel is how many role steps the member runs at once.
 	MaxParallel int `json:"max_parallel"`
 	// Running lists the tasks that hold a place on the member.
@@ -345,6 +348,13 @@ type Provider struct {
 	Auth         string        `json:"auth"`
 	LoginCommand *string       `json:"login_command"`
 	Quota        ProviderQuota `json:"quota"`
+	Models       []ModelQuota  `json:"models"`
+}
+
+// ModelQuota describes the observed quota for a named model.
+type ModelQuota struct {
+	Model string `json:"model"`
+	ProviderQuota
 }
 
 // ProviderQuota describes the active quota pause, if any.

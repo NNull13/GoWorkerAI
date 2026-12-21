@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +39,8 @@ type Config struct {
 	ExitCode  int                // reported in the Result
 	Hang      bool               // block after the events until the context ends
 	Quota     *agents.QuotaError // end the step with this usage-limit error after the events
+	// QuotaByModel overrides the global quota script for the named models.
+	QuotaByModel map[string]agents.QuotaError
 }
 
 // Agent is the fake adapter.
@@ -52,6 +56,7 @@ var _ agents.Agent = (*Agent)(nil)
 func New(cfg Config) *Agent {
 	cfg.Events = slices.Clone(cfg.Events)
 	cfg.Replies = slices.Clone(cfg.Replies)
+	cfg.QuotaByModel = maps.Clone(cfg.QuotaByModel)
 	if cfg.Usage != nil {
 		u := *cfg.Usage
 		cfg.Usage = &u
@@ -96,6 +101,16 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	log, err := process.OpenLog(step.LogPath, 0)
 	if err != nil {
 		return res, err
+	}
+	if quota, ok := a.cfg.QuotaByModel[step.Model]; ok {
+		log.Close("model usage limit")
+		return res, &quota
+	}
+	if duration, ok := strings.CutPrefix(step.Model, "quota-"); ok {
+		if delay, err := time.ParseDuration(duration); err == nil && delay > 0 {
+			log.Close("model usage limit")
+			return res, &agents.QuotaError{Scope: agents.QuotaModel, ResumeAt: time.Now().Add(delay)}
+		}
 	}
 	sum := sha256.Sum256([]byte(step.Prompt))
 	summary := fmt.Sprintf("fake: ok (prompt %d bytes, sha256 %x)", len(step.Prompt), sum[:6])

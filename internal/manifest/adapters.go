@@ -15,6 +15,8 @@ type Adapter struct {
 	MaxTurns bool
 	// StepContinuation reports support for resuming an unfinished step.
 	StepContinuation bool
+	// ValidModel optionally validates explicit model names in a model list.
+	ValidModel func(string) bool
 	// Name is the value profiles use in their adapter field.
 	Name string
 

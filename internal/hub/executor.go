@@ -116,6 +116,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		return executionFailure(err), err
 	}
 	defer members.release()
+	var models modelRun
 	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, string, error) {
 		member := step.Profile
 		if step.Kind == workflows.StepAgent && step.Role != "" {
@@ -135,18 +136,55 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 		}
-		stream := stepOutput{attempt: output, id: step.ID, index: index, member: member, maxOutputBytes: cfg.Profiles[step.Profile].MaxOutputBytes}
-		feedback := ""
+		feedback, resumeRevision := "", ""
 		if revision != nil && revision.step == step.ID {
 			feedback = revision.feedback
 			// The checkpoint is the original run's session, so only the first run of
 			// the step resumes it; a fix attempt starts its own conversation.
 			if revision.named && !revision.quotaPaused && fixAttempt == 0 {
-				stream.resumeRevision = revisionSessionID(task.ReviseSession, step.Profile, member)
+				resumeRevision = revisionSessionID(task.ReviseSession, step.Profile, member)
 			}
 		}
-		data, err := s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, failure, feedback)
-		return data, stream.reviseSession, err
+		profile := cfg.Profiles[step.Profile]
+		multiple := step.Kind == workflows.StepAgent && len(profile.Models) > 1
+		var refused map[quotaKey]quotaWindow
+		for {
+			stream := stepOutput{attempt: output, id: step.ID, index: index, member: member, maxOutputBytes: profile.MaxOutputBytes}
+			if refused == nil {
+				// A revision checkpoint belongs to the model that wrote it; a fallback model starts fresh.
+				stream.resumeRevision = resumeRevision
+			}
+			if multiple {
+				if err := s.chooseModel(ctx, task, profile, &stream, &models, refused); err != nil {
+					return workflows.StepEvidence{}, "", err
+				}
+			}
+			data, err := s.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, failure, feedback)
+			if step.Kind != workflows.StepAgent || !errors.Is(err, agents.ErrQuota) || errors.Is(err, agents.ErrUncertain) {
+				return data, stream.reviseSession, err
+			}
+			if !multiple {
+				var quota *agents.QuotaError
+				if profile.Model != "" || (errors.As(err, &quota) && quota.Scope == agents.QuotaProvider) {
+					s.markModelQuota(profile.Adapter, profile.Model, err)
+				}
+				return data, stream.reviseSession, err
+			}
+			key, window := s.markModelQuota(profile.Adapter, stream.model, err)
+			if refused == nil {
+				refused = make(map[quotaKey]quotaWindow)
+			}
+			refused[key] = window
+			for len(output.pending) > 0 {
+				if err := s.db.RecordStepUsage(ctx, task.ID, task.AttemptID, output.pending[0]); err != nil {
+					return workflows.StepEvidence{}, "", err
+				}
+				output.pending = output.pending[1:]
+			}
+			if err := s.requirePolicy(ctx, task, policy); err != nil {
+				return workflows.StepEvidence{}, "", err
+			}
+		}
 	}
 	for index := task.Step; index < len(workflow.Steps); index++ {
 		step := workflow.Steps[index]
@@ -319,11 +357,21 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		}
 		agentStep.Skills = profile.Skills
 		agentStep.Model = profile.Model
+		if stream.model != "" {
+			agentStep.Model = stream.model
+		}
 		agentStep.Access = profile.Access
 		agentStep.Network = profile.Network
 		agentStep.Timeout = profile.Timeout
 		agentStep.MaxTurns = profile.MaxTurns
-		stream.attempt.profile = step.Profile
+		sessionKey := step.Profile
+		if len(profile.Models) > 1 {
+			sessionKey += "/" + agentStep.Model
+		}
+		stream.attempt.profile = sessionKey
+		if stream.modelFallback {
+			stream.attempt.discardProfileSessions(step.Profile)
+		}
 		stream.attempt.fresh = cfg.Workflows[task.Workflow].Fresh(step)
 		continuing = step.Output != nil && step.CompletionStatus
 		if continuing {
@@ -333,8 +381,8 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			stream.attempt.fresh = true
 			agentStep.Session = stream.resumeRevision
 		}
-		if !stream.attempt.fresh && fixAttempt == 0 {
-			agentStep.Session = stream.attempt.takeSession(step.Profile)
+		if !stream.attempt.fresh && fixAttempt == 0 && !stream.modelFallback {
+			agentStep.Session = stream.attempt.takeSession(sessionKey)
 		}
 		provider = profile.Adapter
 		profileName = step.Profile
@@ -371,6 +419,9 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 				agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, failure.Output)
 			}
 		}
+		if stream.modelFallback {
+			agentStep.Prompt = modelFallbackPreamble + agentStep.Prompt
+		}
 	case workflows.StepCheck:
 		name = checkAdapter
 		opts.Argv = project.Check.Argv
@@ -402,14 +453,14 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			if !observed.Known && stream.attempt.step != nil {
 				observed = *stream.attempt.step
 			}
-			usage = stream.attempt.endStep(result, stream.index, step.ID, stream.member, profileName, provider, stepStarted, stepDuration)
+			usage = stream.attempt.endStep(result, stream.index, step.ID, stream.member, profileName, provider, agentStep.Model, stepStarted, stepDuration)
 			stream.attempt.usage = &usageObservation{stepID: step.ID, step: stream.index, usage: observed,
 				promptBytes: len(agentStep.Prompt), fixAttempt: fixAttempt, continuation: continuation}
 			stream.attempt.flushUsage(ctx)
 		}
 		if err != nil {
 			if errors.Is(err, agents.ErrQuota) {
-				stream.attempt.quotaProvider = provider
+				stream.attempt.quota = storage.QuotaNotice{Provider: provider, Model: agentStep.Model}
 			}
 			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 		}

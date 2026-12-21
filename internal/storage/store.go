@@ -98,6 +98,7 @@ type StepUsage struct {
 	Member       string
 	Profile      string
 	Provider     string
+	Model        string
 	StartedAt    time.Time
 	Duration     time.Duration
 	TokensIn     *int64
@@ -152,11 +153,14 @@ type Reader interface {
 }
 
 // QuotaNotice attributes a quota pause to its provider and deadline type.
-type QuotaNotice struct{ Provider, Reason string }
+type QuotaNotice struct {
+	Provider, Reason, Model string
+	Exhausted               []string
+}
 
-// ProviderQuota describes an active quota pause for a provider.
+// ProviderQuota describes an active quota pause attributed to an adapter and, when known, a model.
 type ProviderQuota struct {
-	Provider              string
+	Provider, Model       string
 	ExhaustedAt, RenewsAt time.Time
 	Reason                string
 }
@@ -200,6 +204,8 @@ type Store interface {
 	// prior invocation's usage and the event. It returns ErrContinueLimit when the
 	// budget is spent and ErrCancelRequested when the task is cancelling.
 	RecordContinuation(ctx context.Context, taskID, attemptID string, step, limit int, record Continuation, usage StepUsage) error
+	// ModelTokensSince totals recorded input and output tokens by model for an adapter.
+	ModelTokensSince(ctx context.Context, provider string, since time.Time) (map[string]int64, error)
 	// RecordStepUsage stores what one agent step consumed. It works after the attempt closed.
 	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
 	// PauseQuota moves a running attempt's task to paused_quota until resumeAt,

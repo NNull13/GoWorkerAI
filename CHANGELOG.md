@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added ordered model fallback and usage-based rotation within an agent profile. The hub audits model choices, waits for the earliest reset when all models are exhausted, and reports model quota in the team and provider APIs. Step usage now records the chosen model. Schema version 4 requires a fresh state directory.
 - Added `goworker init --template coordinator` to generate a role-based Codex and Claude Code team with six workflows, including cross-provider review and coordinator task submission.
 - Ran agent steps that name a `role` on a team member of that role, with the member's profile. A step runs again on the member that ran it before in the same task, and `cross_provider: true` skips members on the adapter of the task's latest edit step.
 - Added per-member queues: a member runs at most `max_parallel` role steps at once, and other tasks wait in submission order while keeping their slot and project reservation. Waiting does not count toward the step timeout, and cancelling removes a waiting task.

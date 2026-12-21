@@ -8,9 +8,9 @@ func TestSessionRef(t *testing.T) {
 			t.Errorf("parseSessionRef(%q) = %#v", input, got)
 		}
 	}
-	for _, input := range []string{"p:id", "p:abc:def"} {
-		if got := parseSessionRef(input).String(); got != input {
-			t.Errorf("round trip %q = %q", input, got)
+	for _, ref := range []sessionRef{{"p", "id"}, {"p", "abc:def"}, {"modern/vendor/model:version", "uuid"}} {
+		if got := parseSessionRef(ref.String()); got != ref {
+			t.Errorf("round trip %q = %+v, want %+v", ref.String(), got, ref)
 		}
 	}
 	if got := (sessionRef{profile: "p"}).String(); got != "" {

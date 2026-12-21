@@ -368,6 +368,7 @@ function populateDrawerFromConfig(memberName) {
   $("member-instructions").value = isNew ? "" : (profileCfg.instructions ?? "");
 
   $("member-advanced").open = false;
+  $("member-model").disabled = !isNew && Array.isArray(profileCfg.models);
   $("member-model").value = isNew ? "" : (profileCfg.model ?? "");
   $("member-timeout").value = isNew ? "" : (profileCfg.timeout ?? "");
   populateIsolationOptions(isNew ? "none" : (profileCfg.isolation || "none"));

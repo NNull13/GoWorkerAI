@@ -285,6 +285,17 @@ assert.deepEqual(updated.profiles.dev.tools, ["task.status", "docs.*"]);
 assert.deepEqual(updated.profiles.dev.skills, ["review"]);
 assert.deepEqual(updated.profiles.ops, { adapter: "fake", access: "read_only" });
 
+const multiModelConfig = JSON.parse(JSON.stringify(baseConfig));
+delete multiModelConfig.profiles.dev.model;
+multiModelConfig.profiles.dev.models = ["sonnet", "opus"];
+multiModelConfig.profiles.dev.model_strategy = "rotate";
+const editedMultiModel = logic.applyMemberEdit(multiModelConfig, {
+  originalName: "ada", name: "ada", role: "Lead Engineer", model: "sonnet",
+});
+assert.deepEqual(editedMultiModel.profiles.dev.models, ["sonnet", "opus"]);
+assert.equal(editedMultiModel.profiles.dev.model_strategy, "rotate");
+assert.equal("model" in editedMultiModel.profiles.dev, false);
+
 // applyMemberEdit: add new member (including when team section was absent)
 const withoutTeam = {
   apiVersion: "goworker/v1",

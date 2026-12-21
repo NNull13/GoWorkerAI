@@ -1,11 +1,8 @@
 package main
 
 import (
+	"bytes"
 	"context"
-
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/api"
-	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +12,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/api"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func TestServeRequiresDependencies(t *testing.T) {
@@ -123,9 +125,16 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 		Client: &http.Client{Transport: handlerTestTransport{handler: api.NewHandler(app, db)}, Timeout: 5 * time.Second},
 		state:  state, repo: repo, check: []string{"/bin/sh", "-c", "echo smoke passed > smoke-result.txt"},
 	}
-	d.publish(t, "none", "demo", "Implement the smoke request.")
+	cfg := bytes.Replace(d.manifest(t, "demo", "Implement the smoke request."),
+		[]byte(`"adapter":"fake"`), []byte(`"adapter":"fake","models":["quota-1h","ok"]`), 1)
+	d.call(t, http.MethodPost, "/config",
+		client.PublishConfigRequest{Expected: "none", Confirm: true, Config: cfg}, http.StatusOK, nil)
 	task := d.submit(t, "smoke-1", "Run the smoke test.")
 	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	events, err := db.Events(ctx, task.ID, tasks.ModelSelected, tasks.ModelFallback)
+	if err != nil || len(events) != 2 || events[0].Kind != tasks.ModelSelected || events[1].Kind != tasks.ModelFallback {
+		t.Fatalf("model events = %+v, %v", events, err)
+	}
 	if again := d.submit(t, "smoke-1", "Run the smoke test."); again.ID != task.ID {
 		t.Fatalf("idempotent submission returned %s, want %s", again.ID, task.ID)
 	}

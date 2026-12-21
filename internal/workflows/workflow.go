@@ -73,16 +73,24 @@ type Project struct {
 	Check Command
 }
 
+// Model selection strategies for profiles with multiple models.
+const (
+	ModelFallback = "fallback"
+	ModelRotate   = "rotate"
+)
+
 // Profile describes how an agent step runs.
 type Profile struct {
 	ID string
 	// Adapter names the agent adapter that runs the profile.
 	Adapter string
 	// Model is optional; the adapter default applies when empty.
-	Model        string
-	Instructions string
-	Timeout      time.Duration
-	Isolation    string
+	Model         string
+	Models        []string
+	ModelStrategy string
+	Instructions  string
+	Timeout       time.Duration
+	Isolation     string
 	// Access is the access level enforced by the adapter's own CLI.
 	Access string
 	// Network allows the agent's own tools and commands to reach the network.

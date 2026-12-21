@@ -33,6 +33,8 @@ type Spec struct {
 	MaxTurns bool
 	// StepContinuation reports support for resuming an unfinished step.
 	StepContinuation bool
+	// ValidModel optionally validates explicit model names in a model list.
+	ValidModel func(string) bool
 }
 
 // Constructor builds an agent from opts.

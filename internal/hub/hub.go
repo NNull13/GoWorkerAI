@@ -62,6 +62,7 @@ type Hub struct {
 	notify         notifier
 	feed           Feed
 	members        memberQueue
+	modelQuotas    modelQuotas
 	policy         sync.Mutex
 	recovery       sync.Mutex
 	gitMu          sync.Mutex

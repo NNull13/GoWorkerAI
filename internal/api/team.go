@@ -11,6 +11,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 type teamConfigView struct {
@@ -19,12 +20,14 @@ type teamConfigView struct {
 		Kind string `json:"kind"`
 	} `json:"tools"`
 	Profiles map[string]struct {
-		Adapter string   `json:"adapter"`
-		Model   string   `json:"model"`
-		Access  string   `json:"access"`
-		Network bool     `json:"network"`
-		Tools   []string `json:"tools"`
-		Skills  []string `json:"skills"`
+		Adapter       string   `json:"adapter"`
+		Model         string   `json:"model"`
+		Models        []string `json:"models"`
+		ModelStrategy string   `json:"model_strategy"`
+		Access        string   `json:"access"`
+		Network       bool     `json:"network"`
+		Tools         []string `json:"tools"`
+		Skills        []string `json:"skills"`
 	} `json:"profiles"`
 	Team map[string]struct {
 		Profile     string `json:"profile"`
@@ -103,6 +106,24 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 	for _, name := range names {
 		m := cfg.Team[name]
 		p := cfg.Profiles[m.Profile]
+		if len(p.Models) > 0 {
+			p.Model = p.Models[0]
+		} else if p.Model != "" {
+			p.Models = []string{p.Model}
+		} else {
+			p.Models = []string{}
+		}
+		if len(p.Models) > 1 && p.ModelStrategy == "" {
+			p.ModelStrategy = workflows.ModelFallback
+		}
+		states := make([]client.ModelQuota, 0, len(p.Models))
+		if s.hub != nil {
+			states = s.hub.ModelStates(p.Adapter, p.Models)
+		} else {
+			for _, model := range p.Models {
+				states = append(states, client.ModelQuota{Model: model, ProviderQuota: client.ProviderQuota{State: "available"}})
+			}
+		}
 		grantedTools, grantedMCP := splitToolsAndMCP(p.Tools, mcpServers)
 		skills := slices.Clone(p.Skills)
 		if skills == nil {
@@ -121,21 +142,24 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 			queued = []string{}
 		}
 		members = append(members, client.TeamMember{
-			Name:        name,
-			Role:        m.Role,
-			Description: m.Description,
-			Profile:     m.Profile,
-			Adapter:     p.Adapter,
-			Model:       p.Model,
-			Access:      p.Access,
-			Network:     p.Network,
-			Tools:       grantedTools,
-			MCP:         grantedMCP,
-			Skills:      skills,
-			Usage7d:     usageByProfile[m.Profile],
-			MaxParallel: limit,
-			Running:     running,
-			Queued:      queued,
+			Name:          name,
+			Role:          m.Role,
+			Description:   m.Description,
+			Profile:       m.Profile,
+			Adapter:       p.Adapter,
+			Model:         p.Model,
+			Models:        p.Models,
+			ModelStrategy: p.ModelStrategy,
+			ModelState:    states,
+			Access:        p.Access,
+			Network:       p.Network,
+			Tools:         grantedTools,
+			MCP:           grantedMCP,
+			Skills:        skills,
+			Usage7d:       usageByProfile[m.Profile],
+			MaxParallel:   limit,
+			Running:       running,
+			Queued:        queued,
 		})
 	}
 	writeJSON(w, http.StatusOK, client.TeamResponse{Members: members})

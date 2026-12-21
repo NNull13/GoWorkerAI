@@ -39,11 +39,19 @@ func FormatTeamTable(resp client.TeamResponse) string {
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "NAME\tROLE\tPROVIDER\tMODEL\tACCESS\tTOOLS\tMCP\tSKILLS\tLOAD\tQUEUED\tTOKENS-7D")
 	for _, m := range resp.Members {
+		model := m.Model
+		if len(m.Models) > 1 {
+			if m.ModelStrategy == "rotate" {
+				model = strings.Join(m.Models, ", ") + " (rotate)"
+			} else {
+				model = strings.Join(m.Models, " > ") + " (" + m.ModelStrategy + ")"
+			}
+		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			dashEmpty(m.Name),
 			dashEmpty(m.Role),
 			dashEmpty(m.Adapter),
-			dashEmpty(m.Model),
+			dashEmpty(model),
 			dashEmpty(m.Access),
 			joinOrDash(m.Tools),
 			joinOrDash(m.MCP),
