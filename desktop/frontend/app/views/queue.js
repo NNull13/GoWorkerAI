@@ -88,7 +88,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
     button.type = "button";
     button.dataset.task = task.id;
     const top = element("span", "queue-task-top");
-    top.append(element("code", "", task.id), badge(task.status));
+    top.append(element("code", "", task.id), badge(task.status, task.handled === true));
     const project = ages.has(task.id)
       ? t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ages.get(task.id), formatNumber, formatDecimal) })
       : task.project;

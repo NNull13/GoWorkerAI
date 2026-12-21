@@ -252,7 +252,7 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 			if err != nil {
 				break
 			}
-			if task.Status == client.TaskSucceeded || task.Status == client.TaskFailed || task.Status == client.TaskCancelled || task.Status == client.TaskInterrupted || task.Status == client.TaskAwaitingApproval {
+			if task.Status == client.TaskSucceeded || task.Status == client.TaskFailed || task.Status == client.TaskCancelled || task.Status == client.TaskInterrupted || task.Status == client.TaskRejected || task.Status == client.TaskAwaitingApproval {
 				break
 			}
 			select {
@@ -404,7 +404,7 @@ func evalRequireIdle(ctx context.Context, c *client.Client) error {
 	}
 	for _, t := range list {
 		switch t.Status {
-		case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled:
+		case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled, client.TaskRejected:
 		case client.TaskInterrupted:
 			return fmt.Errorf("eval needs an idle hub: reconcile interrupted task %s first", t.ID)
 		default:

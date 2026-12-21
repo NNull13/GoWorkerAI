@@ -712,7 +712,7 @@ func TestCLIWatchErrorExits(t *testing.T) {
 		code   int
 		hint   string
 	}{
-		{client.TaskFailed, rejected.ID, 10, "Needs changes"},
+		{client.TaskRejected, rejected.ID, 13, "Needs changes"},
 		{client.TaskCancelled, cancelled.ID, 11, ""},
 	} {
 		t.Run(string(tt.status), func(t *testing.T) {

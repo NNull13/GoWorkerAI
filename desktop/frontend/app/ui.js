@@ -19,8 +19,9 @@ function label(status) {
   return status.replaceAll("_", " ");
 }
 
-function badge(status) {
-  const node = element("span", `badge tone-${statusTones[status] ?? "neutral"}`);
+function badge(status, handled = false) {
+  // A handled failure is closed: it keeps its status label but not the failure tone.
+  const node = element("span", `badge tone-${handled ? "neutral" : statusTones[status] ?? "neutral"}`);
   const dot = element("span", "dot");
   dot.setAttribute("aria-hidden", "true");
   node.append(dot, label(status));

@@ -23,12 +23,12 @@ func watch(ctx context.Context, adapters manifest.Adapters, c *client.Client, id
 				return err
 			}
 			switch client.TaskStatus(event.Kind) {
-			case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled, client.TaskInterrupted:
+			case client.TaskSucceeded, client.TaskFailed, client.TaskRejected, client.TaskCancelled, client.TaskInterrupted:
 				task, err := c.GetTask(ctx, id)
 				if err != nil {
 					return err
 				}
-				if task.Status != client.TaskFailed {
+				if task.Status != client.TaskFailed && task.Status != client.TaskRejected {
 					printDelivery(ctx, adapters, c, task)
 				}
 				return watchResult(task)
@@ -45,6 +45,8 @@ func watchResult(task client.Task) error {
 	switch task.Status {
 	case client.TaskFailed:
 		return ExitError{Code: 10, Message: task.Reason}
+	case client.TaskRejected:
+		return ExitError{Code: 13, Message: task.Reason}
 	case client.TaskCancelled:
 		return ExitError{Code: 11, Message: task.Reason}
 	case client.TaskInterrupted:

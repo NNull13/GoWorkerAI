@@ -13,11 +13,11 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, ''), COALESCE(t.revise_session, ''), t.source, COALESCE(t.parent_task_id, 0)`
+const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, ''), COALESCE(t.revise_session, ''), t.source, COALESCE(t.parent_task_id, 0), t.handled_at, COALESCE(t.handled_note, '')`
 
 const taskFrom = `FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id`
 
-const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), COALESCE(revise_session, ''), source, COALESCE(parent_task_id, 0)`
+const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), COALESCE(revise_session, ''), source, COALESCE(parent_task_id, 0), handled_at, COALESCE(handled_note, '')`
 
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
@@ -131,10 +131,10 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	var taskNum, attemptNum, parentNum int64
 	var inputs string
 	var branch, commit sql.NullString
-	var resumeAt sql.NullInt64
+	var resumeAt, handledAt sql.NullInt64
 	fields := []any{&taskNum, &task.Revision, &task.Workflow, &task.Project,
 		&inputs, &task.Status, &task.Step, &attemptNum, &task.Reason, &branch, &commit, &resumeAt, &task.SessionID,
-		&task.ReviseSession, &task.Source, &parentNum}
+		&task.ReviseSession, &task.Source, &parentNum, &handledAt, &task.HandledNote}
 	err := row.Scan(append(fields, extra...)...)
 	if err != nil {
 		return tasks.Task{}, findError(err)
@@ -150,6 +150,9 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	}
 	if resumeAt.Valid {
 		task.ResumeAt = time.UnixMilli(resumeAt.Int64).UTC()
+	}
+	if handledAt.Valid {
+		task.HandledAt = time.UnixMilli(handledAt.Int64).UTC()
 	}
 	if branch.Valid && commit.Valid {
 		task.Delivery = &tasks.Delivery{Branch: branch.String, Commit: commit.String}
@@ -434,6 +437,33 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 		default:
 			return fmt.Errorf("%w: cannot cancel task %s in state %s", storage.ErrConflict, id, task.Status)
 		}
+	})
+}
+
+// Handle marks a failed, interrupted, or cancelled task handled and
+// records the note as a handled event. Handling an already handled task
+// replaces the note and records a new event.
+func (s *Store) Handle(ctx context.Context, id, note string) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	if note == "" || len(note) > tasks.MaxHandledNoteBytes {
+		return fmt.Errorf("handled note must be 1 to %d bytes", tasks.MaxHandledNoteBytes)
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := getTask(ctx, tx, taskNum)
+		if err != nil {
+			return err
+		}
+		if !task.Status.CanHandle() {
+			return fmt.Errorf("%w: cannot mark task %s handled in state %s", storage.ErrConflict, id, task.Status)
+		}
+		now := s.nowMillis()
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET handled_at = ?, handled_note = ? WHERE id = ?", now, note, taskNum); err != nil {
+			return err
+		}
+		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.TaskHandled, map[string]string{"note": note}, now)
 	})
 }
 

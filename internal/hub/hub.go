@@ -127,6 +127,7 @@ const (
 	EvidenceChanged
 	PolicyChanged
 	FeedbackInvalid
+	NoteInvalid
 	RevisionLimit
 )
 
@@ -377,6 +378,19 @@ func (s *Hub) Cancel(ctx context.Context, taskID string) error {
 	s.notify.stopTask(taskID)
 	s.notify.signal()
 	return nil
+}
+
+// Handle marks a failed, interrupted, or cancelled task handled. It
+// fails with NoteInvalid unless note holds 1 to tasks.MaxHandledNoteBytes bytes.
+func (s *Hub) Handle(ctx context.Context, taskID, note string) error {
+	if len(note) > tasks.MaxHandledNoteBytes {
+		return &Error{Kind: NoteInvalid, Err: fmt.Errorf("note is longer than %d bytes", tasks.MaxHandledNoteBytes)}
+	}
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return &Error{Kind: NoteInvalid, Err: errors.New("give a note to mark a task handled")}
+	}
+	return s.db.Handle(ctx, taskID, note)
 }
 
 // Resume lifts the durable pause on dispatch.

@@ -70,7 +70,7 @@ func TestOperatorRoutesRejectBearer(t *testing.T) {
 	routes := []struct{ method, path string }{
 		{"GET", "/config"}, {"POST", "/config"}, {"GET", "/events"},
 		{"GET", "/hub"}, {"GET", "/tasks"}, {"POST", "/tasks"},
-		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"POST", "/tasks/id/cancel"},
+		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"POST", "/tasks/id/cancel"}, {"POST", "/tasks/id/handle"},
 		{"GET", "/approvals"}, {"GET", "/approvals/id"}, {"POST", "/approvals/id"},
 		{"GET", "/usage"}, {"POST", "/resume"},
 	}

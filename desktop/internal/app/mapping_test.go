@@ -22,14 +22,14 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		Inputs: json.RawMessage(`{"a":1}`), Status: client.TaskAwaitingApproval,
 		Step: 2, AttemptID: "at_1", Reason: "why", ResumeAt: &resumeAt,
 		Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"},
-		Steps:    steps, Deduplicated: true,
+		Steps:    steps, Deduplicated: true, Handled: true,
 	}
 	want := task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
 		Inputs: json.RawMessage(`{"a":1}`), Status: "awaiting_approval",
 		Step: 2, AttemptID: "at_1", Reason: "why", ResumeAt: &resumeAt,
 		Delivery: &client.Delivery{Branch: "goworker/t_1", Commit: "commit"},
-		Steps:    steps, Deduplicated: true,
+		Steps:    steps, Deduplicated: true, Handled: true,
 	}
 	if got := viewTasks([]client.Task{ct}); !reflect.DeepEqual(got, []task{want}) {
 		t.Fatalf("viewTasks = %+v, want %+v", got, want)

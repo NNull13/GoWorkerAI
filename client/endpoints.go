@@ -87,6 +87,16 @@ func (c *Client) CancelTask(ctx context.Context, id string) (Acceptance, error) 
 	return call[Acceptance](ctx, c, http.MethodPost, path+"/cancel", nil, 0)
 }
 
+// HandleTask marks a failed, interrupted, or cancelled task handled
+// with a required note of up to [MaxHandledNoteBytes] bytes.
+func (c *Client) HandleTask(ctx context.Context, id, note string) (Acceptance, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path+"/handle", HandleTaskRequest{Note: note}, MaxHandleTaskBytes)
+}
+
 // ListApprovals returns pending approvals.
 func (c *Client) ListApprovals(ctx context.Context) ([]Approval, error) {
 	return call[[]Approval](ctx, c, http.MethodGet, "/approvals", nil, 0)

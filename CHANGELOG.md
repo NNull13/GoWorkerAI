@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added `goworker handle TASK --note "..."` and `POST /tasks/{id}/handle` to mark a failed, cancelled, or interrupted task handled, exposed `handled` on tasks so clients count only open failures, hid handled tasks from `goworker list` unless `--all`, and ended a rejected approval as the new terminal status `rejected` instead of `failed`.
 - Fixed Claude Code usage limits reported as "You've hit your … limit · resets <time> (<zone>)" or with the `usage_limit_reached` API error failing the task; they now pause it for the usage limit and resume at the reported reset.
 - Added ordered model fallback and usage-based rotation within an agent profile. The hub audits model choices, waits for the earliest reset when all models are exhausted, and reports model quota in the team and provider APIs. Step usage now records the chosen model. Schema version 4 requires a fresh state directory.
 - Added `goworker init --template coordinator` to generate a role-based Codex and Claude Code team with six workflows, including cross-provider review and coordinator task submission.

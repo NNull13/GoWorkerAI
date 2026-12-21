@@ -154,7 +154,7 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 			if reason == "" {
 				reason = "approval_rejected"
 			}
-			err = s.endApproval(ctx, tx, task, approval, tasks.Rejected, tasks.Failed, reason)
+			err = s.endApproval(ctx, tx, task, approval, tasks.Rejected, tasks.TaskRejected, reason)
 			approval.State = tasks.Rejected
 			return err
 		default:

@@ -256,7 +256,7 @@ function renderTask(task, approval) {
   $("task-id").textContent = task.id;
   $("task-project").textContent = task.project;
   $("task-title").textContent = taskTitle(task);
-  $("task-status").replaceChildren(badge(task.status));
+  $("task-status").replaceChildren(badge(task.status, task.handled === true));
 
   const cancelButton = $("cancel-task-button");
   cancelButton.hidden = !cancellableStatuses.has(task.status);

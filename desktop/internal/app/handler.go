@@ -38,6 +38,7 @@ type task struct {
 	Delivery     *client.Delivery  `json:"delivery,omitempty"`
 	Steps        []client.TaskStep `json:"steps,omitempty"`
 	Deduplicated bool              `json:"deduplicated"`
+	Handled      bool              `json:"handled"`
 }
 
 type approval struct {

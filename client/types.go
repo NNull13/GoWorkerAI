@@ -67,7 +67,9 @@ const (
 	TaskFailed           TaskStatus = "failed"
 	TaskCancelled        TaskStatus = "cancelled"
 	TaskInterrupted      TaskStatus = "interrupted"
-	TaskPausedQuota      TaskStatus = "paused_quota"
+	// TaskRejected marks a task whose approval the operator rejected.
+	TaskRejected    TaskStatus = "rejected"
+	TaskPausedQuota TaskStatus = "paused_quota"
 )
 
 // Task is a queued or executed workflow submission.
@@ -90,6 +92,11 @@ type Task struct {
 	Source string `json:"source,omitempty"`
 	// ParentID is the task that launched this one, if any.
 	ParentID string `json:"parent_id,omitempty"`
+	// Handled is true once the operator marked a failed, interrupted, or
+	// cancelled task handled. Count only unhandled ones as open failures.
+	Handled     bool       `json:"handled"`
+	HandledAt   *time.Time `json:"handled_at,omitempty"`
+	HandledNote string     `json:"handled_note,omitempty"`
 	// Children lists the tasks this one launched. Only GET /tasks/{id} sets it.
 	Children []string `json:"children,omitempty"`
 }
@@ -180,6 +187,17 @@ type Approval struct {
 	MaxRevisions int `json:"max_revisions,omitempty"`
 	// Feedback is the reviewer's request, set once the state is changes_requested.
 	Feedback string `json:"feedback,omitempty"`
+}
+
+// MaxHandleTaskBytes bounds the request body of [Client.HandleTask].
+const MaxHandleTaskBytes = 4 << 10
+
+// MaxHandledNoteBytes bounds the note that marks a task handled.
+const MaxHandledNoteBytes = 500
+
+// HandleTaskRequest is the request body of [Client.HandleTask].
+type HandleTaskRequest struct {
+	Note string `json:"note"` // Required, up to MaxHandledNoteBytes bytes.
 }
 
 // Acceptance reports whether the daemon accepted a cancellation or decision.

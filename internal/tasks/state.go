@@ -21,6 +21,8 @@ const (
 	Failed           Status = "failed"
 	Cancelled        Status = "cancelled"
 	Interrupted      Status = "interrupted"
+	// TaskRejected ends a task whose approval the operator rejected.
+	TaskRejected Status = "rejected"
 	// PausedQuota holds a task after a provider usage limit until ResumeAt.
 	PausedQuota Status = "paused_quota"
 )
@@ -49,6 +51,26 @@ type Task struct {
 	ParentID string
 	// ReviseSession is the provider session for the named revision target.
 	ReviseSession string
+	// HandledAt is when the operator marked the task handled; zero while open.
+	HandledAt time.Time
+	// HandledNote is the operator's note recorded with HandledAt.
+	HandledNote string
+}
+
+// MaxHandledNoteBytes bounds the note that marks a task handled.
+const MaxHandledNoteBytes = 500
+
+// Handled reports whether the operator marked the task handled.
+func (t Task) Handled() bool { return !t.HandledAt.IsZero() }
+
+// CanHandle reports whether a task in this status can be marked handled.
+func (s Status) CanHandle() bool {
+	switch s {
+	case Failed, Interrupted, Cancelled:
+		return true
+	default:
+		return false
+	}
 }
 
 // Delivery identifies the local branch created for a task and its original tip.
@@ -96,7 +118,7 @@ type Event struct {
 // Terminal reports whether the task has left the queue with a final outcome.
 func (s Status) Terminal() bool {
 	switch s {
-	case Succeeded, Failed, Cancelled, Interrupted:
+	case Succeeded, Failed, Cancelled, Interrupted, TaskRejected:
 		return true
 	default:
 		return false
@@ -115,7 +137,7 @@ func CanTransition(from, to Status) bool {
 	case Cancelling:
 		return to == Cancelled || to == Interrupted
 	case AwaitingApproval:
-		return to == Ready || to == Failed || to == Cancelled
+		return to == Ready || to == Failed || to == Cancelled || to == TaskRejected
 	default:
 		return false
 	}
@@ -203,6 +225,9 @@ const (
 	AgentSession             EventKind = "agent_session"
 	AgentNote                EventKind = "agent_note"
 	AgentFollowUp            EventKind = "agent_followup"
+	// TaskHandled records the operator's note marking a failed, rejected,
+	// interrupted, or cancelled task handled.
+	TaskHandled EventKind = "handled"
 	// ArtifactPruned records deletion of a terminal task's artifact file by retention.
 	ArtifactPruned EventKind = "artifact_pruned"
 )
