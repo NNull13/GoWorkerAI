@@ -71,6 +71,7 @@ const (
 // by their IDs.
 type configDTO struct {
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
+	MaxSlots   *int   `json:"max_slots,omitempty" yaml:"max_slots,omitempty"`
 
 	// Language is the language of agent replies: en (default) or es. It does
 	// not change tools or approvals, so it is not part of workflow authority.
@@ -112,6 +113,8 @@ type SkillFile struct {
 
 // Project is an authorized repository.
 type Project struct {
+	MaxParallel *int `json:"max_parallel,omitempty" yaml:"max_parallel,omitempty"`
+
 	// Root is the absolute path of the project.
 	Root string `json:"root" yaml:"root"`
 
@@ -145,6 +148,8 @@ type Profile struct {
 
 	// MaxTurns limits agent turns; only adapters that can enforce it accept it.
 	MaxTurns *int `json:"max_turns,omitempty" yaml:"max_turns,omitempty"`
+	// MaxContinues limits additional invocations of an unfinished step.
+	MaxContinues *int `json:"max_continues,omitempty" yaml:"max_continues,omitempty"`
 	// MaxOutputBytes bounds the agent output of one step (default 4 MiB).
 	MaxOutputBytes *int `json:"max_output_bytes,omitempty" yaml:"max_output_bytes,omitempty"`
 
@@ -325,6 +330,9 @@ func (c configDTO) normalized() configDTO {
 		Language:   c.Language,
 		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
 	}
+	if c.MaxSlots != nil {
+		n.MaxSlots = new(*c.MaxSlots)
+	}
 	if len(c.Skills) > 0 {
 		n.Skills = maps.Clone(c.Skills)
 	}
@@ -359,7 +367,12 @@ func (c configDTO) normalized() configDTO {
 }
 
 func (p Project) normalized() Project {
-	return Project{Root: cleanPath(p.Root), Check: p.Check.normalized()}
+	p.Root = cleanPath(p.Root)
+	p.Check = p.Check.normalized()
+	if p.MaxParallel != nil {
+		p.MaxParallel = new(*p.MaxParallel)
+	}
+	return p
 }
 
 func (cmd Command) normalized() Command {
@@ -371,6 +384,9 @@ func (cmd Command) normalized() Command {
 }
 
 func (p Profile) normalized() Profile {
+	if p.MaxContinues != nil && *p.MaxContinues == 0 {
+		p.MaxContinues = nil
+	}
 	p.InstructionsFile = cleanPath(p.InstructionsFile)
 	if p.Isolation == "" {
 		p.Isolation = IsolationNone

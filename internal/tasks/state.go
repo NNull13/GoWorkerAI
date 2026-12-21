@@ -105,7 +105,7 @@ func CanTransition(from, to Status) bool {
 	case Running:
 		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted || to == PausedQuota
 	case PausedQuota:
-		return to == Queued || to == Cancelled || to == Failed
+		return to == Ready || to == Cancelled || to == Failed
 	case Cancelling:
 		return to == Cancelled || to == Interrupted
 	case AwaitingApproval:
@@ -165,6 +165,9 @@ const (
 	FixAttemptStarted EventKind = "fix_attempt_started"
 	// FixAttemptCompleted records a finished retry without advancing the step cursor.
 	FixAttemptCompleted EventKind = "fix_attempt_completed"
+	// StepContinued authorizes one more invocation of an unfinished agent step. It
+	// leaves the cursor in place and carries no session ID or prompt.
+	StepContinued EventKind = "step_continued"
 
 	ApprovalApproved   EventKind = "approval_approved"
 	ApprovalRejected   EventKind = "approval_rejected"

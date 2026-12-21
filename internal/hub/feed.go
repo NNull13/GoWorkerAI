@@ -198,6 +198,7 @@ type stepOutput struct {
 	id             string
 	index          int
 	maxOutputBytes int
+	bindProfile    func(context.Context) func()
 
 	mu            sync.Mutex
 	pending       []agentObservation
@@ -261,7 +262,12 @@ func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.St
 			}
 		}
 	}()
+	revoke := func() {}
+	if s.bindProfile != nil {
+		revoke = s.bindProfile(runCtx)
+	}
 	result, err := agent.Run(runCtx, step, s.observe)
+	revoke()
 	close(stop)
 	<-done
 	s.mu.Lock()

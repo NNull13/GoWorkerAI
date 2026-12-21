@@ -221,6 +221,8 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 	switch {
 	case args[0] == "list" && len(args) == 1:
 		response, err = c.ListTasks(ctx)
+	case args[0] == "status" && len(args) == 1:
+		response, err = c.Hub(ctx)
 	case args[0] == "status" && len(args) == 2:
 		task, err := c.GetTask(ctx, args[1])
 		if err != nil {

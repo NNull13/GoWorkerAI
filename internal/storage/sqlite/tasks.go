@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -171,9 +172,21 @@ func (s *Store) List(ctx context.Context) ([]tasks.Task, error) {
 }
 
 // Claim opens an attempt for the next task if a slot in 1..max_slots is free:
-// ready work first, then the oldest queued task whose project has no unfinished work.
-func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
+// the oldest eligible ready or queued task outside the local worker set.
+func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, error) {
 	var task tasks.Task
+	var exclude string
+	args := make([]any, 0, len(retiring))
+	for _, id := range retiring {
+		num, err := parseID(taskPrefix, id)
+		if err != nil {
+			return task, err
+		}
+		args = append(args, num)
+	}
+	if len(args) > 0 {
+		exclude = " AND t.id NOT IN (?" + strings.Repeat(",?", len(args)-1) + ")"
+	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var paused bool
 		var maxSlots int
@@ -192,11 +205,12 @@ func (s *Store) Claim(ctx context.Context) (tasks.Task, error) {
 		}
 		var err error
 		task, err = scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` `+taskFrom+`
-			WHERE t.status IN ('ready', 'queued')
-			AND (t.status = 'ready' OR NOT EXISTS (
-				SELECT 1 FROM tasks unfinished WHERE unfinished.project = t.project
+			WHERE t.status IN ('ready', 'queued')`+exclude+`
+			AND (t.status = 'ready' OR (
+				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project
 				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
-			)) ORDER BY t.status = 'ready' DESC, t.id LIMIT 1`))
+			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1))
+			ORDER BY t.id LIMIT 1`, args...))
 		if err != nil {
 			return err
 		}
@@ -398,7 +412,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 // Call it only after taking the daemon lock.
 func (s *Store) Recover(ctx context.Context) error {
 	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT `+taskColumns+` `+taskFrom+` WHERE t.status IN ('running', 'cancelling')`)
+		rows, err := tx.QueryContext(ctx, `SELECT `+taskColumns+` `+taskFrom+` WHERE t.status IN ('running', 'cancelling') ORDER BY t.id`)
 		if err != nil {
 			return false, err
 		}
@@ -417,9 +431,9 @@ func (s *Store) Recover(ctx context.Context) error {
 		}
 		rows.Close()
 		for _, task := range found {
-			var attemptNum int64
-			if task.AttemptID != "" {
-				attemptNum, _ = parseID(attemptPrefix, task.AttemptID)
+			attemptNum, err := parseID(attemptPrefix, task.AttemptID)
+			if err != nil {
+				return false, fmt.Errorf("orphaned task %s has no valid lease: %w", task.ID, err)
 			}
 			if err := s.finish(ctx, tx, task, attemptNum, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{}); err != nil {
 				return false, err

@@ -13,6 +13,8 @@ import (
 // Validate and Canonical.
 type Adapter struct {
 	MaxTurns bool
+	// StepContinuation reports support for resuming an unfinished step.
+	StepContinuation bool
 	// Name is the value profiles use in their adapter field.
 	Name string
 

@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -122,4 +123,49 @@ func run(mode string, args []string) int {
 		return 99
 	}
 	return 0
+}
+
+// RecordingCLI installs a shim that records each argv element, stdin and cwd
+// in the workspace before emitting the supplied provider output.
+func RecordingCLI(t testing.TB, name, output string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	script := `#!/bin/sh
+set -eu
+printf '%s\000' "$@" > recorded-argv
+pwd -P > recorded-cwd
+cat > recorded-stdin
+printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > recorded-auto-memory
+cat <<'PROVIDER_OUTPUT'
+` + output + "\nPROVIDER_OUTPUT\n"
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// CheckInvocation checks the inputs received by a RecordingCLI shim.
+func CheckInvocation(t testing.TB, workspace, prompt string, argv []string) {
+	t.Helper()
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(workspace, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	canonical, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read("recorded-cwd"); got != canonical+"\n" {
+		t.Errorf("cwd = %q, want %q", got, canonical)
+	}
+	if got := read("recorded-stdin"); got != prompt {
+		t.Errorf("stdin = %q, want %q", got, prompt)
+	}
+	if got := strings.Split(strings.TrimSuffix(read("recorded-argv"), "\x00"), "\x00"); !slices.Equal(got, argv) {
+		t.Errorf("argv = %q, want %q", got, argv)
+	}
 }

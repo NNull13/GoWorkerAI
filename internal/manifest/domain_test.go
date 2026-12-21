@@ -23,6 +23,9 @@ func TestCatalogMapsConfig(t *testing.T) {
 		t.Errorf("ApprovalTimeout = %s", cat.ApprovalTimeout)
 	}
 
+	if cat.MaxSlots != 1 || cat.Projects["backend"].MaxParallel != 1 {
+		t.Errorf("dispatch defaults: slots=%d project=%d", cat.MaxSlots, cat.Projects["backend"].MaxParallel)
+	}
 	backend := cat.Projects["backend"]
 	if backend.ID != "backend" || backend.Root != c.Projects["backend"].Root {
 		t.Errorf("project = %+v", backend)
@@ -230,5 +233,20 @@ func TestCatalogCarriesAccessAndNetwork(t *testing.T) {
 	}
 	if p := cat.Profiles["fake"]; p.Access != AccessEdit || !p.Network {
 		t.Errorf("fake = %+v, want the unrestricted adapter to accept every pair", p)
+	}
+}
+
+func TestCatalogMapsExplicitDispatchLimits(t *testing.T) {
+	c := validConfig()
+	c.MaxSlots = new(4)
+	p := c.Projects["backend"]
+	p.MaxParallel = new(2)
+	c.Projects["backend"] = p
+	cat, err := Parse(mustCanonical(t, c), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cat.MaxSlots != 4 || cat.Projects["backend"].MaxParallel != 2 {
+		t.Fatalf("dispatch limits: slots=%d project=%d", cat.MaxSlots, cat.Projects["backend"].MaxParallel)
 	}
 }

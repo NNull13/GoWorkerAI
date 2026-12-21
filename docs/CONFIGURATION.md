@@ -27,6 +27,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `executables` | no | Optional absolute path overrides, keyed by adapter: `codex`, `claude`, and `antigravity`. |
 | `tools` | no | Tool definitions recorded with the revision. |
 | `skills` | no | Named skill folders recorded with the revision. |
+| `max_slots` | no | Global dispatch slot limit, from 1 to 64. Defaults to 1. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
 | `team` | no | Optional map from member name to `{profile, role, description}`. Informational only; not part of workflow authority. |
@@ -115,6 +116,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `root` | yes | Absolute path to the repository. |
+| `max_parallel` | no | Project reservation limit, from 1 to 64. Defaults to 1. |
 | `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
 | `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
 
@@ -130,6 +132,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `isolation` | no | Defaults to `none`, for manual, trusted runs. |
 | `timeout` | no | Duration for the agent process. Defaults to `30m`. |
 | `max_turns` | no | Maximum turns for one agent step (`1` to `500`). Part of the workflow authority hash. Supported only on `claude` (passes `--max-turns N` and fails the step with `turn limit reached (N)` when exceeded); rejected on `codex`, `antigravity`, and `fake` with `UNSUPPORTED` at `profiles.ID.max_turns`. |
+| `max_continues` | no | Additional invocations allowed for an unfinished agent step, from `0` to `4`. Default: `0`. Supported by `fake`, `codex`, `claude`, and `antigravity`. A positive value is part of the workflow authority hash. See [Step continuation](#step-continuation). |
 | `max_output_bytes` | no | Agent output one step may produce, from `1024` to `16777216` bytes. Default: 4 MiB. Part of the workflow authority hash. Enforced by the hub for every adapter: past the limit the step fails with `output limit reached (N bytes)` and its process group is stopped; nothing is truncated silently. |
 | `access` | no | What the agent may do in the workspace: `read_only` (default; read files, no writes, no commands), `edit` (read and write files, no commands), or `edit_and_run` (also run commands, confined to the workspace as far as the CLI can enforce). See [Access and network](#access-and-network). |
 | `network` | no | `false` (default) gives the agent's own tools and commands no network. `true` allows it. |
@@ -254,6 +257,21 @@ workflows:
         from: [implement]
 ```
 
+### Step continuation
+
+A positive `max_continues` opts the profile into same-session continuation. Every agent step using the profile needs a typed handoff with this field:
+
+```yaml
+output:
+  fields:
+    - {name: status, type: string, required: true, max_bytes: 10, enum: [done, incomplete]}
+```
+
+The first prompt, including one for a check fix or reviewer feedback, asks for the full declared handoff with `"status":"done"` when the work is complete. If work remains, the handoff object must be exactly `{"status":"incomplete"}`. The object can appear on its own or in the last fenced JSON block. Both forms use the existing handoff byte limit.
+
+A profile with a positive limit requires a persistent session. Validation rejects it if `fresh_session: true` is set on the workflow or on any agent step using the profile. A zero limit keeps the usual typed handoff rules.
+
+Codex and Claude Code keep opted-in conversations in their usual local session stores. Both adapters continue to disable their memory features. Codex omits `--ephemeral` on the first invocation and uses `exec resume` with the original sandbox policy on continuation. Claude Code omits `--no-session-persistence` and resumes by passing `--resume`. Both use the explicit provider UUID and pass the prompt on standard input. Antigravity resumes using its existing `--conversation` flag.
 
 ### `approvals`
 
@@ -310,7 +328,7 @@ profiles:
     network: false
 ```
 
-The step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
+By default the step runs `claude -p --output-format stream-json --verbose --permission-mode dontAsk --restricted --tools TOOLS --allowedTools TOOLS --disallowedTools OTHERS --strict-mcp-config --setting-sources user --no-session-persistence`, with the prompt on standard input. `TOOLS` comes from the table above and `OTHERS` is every other tool of `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch`, `WebSearch`. `--restricted` confines `Read`, `Grep`, `Glob`, `Edit`, and `Write` to the workspace. `--strict-mcp-config` limits the run to direct servers granted to the profile. `--setting-sources user` ignores settings files inside the repository, which could otherwise add hooks or permission rules, and `--no-session-persistence` keeps the run out of your saved sessions. For `edit_and_run` the adapter also passes `--settings` with the command sandbox enabled, unsandboxed commands disabled, and the run failing if the sandbox cannot start; with `network: true` it allows all domains.
 
 Reported usage counts cache reads and cache writes as input tokens, and includes the cost Claude Code reports. `goworker doctor` prints the CLI version and `auth`: `logged in (METHOD)`, `not logged in`, or `unknown`. It reads `claude auth status`, which spends no tokens and is never printed with the account name.
 
@@ -318,7 +336,7 @@ Reported usage counts cache reads and cache writes as input tokens, and includes
 
 Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline.
 
-The adapter runs `codex -a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
+By default the adapter runs `codex -a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
 
 The adapter reports each command Codex runs as a tool call with its result (exit code and clipped output), and file changes when Codex reports them as such. Edits made through shell commands appear only as commands. At the end of a turn it reports token usage: input, cached input, output, and reasoning tokens. Codex reports no cost, so cost stays unknown.
 
@@ -392,7 +410,7 @@ A failed validation stores nothing.
 1. Validates the manifest.
 2. Reads `instructions_file` and skill folder contents and stores them in the revision.
 3. Computes the digest of the normalized manifest.
-4. Inside one transaction, checks that the active revision equals `--expect` (`none` means no active revision), then stores the revision and makes it active.
+4. Inside one transaction, checks that the active revision equals `--expect` (`none` means no active revision), then stores the revision, makes it active, and replaces the dispatch limits.
 
 `--expect current` is resolved by the CLI: it reads the active revision and sends its ID as `expected` (or `none` when the daemon answers `NOT_FOUND` because no revision is active; any other error aborts). The daemon still compares inside the publish transaction, so a publish between the read and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
 
@@ -400,6 +418,10 @@ If another apply changed the active revision first, the command fails with `REVI
 
 After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, evidence references, fix attempt limits, revision limits, and approval timeout. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
+
+An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a first publication or a newly added project, the comparison starts from the default of 1. Review the reported entries `dispatch/max_slots` and `dispatch/project/<id>` before confirming.
+
+Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest leased slot ID or a project's effective `max_parallel` is below its current reservation count. Removing a project restores its dispatch limit to 1. Tasks reserve their project while running, cancelling, awaiting approval, ready to resume, or paused for a usage limit. The current scheduler runs one task at a time, and the store enforces these limits whenever a task claims a slot.
 
 ## Approval commands
 
@@ -466,6 +488,6 @@ See the [socket API](API.md#errors) for daemon errors and their CLI exit codes.
 
 Keep credentials out of manifests and task inputs. The daemon stores normalized manifests, including materialized instructions, and task inputs. The fake adapter needs no credentials. For Codex, use the CLI's own authentication under `CODEX_HOME` or `HOME`. For Claude Code, sign in with the CLI (`claude auth login`); it reads its own credentials under `HOME`. `ANTHROPIC_API_KEY` and other provider variables are not passed to it. Child processes receive a limited environment.
 
-Codex runs with `--ephemeral` and its memories and external agent memory import features disabled. Claude Code runs with auto memory disabled. These controls prevent steps from reading conversation memory saved by another task.
+Codex disables memories and external agent memory import. Claude Code disables auto memory. Codex uses `--ephemeral` and Claude Code uses `--no-session-persistence` by default. [Step continuation](#step-continuation) explains when profiles can opt into provider-managed session persistence.
 
 A task starts a new provider conversation. Within a task, after a usage-limit pause or requested change, the daemon continues a conversation only for the profile that produced it. Set `fresh_session: true` on a workflow or an agent step to turn off continuation for that step. It then relies on worktree files, handoffs, and reviewer feedback.

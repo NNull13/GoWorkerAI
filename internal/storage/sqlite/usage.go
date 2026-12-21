@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -198,8 +199,8 @@ func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, err
 	return due, rows.Err()
 }
 
-// Requeue puts a paused_quota task back in the queue, keeping its session and step.
-func (s *Store) Requeue(ctx context.Context, id string) error {
+// ReadyQuota moves a paused_quota task to ready, keeping its session and step.
+func (s *Store) ReadyQuota(ctx context.Context, id string) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -212,10 +213,10 @@ func (s *Store) Requeue(ctx context.Context, id string) error {
 		if task.Status != tasks.PausedQuota {
 			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'queued', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
 			return err
 		}
-		return record(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Queued), nil, s.nowMillis())
+		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": "quota_elapsed"}, s.nowMillis())
 	})
 }
 
@@ -283,4 +284,54 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
 		}
 	}
 	return out, nil
+}
+
+// RecordContinuation commits the next invocation's authorization together with
+// the prior invocation's usage. The count of committed step_continued events
+// for the task step is the durable budget, so it survives attempts and pauses.
+func (s *Store) RecordContinuation(ctx context.Context, id, attempt string, step, limit int, next storage.Continuation, usage storage.StepUsage) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	attemptNum, err := parseID(attemptPrefix, attempt)
+	if err != nil {
+		return fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := ownedTask(ctx, tx, taskNum, attemptNum)
+		if err != nil {
+			return err
+		}
+		switch task.Status {
+		case tasks.Cancelling:
+			return storage.ErrCancelRequested
+		case tasks.Running:
+		default:
+			return fmt.Errorf("%w: task %s is %s", storage.ErrConflict, id, task.Status)
+		}
+		var used int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ? AND step = ?`,
+			taskNum, tasks.StepContinued, step).Scan(&used); err != nil {
+			return err
+		}
+		if used >= limit {
+			return storage.ErrContinueLimit
+		}
+		if err := insertStepUsage(ctx, tx, taskNum, attemptNum, usage); err != nil {
+			return err
+		}
+		data, err := json.Marshal(struct {
+			Step        string `json:"step"`
+			Profile     string `json:"profile"`
+			Provider    string `json:"provider"`
+			Ordinal     int    `json:"ordinal"`
+			FixAttempt  int    `json:"fix_attempt"`
+			PreviousLog string `json:"previous_log"`
+		}{next.StepID, next.Profile, next.Provider, used + 1, next.FixAttempt, next.PreviousLog})
+		if err != nil {
+			return err
+		}
+		return record(ctx, tx, taskNum, attemptNum, step, tasks.StepContinued, data, s.nowMillis())
+	})
 }

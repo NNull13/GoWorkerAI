@@ -97,7 +97,7 @@ func TestAgentFeedStreamsBeforeCancelledStepReturns(t *testing.T) {
 	defer cancel()
 	db := openTestStore(t)
 	h := New(Deps{Store: db})
-	revision, err := db.Publish(ctx, "none", []byte("{}"))
+	revision, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 	for i, s := range []*Store{left, right} {
 		go func() {
 			snapshots := []string{`{"v":"left"}`, `{"v":"right"}`}
-			_, err := s.Publish(ctx, initial.ID, []byte(snapshots[i]))
+			_, err := s.Publish(ctx, initial.ID, []byte(snapshots[i]), storage.DispatchLimits{MaxSlots: 1})
 			results <- err
 		}()
 	}
@@ -308,7 +309,7 @@ func openTestStore(t *testing.T, path string) *Store {
 
 func publishTestRevision(t *testing.T, s *Store, expected, data string) tasks.Revision {
 	t.Helper()
-	revision, err := s.Publish(context.Background(), expected, []byte(data))
+	revision, err := s.Publish(context.Background(), expected, []byte(data), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,10 +437,10 @@ func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
 	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, now, "session", "quota"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Requeue(ctx, task.ID); err != nil {
+	if err := s.ReadyQuota(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := assertStatus(t, s, task.ID, tasks.Queued); !got.ResumeAt.IsZero() {
+	if got := assertStatus(t, s, task.ID, tasks.Ready); !got.ResumeAt.IsZero() {
 		t.Fatal(got.ResumeAt)
 	}
 	task, err := s.Claim(ctx)
@@ -573,5 +574,73 @@ func TestConcurrentFollowUpLimit(t *testing.T) {
 	}
 	if successes != 1 || limits != 1 {
 		t.Fatalf("successes=%d limits=%d", successes, limits)
+	}
+}
+
+func TestPublishDispatchLimits(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	limits := storage.DispatchLimits{MaxSlots: 2, MaxParallel: map[string]int{"a": 2, "b": 2}}
+	revision, err := s.Publish(ctx, "none", []byte(`{}`), limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		submitProjectTask(t, s, revision, "a")
+	}
+	first, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PauseApproval(ctx, first.ID, first.AttemptID, storage.Gate{
+		Hash: testHash("dispatch"), Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	data := []byte(`{"updated":true}`)
+	for _, tc := range []struct {
+		name    string
+		limits  storage.DispatchLimits
+		message string
+	}{
+		{"leased slot", storage.DispatchLimits{MaxSlots: 1, MaxParallel: limits.MaxParallel}, "max_slots 1 is below leased slot 2"},
+		{"project shrink", storage.DispatchLimits{MaxSlots: 2, MaxParallel: map[string]int{"a": 1}}, "projects.a.max_parallel 1 is below 2 reservations"},
+		{"project removed", storage.DispatchLimits{MaxSlots: 2}, "projects.a.max_parallel 1 is below 2 reservations"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := s.Publish(ctx, revision.ID, data, tc.limits); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("Publish = %v, want conflict containing %q", err, tc.message)
+			}
+			if active, err := s.Active(ctx); err != nil || active.ID != revision.ID {
+				t.Fatalf("active revision after conflict = %s, %v", active.ID, err)
+			}
+			var slots, a, b int
+			if err := s.readDB.QueryRowContext(ctx, `SELECT max_slots,
+				(SELECT max_parallel FROM project_dispatch_limits WHERE project = 'a'),
+				(SELECT max_parallel FROM project_dispatch_limits WHERE project = 'b')
+				FROM hub_state`).Scan(&slots, &a, &b); err != nil || slots != 2 || a != 2 || b != 2 {
+				t.Fatalf("limits after conflict = %d, %d, %d, %v", slots, a, b, err)
+			}
+		})
+	}
+
+	if err := s.Finish(ctx, second.ID, second.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.Publish(ctx, revision.ID, data, storage.DispatchLimits{MaxSlots: 1, MaxParallel: map[string]int{"a": 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var slots, rows, limit int
+	if err := s.readDB.QueryRowContext(ctx, `SELECT max_slots,
+		(SELECT COUNT(*) FROM project_dispatch_limits),
+		(SELECT max_parallel FROM project_dispatch_limits WHERE project = 'a')
+		FROM hub_state WHERE active_revision_id = ?`, next.ID).Scan(&slots, &rows, &limit); err != nil || slots != 1 || rows != 1 || limit != 1 {
+		t.Fatalf("published limits = %d, %d, %d, %v", slots, rows, limit, err)
 	}
 }

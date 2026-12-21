@@ -25,6 +25,39 @@ function renderHub(snapshot, active, queued, approvals) {
   $("snapshot-time").replaceChildren(timestamp(snapshot.at));
 }
 
+function renderActiveTasks(slots) {
+  const strip = $("active-strip");
+  strip.hidden = slots.tasks.length === 0;
+  const list = $("active-list");
+  list.replaceChildren();
+  if (strip.hidden) return;
+  $("active-strip-heading").textContent = t("active.capacity", {used: slots.used, max: slots.max});
+  for (const task of slots.tasks) {
+    const item = element("li", "active-item");
+    const button = element("button", "task-button");
+    button.type = "button";
+    button.dataset.task = task.id;
+    const top = element("span", "queue-task-top");
+    top.append(element("code", "", task.id), badge(task.status));
+    const steps = currentSnapshot.workflows?.[task.workflow]?.steps;
+    const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status);
+    const stepText = !progress.length ? t("task.progress_short", {n: task.step + 1})
+      : task.step >= steps.length ? t("task.progress_done", {total: steps.length})
+      : t("task.progress", {n: task.step + 1, total: steps.length, kind: t(`task.kind.${steps[task.step].type}`)});
+    button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", `${task.project} · ${stepText}`));
+    button.onclick = () => selectTask(task.id);
+    item.append(button);
+    if (cancellableStatuses.has(task.status)) {
+      const cancel = element("button", "action-button action-danger", t("task.cancel"));
+      cancel.type = "button";
+      cancel.setAttribute("aria-label", t("active.cancel_aria", {id: task.id}));
+      cancel.onclick = () => sendAction(`./tasks/${encodeURIComponent(task.id)}/cancel`, undefined, t("task.cancel_requested", {id: task.id}));
+      item.append(cancel);
+    }
+    list.append(item);
+  }
+}
+
 function renderUsageStrip(report) {
   const strip = $("usage-strip");
   const list = $("usage-daily-list");
@@ -58,8 +91,9 @@ function renderSnapshot(snapshot) {
   const configMismatch = homeConfigChecked && (hasSnapshotConfig !== (currentConfig !== null));
   checkHomeConfig(configMismatch);
   const { tasks, approvals } = snapshot;
-  const active = tasks.find((task) => task.id === snapshot.hub.active_task);
-  renderHub(snapshot, active, tasks.filter((task) => task.status === "queued"), approvals);
+  const slots = GoWorkerLogic.activeSlots(snapshot.hub, tasks);
+  renderActiveTasks(slots);
+  renderHub(snapshot, undefined, tasks.filter((task) => task.status === "queued"), approvals);
   renderRecoveryBanner(snapshot);
   renderSubmitForm(snapshot);
   renderQueue(tasks, approvals);
@@ -69,7 +103,7 @@ function renderSnapshot(snapshot) {
       selectedTaskId = submittedTaskId;
       submittedTaskId = null;
     }
-    const chosen = tasks.find((task) => task.id === selectedTaskId) ?? active ?? tasks[0];
+    const chosen = GoWorkerLogic.chooseTask(tasks, selectedTaskId, snapshot.hub, slots);
     selectTask(chosen.id, false);
     if (GoWorkerLogic.groupTasks([chosen]).done.length) $("group-done-details").open = true;
   }

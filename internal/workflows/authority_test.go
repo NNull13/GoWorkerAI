@@ -149,3 +149,12 @@ func TestAuthorityIgnoresFreshSession(t *testing.T) {
 		t.Fatal("fresh session changed authority")
 	}
 }
+
+func TestProfileAuthorityContinuationLimit(t *testing.T) {
+	base := Profile{Adapter: "fake", Access: AccessReadOnly}
+	enabled := base
+	enabled.MaxContinues = 1
+	if reflect.DeepEqual(profileAuthority(base), profileAuthority(enabled)) {
+		t.Fatal("continuation limit must affect profile authority")
+	}
+}

@@ -9,7 +9,9 @@ For every agent step, the daemon:
 - Creates a random per-attempt bearer token, keeps only its SHA-256 hash in memory, and writes the raw token to `agent.token` (mode `0600`) inside the task's artifacts directory.
 - Passes `GOWORKER_SOCKET` (Unix socket path) and `GOWORKER_AGENT_TOKEN_FILE` (path to `agent.token`) to the agent process. The token itself is never placed in `argv` or environment variables.
 - Prepends the directory of the running `goworker` binary to the child's `PATH` and adds a short preamble naming `goworker agent help` to the prompt instructions section.
-- Revokes the token hash and deletes `agent.token` when the attempt ends.
+- Binds the token to the current profile only while an agent invocation runs. Checks and approval gates have no active agent profile.
+- Cancels and drains broker calls and agent task operations when the invocation ends, before another profile starts. Each attempt has its own broker, pinned to the task revision.
+- Revokes the token hash, deletes `agent.token`, and closes the attempt's broker during teardown.
 
 Missing `GOWORKER_SOCKET` or `GOWORKER_AGENT_TOKEN_FILE` exits with code 2.
 

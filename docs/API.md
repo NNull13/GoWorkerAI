@@ -126,6 +126,8 @@ Each item in `events` has the Event shape above. `next` is the last returned `se
 
 Approval decisions record `approval_approved`, `approval_rejected`, `approval_expired`, `approval_cancelled`, `approval_superseded`, and `approval_changes_requested`. The last has `data` with `approval_id`, `subject_hash`, `revision` (the number of this request at the gate), and `feedback_length`. The feedback text is stored with the approval and returned by `GET /approvals/{id}`, never in the event.
 
+A continued agent step records `step_continued` with `data` fields `step` (step ID), `profile`, `provider`, `ordinal` (one-based count of continuations of that step), `fix_attempt` (0 outside a check fix), and `previous_log` (state-relative path of the invocation that ended unfinished). Its event `step` is the workflow step index. The event carries no session ID or prompt, and `goworker watch` prints it like any other event. A task whose step stays incomplete after the profile's `max_continues` fails with the reason `continuation_limit_reached`; one whose provider session is missing or changed fails with `continuation_session_unavailable`.
+
 Hub events include `config_published`, with `data.revision`, and `hub_paused` and `hub_resumed`, each with `data: {}`.
 
 Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `agent_file_change`, `agent_usage`, `agent_error`, `agent_session`, `agent_note`, and `agent_followup`. Their `data` contains `attempt_id` and `step_id` plus fields for the observation.
@@ -173,10 +175,10 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 `GET /hub` returns one snapshot from the store.
 
 ```json
-{"paused":false,"active_task":null,"queued":0,"revision":null}
+{"paused":false,"active_task":null,"active_tasks":[],"max_slots":1,"queued":0,"revision":null}
 ```
 
-`paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. It is the running or cancelling task; when none runs, the oldest awaiting-approval or ready task. Only a running or cancelling task holds the execution slot. A waiting approval does not, and a queued task of another project can run while it waits. A project has at most one unfinished task. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold the slot. `revision` is the active configuration ID or `null` before the first publication.
+`paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. `active_task` is kept for older clients: the first entry of `active_tasks`, otherwise the oldest awaiting-approval or ready task, otherwise `null`. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
 
 ## Provider connections
 

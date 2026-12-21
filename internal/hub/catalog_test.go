@@ -40,7 +40,7 @@ func TestCatalogParsesOnceAcrossStepsAndDecisions(t *testing.T) {
 		]}}
 	}`)
 	// Start with a persisted revision to exercise the memo's cold path.
-	revision, err := db.Publish(ctx, "none", data)
+	revision, err := db.Publish(ctx, "none", data, storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

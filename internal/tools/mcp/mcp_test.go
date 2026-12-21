@@ -46,7 +46,7 @@ func TestBrokerFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rev, err := db.Publish(context.Background(), "none", []byte(`{}`))
+	rev, err := db.Publish(context.Background(), "none", []byte(`{}`), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

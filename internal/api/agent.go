@@ -80,12 +80,12 @@ func bearerToken(headers []string) (string, bool) {
 
 func (s *server) handleAgentHelp(w http.ResponseWriter, _ *http.Request, session hub.AgentSession) {
 	info, err := s.hub.AgentHelp(session)
-	respond(w, info, err)
+	respondAgent(w, info, err)
 }
 
 func (s *server) handleAgentTools(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
 	list, err := s.hub.AgentTools(session, r.URL.Query().Get("query"))
-	respond(w, map[string]any{"tools": list}, err)
+	respondAgent(w, map[string]any{"tools": list}, err)
 }
 
 func (s *server) handleAgentDescribeTool(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
@@ -94,7 +94,7 @@ func (s *server) handleAgentDescribeTool(w http.ResponseWriter, r *http.Request,
 		problem(w, http.StatusNotFound, "TOOL_NOT_FOUND", errors.New("tool not found"))
 		return
 	}
-	respond(w, tool, err)
+	respondAgent(w, tool, err)
 }
 
 func (s *server) handleAgentCallTool(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
@@ -105,14 +105,9 @@ func (s *server) handleAgentCallTool(w http.ResponseWriter, r *http.Request, ses
 	if len(raw) == 0 {
 		raw = json.RawMessage("{}")
 	}
-	res, err := s.hub.CallTool(r.Context(), tools.Request{
-		TaskID: session.TaskID,
-		Member: session.Profile,
-		Tool:   r.PathValue("name"),
-		Input:  raw,
-	})
+	res, err := s.hub.CallTool(r.Context(), session, r.PathValue("name"), raw)
 	if err != nil {
-		respond(w, nil, err)
+		respondAgent(w, nil, err)
 		return
 	}
 	out := json.RawMessage(res.Output)
@@ -129,7 +124,7 @@ func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, s
 	}
 	task, err := s.hub.AgentSubmitTask(r.Context(), session, req.Workflow, req.Inputs)
 	if err != nil {
-		respond(w, nil, err)
+		respondAgent(w, nil, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, agentTaskResponse{
@@ -149,7 +144,7 @@ func (s *server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	if err != nil {
-		respond(w, nil, err)
+		respondAgent(w, nil, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, agentTaskResponse{
@@ -168,8 +163,16 @@ func (s *server) handleAgentNote(w http.ResponseWriter, r *http.Request, session
 		return
 	}
 	if err := s.hub.AgentAddNote(r.Context(), session, req.Text); err != nil {
-		respond(w, nil, err)
+		respondAgent(w, nil, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"accepted": true})
+}
+
+func respondAgent(w http.ResponseWriter, value any, err error) {
+	if errors.Is(err, hub.ErrAgentSession) {
+		problem(w, http.StatusUnauthorized, "UNAUTHORIZED", err)
+		return
+	}
+	respond(w, value, err)
 }

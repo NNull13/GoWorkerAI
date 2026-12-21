@@ -24,6 +24,8 @@ var (
 	// ErrRevisionLimit reports that a gate has no revisions left. It is a conflict:
 	// the approval stays pending and can still be approved or rejected.
 	ErrRevisionLimit = fmt.Errorf("%w: revision limit reached", ErrConflict)
+	// ErrContinueLimit reports that a step used every continuation its profile allows.
+	ErrContinueLimit = fmt.Errorf("%w: continuation limit reached", ErrConflict)
 	// ErrCancelRequested reports that an active attempt was interrupted by cancellation.
 	ErrCancelRequested = errors.New("cancellation requested")
 )
@@ -63,10 +65,22 @@ const MaxAgentEventBytes = 4 << 10
 
 // HubStatus is a snapshot of dispatch state and the active configuration.
 type HubStatus struct {
-	Paused     bool
-	ActiveTask *string
-	Queued     int
-	Revision   *string
+	Paused      bool
+	ActiveTask  *string
+	ActiveTasks []string
+	MaxSlots    int
+	Queued      int
+	Revision    *string
+}
+
+// Continuation identifies the unfinished invocation that a further one follows.
+// It never carries a provider session ID or prompt text.
+type Continuation struct {
+	StepID      string
+	Profile     string
+	Provider    string
+	PreviousLog string // state-relative path of the finished invocation's raw log
+	FixAttempt  int
 }
 
 // StepUsage is what one agent step consumed. A nil count or cost is unknown,
@@ -138,14 +152,21 @@ type ProviderQuota struct {
 	Reason                string
 }
 
+// DispatchLimits sets the global slot limit and the project reservation limits.
+// Projects absent from MaxParallel use a limit of one.
+type DispatchLimits struct {
+	MaxSlots    int
+	MaxParallel map[string]int
+}
+
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
 type Store interface {
 	Reader
-	Publish(ctx context.Context, expected string, data []byte) (tasks.Revision, error)
+	Publish(ctx context.Context, expected string, data []byte, limits DispatchLimits) (tasks.Revision, error)
 	Revision(ctx context.Context, id string) (tasks.Revision, error)
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
-	Claim(ctx context.Context) (tasks.Task, error)
+	Claim(ctx context.Context, retiring ...string) (tasks.Task, error)
 	Advance(ctx context.Context, id, attempt string, evidence json.RawMessage, usage ...StepUsage) error
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error
@@ -164,6 +185,12 @@ type Store interface {
 	RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error)
 	Supersede(ctx context.Context, id, hash string) error
 	Expire(ctx context.Context, now time.Time) error
+	// RecordContinuation authorizes the next invocation of an unfinished step.
+	// In one transaction it rejects a cancelling or stale attempt, enforces limit
+	// against the committed step_continued events of the task step, then writes the
+	// prior invocation's usage and the event. It returns ErrContinueLimit when the
+	// budget is spent and ErrCancelRequested when the task is cancelling.
+	RecordContinuation(ctx context.Context, taskID, attemptID string, step, limit int, record Continuation, usage StepUsage) error
 	// RecordStepUsage stores what one agent step consumed. It works after the attempt closed.
 	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
 	// PauseQuota moves a running attempt's task to paused_quota until resumeAt,
@@ -173,8 +200,8 @@ type Store interface {
 	ActiveProviderQuotas(ctx context.Context, now time.Time) ([]ProviderQuota, error)
 	// DuePaused returns paused_quota tasks whose resume time is at or before now.
 	DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error)
-	// Requeue moves a paused_quota task back to the queue.
-	Requeue(ctx context.Context, id string) error
+	// ReadyQuota moves a paused_quota task to ready.
+	ReadyQuota(ctx context.Context, id string) error
 	// FailPaused ends a paused_quota task as failed.
 	FailPaused(ctx context.Context, id, reason string) error
 	// SetCommitNotifier installs the hub's wake function for successful commits.

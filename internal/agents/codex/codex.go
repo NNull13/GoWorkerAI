@@ -130,6 +130,8 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	switch {
 	case s.Timeout < 0:
 		return nil, errors.New("codex: negative timeout")
+	case s.PersistSession && s.Session != "" && !agents.ValidSessionID(s.Session):
+		return nil, errors.New("codex: invalid session ID")
 	case s.Prompt == "":
 		return nil, errors.New("codex: needs a prompt")
 	case s.Model != "" && !validModel(s.Model):
@@ -170,9 +172,21 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		prefix := "mcp_servers." + string(name) + "."
 		argv = append(argv, "-c", prefix+"command="+string(command), "-c", prefix+"args="+string(args), "-c", prefix+`default_tools_approval_mode="approve"`)
 	}
-	argv = append(argv, "exec", "--json", "--ephemeral", "--sandbox", sandbox)
+	resume := s.PersistSession && s.Session != ""
+	if resume {
+		argv = append(argv, "-c", "sandbox_mode="+strconv.Quote(sandbox), "exec", "resume", "--json")
+	} else {
+		argv = append(argv, "exec", "--json")
+		if !s.PersistSession {
+			argv = append(argv, "--ephemeral")
+		}
+		argv = append(argv, "--sandbox", sandbox)
+	}
 	if s.Model != "" {
 		argv = append(argv, "--model", s.Model)
+	}
+	if resume {
+		argv = append(argv, s.Session)
 	}
 	return append(argv, "-"), nil
 }

@@ -24,7 +24,7 @@ func claimTestTask(t *testing.T, s *Store) tasks.Task {
 	return task
 }
 
-func TestPauseQuotaFreesSlotAndRequeuesWithSession(t *testing.T) {
+func TestPauseQuotaFreesSlotAndReadyQuotasWithSession(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
 	first := claimTestTask(t, s)
@@ -52,10 +52,10 @@ func TestPauseQuotaFreesSlotAndRequeuesWithSession(t *testing.T) {
 	if err != nil || len(due) != 1 || due[0].ID != first.ID {
 		t.Fatalf("due = %+v, %v", due, err)
 	}
-	if err := s.Requeue(ctx, first.ID); err != nil {
+	if err := s.ReadyQuota(ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Requeue(ctx, first.ID); !errors.Is(err, storage.ErrConflict) {
+	if err := s.ReadyQuota(ctx, first.ID); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("second requeue error = %v", err)
 	}
 	if err := s.Finish(ctx, second.ID, mustAttempt(t, s, second.ID), tasks.Succeeded, "", tasks.Delivery{}); err != nil {
@@ -153,7 +153,7 @@ func TestUsageKeepsUnknownDistinctFromZero(t *testing.T) {
 	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, time.Unix(1, 0), "", "limit"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Requeue(ctx, task.ID); err != nil {
+	if err := s.ReadyQuota(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	second, err := s.Claim(ctx)
@@ -345,7 +345,7 @@ func TestActiveProviderQuotas(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("expired projection = %+v, %v", got, err)
 	}
-	if err := s.Requeue(ctx, task.ID); err != nil {
+	if err := s.ReadyQuota(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err = s.ActiveProviderQuotas(ctx, deadline.Add(-time.Millisecond))

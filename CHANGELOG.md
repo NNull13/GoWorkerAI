@@ -5,10 +5,14 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - Replaced the CLI wording in desktop permission confirmations with a plain-language list of what changes, and made the Home task list use the full width when no task is selected.
+- Added step continuation: an agent step that reports `incomplete` runs again in the same session within the profile's `max_continues`, recorded as `step_continued` events in the feed, `goworker watch` and the desktop timeline (EN/ES).
 - Added board IDs to desktop task titles when available.
 - Added `GET /providers`: CLI install, sign-in and active quota pause per provider, checked without spending tokens.
 - Added a structured `changes` list to `AUTHORITY_CONFIRMATION` errors.
 - Added a desktop Workflows tab with starter templates, a visual step-and-input builder, a copyable YAML preview, and two-step first-run onboarding on Home when no configuration is published (EN/ES).
+- Added manifest settings for global dispatch slots and per-project reservations, with confirmation for increases and conflict checks for limits below current usage.
+- Added `active_tasks` and `max_slots` to `GET /hub`, `goworker status` without arguments for the hub snapshot, and a desktop Home strip that shows every running task with "{used} of {max} running" (EN/ES).
+
 - Added desktop routes to read and publish the configuration.
 - Replaced the read-only desktop Team table with editable member cards and a side drawer for adding and editing team members and profiles, including authority confirmation, revision conflict reload, and inline validation errors (EN/ES).
 - Reorganized the desktop home into Home, Team and Usage & Settings, with a New task dialog and tasks grouped by what needs attention; task detail now shows step progress, a plain summary in local time, a colored diff, and collapsed technical details.

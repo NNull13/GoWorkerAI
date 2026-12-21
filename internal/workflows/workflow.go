@@ -60,7 +60,9 @@ type Command struct {
 
 // Project is an authorized repository.
 type Project struct {
-	ID string
+	// MaxParallel is the project reservation limit.
+	MaxParallel int
+	ID          string
 	// Root is the absolute path of the project.
 	Root string
 	// Check is the command run by check steps; zero if the project has none.
@@ -86,6 +88,8 @@ type Profile struct {
 	Tools      []string
 	// MaxTurns limits agent turns when the adapter can enforce it; zero means no limit.
 	MaxTurns int
+	// MaxContinues bounds additional invocations of an unfinished step.
+	MaxContinues int
 	// MaxOutputBytes bounds the agent output of one step; zero means the hub default.
 	MaxOutputBytes int
 	Skills         []skills.Skill
@@ -125,11 +129,14 @@ func (o Output) Limit() int {
 // Step is one stage of a workflow. Agent steps use Profile, Prompt, From,
 // Output and MaxFixAttempts. Approval steps use Of.
 type Step struct {
-	FreshSession bool
-	ID           string
-	Kind         StepKind
-	Profile      string
-	Prompt       string
+	// CompletionStatus enables the completion protocol for an agent step
+	// whose profile permits continuation.
+	CompletionStatus bool
+	FreshSession     bool
+	ID               string
+	Kind             StepKind
+	Profile          string
+	Prompt           string
 	// From lists earlier steps whose handoff an agent step receives.
 	From []string
 	// Output, if set, makes the step return a validated handoff that later
@@ -180,6 +187,8 @@ type Workflow struct {
 // Catalog is the complete operator configuration in domain terms. Projects,
 // Profiles and Workflows are keyed by ID.
 type Catalog struct {
+	// MaxSlots is the maximum number of dispatch slots.
+	MaxSlots        int
 	Tools           []Tool
 	Executables     map[string]string
 	Projects        map[string]Project

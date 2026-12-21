@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +27,8 @@ import (
 type Deps struct {
 	ProviderProbes map[string]func(context.Context) agents.Connection
 	ProbeContext   context.Context
-	NewBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker
+	BrokerFactory  BrokerFactory
+	NewBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker // For factories that need no attempt identity.
 	Store          storage.Store
 	Workspace      workspaces.Workspace
 	NewAgent       agents.Factory
@@ -37,19 +39,17 @@ type Deps struct {
 	Now            func() time.Time
 }
 
-// Hub owns the use cases and the single task scheduler for a state directory.
+// Hub owns the use cases and the task dispatcher for a state directory.
 type Hub struct {
 	providerMu     sync.Mutex
 	providerProbes map[string]func(context.Context) agents.Connection
 	probeContext   context.Context
 	providerCache  ProviderReport
 	providerFlight chan struct{}
-	brokerMu       sync.Mutex
-	broker         *attemptBroker
 	sessionsMu     sync.Mutex
-	sessions       map[[32]byte]AgentSession
-	sessionFiles   map[string]string
-	newBroker      func(workflows.Catalog, tools.Auditor) *tools.Broker
+	sessions       map[[32]byte]*attemptBroker
+	brokers        map[string]*attemptBroker
+	newBroker      BrokerFactory
 	db             storage.Store
 	ws             workspaces.Workspace
 	newAgent       agents.Factory
@@ -63,6 +63,7 @@ type Hub struct {
 	feed           Feed
 	policy         sync.Mutex
 	recovery       sync.Mutex
+	gitMu          sync.Mutex
 	runOnce        sync.Once
 	ready          chan struct{}
 }
@@ -79,11 +80,15 @@ func New(deps Deps) *Hub {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
+	factory := deps.BrokerFactory
+	if factory == nil && deps.NewBroker != nil {
+		factory = func(c workflows.Catalog, a tools.Auditor, _ tasks.Task) *tools.Broker { return deps.NewBroker(c, a) }
+	}
 	h := &Hub{
 		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
-		newBroker: deps.NewBroker, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
+		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
 		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now,
-		sessions: make(map[[32]byte]AgentSession), sessionFiles: make(map[string]string),
+		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 	}
 	if h.db != nil {
@@ -144,19 +149,19 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	}
 	s.policy.Lock()
 	defer s.policy.Unlock()
+	var prior workflows.Catalog
+	var changed []string
 	active, err := s.db.Active(ctx)
 	switch {
 	case err == nil:
 		if active.ID != expect {
 			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
 		}
-		prior, err := s.catalog(active)
+		prior, err = s.catalog(active)
 		if err != nil {
 			return tasks.Revision{}, err
 		}
-		if changed := workflows.AuthorityChanges(prior, next); len(changed) > 0 && !confirm {
-			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")), Changes: changed}
-		}
+		changed = workflows.AuthorityChanges(prior, next)
 	case errors.Is(err, storage.ErrNotFound):
 		if expect != "none" {
 			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
@@ -164,11 +169,35 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	default:
 		return tasks.Revision{}, err
 	}
+	if !confirm {
+		changed = append(changed, dispatchIncreases(prior, next)...)
+		if len(changed) > 0 {
+			slices.Sort(changed)
+			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")), Changes: changed}
+		}
+	}
 	revision, err := s.publishCatalog(ctx, expect, data, next)
 	if errors.Is(err, storage.ErrConflict) {
 		return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: err}
 	}
+	if err == nil {
+		s.notify.signal()
+	}
 	return revision, err
+}
+
+func dispatchIncreases(prior, next workflows.Catalog) []string {
+	var changed []string
+	if next.MaxSlots > max(1, prior.MaxSlots) {
+		changed = append(changed, "dispatch/max_slots")
+	}
+	for id, project := range next.Projects {
+		if project.MaxParallel > max(1, prior.Projects[id].MaxParallel) {
+			changed = append(changed, "dispatch/project/"+id)
+		}
+	}
+	slices.Sort(changed)
+	return changed
 }
 
 // Submit validates a request against the active catalog or returns its prior admission.

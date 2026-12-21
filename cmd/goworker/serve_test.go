@@ -1,14 +1,20 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/api"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 )
 
 func TestServeRequiresDependencies(t *testing.T) {
@@ -55,4 +61,84 @@ func TestServeOwnsPrivateSocket(t *testing.T) {
 	}
 	d.start(t)
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, nil)
+}
+
+type handlerTestTransport struct {
+	handler http.Handler
+}
+
+func (transport handlerTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Body != nil {
+		defer request.Body.Close()
+	}
+	response := httptest.NewRecorder()
+	transport.handler.ServeHTTP(response, request)
+	return response.Result(), nil
+}
+
+func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo, state := gitRepo(t), t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	git("config", "user.name", "Smoke Test")
+	git("config", "user.email", "smoke@example.test")
+	git("commit", "--allow-empty", "--no-gpg-sign", "-qm", "Initial fixture")
+	deps := daemonDeps(state)
+	db, err := deps.OpenStore(filepath.Join(state, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	var app *hub.Hub
+	factory := deps.NewBrokerForHub(func() *hub.Hub { return app })
+	app = hub.New(hub.Deps{Store: db, StateDir: state, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs, BrokerFactory: factory})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- app.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("hub run: %v", err)
+		}
+	})
+	select {
+	case <-app.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("hub readiness timed out")
+	}
+
+	d := &daemonTestClient{
+		Client: &http.Client{Transport: handlerTestTransport{handler: api.NewHandler(app, db)}, Timeout: 5 * time.Second},
+		state:  state, repo: repo, check: []string{"/bin/sh", "-c", "echo smoke passed > smoke-result.txt"},
+	}
+	d.publish(t, "none", "demo", "Implement the smoke request.")
+	task := d.submit(t, "smoke-1", "Run the smoke test.")
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	if again := d.submit(t, "smoke-1", "Run the smoke test."); again.ID != task.ID {
+		t.Fatalf("idempotent submission returned %s, want %s", again.ID, task.ID)
+	}
+	approval := d.pendingApproval(t, task.ID)
+	d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+	delivered := d.awaitTask(t, task.ID, client.TaskSucceeded)
+	if delivered.Delivery == nil || delivered.Delivery.Branch != "goworker/"+task.ID {
+		t.Fatalf("delivery = %+v", delivered.Delivery)
+	}
+	if got := git("show", delivered.Delivery.Branch+":smoke-result.txt"); got != "smoke passed\n" {
+		t.Fatalf("delivered file = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(state, "workspaces", task.ID)); !os.IsNotExist(err) {
+		t.Fatalf("worktree remains after delivery: %v", err)
+	}
 }

@@ -227,3 +227,12 @@ func TestIndexTranslatedElementsAreLeaves(t *testing.T) {
 		t.Errorf("data-i18n element holds a child element: %.80s", m)
 	}
 }
+
+func TestActiveCapacityCopyIsBilingual(t *testing.T) {
+	c := catalogs(t)
+	for lang, want := range map[string]string{"en": "{used} of {max} running", "es": "{used} de {max} en ejecución"} {
+		if got := c[lang]["active.capacity"]; got != want {
+			t.Errorf("%s active.capacity = %q, want %q", lang, got, want)
+		}
+	}
+}

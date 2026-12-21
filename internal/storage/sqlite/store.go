@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 1
+	schemaVersion = 2
 
 	taskPrefix     = "t"
 	approvalPrefix = "ap"
@@ -96,7 +96,11 @@ CREATE TABLE tasks (
 	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted'))),
 	CHECK (reconciled_at IS NULL OR status = 'interrupted')
 ) STRICT;
-CREATE UNIQUE INDEX one_open_task_per_project ON tasks (project)
+CREATE TABLE project_dispatch_limits (
+ project TEXT PRIMARY KEY CHECK (project <> ''),
+ max_parallel INTEGER NOT NULL CHECK (max_parallel BETWEEN 1 AND 64)
+) STRICT;
+CREATE INDEX tasks_open_by_project ON tasks (project)
 	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota');
 CREATE INDEX tasks_dispatch     ON tasks (status, id);
 CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused_quota';
@@ -406,9 +410,9 @@ func (s *Store) writeIf(ctx context.Context, update func(*sql.Tx) (bool, error))
 	return nil
 }
 
-// Publish activates an immutable snapshot if the current revision matches expected.
+// Publish activates an immutable snapshot and its dispatch limits if the current revision matches expected.
 // The value "none" requires that no revision is active.
-func (s *Store) Publish(ctx context.Context, expected string, data []byte) (tasks.Revision, error) {
+func (s *Store) Publish(ctx context.Context, expected string, data []byte, limits storage.DispatchLimits) (tasks.Revision, error) {
 	if len(data) > maxRevisionBytes {
 		return tasks.Revision{}, errors.New("revision data exceeds 2 MiB")
 	}
@@ -428,12 +432,15 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (task
 		if active != expected {
 			return fmt.Errorf("%w: expected revision %q, active revision %q", storage.ErrConflict, expected, active)
 		}
+		if err := replaceDispatchLimits(ctx, tx, limits); err != nil {
+			return err
+		}
 		now := s.nowMillis()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO revisions (id, data, created_at)
 			VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`, revision.ID, string(data), now); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE hub_state SET active_revision_id = ?, updated_at = ?", revision.ID, now); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE hub_state SET active_revision_id = ?, max_slots = ?, updated_at = ?", revision.ID, limits.MaxSlots, now); err != nil {
 			return err
 		}
 		return recordFields(ctx, tx, 0, 0, 0, tasks.ConfigPublished, map[string]string{"revision": revision.ID}, now)
@@ -442,6 +449,41 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte) (task
 		return tasks.Revision{}, err
 	}
 	return revision, nil
+}
+
+func replaceDispatchLimits(ctx context.Context, tx *sql.Tx, limits storage.DispatchLimits) error {
+	var highestSlot int
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(MAX(slot_id), 0) FROM slots").Scan(&highestSlot); err != nil {
+		return err
+	}
+	if limits.MaxSlots < highestSlot {
+		return fmt.Errorf("%w: max_slots %d is below leased slot %d", storage.ErrConflict, limits.MaxSlots, highestSlot)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM project_dispatch_limits"); err != nil {
+		return err
+	}
+	for project, limit := range limits.MaxParallel {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO project_dispatch_limits (project, max_parallel) VALUES (?, ?)", project, limit); err != nil {
+			return err
+		}
+	}
+
+	// Check all reservations, including projects removed from the manifest.
+	var project string
+	var limit, reservations int
+	err := tx.QueryRowContext(ctx, `SELECT t.project, COALESCE(p.max_parallel, 1), COUNT(*)
+		FROM tasks t LEFT JOIN project_dispatch_limits p ON p.project = t.project
+		WHERE t.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
+		GROUP BY t.project, p.max_parallel
+		HAVING COUNT(*) > COALESCE(p.max_parallel, 1)
+		ORDER BY t.project LIMIT 1`).Scan(&project, &limit, &reservations)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: projects.%s.max_parallel %d is below %d reservations", storage.ErrConflict, project, limit, reservations)
 }
 
 // Active returns the currently active configuration revision.

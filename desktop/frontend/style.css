@@ -1100,3 +1100,9 @@ button:disabled { opacity: .6; cursor: wait; }
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.active-strip { margin-bottom: 1rem; padding: 12px 14px; }
+.active-strip h2 { margin: 0 0 8px; font-size: 1rem; }
+.active-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.active-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.active-item .task-button { flex: 1 1 16rem; }

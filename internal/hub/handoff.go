@@ -34,27 +34,48 @@ func (r *reportRecorder) Run(ctx context.Context, step agents.Step, sink func(ag
 // one, the whole report if it is a JSON object. An oversized or invalid
 // handoff is an error; it is never truncated or repaired.
 func extractHandoff(report string, out workflows.Output) (json.RawMessage, error) {
+	handoff, _, err := extractCompletion(report, out, false)
+	return handoff, err
+}
+
+// extractCompletion is extractHandoff for profiles that may continue. With
+// completion set, exactly {"status":"incomplete"} reports unfinished work and
+// returns no handoff; every other report, including an incomplete status with
+// extra fields, must be a complete handoff whose status is done.
+func extractCompletion(report string, out workflows.Output, completion bool) (handoff json.RawMessage, incomplete bool, err error) {
 	candidate, ok := lastJSONBlock(report)
 	if !ok {
 		trimmed := strings.TrimSpace(report)
 		if !strings.HasPrefix(trimmed, "{") {
-			return nil, errors.New("handoff invalid: the report has no final json block and is not a JSON object")
+			return nil, false, errors.New("handoff invalid: the report has no final json block and is not a JSON object")
 		}
 		candidate = trimmed
 	}
 	limit := out.Limit()
 	if len(candidate) > limit {
-		return nil, fmt.Errorf("handoff exceeds %d bytes", limit)
+		return nil, false, fmt.Errorf("handoff exceeds %d bytes", limit)
+	}
+	if completion {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(candidate), &fields) == nil && len(fields) == 1 && string(fields["status"]) == `"incomplete"` {
+			return nil, true, nil
+		}
 	}
 	canonical, err := workflows.ValidateObject("handoff", out.Fields, json.RawMessage(candidate), limit)
 	if err != nil {
 		var problems workflows.InputErrors
 		if errors.As(err, &problems) && len(problems) > 0 {
-			return nil, fmt.Errorf("handoff invalid: %s: %s", problems[0].Path, problems[0].Message)
+			return nil, false, fmt.Errorf("handoff invalid: %s: %s", problems[0].Path, problems[0].Message)
 		}
-		return nil, fmt.Errorf("handoff invalid: %w", err)
+		return nil, false, fmt.Errorf("handoff invalid: %w", err)
 	}
-	return canonical, nil
+	if completion {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(canonical, &fields) != nil || string(fields["status"]) != `"done"` {
+			return nil, false, errors.New(`handoff invalid: handoff.status: must be "done" with a complete handoff`)
+		}
+	}
+	return canonical, false, nil
 }
 
 // lastJSONBlock returns the body of the last closed fenced block tagged json.

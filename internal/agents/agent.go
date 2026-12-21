@@ -64,19 +64,20 @@ type MCPServer struct {
 
 // Step is one unit of work for an agent.
 type Step struct {
-	Env         []string       // explicit extra environment values
-	PathPrepend []string       // directories placed first in PATH
-	Skills      []skills.Skill // skills resolved from the pinned revision
-	MCPServers  []MCPServer    // directly granted servers
-	Workspace   string         // absolute working directory
-	Prompt      string         // instructions and task data
-	Model       string         // optional provider model name
-	Access      string         // workflows.Access* level; empty means workflows.AccessReadOnly
-	Network     bool           // whether the agent's own tools and commands may use the network
-	LogPath     string         // optional raw log, created exclusively with mode 0600 and capped
-	Timeout     time.Duration  // zero means the adapter default (30 minutes)
-	MaxTurns    int            // zero means no explicit turn limit
-	Session     string         // provider session to continue after a pause; empty starts a new one
+	Env            []string       // explicit extra environment values
+	PathPrepend    []string       // directories placed first in PATH
+	Skills         []skills.Skill // skills resolved from the pinned revision
+	MCPServers     []MCPServer    // directly granted servers
+	Workspace      string         // absolute working directory
+	Prompt         string         // instructions and task data
+	Model          string         // optional provider model name
+	Access         string         // workflows.Access* level; empty means workflows.AccessReadOnly
+	Network        bool           // whether the agent's own tools and commands may use the network
+	LogPath        string         // optional raw log, created exclusively with mode 0600 and capped
+	Timeout        time.Duration  // zero means the adapter default (30 minutes)
+	MaxTurns       int            // zero means no explicit turn limit
+	PersistSession bool           // keep the provider session for step continuation
+	Session        string         // provider session to continue after a pause; empty starts a new one
 }
 
 // Result is how an agent step ended.
@@ -112,3 +113,22 @@ type Options struct {
 
 // Factory builds the agent registered under name.
 type Factory func(name string, opts Options) (Agent, error)
+
+// ValidSessionID reports whether id has the canonical UUID shape.
+func ValidSessionID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	for i, c := range id {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}

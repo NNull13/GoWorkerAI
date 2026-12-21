@@ -24,14 +24,7 @@ import (
 // checkAdapter names the agent that runs a project check command.
 const checkAdapter = "command"
 
-func (s *Hub) run(parent context.Context, task tasks.Task) {
-	ctx, cancel := context.WithCancel(parent)
-	s.notify.start(task.ID, cancel)
-	defer func() {
-		cancel()
-		s.notify.clear()
-	}()
-
+func (s *Hub) run(ctx context.Context, task tasks.Task) {
 	revision, err := s.db.Revision(ctx, task.Revision)
 	if err != nil {
 		s.complete(task, "", executionFailure(err), err)
@@ -43,19 +36,12 @@ func (s *Hub) run(parent context.Context, task tasks.Task) {
 		return
 	}
 	artifacts := filepath.Join(s.artifactsDir, task.ID)
-	if _, _, cleanupSession, err := s.startAgentSession(task, artifacts); err != nil {
+	_, _, cleanupSession, err := s.startAgentSession(task, artifacts, cfg)
+	if err != nil {
 		s.complete(task, "", tasks.Failed, err)
 		return
-	} else {
-		defer cleanupSession()
 	}
-	if s.newBroker != nil {
-		broker := s.newBroker(cfg, brokerAuditor{store: s.db, task: task})
-		s.brokerMu.Lock()
-		s.broker = &attemptBroker{taskID: task.ID, catalog: cfg, broker: broker}
-		s.brokerMu.Unlock()
-		defer func() { s.brokerMu.Lock(); s.broker = nil; s.brokerMu.Unlock(); broker.Close(task.ID) }()
-	}
+	defer cleanupSession()
 	project := cfg.Projects[task.Project]
 	workflow := cfg.Workflows[task.Workflow]
 	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)
@@ -86,7 +72,10 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if err := s.requirePolicy(ctx, task, policy); err != nil {
 		return executionFailure(err), err
 	}
-	if err := s.ws.Ensure(ctx, project.Root, workspace); err != nil {
+	s.gitMu.Lock()
+	err := s.ws.Ensure(ctx, project.Root, workspace)
+	s.gitMu.Unlock()
+	if err != nil {
 		return executionFailure(err), err
 	}
 	artifacts := filepath.Join(s.artifactsDir, task.ID)
@@ -239,6 +228,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		opts agents.Options
 		// profileName and provider stay empty for check steps, which consume nothing.
 		profileName, provider string
+		continuing            bool
 	)
 	switch step.Kind {
 	case workflows.StepAgent:
@@ -283,14 +273,23 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.MaxTurns = profile.MaxTurns
 		stream.attempt.profile = step.Profile
 		stream.attempt.fresh = cfg.Workflows[task.Workflow].Fresh(step)
+		continuing = step.Output != nil && step.CompletionStatus
+		if continuing {
+			// The continuation session lives only in this call. It never reaches
+			// tasks.provider_session, and every initial invocation starts a new conversation.
+			agentStep.PersistSession = true
+			stream.attempt.fresh = true
+		}
 		if !stream.attempt.fresh && fixAttempt == 0 {
 			agentStep.Session = stream.attempt.takeSession(step.Profile)
 		}
 		provider = profile.Adapter
 		profileName = step.Profile
-		s.setAgentSessionProfile(task.ID, step.Profile)
+		stream.bindProfile = func(ctx context.Context) func() {
+			return s.bindAgentProfile(ctx, task, step.Profile)
+		}
 		instructions := profile.Instructions
-		if tokenFile := s.agentTokenFile(task.ID); tokenFile != "" && s.socketPath != "" {
+		if tokenFile := s.agentTokenFile(task); tokenFile != "" && s.socketPath != "" {
 			agentStep.Env = append(agentStep.Env,
 				"GOWORKER_SOCKET="+s.socketPath,
 				"GOWORKER_AGENT_TOKEN_FILE="+tokenFile,
@@ -325,51 +324,90 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
-	var recorder *reportRecorder
-	if step.Kind == workflows.StepAgent && step.Output != nil {
-		recorder = &reportRecorder{Agent: agent}
-		agent = recorder
-	}
-	stepStarted := s.now()
-	result, err := stream.run(ctx, agent, agentStep)
-	stepDuration := s.now().Sub(stepStarted)
-	if step.Kind == workflows.StepAgent {
-		stream.attempt.endStep(result, stream.index, step.ID, profileName, provider, stepStarted, stepDuration)
-	}
-	if err != nil {
-		if errors.Is(err, agents.ErrQuota) {
-			stream.attempt.quotaProvider = provider
+	pinned, _ := workflows.Authority(cfg, task.Project, task.Workflow)
+	maxContinues := cfg.Profiles[step.Profile].MaxContinues
+	var data workflows.StepEvidence
+	for {
+		invoked := agent
+		var recorder *reportRecorder
+		if step.Kind == workflows.StepAgent && step.Output != nil {
+			recorder = &reportRecorder{Agent: agent}
+			invoked = recorder
 		}
-		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
-	}
-	logRel, err := s.relState(logPath)
-	if err != nil {
-		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
-	}
-	data := workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}
-	if result.ExitCode != 0 {
-		if step.Kind == workflows.StepCheck {
-			data.Output = process.Clip(data.Output, process.OutputLimit)
-			return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
+		stepStarted := s.now()
+		result, err := stream.run(ctx, invoked, agentStep)
+		stepDuration := s.now().Sub(stepStarted)
+		var usage storage.StepUsage
+		if step.Kind == workflows.StepAgent {
+			usage = stream.attempt.endStep(result, stream.index, step.ID, profileName, provider, stepStarted, stepDuration)
 		}
-		return workflows.StepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
-	}
-	if step.Kind == workflows.StepAgent && step.Output != nil {
+		if err != nil {
+			if errors.Is(err, agents.ErrQuota) {
+				stream.attempt.quotaProvider = provider
+			}
+			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
+		}
+		logRel, err := s.relState(agentStep.LogPath)
+		if err != nil {
+			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
+		}
+		data = workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}
+		if result.ExitCode != 0 {
+			if step.Kind == workflows.StepCheck {
+				data.Output = process.Clip(data.Output, process.OutputLimit)
+				return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
+			}
+			return workflows.StepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
+		}
+		if step.Kind != workflows.StepAgent || step.Output == nil {
+			break
+		}
 		report := result.Output
 		if recorder.last != "" {
 			report = recorder.last
 		}
-		handoff, err := extractHandoff(report, *step.Output)
+		handoff, incomplete, err := extractCompletion(report, *step.Output, continuing)
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
-		data.Output, data.Handoff = string(handoff), true
+		if !incomplete {
+			data.Output, data.Handoff = string(handoff), true
+			break
+		}
+		session := result.SessionID
+		switch {
+		case session == "":
+			session = agentStep.Session
+		case agentStep.Session != "" && session != agentStep.Session:
+			session = ""
+		}
+		if session == "" {
+			return workflows.StepEvidence{}, fmt.Errorf("continuation_session_unavailable: step %s reported no usable provider session; see %s", step.ID, logRel)
+		}
+		if err := s.requirePolicy(ctx, task, pinned); err != nil {
+			return workflows.StepEvidence{}, err
+		}
+		// Persist the finished invocation's usage observation before the next one starts.
+		stream.attempt.flushUsage(ctx)
+		next := storage.Continuation{StepID: step.ID, Profile: profileName, Provider: provider, PreviousLog: logRel, FixAttempt: fixAttempt}
+		if err := s.db.RecordContinuation(ctx, task.ID, task.AttemptID, stream.index, maxContinues, next, usage); err != nil {
+			if errors.Is(err, storage.ErrContinueLimit) {
+				return workflows.StepEvidence{}, fmt.Errorf("continuation_limit_reached: step %s is still incomplete after %d continuations; see %s", step.ID, maxContinues, logRel)
+			}
+			return workflows.StepEvidence{}, err
+		}
+		stream.attempt.dropLastPending()
+		agentStep.Prompt, agentStep.Session = continuationPrompt, session
+		agentStep.LogPath = freshLogPath(stepArtifacts, step.ID)
 	}
 	if err := s.captureStepEvidence(ctx, workspace, artifacts, base, &data); err != nil {
 		return workflows.StepEvidence{}, err
 	}
 	return data, nil
 }
+
+// continuationPrompt is the fixed stdin of every continuation invocation.
+const continuationPrompt = `Continue the unfinished work from the previous turn in this workspace. Follow the original instructions and checks. Return the required final JSON handoff with status "done" when complete, or {"status":"incomplete"} if work remains.`
 
 // freshLogPath names the step's raw log. A step that runs again after a usage
 // limit pause keeps its first log and gets a numbered one, because logs are
@@ -567,10 +605,8 @@ func (s *Hub) complete(task tasks.Task, project string, status tasks.Status, cau
 			status, cause = tasks.Interrupted, fmt.Errorf("deliver: %w", err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancel()
 	if status != tasks.Interrupted && project != "" {
-		if err := s.ws.Remove(ctx, project, workspace); err != nil {
+		if err := s.removeWorkspace(context.Background(), project, workspace); err != nil {
 			status = tasks.Interrupted
 			cause = errors.Join(cause, fmt.Errorf("cleanup workspace: %w", err))
 		}
@@ -579,23 +615,27 @@ func (s *Hub) complete(task tasks.Task, project string, status tasks.Status, cau
 	if cause != nil {
 		reason = cause.Error()
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
 	if err := s.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...); err != nil {
 		log.Printf("finish task %s: %v", task.ID, err)
 	}
 }
 
 func (s *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {
+	artifacts := filepath.Join(s.artifactsDir, task.ID)
+	base, err := s.ws.Base(context.Background(), workspace, artifacts, false)
+	if err != nil {
+		return tasks.Delivery{}, err
+	}
+	branch := "goworker/" + task.ID
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	if err := s.checkCancellation(ctx, task.ID); err != nil {
 		return tasks.Delivery{}, err
 	}
-	artifacts := filepath.Join(s.artifactsDir, task.ID)
-	base, err := s.ws.Base(ctx, workspace, artifacts, false)
-	if err != nil {
-		return tasks.Delivery{}, err
-	}
-	branch := "goworker/" + task.ID
 	commit, err := s.ws.Deliver(ctx, project, workspace, artifacts, base, branch)
 	if err != nil {
 		return tasks.Delivery{}, err
@@ -603,7 +643,15 @@ func (s *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Deliver
 	return tasks.Delivery{Branch: branch, Commit: commit}, nil
 }
 
-func (s *Hub) cleanupTerminal(ctx context.Context) error {
+func (s *Hub) removeWorkspace(ctx context.Context, project, path string) error {
+	s.gitMu.Lock()
+	defer s.gitMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	return s.ws.Remove(ctx, project, path)
+}
+
+func (s *Hub) cleanupTerminal(ctx context.Context, workers map[string]string) error {
 	dir := filepath.Join(s.stateDir, "workspaces")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -612,8 +660,9 @@ func (s *Hub) cleanupTerminal(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var removeErr error
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() || workers[entry.Name()] != "" {
 			continue
 		}
 		task, err := s.db.Get(ctx, entry.Name())
@@ -632,12 +681,12 @@ func (s *Hub) cleanupTerminal(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err := s.ws.Remove(ctx, cfg.Projects[task.Project].Root, filepath.Join(dir, task.ID)); err != nil {
-				return err
+			if err := s.removeWorkspace(ctx, cfg.Projects[task.Project].Root, filepath.Join(dir, task.ID)); err != nil {
+				removeErr = errors.Join(removeErr, fmt.Errorf("task %s: %w", task.ID, err))
 			}
 		}
 	}
-	return nil
+	return removeErr
 }
 
 func (s *Hub) checkCancellation(ctx context.Context, id string) error {
