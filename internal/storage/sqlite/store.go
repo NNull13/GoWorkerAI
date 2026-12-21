@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 2
+	schemaVersion = 3
 
 	taskPrefix     = "t"
 	approvalPrefix = "ap"
@@ -84,6 +84,7 @@ CREATE TABLE tasks (
 	reason           TEXT    NOT NULL DEFAULT '',
 	resume_at        INTEGER,
 	provider_session TEXT,
+	revise_session   TEXT,
 	delivered_branch TEXT,
 	delivered_commit TEXT,
 	created_at       INTEGER NOT NULL,
@@ -91,6 +92,7 @@ CREATE TABLE tasks (
 	reconciled_at    INTEGER,
 	CHECK ((resume_at IS NOT NULL) = (status = 'paused_quota')),
 	CHECK (provider_session IS NULL OR status IN ('paused_quota', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK (revise_session IS NULL OR status IN ('paused_quota', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
 	CHECK ((delivered_branch IS NULL) = (delivered_commit IS NULL)),
 	CHECK (delivered_branch IS NULL OR status IN ('succeeded', 'interrupted')),
 	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted'))),

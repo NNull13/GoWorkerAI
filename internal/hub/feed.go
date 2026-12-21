@@ -205,6 +205,8 @@ type stepOutput struct {
 	member         string // team member name for role steps, else the profile ID
 	maxOutputBytes int
 	bindProfile    func(context.Context) func()
+	resumeRevision string
+	reviseSession  string
 
 	mu            sync.Mutex
 	pending       []agentObservation

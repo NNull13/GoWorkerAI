@@ -835,12 +835,18 @@ type continueHub struct {
 
 func startContinueHub(t *testing.T, config string, script invocationScript) *continueHub {
 	t.Helper()
+	return startContinueHubOn(t, config, script, func(db storage.Store) storage.Store { return db })
+}
+
+// startContinueHubOn lets a test wrap the store the hub writes through.
+func startContinueHubOn(t *testing.T, config string, script invocationScript, wrap func(storage.Store) storage.Store) *continueHub {
+	t.Helper()
 	db := openTestStore(t)
 	agent := &continueAgent{script: script, counts: map[string]int{}}
 	clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
 	ws := &acceptanceWorkspace{diff: []byte("original")}
 	h := New(Deps{
-		Store: db, Workspace: ws, StateDir: t.TempDir(), Now: clock.Now,
+		Store: wrap(db), Workspace: ws, StateDir: t.TempDir(), Now: clock.Now,
 		Specs: manifest.Adapters{{Name: agents.Fake, StepContinuation: true, MaxTurns: true}},
 		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
 			if name == checkAdapter {
@@ -3068,6 +3074,57 @@ func TestScopedCheckFixReplay(t *testing.T) {
 	}
 }
 
+func TestNamedRevisionContinuesTheImplementerSession(t *testing.T) {
+	config := strings.Replace(continueConfig(2, ""), `"profiles":{`, `"profiles":{"reviewer":{"adapter":"fake","access":"read_only"},`, 1)
+	config = strings.Replace(config, `{"id":"review","type":"approval","of":["implement"]}`,
+		`{"id":"review","type":"agent","profile":"reviewer"},
+		{"id":"gate","type":"approval","of":["implement","review"],"revise":"implement"}`, 1)
+	pausedReview := reply("review paused", "reviewer-session", 1)
+	pausedReview.Quota = &agents.QuotaError{ResumeAt: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
+	c := startContinueHub(t, config, sequence(
+		reply(incompleteReport, "implementer-session", 1), reply(doneReport, "", 1),
+		pausedReview, reply("review done", "reviewer-session", 1),
+		reply(doneReport, "", 1), reply("review done", "second-reviewer-session", 1),
+		reply(doneReport, "", 1), reply("review done", "third-reviewer-session", 1),
+	))
+	task := c.submit(t, "repo")
+	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	if paused.Step != 1 || paused.ReviseSession == "" {
+		t.Fatalf("review pause did not preserve the implementer's checkpoint: %+v", paused)
+	}
+	c.clock.Advance(3 * time.Hour)
+	c.notify.signal()
+	gated := waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval)
+	if gated.SessionID != "reviewer:reviewer-session" || gated.ReviseSession != paused.ReviseSession {
+		t.Fatalf("gate sessions = %q and %q", gated.SessionID, gated.ReviseSession)
+	}
+	approval := soleApproval(t, c.db)
+	for _, feedback := range []string{"Rename the helper.", "Add a test."} {
+		if _, err := c.RequestChanges(t.Context(), approval.ID, approval.Hash, feedback); err != nil {
+			t.Fatal(err)
+		}
+		approval = nextApproval(t, c.db, approval.ID)
+	}
+	calls := c.agent.steps()
+	if len(calls) != 8 {
+		t.Fatalf("invocations = %d, want 8", len(calls))
+	}
+	if calls[0].Session != "" || !calls[0].PersistSession {
+		t.Fatalf("first implementer run = %+v", calls[0])
+	}
+	for i, feedback := range map[int]string{4: "Rename the helper.", 6: "Add a test."} {
+		if call := calls[i]; call.Session != "implementer-session" || !call.PersistSession || !strings.Contains(call.Prompt, feedback) {
+			t.Fatalf("revision invocation %d = %+v", i, call)
+		}
+	}
+	if _, err := c.Decide(t.Context(), approval.ID, approval.Hash, tasks.Approve, ""); err != nil {
+		t.Fatal(err)
+	}
+	if finished := waitForStatus(t, c.db, task.ID, tasks.Succeeded); finished.ReviseSession != "" {
+		t.Fatalf("finished task retained its revision checkpoint: %+v", finished)
+	}
+}
+
 func TestRequestChangesRerunsTheNamedStepAndEverythingAfterIt(t *testing.T) {
 	const config = `{
 		"apiVersion":"goworker/v1",
@@ -3087,7 +3144,9 @@ func TestRequestChangesRerunsTheNamedStepAndEverythingAfterIt(t *testing.T) {
 	startHub(t, h)
 	publishConfig(t, h, config)
 	task := acceptanceSubmit(t, h)
-	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	if gated := waitForStatus(t, db, task.ID, tasks.AwaitingApproval); gated.ReviseSession != "" {
+		t.Fatalf("a profile without max_continues stored a revision checkpoint: %+v", gated)
+	}
 	first := soleApproval(t, db)
 	if first.Step != 3 {
 		t.Fatalf("approval step = %d, want 3", first.Step)
@@ -3436,10 +3495,9 @@ func TestRevisionRerunsOnTheSameMemberAndSession(t *testing.T) {
 	agentsFor := newMemberAgents(true)
 	h := teamHub(t, db, t.TempDir(), agentsFor)
 	startHub(t, h)
-	// The gate keeps the session of the last agent step, so the implementer
-	// runs last here to show that its session follows it into the revision.
+	// Exercise the default revision of the last agent before the gate.
 	config := strings.Replace(teamConfig, `{"id":"review","type":"agent","role":"reviewer","cross_provider":true},`, "", 1)
-	config = strings.Replace(config, `"of":["implement","review"]`, `"of":["implement"]`, 1)
+	config = strings.Replace(config, `"of":["implement","review"],"revise":"implement"`, `"of":["implement"]`, 1)
 	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
 		t.Fatal(err)
 	}

@@ -83,7 +83,7 @@ func TestRequestChangesStopsAtTheRevisionLimit(t *testing.T) {
 		t.Fatalf("claim = %+v, %v", claimed, err)
 	}
 	// The revision runs the step again, so the next gate sits at the same step.
-	if err := s.Advance(ctx, task.ID, claimed.AttemptID, json.RawMessage(`{}`)); err != nil {
+	if err := s.Advance(ctx, task.ID, claimed.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	h2 := testHash("h2")

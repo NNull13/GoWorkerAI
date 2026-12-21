@@ -201,7 +201,7 @@ func TestStepUsageAtomicWithAdvanceAndFinishAndSplitsByProfile(t *testing.T) {
 		Step: 0, StepID: "implement", Member: "writer", Profile: "writer", Provider: "fake",
 		StartedAt: started, Duration: time.Second, TokensIn: &in1,
 	}
-	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`), u1); err != nil {
+	if err := s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: []byte(`{}`)}, u1); err != nil {
 		t.Fatal(err)
 	}
 	u2 := storage.StepUsage{
@@ -264,7 +264,7 @@ func TestAdvanceRollbackDropsStepUsageOnCancel(t *testing.T) {
 		Step: 0, StepID: "implement", Member: "writer", Profile: "writer", Provider: "fake",
 		StartedAt: time.Unix(800, 0).UTC(), Duration: time.Second, TokensIn: &in,
 	}
-	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`), u); !errors.Is(err, storage.ErrCancelRequested) {
+	if err := s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: []byte(`{}`)}, u); !errors.Is(err, storage.ErrCancelRequested) {
 		t.Fatalf("Advance error = %v, want ErrCancelRequested", err)
 	}
 	var count int
@@ -301,7 +301,7 @@ func TestTaskStepsOrderAndNulls(t *testing.T) {
 		Step: 1, StepID: "review", Profile: "reviewer", Provider: "fake",
 		StartedAt: started.Add(time.Second), Duration: 100 * time.Millisecond,
 	}
-	if err := s.Advance(ctx, task.ID, task.AttemptID, []byte(`{}`), u1); err != nil {
+	if err := s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: []byte(`{}`)}, u1); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Finish(ctx, task.ID, task.AttemptID, tasks.Succeeded, "", tasks.Delivery{}, u2); err != nil {
