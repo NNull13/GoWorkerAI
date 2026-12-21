@@ -43,7 +43,7 @@ const runConfig = `{
 
 type deliveryWorkspace struct{ stubWorkspace }
 
-func (deliveryWorkspace) Deliver(_ context.Context, _, _, _, base, branch string) (string, error) {
+func (deliveryWorkspace) Deliver(_ context.Context, _, _, _, base, branch, message string) (string, error) {
 	if base != "0123abc" || !strings.HasPrefix(branch, "goworker/") {
 		return "", fmt.Errorf("unexpected delivery base %q or branch %q", base, branch)
 	}
@@ -335,8 +335,8 @@ func (w *acceptanceWorkspace) Evidence(context.Context, string, string, string) 
 	return append([]byte(nil), w.diff...), nil
 }
 
-func (w *acceptanceWorkspace) Deliver(ctx context.Context, root, workspace, artifacts, base, branch string) (string, error) {
-	commit, err := w.deliveryWorkspace.Deliver(ctx, root, workspace, artifacts, base, branch)
+func (w *acceptanceWorkspace) Deliver(ctx context.Context, root, workspace, artifacts, base, branch, message string) (string, error) {
+	commit, err := w.deliveryWorkspace.Deliver(ctx, root, workspace, artifacts, base, branch, message)
 	if err == nil {
 		w.mu.Lock()
 		if w.delivered == nil {
@@ -2866,4 +2866,19 @@ func TestQuotaDuringFixAttributesAgent(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Provider != "fake" || rows[0].Reason != "retry_window" || paused.Step == 0 {
 		t.Fatalf("fix pause = %+v, quota = %+v, %v", paused, rows, err)
 	}
+}
+
+func TestFakeTypedReviewReachesApproval(t *testing.T) {
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"reviewer":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer","output":{"fields":[{"name":"verdict","type":"string","required":true,"max_bytes":8,"enum":["ok","fail"]},{"name":"count","type":"integer","required":true},{"name":"passed","type":"boolean","required":true}]}},{"id":"approval","type":"approval","of":["review"]}]}},"approvals":{"timeout":"1h"}}`
+	db := openTestStore(t)
+	h := New(Deps{Store: db, Workspace: deliveryWorkspace{stubWorkspace{diff: []byte("diff")}}, StateDir: t.TempDir(), Specs: testAdapters(), NewAgent: fakeFactory})
+	startHub(t, h)
+	if _, err := h.Publish(t.Context(), []byte(config), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
 }

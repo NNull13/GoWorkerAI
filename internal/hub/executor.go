@@ -232,6 +232,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	)
 	switch step.Kind {
 	case workflows.StepAgent:
+		agentStep.Output = step.Output
 		profile := cfg.Profiles[step.Profile]
 		name = profile.Adapter
 		opts.Executable = profile.Executable
@@ -636,11 +637,31 @@ func (s *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Deliver
 	if err := s.checkCancellation(ctx, task.ID); err != nil {
 		return tasks.Delivery{}, err
 	}
-	commit, err := s.ws.Deliver(ctx, project, workspace, artifacts, base, branch)
+	commit, err := s.ws.Deliver(ctx, project, workspace, artifacts, base, branch, deliveryMessage(task))
 	if err != nil {
 		return tasks.Delivery{}, err
 	}
 	return tasks.Delivery{Branch: branch, Commit: commit}, nil
+}
+
+func deliveryMessage(task tasks.Task) string {
+	var inputs map[string]any
+	_ = json.Unmarshal(task.Inputs, &inputs)
+	summary, _ := inputs["summary"].(string)
+	subject := strings.TrimSpace(strings.SplitN(strings.ReplaceAll(strings.TrimSpace(summary), "\r", "\n"), "\n", 2)[0])
+	if subject == "" {
+		subject = task.Workflow + ": task " + task.ID
+	}
+	board, _ := inputs["board_id"].(string)
+	board = strings.TrimSpace(strings.SplitN(strings.ReplaceAll(board, "\r", "\n"), "\n", 2)[0])
+	if board != "" && !strings.HasPrefix(subject, board) {
+		subject = board + " · " + subject
+	}
+	runes := []rune(subject)
+	if len(runes) > 72 {
+		subject = strings.TrimSpace(string(runes[:72]))
+	}
+	return subject + "\n\nTask: " + task.ID + "\nWorkflow: " + task.Workflow
 }
 
 func (s *Hub) removeWorkspace(ctx context.Context, project, path string) error {

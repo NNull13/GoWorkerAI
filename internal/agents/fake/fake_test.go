@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func collect() (*[]agents.Event, func(agents.Event)) {
@@ -28,6 +29,9 @@ func TestDeterministic(t *testing.T) {
 	b, err := New(Config{}).Run(context.Background(), step, nil)
 	if err != nil || a != b || a.ExitCode != 0 || !strings.HasPrefix(a.Output, "fake: ok") {
 		t.Fatalf("got %+v and %+v, %v", a, b, err)
+	}
+	if a.Message != "fake: ok (prompt 5 bytes, sha256 2cf24dba5fb0)" || a.Output != a.Message {
+		t.Fatalf("unexpected report: %+v", a)
 	}
 	if !a.Usage.Known || a.Usage.TokensIn != 5 || a.Usage.Cost.Known {
 		t.Fatalf("usage %+v", a.Usage)
@@ -123,7 +127,7 @@ func TestScriptedInvocations(t *testing.T) {
 		Capture: func(s agents.Step) { captured = append(captured, s) },
 	})
 	ws := t.TempDir()
-	first, err := a.Run(t.Context(), agents.Step{Workspace: ws, Prompt: "one", PersistSession: true}, sink)
+	first, err := a.Run(t.Context(), agents.Step{Workspace: ws, Prompt: "one", PersistSession: true, Output: &workflows.Output{Fields: []workflows.Input{{Name: "status", Type: workflows.InputString}}}}, sink)
 	if err != nil || first.Message != "first" || first.SessionID != "s" || first.Usage != firstUsage ||
 		len(events) != 3 || events[0].SessionID != "s" || events[2].Usage != firstUsage {
 		t.Fatalf("first = %+v, events = %+v, err = %v", first, events, err)

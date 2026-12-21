@@ -4,6 +4,9 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added typed placeholder handoffs to fake agent reports for dry runs.
+- Used the project Git identity and descriptive task metadata for delivery commits.
+
 - Fixed tasks to pause when Codex, Claude Code, or Antigravity reported a usage limit, using the provider’s reset time when available.
 
 - Updated the desktop Home status banner to flag failed and interrupted tasks instead of showing "All good", and separated failed, cancelled, and interrupted tasks into a "Needs a look" group above completed tasks (EN/ES).

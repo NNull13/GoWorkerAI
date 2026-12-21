@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 const defaultTimeout = 30 * time.Minute
@@ -98,6 +100,25 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	sum := sha256.Sum256([]byte(step.Prompt))
 	summary := fmt.Sprintf("fake: ok (prompt %d bytes, sha256 %x)", len(step.Prompt), sum[:6])
 	message := cmp.Or(a.cfg.Message, summary)
+	if a.cfg.Message == "" && index >= len(a.cfg.Replies) && step.Output != nil {
+		fields := make(map[string]any, len(step.Output.Fields))
+		for _, field := range step.Output.Fields {
+			switch field.Type {
+			case workflows.InputString:
+				value := "fake"
+				if len(field.Enum) > 0 {
+					value = field.Enum[0]
+				}
+				fields[field.Name] = value
+			case workflows.InputInteger:
+				fields[field.Name] = 0
+			case workflows.InputBoolean:
+				fields[field.Name] = false
+			}
+		}
+		data, _ := json.Marshal(fields)
+		message += "\n```json\n" + string(data) + "\n```"
+	}
 	usage := agents.Usage{Known: true, TokensIn: int64(len(step.Prompt)), TokensOut: int64(len(message))}
 	if a.cfg.Usage != nil {
 		usage = *a.cfg.Usage
