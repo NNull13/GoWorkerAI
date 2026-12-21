@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added an optional `revise` field on approval steps that names which earlier editing agent step reruns, with the steps after it, when changes are requested.
 - Skipped automated repairs for confidently out-of-scope failures in direct Go test checks. Wrapper checks can report Go test diagnostics and retain their configured retries.
 - Recorded per-invocation prompt sizes and fresh versus cached input telemetry when available.
 

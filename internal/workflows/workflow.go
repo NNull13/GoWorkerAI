@@ -155,6 +155,10 @@ type Step struct {
 	// MaxRevisions limits the revisions a reviewer can request at an approval
 	// step. Zero means DefaultMaxRevisions.
 	MaxRevisions int
+	// Revise is the ID of the earlier agent step that runs again when a
+	// reviewer asks for changes at an approval step. Empty means the last
+	// agent step before the approval.
+	Revise string
 }
 
 // StepContext configures an agent step's reading list and prior evidence.
@@ -179,9 +183,18 @@ func (s Step) RevisionLimit() int {
 }
 
 // RevisedStep returns the position of the agent step that runs again when a
-// reviewer asks for changes at the approval step at position gate: the last
-// agent step before it. It reports false if no agent step precedes the gate.
+// reviewer asks for changes at the approval step at position gate: the step
+// the gate names in Revise, else the last agent step before it. It reports
+// false if there is none. Execution continues forward from the returned step.
 func (w Workflow) RevisedStep(gate int) (int, bool) {
+	if gate >= 0 && gate < len(w.Steps) && w.Steps[gate].Revise != "" {
+		for i := 0; i < gate; i++ {
+			if w.Steps[i].ID == w.Steps[gate].Revise && w.Steps[i].Kind == StepAgent {
+				return i, true
+			}
+		}
+		return 0, false
+	}
 	for i := min(gate, len(w.Steps)) - 1; i >= 0; i-- {
 		if w.Steps[i].Kind == StepAgent {
 			return i, true

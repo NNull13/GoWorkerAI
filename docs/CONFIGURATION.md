@@ -205,7 +205,7 @@ Step types:
 | --- | --- | --- |
 | `agent` | `id`, `profile`, optional `prompt`, `from`, `context`, `output`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
-| `approval` | `id`, `of`, optional `max_revisions` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
+| `approval` | `id`, `of`, optional `max_revisions`, `revise` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
 `max_fix_attempts` accepts an integer from 1 through 5 on an agent step immediately followed by a check step. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output, then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
 
@@ -236,6 +236,8 @@ With `check.format: go_test`, a wrapper can supply parsed test diagnostics for a
 An approval can end in three ways: approve, reject, or request changes. Requesting changes sends the reviewer's feedback (nonblank, at most 8 KiB) back to the work. The last agent step before the approval runs again. Its prompt gets a "Reviewer feedback" section, which is data like the inputs and never changes tools or approvals, and the step continues the stored provider session when there is one. The steps after it, including the check and its `max_fix_attempts` retries, run again, and a new approval opens for the new evidence. That approval lists only the revision's attempts.
 
 `max_revisions` accepts an integer from 1 through 5 on an approval step. Omit it to allow 2. A request beyond the limit fails with `REVISION_LIMIT` and leaves the approval pending, so it can still be approved or rejected. An explicit `max_revisions` is part of the workflow authority, like `max_fix_attempts`. A workflow needs an agent step before the approval to accept change requests.
+
+`revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes, instead of the last agent step before the approval. Use it when a read-only reviewer step sits between the implementation and the approval: the implementer receives the feedback, then every following step (check, reviewer, and so on) runs again in order before a new approval opens. The named step must be an agent step declared before the approval whose profile allows edits (`edit` or `edit_and_run`). The field is part of the workflow authority; omitting it leaves the authority unchanged. The step continues a stored provider session only when that session belongs to the same profile.
 
 ### Input definitions
 
