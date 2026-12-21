@@ -1309,13 +1309,13 @@ func TestExecuteStepDirectMCPGrants(t *testing.T) {
 	for _, grant := range []string{"direct", "direct.*", "direct.read"} {
 		t.Run(grant, func(t *testing.T) {
 			capture := &mcpCaptureAgent{}
-			h := New(Deps{NewAgent: func(string, agents.Options) (agents.Agent, error) { return capture, nil }})
+			h := New(Deps{Store: openTestStore(t), NewAgent: func(string, agents.Options) (agents.Agent, error) { return capture, nil }})
 			cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": {Adapter: "fake", Tools: []string{grant, "broker"}}}, Tools: []workflows.Tool{
 				{Name: "direct", Kind: "mcp", Mode: "direct", Command: "/bin/server", Args: []string{"arg"}, Env: map[string]string{"TOKEN": "env:GOWORKER_TEST_MCP_SOURCE"}, Expose: []string{"read"}},
 				{Name: "ungranted", Kind: "mcp", Mode: "direct", Command: "/bin/other"},
 				{Name: "broker", Kind: "mcp", Mode: "brokered", Command: "/bin/broker"},
 			}}
-			stream := &stepOutput{attempt: &attemptOutput{}}
+			stream := &stepOutput{attempt: &attemptOutput{hub: h}}
 			_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, stream, 0, "", "")
 			if err == nil {
 				t.Fatal("expected capture error")
@@ -1345,13 +1345,13 @@ func TestExecuteStepDirectMCPMissingEnvironment(t *testing.T) {
 func TestExecuteStepSkillsResolution(t *testing.T) {
 	for _, withSkill := range []bool{false, true} {
 		capture := &mcpCaptureAgent{}
-		h := New(Deps{NewAgent: func(string, agents.Options) (agents.Agent, error) { return capture, nil }})
+		h := New(Deps{Store: openTestStore(t), NewAgent: func(string, agents.Options) (agents.Agent, error) { return capture, nil }})
 		profile := workflows.Profile{Adapter: "fake"}
 		if withSkill {
 			profile.Skills = []skills.Skill{{Name: "review"}}
 		}
 		cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": profile}}
-		_, _ = h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, "", "")
+		_, _ = h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{hub: h}}, 0, "", "")
 		if !reflect.DeepEqual(capture.step.Skills, profile.Skills) {
 			t.Fatalf("skills: %#v", capture.step.Skills)
 		}
@@ -1375,7 +1375,7 @@ func TestAgentFeedBoundsTenThousandEventsAndKeepsLastUsage(t *testing.T) {
 				}
 			}
 			events[len(events)-1] = agents.Event{Kind: agents.EventUsage, Usage: agents.Usage{Known: true, TokensIn: int64(5000 * runs)}}
-			return fake.New(fake.Config{Events: events}), nil
+			return fake.New(fake.Config{Events: events, Usage: &agents.Usage{Known: true, TokensIn: int64(5000 * runs)}}), nil
 		},
 	})
 	config := `{
@@ -1415,9 +1415,12 @@ func TestAgentFeedBoundsTenThousandEventsAndKeepsLastUsage(t *testing.T) {
 		if event.Kind == tasks.AgentUsage {
 			usages++
 			var payload struct {
-				AttemptID string `json:"attempt_id"`
-				StepID    string `json:"step_id"`
-				Usage     struct {
+				AttemptID    string `json:"attempt_id"`
+				StepID       string `json:"step_id"`
+				PromptBytes  *int   `json:"prompt_bytes"`
+				FixAttempt   *int   `json:"fix_attempt"`
+				Continuation *int   `json:"continuation"`
+				Usage        struct {
 					Known    bool  `json:"known"`
 					TokensIn int64 `json:"tokens_in"`
 				} `json:"usage"`
@@ -1425,13 +1428,16 @@ func TestAgentFeedBoundsTenThousandEventsAndKeepsLastUsage(t *testing.T) {
 			if err := json.Unmarshal(event.Data, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if payload.AttemptID != attempt.AttemptID || payload.StepID != "second" || event.Step != 1 ||
-				!payload.Usage.Known || payload.Usage.TokensIn != 10000 {
+			if payload.AttemptID != attempt.AttemptID || event.Step != usages-1 ||
+				payload.StepID != []string{"first", "second"}[usages-1] ||
+				payload.PromptBytes == nil || payload.FixAttempt == nil || *payload.FixAttempt != 0 ||
+				payload.Continuation == nil || *payload.Continuation != 0 ||
+				!payload.Usage.Known || payload.Usage.TokensIn != int64(5000*usages) {
 				t.Fatalf("last usage = %+v at step %d", payload, event.Step)
 			}
 		}
 	}
-	if runs != 2 || count != 651 || usages != 1 || events[len(events)-2].Kind != tasks.AgentUsage ||
+	if runs != 2 || count != 652 || usages != 2 ||
 		events[len(events)-1].Kind != tasks.EventKind(tasks.Succeeded) {
 		t.Fatalf("runs = %d, observations = %d (usage = %d), tail = %+v", runs, count, usages, events[len(events)-2:])
 	}

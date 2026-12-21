@@ -328,6 +328,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	pinned, _ := workflows.Authority(cfg, task.Project, task.Workflow)
 	maxContinues := cfg.Profiles[step.Profile].MaxContinues
 	var data workflows.StepEvidence
+	continuation := 0
 	for {
 		invoked := agent
 		var recorder *reportRecorder
@@ -340,7 +341,14 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		stepDuration := s.now().Sub(stepStarted)
 		var usage storage.StepUsage
 		if step.Kind == workflows.StepAgent {
+			observed := result.Usage
+			if !observed.Known && stream.attempt.step != nil {
+				observed = *stream.attempt.step
+			}
 			usage = stream.attempt.endStep(result, stream.index, step.ID, profileName, provider, stepStarted, stepDuration)
+			stream.attempt.usage = &usageObservation{stepID: step.ID, step: stream.index, usage: observed,
+				promptBytes: len(agentStep.Prompt), fixAttempt: fixAttempt, continuation: continuation}
+			stream.attempt.flushUsage(ctx)
 		}
 		if err != nil {
 			if errors.Is(err, agents.ErrQuota) {
@@ -398,6 +406,7 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			return workflows.StepEvidence{}, err
 		}
 		stream.attempt.dropLastPending()
+		continuation++
 		agentStep.Prompt, agentStep.Session = continuationPrompt, session
 		agentStep.LogPath = freshLogPath(stepArtifacts, step.ID)
 	}
