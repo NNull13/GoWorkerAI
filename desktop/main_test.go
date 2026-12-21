@@ -90,6 +90,14 @@ assert.deepEqual(logic.stepProgress(null, 0, "running"), []);
 assert.deepEqual(logic.stepProgress(steps, 3, "running"), []);
 assert.deepEqual(states(3, "succeeded"), ["done", "done", "done"]);
 assert.deepEqual(logic.stepProgress(steps, 4, "succeeded"), []);
+assert.deepEqual(logic.stepProgress([
+  {id: "implement", type: "agent", check: true},
+  {id: "review", type: "approval"},
+], 2, "awaiting_approval"), [
+  {id: "implement", type: "agent", state: "done"},
+  {id: "implement.check", type: "check", state: "done"},
+  {id: "review", type: "approval", state: "current"},
+]);
 const patch = ["diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -1 +1 @@", "-old", "+new", " context", "diff --git a/b b/b", "new file mode 100644", "--- /dev/null", "+++ b/b", "+added"].join("\n");
 const parsed = logic.parseDiff(patch);
 assert.deepEqual([parsed.files, parsed.added, parsed.removed], [2, 2, 1]);

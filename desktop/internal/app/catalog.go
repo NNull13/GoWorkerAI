@@ -22,8 +22,9 @@ type workflowForm struct {
 	Projects []string              `json:"projects"`
 	Inputs   map[string]inputField `json:"inputs"`
 	Steps    []struct {
-		ID   string `json:"id"`
-		Kind string `json:"type"`
+		ID    string `json:"id"`
+		Kind  string `json:"type"`
+		Check bool   `json:"check,omitempty"`
 	} `json:"steps"`
 }
 

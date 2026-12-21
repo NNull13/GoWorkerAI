@@ -1997,10 +1997,10 @@ func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
 	manifestJSON := []byte(`{
 		"apiVersion": "goworker/v1",
 		"projects": {"proj": {"root": "/tmp/proj"}},
-		"tools": [{"name": "task.status", "kind": "hub"}],
-		"profiles": {"member": {"adapter": "fake", "access": "read_only", "tools": ["task.status"]}},
+		"tools": [{"name": "task.status", "kind": "hub"}, {"name": "task.submit", "kind": "hub", "workflows": ["wf"]}],
+		"profiles": {"member": {"adapter": "fake", "tools": ["task.status", "task.submit"]}, "worker": {"adapter": "fake"}},
 		"team": {"ada": {"profile": "member", "role": "Engineer", "description": "Implements changes."}},
-		"workflows": {"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "member"}]}}
+		"workflows": {"wf": {"projects": ["proj"], "steps": [{"id": "s1", "type": "agent", "profile": "worker"}, {"id": "gate", "type": "approval", "of": ["s1"]}]}}
 	}`)
 	rev, err := h.Publish(ctx, manifestJSON, "none", false)
 	if err != nil {

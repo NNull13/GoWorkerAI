@@ -32,6 +32,13 @@ function renderHub(snapshot, active, queued, approvals) {
   $("snapshot-time").replaceChildren(timestamp(snapshot.at));
 }
 
+function taskStepLabel(step) {
+  const suffix = ".check";
+  return step.type === "check" && step.id?.endsWith(suffix)
+    ? t("task.kind.agent_check", {id: step.id.slice(0, -suffix.length)})
+    : t(`task.kind.${step.type}`);
+}
+
 function renderActiveTasks(slots) {
   const strip = $("active-strip");
   strip.hidden = slots.tasks.length === 0;
@@ -49,8 +56,8 @@ function renderActiveTasks(slots) {
     const steps = currentSnapshot.workflows?.[task.workflow]?.steps;
     const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status);
     const stepText = !progress.length ? t("task.progress_short", {n: task.step + 1})
-      : task.step >= steps.length ? t("task.progress_done", {total: steps.length})
-      : t("task.progress", {n: task.step + 1, total: steps.length, kind: t(`task.kind.${steps[task.step].type}`)});
+      : task.step >= progress.length ? t("task.progress_done", {total: progress.length})
+      : t("task.progress", {n: task.step + 1, total: progress.length, kind: taskStepLabel(progress[task.step])});
     button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", `${task.project} · ${stepText}`));
     button.onclick = () => selectTask(task.id);
     item.append(button);

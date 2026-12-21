@@ -130,7 +130,7 @@ func (o Output) Limit() int {
 	return o.MaxBytes
 }
 
-// Step is one stage of a workflow. Agent steps use Profile, Prompt, From,
+// Step is one stage of a workflow. Agent steps use Profile or Role, Prompt, From,
 // Context, Output and MaxFixAttempts. Approval steps use Of.
 type Step struct {
 	// CompletionStatus enables the completion protocol for an agent step
@@ -140,7 +140,12 @@ type Step struct {
 	ID               string
 	Kind             StepKind
 	Profile          string
-	Prompt           string
+	Role             string
+	// CrossProvider requires a member on a different adapter from the preceding editor.
+	CrossProvider bool
+	// Check indicates that the manifest inserted a check step immediately after this agent.
+	Check  bool
+	Prompt string
 	// From lists earlier steps whose handoff an agent step receives.
 	From []string
 	// Context provides optional prompt guidance without granting authority.

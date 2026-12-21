@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added implicit checks on edit-capable agent steps with `check: true`. They use the existing repair flow and appear in approval evidence and desktop task progress.
+- Added manifest validation for agent roles, cross-provider review, and per-member `max_parallel`. Required a configured `task.submit` grant on at least one member of every non-empty team.
 - Added `workflows` and `max_children` to the `task.submit` hub tool so a granted coordinator profile can launch the listed workflows, each ending with an approval, up to `max_children` tasks (default 3). See [Configuration](docs/CONFIGURATION.md#launching-tasks-from-an-agent).
 - Changed agent task submission to require the `task.submit` grant with the requested workflow listed. Agents without the grant can no longer submit tasks through `goworker agent task submit` or `POST /agent/v1/tasks`, which now fail with `403 TOOL_DENIED`.
 - Made a repeated identical submission from the same parent task return the existing child with `deduplicated: true` instead of queuing a duplicate.

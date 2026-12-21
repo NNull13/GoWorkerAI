@@ -332,15 +332,34 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	if s.FreshSession != nil && s.Type != StepAgent {
 		errs.add(CodeInvalidValue, joinPath(path, "fresh_session"), "fresh_session is only valid on an agent step")
 	}
+	if s.Type != StepAgent {
+		forbid(errs, path, "check", s.Type, s.Check != nil)
+		forbid(errs, path, "role", s.Type, s.Role != "")
+		forbid(errs, path, "cross_provider", s.Type, s.CrossProvider != nil)
+	}
 
+	nextIsCheck := pos+1 < len(w.Steps) && w.Steps[pos+1].Type == StepCheck
 	if s.MaxFixAttempts != nil {
 		fixPath := joinPath(path, "max_fix_attempts")
 		if *s.MaxFixAttempts < 1 || *s.MaxFixAttempts > 5 {
 			errs.add(CodeInvalidValue, fixPath, "max_fix_attempts must be from 1 to 5")
 		}
-		if s.Type != StepAgent || pos+1 == len(w.Steps) || w.Steps[pos+1].Type != StepCheck {
-			errs.add(CodeInvalidValue, fixPath, "max_fix_attempts is only valid on an agent step immediately followed by a check step")
+		if s.Type != StepAgent || (!nextIsCheck && !s.hasImplicitCheck()) {
+			errs.add(CodeInvalidValue, fixPath, "max_fix_attempts is only valid on an agent step immediately followed by a check step or with check: true")
 		}
+	}
+	if s.hasImplicitCheck() {
+		checkPath := joinPath(path, "check")
+		id := s.ID + implicitCheckSuffix
+		checkID(errs, checkPath, id)
+		if _, used := first[id]; used {
+			errs.add(CodeDuplicateStep, checkPath, "implicit check step ID %q is already used", id)
+		}
+		if nextIsCheck {
+			errs.add(CodeConflict, checkPath, "an implicit check cannot be followed by an explicit check")
+		}
+		c.validateCheckProjects(errs, checkPath, w)
+		c.validateEditAccess(errs, checkPath, s)
 	}
 
 	if s.MaxRevisions != nil {
@@ -377,7 +396,11 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 
 	switch s.Type {
 	case StepAgent:
-		if p, ok := c.Profiles[s.Profile]; ok && p.MaxContinues != nil && *p.MaxContinues > 0 {
+		candidates := c.stepCandidates(s)
+		if slices.ContainsFunc(candidates, func(candidate stepCandidate) bool {
+			p := c.Profiles[candidate.profile]
+			return p.MaxContinues != nil && *p.MaxContinues > 0
+		}) {
 			if w.FreshSession || (s.FreshSession != nil && *s.FreshSession) {
 				errs.add(CodeInvalidValue, joinPath(path, "fresh_session"), "continuation requires a persistent session")
 			}
@@ -386,10 +409,19 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 			}
 		}
 		profilePath := joinPath(path, "profile")
-		if s.Profile == "" {
-			errs.add(CodeRequired, profilePath, "agent steps need a profile")
-		} else if _, ok := c.Profiles[s.Profile]; !ok {
+		rolePath := joinPath(path, "role")
+		switch {
+		case s.Profile == "" && s.Role == "":
+			errs.add(CodeRequired, profilePath, "agent steps need exactly one of profile or role")
+		case s.Profile != "" && s.Role != "":
+			errs.add(CodeConflict, rolePath, "profile and role are mutually exclusive")
+		case s.Role != "" && len(candidates) == 0:
+			errs.add(CodeInvalidValue, rolePath, "unknown team role %q", s.Role)
+		case s.Profile != "" && !hasKey(c.Profiles, s.Profile):
 			errs.add(CodeUnknownProfile, profilePath, "unknown profile %q", s.Profile)
+		}
+		if s.CrossProvider != nil && *s.CrossProvider {
+			c.validateCrossProvider(errs, joinPath(path, "cross_provider"), w.Steps[:pos], s, candidates)
 		}
 		checkText(errs, joinPath(path, "prompt"), s.Prompt, MaxPromptBytes, false)
 		checkRefs(errs, joinPath(path, "from"), s.From, pos, first)
@@ -399,11 +431,7 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		forbid(errs, path, "prompt", s.Type, s.Prompt != "")
 		forbid(errs, path, "from", s.Type, len(s.From) > 0)
 		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
-		for _, id := range w.Projects {
-			if p, ok := c.Projects[id]; ok && len(p.Check.Argv) == 0 {
-				errs.add(CodeRequired, path, "project %q has no check command", id)
-			}
-		}
+		c.validateCheckProjects(errs, path, w)
 	case StepApproval:
 		forbid(errs, path, "profile", s.Type, s.Profile != "")
 		forbid(errs, path, "prompt", s.Type, s.Prompt != "")
@@ -421,6 +449,51 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	}
 }
 
+func (c configDTO) validateCheckProjects(errs *Errors, path string, w Workflow) {
+	for _, id := range w.Projects {
+		if p, ok := c.Projects[id]; ok && len(p.Check.Argv) == 0 {
+			errs.add(CodeRequired, path, "project %q has no check command", id)
+		}
+	}
+}
+
+func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []Step, s Step, reviewers []stepCandidate) {
+	if s.Role == "" {
+		errs.add(CodeInvalidValue, path, "cross_provider requires a role")
+		return
+	}
+	if len(reviewers) == 0 {
+		return // The unknown role is reported at the role field.
+	}
+	for i := len(earlier) - 1; i >= 0; i-- {
+		if earlier[i].Type != StepAgent {
+			continue
+		}
+		editors := c.stepCandidates(earlier[i])
+		if !slices.ContainsFunc(editors, func(editor stepCandidate) bool {
+			return canEdit(c.Profiles[editor.profile].Access)
+		}) {
+			continue
+		}
+		for _, editor := range editors {
+			profile, ok := c.Profiles[editor.profile]
+			if !ok || slices.ContainsFunc(reviewers, func(reviewer stepCandidate) bool {
+				p, known := c.Profiles[reviewer.profile]
+				return known && p.Adapter != profile.Adapter
+			}) {
+				continue
+			}
+			if editor.member == "" {
+				errs.add(CodeInvalidValue, path, "no cross-provider reviewer for profile %q", editor.profile)
+			} else {
+				errs.add(CodeInvalidValue, path, "no cross-provider reviewer for member %q", editor.member)
+			}
+		}
+		return
+	}
+	errs.add(CodeInvalidValue, path, "cross_provider requires an earlier edit-capable agent step")
+}
+
 // validateRevise checks that revise names an earlier agent step that may edit.
 func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
 	if s.Type != StepApproval {
@@ -436,10 +509,26 @@ func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int
 	case w.Steps[i].Type != StepAgent:
 		errs.add(CodeInvalidValue, path, "revise must name an agent step")
 	default:
-		if p, ok := c.Profiles[w.Steps[i].Profile]; ok && p.Access != AccessEdit && p.Access != AccessEditAndRun {
-			errs.add(CodeInvalidValue, path, "revise step %q uses profile %q with access %q; it needs %q or %q", s.Revise, w.Steps[i].Profile, accessOrDefault(p.Access), AccessEdit, AccessEditAndRun)
+		c.validateEditAccess(errs, path, w.Steps[i])
+	}
+}
+
+func (c configDTO) validateEditAccess(errs *Errors, path string, s Step) {
+	for _, candidate := range c.stepCandidates(s) {
+		p, ok := c.Profiles[candidate.profile]
+		if !ok || canEdit(p.Access) {
+			continue
+		}
+		if candidate.member == "" {
+			errs.add(CodeInvalidValue, path, "step %q uses profile %q with access %q; it needs %q or %q", s.ID, candidate.profile, accessOrDefault(p.Access), AccessEdit, AccessEditAndRun)
+		} else {
+			errs.add(CodeInvalidValue, path, "step %q member %q uses profile %q with access %q; it needs %q or %q", s.ID, candidate.member, candidate.profile, accessOrDefault(p.Access), AccessEdit, AccessEditAndRun)
 		}
 	}
+}
+
+func canEdit(access string) bool {
+	return access == AccessEdit || access == AccessEditAndRun
 }
 
 func accessOrDefault(a string) string {

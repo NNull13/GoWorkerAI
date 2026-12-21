@@ -287,13 +287,13 @@ function renderTask(task, approval) {
   list.replaceChildren();
   for (const [index, step] of progress.entries()) {
     const marker = {done: "✓ ", current: "● ", failed: "✕ ", pending: ""}[step.state];
-    const item = element("li", `step-${step.state}`, `${marker}${index + 1}. ${t(`task.kind.${step.type}`)}`);
+    const item = element("li", `step-${step.state}`, `${marker}${index + 1}. ${taskStepLabel(step)}`);
     item.title = step.id;
     list.append(item);
   }
   const stepText = !progress.length ? t("task.progress_short", { n: task.step + 1 })
-    : task.step >= steps.length ? t("task.progress_done", { total: steps.length })
-    : t("task.progress", { n: task.step + 1, total: steps.length, kind: t(`task.kind.${steps[task.step].type}`) });
+    : task.step >= progress.length ? t("task.progress_done", { total: progress.length })
+    : t("task.progress", { n: task.step + 1, total: progress.length, kind: taskStepLabel(progress[task.step]) });
   appendField(meta, t("task.step"), stepText);
 
   if (Array.isArray(task.steps)) {

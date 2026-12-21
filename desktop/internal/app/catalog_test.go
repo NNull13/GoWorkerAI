@@ -21,7 +21,7 @@ func TestActiveCatalogMapsWorkflowForm(t *testing.T) {
     "priority":{"type":"integer","enum":["1","2"]},
     "dry_run":{"type":"boolean"},
     "mode":{"type":"string","max_bytes":4,"enum":["safe","fast"]}
-   },"steps":[{"id":"verify","type":"check"}]}}
+   },"steps":[{"id":"implement","type":"agent","check":true},{"id":"verify","type":"check"}]}}
   }`)})
 	}))
 	b := NewClientBackend(client.New(client.SocketPath(dir)), dir, "")
@@ -34,7 +34,8 @@ func TestActiveCatalogMapsWorkflowForm(t *testing.T) {
 		form.Inputs["issue"].MaxBytes != 100 || !form.Inputs["issue"].Required ||
 		form.Inputs["priority"].Type != "integer" || len(form.Inputs["priority"].Enum) != 2 ||
 		form.Inputs["dry_run"].Type != "boolean" || form.Inputs["mode"].Enum[0] != "safe" ||
-		form.Steps[0].Kind != "check" {
+		len(form.Steps) != 2 || form.Steps[0].Kind != "agent" || !form.Steps[0].Check ||
+		form.Steps[1].Kind != "check" || form.Steps[1].Check {
 		t.Fatalf("form = %+v", form)
 	}
 	// The browser only receives the workflow form, not unrelated configuration.

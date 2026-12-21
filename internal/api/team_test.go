@@ -63,6 +63,9 @@ projects:
   app:
     root: /tmp/app
 tools:
+  - name: task.submit
+    kind: hub
+    workflows: [wf]
   - name: task.status
     kind: hub
   - name: docs
@@ -90,6 +93,7 @@ profiles:
     adapter: fake
     access: read_only
     network: true
+    tools: [task.submit]
 team:
   zoe:
     profile: ops
@@ -106,6 +110,7 @@ workflows:
       - id: s1
         type: agent
         profile: dev
+      - {id: gate, type: approval, of: [s1]}
 `
 	manifestFile := filepath.Join(filepath.Dir(filepath.Dir(skillDir)), "goworker.yaml")
 	if err := os.WriteFile(manifestFile, []byte(manifestYAML), 0o644); err != nil {

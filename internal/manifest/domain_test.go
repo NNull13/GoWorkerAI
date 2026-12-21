@@ -250,3 +250,64 @@ func TestCatalogMapsExplicitDispatchLimits(t *testing.T) {
 		t.Fatalf("dispatch limits: slots=%d project=%d", cat.MaxSlots, cat.Projects["backend"].MaxParallel)
 	}
 }
+
+func TestLegacyManifestAuthorityDigest(t *testing.T) {
+	cat, err := Parse([]byte(specJSON), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "f6647cae27e53c04901bec76b6b79d2b22e97364b595b2b8a3bf5afa2c2889db"
+	if got, ok := workflows.Authority(cat, "backend", "fix"); !ok || got != want {
+		t.Fatalf("authority = %q, %t, want %q", got, ok, want)
+	}
+}
+
+func TestLoadExpandsImplicitCheckAndRewritesEachApproval(t *testing.T) {
+	src := strings.Replace(specYAML,
+		"      - {id: implement, type: agent, profile: senior-dev}\n"+
+			"      - {id: test, type: check}\n"+
+			"      - {id: review, type: approval, of: [implement, test]}",
+		"      - {id: implement, type: agent, profile: senior-dev, check: true, max_fix_attempts: 2}\n"+
+			"      - {id: review, type: approval, of: [implement], revise: implement}\n"+
+			"      - {id: audit, type: agent, profile: senior-dev, from: [implement], check: false}\n"+
+			"      - {id: final, type: approval, of: [audit, implement]}", 1)
+	path := writeFile(t, t.TempDir(), "goworker.yaml", src)
+	cat, err := Load(path, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []workflows.Step{
+		{ID: "implement", Kind: workflows.StepAgent, Profile: "senior-dev", Check: true, MaxFixAttempts: 2},
+		{ID: "implement.check", Kind: workflows.StepCheck},
+		{ID: "review", Kind: workflows.StepApproval, Of: []string{"implement", "implement.check"}, Revise: "implement"},
+		{ID: "audit", Kind: workflows.StepAgent, Profile: "senior-dev", From: []string{"implement"}},
+		{ID: "final", Kind: workflows.StepApproval, Of: []string{"audit", "implement", "implement.check"}},
+	}
+	if steps := cat.Workflows["fix"].Steps; !reflect.DeepEqual(steps, want) {
+		t.Fatalf("steps = %+v, want %+v", steps, want)
+	}
+
+	data, err := LoadSnapshot(path, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, canonical, err := ParseSnapshot(data, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(canonical) || !reflect.DeepEqual(reloaded, cat) {
+		t.Fatalf("snapshot round trip changed the workflow: %s", canonical)
+	}
+
+	explicit := strings.ReplaceAll(src, ", check: true, max_fix_attempts: 2}", ", max_fix_attempts: 2}\n      - {id: implement.check, type: check}")
+	explicit = strings.Replace(explicit, "of: [implement]", "of: [implement, implement.check]", 1)
+	explicit = strings.Replace(explicit, "of: [audit, implement]", "of: [audit, implement, implement.check]", 1)
+	explicitCatalog, err := Load(writeFile(t, t.TempDir(), "goworker.yaml", explicit), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	implicitHash, _ := workflows.Authority(cat, "backend", "fix")
+	if explicitHash, ok := workflows.Authority(explicitCatalog, "backend", "fix"); !ok || explicitHash != implicitHash {
+		t.Fatalf("implicit authority %q differs from explicit authority %q", implicitHash, explicitHash)
+	}
+}
