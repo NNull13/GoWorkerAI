@@ -47,6 +47,7 @@ const (
 	MaxInstructionsBytes = 64 << 10 // inline or materialized instructions
 	MaxPromptBytes       = 16 << 10 // per-step prompt
 	MaxModelBytes        = 256
+	MaxModels            = 4
 	MaxEntries           = 128 // projects, profiles or workflows
 	MaxArgs              = 256
 	MaxArgBytes          = 4 << 10
@@ -137,7 +138,9 @@ type Profile struct {
 	Skills  []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 
 	// Model is optional; the adapter default applies when empty.
-	Model string `json:"model,omitempty" yaml:"model,omitempty"`
+	Model         *string  `json:"model,omitempty" yaml:"model,omitempty"`
+	Models        []string `json:"models,omitempty" yaml:"models,omitempty"`
+	ModelStrategy string   `json:"model_strategy,omitempty" yaml:"model_strategy,omitempty"`
 
 	// Instructions and InstructionsFile are mutually exclusive. Load replaces
 	// InstructionsFile, relative to the manifest directory, by its content.
@@ -411,6 +414,17 @@ func (cmd Command) normalized() Command {
 }
 
 func (p Profile) normalized() Profile {
+	if p.Model != nil {
+		if *p.Model == "" && p.Models == nil {
+			p.Model = nil
+		} else {
+			p.Model = new(*p.Model)
+		}
+	}
+	p.Models = slices.Clone(p.Models)
+	if len(p.Models) >= 2 && p.ModelStrategy == workflows.ModelFallback {
+		p.ModelStrategy = ""
+	}
 	if p.MaxContinues != nil && *p.MaxContinues == 0 {
 		p.MaxContinues = nil
 	}

@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 2
+	schemaVersion = 3
 
 	taskPrefix     = "t"
 	approvalPrefix = "ap"
@@ -137,6 +137,7 @@ CREATE TABLE step_usage (
 	member         TEXT    NOT NULL DEFAULT '',
 	profile        TEXT    NOT NULL CHECK (profile <> ''),
 	provider       TEXT    NOT NULL CHECK (provider <> ''),
+model          TEXT    NOT NULL DEFAULT '',
 	started_at     INTEGER NOT NULL,
 	duration_ms    INTEGER NOT NULL CHECK (duration_ms >= 0),
 	tokens_in      INTEGER CHECK (tokens_in >= 0),
@@ -147,6 +148,7 @@ CREATE TABLE step_usage (
 	PRIMARY KEY (attempt_id, seq)
 ) STRICT;
 CREATE INDEX step_usage_started ON step_usage (started_at);
+CREATE INDEX step_usage_provider_started ON step_usage (provider, started_at);
 CREATE INDEX step_usage_task    ON step_usage (task_id);
 
 CREATE TABLE approvals (

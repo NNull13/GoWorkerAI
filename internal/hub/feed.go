@@ -204,6 +204,8 @@ type stepOutput struct {
 	index          int
 	member         string // team member name for role steps, else the profile ID
 	maxOutputBytes int
+	model          string
+	modelFallback  bool
 	bindProfile    func(context.Context) func()
 
 	mu            sync.Mutex

@@ -3,11 +3,12 @@ package manifest
 import (
 	"bytes"
 	"errors"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // validConfig returns a fresh valid config on every call, so tests may
@@ -137,7 +138,7 @@ func TestValidateRejects(t *testing.T) {
 		{"instructions too large", func(c *configDTO) {
 			editProfile(c, "dev", func(p *Profile) { p.Instructions = strings.Repeat("a", MaxInstructionsBytes+1) })
 		}, CodeTooLarge},
-		{"model with newline", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Model = "gpt\n5" }) }, CodeInvalidValue},
+		{"model with newline", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Model = new("gpt\n5") }) }, CodeInvalidValue},
 		{"zero timeout", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "0s" }) }, CodeInvalidDuration},
 		{"negative timeout", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "-1m" }) }, CodeInvalidDuration},
 		{"timeout too long", func(c *configDTO) { editProfile(c, "dev", func(p *Profile) { p.Timeout = "25h" }) }, CodeInvalidDuration},
@@ -862,5 +863,74 @@ func TestReviseStep(t *testing.T) {
 	_, _, err := ParseSnapshot([]byte(data), testAdapters)
 	if err == nil || !strings.Contains(err.Error(), "only valid on an approval step") {
 		t.Fatalf("revise on an agent step: %v", err)
+	}
+}
+
+func TestModelListValidation(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		model    *string
+		models   []string
+		strategy string
+		code     string
+	}{
+		{name: "single named model", models: []string{"a"}},
+		{name: "fallback", models: []string{"a", "b"}},
+		{name: "rotate", models: []string{"a", "b", "c", "d"}, strategy: "rotate"},
+		{name: "both fields", model: new("a"), models: []string{"a", "b"}, code: CodeConflict},
+		{name: "empty scalar with list", model: new(""), models: []string{"a"}, code: CodeConflict},
+		{name: "empty list", models: []string{}, code: CodeInvalidValue},
+		{name: "empty model", models: []string{"a", ""}, code: CodeInvalidValue},
+		{name: "duplicate", models: []string{"a", "a"}, code: CodeConflict},
+		{name: "five models", models: []string{"a", "b", "c", "d", "e"}, code: CodeTooLarge},
+		{name: "long model", models: []string{strings.Repeat("a", MaxModelBytes+1)}, code: CodeTooLarge},
+		{name: "invalid text", models: []string{"a\nb"}, code: CodeInvalidValue},
+		{name: "adapter syntax", models: []string{"-a"}, code: CodeInvalidValue},
+		{name: "unknown strategy", models: []string{"a", "b"}, strategy: "other", code: CodeInvalidValue},
+		{name: "strategy on singleton", models: []string{"a"}, strategy: "fallback", code: CodeInvalidValue},
+		{name: "strategy on scalar", model: new("a"), strategy: "rotate", code: CodeInvalidValue},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := validConfig()
+			editProfile(&cfg, "dev", func(p *Profile) {
+				p.Model, p.Models, p.ModelStrategy = test.model, test.models, test.strategy
+			})
+			adapters := slices.Clone(testAdapters)
+			for i := range adapters {
+				adapters[i].ValidModel = func(model string) bool { return !strings.HasPrefix(model, "-") }
+			}
+			_, err := cfg.Canonical(adapters)
+			if test.code != "" {
+				requireCode(t, err, test.code)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestModelListKeepsWorkflowAuthority(t *testing.T) {
+	cfg := validConfig()
+	editProfile(&cfg, "dev", func(p *Profile) { p.Model = new("a") })
+	scalar, err := Parse(mustCanonical(t, cfg), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editProfile(&cfg, "dev", func(p *Profile) {
+		p.Model = nil
+		p.Models = []string{"a", "b"}
+	})
+	multi, err := Parse(mustCanonical(t, cfg), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok := workflows.Authority(scalar, "backend", "fix")
+	b, found := workflows.Authority(multi, "backend", "fix")
+	if !ok || !found || a != b {
+		t.Fatalf("authority for scalar = %q, list = %q", a, b)
+	}
+	p := multi.Profiles["dev"]
+	if p.Model != "a" || p.ModelStrategy != workflows.ModelFallback || !slices.Equal(p.Models, []string{"a", "b"}) {
+		t.Fatalf("runtime profile = %+v", p)
 	}
 }

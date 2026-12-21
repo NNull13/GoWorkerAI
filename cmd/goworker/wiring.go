@@ -76,6 +76,7 @@ func newRegistry() *agents.Registry {
 				Manifest:          true,
 				StepContinuation:  true,
 				Policies:          codex.Policies(),
+				ValidModel:        codex.ValidModel,
 				AcceptsExecutable: true,
 			},
 			New: func(o agents.Options) (agents.Agent, error) {
@@ -93,6 +94,7 @@ func newRegistry() *agents.Registry {
 				MaxTurns:          true,
 				StepContinuation:  true,
 				Policies:          claude.Policies(),
+				ValidModel:        claude.ValidModel,
 				AcceptsExecutable: true,
 			},
 			New: func(o agents.Options) (agents.Agent, error) {
@@ -103,7 +105,7 @@ func newRegistry() *agents.Registry {
 			},
 			Version: claude.Version,
 		},
-		agents.Entry{Spec: agents.Spec{Name: antigravity.Name, Manifest: true, StepContinuation: true, Policies: antigravity.Policies(), AcceptsExecutable: true}, New: func(o agents.Options) (agents.Agent, error) {
+		agents.Entry{Spec: agents.Spec{Name: antigravity.Name, Manifest: true, StepContinuation: true, Policies: antigravity.Policies(), ValidModel: antigravity.ValidModel, AcceptsExecutable: true}, New: func(o agents.Options) (agents.Agent, error) {
 			if len(o.Argv) > 0 {
 				return nil, errors.New("antigravity: argv is fixed; Argv must be empty")
 			}
@@ -122,6 +124,7 @@ func manifestAdapters() manifest.Adapters {
 			StepContinuation:  s.StepContinuation,
 			Name:              s.Name,
 			Policies:          s.Policies,
+			ValidModel:        s.ValidModel,
 			AcceptsExecutable: s.AcceptsExecutable,
 		})
 	}

@@ -566,3 +566,27 @@ func TestRecordContinuationRollsBackUsageWhenEventFails(t *testing.T) {
 		t.Fatalf("retry after rollback: %v", err)
 	}
 }
+
+func TestModelTokensSinceUsesAdapterAndRollingWindow(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-24 * time.Hour)
+	for _, row := range []storage.StepUsage{
+		{Profile: "one", Provider: "fake", Model: "a", StartedAt: since, TokensIn: new(int64(5)), TokensOut: new(int64(2)), Cached: new(int64(1))},
+		{Profile: "two", Provider: "fake", Model: "a", StartedAt: now, TokensOut: new(int64(3))},
+		{Profile: "one", Provider: "fake", Model: "a", StartedAt: since.Add(-time.Millisecond), TokensIn: new(int64(100))},
+		{Profile: "one", Provider: "codex", Model: "a", StartedAt: now, TokensIn: new(int64(100))},
+		{Profile: "one", Provider: "fake", Model: "b", StartedAt: now},
+		{Profile: "one", Provider: "fake", StartedAt: now, TokensIn: new(int64(100))},
+	} {
+		if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ModelTokensSince(ctx, "fake", since)
+	if err != nil || len(got) != 2 || got["a"] != 10 || got["b"] != 0 {
+		t.Fatalf("tokens = %v, %v", got, err)
+	}
+}

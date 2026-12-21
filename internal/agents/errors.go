@@ -26,15 +26,21 @@ func (u uncertain) Unwrap() error { return u.error }
 func (uncertain) Is(target error) bool { return target == ErrUncertain }
 
 // ErrQuota means the provider refused work because a usage limit was reached.
-// The hub pauses the task instead of failing it. Use errors.As with
-// *QuotaError to read when the limit lifts.
+// Use errors.As with *QuotaError to read the reset time and scope.
 var ErrQuota = errors.New("provider usage limit reached")
+
+// Explicit quota scopes. An empty scope leaves the limit unattributed by the adapter.
+const (
+	QuotaModel    = "model"
+	QuotaProvider = "provider"
+)
 
 // QuotaError reports a provider usage limit. A zero ResumeAt means the
 // provider did not say when work may continue.
 type QuotaError struct {
 	ResumeAt time.Time
 	Message  string
+	Scope    string
 }
 
 func (e *QuotaError) Error() string {

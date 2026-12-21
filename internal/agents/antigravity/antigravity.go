@@ -117,11 +117,17 @@ func resolve(path string) (string, error) {
 	}
 	return filepath.EvalSymlinks(p)
 }
+
+// ValidModel reports whether a model name is safe to pass as a CLI argument.
+func ValidModel(model string) bool {
+	return !strings.HasPrefix(model, "-") && !strings.ContainsAny(model, " \t\r\n")
+}
+
 func (a *Agent) argv(s agents.Step, workspace, home, tmp, exe string) ([]string, error) {
 	if s.Prompt == "" || s.Timeout < 0 {
 		return nil, errors.New("antigravity: prompt required and timeout must not be negative")
 	}
-	if strings.HasPrefix(s.Model, "-") || strings.ContainsAny(s.Model, " \t\r\n") {
+	if !ValidModel(s.Model) {
 		return nil, errors.New("antigravity: invalid model")
 	}
 	flags, err := Flags(s.Access, s.Network)

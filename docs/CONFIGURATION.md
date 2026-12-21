@@ -155,7 +155,9 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `adapter` | yes | `fake`, `codex`, `claude`, or `antigravity`. The daemon supplies the accepted adapter names; the manifest format does not list them. |
-| `model` | no | Passed to Codex or Claude Code as `--model`. Omit to use the installed CLI's default. |
+| `model` | no | One explicit model for the adapter. Omit both model fields to use the adapter's default. |
+| `models` | no | One to four distinct model names for the same adapter, in preference order. Mutually exclusive with `model`. |
+| `model_strategy` | no | `fallback` (default) or `rotate`. Requires at least two entries in `models`. |
 | `skills` | no | Names of top-level skills granted to this profile. |
 | `instructions` | no | Inline text. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
@@ -171,6 +173,29 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 `native.shell` no longer exists. A manifest that sets it fails validation with `UNSUPPORTED` at `profiles.ID.native.shell` and a message that names `access`. Publishing an existing manifest therefore needs the new fields, and the authority hash of every workflow that runs an agent step changes once: `config apply` asks for `--yes`.
 
 The hub enforces a default 4 MiB output cap per agent step across all adapters. When a step's captured event stream exceeds the cap, capture stops, the process group is terminated, and the step fails with `output limit reached (N bytes)`.
+
+### Model selection and usage limits
+
+With `fallback`, a new step starts with the first available model in the list. With
+`rotate`, it starts with the available model whose recorded input plus output
+tokens are lowest over the last 24 hours for that adapter and model. List order
+breaks ties. This balances usage across the models' quotas using recorded tokens.
+
+The choice belongs to the task step and carries through check repairs,
+continuations, review revisions, and quota resumes. On a usage-limit refusal,
+the hub marks that model exhausted until the reported reset, or for 15 minutes
+if the deadline is unknown. A provider-scoped refusal exhausts every model on
+that adapter. The hub chooses an available replacement using the profile's
+strategy and starts a new session in the same worktree with the original step
+prompt and a short instruction to continue from the partial changes. If every
+model is exhausted, the task waits until the earliest reset. Model choices
+survive a daemon restart. The hub relearns quota exhaustion from subsequent
+refusals after a restart.
+
+All models in one profile share the same adapter and permissions. Model lists
+and strategies are excluded from workflow authority. The fake adapter supports
+`quota-<duration>` model names such as `quota-30m` to simulate a model-scoped
+refusal for dry runs.
 
 ### Access and network
 

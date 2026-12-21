@@ -66,18 +66,32 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 			}
 			resolved = append(resolved, value)
 		}
+		model, strategy := "", p.ModelStrategy
+		models := cloneStrings(p.Models)
+		switch {
+		case len(models) > 0:
+			model = models[0]
+		case p.Model != nil && *p.Model != "":
+			model = *p.Model
+			models = []string{model}
+		}
+		if len(models) > 1 && strategy == "" {
+			strategy = workflows.ModelFallback
+		}
 		cat.Profiles[id] = workflows.Profile{
-			Skills:       resolved,
-			ID:           id,
-			Tools:        cloneStrings(p.Tools),
-			Adapter:      p.Adapter,
-			Model:        p.Model,
-			Instructions: p.Instructions,
-			Timeout:      timeout,
-			Isolation:    p.Isolation,
-			Access:       p.Access,
-			Network:      p.Network,
-			Executable:   c.Executables[p.Adapter],
+			Skills:        resolved,
+			ID:            id,
+			Tools:         cloneStrings(p.Tools),
+			Adapter:       p.Adapter,
+			Model:         model,
+			Models:        models,
+			ModelStrategy: strategy,
+			Instructions:  p.Instructions,
+			Timeout:       timeout,
+			Isolation:     p.Isolation,
+			Access:        p.Access,
+			Network:       p.Network,
+			Executable:    c.Executables[p.Adapter],
 		}
 		if p.MaxContinues != nil {
 			profile := cat.Profiles[id]

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -51,10 +53,10 @@ func insertStepUsage(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64,
 	}
 	durationMS := max(int64(0), usage.Duration.Milliseconds())
 	_, err := tx.ExecContext(ctx, `INSERT INTO step_usage
-		(attempt_id, seq, task_id, step, step_id, member, profile, provider,
+		(attempt_id, seq, task_id, step, step_id, member, profile, provider, model,
 		 started_at, duration_ms, tokens_in, tokens_out, cached, reasoning, cost_micro_usd)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		attemptNum, seq, taskNum, usage.Step, stepID, usage.Member, usage.Profile, usage.Provider,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		attemptNum, seq, taskNum, usage.Step, stepID, usage.Member, usage.Profile, usage.Provider, usage.Model,
 		usage.StartedAt.UTC().UnixMilli(), durationMS,
 		usage.TokensIn, usage.TokensOut, usage.Cached, usage.Reasoning, usage.CostMicroUSD)
 	return err
@@ -100,6 +102,28 @@ func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.Atte
 	return out, rows.Err()
 }
 
+// ModelTokensSince totals input and output counts for models on one adapter.
+// Cached and reasoning counts are already included in the corresponding totals.
+func (s *Store) ModelTokensSince(ctx context.Context, provider string, since time.Time) (map[string]int64, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT model, SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0))
+		FROM step_usage WHERE provider = ? AND started_at >= ? AND model <> '' GROUP BY model`,
+		provider, since.UTC().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	totals := make(map[string]int64)
+	for rows.Next() {
+		var model string
+		var tokens int64
+		if err := rows.Scan(&model, &tokens); err != nil {
+			return nil, err
+		}
+		totals[model] = tokens
+	}
+	return totals, rows.Err()
+}
+
 // TaskSteps returns per-step usage rows for one task in execution order.
 // Unknown counts and costs stay nil.
 func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, error) {
@@ -107,7 +131,7 @@ func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.readDB.QueryContext(ctx, `SELECT u.step, u.step_id, u.member, u.profile, u.provider,
+	rows, err := s.readDB.QueryContext(ctx, `SELECT u.step, u.step_id, u.member, u.profile, u.provider, u.model,
 		u.started_at, u.duration_ms, u.tokens_in, u.tokens_out, u.cached, u.reasoning, u.cost_micro_usd
 		FROM step_usage u
 		JOIN attempts a ON a.id = u.attempt_id
@@ -122,7 +146,7 @@ func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, 
 		var u storage.StepUsage
 		var started, duration int64
 		var in, outTokens, cached, reasoning, cost sql.NullInt64
-		if err := rows.Scan(&u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider,
+		if err := rows.Scan(&u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider, &u.Model,
 			&started, &duration, &in, &outTokens, &cached, &reasoning, &cost); err != nil {
 			return nil, err
 		}
@@ -172,12 +196,22 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 			WHERE id = ?`, reason, resumeAt.UTC().UnixMilli(), session, taskNum); err != nil {
 			return err
 		}
-		fields := map[string]string{"attempt_id": attempt, "reason": reason, "resume_at": resumeAt.UTC().Format(time.RFC3339)}
+		fields := map[string]any{"attempt_id": attempt, "reason": reason, "resume_at": resumeAt.UTC().Format(time.RFC3339Nano)}
 		if len(notice) > 0 && notice[0].Provider != "" {
 			fields["provider"] = notice[0].Provider
 			fields["quota_reason"] = notice[0].Reason
+			if notice[0].Model != "" {
+				fields["model"] = notice[0].Model
+			}
+			if len(notice[0].Exhausted) > 0 {
+				fields["exhausted"] = notice[0].Exhausted
+			}
 		}
-		return recordFields(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.PausedQuota), fields, now)
+		data, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.PausedQuota), data, now)
 	})
 }
 
@@ -238,16 +272,16 @@ func (s *Store) FailPaused(ctx context.Context, id, reason string) error {
 	})
 }
 
-// ActiveProviderQuotas returns the latest active deadline for each attributable provider.
+// ActiveProviderQuotas returns active single-model profile pauses for status reporting.
 func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]storage.ProviderQuota, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT COALESCE(json_extract(e.data, '$.provider'), u.provider, ''),
+	rows, err := s.readDB.QueryContext(ctx, `SELECT COALESCE(json_extract(e.data, '$.provider'), u.provider, ''), COALESCE(json_extract(e.data, '$.model'), u.model, ''),
  COALESCE(json_extract(e.data, '$.quota_reason'), 'quota_limit'), e.created_at, t.resume_at, e.seq
  FROM tasks t INDEXED BY tasks_due_paused
  JOIN attempts a ON a.id = (SELECT id FROM attempts WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1)
  JOIN events e ON e.seq = (SELECT seq FROM events WHERE attempt_id=a.id AND kind='paused_quota' AND ephemeral=0 ORDER BY seq DESC LIMIT 1)
  LEFT JOIN step_usage u ON u.attempt_id=a.id AND u.seq=(SELECT MAX(seq) FROM step_usage WHERE attempt_id=a.id)
  AND u.step = COALESCE((SELECT f.step FROM events f WHERE f.attempt_id=a.id AND f.kind='fix_attempt_started' AND f.seq < e.seq AND NOT EXISTS (SELECT 1 FROM events c WHERE c.attempt_id=a.id AND c.kind='fix_attempt_completed' AND c.seq > f.seq AND c.seq < e.seq) ORDER BY f.seq DESC LIMIT 1), e.step)
- WHERE t.status='paused_quota' AND t.resume_at > ?`, now.UTC().UnixMilli())
+ WHERE t.status='paused_quota' AND t.resume_at > ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -256,11 +290,11 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
 		quota storage.ProviderQuota
 		seq   int64
 	}
-	winners := map[string]winner{}
+	winners := map[[2]string]winner{}
 	for rows.Next() {
 		var q storage.ProviderQuota
 		var exhausted, renews, seq int64
-		if err := rows.Scan(&q.Provider, &q.Reason, &exhausted, &renews, &seq); err != nil {
+		if err := rows.Scan(&q.Provider, &q.Model, &q.Reason, &exhausted, &renews, &seq); err != nil {
 			return nil, err
 		}
 		switch q.Provider {
@@ -269,9 +303,10 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
 			continue
 		}
 		q.ExhaustedAt, q.RenewsAt = time.UnixMilli(exhausted).UTC(), time.UnixMilli(renews).UTC()
-		old, ok := winners[q.Provider]
+		key := [2]string{q.Provider, q.Model}
+		old, ok := winners[key]
 		if !ok || q.RenewsAt.After(old.quota.RenewsAt) || (q.RenewsAt.Equal(old.quota.RenewsAt) && seq > old.seq) {
-			winners[q.Provider] = winner{q, seq}
+			winners[key] = winner{q, seq}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -279,9 +314,15 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
 	}
 	out := []storage.ProviderQuota{}
 	for _, id := range []string{"codex", "claude", "antigravity", "fake"} {
-		if w, ok := winners[id]; ok {
-			out = append(out, w.quota)
+		start := len(out)
+		for key, w := range winners {
+			if key[0] == id {
+				out = append(out, w.quota)
+			}
 		}
+		slices.SortFunc(out[start:], func(a, b storage.ProviderQuota) int {
+			return strings.Compare(a.Model, b.Model)
+		})
 	}
 	return out, nil
 }

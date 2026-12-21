@@ -211,7 +211,7 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 		}
 		errs.add(CodeUnknownAdapter, adapterPath, "unknown adapter %q, want one of %s", p.Adapter, adapters.names())
 	}
-	checkText(errs, joinPath(path, "model"), p.Model, MaxModelBytes, true)
+	p.validateModels(errs, path, adapter)
 
 	if p.Instructions != "" && p.InstructionsFile != "" {
 		errs.add(CodeConflict, path, "instructions and instructions_file are mutually exclusive")
@@ -712,5 +712,47 @@ func checkText(errs *Errors, path, s string, limit int, singleLine bool) {
 	forbidden := func(r rune) bool { return r == 0 || (singleLine && unicode.IsControl(r)) }
 	if strings.IndexFunc(s, forbidden) >= 0 {
 		errs.add(CodeInvalidValue, path, "text contains a forbidden control character")
+	}
+}
+
+func (p Profile) validateModels(errs *Errors, path string, adapter Adapter) {
+	modelsPath := joinPath(path, "models")
+	if p.Model != nil {
+		checkText(errs, joinPath(path, "model"), *p.Model, MaxModelBytes, true)
+		if p.Models != nil {
+			errs.add(CodeConflict, path, "model and models are mutually exclusive")
+		}
+	}
+	switch {
+	case p.Models != nil && len(p.Models) == 0:
+		errs.add(CodeInvalidValue, modelsPath, "models must contain at least one entry")
+	case len(p.Models) > MaxModels:
+		errs.add(CodeTooLarge, modelsPath, "models must contain at most %d entries", MaxModels)
+	}
+	seen := make(map[string]bool)
+	for i, model := range p.Models {
+		entry := indexPath(modelsPath, i)
+		switch {
+		case strings.TrimSpace(model) == "":
+			errs.add(CodeInvalidValue, entry, "model must not be empty")
+		case seen[model]:
+			errs.add(CodeConflict, entry, "duplicate model %q", model)
+		default:
+			before := len(*errs)
+			checkText(errs, entry, model, MaxModelBytes, true)
+			if len(*errs) == before && adapter.ValidModel != nil && !adapter.ValidModel(model) {
+				errs.add(CodeInvalidValue, entry, "adapter %q does not accept model %q", p.Adapter, model)
+			}
+		}
+		seen[model] = true
+	}
+	if p.ModelStrategy != "" {
+		strategyPath := joinPath(path, "model_strategy")
+		switch {
+		case p.ModelStrategy != workflows.ModelFallback && p.ModelStrategy != workflows.ModelRotate:
+			errs.add(CodeInvalidValue, strategyPath, "model_strategy must be fallback or rotate")
+		case len(p.Models) < 2:
+			errs.add(CodeInvalidValue, strategyPath, "model_strategy requires at least two models")
+		}
 	}
 }

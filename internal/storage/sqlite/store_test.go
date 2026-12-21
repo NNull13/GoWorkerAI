@@ -710,7 +710,7 @@ func TestBootstrapPragmasFileModeAndUnsupportedVersion(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
 		t.Fatal(err)
 	}
-	if appID != 1196900681 || version != 2 || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
+	if appID != 1196900681 || version != 3 || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
 		t.Fatalf("pragmas: appID=%d version=%d auto_vacuum=%d journal_mode=%q synchronous=%d",
 			appID, version, autoVacuum, journalMode, synchronous)
 	}
@@ -720,7 +720,7 @@ func TestBootstrapPragmasFileModeAndUnsupportedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := raw.ExecContext(ctx, "PRAGMA application_id = 1196900681; PRAGMA user_version = 1; CREATE TABLE old_state (id INTEGER)"); err != nil {
+	if _, err := raw.ExecContext(ctx, "PRAGMA application_id = 1196900681; PRAGMA user_version = 2; CREATE TABLE old_state (id INTEGER)"); err != nil {
 		raw.Close()
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -27,14 +28,14 @@ const (
 // attemptLedger collects pending per-step usage rows and the provider session
 // an attempt can continue from. Steps run one at a time, so it needs no locking.
 type attemptLedger struct {
-	step          *agents.Usage       // last usage reported during the running step
-	pending       []storage.StepUsage // agent step usage waiting for Advance, Finish, or direct flush
-	resume        sessionRef          // session handed to the first agent step of a resumed attempt
-	taken         sessionRef
-	session       sessionRef // latest session reported by the provider
-	profile       string
-	quotaProvider string
-	fresh         bool
+	step    *agents.Usage       // last usage reported during the running step
+	pending []storage.StepUsage // agent step usage waiting for Advance, Finish, or direct flush
+	resume  sessionRef          // session handed to the first agent step of a resumed attempt
+	taken   sessionRef
+	session sessionRef // latest session reported by the provider
+	profile string
+	quota   storage.QuotaNotice
+	fresh   bool
 }
 
 // observe keeps the provider session and the running step's cumulative usage.
@@ -51,8 +52,8 @@ func (l *attemptLedger) observe(event agents.Event) {
 }
 
 // takeSession returns a matching session once, retaining mismatches for later steps.
-func (l *attemptLedger) takeSession(profile string) string {
-	if l.resume.profile != profile || l.resume.id == "" {
+func (l *attemptLedger) takeSession(key string) string {
+	if l.resume.profile != key || l.resume.id == "" {
 		return ""
 	}
 	session := l.resume
@@ -60,19 +61,29 @@ func (l *attemptLedger) takeSession(profile string) string {
 	return session.id
 }
 
+// discardProfileSessions forgets prior conversations when a profile switches
+// models. A resume reference for a different profile remains available.
+func (l *attemptLedger) discardProfileSessions(profile string) {
+	for _, ref := range []*sessionRef{&l.resume, &l.taken, &l.session} {
+		if ref.profile == profile || strings.HasPrefix(ref.profile, profile+"/") {
+			*ref = sessionRef{}
+		}
+	}
+}
+
 // endStep captures one finished agent step as a StepUsage row. The adapter's
 // result wins over streamed usage when it knows the numbers.
-func (l *attemptLedger) endStep(result agents.Result, step int, stepID, member, profile, provider string, started time.Time, duration time.Duration) storage.StepUsage {
+func (l *attemptLedger) endStep(result agents.Result, step int, stepID, member, profile, provider, model string, started time.Time, duration time.Duration) storage.StepUsage {
 	usage := result.Usage
 	if !usage.Known && l.step != nil {
 		usage = *l.step
 	}
 	l.step = nil
 	if result.SessionID != "" && !l.fresh {
-		l.session = sessionRef{profile, result.SessionID}
+		l.session = sessionRef{cmp.Or(l.profile, profile), result.SessionID}
 	}
 	row := storage.StepUsage{
-		Step: step, StepID: stepID, Member: cmp.Or(member, profile), Profile: profile, Provider: provider,
+		Step: step, StepID: stepID, Member: cmp.Or(member, profile), Profile: profile, Provider: provider, Model: model,
 		StartedAt: started, Duration: duration,
 	}
 	if usage.Known {
@@ -141,7 +152,15 @@ func (s *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, ledger.sessionToKeep(), cause.Error(), storage.QuotaNotice{Provider: ledger.quotaProvider, Reason: reason}); err != nil {
+	notice := ledger.quota
+	if notice.Reason == "" {
+		notice.Reason = reason
+	}
+	session := ledger.sessionToKeep()
+	if len(notice.Exhausted) > 0 && session == "" {
+		session = ledger.resume.String()
+	}
+	if err := s.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, session, cause.Error(), notice); err != nil {
 		log.Printf("pause task %s for usage limit: %v", task.ID, err)
 		return false
 	}

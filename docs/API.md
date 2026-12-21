@@ -88,7 +88,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /approvals/{id}` | One approval with its subject. | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Implemented |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
-| `GET /team` | Team roster sorted by name with profile, adapter, model, access, network, tools, MCP server names (never env or args), skills, 7-day usage (`null` when unknown), and load: `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order; a task that may run on any member of its role is listed under each of them). | Implemented |
+| `GET /team` | Team roster sorted by name with profile, adapter, model, models, model strategy, model state, access, network, tools, MCP server names (never env or args), skills, 7-day usage (`null` when unknown), and load: `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order; a task that may run on any member of its role is listed under each of them). | Implemented |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | Implemented |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Implemented |
 | `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Implemented |
@@ -133,6 +133,15 @@ A `check_failed` observation includes the failed check evidence, `exit_code`, an
 A continued agent step records `step_continued` with `data` fields `step` (step ID), `profile`, `provider`, `ordinal` (one-based count of continuations of that step), `fix_attempt` (0 outside a check fix), and `previous_log` (state-relative path of the invocation that ended unfinished). Its event `step` is the workflow step index. The event carries no session ID or prompt, and `goworker watch` prints it like any other event. A task whose step stays incomplete after the profile's `max_continues` fails with the reason `continuation_limit_reached`; one whose provider session is missing or changed fails with `continuation_session_unavailable`.
 
 A role step records `member_queued` with `data` fields `role` and `position` (one-based place among tasks waiting for the role) when every eligible member is busy, and `member_assigned` with `member`, `profile`, `provider`, and `waited_ms` when a member takes the step. Their event `step` is the workflow step index. A step's check repairs run on the same member without new events.
+
+Steps on profiles with multiple models record a durable `model_selected` event
+with `member`, `profile`, `model`, `strategy`, `reason` (`list_order` or
+`least_tokens`), and `skipped` (exhausted models in list order). A change after
+quota exhaustion records `model_fallback` with `member`, `profile`, `from`,
+`to`, `reason` (`quota_limit`), `scope` (`model`), and the old model's
+`resume_at`. Both events use the workflow step index. If every model is
+exhausted, the `paused_quota` event includes `exhausted` (model names), the
+chosen `model` when one exists, and the earliest `resume_at`.
 
 Hub events include `config_published`, with `data.revision`, and `hub_paused` and `hub_resumed`, each with `data: {}`.
 
@@ -188,4 +197,9 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 
 ## Provider connections
 
-`GET /providers` returns `checked_at` and a `providers` array ordered as codex, claude, antigravity, and fake. Each row contains `id`, `installed`, nullable `version`, `auth`, nullable `login_command`, and `quota`. Available quota has only `state`; an active pause also has `exhausted_at`, `renews_at`, and `reason`. Times are UTC. Connection results are cached for 60 seconds; quota is read on each request. `refresh=1` requests a fresh connection check, subject to a five-second cooldown. Other query parameters are rejected. Responses have `Cache-Control: no-store`.
+The operator's `GET /team` response includes `models` in profile order, and
+`model_strategy` when the profile has more than one model. The existing `model`
+field contains the first configured model, or an empty string for the adapter
+default. `model_state` lists each named model with its observed quota state.
+
+`GET /providers` returns `checked_at` and a `providers` array ordered as codex, claude, antigravity, and fake. Each row contains `id`, `installed`, nullable `version`, `auth`, nullable `login_command`, `quota`, and `models` (named models in the active configuration, sorted by name). Each model entry includes `model` and the same quota fields as the provider. An adapter with named models shows available quota while any named model is available. When all are exhausted, the adapter shows the earliest reset. Available quota has only `state`; an active pause also has `exhausted_at`, `renews_at`, and `reason`. Times are UTC. Connection results are cached for 60 seconds; quota is read on each request. `refresh=1` requests a fresh connection check, subject to a five-second cooldown. Other query parameters are rejected. Responses have `Cache-Control: no-store`.

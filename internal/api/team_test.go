@@ -84,7 +84,8 @@ skills:
 profiles:
   dev:
     adapter: fake
-    model: fake-model-1
+    models: [fake-model-1, fake-model-2]
+    model_strategy: rotate
     access: edit
     network: false
     tools: [task.status, docs.search]
@@ -154,6 +155,10 @@ workflows:
 		!slices.Equal(ada.MCP, []string{"docs"}) ||
 		!slices.Equal(ada.Skills, []string{"review"}) {
 		t.Fatalf("unexpected ada member: %+v", ada)
+	}
+	if !slices.Equal(ada.Models, []string{"fake-model-1", "fake-model-2"}) || ada.ModelStrategy != "rotate" ||
+		len(ada.ModelState) != 2 || ada.ModelState[0].Model != ada.Model || ada.ModelState[0].State != "available" {
+		t.Fatalf("unexpected model projection: %+v", ada)
 	}
 	if ada.Usage7d.TokensIn != nil || ada.Usage7d.TokensOut != nil || ada.Usage7d.CostMicroUSD != nil {
 		t.Fatalf("expected null usage for ada, got %+v", ada.Usage7d)

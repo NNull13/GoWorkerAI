@@ -1952,6 +1952,11 @@ func TestTeamTableGolden(t *testing.T) {
 	if got != string(wantBytes) {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, string(wantBytes))
 	}
+	resp.Members[0].Models = []string{"sonnet", "opus"}
+	resp.Members[0].ModelStrategy = "fallback"
+	if table := cli.FormatTeamTable(resp); !strings.Contains(table, "sonnet > opus (fallback)") {
+		t.Fatalf("missing model list and strategy in %s", table)
+	}
 }
 
 func TestTeamCommandAndAgentTeamOutput(t *testing.T) {

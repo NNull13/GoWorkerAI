@@ -3,8 +3,8 @@ package hub
 import "strings"
 
 // sessionRef is a provider session tagged with the profile that produced it.
-// It is stored in tasks.provider_session as "<profile>:<id>"; profile IDs
-// never contain ':' (manifest idPattern).
+// It is stored as "<profile>:<id>" for a single model and
+// "<profile>/<model>:<id>" for multiple models.
 type sessionRef struct{ profile, id string }
 
 func (r sessionRef) String() string {
@@ -15,9 +15,14 @@ func (r sessionRef) String() string {
 }
 
 func parseSessionRef(s string) sessionRef {
-	profile, id, ok := strings.Cut(s, ":")
-	if !ok || profile == "" || id == "" {
+	i := strings.IndexByte(s, ':')
+	// Legacy session IDs can contain colons. In a model-qualified ref the
+	// slash precedes the delimiter, and a model name can contain colons.
+	if i > 0 && strings.Contains(s[:i], "/") {
+		i = strings.LastIndexByte(s, ':')
+	}
+	if i <= 0 || i == len(s)-1 {
 		return sessionRef{}
 	}
-	return sessionRef{profile: profile, id: id}
+	return sessionRef{profile: s[:i], id: s[i+1:]}
 }

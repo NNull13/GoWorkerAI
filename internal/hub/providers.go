@@ -2,10 +2,13 @@ package hub
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
 )
 
 // ProviderReport contains the connection and quota projection.
@@ -22,17 +25,8 @@ func (h *Hub) Providers(ctx context.Context, refresh bool) (ProviderReport, erro
 			report := h.providerCache
 			report.Providers = append([]client.Provider(nil), report.Providers...)
 			h.providerMu.Unlock()
-			quotas, err := h.db.ActiveProviderQuotas(ctx, now)
-			if err != nil {
+			if err := h.projectProviderQuotas(ctx, now, report.Providers); err != nil {
 				return ProviderReport{}, err
-			}
-			for i := range report.Providers {
-				for _, q := range quotas {
-					if report.Providers[i].ID == q.Provider {
-						a, b := q.ExhaustedAt.UTC(), q.RenewsAt.UTC()
-						report.Providers[i].Quota = client.ProviderQuota{State: "exhausted", ExhaustedAt: &a, RenewsAt: &b, Reason: q.Reason}
-					}
-				}
 			}
 			return report, nil
 		}
@@ -51,6 +45,61 @@ func (h *Hub) Providers(ctx context.Context, refresh bool) (ProviderReport, erro
 		}
 	}
 }
+
+func (h *Hub) projectProviderQuotas(ctx context.Context, now time.Time, providers []client.Provider) error {
+	catalog, err := h.activeCatalog(ctx)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	models := make(map[string][]string)
+	for _, profile := range catalog.Profiles {
+		models[profile.Adapter] = append(models[profile.Adapter], profile.Models...)
+	}
+
+	quotas, err := h.db.ActiveProviderQuotas(ctx, now)
+	if err != nil {
+		return err
+	}
+	windows := h.modelQuotas.snapshot(now)
+	if windows == nil {
+		windows = make(map[quotaKey]quotaWindow)
+	}
+	for _, q := range quotas {
+		// A single-model pause with an unnamed default cannot be attributed
+		// to any configured model. Explicit provider limits are in windows.
+		if q.Model == "" && len(models[q.Provider]) > 0 {
+			continue
+		}
+		key := quotaKey{q.Provider, q.Model}
+		if q.RenewsAt.After(windows[key].end) {
+			windows[key] = quotaWindow{start: q.ExhaustedAt, end: q.RenewsAt, reason: q.Reason}
+		}
+	}
+	for i := range providers {
+		p := &providers[i]
+		names := models[p.ID]
+		slices.Sort(names)
+		names = slices.Compact(names)
+		p.Models = modelStates(windows, p.ID, names)
+		var earliest quotaWindow
+		for _, name := range names {
+			q := quotaFor(windows, p.ID, name)
+			if q.end.IsZero() {
+				earliest = quotaWindow{}
+				break
+			}
+			if earliest.end.IsZero() || q.end.Before(earliest.end) {
+				earliest = q
+			}
+		}
+		if len(names) == 0 {
+			earliest = windows[quotaKey{p.ID, ""}]
+		}
+		p.Quota = earliest.projection()
+	}
+	return nil
+}
+
 func (h *Hub) probeProviders(done chan struct{}) {
 	base := h.probeContext
 	if base == nil {
