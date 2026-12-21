@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +41,10 @@ const baseProfile = `(version 1)
   (subpath (string-append (param "HOME") "/Library/Keychains"))%s)
 %s`
 
-// Agent runs a single agy turn.
+const readOnlyPreamble = "Do not read .git or its Git metadata. Use the provided evidence for repository history."
+const reportOnlyPrompt = "Return only the final report in the originally requested format, including any required JSON handoff. Use the evidence already available in this conversation and do not call tools."
+
+// Agent runs sandboxed agy turns.
 type Agent struct{ executable string }
 
 // New creates an adapter on macOS, where sandbox-exec is available.
@@ -125,13 +129,10 @@ func (a *Agent) argv(s agents.Step, workspace, home, tmp, exe string) ([]string,
 		return nil, err
 	}
 	args := []string{"/usr/bin/sandbox-exec", "-p", profile(s.Access, exe, home), "-D", "WORKSPACE=" + workspace, "-D", "HOME=" + home, "-D", "TMP=" + tmp, exe, "--output-format", "stream-json", "--input-format", "stream-json", "--no-server", "--disable-slash-commands", "--model", s.Model}
-	if s.Session != "" {
-		args = append(args, "--conversation", s.Session)
-	}
 	return append(args, flags...), nil
 }
 
-// Run executes a sandboxed turn and reports normalized events.
+// Run executes a sandboxed step and reports normalized events.
 func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
 	res.ExitCode = -1
 	if err = process.CheckDir(s.Workspace); err != nil {
@@ -191,15 +192,69 @@ func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event))
 	if e != nil {
 		return res, e
 	}
-	p := newParser(ws, sink)
-	c := process.NewCapture(log, p.lines.Write)
-	c.Log(fmt.Appendf(nil, "adapter: antigravity\nargv: %q\nprompt: %d bytes\n---\n", argv, len(s.Prompt)))
-	o, e := process.Run(ctx, process.Spec{Argv: argv, Dir: ws, Stdin: promptMessage(s.Prompt), TempDir: tmp, Timeout: cmp.Or(s.Timeout, 30*time.Minute), Stdout: c.Stdout(), Stderr: c.Stderr()})
+	return runTurns(ctx, s, process.Spec{Argv: argv, Dir: ws, TempDir: tmp}, log, sink)
+}
+
+func runTurns(ctx context.Context, s agents.Step, spec process.Spec, log *process.Log, sink func(agents.Event)) (agents.Result, error) {
+	ctx, cancel := process.WithTimeout(ctx, cmp.Or(s.Timeout, 30*time.Minute))
+	defer cancel()
+	raw := process.NewCapture(log, nil)
+	defer raw.Finish("finished", nil)
+	prompt := s.Prompt
+	if s.Access == "" || s.Access == workflows.AccessReadOnly {
+		prompt = readOnlyPreamble + "\n\n" + prompt
+	}
+	res, denied, err := runTurn(ctx, spec, s.Session, prompt, raw, sink)
+	if err != nil || res.ExitCode != 0 || denied == "" {
+		return res, err
+	}
+	session := cmp.Or(res.SessionID, s.Session)
+	if session == "" || (s.Session != "" && session != s.Session) {
+		return res, fmt.Errorf("antigravity: empty response after denied actions: %s (no usable conversation ID)", denied)
+	}
+	retry, retryDenied, err := runTurn(ctx, spec, session, reportOnlyPrompt, raw, func(e agents.Event) {
+		if e.Kind == agents.EventUsage {
+			e.Usage = addUsage(res.Usage, e.Usage)
+		}
+		if sink != nil {
+			sink(e)
+		}
+	})
+	retry.Usage = addUsage(res.Usage, retry.Usage)
+	retry.SessionID = cmp.Or(retry.SessionID, session)
+	if err == nil && retry.ExitCode == 0 && (retryDenied != "" || strings.TrimSpace(retry.Message) == "") {
+		err = fmt.Errorf("antigravity: empty response after denied actions: %s", cmp.Or(retryDenied, denied))
+	}
+	return retry, err
+}
+
+func addUsage(first, second agents.Usage) agents.Usage {
+	return agents.Usage{
+		Known: first.Known || second.Known, TokensIn: first.TokensIn + second.TokensIn,
+		TokensOut: first.TokensOut + second.TokensOut, Cached: first.Cached + second.Cached,
+		Reasoning: first.Reasoning + second.Reasoning,
+	}
+}
+
+func runTurn(ctx context.Context, spec process.Spec, session, prompt string, raw *process.Capture, sink func(agents.Event)) (res agents.Result, denied string, err error) {
+	res.ExitCode = -1
+	if session != "" {
+		spec.Argv = append(slices.Clone(spec.Argv), "--conversation", session)
+	}
+	p := newParser(spec.Dir, sink)
+	c := process.NewCapture(nil, p.lines.Write)
+	spec.Stdin = promptMessage(prompt)
+	spec.Stdout = io.MultiWriter(raw.Stdout(), c.Stdout())
+	spec.Stderr = io.MultiWriter(raw.Stderr(), c.Stderr())
+	raw.Log(fmt.Appendf(nil, "adapter: antigravity\nargv: %q\nprompt: %d bytes\n---\n", spec.Argv, len(prompt)))
+	o, e := process.Run(ctx, spec)
 	if e != nil {
 		c.Finish(e.Error(), nil)
-		return res, e
+		raw.Log(fmt.Appendf(nil, "\n---\nstatus: %s\n", e))
+		return res, "", e
 	}
 	_, stderr := c.Finish(o.Status(), p.lines.Flush)
+	raw.Log(fmt.Appendf(nil, "\n---\nstatus: %s\n", o.Status()))
 	res.ExitCode = o.ExitCode()
 	res.SessionID = p.session
 	res.Message = process.Clip(p.message, process.TailLimit)
@@ -210,18 +265,18 @@ func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event))
 	}
 	res.Output = process.Clip(output, process.OutputLimit)
 	if e = agents.FromProcess(o.Err()); e != nil {
-		return res, e
+		return res, "", e
 	}
 	if q := p.quotaError(stderr, time.Now()); q != nil {
-		return res, q
+		return res, "", q
 	}
 	if p.failure != "" {
-		return res, errors.New("antigravity: " + p.failure)
+		return res, "", errors.New("antigravity: " + p.failure)
 	}
 	if !p.result && res.ExitCode == 0 {
-		return res, errors.New("antigravity: missing result")
+		return res, "", errors.New("antigravity: missing result")
 	}
-	return res, nil
+	return res, p.emptyAfterDenied, nil
 }
 
 // Version returns the agy version without exposing account details.
