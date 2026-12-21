@@ -450,6 +450,18 @@ An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a
 
 Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest leased slot ID or a project's effective `max_parallel` is below its current reservation count. Removing a project restores its dispatch limit to 1. Tasks reserve their project while running, cancelling, awaiting approval, ready to resume, or paused for a usage limit. The current scheduler runs one task at a time, and the store enforces these limits whenever a task claims a slot.
 
+## Operator MCP server
+
+`goworker mcp` serves a stdio MCP server named `goworker-operator` on the same daemon socket the CLI uses, so an MCP-capable coding assistant can submit and follow tasks as an external coordinator. Register it like any stdio server. For example, in a JSON `mcpServers` entry:
+
+```json
+{"mcpServers": {"goworker": {"command": "goworker", "args": ["--state-dir", "/path/to/state", "mcp"]}}}
+```
+
+Tools: `hub_status`, `team`, `task_submit`, `task_list`, `task_status`, `task_wait`, `task_resubmit`, `approvals_list`, `approval_show`, `approval_request_changes`, and `usage`. Results are compact JSON text. `task_list` returns the newest tasks first (default 20, at most 100). `task_status` includes per-step usage and the last 10 events. `task_wait` polls every 2 seconds until the task's status changes, up to `timeout_seconds` (default 120, at most 300), and returns the current task when the time is up. `task_resubmit` accepts terminal tasks only. `approval_show` returns the approval hash and the step output and report it covers, each cut at 4 KiB. `approval_request_changes` takes feedback of at most 8 KiB.
+
+Deciding stays with a person. The server never exposes approve, reject, cancel, config apply, resume or recover, storage prune, or service control, and a call to one of those names returns an error that says it is human-only. The command exits with status 2 inside an agent step, where `GOWORKER_AGENT_TOKEN_FILE` is set. That check is a guardrail, not a security boundary.
+
 ## Approval commands
 
 `goworker approvals show ID` prints the approval JSON on stdout, unchanged. For a pending approval it also prints lines on stderr with the exact commands: `goworker approve ID --hash FULLHASH` and `goworker reject ID --reason "..."`. Scripts that parse stdout are not affected. `goworker reject` fetches the hash itself. While the approval has revisions left, it also prints `revisions: N of M requested` and the `goworker request-changes ID --hash FULLHASH --feedback "..."` command. `goworker request-changes ID --hash HASH` takes the feedback from `--feedback TEXT` or `--feedback-file FILE` (`-` for stdin), exactly one of them.

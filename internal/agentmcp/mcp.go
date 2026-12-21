@@ -43,6 +43,14 @@ func ServeMCP(ctx context.Context, ac *Client, in io.Reader, out io.Writer) erro
 }
 
 func serveAgentMCP(ctx context.Context, ac *agentClient, in io.Reader, out io.Writer) error {
+	return serve(ctx, in, out, func(ctx context.Context, req mcpRequest) mcpResponse {
+		return handleAgentMCP(ctx, ac, req)
+	})
+}
+
+// serve runs the newline-delimited JSON-RPC loop shared by the agent and
+// operator MCP servers. Notifications carry no id and get no response.
+func serve(ctx context.Context, in io.Reader, out io.Writer, handle func(context.Context, mcpRequest) mcpResponse) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	enc := json.NewEncoder(out)
@@ -60,12 +68,10 @@ func serveAgentMCP(ctx context.Context, ac *agentClient, in io.Reader, out io.Wr
 			})
 			continue
 		}
-		// Notifications carry no id and expect no response.
 		if len(req.ID) == 0 {
 			continue
 		}
-		resp := handleAgentMCP(ctx, ac, req)
-		if err := enc.Encode(resp); err != nil {
+		if err := enc.Encode(handle(ctx, req)); err != nil {
 			return err
 		}
 	}

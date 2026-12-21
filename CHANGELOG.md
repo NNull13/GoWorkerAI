@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added `goworker mcp`, an operator MCP server that lets an external coordinator submit and follow tasks and request changes, while approving, rejecting and cancelling stay human-only.
 - Added `goworker resubmit` to submit a terminal or quota-paused task under the current configuration.
 
 - Added an optional `revise` field on approval steps that names which earlier editing agent step reruns, with the steps after it, when changes are requested.

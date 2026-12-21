@@ -34,7 +34,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|resubmit|list|status|watch|cancel|approvals|approve|reject|request-changes|recover|resume|usage|team|agent")
+		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|resubmit|list|status|watch|cancel|approvals|approve|reject|request-changes|recover|resume|usage|team|mcp|agent")
 	}
 	if args[0] == "agent" {
 		return agentmcp.Run(ctx, args[1:])
@@ -66,6 +66,12 @@ func run(ctx context.Context, args []string) error {
 	defer connection.CloseIdleConnections()
 	if args[0] == "eval" {
 		return eval.Run(ctx, connection, stateDir, manifestAdapters(), args[1:], os.Stdout)
+	}
+	if args[0] == "mcp" {
+		if len(args) != 1 {
+			return usage("usage: goworker [--state-dir DIR] mcp")
+		}
+		return agentmcp.RunOperator(ctx, connection, os.Stdin, os.Stdout)
 	}
 	if args[0] == "service" {
 		return cli.RunService(ctx, connection, args[1:], stateDir, os.Stdout, cli.UserServiceManager)

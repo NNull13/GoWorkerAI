@@ -1,0 +1,302 @@
+package agentmcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+type operatorFixture struct {
+	c      *client.Client
+	mu     sync.Mutex
+	calls  []string
+	bodies map[string]string
+	status string
+}
+
+func (f *operatorFixture) seen() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func newOperatorFixture(t *testing.T) *operatorFixture {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "gwop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &operatorFixture{bodies: map[string]string{}, status: "running"}
+	task := func(id, status string) string {
+		return `{"id":"` + id + `","workflow":"w","project":"p","inputs":{"summary":"do it"},"status":"` + status + `","step":1,"reason":"` + strings.Repeat("r", 400) + `"}`
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.calls = append(f.calls, r.Method+" "+r.URL.RequestURI())
+		f.bodies[r.Method+" "+r.URL.Path] = string(body)
+		status := f.status
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "GET /hub":
+			_, _ = w.Write([]byte(`{"paused":false,"active_task":null,"active_tasks":[],"max_slots":1,"queued":0,"revision":"r1"}`))
+		case "GET /providers":
+			_, _ = w.Write([]byte(`{"checked_at":"2026-12-21T00:00:00Z","providers":[]}`))
+		case "GET /team":
+			_, _ = w.Write([]byte(`{"members":[]}`))
+		case "POST /tasks":
+			_, _ = w.Write([]byte(task("t_new", "queued")))
+		case "GET /tasks":
+			_, _ = w.Write([]byte("[" + task("t_1", "failed") + "," + task("t_2", "succeeded") + "," + task("t_3", "failed") + "]"))
+		case "GET /tasks/t_1", "GET /tasks/t_2":
+			_, _ = w.Write([]byte(task(strings.TrimPrefix(r.URL.Path, "/tasks/"), "failed")))
+		case "GET /tasks/t_run":
+			_, _ = w.Write([]byte(task("t_run", status)))
+		case "GET /tasks/t_live":
+			_, _ = w.Write([]byte(task("t_live", "running")))
+		case "GET /tasks/t_1/events":
+			var evs []string
+			for i := 1; i <= 15; i++ {
+				evs = append(evs, `{"seq":`+string(rune('0'+i%10))+`,"task_id":"t_1","kind":"k","step":0,"data":{},"at":"2026-12-21T00:00:00Z"}`)
+			}
+			_, _ = w.Write([]byte("[" + strings.Join(evs, ",") + "]"))
+		case "GET /approvals":
+			_, _ = w.Write([]byte(`[]`))
+		case "GET /approvals/ap1":
+			out, _ := json.Marshal(strings.Repeat("o", 5000))
+			_, _ = w.Write([]byte(`{"id":"ap1","task_id":"t_1","attempt_id":"a","step":2,"hash":"H","subject":{"evidence":[{"step":"s","report":"rep","output":` + string(out) + `}]},"state":"pending","expires":"2026-12-21T00:00:00Z"}`))
+		case "POST /approvals/ap1":
+			_, _ = w.Write([]byte(`{"accepted":true}`))
+		case "GET /usage":
+			_, _ = w.Write([]byte(`{"days":3,"attempts":[],"totals":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"not_found","message":"nope"}`))
+		}
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	f.c = client.New(sock)
+	t.Cleanup(f.c.CloseIdleConnections)
+	return f
+}
+
+// rpc sends one tools/call and returns the decoded result.
+type toolResult struct {
+	Text    string
+	IsError bool
+}
+
+func (f *operatorFixture) call(t *testing.T, name, args string) toolResult {
+	t.Helper()
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
+	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}` + "\n"
+	var out bytes.Buffer
+	if err := RunOperator(context.Background(), f.c, strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil || len(resp.Result.Content) != 1 {
+		t.Fatalf("bad response %s: %v", out.String(), err)
+	}
+	return toolResult{Text: resp.Result.Content[0].Text, IsError: resp.Result.IsError}
+}
+
+func TestOperatorToolsList(t *testing.T) {
+	f := newOperatorFixture(t)
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
+	var out bytes.Buffer
+	if err := RunOperator(context.Background(), f.c, strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"goworker-operator"`) {
+		t.Fatalf("unexpected output %s", out.String())
+	}
+	var list struct {
+		Result struct {
+			Tools []struct {
+				Name string `json:"name"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &list); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, tool := range list.Result.Tools {
+		got = append(got, tool.Name)
+	}
+	want := "hub_status,team,task_submit,task_list,task_status,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("tools = %v", got)
+	}
+}
+
+func TestOperatorToolRouting(t *testing.T) {
+	f := newOperatorFixture(t)
+
+	if r := f.call(t, "hub_status", `{}`); r.IsError || !strings.Contains(r.Text, `"max_slots":1`) || !strings.Contains(r.Text, `"providers"`) {
+		t.Fatalf("hub_status = %+v", r)
+	}
+	if seen := strings.Join(f.seen(), ";"); !strings.Contains(seen, "GET /providers") || strings.Contains(seen, "refresh") {
+		t.Fatalf("providers must not probe: %s", seen)
+	}
+	if r := f.call(t, "team", `{}`); r.IsError || !strings.Contains(r.Text, "members") {
+		t.Fatalf("team = %+v", r)
+	}
+	if r := f.call(t, "task_submit", `{"workflow":"w","project":"p","inputs":{"a":1},"key":"k"}`); r.IsError || !strings.Contains(r.Text, `"t_new"`) {
+		t.Fatalf("task_submit = %+v", r)
+	}
+	if body := f.bodies["POST /tasks"]; !strings.Contains(body, `"key":"k"`) || !strings.Contains(body, `"a":1`) {
+		t.Fatalf("submit body %s", body)
+	}
+	if r := f.call(t, "task_submit", `{"workflow":"w"}`); !r.IsError {
+		t.Fatalf("submit without project must fail: %+v", r)
+	}
+
+	r := f.call(t, "task_list", `{"status":"failed","limit":1}`)
+	var list []taskSummary
+	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list) != 1 || list[0].ID != "t_3" || list[0].Summary != "do it" || len(list[0].Reason) > operatorReasonLimit+4 {
+		t.Fatalf("task_list = %+v %v", r, list)
+	}
+	if r := f.call(t, "task_list", `{}`); !strings.HasPrefix(r.Text, `[{"id":"t_3"`) {
+		t.Fatalf("task_list newest first: %s", r.Text)
+	}
+
+	r = f.call(t, "task_status", `{"id":"t_1"}`)
+	var st struct {
+		Events []client.Event `json:"events"`
+	}
+	if err := json.Unmarshal([]byte(r.Text), &st); err != nil || len(st.Events) != 10 || !strings.Contains(r.Text, `"task"`) {
+		t.Fatalf("task_status = %s %v", r.Text, err)
+	}
+
+	if r := f.call(t, "task_resubmit", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, "t_new") {
+		t.Fatalf("task_resubmit = %+v", r)
+	}
+	if r := f.call(t, "task_resubmit", `{"id":"t_live"}`); !r.IsError || !strings.Contains(r.Text, "terminal") {
+		t.Fatalf("resubmit of running task = %+v", r)
+	}
+
+	if r := f.call(t, "approvals_list", `{}`); r.IsError || r.Text != "[]" {
+		t.Fatalf("approvals_list = %+v", r)
+	}
+	r = f.call(t, "approval_show", `{"id":"ap1"}`)
+	var show struct {
+		Hash     string `json:"hash"`
+		Evidence []struct {
+			Step, Output, Report string
+		} `json:"evidence"`
+	}
+	if err := json.Unmarshal([]byte(r.Text), &show); err != nil || show.Hash != "H" || len(show.Evidence) != 1 || len(show.Evidence[0].Output) > operatorEvidenceCap+4 || show.Evidence[0].Report != "rep" {
+		t.Fatalf("approval_show = %s %v", r.Text, err)
+	}
+	if r := f.call(t, "approval_request_changes", `{"id":"ap1","hash":"H","feedback":"fix it"}`); r.IsError {
+		t.Fatalf("request_changes = %+v", r)
+	}
+	if body := f.bodies["POST /approvals/ap1"]; !strings.Contains(body, `"request_changes"`) || !strings.Contains(body, `"fix it"`) {
+		t.Fatalf("decision body %s", body)
+	}
+	if r := f.call(t, "approval_request_changes", `{"id":"ap1","hash":"H","feedback":"`+strings.Repeat("x", operatorFeedbackCap+1)+`"}`); !r.IsError {
+		t.Fatalf("oversized feedback accepted")
+	}
+	if r := f.call(t, "usage", `{"days":3}`); r.IsError || !strings.Contains(r.Text, `"days":3`) {
+		t.Fatalf("usage = %+v", r)
+	}
+	if !strings.Contains(strings.Join(f.seen(), ";"), "GET /usage?days=3") {
+		t.Fatalf("usage path: %v", f.seen())
+	}
+	if r := f.call(t, "usage", `{"days":91}`); !r.IsError {
+		t.Fatalf("days 91 accepted")
+	}
+}
+
+func TestOperatorHumanOnlyTools(t *testing.T) {
+	f := newOperatorFixture(t)
+	for _, name := range []string{"approve", "reject", "cancel", "config_apply", "resume", "recover", "storage_prune", "service"} {
+		r := f.call(t, name, `{"id":"ap1"}`)
+		if !r.IsError || !strings.Contains(r.Text, "human-only") {
+			t.Fatalf("%s = %+v", name, r)
+		}
+	}
+	if r := f.call(t, "nope", `{}`); !r.IsError || strings.Contains(r.Text, "human-only") {
+		t.Fatalf("unknown tool = %+v", r)
+	}
+	for _, c := range f.seen() {
+		if strings.HasPrefix(c, "POST") {
+			t.Fatalf("human-only call reached the daemon: %v", f.seen())
+		}
+	}
+}
+
+func TestOperatorRefusedInsideAgentStep(t *testing.T) {
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "/tmp/token")
+	err := RunOperator(context.Background(), client.New("/nonexistent"), strings.NewReader(""), io.Discard)
+	var exit exitError
+	if err == nil || !asExit(err, &exit) || exit.code != 2 || !strings.Contains(err.Error(), "not available inside agent steps") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func asExit(err error, target *exitError) bool {
+	e, ok := err.(exitError)
+	if ok {
+		*target = e
+	}
+	return ok
+}
+
+func TestOperatorTaskWait(t *testing.T) {
+	old := operatorPollInterval
+	operatorPollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { operatorPollInterval = old })
+	f := newOperatorFixture(t)
+
+	// The status never changes: the wait ends at the timeout with the current task.
+	start := time.Now()
+	r := f.call(t, "task_wait", `{"id":"t_live","timeout_seconds":1}`)
+	if r.IsError || !strings.Contains(r.Text, `"timed_out":true`) || !strings.Contains(r.Text, `"running"`) || time.Since(start) < 900*time.Millisecond {
+		t.Fatalf("timeout path = %+v after %s", r, time.Since(start))
+	}
+
+	// The status changes while waiting.
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f.mu.Lock()
+		f.status = "succeeded"
+		f.mu.Unlock()
+	}()
+	r = f.call(t, "task_wait", `{"id":"t_run","timeout_seconds":5}`)
+	if r.IsError || !strings.Contains(r.Text, `"changed":true`) || !strings.Contains(r.Text, `"succeeded"`) {
+		t.Fatalf("change path = %+v", r)
+	}
+}
