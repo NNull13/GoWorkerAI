@@ -611,6 +611,32 @@ assert.throws(() => logic.starterManifest({ projectRoot: "relative/repo", projec
 assert.throws(() => logic.starterManifest({ projectRoot: "/", projectName: "repo" }), /absolute path/);
 assert.throws(() => logic.starterManifest({ projectRoot: "/work/repo", projectName: "bad name!" }), /invalid project name/);
 assert.throws(() => logic.starterManifest({ projectRoot: "/work/repo", adapter: "unknown" }), /unsupported adapter/);
+
+const slotTasks = [
+  {id: "t_1", status: "running"}, {id: "t_2", status: "awaiting_approval"},
+  {id: "t_3", status: "cancelling"}, {id: "t_4", status: "running"}, {id: "t_5", status: "queued"},
+];
+let slots = logic.activeSlots({active_tasks: ["t_4", "t_1"], max_slots: 3}, slotTasks);
+assert.deepEqual(slots.tasks.map((task) => task.id), ["t_4", "t_1"]);
+assert.deepEqual([slots.used, slots.max], [2, 3]);
+slots = logic.activeSlots({active_tasks: [], max_slots: 2}, slotTasks);
+assert.deepEqual([slots.tasks.length, slots.used, slots.max], [0, 0, 2]);
+// A holder missing from the task list still counts as used and capacity never drops below it.
+slots = logic.activeSlots({active_tasks: ["t_1", "t_9"], max_slots: 1}, slotTasks);
+assert.deepEqual([slots.tasks.length, slots.used, slots.max], [1, 2, 2]);
+// Older daemon: derive from the task list with capacity 1.
+for (const hub of [{active_task: "t_2"}, {active_tasks: null, max_slots: 5}]) {
+  slots = logic.activeSlots(hub, slotTasks);
+  assert.deepEqual(slots.tasks.map((task) => task.id), ["t_1", "t_3", "t_4"]);
+  assert.deepEqual([slots.used, slots.max], [3, 1]);
+}
+assert.deepEqual(logic.activeSlots(undefined, undefined), {tasks: [], used: 0, max: 1});
+slots = logic.activeSlots({active_tasks: ["t_4"], max_slots: 2}, slotTasks);
+assert.equal(logic.chooseTask(slotTasks, "t_5", {active_task: "t_4"}, slots).id, "t_5");
+assert.equal(logic.chooseTask(slotTasks, "gone", {active_task: "t_2"}, slots).id, "t_4");
+assert.equal(logic.chooseTask(slotTasks, null, {active_task: "t_2"}, {tasks: []}).id, "t_2");
+assert.equal(logic.chooseTask(slotTasks, null, {}, {tasks: []}).id, "t_1");
+assert.equal(logic.chooseTask([], null, {}, {tasks: []}), undefined);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

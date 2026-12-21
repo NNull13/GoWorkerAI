@@ -51,21 +51,38 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID 
 }
 
 // HubStatus reads queue and dispatch state in one SQLite snapshot.
+// ActiveTasks lists slot holders in ascending slot order and is never nil.
+// ActiveTask is the legacy single-task projection: the first slot holder,
+// otherwise the oldest awaiting-approval or ready task.
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
 	var activeTask sql.NullInt64
+	var holders string
 	err := s.readDB.QueryRowContext(ctx, `SELECT paused,
 		COALESCE(
 			(SELECT task_id FROM slots ORDER BY slot_id LIMIT 1),
 			(SELECT id FROM tasks WHERE status IN ('awaiting_approval', 'ready') ORDER BY id LIMIT 1)
 		),
+		(SELECT COALESCE(json_group_array(task_id), '[]') FROM (SELECT task_id FROM slots ORDER BY slot_id)),
+		max_slots,
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), active_revision_id
-		FROM hub_state`).Scan(&status.Paused, &activeTask, &status.Queued, &status.Revision)
+		FROM hub_state`).Scan(&status.Paused, &activeTask, &holders, &status.MaxSlots, &status.Queued, &status.Revision)
+	if err != nil {
+		return status, err
+	}
+	var ids []int64
+	if err := json.Unmarshal([]byte(holders), &ids); err != nil {
+		return status, fmt.Errorf("decode slot holders: %w", err)
+	}
+	status.ActiveTasks = make([]string, 0, len(ids))
+	for _, id := range ids {
+		status.ActiveTasks = append(status.ActiveTasks, formatID(taskPrefix, id))
+	}
 	if activeTask.Valid {
 		formatted := formatID(taskPrefix, activeTask.Int64)
 		status.ActiveTask = &formatted
 	}
-	return status, err
+	return status, nil
 }
 
 // RecordAgentEvents appends one batch of observations for an active attempt.

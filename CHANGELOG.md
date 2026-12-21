@@ -9,6 +9,7 @@ User-visible changes on `develop`.
 - Added a structured `changes` list to `AUTHORITY_CONFIRMATION` errors.
 - Added a desktop Workflows tab with starter templates, a visual step-and-input builder, a copyable YAML preview, and two-step first-run onboarding on Home when no configuration is published (EN/ES).
 - Added manifest settings for global dispatch slots and per-project reservations, with confirmation for increases and conflict checks for limits below current usage.
+- Added `active_tasks` and `max_slots` to `GET /hub`, `goworker status` without arguments for the hub snapshot, and a desktop Home strip that shows every running task with "{used} of {max} running" (EN/ES).
 
 - Added desktop routes to read and publish the configuration.
 - Replaced the read-only desktop Team table with editable member cards and a side drawer for adding and editing team members and profiles, including authority confirmation, revision conflict reload, and inline validation errors (EN/ES).

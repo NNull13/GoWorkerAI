@@ -53,6 +53,30 @@
     return { tone, parts };
   }
 
+  // Slot holders from the hub snapshot. An older daemon omits active_tasks, so the
+  // running and cancelling tasks stand in for it and capacity is one.
+  function activeSlots(hub, tasks) {
+    const list = tasks ?? [];
+    if (Array.isArray(hub?.active_tasks)) {
+      const byId = new Map(list.map((task) => [task.id, task]));
+      const max = Number.isInteger(hub.max_slots) && hub.max_slots >= 1 ? hub.max_slots : 1;
+      const active = hub.active_tasks.map((id) => byId.get(id)).filter(Boolean);
+      return { tasks: active, used: hub.active_tasks.length, max: Math.max(max, hub.active_tasks.length) };
+    }
+    const active = list.filter((task) => task.status === "running" || task.status === "cancelling");
+    return { tasks: active, used: active.length, max: 1 };
+  }
+
+  // The explicit selection survives refreshes while its task exists. Otherwise prefer
+  // the first running task, then the legacy active task, then the first task.
+  function chooseTask(tasks, selectedId, hub, slots) {
+    const list = tasks ?? [];
+    return list.find((task) => task.id === selectedId)
+      ?? slots?.tasks?.[0]
+      ?? list.find((task) => task.id === hub?.active_task)
+      ?? list[0];
+  }
+
   function groupTasks(tasks) {
     const groups = { attention: [], active: [], done: [] };
     for (const task of tasks ?? []) {
@@ -1276,6 +1300,8 @@
     stepProgress,
     parseDiff,
     statusSummary,
+    activeSlots,
+    chooseTask,
     groupTasks,
     showFilters,
     canRequestChanges,

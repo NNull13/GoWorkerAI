@@ -3,6 +3,7 @@ package sqlite
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -270,6 +271,41 @@ func TestHubStatusReportsTheRunningTaskBeforeWaitingOnes(t *testing.T) {
 	status, err = s.HubStatus(ctx)
 	if err != nil || status.ActiveTask == nil || *status.ActiveTask != running.ID || status.Queued != 0 {
 		t.Fatalf("status with a running task = %+v, %v", status, err)
+	}
+}
+
+func TestHubStatusListsEverySlotHolder(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	idle, err := s.HubStatus(ctx)
+	if err != nil || idle.ActiveTasks == nil || len(idle.ActiveTasks) != 0 || idle.ActiveTask != nil || idle.MaxSlots != 1 {
+		t.Fatalf("idle status = %+v, %v", idle, err)
+	}
+	rev := publishTestRevision(t, s, "none", "{}")
+	if _, err := s.db.ExecContext(ctx, `UPDATE hub_state SET max_slots = 3`); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, project := range []string{"a", "b", "c", "d"} {
+		ids = append(ids, submitProjectTask(t, s, rev, project).ID)
+	}
+	for range 3 {
+		if _, err := s.Claim(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, err := s.HubStatus(ctx)
+	if err != nil || !slices.Equal(status.ActiveTasks, ids[:3]) || status.MaxSlots != 3 || status.Queued != 1 ||
+		status.ActiveTask == nil || *status.ActiveTask != ids[0] {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	// Free the first slot: the lowest holder is now the legacy projection and slot order stays ascending.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM slots WHERE slot_id = (SELECT MIN(slot_id) FROM slots)`); err != nil {
+		t.Fatal(err)
+	}
+	status, err = s.HubStatus(ctx)
+	if err != nil || !slices.Equal(status.ActiveTasks, ids[1:3]) || *status.ActiveTask != ids[1] {
+		t.Fatalf("status after release = %+v, %v", status, err)
 	}
 }
 

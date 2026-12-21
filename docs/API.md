@@ -173,10 +173,10 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 `GET /hub` returns one snapshot from the store.
 
 ```json
-{"paused":false,"active_task":null,"queued":0,"revision":null}
+{"paused":false,"active_task":null,"active_tasks":[],"max_slots":1,"queued":0,"revision":null}
 ```
 
-`paused` indicates that dispatch is suspended until resume. `active_task` is a task ID or `null`. It is the running or cancelling task; when none runs, the oldest awaiting-approval or ready task. Only a running or cancelling task holds the execution slot. A waiting approval does not, and a queued task of another project can run while it waits. A project has at most one unfinished task. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold the slot. `revision` is the active configuration ID or `null` before the first publication.
+`paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. `active_task` is kept for older clients: the first entry of `active_tasks`, otherwise the oldest awaiting-approval or ready task, otherwise `null`. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
 
 ## Provider connections
 

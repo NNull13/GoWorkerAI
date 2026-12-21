@@ -133,10 +133,12 @@ type EventsPage struct {
 
 // HubStatus reports dispatch state and the active configuration revision.
 type HubStatus struct {
-	Paused     bool    `json:"paused"`
-	ActiveTask *string `json:"active_task"`
-	Queued     int     `json:"queued"`
-	Revision   *string `json:"revision"`
+	Paused      bool     `json:"paused"`
+	ActiveTask  *string  `json:"active_task"`
+	ActiveTasks []string `json:"active_tasks"`
+	MaxSlots    int      `json:"max_slots"`
+	Queued      int      `json:"queued"`
+	Revision    *string  `json:"revision"`
 }
 
 // ApprovalState identifies the state of an approval request.

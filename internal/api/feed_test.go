@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,11 +148,26 @@ func TestEventPageStopsAtResponseSizeAndPreservesCursor(t *testing.T) {
 	}
 }
 
+func TestHubStatusJSONShape(t *testing.T) {
+	db := openFeedStore(t)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hub", nil))
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw["active_tasks"]) != "[]" || string(raw["active_task"]) != "null" || string(raw["max_slots"]) != "1" {
+		t.Fatalf("idle hub JSON = %s", rec.Body.String())
+	}
+}
+
 func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 	db := openFeedStore(t)
 	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
 	empty := getFeedJSON[client.HubStatus](t, handler, "/hub")
-	if empty != (client.HubStatus{}) {
+	if empty.Paused || empty.ActiveTask != nil || empty.Queued != 0 || empty.Revision != nil ||
+		empty.ActiveTasks == nil || len(empty.ActiveTasks) != 0 || empty.MaxSlots != 1 {
 		t.Fatalf("initial hub = %+v", empty)
 	}
 	ctx := t.Context()
@@ -172,12 +188,16 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 		t.Helper()
 		status := getFeedJSON[client.HubStatus](t, handler, "/hub")
 		if status.Paused != paused || status.Queued != 1 || status.Revision == nil || *status.Revision != revision.ID ||
+			status.MaxSlots != 1 || status.ActiveTasks == nil ||
 			(activeID == "" && status.ActiveTask != nil) ||
 			(activeID != "" && (status.ActiveTask == nil || *status.ActiveTask != activeID)) {
 			t.Fatalf("hub while paused=%v active=%q: %+v", paused, activeID, status)
 		}
 	}
 	assertHub(false, active.ID)
+	if got := getFeedJSON[client.HubStatus](t, handler, "/hub").ActiveTasks; !slices.Equal(got, []string{active.ID}) {
+		t.Fatalf("active tasks = %v, want [%s]", got, active.ID)
+	}
 	if err := db.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}

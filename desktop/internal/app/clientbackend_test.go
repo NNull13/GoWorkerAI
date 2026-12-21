@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -80,7 +81,7 @@ func stubMux(rec *recorder) *http.ServeMux {
 	}))
 	mux.HandleFunc("GET /hub", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		revision, active := "rev1", "t_2"
-		reply(w, 200, client.HubStatus{Revision: &revision, ActiveTask: &active, Queued: 3})
+		reply(w, 200, client.HubStatus{Revision: &revision, ActiveTask: &active, ActiveTasks: []string{"t_1", "t_2"}, MaxSlots: 3, Queued: 3})
 	}))
 	mux.HandleFunc("POST /tasks", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 400, client.ErrorResponse{Code: "INPUT_INVALID", Message: "INPUT_INVALID at inputs.issue: required input is missing"})
@@ -134,6 +135,30 @@ func TestSnapshotReadsTheDaemon(t *testing.T) {
 	}
 	if !rec.has("GET /hub") || snap.Hub.Queued != 3 || snap.Hub.ActiveTask == nil || *snap.Hub.ActiveTask != "t_2" {
 		t.Fatalf("hub = %+v, requests = %v", snap.Hub, rec.reqs)
+	}
+}
+
+func TestSnapshotCarriesEverySlotHolder(t *testing.T) {
+	b, _ := newStubBackend(t)
+	snap, err := b.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snap.Hub.ActiveTasks, []string{"t_1", "t_2"}) || snap.Hub.MaxSlots != 3 {
+		t.Fatalf("hub = %+v", snap.Hub)
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Hub struct {
+			ActiveTasks []string `json:"active_tasks"`
+			MaxSlots    int      `json:"max_slots"`
+		} `json:"hub"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil || !slices.Equal(view.Hub.ActiveTasks, []string{"t_1", "t_2"}) || view.Hub.MaxSlots != 3 {
+		t.Fatalf("snapshot JSON = %s, %v", raw, err)
 	}
 }
 

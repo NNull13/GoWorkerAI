@@ -63,10 +63,12 @@ const MaxAgentEventBytes = 4 << 10
 
 // HubStatus is a snapshot of dispatch state and the active configuration.
 type HubStatus struct {
-	Paused     bool
-	ActiveTask *string
-	Queued     int
-	Revision   *string
+	Paused      bool
+	ActiveTask  *string
+	ActiveTasks []string
+	MaxSlots    int
+	Queued      int
+	Revision    *string
 }
 
 // StepUsage is what one agent step consumed. A nil count or cost is unknown,

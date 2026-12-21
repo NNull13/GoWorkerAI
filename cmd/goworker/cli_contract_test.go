@@ -109,7 +109,7 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"config_show", []string{"config", "show", "extra"}, "usage: goworker config"},
 		{"submit", []string{"submit", "demo", "--input", "-"}, "--project ID"},
 		{"list", []string{"list", "extra"}, "invalid arguments for list"},
-		{"status", []string{"status"}, "invalid arguments for status"},
+		{"status", []string{"status", "one", "two"}, "invalid arguments for status"},
 		{"watch", []string{"watch"}, "usage: goworker watch TASK"},
 		{"cancel", []string{"cancel"}, "invalid arguments for cancel"},
 		{"resume", []string{"resume", "extra"}, "invalid arguments for resume"},
@@ -226,6 +226,11 @@ func TestCLIContractSmoke(t *testing.T) {
 
 	stdout, stderr = cliSuccess(t, append(state, "watch", task.ID)...)
 	requireCLIWatch(t, stdout, task.ID, client.TaskSucceeded)
+	hubOut, _ := cliSuccess(t, append(state, "status")...)
+	hubStatus := decodeCLIJSON[client.HubStatus](t, hubOut)
+	if hubStatus.ActiveTasks == nil || len(hubStatus.ActiveTasks) != 0 || hubStatus.MaxSlots < 1 || hubStatus.ActiveTask != nil {
+		t.Fatalf("hub status output = %s", hubOut)
+	}
 	statusOut, statusErr := cliSuccess(t, append(state, "status", task.ID)...)
 	finished := decodeCLIJSON[client.Task](t, statusOut)
 	if finished.ID != task.ID || finished.Status != client.TaskSucceeded || finished.Delivery == nil ||
