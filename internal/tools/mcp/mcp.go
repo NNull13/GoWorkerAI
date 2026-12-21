@@ -157,7 +157,7 @@ func (s *server) call(ctx context.Context, method string, params any, result any
 	}, 1)
 	go func() {
 		for {
-			line, err := s.out.ReadBytes('\n')
+			line, err := readLine(s.out)
 			if err != nil {
 				ch <- struct {
 					value response
@@ -228,12 +228,21 @@ func (r *Runner) Close(task string) {
 	}
 }
 
+// maxResponseLine bounds one JSON-RPC message from a brokered server, so a
+// server that never sends a newline cannot grow daemon memory without limit.
+const maxResponseLine = 4 << 20
+
+// errResponseTooLarge reports a server message longer than maxResponseLine.
+var errResponseTooLarge = errors.New("MCP response exceeds 4 MiB")
+
+// readLine reads one newline-terminated message of at most maxResponseLine
+// bytes, newline included.
 func readLine(r *bufio.Reader) ([]byte, error) {
 	var line []byte
 	for {
 		part, err := r.ReadSlice('\n')
-		if len(line)+len(part) > 4<<20 {
-			return nil, errors.New("response too large")
+		if len(line)+len(part) > maxResponseLine {
+			return nil, errResponseTooLarge
 		}
 		line = append(line, part...)
 		if errors.Is(err, bufio.ErrBufferFull) {
