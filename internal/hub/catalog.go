@@ -68,9 +68,16 @@ func (s *Hub) publishCatalog(ctx context.Context, expected string, data []byte, 
 	limits := storage.DispatchLimits{
 		MaxSlots:    cat.MaxSlots,
 		MaxParallel: make(map[string]int, len(cat.Projects)),
+		Triggers:    make(map[string]string, len(cat.Triggers)),
 	}
 	for id, project := range cat.Projects {
 		limits.MaxParallel[id] = project.MaxParallel
+	}
+	for id, trigger := range cat.Triggers {
+		limits.Triggers[id] = trigger.Source
+		if trigger.Schedule != nil {
+			limits.Triggers[id] = trigger.Source + "/" + trigger.Timezone + "/" + trigger.Cron
+		}
 	}
 	revision, err := s.db.Publish(ctx, expected, data, limits)
 	if err == nil {

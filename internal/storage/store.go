@@ -40,6 +40,7 @@ type Request struct {
 	Source        string
 	ParentTaskID  string
 	FollowUpLimit int
+	Trigger       *TriggerAdmission
 }
 
 // Gate describes an approval a task pauses on.
@@ -170,6 +171,8 @@ type ProviderQuota struct {
 type DispatchLimits struct {
 	MaxSlots    int
 	MaxParallel map[string]int
+	// Triggers maps active trigger IDs to their source identity.
+	Triggers map[string]string
 }
 
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
@@ -179,6 +182,10 @@ type Store interface {
 	Revision(ctx context.Context, id string) (tasks.Revision, error)
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
+	TriggerState(ctx context.Context, id string) (TriggerState, error)
+	TriggerEvents(ctx context.Context, id string, limit int) ([]tasks.Event, error)
+	SetTriggerPaused(ctx context.Context, id string, paused bool) error
+	SaveTrigger(ctx context.Context, state *TriggerState, events ...TriggerEvent) error
 	Claim(ctx context.Context, retiring ...string) (tasks.Task, error)
 	Advance(ctx context.Context, id, attempt string, completion StepCompletion, usage ...StepUsage) error
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error

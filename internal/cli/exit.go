@@ -46,7 +46,7 @@ func ExitStatus(err error) int {
 			return 2
 		case http.StatusNotFound:
 			return 3
-		case http.StatusConflict:
+		case http.StatusConflict, http.StatusTooManyRequests:
 			return 4
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return 6

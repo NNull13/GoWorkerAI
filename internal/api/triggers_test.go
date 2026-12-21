@@ -1,0 +1,79 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+)
+
+func TestTriggerRoutes(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	h := hub.New(hub.Deps{Store: db, Specs: manifest.Adapters{{Name: "fake"}}})
+	config := `{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo"}},
+		"profiles":{"reviewer":{"adapter":"fake"}},
+		"workflows":{"review":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer"}]}},
+		"triggers":{"test":{"source":"fire","project":"repo","target":{"workflow":"review"},"limits":{"max_open":1}}}
+	}`
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(h, db, testOperatorToken)
+	request := func(method, path, body string, status int) []byte {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, operatorRequest(method, path, strings.NewReader(body)))
+		if w.Code != status {
+			t.Fatalf("%s %s = %d %s, want %d", method, path, w.Code, w.Body, status)
+		}
+		return w.Body.Bytes()
+	}
+
+	const fire = "/triggers/test/fire"
+	for _, route := range []string{fire, "/triggers/test/pause", "/triggers/test/resume"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"request_id":"none"}`)))
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "OPERATOR_TOKEN_REQUIRED") {
+			t.Fatalf("POST %s without the token = %d %s", route, w.Code, w.Body)
+		}
+	}
+	request(http.MethodPost, "/triggers/test/pause", "", http.StatusOK)
+	if got := request(http.MethodPost, fire, `{"request_id":"one"}`, http.StatusConflict); !strings.Contains(string(got), "TRIGGER_PAUSED") {
+		t.Fatalf("paused fire = %s", got)
+	}
+	request(http.MethodPost, "/triggers/test/resume", "", http.StatusOK)
+	request(http.MethodPost, fire, `{"request_id":"one"}`, http.StatusOK)
+	// A null data object is treated as absent, so the repeat is a duplicate.
+	repeat := request(http.MethodPost, fire, `{"request_id":"one","data":null}`, http.StatusOK)
+	var task client.Task
+	if err := json.Unmarshal(repeat, &task); err != nil || !task.Deduplicated || task.Source != "trigger/test" {
+		t.Fatalf("repeated task = %s, %v", repeat, err)
+	}
+	request(http.MethodPost, fire, `{"request_id":"two"}`, http.StatusTooManyRequests)
+	request(http.MethodPost, fire, `{"request_id":"bad-data","data":[]}`, http.StatusBadRequest)
+	raw := request(http.MethodGet, "/triggers", "", http.StatusOK)
+	var list []client.Trigger
+	if err := json.Unmarshal(raw, &list); err != nil || len(list) != 1 || list[0].Paused || len(list[0].Events) != 10 {
+		t.Fatalf("trigger list = %s, %v", raw, err)
+	}
+	for _, event := range list[0].Events {
+		if event.TaskID != nil {
+			t.Fatalf("expected a hub audit event, got %+v", event)
+		}
+	}
+	if oldest := list[0].Events[8:]; oldest[0].Kind != "trigger_resumed" || oldest[1].Kind != "trigger_paused" {
+		t.Fatalf("pause audit = %+v", oldest)
+	}
+}

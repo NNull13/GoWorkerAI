@@ -1,0 +1,52 @@
+package workflows
+
+import (
+	"maps"
+
+	"github.com/NNull13/GoWorkerAI/internal/triggers"
+)
+
+// Trigger is an admission rule in the active catalog.
+type Trigger struct {
+	Source   string
+	Project  string
+	Workflow string
+	Cron     string
+	Timezone string
+	CatchUp  string
+	Inputs   map[string]string
+	Mapping  triggers.Mapping
+	Schedule *triggers.Schedule
+	Limits   TriggerLimits
+}
+
+// TriggerLimits caps admissions per trigger. Zero leaves a limit unset.
+type TriggerLimits struct {
+	MaxPerHour int `json:"max_per_hour,omitempty" yaml:"max_per_hour,omitempty"`
+	MaxPerDay  int `json:"max_per_day,omitempty" yaml:"max_per_day,omitempty"`
+	MaxOpen    int `json:"max_open,omitempty" yaml:"max_open,omitempty"`
+}
+
+func (t Trigger) widens(prior Trigger) bool {
+	return prior.Source != t.Source || prior.Project != t.Project || prior.Workflow != t.Workflow ||
+		prior.Cron != t.Cron || prior.Timezone != t.Timezone || !maps.Equal(prior.Inputs, t.Inputs) ||
+		catchUpRank(t.CatchUp) > catchUpRank(prior.CatchUp) ||
+		limitRaised(prior.Limits.MaxPerHour, t.Limits.MaxPerHour) ||
+		limitRaised(prior.Limits.MaxPerDay, t.Limits.MaxPerDay) ||
+		limitRaised(prior.Limits.MaxOpen, t.Limits.MaxOpen)
+}
+
+func limitRaised(prior, next int) bool {
+	return prior > 0 && (next == 0 || next > prior)
+}
+
+func catchUpRank(mode string) int {
+	switch mode {
+	case triggers.Once:
+		return 1
+	case triggers.All:
+		return 2
+	default:
+		return 0
+	}
+}

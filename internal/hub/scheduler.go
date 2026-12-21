@@ -28,8 +28,13 @@ func (s *Hub) Run(ctx context.Context) error {
 	if err := s.db.Recover(ctx); err != nil {
 		return fmt.Errorf("recover task state: %w", err)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	var poller sync.WaitGroup
+	poller.Go(func() { s.runTriggers(ctx) })
 	close(s.ready)
 	s.schedule(ctx)
+	cancel()
+	poller.Wait()
 	return nil
 }
 

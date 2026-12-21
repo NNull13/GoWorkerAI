@@ -76,6 +76,10 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(`{"checked_at":"2026-12-21T00:00:00Z","providers":[]}`))
 		case "GET /team":
 			_, _ = w.Write([]byte(`{"members":[]}`))
+		case "GET /triggers":
+			_, _ = w.Write([]byte(`[{"id":"intake","source":"fire","events":[]}]`))
+		case "POST /triggers/intake/fire":
+			_, _ = w.Write([]byte(task("t_new", "queued")))
 		case "POST /tasks":
 			_, _ = w.Write([]byte(task("t_new", "queued")))
 		case "GET /tasks":
@@ -145,11 +149,10 @@ func (f *operatorFixture) call(t *testing.T, name, args string) toolResult {
 }
 
 func TestOperatorToolsList(t *testing.T) {
-	f := newOperatorFixture(t)
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
 	var out bytes.Buffer
-	if err := RunOperator(context.Background(), f.c, strings.NewReader(in), &out); err != nil {
+	if err := RunOperator(context.Background(), nil, strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -170,7 +173,7 @@ func TestOperatorToolsList(t *testing.T) {
 	for _, tool := range list.Result.Tools {
 		got = append(got, tool.Name)
 	}
-	want := "hub_status,team,task_submit,task_list,task_status,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
+	want := "hub_status,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v", got)
 	}
@@ -187,6 +190,15 @@ func TestOperatorToolRouting(t *testing.T) {
 	}
 	if r := f.call(t, "team", `{}`); r.IsError || !strings.Contains(r.Text, "members") {
 		t.Fatalf("team = %+v", r)
+	}
+	if r := f.call(t, "triggers_list", `{}`); r.IsError || !strings.Contains(r.Text, "intake") {
+		t.Fatalf("triggers_list = %+v", r)
+	}
+	if r := f.call(t, "trigger_run", `{"id":"intake","request_id":"r-1","data":{"title":"hello"}}`); r.IsError || !strings.Contains(r.Text, "t_new") {
+		t.Fatalf("trigger_run = %+v", r)
+	}
+	if body := f.bodies["POST /triggers/intake/fire"]; !strings.Contains(body, `"request_id":"r-1"`) || !strings.Contains(body, `"title":"hello"`) {
+		t.Fatalf("trigger body %s", body)
 	}
 	if r := f.call(t, "task_submit", `{"workflow":"w","project":"p","inputs":{"a":1},"key":"k"}`); r.IsError || !strings.Contains(r.Text, `"t_new"`) {
 		t.Fatalf("task_submit = %+v", r)

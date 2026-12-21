@@ -98,6 +98,11 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			}
 		}
 		now := s.nowMillis()
+		if request.Trigger != nil {
+			if err := checkTriggerAdmission(ctx, tx, source, request.Trigger, now); err != nil {
+				return false, err
+			}
+		}
 		task, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks
 			(revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, created_at)
 			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?)
@@ -105,7 +110,16 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 		if err != nil {
 			return false, err
 		}
-		return true, record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Queued), nil, now)
+		if err := record(ctx, tx, task.Seq, 0, task.Step, tasks.EventKind(tasks.Queued), nil, now); err != nil {
+			return false, err
+		}
+		if rule := request.Trigger; rule != nil {
+			event := storage.TriggerEvent{Kind: tasks.TriggerAdmitted, ID: rule.ID, Item: rule.Item}
+			if err := recordTrigger(ctx, tx, event, task.ID, now); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	})
 	if err != nil {
 		return tasks.Task{}, err

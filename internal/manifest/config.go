@@ -88,6 +88,7 @@ type configDTO struct {
 	Profiles  map[string]Profile    `json:"profiles,omitempty" yaml:"profiles,omitempty"`
 	Team      map[string]TeamMember `json:"team,omitempty" yaml:"team,omitempty"`
 	Workflows map[string]Workflow   `json:"workflows,omitempty" yaml:"workflows,omitempty"`
+	Triggers  map[string]triggerDTO `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 	Approvals Approvals             `json:"approvals,omitzero" yaml:"approvals,omitempty"`
 }
 
@@ -387,6 +388,12 @@ func (c configDTO) normalized() configDTO {
 				member.MaxParallel = new(*member.MaxParallel)
 				n.Team[name] = member
 			}
+		}
+	}
+	if len(c.Triggers) > 0 {
+		n.Triggers = make(map[string]triggerDTO, len(c.Triggers))
+		for id, t := range c.Triggers {
+			n.Triggers[id] = t.normalized()
 		}
 	}
 	if len(c.Workflows) > 0 {

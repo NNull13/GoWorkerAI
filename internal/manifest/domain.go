@@ -113,6 +113,17 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 	for _, id := range sortedKeys(c.Workflows) {
 		cat.Workflows[id] = c.Workflows[id].domain(id, cat.Profiles)
 	}
+	if len(c.Triggers) > 0 {
+		cat.Triggers = make(map[string]workflows.Trigger, len(c.Triggers))
+		for _, id := range sortedKeys(c.Triggers) {
+			t := c.Triggers[id].normalized()
+			trigger, err := t.compile(cat.Workflows[t.Target.Workflow])
+			if err != nil {
+				return workflows.Catalog{}, fmt.Errorf("trigger %s: %w", id, err)
+			}
+			cat.Triggers[id] = trigger
+		}
+	}
 	for _, name := range sortedKeys(c.Team) {
 		m := c.Team[name]
 		cat.Team[name] = workflows.TeamMember{

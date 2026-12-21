@@ -4,7 +4,7 @@ This document defines the operator manifest, the task request, and the publish a
 
 ## Three contracts
 
-1. **Manifest** (operator, published with `config apply`). Executables, projects, profiles, workflows, approvals. Versioned with `apiVersion: goworker/v1`, independent of the binary version.
+1. **Manifest** (operator, published with `config apply`). Executables, projects, profiles, workflows, approvals, and triggers. Versioned with `apiVersion: goworker/v1`, independent of the binary version.
 2. **Task request** (`submit`). A workflow name, a project, inputs, and an optional key.
 3. **Admission metadata** (daemon). Pinned revision, assigned task ID, and FIFO `seq`.
 
@@ -14,7 +14,7 @@ This document defines the operator manifest, the task request, and the publish a
 
 - YAML and JSON decode into the same strict Go model.
 - Unknown keys are rejected. Duplicate keys are rejected, including duplicate map keys.
-- Map keys are IDs for projects, profiles, and workflows. Step IDs must be unique within a workflow.
+- Map keys are IDs for projects, profiles, workflows, and triggers. Step IDs must be unique within a workflow.
 - References may point only to earlier steps.
 - Comments and key order do not affect the digest.
 
@@ -33,6 +33,44 @@ This document defines the operator manifest, the task request, and the publish a
 | `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. A non-empty team needs a member with a configured `task.submit` grant. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `approvals` | no | `timeout` for pending approvals. Default: `24h`. |
+| `triggers` | no | Map from trigger ID to a scheduled or manual workflow launch. |
+
+### Triggers
+
+Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+
+```yaml
+triggers:
+  weekday-review:
+    source: schedule
+    project: sandbox
+    cron: "0 9 * * 1-5"
+    timezone: America/Montevideo
+    catch_up: once
+    target:
+      workflow: review
+      inputs:
+        brief: "Review changes for {{.local_slot}}"
+    limits: {max_per_hour: 1, max_per_day: 2, max_open: 1}
+  review-request:
+    source: fire
+    project: sandbox
+    sample: {title: "Review recent changes"}
+    target:
+      workflow: review
+      inputs:
+        brief: "{{.data.title}}"
+```
+
+- `schedule` uses five numeric cron fields in minute, hour, day of month, month, and weekday order. The fields support `*`, comma-separated lists, inclusive ranges, and steps such as `*/15`. Sunday is 0 or 7. When both day fields are restricted, either can match. `timezone` defaults to `UTC` and accepts IANA names. Templates can use `.slot` for the UTC timestamp and `.local_slot` for the scheduled time with its local offset. Repeated local times at a daylight-saving transition have distinct UTC keys, and a local time skipped by a daylight-saving gap does not fire that day. Publication rejects a cron with no slot in the next 5 years, such as `0 0 31 2 *`. The timezone database is built in, so IANA names resolve on hosts without one.
+- Schedules start with the next minute after publication. `catch_up: skip` (the default) considers the current minute and discards earlier missed slots. `once` takes the most recent due slot and `all` replays due slots in order. Under `skip` and `once`, one `trigger_skipped` event names the latest slot passed over. A slot already deferred by a limit stays pending in every mode. Changing the cron or timezone restarts the schedule from the next minute and records a skip for a pending slot it drops.
+- `fire` takes a manual request with a stable `request_id` and optional JSON object `data`. Templates can access `.request_id` and fields such as `.data.title`. Absent `data` and `"data": null` both give an empty object. Supply `sample` with representative data when templates read payload fields. The sample defaults to an empty object.
+- Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`.
+- `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.
+- A slot whose rendered inputs fail validation can never be admitted, so it records `trigger_error` and the schedule moves on. A transient admission or store error keeps the slot pending and retries it with a backoff that grows to 30 minutes. Error reasons and `last_error` are one line of at most 300 bytes and name the input and the problem, not input values.
+- Adding a trigger, changing its source, schedule, or target, increasing catch-up, or raising a limit requires `config apply --yes`. Runtime pause survives a daemon restart and records `trigger_paused` or `trigger_resumed`. Pausing keeps the cursor and any pending slot and stops admission. Resuming applies the configured catch-up mode to slots missed during the pause.
+
+Use `goworker triggers list` for runtime state, `goworker triggers log [ID]` for recent events, and `goworker triggers pause ID` or `goworker triggers resume ID` to control admission. To fire a manual trigger, use `goworker triggers fire ID --request-id REQUEST [--input FILE|-]`. The input file contains the event data object. `goworker triggers run` is an alias for `fire`. See the [control socket routes](API.md#triggers).
 
 ### Tools
 

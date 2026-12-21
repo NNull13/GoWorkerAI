@@ -1,0 +1,227 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+// syncTriggers reconciles runtime state with the published trigger
+// definitions, which map each active trigger ID to its source identity. A nil
+// map means no trigger is active. State of a trigger whose identity is
+// unchanged, including its pause and cursor, is kept. A changed identity
+// resets the schedule and records a skip for any pending slot it drops.
+func syncTriggers(ctx context.Context, tx *sql.Tx, definitions map[string]string, now int64) error {
+	type prior struct{ sourceKey, pending string }
+	existing := make(map[string]prior)
+	rows, err := tx.QueryContext(ctx, "SELECT id, source_key, pending FROM trigger_state")
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		var p prior
+		if err := rows.Scan(&id, &p.sourceKey, &p.pending); err != nil {
+			rows.Close()
+			return err
+		}
+		existing[id] = p
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, id := range slices.Sorted(maps.Keys(existing)) {
+		if _, active := definitions[id]; active {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM trigger_state WHERE id = ?", id); err != nil {
+			return err
+		}
+	}
+	cursor := time.UnixMilli(now).UTC().Truncate(time.Minute).Format(time.RFC3339)
+	for _, id := range slices.Sorted(maps.Keys(definitions)) {
+		sourceKey := definitions[id]
+		start := cursor
+		if sourceKey == "fire" {
+			start = ""
+		}
+		old, found := existing[id]
+		switch {
+		case !found:
+			if _, err := tx.ExecContext(ctx, "INSERT INTO trigger_state (id, source_key, cursor) VALUES (?, ?, ?)",
+				id, sourceKey, start); err != nil {
+				return err
+			}
+		case old.sourceKey != sourceKey:
+			if _, err := tx.ExecContext(ctx, `UPDATE trigger_state SET source_key = ?, cursor = ?, pending = '',
+				deferred = '', next_poll_at = NULL, last_polled_at = NULL, last_error = '', failures = 0
+				WHERE id = ?`, sourceKey, start, id); err != nil {
+				return err
+			}
+			if old.pending != "" {
+				event := storage.TriggerEvent{Kind: tasks.TriggerSkipped, ID: id, Item: old.pending, Reason: "schedule changed"}
+				if err := recordTrigger(ctx, tx, event, "", now); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// TriggerState returns the runtime state of an active trigger.
+func (s *Store) TriggerState(ctx context.Context, id string) (storage.TriggerState, error) {
+	state := storage.TriggerState{ID: id}
+	var lastPolled, nextPoll sql.NullInt64
+	err := s.readDB.QueryRowContext(ctx, `SELECT cursor, pending, deferred, next_poll_at, last_polled_at, last_error,
+		paused, failures FROM trigger_state WHERE id = ?`, id).Scan(&state.Cursor, &state.Pending, &state.Deferred,
+		&nextPoll, &lastPolled, &state.LastError, &state.Paused, &state.Failures)
+	if err != nil {
+		return storage.TriggerState{}, findError(err)
+	}
+	if nextPoll.Valid {
+		state.NextPollAt = new(time.UnixMilli(nextPoll.Int64).UTC())
+	}
+	if lastPolled.Valid {
+		state.LastPolledAt = new(time.UnixMilli(lastPolled.Int64).UTC())
+	}
+	return state, nil
+}
+
+// SetTriggerPaused toggles a trigger without changing its cursor. A change
+// records trigger_paused or trigger_resumed; setting the current value again
+// records nothing.
+func (s *Store) SetTriggerPaused(ctx context.Context, id string, paused bool) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		var current bool
+		if err := tx.QueryRowContext(ctx, "SELECT paused FROM trigger_state WHERE id = ?", id).Scan(&current); err != nil {
+			return findError(err)
+		}
+		if current == paused {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE trigger_state SET paused = ?, next_poll_at = NULL WHERE id = ?`, paused, id); err != nil {
+			return err
+		}
+		kind := tasks.TriggerResumed
+		if paused {
+			kind = tasks.TriggerPaused
+		}
+		return recordTrigger(ctx, tx, storage.TriggerEvent{Kind: kind, ID: id}, "", s.nowMillis())
+	})
+}
+
+// SaveTrigger commits a schedule checkpoint and any associated audit events.
+func (s *Store) SaveTrigger(ctx context.Context, state *storage.TriggerState, events ...storage.TriggerEvent) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if state != nil {
+			result, err := tx.ExecContext(ctx, `UPDATE trigger_state SET cursor = ?, pending = ?, deferred = ?,
+				next_poll_at = ?, last_polled_at = ?, last_error = ?, failures = ? WHERE id = ?`, state.Cursor,
+				state.Pending, state.Deferred, triggerTime(state.NextPollAt), triggerTime(state.LastPolledAt),
+				state.LastError, state.Failures, state.ID)
+			if err := triggerUpdated(result, err); err != nil {
+				return err
+			}
+		}
+		now := s.nowMillis()
+		for _, event := range events {
+			if err := recordTrigger(ctx, tx, event, "", now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func triggerUpdated(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return storage.ErrNotFound
+	}
+	return err
+}
+
+func triggerTime(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.UnixMilli()
+}
+
+func recordTrigger(ctx context.Context, tx *sql.Tx, event storage.TriggerEvent, admittedID string, now int64) error {
+	fields := map[string]string{"trigger_id": event.ID}
+	for name, value := range map[string]string{"item": event.Item, "reason": event.Reason, "task_id": admittedID} {
+		if value != "" {
+			fields[name] = value
+		}
+	}
+	return recordFields(ctx, tx, 0, 0, 0, event.Kind, fields, now)
+}
+
+// TriggerEvents returns the newest audit events for an active trigger, newest first.
+func (s *Store) TriggerEvents(ctx context.Context, id string, limit int) ([]tasks.Event, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT seq, kind, data, created_at FROM events
+		WHERE task_id IS NULL AND kind IN ('trigger_fired', 'trigger_skipped', 'trigger_admitted', 'trigger_error',
+			'trigger_paused', 'trigger_resumed') AND json_extract(data, '$.trigger_id') = ? ORDER BY seq DESC LIMIT ?`, id, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := make([]tasks.Event, 0, limit)
+	for rows.Next() {
+		var event tasks.Event
+		var data string
+		var at int64
+		if err := rows.Scan(&event.Seq, &event.Kind, &data, &at); err != nil {
+			return nil, err
+		}
+		event.Data = json.RawMessage(data)
+		event.At = time.UnixMilli(at).UTC()
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
+func checkTriggerAdmission(ctx context.Context, tx *sql.Tx, source string, rule *storage.TriggerAdmission, now int64) error {
+	var paused bool
+	if err := tx.QueryRowContext(ctx, "SELECT paused FROM trigger_state WHERE id = ?", rule.ID).Scan(&paused); err != nil {
+		return findError(err)
+	}
+	if paused {
+		return storage.ErrTriggerPaused
+	}
+	if rule.MaxPerDay == 0 && rule.MaxPerHour == 0 && rule.MaxOpen == 0 {
+		return nil
+	}
+	var hourly, daily, open int
+	hourAgo := now - time.Hour.Milliseconds()
+	dayAgo := now - (24 * time.Hour).Milliseconds()
+	if err := tx.QueryRowContext(ctx, `SELECT
+		COUNT(*) FILTER (WHERE created_at > ?),
+		COUNT(*) FILTER (WHERE created_at > ?),
+		COUNT(*) FILTER (WHERE finished_at IS NULL)
+		FROM tasks WHERE source = ? AND (created_at > ? OR finished_at IS NULL)`,
+		hourAgo, dayAgo, source, dayAgo).Scan(&hourly, &daily, &open); err != nil {
+		return err
+	}
+	switch {
+	case rule.MaxPerHour > 0 && hourly >= rule.MaxPerHour:
+		return &storage.TriggerLimitError{Limit: "max_per_hour"}
+	case rule.MaxPerDay > 0 && daily >= rule.MaxPerDay:
+		return &storage.TriggerLimitError{Limit: "max_per_day"}
+	case rule.MaxOpen > 0 && open >= rule.MaxOpen:
+		return &storage.TriggerLimitError{Limit: "max_open"}
+	default:
+		return nil
+	}
+}

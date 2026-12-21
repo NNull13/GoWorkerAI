@@ -1,0 +1,131 @@
+package manifest
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"strings"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
+)
+
+type triggerDTO struct {
+	Source   string                  `json:"source" yaml:"source"`
+	Project  string                  `json:"project" yaml:"project"`
+	Cron     string                  `json:"cron,omitempty" yaml:"cron,omitempty"`
+	Timezone string                  `json:"timezone,omitempty" yaml:"timezone,omitempty"`
+	CatchUp  string                  `json:"catch_up,omitempty" yaml:"catch_up,omitempty"`
+	Target   triggerTarget           `json:"target" yaml:"target"`
+	Limits   workflows.TriggerLimits `json:"limits,omitzero" yaml:"limits,omitempty"`
+	Sample   map[string]any          `json:"sample,omitempty" yaml:"sample,omitempty"`
+}
+
+type triggerTarget struct {
+	Workflow string            `json:"workflow" yaml:"workflow"`
+	Inputs   map[string]string `json:"inputs,omitempty" yaml:"inputs,omitempty"`
+}
+
+func (t triggerDTO) normalized() triggerDTO {
+	if t.Source == triggers.ScheduleSource {
+		t.Cron = strings.Join(strings.Fields(t.Cron), " ")
+		if t.Timezone == "" {
+			t.Timezone = "UTC"
+		}
+		if t.CatchUp == "" {
+			t.CatchUp = triggers.Skip
+		}
+	}
+	t.Target.Inputs = maps.Clone(t.Target.Inputs)
+	t.Sample = maps.Clone(t.Sample)
+	return t
+}
+
+func (c configDTO) validateTriggers(errs *Errors) {
+	checkEntries(errs, "triggers", len(c.Triggers))
+	for _, id := range sortedKeys(c.Triggers) {
+		t := c.Triggers[id]
+		path := joinPath("triggers", id)
+		checkID(errs, path, id)
+		workflow, ok := c.Workflows[t.Target.Workflow]
+		target := workflow.domain(t.Target.Workflow, nil)
+		if _, exists := c.Projects[t.Project]; !exists || !ok || !target.AllowsProject(t.Project) {
+			errs.add(CodeInvalidValue, path+".target", "target workflow must be allowed on the trigger project")
+			continue
+		}
+		if _, err := t.compile(target); err != nil {
+			errs.add(CodeInvalidValue, path, "%v", err)
+		}
+	}
+}
+
+func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
+	result := workflows.Trigger{
+		Source: t.Source, Project: t.Project, Workflow: t.Target.Workflow,
+		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp,
+		Inputs: maps.Clone(t.Target.Inputs), Limits: t.Limits,
+	}
+	if t.Limits.MaxPerHour < 0 || t.Limits.MaxPerDay < 0 || t.Limits.MaxOpen < 0 {
+		return workflows.Trigger{}, fmt.Errorf("limits must be nonnegative")
+	}
+	var sample map[string]any
+	switch t.Source {
+	case triggers.ScheduleSource:
+		if t.Sample != nil {
+			return result, fmt.Errorf("sample is only supported for fire triggers")
+		}
+		if t.Timezone == "" {
+			return result, fmt.Errorf("timezone is required")
+		}
+		schedule, err := triggers.ParseSchedule(t.Cron, t.Timezone, t.CatchUp)
+		if err != nil {
+			return result, err
+		}
+		result.Schedule = schedule
+		item, err := schedule.Item(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+		if err != nil {
+			return result, err
+		}
+		sample = item.Fields
+	case triggers.FireSource:
+		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" {
+			return result, fmt.Errorf("cron, timezone, and catch_up are only supported for schedule triggers")
+		}
+		data, err := json.Marshal(t.Sample)
+		if err != nil {
+			return result, err
+		}
+		if t.Sample == nil {
+			data = nil
+		}
+		sample, err = triggers.FireFields("sample", data)
+		if err != nil {
+			return result, fmt.Errorf("sample: %w", err)
+		}
+	default:
+		return result, fmt.Errorf("source must be schedule or fire")
+	}
+	fields := make(map[string]triggers.Field, len(w.Inputs))
+	for _, in := range w.Inputs {
+		fields[in.Name] = triggers.Field{Type: string(in.Type), MaxBytes: in.MaxBytes}
+	}
+	for _, name := range sortedKeys(t.Target.Inputs) {
+		if len(t.Target.Inputs[name]) > MaxInputBytes {
+			return result, fmt.Errorf("template for input %q exceeds %d bytes", name, MaxInputBytes)
+		}
+	}
+	mapping, err := triggers.Compile(t.Target.Inputs, fields)
+	if err != nil {
+		return result, err
+	}
+	result.Mapping = mapping
+	inputs, err := mapping.Render(sample)
+	if err != nil {
+		return result, err
+	}
+	if _, err := w.ValidateInputs(inputs); err != nil {
+		return result, err
+	}
+	return result, nil
+}

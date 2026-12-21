@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 5
+	schemaVersion = 6
 
 	taskPrefix     = "t"
 	approvalPrefix = "ap"
@@ -67,6 +67,19 @@ CREATE TABLE hub_state (
 	paused             INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
 	max_slots          INTEGER NOT NULL DEFAULT 1 CHECK (max_slots BETWEEN 1 AND 64),
 	updated_at         INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE trigger_state (
+ id             TEXT PRIMARY KEY,
+ source_key     TEXT NOT NULL,
+ cursor         TEXT NOT NULL,
+ pending        TEXT NOT NULL DEFAULT '',
+ deferred       TEXT NOT NULL DEFAULT '',
+ next_poll_at   INTEGER,
+ last_polled_at INTEGER,
+ last_error     TEXT NOT NULL DEFAULT '',
+ paused         INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+ failures       INTEGER NOT NULL DEFAULT 0 CHECK (failures >= 0)
 ) STRICT;
 
 CREATE TABLE tasks (
@@ -111,6 +124,7 @@ CREATE INDEX tasks_open_by_project ON tasks (project)
 CREATE INDEX tasks_dispatch     ON tasks (status, id);
 CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused_quota';
 CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND reconciled_at IS NULL;
+CREATE INDEX tasks_trigger_source ON tasks (source, created_at);
 CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
 
 CREATE TABLE attempts (
@@ -192,6 +206,9 @@ CREATE TABLE events (
 	CHECK (ephemeral = 0 OR attempt_id IS NOT NULL),
 	CHECK (task_id IS NOT NULL OR attempt_id IS NULL)
 ) STRICT;
+CREATE INDEX events_trigger ON events (json_extract(data, '$.trigger_id'), seq)
+	WHERE task_id IS NULL AND kind IN ('trigger_fired', 'trigger_skipped', 'trigger_admitted', 'trigger_error',
+		'trigger_paused', 'trigger_resumed');
 CREATE INDEX events_task       ON events (task_id, seq);
 CREATE INDEX events_attempt    ON events (attempt_id, seq);
 CREATE INDEX events_milestones ON events (task_id, seq) WHERE ephemeral = 0;
@@ -444,6 +461,9 @@ func (s *Store) Publish(ctx context.Context, expected string, data []byte, limit
 			return err
 		}
 		now := s.nowMillis()
+		if err := syncTriggers(ctx, tx, limits.Triggers, now); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO revisions (id, data, created_at)
 			VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`, revision.ID, string(data), now); err != nil {
 			return err
