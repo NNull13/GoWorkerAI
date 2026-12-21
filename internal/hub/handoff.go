@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -38,30 +39,83 @@ func extractHandoff(report string, out workflows.Output) (json.RawMessage, error
 	return handoff, err
 }
 
-// extractCompletion is extractHandoff for profiles that may continue. With
-// completion set, exactly {"status":"incomplete"} reports unfinished work and
-// returns no handoff; every other report, including an incomplete status with
-// extra fields, must be a complete handoff whose status is done.
-func extractCompletion(report string, out workflows.Output, completion bool) (handoff json.RawMessage, incomplete bool, err error) {
+// handoffCandidate returns the report's handoff text: the last fenced json
+// block or, without one, the whole report if it is a JSON object. The byte
+// limit applies before anything parses the text.
+func handoffCandidate(report string, out workflows.Output) (string, error) {
 	candidate, ok := lastJSONBlock(report)
 	if !ok {
 		trimmed := strings.TrimSpace(report)
 		if !strings.HasPrefix(trimmed, "{") {
-			return nil, false, errors.New("handoff invalid: the report has no final json block and is not a JSON object")
+			return "", errors.New("handoff invalid: the report has no final json block and is not a JSON object")
 		}
 		candidate = trimmed
 	}
-	limit := out.Limit()
-	if len(candidate) > limit {
-		return nil, false, fmt.Errorf("handoff exceeds %d bytes", limit)
+	if limit := out.Limit(); len(candidate) > limit {
+		return "", fmt.Errorf("handoff exceeds %d bytes", limit)
 	}
-	if completion {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal([]byte(candidate), &fields) == nil && len(fields) == 1 && string(fields["status"]) == `"incomplete"` {
-			return nil, true, nil
+	return candidate, nil
+}
+
+// strictStatusOnly reports whether candidate is exactly {"status":"incomplete"}.
+// It parses strictly: a duplicate key or trailing data is never a status-only
+// object, so the full handoff validation reports it instead.
+func strictStatusOnly(candidate string) bool {
+	d := json.NewDecoder(strings.NewReader(candidate))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	keys, incomplete := 0, false
+	for d.More() {
+		tok, err := d.Token()
+		name, ok := tok.(string)
+		if err != nil || !ok {
+			return false
 		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return false
+		}
+		keys++
+		incomplete = name == "status" && string(value) == `"incomplete"`
 	}
-	canonical, err := workflows.ValidateObject("handoff", out.Fields, json.RawMessage(candidate), limit)
+	if _, err := d.Token(); err != nil {
+		return false
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return false
+	}
+	return keys == 1 && incomplete
+}
+
+// reportsStatusOnlyIncomplete applies the handoff byte limit and strict
+// parsing before it reports a bare {"status":"incomplete"} handoff. A report
+// that is not one is left to the full handoff validation.
+func reportsStatusOnlyIncomplete(report string, out workflows.Output) (bool, error) {
+	if _, ok := lastJSONBlock(report); !ok && !strings.HasPrefix(strings.TrimSpace(report), "{") {
+		return false, nil
+	}
+	candidate, err := handoffCandidate(report, out)
+	if err != nil {
+		return false, err
+	}
+	return strictStatusOnly(candidate), nil
+}
+
+// extractCompletion is extractHandoff for profiles that may continue. With
+// completion set, exactly {"status":"incomplete"} reports unfinished work and
+// returns no handoff, and so does a handoff that is valid under the step's
+// schema with status "incomplete". Every other report must be a complete
+// handoff whose status is done.
+func extractCompletion(report string, out workflows.Output, completion bool) (handoff json.RawMessage, incomplete bool, err error) {
+	candidate, err := handoffCandidate(report, out)
+	if err != nil {
+		return nil, false, err
+	}
+	if completion && strictStatusOnly(candidate) {
+		return nil, true, nil
+	}
+	canonical, err := workflows.ValidateObject("handoff", out.Fields, json.RawMessage(candidate), out.Limit())
 	if err != nil {
 		var problems workflows.InputErrors
 		if errors.As(err, &problems) && len(problems) > 0 {
@@ -71,7 +125,12 @@ func extractCompletion(report string, out workflows.Output, completion bool) (ha
 	}
 	if completion {
 		var fields map[string]json.RawMessage
-		if json.Unmarshal(canonical, &fields) != nil || string(fields["status"]) != `"done"` {
+		_ = json.Unmarshal(canonical, &fields)
+		switch string(fields["status"]) {
+		case `"incomplete"`:
+			return nil, true, nil
+		case `"done"`:
+		default:
 			return nil, false, errors.New(`handoff invalid: handoff.status: must be "done" with a complete handoff`)
 		}
 	}

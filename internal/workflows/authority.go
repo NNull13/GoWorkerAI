@@ -37,6 +37,11 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 				MaxRevisions int `json:"max_revisions,omitempty"`
 			}{step.MaxRevisions})
 		}
+		if step.AllowEmpty {
+			fields = append(fields, struct {
+				AllowEmpty bool `json:"allow_empty"`
+			}{true})
+		}
 		if step.Revise != "" {
 			fields = append(fields, struct {
 				Revise string `json:"revise,omitempty"`

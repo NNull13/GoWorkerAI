@@ -483,9 +483,26 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		if recorder.last != "" {
 			report = recorder.last
 		}
+		editing := editCapable(agentStep.Access)
+		if editing && !continuing {
+			// Without a continuation budget an incomplete status is final. The byte
+			// limit and strict parsing apply before a bare status counts.
+			bare, err := reportsStatusOnlyIncomplete(report, *step.Output)
+			if err != nil {
+				return workflows.StepEvidence{}, err
+			}
+			if bare {
+				stream.attempt.recordReason(ctx, step.ID, stream.index, reasonIncomplete)
+				return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
+			}
+		}
 		handoff, incomplete, err := extractCompletion(report, *step.Output, continuing)
 		if err != nil {
 			return workflows.StepEvidence{}, err
+		}
+		if !incomplete && !continuing && editing && handoffIncomplete(handoff) {
+			stream.attempt.recordReason(ctx, step.ID, stream.index, reasonIncomplete)
+			return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
 		}
 		session := result.SessionID
 		switch {
@@ -512,7 +529,8 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		next := storage.Continuation{StepID: step.ID, Profile: profileName, Provider: provider, PreviousLog: logRel, FixAttempt: fixAttempt}
 		if err := s.db.RecordContinuation(ctx, task.ID, task.AttemptID, stream.index, maxContinues, next, usage); err != nil {
 			if errors.Is(err, storage.ErrContinueLimit) {
-				return workflows.StepEvidence{}, fmt.Errorf("continuation_limit_reached: step %s is still incomplete after %d continuations; see %s", step.ID, maxContinues, logRel)
+				stream.attempt.recordReason(ctx, step.ID, stream.index, reasonIncomplete)
+				return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
 			}
 			return workflows.StepEvidence{}, err
 		}
@@ -524,7 +542,56 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	if err := s.captureStepEvidence(ctx, workspace, artifacts, base, &data); err != nil {
 		return workflows.StepEvidence{}, err
 	}
+	if mustChange(step, agentStep.Access) {
+		reportAbs, err := s.absState(data.Report)
+		if err != nil {
+			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
+		}
+		info, err := os.Stat(reportAbs)
+		if err != nil {
+			return workflows.StepEvidence{}, fmt.Errorf("step %s: read workspace diff: %w", step.ID, err)
+		}
+		if info.Size() == 0 {
+			stream.attempt.recordReason(ctx, step.ID, stream.index, reasonNoChanges)
+			return workflows.StepEvidence{}, fmt.Errorf("%s: the agent made no changes; step %s; see %s", reasonNoChanges, step.ID, data.Log)
+		}
+	}
 	return data, nil
+}
+
+// Stable reason codes for an edit step that must not reach approval.
+const (
+	reasonNoChanges  = "no_changes"
+	reasonIncomplete = "incomplete"
+)
+
+// mustChange reports whether an editing agent step has to leave a non-empty
+// workspace diff. Every workflow ends in approval or delivery of that diff, so
+// only allow_empty exempts a step.
+func mustChange(step workflows.Step, access string) bool {
+	return step.Kind == workflows.StepAgent && !step.AllowEmpty && editCapable(access)
+}
+
+func editCapable(access string) bool {
+	return access == workflows.AccessEdit || access == workflows.AccessEditAndRun
+}
+
+// handoffIncomplete reports whether a valid handoff has status "incomplete".
+func handoffIncomplete(handoff json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(handoff, &fields) == nil && string(fields["status"]) == `"incomplete"`
+}
+
+// recordReason adds a feed observation that names why a step failed.
+func (a *attemptOutput) recordReason(ctx context.Context, stepID string, index int, reason string) {
+	payload := agentPayload{AttemptID: a.task.AttemptID, StepID: stepID, Reason: reason}
+	switch reason {
+	case reasonNoChanges:
+		payload.Text = "the agent made no changes"
+	default:
+		payload.Text = "the agent reported unfinished work"
+	}
+	a.persist(ctx, []tasks.Event{payload.event(tasks.AgentError, index)})
 }
 
 // continuationPrompt is the fixed stdin of every continuation invocation.

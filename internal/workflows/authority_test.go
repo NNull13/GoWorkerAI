@@ -277,3 +277,12 @@ func TestAuthorityChangesOnRevise(t *testing.T) {
 		t.Fatalf("authority without revise = %q, want %q", again, base)
 	}
 }
+
+func TestAuthorityCoversAllowEmpty(t *testing.T) {
+	prior := authorityFixture()
+	prior.Workflows["flow"].Steps[0].AllowEmpty = true
+	next := authorityFixture()
+	if got, want := AuthorityChanges(prior, next), []string{"workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
+	}
+}

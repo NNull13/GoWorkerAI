@@ -241,6 +241,7 @@ type agentPayload struct {
 	SessionID    string         `json:"session_id,omitempty"`
 	Usage        map[string]any `json:"usage,omitempty"`
 	Truncated    bool           `json:"truncated,omitempty"`
+	Reason       string         `json:"reason,omitempty"`
 	PromptBytes  *int           `json:"prompt_bytes,omitempty"`
 	FixAttempt   *int           `json:"fix_attempt,omitempty"`
 	Continuation *int           `json:"continuation,omitempty"`

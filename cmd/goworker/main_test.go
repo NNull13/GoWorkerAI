@@ -36,6 +36,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 
 	"slices"
 	"strings"
@@ -591,6 +592,43 @@ func TestCLIContractSmoke(t *testing.T) {
 	data, err := exec.Command("git", "-C", d.repo, "show", finished.Delivery.Branch+":smoke-result.txt").CombinedOutput()
 	if err != nil || string(data) != "Smoke test passed.\n" {
 		t.Fatalf("delivered result = %q, %v", data, err)
+	}
+}
+
+// TestGeneratedManifestReachesApproval runs the workflows that goworker init
+// writes, unchanged except for the check command, up to their approvals.
+func TestGeneratedManifestReachesApproval(t *testing.T) {
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	generated := cliJSON[struct {
+		Manifest string `json:"manifest"`
+		Project  string `json:"project"`
+	}](t, append([]string{"--state-dir", filepath.Join(d.state, "absent")}, "init", "--dir", d.repo)...)
+	data, err := os.ReadFile(generated.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLine := regexp.MustCompile(`(?m)^    check: .*$`)
+	if !checkLine.Match(data) {
+		t.Fatalf("generated manifest has no check line:\n%s", data)
+	}
+	data = checkLine.ReplaceAll(data, []byte(`    check: {argv: ["/bin/sh", "-c", "echo ok > smoke-result.txt"], timeout: 1m}`))
+	writeCLIFixture(t, generated.Manifest, data)
+	cliJSON[map[string]string](t, append(state, "config", "apply", generated.Manifest, "--expect", "none")...)
+	for workflow, input := range map[string]string{
+		"fix-issue":   `{"issue":"Smoke test"}`,
+		"write-tests": `{"target":"pkg"}`,
+		"review-only": `{"focus":"pkg"}`,
+	} {
+		request := filepath.Join(d.repo, workflow+".json")
+		writeCLIFixture(t, request, []byte(input))
+		task := cliJSON[client.Task](t, append(state, "submit", workflow, "--project", generated.Project, "--input", request)...)
+		d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+		// A project holds one unfinished task, so settle this one before the next.
+		approval := d.pendingApproval(t, task.ID)
+		d.call(t, http.MethodPost, "/approvals/"+approval.ID,
+			client.DecideApprovalRequest{Approve: false, Hash: approval.Hash, Reason: "starter smoke"}, http.StatusOK, nil)
+		d.awaitTask(t, task.ID, client.TaskRejected)
 	}
 }
 

@@ -334,6 +334,9 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	if s.FreshSession != nil && s.Type != StepAgent {
 		errs.add(CodeInvalidValue, joinPath(path, "fresh_session"), "fresh_session is only valid on an agent step")
 	}
+	if s.AllowEmpty != nil && s.Type != StepAgent {
+		errs.add(CodeInvalidValue, joinPath(path, "allow_empty"), "allow_empty is only valid on an agent step")
+	}
 	if s.Type != StepAgent {
 		forbid(errs, path, "check", s.Type, s.Check != nil)
 		forbid(errs, path, "role", s.Type, s.Role != "")
