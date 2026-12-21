@@ -86,6 +86,8 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte("[" + task("t_1", "failed") + "," + task("t_2", "succeeded") + "," + task("t_3", "failed") + "]"))
 		case "GET /tasks/t_1", "GET /tasks/t_2":
 			_, _ = w.Write([]byte(task(strings.TrimPrefix(r.URL.Path, "/tasks/"), "failed")))
+		case "GET /tasks/t_1/report":
+			_, _ = w.Write([]byte(`{"task":{"id":"t_1","workflow":"w","status":"failed"},"steps":[],"checks":[],"handoffs":[],"approvals":[],"out_of_scope":[],"totals":{"tasks":1},"tree_totals":{"tasks":1}}`))
 		case "GET /tasks/t_run":
 			_, _ = w.Write([]byte(task("t_run", status)))
 		case "GET /tasks/t_rej":
@@ -173,7 +175,7 @@ func TestOperatorToolsList(t *testing.T) {
 	for _, tool := range list.Result.Tools {
 		got = append(got, tool.Name)
 	}
-	want := "hub_status,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
+	want := "hub_status,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v", got)
 	}
@@ -219,6 +221,9 @@ func TestOperatorToolRouting(t *testing.T) {
 		t.Fatalf("task_list newest first: %s", r.Text)
 	}
 
+	if r := f.call(t, "task_report", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, `"tree_totals"`) {
+		t.Fatalf("task_report = %+v", r)
+	}
 	r = f.call(t, "task_status", `{"id":"t_1"}`)
 	var st struct {
 		Events []client.Event `json:"events"`

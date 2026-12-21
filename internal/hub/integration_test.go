@@ -3315,7 +3315,7 @@ func (m *memberAgents) factory(name string, _ agents.Options) (agents.Agent, err
 		} else {
 			time.Sleep(2 * time.Millisecond)
 		}
-		return agents.Result{Message: call.member + " done", SessionID: "sess-" + call.member}, nil
+		return agents.Result{Message: call.member + " done", Output: call.member + " done", SessionID: "sess-" + call.member}, nil
 	}), nil
 }
 

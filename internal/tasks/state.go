@@ -189,6 +189,8 @@ const (
 	StepCompleted EventKind = "step_completed"
 	// CheckFailed records a failed check without advancing the step cursor.
 	CheckFailed EventKind = "check_failed"
+	// CheckPassed records a check step that succeeded, after any repairs.
+	CheckPassed EventKind = "check_passed"
 	// FixAttemptStarted records a retry of the preceding step without advancing the cursor.
 	FixAttemptStarted EventKind = "fix_attempt_started"
 	// FixAttemptCompleted records a finished retry without advancing the step cursor.

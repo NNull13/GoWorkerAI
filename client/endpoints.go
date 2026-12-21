@@ -196,3 +196,12 @@ func (c *Client) Providers(ctx context.Context, refresh bool) (ProviderReport, e
 	}
 	return call[ProviderReport](ctx, c, http.MethodGet, path, nil, 0)
 }
+
+// TaskReport returns the audit report of a task and the tasks it launched.
+func (c *Client) TaskReport(ctx context.Context, id string) (TaskReport, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return TaskReport{}, err
+	}
+	return call[TaskReport](ctx, c, http.MethodGet, path+"/report", nil, 0)
+}

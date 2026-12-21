@@ -106,7 +106,7 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 			switch event.Kind {
 			case tasks.BrokerCall, tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange,
 				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession, tasks.AgentNote, tasks.AgentFollowUp, tasks.ArtifactPruned,
-				tasks.MemberQueued, tasks.MemberAssigned:
+				tasks.MemberQueued, tasks.MemberAssigned, tasks.CheckPassed:
 			case tasks.FixAttemptStarted, tasks.ModelSelected, tasks.ModelFallback:
 				if task.Status == tasks.Cancelling {
 					return false, storage.ErrCancelRequested

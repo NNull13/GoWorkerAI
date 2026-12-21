@@ -125,6 +125,24 @@ func TestProvidersRequest(t *testing.T) {
 	}
 }
 
+func TestTaskReportRequestsTheReportPath(t *testing.T) {
+	var got string
+	c := &Client{http: &http.Client{Timeout: time.Second}}
+	c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		got = r.URL.RequestURI()
+		body := `{"task":{"id":"t_0001","workflow":"w","status":"succeeded"},"steps":[{"step":0,"step_id":"a","profile":"p","provider":"fake","waited_ms":0,"duration_ms":5,"tokens_in":null,"tokens_cached":3,"tokens_out":0}],"totals":{"tasks":1,"tokens_in":null}}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	report, err := c.TaskReport(t.Context(), "t_0001")
+	if err != nil || got != "/tasks/t_0001/report" {
+		t.Fatalf("request %q, error %v", got, err)
+	}
+	step := report.Steps[0]
+	if step.TokensIn != nil || step.TokensCached == nil || *step.TokensCached != 3 || step.TokensOut == nil || *step.TokensOut != 0 || report.Totals.TokensIn != nil {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
 func TestHandleTaskPostsTheNote(t *testing.T) {
 	var method, path, body string
 	c := &Client{http: &http.Client{Timeout: time.Second}}

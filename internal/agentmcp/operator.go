@@ -149,6 +149,7 @@ func operatorTools() []operatorTool {
 			"limit":  typed("integer", "Maximum tasks, default 20, at most 100."),
 		})}, opTaskList},
 		{mcpToolDef{Name: "task_status", Description: "A task with per-step usage and its last 10 events.", InputSchema: idSchema}, opTaskStatus},
+		{mcpToolDef{Name: "task_report", Description: "Audit report of a task and the tasks it launched: steps with member, wait, duration and tokens, checks, handoff excerpts, approvals, out-of-scope notes, and totals for the task and its tree.", InputSchema: idSchema}, opTaskReport},
 		{mcpToolDef{Name: "task_wait", Description: "Wait until a task's status changes, then return it. Returns the current task when the timeout passes.", InputSchema: objectSchema([]string{"id"}, map[string]any{
 			"id":              typed("string", "Task ID."),
 			"timeout_seconds": typed("integer", "Default 120, at most 300."),
@@ -259,6 +260,14 @@ func opTaskList(ctx context.Context, c *client.Client, raw json.RawMessage) (any
 		})
 	}
 	return out, nil
+}
+
+func opTaskReport(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	id, err := requireID(raw)
+	if err != nil {
+		return nil, err
+	}
+	return c.TaskReport(ctx, id)
 }
 
 func opTaskStatus(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {

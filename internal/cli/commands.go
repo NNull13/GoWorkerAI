@@ -59,6 +59,8 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 		return recoverCommand(ctx, c, args[1:])
 	case "usage":
 		return usageReport(ctx, c, args[1:])
+	case "report":
+		return reportCommand(ctx, c, args[1:])
 	case "team":
 		return TeamCommand(ctx, c, args[1:], os.Stdout)
 	case "triggers":

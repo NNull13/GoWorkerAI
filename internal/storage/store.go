@@ -94,6 +94,8 @@ type Continuation struct {
 // StepUsage is what one agent step consumed. A nil count or cost is unknown,
 // which is not the same as zero.
 type StepUsage struct {
+	// Attempt is the 1-based position of the attempt that ran the step. Only reads fill it.
+	Attempt      int
 	Step         int
 	StepID       string
 	Member       string
@@ -151,6 +153,25 @@ type Reader interface {
 	TaskSteps(ctx context.Context, id string) ([]StepUsage, error)
 	// Children returns the IDs of the tasks launched by one task, oldest first.
 	Children(ctx context.Context, id string) ([]string, error)
+	// ReportTree returns one task and every task below it, parents before
+	// children, with their audit evidence, all read from one snapshot.
+	// Events are limited to kinds.
+	ReportTree(ctx context.Context, id string, kinds ...tasks.EventKind) ([]TaskAudit, error)
+}
+
+// AuditEvent is an audit event with the attempt that recorded it. Attempt is
+// zero for events outside any attempt.
+type AuditEvent struct {
+	tasks.Event
+	Attempt int
+}
+
+// TaskAudit is the evidence a report reads for one task.
+type TaskAudit struct {
+	Task      tasks.Task
+	Steps     []StepUsage
+	Events    []AuditEvent
+	Approvals []tasks.Approval
 }
 
 // QuotaNotice attributes a quota pause to its provider and deadline type.

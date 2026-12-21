@@ -99,6 +99,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Required | Implemented |
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | None | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | None | Implemented |
+| `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | None | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. | Required | Implemented |
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled. | Required | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | None | Implemented |
@@ -178,6 +179,42 @@ Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `
 | `agent_session` | `session_id` |
 
 Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated: true` when text or another field is shortened. Consecutive message chunks can share an event. Per attempt the feed keeps the first 500 observations, up to 100 additional tool calls, and up to 50 sampled observations from the rest. One usage event is recorded per agent invocation, including invocations without reported usage. Initial fix and continuation ordinals are zero; prompt bytes count the actual invocation prompt. Events correspond to step usage rows in invocation order within each task attempt and step. For Codex, absent or invalid input is unknown; absent or invalid cache counts leave the split unknown. Newly observed unknown cache counts are stored as null. Historical zero cache counts are ambiguous when the raw log is unavailable. Agent observations do not change task state.
+
+### Task report
+
+`GET /tasks/{id}/report` returns the audit report of one task and, in `children`, the report of every task it launched, recursively. It reads committed state only, all from one snapshot, and changes nothing. An unknown task returns 404.
+
+```json
+{"task":{"id":"t_0001","workflow":"coordinate","summary":"Ship the report","board_id":"T-1","status":"succeeded","source":"operator","branch":"goworker/t_0001","commit":"aaaa","handled":true,"handled_note":"merged by hand"},
+ "brief":"Split the work",
+ "choices":[{"id":"t_0002","workflow":"implement","brief":"Build the table","touches":"internal/cli/\ninternal/hub/"}],
+ "steps":[{"step":0,"step_id":"implement","member":"alice","profile":"coder","provider":"fake","model":"gpt-x","waited_ms":250,"duration_ms":2000,"tokens_in":100,"tokens_cached":40,"tokens_out":20}],
+ "checks":[{"step":1,"step_id":"check","result":"failed","exit_code":1,"scope_result":"in_scope","repaired":true,"failures":[{"package":"p/x","tests":["TestA"]}]},
+           {"step":1,"step_id":"check","result":"passed","exit_code":0,"repaired":false}],
+ "repairs":[{"step":0,"step_id":"implement","attempt":1,"state":"completed","scope_result":"in_scope","kind":"report","excerpt":"fixed the helper"}],
+ "handoffs":[{"step":0,"step_id":"implement","kind":"handoff","excerpt":"{\"status\":\"done\"}"}],
+ "approvals":[{"id":"ap_0001","step":2,"state":"changes_requested","revisions":0,"max_revisions":1,"feedback":"rename the helper"}],
+ "out_of_scope":[{"step":0,"source":"note","text":"out_of_scope: flaky test in y"}],
+ "totals":{"tasks":1,"steps":1,"duration_ms":2000,"waited_ms":250,"tokens_in":100,"tokens_cached":40,"tokens_out":20,"failed_checks":1,"repairs":1,"revisions":1},
+ "tree_totals":{"tasks":2,"steps":2,"duration_ms":3000,"waited_ms":260,"tokens_in":107,"tokens_cached":42,"tokens_out":23,"failed_checks":1,"repairs":1,"revisions":1},
+ "children":[{"task":{"id":"t_0002","workflow":"implement","status":"rejected","reason":"too broad","parent_id":"t_0001","source":"agent/t_0001"},
+              "steps":[],"checks":[],"repairs":[],"handoffs":[],"approvals":[],"out_of_scope":[],
+              "totals":{"tasks":1,"steps":0,"duration_ms":0,"waited_ms":0,"tokens_in":null,"tokens_cached":null,"tokens_out":null,"failed_checks":0,"repairs":0,"revisions":0},
+              "tree_totals":{"tasks":1,"steps":0,"duration_ms":0,"waited_ms":0,"tokens_in":null,"tokens_cached":null,"tokens_out":null,"failed_checks":0,"repairs":0,"revisions":0}}]}
+```
+
+- `task` holds the task row. `summary` and `board_id` come from the task inputs of those names, `branch` and `commit` from the delivery, and `parent_id` and `source` say who launched the task.
+- `brief` is the task's `brief` input. `choices` lists the tasks the task launched as a coordinator (not the replacements an operator creates with `recover retry`, which stay in `children` and the totals), each with its workflow, its `brief` input and its `touches` input (one path per line). Both are omitted when empty.
+- `steps` has one row per recorded agent step run, in execution order, so a step that reruns after a revision or repair appears again. `member` is the team member that ran the step as recorded with its usage (a step with a fixed profile keeps its recorded member), and `model` is the model of that invocation when the profile names one. `waited_ms` is the time the step waited for a member, from `member_assigned`. Each placement is matched to the invocation that used it, by attempt and invocation order: a member is held for a step and its repairs, so the wait belongs to the first run after the placement, repairs on the held member show zero, and a revision (a new attempt) carries its own wait. A null token count is unknown, not zero.
+- `checks` lists each project check that ended a step, in order. `result` is `failed` or `passed`. A failure has `exit_code`, `scope_result` and the failed packages and tests, and `repaired` is true when a completed repair followed it.
+- `repairs` lists the automated repairs. `scope_result` is the classification of the failed check that triggered the repair. `state` is `completed`, `incomplete` while it runs, or `failed` when it started and the task ended without finishing it. A completed repair carries the `excerpt` of its handoff or report, cut at 2 KiB.
+- `handoffs` has the output of each completed step, cut at 2 KiB (`truncated: true` when it was). `kind` is `handoff` for a validated typed handoff and `report` for report text.
+- `task.handled` and `handled_note` appear once the operator marked a failed, interrupted or cancelled task handled; `status` can also be `rejected`. The reason of a task that ended with no changes or incomplete work is in `reason`.
+- `approvals` lists the gates the task reached with their final `state`, `revisions`, the reviewer's `feedback`, and the `reason` of a rejection, each cut at 2 KiB.
+- `out_of_scope` collects the agent notes that start with `out_of_scope` (`source: note`) and the `out_of_scope` field of handoffs (`source: handoff`), each cut at 2 KiB.
+- `totals` sums the task alone and `tree_totals` adds every task below it, however deep. A token total is null when no step reported that count. `revisions` counts requested changes.
+- The size limit is checked against the final serialized report (children and choices included) and kept under 4 MiB so the client, which reads up to 8 MiB, can read it. Anything cut sets `truncated: true` on the root and on each task whose detail was cut; as a last step every excerpt is shortened to 256 bytes. When a tree is larger, the latest tasks keep their row and totals but drop their evidence and carry `detail_omitted: true`. If that is not enough, the root drops its evidence too, then the latest tasks leave `children` and are counted in the parent's `omitted_tasks`, and finally the root's `choices` lose their text and then their tail (`omitted_choices` counts them). Free text in a task row, brief and choice is cut at 2 KiB. A task nested 256 generations deep lists no children and reports `omitted_tasks`, the number of tasks below it that only the totals count.
+- Check outcomes (`check_passed`) and the repair lifecycle are read from events, so a passing rerun appears. Reports read the current state schema only (v5, beta: use a fresh state directory); state from an earlier schema is not supported (see [State](STATE.md)).
 
 ### Usage
 
