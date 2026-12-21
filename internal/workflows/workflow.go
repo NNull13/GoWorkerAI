@@ -127,7 +127,7 @@ func (o Output) Limit() int {
 }
 
 // Step is one stage of a workflow. Agent steps use Profile, Prompt, From,
-// Output and MaxFixAttempts. Approval steps use Of.
+// Context, Output and MaxFixAttempts. Approval steps use Of.
 type Step struct {
 	// CompletionStatus enables the completion protocol for an agent step
 	// whose profile permits continuation.
@@ -139,6 +139,8 @@ type Step struct {
 	Prompt           string
 	// From lists earlier steps whose handoff an agent step receives.
 	From []string
+	// Context provides optional prompt guidance without granting authority.
+	Context *StepContext
 	// Output, if set, makes the step return a validated handoff that later
 	// steps listing it in From receive as typed data.
 	Output *Output
@@ -150,6 +152,16 @@ type Step struct {
 	// step. Zero means DefaultMaxRevisions.
 	MaxRevisions int
 }
+
+// StepContext configures an agent step's reading list and prior evidence.
+type StepContext struct {
+	Touches      []string
+	TouchesInput string
+	Evidence     string
+}
+
+// EvidenceReferences keeps evidence references and typed handoffs inline.
+const EvidenceReferences = "references"
 
 // DefaultMaxRevisions applies to approval steps that set no limit.
 const DefaultMaxRevisions = 2

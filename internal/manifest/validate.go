@@ -347,6 +347,15 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		}
 	}
 
+	if s.Context != nil {
+		contextPath := joinPath(path, "context")
+		if s.Type != StepAgent {
+			errs.add(CodeInvalidValue, contextPath, "context is only valid on an agent step")
+		} else {
+			s.Context.validate(errs, contextPath, w.Inputs)
+		}
+	}
+
 	if s.Output != nil {
 		outputPath := joinPath(path, "output")
 		if s.Type != StepAgent {
@@ -399,6 +408,21 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	default:
 		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q or %q",
 			s.Type, StepAgent, StepCheck, StepApproval)
+	}
+}
+
+func (c StepContext) validate(errs *Errors, path string, inputs map[string]Input) {
+	if c.Touches != nil && c.TouchesInput != nil {
+		errs.add(CodeConflict, path, "touches and touches_input are mutually exclusive")
+	}
+	if err := workflows.ValidateTouches(c.Touches); err != nil {
+		errs.add(CodeInvalidPath, joinPath(path, "touches"), "%v", err)
+	}
+	if c.TouchesInput != nil && inputs[*c.TouchesInput].Type != string(workflows.InputString) {
+		errs.add(CodeInvalidValue, joinPath(path, "touches_input"), "touches_input must name a declared string input")
+	}
+	if c.Evidence != nil && *c.Evidence != "full" && *c.Evidence != workflows.EvidenceReferences {
+		errs.add(CodeInvalidValue, joinPath(path, "evidence"), "evidence must be full or references")
 	}
 }
 

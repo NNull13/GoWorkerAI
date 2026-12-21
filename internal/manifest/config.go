@@ -205,12 +205,21 @@ type Step struct {
 	Prompt       string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	From         []string `json:"from,omitempty" yaml:"from,omitempty"`
 	Of           []string `json:"of,omitempty" yaml:"of,omitempty"`
+	// Context guides repository exploration and prior evidence rendering.
+	Context *StepContext `json:"context,omitempty" yaml:"context,omitempty"`
 	// Output declares the typed handoff an agent step returns to later steps.
 	Output *Output `json:"output,omitempty" yaml:"output,omitempty"`
 	// MaxFixAttempts limits retries when the immediately following check fails.
 	MaxFixAttempts *int `json:"max_fix_attempts,omitempty" yaml:"max_fix_attempts,omitempty"`
 	// MaxRevisions limits the changes a reviewer can request at an approval step.
 	MaxRevisions *int `json:"max_revisions,omitempty" yaml:"max_revisions,omitempty"`
+}
+
+// StepContext declares the source of a reading list and the evidence mode.
+type StepContext struct {
+	Touches      []string `json:"touches,omitempty" yaml:"touches,omitempty"`
+	TouchesInput *string  `json:"touches_input,omitempty" yaml:"touches_input,omitempty"`
+	Evidence     *string  `json:"evidence,omitempty" yaml:"evidence,omitempty"`
 }
 
 // Output declares the fields of a step's typed handoff.
@@ -415,6 +424,17 @@ func (w Workflow) normalized() Workflow {
 		for i, s := range w.Steps {
 			s.From = cloneStrings(s.From)
 			s.Of = cloneStrings(s.Of)
+			if s.Context != nil {
+				ctx := *s.Context
+				ctx.Touches = slices.Clone(ctx.Touches)
+				if ctx.TouchesInput != nil {
+					ctx.TouchesInput = new(*ctx.TouchesInput)
+				}
+				if ctx.Evidence != nil {
+					ctx.Evidence = new(*ctx.Evidence)
+				}
+				s.Context = &ctx
+			}
 			if s.Output != nil {
 				out := *s.Output
 				out.Fields = slices.Clone(out.Fields)

@@ -202,11 +202,27 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, `profile`, optional `prompt`, `from`, `output`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
+| `agent` | `id`, `profile`, optional `prompt`, `from`, `context`, `output`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
 `max_fix_attempts` accepts an integer from 1 through 5 on an agent step immediately followed by a check step. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output, then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
+
+### Agent step context
+
+```yaml
+context:
+  touches: [internal/workflows/, README.md]
+  evidence: references
+```
+
+The prompt presents the reading list as JSON before the agent explores the workspace. It asks the agent to start with those paths, read relevant project instructions, and expand its search for concrete dependencies. The context is prompt guidance and leaves access, approvals, and workflow authority unchanged.
+
+Use either `touches` for a literal list or `touches_input` to name a declared string input. That input contains one path per LF-separated line with an optional final LF. An omitted optional input supplies no reading list. The manifest validates literal lists at configuration load, and the daemon validates input lists before admitting a task.
+
+A list may contain up to 32 distinct, workspace-relative slash paths, each at most 256 UTF-8 bytes. A trailing `/` marks a directory prefix. Absolute and drive-prefixed paths, empty or dot segments, backslashes, glob characters (`* ? [ ] { }`), and control characters are invalid.
+
+`evidence: full` is the default. `evidence: references` keeps the selected evidence entries' step, snapshot, report and log references and any typed handoff in the prompt. It omits their inline prose reports. Task inputs, reviewer feedback, and stored evidence are preserved.
 
 ### Approval steps and revisions
 

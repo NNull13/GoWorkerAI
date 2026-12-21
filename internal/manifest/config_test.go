@@ -721,3 +721,75 @@ func TestOutputMaxBytesAtLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStepContextValidation(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		step    string
+		context string
+		code    string
+	}{
+		{"both sources", "implement", `{"touches":[],"touches_input":"issue"}`, CodeConflict},
+		{"unknown input", "implement", `{"touches_input":"unknown"}`, CodeInvalidValue},
+		{"empty input name", "implement", `{"touches_input":""}`, CodeInvalidValue},
+		{"non-string input", "implement", `{"touches_input":"priority"}`, CodeInvalidValue},
+		{"invalid evidence", "implement", `{"evidence":"other"}`, CodeInvalidValue},
+		{"empty evidence", "implement", `{"evidence":""}`, CodeInvalidValue},
+		{"path is not cleaned", "implement", `{"touches":["src/../README.md"]}`, CodeInvalidPath},
+		{"check", "test", `{}`, CodeInvalidValue},
+		{"approval", "review", `{}`, CodeInvalidValue},
+		{"bad list type", "implement", `{"touches":"src/"}`, CodeInvalidType},
+		{"unknown field", "implement", `{"touch":"src/"}`, CodeUnknownField},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := mustCanonical(t, validConfig())
+			id := `"id":"` + tt.step + `"`
+			data := strings.Replace(string(base), id, id+`,"context":`+tt.context, 1)
+			_, _, err := ParseSnapshot([]byte(data), testAdapters)
+			requireCode(t, err, tt.code)
+		})
+	}
+}
+
+func TestStepContextSnapshotAndAuthority(t *testing.T) {
+	c := validConfig()
+	prior, err := Parse(mustCanonical(t, c), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editWorkflow(&c, func(w *Workflow) {
+		w.Steps[0].Context = &StepContext{Touches: []string{"src/", "README.md"}, Evidence: new("references")}
+		w.Steps[2].Context = &StepContext{TouchesInput: new("issue")}
+	})
+	data := mustCanonical(t, c)
+	next, roundTrip, err := ParseSnapshot(data, testAdapters)
+	if err != nil || !bytes.Equal(data, roundTrip) {
+		t.Fatalf("ParseSnapshot = %s, %v, want %s", roundTrip, err, data)
+	}
+	steps := next.Workflows["fix"].Steps
+	if want := (&workflows.StepContext{Touches: []string{"src/", "README.md"}, Evidence: workflows.EvidenceReferences}); !reflect.DeepEqual(steps[0].Context, want) {
+		t.Fatalf("literal context = %+v, want %+v", steps[0].Context, want)
+	}
+	if steps[2].Context.TouchesInput != "issue" {
+		t.Fatalf("dynamic context = %+v", steps[2].Context)
+	}
+	if changes := workflows.AuthorityChanges(prior, next); len(changes) != 0 {
+		t.Fatalf("context changed authority: %v", changes)
+	}
+
+	n := c.normalized()
+	domain, err := n.Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Workflows["fix"].Steps[0].Context.Touches[0] = "changed/"
+	*c.Workflows["fix"].Steps[0].Context.Evidence = "full"
+	*c.Workflows["fix"].Steps[2].Context.TouchesInput = "mode"
+	if !bytes.Equal(mustCanonical(t, n), data) {
+		t.Fatal("normalized context aliases original context")
+	}
+	n.Workflows["fix"].Steps[0].Context.Touches[0] = "changed/"
+	if got := domain.Workflows["fix"].Steps[0].Context.Touches[0]; got != "src/" {
+		t.Fatalf("domain context aliases normalized context: %s", got)
+	}
+}

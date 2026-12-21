@@ -95,3 +95,33 @@ func TestCompletionInstructionsSurvivePromptAugmentation(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptReadingListAndEvidenceReferences(t *testing.T) {
+	inputs := json.RawMessage(`{"paths":"cmd/\nfile\"name.go","issue":"complete request"}`)
+	evidence := map[string]StepEvidence{
+		"prose": {Step: "prose", Snapshot: "sha", Report: "report.diff", Log: "step.log", Output: "verbose report"},
+		"typed": {Step: "typed", Output: `{"verdict":"ok"}`, Handoff: true},
+	}
+	step := Step{Prompt: "Explore the repository.", From: []string{"prose", "typed"}}
+	original := Prompt("Read the repository.", step, inputs, evidence, "")
+	for _, ctx := range []StepContext{
+		{Touches: []string{"cmd/", `file"name.go`}, Evidence: EvidenceReferences},
+		{TouchesInput: "paths", Evidence: EvidenceReferences},
+	} {
+		step.Context = &ctx
+		got := Prompt("Read the repository.", step, inputs, evidence, "")
+		if !strings.HasPrefix(got, "Workspace reading list (JSON data):\n"+`["cmd/","file\"name.go"]`+"\n") ||
+			strings.Index(got, "concrete dependency") >= strings.Index(got, "Read the repository.") {
+			t.Fatalf("reading list and guidance are out of order: %s", got)
+		}
+		want := `{"inputs":` + string(inputs) + `,"evidence":[{"step":"prose","snapshot":"sha","report":"report.diff","log":"step.log"},{"step":"typed","snapshot":"","report":"","log":"","handoff":{"verdict":"ok"}}]}`
+		if !strings.HasSuffix(got, want) {
+			t.Fatalf("prompt data = %s, want suffix %s", got, want)
+		}
+	}
+	step.Context = &StepContext{Evidence: "full"}
+	if got := Prompt("Read the repository.", step, inputs, evidence, ""); got != original ||
+		!strings.Contains(got, `"output":"verbose report"`) {
+		t.Fatalf("full prompt = %s", got)
+	}
+}
