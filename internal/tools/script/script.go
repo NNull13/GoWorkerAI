@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"log"
+	"strings"
+
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/internal/tools"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
-	"os"
-	"strings"
 )
 
 // Runner runs scripts using process supervision.
@@ -18,14 +18,12 @@ type Runner struct{}
 
 // Run resolves secrets only at process start and captures bounded stdout.
 func (Runner) Run(ctx context.Context, _ string, def workflows.Tool, _ string, input json.RawMessage) ([]byte, bool, error) {
-	env := make([]string, 0, len(def.Env))
-	for name, ref := range def.Env {
-		source := strings.TrimPrefix(ref, "env:")
-		value, ok := os.LookupEnv(source)
-		if !ok {
-			return nil, false, fmt.Errorf("environment variable %s is missing", source)
-		}
-		env = append(env, name+"="+value)
+	env, withheld, err := process.ResolveEnv(def.Env)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(withheld) > 0 {
+		log.Printf("script %s: withheld reserved environment %s", def.Name, strings.Join(withheld, ", "))
 	}
 	var out bounded
 	outcome, err := process.Run(ctx, process.Spec{Argv: def.Argv, StdinReader: strings.NewReader(string(input)), Env: env, Stdout: &out})

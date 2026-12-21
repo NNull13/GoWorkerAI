@@ -55,7 +55,7 @@ func TestTeamOperatorAndAgentRoutes(t *testing.T) {
 			return tools.New(c, map[string]tools.Runner{"script": stubRunner{}}, a)
 		},
 	})
-	handler := NewHandler(h, db)
+	handler := NewHandler(h, db, testOperatorToken)
 
 	manifestYAML := `
 apiVersion: goworker/v1

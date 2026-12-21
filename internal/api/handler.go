@@ -2,15 +2,14 @@
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"strconv"
-	"strings"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
@@ -20,70 +19,95 @@ import (
 )
 
 type server struct {
-	hub    *hub.Hub
-	reader storage.Reader
+	hub           *hub.Hub
+	reader        storage.Reader
+	operatorToken []byte
 }
 
 // NewHandler serves the control socket routes using h for mutations and r for queries.
-func NewHandler(h *hub.Hub, r storage.Reader) http.Handler {
-	s := &server{hub: h, reader: r}
+// Every operator route that changes state requires operatorToken as a bearer
+// token; reads stay open. An empty operatorToken refuses every such change.
+// Agent routes under /agent/v1/ authenticate with per-attempt agent tokens instead.
+func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler {
+	s := &server{hub: h, reader: r, operatorToken: []byte(operatorToken)}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+	// The guard wraps each matched operator handler, so authorization follows
+	// the route the mux dispatches to, however the request path is encoded.
+	operator := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, s.requireOperator(handler))
+	}
+	operator("GET /config", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Active(r.Context())
 		respond(w, wireRevision(value), err)
 	})
-	mux.HandleFunc("POST /config", s.handlePublish)
-	mux.HandleFunc("GET /events", s.handleEvents)
-	mux.HandleFunc("GET /hub", s.handleHub)
-	mux.HandleFunc("GET /providers", s.handleProviders)
-	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
+	operator("POST /config", s.handlePublish)
+	operator("GET /events", s.handleEvents)
+	operator("GET /hub", s.handleHub)
+	operator("GET /providers", s.handleProviders)
+	operator("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.List(r.Context())
 		respond(w, wireList(value, wireTask), err)
 	})
-	mux.HandleFunc("POST /tasks", s.handleSubmit)
-	mux.HandleFunc("GET /tasks/{id}", s.handleGetTask)
-	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+	operator("POST /tasks", s.handleSubmit)
+	operator("GET /tasks/{id}", s.handleGetTask)
+	operator("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		value, err := s.reader.Events(r.Context(), id)
 		respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
 	})
-	mux.HandleFunc("POST /tasks/{id}/cancel", s.handleCancel)
-	mux.HandleFunc("POST /tasks/{id}/handle", s.handleHandle)
-	mux.HandleFunc("GET /tasks/{id}/recovery", s.handleRecovery)
-	mux.HandleFunc("POST /tasks/{id}/recovery/{action}", s.handleRecoverAction)
-	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
+	operator("POST /tasks/{id}/cancel", s.handleCancel)
+	operator("POST /tasks/{id}/handle", s.handleHandle)
+	operator("GET /tasks/{id}/recovery", s.handleRecovery)
+	operator("POST /tasks/{id}/recovery/{action}", s.handleRecoverAction)
+	operator("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Approvals(r.Context())
 		respond(w, wireList(value, wireApproval), err)
 	})
-	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
+	operator("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.Approval(r.Context(), r.PathValue("id"))
 		respond(w, wireApproval(value), err)
 	})
-	mux.HandleFunc("POST /approvals/{id}", s.handleDecide)
-	mux.HandleFunc("GET /usage", s.handleUsage)
-	mux.HandleFunc("GET /team", s.handleTeam)
-	mux.HandleFunc("GET /storage", s.handleStorageStats)
-	mux.HandleFunc("POST /storage/prune", s.handleStoragePrune)
-	mux.HandleFunc("POST /resume", s.handleResume)
+	operator("POST /approvals/{id}", s.handleDecide)
+	operator("GET /usage", s.handleUsage)
+	operator("GET /team", s.handleTeam)
+	operator("GET /storage", s.handleStorageStats)
+	operator("POST /storage/prune", s.handleStoragePrune)
+	operator("POST /resume", s.handleResume)
 	s.registerAgentRoutes(mux)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Judge the cleaned path: a raw "/agent/v1/../approvals" must not pass as an agent route.
-		if !strings.HasPrefix(path.Clean(r.URL.Path), "/agent/v1/") && hasBearer(r.Header.Values("Authorization")) {
-			problem(w, http.StatusForbidden, "FORBIDDEN_AGENT", errors.New("agent credentials cannot access operator routes"))
-			return
-		}
-		mux.ServeHTTP(w, r)
-	})
+	return mux
 }
 
-// hasBearer checks every authorization header before any operator handler runs.
-func hasBearer(headers []string) bool {
-	for _, header := range headers {
-		fields := strings.Fields(header)
-		if len(fields) > 0 && strings.EqualFold(fields[0], "bearer") {
-			return true
+// requireOperator wraps an operator handler with authorizeOperator.
+func (s *server) requireOperator(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.authorizeOperator(w, r) {
+			next(w, r)
 		}
 	}
+}
+
+// authorizeOperator runs before every operator handler. Reads without
+// credentials pass; every other method needs the operator token. Credentials
+// that are not the operator token are refused on every route, so an agent
+// token never reaches an operator handler, not even a read.
+func (s *server) authorizeOperator(w http.ResponseWriter, r *http.Request) bool {
+	headers := r.Header.Values("Authorization")
+	if len(headers) == 0 {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return true
+		}
+		problem(w, http.StatusUnauthorized, "OPERATOR_TOKEN_REQUIRED", errors.New("this action needs the operator token from the daemon's state directory"))
+		return false
+	}
+	token, ok := bearerToken(headers)
+	if ok && len(s.operatorToken) > 0 && subtle.ConstantTimeCompare([]byte(token), s.operatorToken) == 1 {
+		return true
+	}
+	if _, agent := s.hub.AgentSession(token); ok && agent {
+		problem(w, http.StatusForbidden, "FORBIDDEN_AGENT", errors.New("agent credentials cannot access operator routes"))
+		return false
+	}
+	problem(w, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID", errors.New("invalid operator token"))
 	return false
 }
 

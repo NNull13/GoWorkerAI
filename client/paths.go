@@ -29,3 +29,8 @@ func DefaultStateDir() (string, error) {
 
 // SocketPath returns the control socket of the daemon that owns stateDir.
 func SocketPath(stateDir string) string { return filepath.Join(stateDir, "hub.sock") }
+
+// OperatorTokenPath returns the file holding the operator token of the daemon
+// that owns stateDir. The daemon writes a new token with mode 0600 at every
+// start and requires it on every route that changes state.
+func OperatorTokenPath(stateDir string) string { return filepath.Join(stateDir, "operator.token") }

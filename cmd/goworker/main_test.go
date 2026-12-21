@@ -183,7 +183,11 @@ func startAgentTestDaemon(t *testing.T) (socketPath, tokenFile, taskID string, s
 			return tools.New(c, map[string]tools.Runner{"script": script.Runner{}}, a)
 		},
 	})
-	srv := &http.Server{Handler: api.NewHandler(h, db)}
+	operatorToken, err := writeOperatorToken(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: api.NewHandler(h, db, operatorToken)}
 	go func() { _ = srv.Serve(listener) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
@@ -568,6 +572,16 @@ func TestCLIContractSmoke(t *testing.T) {
 	requireCLIHints(t, stderr,
 		"approve: goworker --state-dir "+cli.ShellQuote(d.state)+" approve "+approval.ID+" --hash "+approval.Hash,
 		"reject:  goworker --state-dir "+cli.ShellQuote(d.state)+" reject "+approval.ID+" --reason \"...\"")
+	unauthenticated, err := d.Post("http://daemon/approvals/"+approval.ID, "application/json",
+		strings.NewReader(`{"approve":true,"hash":"`+approval.Hash+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal, _ := io.ReadAll(unauthenticated.Body)
+	unauthenticated.Body.Close()
+	if unauthenticated.StatusCode != http.StatusUnauthorized || !strings.Contains(string(refusal), `"code":"OPERATOR_TOKEN_REQUIRED"`) {
+		t.Fatalf("approval without operator token = %d %s", unauthenticated.StatusCode, refusal)
+	}
 	if !cliJSON[client.Acceptance](t, append(state, "approve", approval.ID, "--hash", approval.Hash)...).Accepted {
 		t.Fatal("approve did not report acceptance")
 	}
@@ -2034,7 +2048,11 @@ func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
 			return tools.New(c, map[string]tools.Runner{}, a)
 		},
 	})
-	srv := &http.Server{Handler: api.NewHandler(h, db)}
+	operatorToken, err := writeOperatorToken(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: api.NewHandler(h, db, operatorToken)}
 	go func() { _ = srv.Serve(listener) }()
 	t.Cleanup(func() { _ = srv.Close() })
 

@@ -104,7 +104,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 			}
 		}
 	}
-	c.validateTools(errs)
+	c.validateTools(errs, publishing)
 	checkEntries(errs, "profiles", len(c.Profiles))
 	for _, id := range sortedKeys(c.Profiles) {
 		path := joinPath("profiles", id)

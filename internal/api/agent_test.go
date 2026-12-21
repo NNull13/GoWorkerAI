@@ -68,7 +68,7 @@ func TestAgentRoutesRequireValidToken(t *testing.T) {
 		{"POST", "/agent/v1/notes", `{"text":"hi"}`},
 	}
 	h := hub.New(hub.Deps{StateDir: t.TempDir()})
-	handler := NewHandler(h, nil)
+	handler := NewHandler(h, nil, testOperatorToken)
 	for _, route := range routes {
 		for _, auth := range []string{"", "Basic abc", "Bearer unknown"} {
 			t.Run(route.method+" "+route.path+" "+auth, func(t *testing.T) {
@@ -111,7 +111,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 			return tools.New(c, map[string]tools.Runner{"script": stubRunner{}}, a)
 		},
 	})
-	handler := NewHandler(h, db)
+	handler := NewHandler(h, db, testOperatorToken)
 
 	manifestJSON := []byte(`{
 		"apiVersion": "goworker/v1",
@@ -249,6 +249,21 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	}
 	if w := do("POST", "/agent/v1/notes", `{"text":"checkpoint"}`); w.Code != http.StatusOK {
 		t.Fatalf("note = %d %s", w.Code, w.Body.String())
+	}
+	// A live agent token never authorizes an operator route, read or write.
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/approvals"}, {"POST", "/approvals/ap_0001"}, {"POST", "/tasks/" + other.ID + "/cancel"},
+		{"POST", "/config"}, {"POST", "/resume"}, {"POST", "/storage/prune"},
+	} {
+		if w := do(route.method, route.path, "{}"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"FORBIDDEN_AGENT"`) {
+			t.Fatalf("agent token on %s %s = %d %s", route.method, route.path, w.Code, w.Body.String())
+		}
+	}
+	for _, entry := range step.Env {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "GOWORKER_") && name != "GOWORKER_SOCKET" && name != "GOWORKER_AGENT_TOKEN_FILE" {
+			t.Fatalf("agent environment exports %s", name)
+		}
 	}
 
 	// Invocation authority can end before the worker removes the token file.

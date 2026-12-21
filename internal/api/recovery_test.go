@@ -28,7 +28,7 @@ func TestRecoveryRoutes(t *testing.T) {
 	if err := db.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db)
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	get := httptest.NewRecorder()
 	handler.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/recovery", nil))
 	view := decodeFeedJSON[client.Recovery](t, get)
@@ -36,23 +36,23 @@ func TestRecoveryRoutes(t *testing.T) {
 		t.Fatalf("view = %+v", view)
 	}
 	conflict := httptest.NewRecorder()
-	handler.ServeHTTP(conflict, httptest.NewRequest(http.MethodPost, "/resume", nil))
+	handler.ServeHTTP(conflict, operatorRequest(http.MethodPost, "/resume", nil))
 	if conflict.Code != http.StatusConflict {
 		t.Fatalf("resume = %d: %s", conflict.Code, conflict.Body)
 	}
 	retry := httptest.NewRecorder()
-	handler.ServeHTTP(retry, httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/recovery/retry", nil))
+	handler.ServeHTTP(retry, operatorRequest(http.MethodPost, "/tasks/"+task.ID+"/recovery/retry", nil))
 	result := decodeFeedJSON[client.RecoveryResult](t, retry)
 	if !result.Accepted || result.TaskID == "" {
 		t.Fatalf("retry = %+v", result)
 	}
 	nonInterrupted := httptest.NewRecorder()
-	handler.ServeHTTP(nonInterrupted, httptest.NewRequest(http.MethodPost, "/tasks/"+result.TaskID+"/recovery/discard", nil))
+	handler.ServeHTTP(nonInterrupted, operatorRequest(http.MethodPost, "/tasks/"+result.TaskID+"/recovery/discard", nil))
 	if nonInterrupted.Code != http.StatusConflict {
 		t.Fatalf("non-interrupted action = %d", nonInterrupted.Code)
 	}
 	resumed := httptest.NewRecorder()
-	handler.ServeHTTP(resumed, httptest.NewRequest(http.MethodPost, "/resume", nil))
+	handler.ServeHTTP(resumed, operatorRequest(http.MethodPost, "/resume", nil))
 	if !decodeFeedJSON[client.ResumeResult](t, resumed).Resumed {
 		t.Fatal("resume rejected")
 	}

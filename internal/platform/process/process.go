@@ -5,7 +5,9 @@
 // Children get only an allowlisted environment: PATH, HOME, USER, LOGNAME,
 // LANG, LC_*, TMPDIR, GOCACHE, GOMODCACHE and GOPATH, plus the extra keys a
 // caller names in Spec.EnvKeys, and explicit values in Spec.Env. Other keys
-// and tokens in the parent environment are not passed. This is meant for trusted
+// and tokens in the parent environment are not passed. GOWORKER_STATE_DIR is
+// never passed, even when a caller names it, so a child is not told where the
+// daemon keeps its operator token. This is meant for trusted
 // local use. The child runs with the caller's UID and can read the user's
 // files. Sandboxing is the responsibility of the agent CLI, not this package.
 //
@@ -59,6 +61,38 @@ var envKeys = map[string]bool{
 	"GOCACHE": true, "GOMODCACHE": true, "GOPATH": true,
 }
 
+// StateDirKey names the daemon state directory, which holds the operator
+// token. Children never receive it, neither under that name nor as the value
+// of another variable resolved by ResolveEnv.
+const StateDirKey = "GOWORKER_STATE_DIR"
+
+// ResolveEnv resolves a tool environment mapping, NAME to "env:SOURCE", from
+// the parent environment and returns NAME=value entries sorted by name.
+// Entries whose name or source is StateDirKey are withheld and their names
+// returned in withheld: manifests published before the restriction may still
+// name it, and the restriction holds at run time whatever a stored revision
+// says. A source that is not set is an error.
+func ResolveEnv(refs map[string]string) (env, withheld []string, err error) {
+	names := make([]string, 0, len(refs))
+	for name := range refs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		source := strings.TrimPrefix(refs[name], "env:")
+		if name == StateDirKey || source == StateDirKey {
+			withheld = append(withheld, name)
+			continue
+		}
+		value, ok := os.LookupEnv(source)
+		if !ok {
+			return nil, nil, fmt.Errorf("environment variable %s is not set", source)
+		}
+		env = append(env, name+"="+value)
+	}
+	return env, withheld, nil
+}
+
 // Environ returns the allowlisted environment passed to children, plus the
 // parent's values for the extra keys. PATH falls back to a system default when
 // the parent has none.
@@ -66,7 +100,7 @@ func Environ(extra ...string) (env []string) {
 	hasPath := false
 	for _, kv := range os.Environ() {
 		k, _, ok := strings.Cut(kv, "=")
-		if !ok || !envKeys[k] && !strings.HasPrefix(k, "LC_") && !slices.Contains(extra, k) {
+		if !ok || k == StateDirKey || !envKeys[k] && !strings.HasPrefix(k, "LC_") && !slices.Contains(extra, k) {
 			continue
 		}
 		hasPath = hasPath || k == "PATH"
@@ -194,7 +228,7 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 	seen := make(map[string]bool, len(s.Env))
 	for _, entry := range s.Env {
 		name, _, ok := strings.Cut(entry, "=")
-		if !ok || !validEnvName(name) || envKeys[name] || strings.HasPrefix(name, "LC_") || slices.Contains(s.EnvKeys, name) || seen[name] {
+		if !ok || !validEnvName(name) || name == StateDirKey || envKeys[name] || strings.HasPrefix(name, "LC_") || slices.Contains(s.EnvKeys, name) || seen[name] {
 			return o, errors.New("process: invalid or reserved extra environment name")
 		}
 		seen[name] = true

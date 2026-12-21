@@ -32,6 +32,7 @@ func TestServeOwnsPrivateSocket(t *testing.T) {
 	for path, mode := range map[string]os.FileMode{
 		d.state:                               0o700,
 		client.SocketPath(d.state):            0o600,
+		client.OperatorTokenPath(d.state):     0o600,
 		filepath.Join(d.state, "daemon.lock"): 0o600,
 	} {
 		info, err := os.Lstat(path)
@@ -49,6 +50,9 @@ func TestServeOwnsPrivateSocket(t *testing.T) {
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, nil)
 
 	d.stop()
+	if _, err := os.Lstat(client.OperatorTokenPath(d.state)); !os.IsNotExist(err) {
+		t.Fatalf("operator token after shutdown = %v, want it removed", err)
+	}
 	socket := client.SocketPath(d.state)
 	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
 		t.Fatalf("socket after shutdown = %v, want it removed", err)
@@ -63,6 +67,40 @@ func TestServeOwnsPrivateSocket(t *testing.T) {
 	}
 	d.start(t)
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, nil)
+}
+
+func TestWriteOperatorTokenReplacesThePreviousToken(t *testing.T) {
+	dir := t.TempDir()
+	path := client.OperatorTokenPath(dir)
+	if err := os.WriteFile(path, []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first, err := writeOperatorToken(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := writeOperatorToken(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second) != 64 || first == second {
+		t.Fatalf("tokens = %q, %q; want two distinct 32-byte hex tokens", first, second)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.TrimSpace(string(raw)) != second {
+		t.Fatalf("token file = %q, %v; want %q", raw, err, second)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("token file mode = %v, %v", info, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("state directory entries = %v, %v; want only the token", entries, err)
+	}
+	if _, err := writeOperatorToken(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("writeOperatorToken succeeded in a missing directory")
+	}
 }
 
 type handlerTestTransport struct {
@@ -121,8 +159,12 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 		t.Fatal("hub readiness timed out")
 	}
 
+	operatorToken, err := writeOperatorToken(state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	d := &daemonTestClient{
-		Client: &http.Client{Transport: handlerTestTransport{handler: api.NewHandler(app, db)}, Timeout: 5 * time.Second},
+		Client: &http.Client{Transport: handlerTestTransport{handler: api.NewHandler(app, db, operatorToken)}, Timeout: 5 * time.Second},
 		state:  state, repo: repo, check: []string{"/bin/sh", "-c", "echo smoke passed > smoke-result.txt"},
 	}
 	cfg := bytes.Replace(d.manifest(t, "demo", "Implement the smoke request."),

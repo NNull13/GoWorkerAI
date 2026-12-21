@@ -44,3 +44,20 @@ func TestBrokerScriptTimeoutAndTruncation(t *testing.T) {
 		t.Fatalf("result %d %v error %v", len(result.Output), result.Truncated, err)
 	}
 }
+
+// TestScriptWithholdsStateDir runs a stored legacy definition that still names
+// GOWORKER_STATE_DIR: the script runs without it.
+func TestScriptWithholdsStateDir(t *testing.T) {
+	t.Setenv("GOWORKER_STATE_DIR", "/private/state-dir-sentinel")
+	t.Setenv("SCRIPT_KEEP_TEST", "kept")
+	def := workflows.Tool{Name: "env", Argv: []string{"/usr/bin/env"}, Env: map[string]string{
+		"GOWORKER_STATE_DIR": "env:SCRIPT_KEEP_TEST", "COPY": "env:GOWORKER_STATE_DIR", "KEEP": "env:SCRIPT_KEEP_TEST",
+	}}
+	out, _, err := (Runner{}).Run(context.Background(), "", def, "", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(out); !strings.Contains(got, "KEEP=kept") || strings.Contains(got, "GOWORKER_STATE_DIR") || strings.Contains(got, "state-dir-sentinel") || strings.Contains(got, "COPY=") {
+		t.Fatalf("child environment:\n%s", got)
+	}
+}

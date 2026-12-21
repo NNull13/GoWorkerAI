@@ -16,10 +16,12 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-func postJSON(handler http.Handler, path, body string, bearer bool) *httptest.ResponseRecorder {
+// postJSON posts body to path with token as the bearer credential; an empty
+// token sends no Authorization header.
+func postJSON(handler http.Handler, path, body, token string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	if bearer {
-		r.Header.Set("Authorization", "Bearer token")
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -53,10 +55,13 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 		t.Fatal(err)
 	}
 	queued := submit()
-	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db)
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 
-	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"ok"}`, true); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "FORBIDDEN_AGENT") {
-		t.Fatalf("agent token: %d %s", w.Code, w.Body.String())
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"ok"}`, "token"); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "OPERATOR_TOKEN_INVALID") {
+		t.Fatalf("foreign token: %d %s", w.Code, w.Body.String())
+	}
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"ok"}`, ""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "OPERATOR_TOKEN_REQUIRED") {
+		t.Fatalf("missing token: %d %s", w.Code, w.Body.String())
 	}
 	for name, tc := range map[string]struct {
 		path, body, code string
@@ -69,7 +74,7 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 		"open task":    {"/tasks/" + queued.ID + "/handle", `{"note":"x"}`, "CONFLICT", http.StatusConflict},
 		"missing task": {"/tasks/t_9999/handle", `{"note":"x"}`, "NOT_FOUND", http.StatusNotFound},
 	} {
-		w := postJSON(handler, tc.path, tc.body, false)
+		w := postJSON(handler, tc.path, tc.body, testOperatorToken)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
 		}
@@ -78,7 +83,7 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 		t.Fatalf("rejected requests handled the task: %+v", got)
 	}
 
-	w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":" fixed by hand "}`, false)
+	w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":" fixed by hand "}`, testOperatorToken)
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"accepted":true}` {
 		t.Fatalf("handle: %d %s", w.Code, w.Body.String())
 	}
@@ -97,16 +102,16 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 	}
 	// The length rule counts the submitted bytes, before trimming.
 	edge := strings.Repeat("x", 500)
-	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+edge+`"}`, false); w.Code != http.StatusOK {
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+edge+`"}`, testOperatorToken); w.Code != http.StatusOK {
 		t.Fatalf("boundary note: %d %s", w.Code, w.Body.String())
 	}
-	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+edge+` "}`, false); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NOTE_INVALID") {
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+edge+` "}`, testOperatorToken); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NOTE_INVALID") {
 		t.Fatalf("trailing whitespace past 500 bytes: %d %s", w.Code, w.Body.String())
 	}
-	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+strings.Repeat("é", 250)+`"}`, false); w.Code != http.StatusOK {
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+strings.Repeat("é", 250)+`"}`, testOperatorToken); w.Code != http.StatusOK {
 		t.Fatalf("500 multibyte bytes: %d %s", w.Code, w.Body.String())
 	}
-	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+strings.Repeat("é", 251)+`"}`, false); w.Code != http.StatusBadRequest {
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+strings.Repeat("é", 251)+`"}`, testOperatorToken); w.Code != http.StatusBadRequest {
 		t.Fatalf("502 multibyte bytes: %d %s", w.Code, w.Body.String())
 	}
 }
@@ -133,8 +138,8 @@ func TestRejectedApprovalIsReportedAsRejected(t *testing.T) {
 	if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: hash, Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db)
-	w := postJSON(handler, "/approvals/ap_0001", `{"decision":"reject","hash":"`+hash+`","reason":"no"}`, false)
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	w := postJSON(handler, "/approvals/ap_0001", `{"decision":"reject","hash":"`+hash+`","reason":"no"}`, testOperatorToken)
 	if w.Code != http.StatusOK {
 		t.Fatalf("reject: %d %s", w.Code, w.Body.String())
 	}
@@ -144,7 +149,7 @@ func TestRejectedApprovalIsReportedAsRejected(t *testing.T) {
 	if err := json.Unmarshal(r.Body.Bytes(), &task); err != nil || task.Status != client.TaskRejected || task.Reason != "no" {
 		t.Fatalf("task: %v %s", err, r.Body.String())
 	}
-	if w := postJSON(handler, "/tasks/"+claimed.ID+"/handle", `{"note":"x"}`, false); w.Code != http.StatusConflict {
+	if w := postJSON(handler, "/tasks/"+claimed.ID+"/handle", `{"note":"x"}`, testOperatorToken); w.Code != http.StatusConflict {
 		t.Fatalf("handling a rejected task: %d %s", w.Code, w.Body.String())
 	}
 }

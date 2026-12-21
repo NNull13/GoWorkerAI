@@ -18,12 +18,15 @@ import (
 )
 
 type operatorFixture struct {
-	c      *client.Client
-	mu     sync.Mutex
-	calls  []string
-	bodies map[string]string
-	status string
+	c         *client.Client
+	mu        sync.Mutex
+	calls     []string
+	bodies    map[string]string
+	status    string
+	tokenPath string
 }
+
+const fixtureOperatorToken = "fixture-operator-token"
 
 func (f *operatorFixture) seen() []string {
 	f.mu.Lock()
@@ -39,11 +42,16 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s")
+	f := &operatorFixture{bodies: map[string]string{}, status: "running", tokenPath: client.OperatorTokenPath(dir)}
+	// Like the daemon, the fixture keeps an operator token next to the socket
+	// and refuses mutations that do not carry it.
+	if err := os.WriteFile(f.tokenPath, []byte(fixtureOperatorToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &operatorFixture{bodies: map[string]string{}, status: "running"}
 	task := func(id, status string) string {
 		return `{"id":"` + id + `","workflow":"w","project":"p","inputs":{"summary":"do it"},"status":"` + status + `","step":1,"reason":"` + strings.Repeat("r", 400) + `"}`
 	}
@@ -56,6 +64,11 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 		status := f.status
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet && r.Header.Get("Authorization") != "Bearer "+fixtureOperatorToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":"OPERATOR_TOKEN_REQUIRED","message":"this action needs the operator token"}`))
+			return
+		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET /hub":
 			_, _ = w.Write([]byte(`{"paused":false,"active_task":null,"active_tasks":[],"max_slots":1,"queued":0,"revision":"r1"}`))
@@ -242,6 +255,28 @@ func TestOperatorToolRouting(t *testing.T) {
 	}
 	if r := f.call(t, "usage", `{"days":91}`); !r.IsError {
 		t.Fatalf("days 91 accepted")
+	}
+}
+
+func TestOperatorMutationsCarryTheOperatorToken(t *testing.T) {
+	f := newOperatorFixture(t)
+	if r := f.call(t, "task_submit", `{"workflow":"w","project":"p","inputs":{}}`); r.IsError {
+		t.Fatalf("task_submit with token = %+v", r)
+	}
+	if r := f.call(t, "approval_request_changes", `{"id":"ap1","hash":"H","feedback":"fix it"}`); r.IsError {
+		t.Fatalf("request_changes with token = %+v", r)
+	}
+	if err := os.Remove(f.tokenPath); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.call(t, "task_submit", `{"workflow":"w","project":"p","inputs":{}}`); !r.IsError || !strings.Contains(r.Text, "OPERATOR_TOKEN_REQUIRED") {
+		t.Fatalf("task_submit without token = %+v", r)
+	}
+	if r := f.call(t, "approval_request_changes", `{"id":"ap1","hash":"H","feedback":"fix it"}`); !r.IsError || !strings.Contains(r.Text, "OPERATOR_TOKEN_REQUIRED") {
+		t.Fatalf("request_changes without token = %+v", r)
+	}
+	if r := f.call(t, "hub_status", `{}`); r.IsError {
+		t.Fatalf("reads stay open without token: %+v", r)
 	}
 }
 

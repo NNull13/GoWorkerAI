@@ -91,7 +91,7 @@ These are the exit codes of the built `goworker` binary. The `go run` wrapper re
 | 3 | Task, approval, or active configuration missing. |
 | 4 | Revision conflict, authority confirmation required, key conflict, invalid transition, stale approval evidence or policy, or no revisions left at an approval. |
 | 5 | Daemon not available. |
-| 6 | Not allowed (unauthorized agent token, agent token on an operator route, or tool denied by policy). |
+| 6 | Not allowed (missing or stale operator token, unauthorized agent token, agent token on an operator route, or tool denied by policy). |
 | 10 | `watch` ended in `failed`. |
 | 11 | `watch` ended in `cancelled`. |
 | 12 | `watch` ended in `interrupted`. |
@@ -206,6 +206,7 @@ To use a custom state directory, pass `--state-dir DIR` before `service install`
 - [AGENTS.md](AGENTS.md): rules for agents and contributors.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design, invariants, state machine, trust model.
 - [docs/API.md](docs/API.md): current control socket contract.
+- [docs/SECURITY.md](docs/SECURITY.md): operator token, what agents receive, and residual risk.
 - [CHANGELOG.md](CHANGELOG.md): user-visible changes.
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): manifest, inputs, approvals, error codes.
 - [docs/STATE.md](docs/STATE.md): durable state and recovery.

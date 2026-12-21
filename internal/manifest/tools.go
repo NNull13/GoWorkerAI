@@ -87,6 +87,11 @@ func (t Tool) domain() (workflows.Tool, error) {
 var toolName = regexp.MustCompile(`^[a-z0-9_.-]{1,64}$`)
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// stateDirEnv names the daemon state directory, which holds the operator
+// token. New publications may neither set it in a tool environment nor copy
+// its value; it matches process.StateDirKey.
+const stateDirEnv = "GOWORKER_STATE_DIR"
+
 func (c configDTO) hasGrant(grant string) bool {
 	for _, t := range c.Tools {
 		if grant == t.Name {
@@ -101,7 +106,11 @@ func (c configDTO) hasGrant(grant string) bool {
 	}
 	return false
 }
-func (c configDTO) validateTools(errs *Errors) {
+
+// validateTools checks the tool registry. publishing adds the reserved
+// environment rule, which stored revisions published before it may break: the
+// runtime withholds those entries instead (see process.ResolveEnv).
+func (c configDTO) validateTools(errs *Errors, publishing bool) {
 	seen := map[string]bool{}
 	for i, t := range c.Tools {
 		p := indexPath("tools", i)
@@ -164,6 +173,8 @@ func (c configDTO) validateTools(errs *Errors) {
 		for k, v := range t.Env {
 			if !envName.MatchString(k) || !strings.HasPrefix(v, "env:") || !envName.MatchString(strings.TrimPrefix(v, "env:")) {
 				errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "expected an env:VAR reference")
+			} else if publishing && (k == stateDirEnv || strings.TrimPrefix(v, "env:") == stateDirEnv) {
+				errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "%s is reserved: tools are not told where the daemon keeps its operator token", stateDirEnv)
 			}
 		}
 	}

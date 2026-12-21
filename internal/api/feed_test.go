@@ -38,7 +38,7 @@ func TestEventsLongPollWakesAfterCommit(t *testing.T) {
 	db := openFeedStore(t)
 	store := observedFeedStore{Store: db, empty: make(chan struct{}, 1)}
 	h := hub.New(hub.Deps{Store: store})
-	handler := NewHandler(h, store)
+	handler := NewHandler(h, store, testOperatorToken)
 	revision, err := db.Publish(t.Context(), "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestEventsQueryValidationAndTimeout(t *testing.T) {
 		"limit=0", "limit=broken", "limit=1&limit=2",
 		"task=%ZZ", "task=a&task=b", "task_id=t_0001", "unknown=1",
 	} {
-		handler := NewHandler(nil, nil)
+		handler := NewHandler(nil, nil, testOperatorToken)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/events?"+query, nil))
 		if response.Code != http.StatusBadRequest {
@@ -115,7 +115,7 @@ func TestEventsQueryValidationAndTimeout(t *testing.T) {
 		t.Fatalf("bounded options = %+v, %v", opts, err)
 	}
 	db := openFeedStore(t)
-	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	page := getFeedJSON[client.EventsPage](t, handler, "/events?after=7&wait=10ms")
 	if page.Events == nil || len(page.Events) != 0 || page.Next != 7 {
 		t.Fatalf("timeout page = %+v", page)
@@ -150,7 +150,7 @@ func TestEventPageStopsAtResponseSizeAndPreservesCursor(t *testing.T) {
 
 func TestHubStatusJSONShape(t *testing.T) {
 	db := openFeedStore(t)
-	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hub", nil))
 	var raw map[string]json.RawMessage
@@ -164,7 +164,7 @@ func TestHubStatusJSONShape(t *testing.T) {
 
 func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 	db := openFeedStore(t)
-	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	empty := getFeedJSON[client.HubStatus](t, handler, "/hub")
 	if empty.Paused || empty.ActiveTask != nil || empty.Queued != 0 || empty.Revision != nil ||
 		empty.ActiveTasks == nil || len(empty.ActiveTasks) != 0 || empty.MaxSlots != 1 {
@@ -207,7 +207,7 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 	}
 	assertHub(true, "")
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/resume?force=true", nil))
+	handler.ServeHTTP(response, operatorRequest(http.MethodPost, "/resume?force=true", nil))
 	if result := decodeFeedJSON[client.ResumeResult](t, response); !result.Resumed {
 		t.Fatal("resume was not accepted")
 	}

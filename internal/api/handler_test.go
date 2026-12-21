@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestHandlerRejectsInvalidRequests(t *testing.T) {
-	handler := NewHandler(nil, nil)
+	handler := NewHandler(nil, nil, testOperatorToken)
 	for _, tc := range []struct {
 		name, path, body, message string
 	}{
@@ -28,7 +29,7 @@ func TestHandlerRejectsInvalidRequests(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+			handler.ServeHTTP(response, operatorRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
 			if response.Code != http.StatusBadRequest || response.Header().Get("Content-Type") != "application/json" {
 				t.Fatalf("response = %d %v, want JSON bad request", response.Code, response.Header())
 			}
@@ -60,42 +61,151 @@ func TestUsageDaysQuery(t *testing.T) {
 		}
 	}
 	response := httptest.NewRecorder()
-	NewHandler(nil, nil).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/usage?days=0", nil))
+	NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/usage?days=0", nil))
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_REQUEST") {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
 }
 
-func TestOperatorRoutesRejectBearer(t *testing.T) {
-	routes := []struct{ method, path string }{
-		{"GET", "/config"}, {"POST", "/config"}, {"GET", "/events"},
-		{"GET", "/hub"}, {"GET", "/tasks"}, {"POST", "/tasks"},
-		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"POST", "/tasks/id/cancel"}, {"POST", "/tasks/id/handle"},
-		{"GET", "/approvals"}, {"GET", "/approvals/id"}, {"POST", "/approvals/id"},
-		{"GET", "/usage"}, {"POST", "/resume"},
+// operatorMutations lists every operator route that changes state.
+var operatorMutations = []struct{ method, path string }{
+	{"POST", "/config"}, {"POST", "/tasks"}, {"POST", "/tasks/id/cancel"}, {"POST", "/tasks/id/handle"},
+	{"POST", "/tasks/id/recovery/retry"}, {"POST", "/approvals/id"},
+	{"POST", "/storage/prune"}, {"POST", "/resume"},
+}
+
+func TestOperatorMutationsRequireOperatorToken(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
 	}
-	handler := NewHandler(nil, nil)
-	for _, route := range routes {
-		t.Run(route.method+" "+route.path, func(t *testing.T) {
-			r := httptest.NewRequest(route.method, route.path, nil)
-			r.Header.Set("Authorization", "Bearer token")
+	defer db.Close()
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	for _, route := range operatorMutations {
+		for _, tc := range []struct {
+			name    string
+			headers []string
+			status  int
+			code    string
+		}{
+			{"missing", nil, http.StatusUnauthorized, "OPERATOR_TOKEN_REQUIRED"},
+			{"wrong", []string{"Bearer wrong-token"}, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID"},
+			{"prefix", []string{"Bearer " + testOperatorToken[:len(testOperatorToken)-1]}, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID"},
+			{"basic", []string{"Basic " + testOperatorToken}, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID"},
+			{"duplicate", []string{"Bearer " + testOperatorToken, "Bearer " + testOperatorToken}, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID"},
+		} {
+			t.Run(route.method+" "+route.path+" "+tc.name, func(t *testing.T) {
+				r := httptest.NewRequest(route.method, route.path, strings.NewReader("{"))
+				for _, header := range tc.headers {
+					r.Header.Add("Authorization", header)
+				}
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) {
+					t.Fatalf("response = %d %s", w.Code, w.Body.String())
+				}
+			})
+		}
+		t.Run(route.method+" "+route.path+" valid", func(t *testing.T) {
+			// A malformed body proves the request reached the route's handler.
 			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, r)
-			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"FORBIDDEN_AGENT"`) {
+			handler.ServeHTTP(w, operatorRequest(route.method, route.path, strings.NewReader("{")))
+			if w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
 				t.Fatalf("response = %d %s", w.Code, w.Body.String())
 			}
 		})
 	}
 }
 
-func TestOperatorGuardJudgesTheCleanedPath(t *testing.T) {
-	handler := NewHandler(nil, nil)
-	for _, target := range []string{"/agent/v1/../approvals", "/agent/v1/./../hub", "/agent/v1/x/../../tasks"} {
+func TestEmptyOperatorTokenRefusesMutations(t *testing.T) {
+	handler := NewHandler(nil, nil, "")
+	for _, auth := range []string{"", "Bearer ", "Bearer x"} {
+		r := httptest.NewRequest(http.MethodPost, "/resume", nil)
+		if auth != "" {
+			r.Header.Set("Authorization", auth)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%q: response = %d %s", auth, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestOperatorReadsStayOpen(t *testing.T) {
+	handler := NewHandler(nil, nil, testOperatorToken)
+	for _, r := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/usage?days=0", nil),
+		operatorRequest(http.MethodGet, "/usage?days=0", nil),
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"INVALID_REQUEST"`) {
+			t.Fatalf("response = %d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestOperatorRoutesRejectForeignBearer(t *testing.T) {
+	routes := []struct{ method, path string }{
+		{"GET", "/config"}, {"GET", "/events"}, {"GET", "/hub"}, {"GET", "/tasks"},
+		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"GET", "/approvals"},
+		{"GET", "/approvals/id"}, {"GET", "/usage"},
+	}
+	handler := NewHandler(nil, nil, testOperatorToken)
+	for _, route := range append(routes, operatorMutations...) {
+		t.Run(route.method+" "+route.path, func(t *testing.T) {
+			r := httptest.NewRequest(route.method, route.path, nil)
+			r.Header.Set("Authorization", "Bearer token")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"code":"OPERATOR_TOKEN_INVALID"`) {
+				t.Fatalf("response = %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+// TestOperatorGuardFollowsTheMatchedRoute checks that authorization is bound
+// to the handler the mux dispatches to, not to a decoded or cleaned path.
+func TestOperatorGuardFollowsTheMatchedRoute(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	// Encoded separators decode to an agent path, but the mux matches the
+	// escaped segments and dispatches to the operator handler.
+	for _, target := range []string{
+		"/approvals/..%2Fagent%2Fv1%2Fnotes",
+		"/approvals/x%2F..%2F..%2Fagent%2Fv1%2Fnotes",
+		"/tasks/..%2F..%2Fagent%2Fv1%2Fnotes/cancel",
+		"/tasks/x%2F..%2F..%2Fagent%2Fv1%2Fx/recovery/retry",
+	} {
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(`{"decision":"approve"}`))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"code":"OPERATOR_TOKEN_REQUIRED"`) {
+			t.Errorf("%s: status %d, body %s", target, w.Code, w.Body.String())
+		}
+	}
+	// Dot segments never reach a handler: the mux redirects to the clean
+	// path, whose handler is guarded in turn.
+	for _, target := range []string{"/agent/v1/../approvals/id", "/agent/v1/x/../../resume"} {
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader("{}"))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code < 300 || w.Code >= 400 {
+			t.Errorf("%s: status %d, body %s", target, w.Code, w.Body.String())
+		}
+	}
+	for _, target := range []string{"/agent/v1/../approvals", "/agent/v1/x/../../tasks"} {
 		r := httptest.NewRequest(http.MethodGet, target, nil)
 		r.Header.Set("Authorization", "Bearer token")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"FORBIDDEN_AGENT"`) {
+		if w.Code < 300 || w.Code >= 400 {
 			t.Errorf("%s: status %d, body %s", target, w.Code, w.Body.String())
 		}
 	}
@@ -141,7 +251,7 @@ func TestDecideRequestResolvesDecision(t *testing.T) {
 }
 
 func TestDecideEndpointRefusesDisagreeingFields(t *testing.T) {
-	handler := NewHandler(nil, nil)
+	handler := NewHandler(nil, nil, testOperatorToken)
 	for _, body := range []string{
 		`{"approve":true,"decision":"request_changes","hash":"h","feedback":"x"}`,
 		`{"approve":false,"decision":"approve","hash":"h"}`,
@@ -149,7 +259,7 @@ func TestDecideEndpointRefusesDisagreeingFields(t *testing.T) {
 		`{"decision":"reject","hash":"h","reason":"no","feedback":"x"}`,
 	} {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/approvals/ap_0001", strings.NewReader(body)))
+		handler.ServeHTTP(response, operatorRequest(http.MethodPost, "/approvals/ap_0001", strings.NewReader(body)))
 		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"code":"INVALID_REQUEST"`) {
 			t.Errorf("%s: response = %d %s", body, response.Code, response.Body.String())
 		}
