@@ -1319,3 +1319,76 @@ func TestStyleHonorsReducedMotion(t *testing.T) {
 		t.Error("keep a single reduced-motion block")
 	}
 }
+
+func TestSubtaskHierarchyHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const ids = (rows) => rows.map((row) => [row.task.id, ids(row.children)]);
+
+const tasks = [
+  {id: "t_1", seq: 1, status: "running"},
+  {id: "t_3", seq: 3, status: "queued", parent_id: "t_1"},
+  {id: "t_2", seq: 2, status: "succeeded", parent_id: "t_1"},
+  {id: "t_4", seq: 4, status: "queued", parent_id: "t_3"},
+  {id: "t_5", seq: 5, status: "failed", parent_id: "t_9"},
+];
+
+// Children follow their parent in list order, nested at any depth; an orphan stays on top.
+assert.deepEqual(ids(logic.nestTasks(tasks)), [
+  ["t_1", [["t_3", [["t_4", []]]], ["t_2", []]]],
+  ["t_5", []],
+]);
+// A parent outside the list leaves its children at the top level.
+assert.deepEqual(ids(logic.nestTasks(tasks.slice(1, 3))), [["t_3", []], ["t_2", []]]);
+// A cycle never hides tasks.
+assert.deepEqual(ids(logic.nestTasks([{id: "a", parent_id: "b"}, {id: "b", parent_id: "a"}])), [["a", []], ["b", []]]);
+// A self-reference is not a child of itself.
+assert.deepEqual(ids(logic.nestTasks([{id: "a", parent_id: "a"}])), [["a", []]]);
+assert.deepEqual(logic.nestTasks(undefined), []);
+
+const family = logic.taskFamily(tasks, "t_1");
+assert.equal(family.parent, null);
+assert.deepEqual(family.children.map((task) => task.id), ["t_2", "t_3"], "children oldest first");
+assert.equal(logic.taskFamily(tasks, "t_4").parent.id, "t_3");
+assert.equal(logic.taskFamily(tasks, "t_5").parent, null, "missing parent");
+assert.deepEqual(logic.taskFamily(tasks, "gone"), {parent: null, children: []});
+
+assert.deepEqual(logic.childProgress(family.children), {done: 1, total: 2});
+assert.deepEqual(logic.childProgress([]), {done: 0, total: 0});
+assert.deepEqual(logic.childProgress(undefined), {done: 0, total: 0});
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("logic.js test failed: %v\n%s", err, out)
+	}
+}
+
+func TestSubtaskHierarchyIsWired(t *testing.T) {
+	queue := readFrontend(t, "app/views/queue.js")
+	task := readFrontend(t, "app/views/task.js")
+	index := readFrontend(t, "index.html")
+	for _, want := range []string{"GoWorkerLogic.nestTasks(", "GoWorkerLogic.childProgress(", `"queue.subtasks_done"`, `setAttribute("aria-expanded"`} {
+		if !strings.Contains(queue, want) {
+			t.Errorf("queue.js lacks %s", want)
+		}
+	}
+	for _, want := range []string{"GoWorkerLogic.taskFamily(", `t("task.launched_by")`, "renderTaskChildren("} {
+		if !strings.Contains(task, want) {
+			t.Errorf("task.js lacks %s", want)
+		}
+	}
+	for _, id := range []string{`id="task-children"`, `id="task-children-list"`, `id="task-children-progress"`} {
+		if !strings.Contains(index, id) {
+			t.Errorf("index.html lacks %s", id)
+		}
+	}
+}

@@ -99,6 +99,68 @@
     return groups;
   }
 
+  // taskFamily returns the task that launched this one, when the list holds it,
+  // and the tasks this one launched, oldest first.
+  function taskFamily(tasks, id) {
+    const list = tasks ?? [];
+    const task = list.find((item) => item.id === id);
+    const parent = task?.parent_id ? list.find((item) => item.id === task.parent_id) ?? null : null;
+    const children = list.filter((item) => item.parent_id && item.parent_id === id)
+      .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    return { parent, children };
+  }
+
+  // childProgress counts launched tasks that finished successfully.
+  function childProgress(children) {
+    const list = children ?? [];
+    return { done: list.filter((task) => task.status === "succeeded").length, total: list.length };
+  }
+
+  // nestTasks keeps the order of a task list and moves each launched task under
+  // its parent when the parent is in the same list. A task whose parent is
+  // elsewhere, or missing, stays at the top level.
+  function nestTasks(tasks) {
+    const list = tasks ?? [];
+    const present = new Set(list.map((task) => task.id));
+    const children = new Map();
+    for (const task of list) {
+      if (!task.parent_id || task.parent_id === task.id || !present.has(task.parent_id)) continue;
+      if (!children.has(task.parent_id)) children.set(task.parent_id, []);
+      children.get(task.parent_id).push(task);
+    }
+    const nested = new Set([...children.values()].flat().map((task) => task.id));
+    // A cycle would hide every member; keep such tasks at the top level.
+    const rows = [];
+    const placed = new Set();
+    for (const task of list) {
+      if (nested.has(task.id) && present.has(task.parent_id) && !inCycle(task, list)) continue;
+      rows.push({ task, children: [] });
+      placed.add(task.id);
+    }
+    const byId = new Map(rows.map((row) => [row.task.id, row]));
+    const attach = (row) => {
+      for (const child of children.get(row.task.id) ?? []) {
+        if (placed.has(child.id)) continue;
+        placed.add(child.id);
+        const childRow = { task: child, children: [] };
+        row.children.push(childRow);
+        attach(childRow);
+      }
+    };
+    for (const row of byId.values()) attach(row);
+    return rows;
+  }
+
+  function inCycle(task, list) {
+    const byId = new Map(list.map((item) => [item.id, item]));
+    const seen = new Set([task.id]);
+    for (let next = byId.get(task.parent_id); next; next = byId.get(next.parent_id)) {
+      if (seen.has(next.id)) return true;
+      seen.add(next.id);
+    }
+    return false;
+  }
+
   function showFilters(taskCount, project, status) {
     return taskCount > 3 || Boolean(project || status);
   }
@@ -1950,6 +2012,9 @@
     activeSlots,
     chooseTask,
     groupTasks,
+    taskFamily,
+    childProgress,
+    nestTasks,
     showFilters,
     canRequestChanges,
     filterTasks,

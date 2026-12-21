@@ -284,6 +284,11 @@ function renderTask(task, approval) {
     : task.step >= progress.length ? t("task.progress_done", { total: progress.length })
     : t("task.progress", { n: task.step + 1, total: progress.length, kind: taskStepLabel(progress[task.step]) });
   appendField(meta, t("task.step"), stepText);
+  const family = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id);
+  if (task.parent_id) {
+    appendField(meta, t("task.launched_by"), family.parent ? taskLinkButton(family.parent) : element("code", "", task.parent_id));
+  }
+  renderTaskChildren(family.children);
 
   if (Array.isArray(task.steps)) {
     taskSteps.set(task.id, task.steps);
@@ -369,6 +374,31 @@ function renderTask(task, approval) {
     $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
   renderApproval(approval, task);
+}
+
+// taskLinkButton opens another task of the snapshot in the detail panel.
+function taskLinkButton(target) {
+  const button = element("button", "task-link", taskTitle(target));
+  button.type = "button";
+  button.title = target.id;
+  button.onclick = () => selectTask(target.id);
+  return button;
+}
+
+// renderTaskChildren lists the tasks this one launched, with their status and progress.
+function renderTaskChildren(children) {
+  const section = $("task-children");
+  const list = $("task-children-list");
+  list.replaceChildren();
+  section.hidden = children.length === 0;
+  if (!children.length) return;
+  const progress = GoWorkerLogic.childProgress(children);
+  $("task-children-progress").textContent = tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) });
+  for (const child of children) {
+    const item = element("li", "task-child");
+    item.append(badge(child.status, child.handled === true), taskLinkButton(child), element("code", "", child.id));
+    list.append(item);
+  }
 }
 
 // inputLabelText names a workflow input for people: the catalog knows the usual keys, the rest is made readable.

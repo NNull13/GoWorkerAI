@@ -39,6 +39,10 @@ type task struct {
 	Steps        []client.TaskStep `json:"steps,omitempty"`
 	Deduplicated bool              `json:"deduplicated"`
 	Handled      bool              `json:"handled"`
+	// Source is who admitted the task (operator, agent, or recovery) and
+	// ParentID the task that launched it, so the app can nest subtasks.
+	Source   string `json:"source,omitempty"`
+	ParentID string `json:"parent_id,omitempty"`
 }
 
 type approval struct {

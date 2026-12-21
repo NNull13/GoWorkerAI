@@ -19,6 +19,8 @@ func viewTask(t client.Task) task {
 		Steps:        t.Steps,
 		Deduplicated: t.Deduplicated,
 		Handled:      t.Handled,
+		Source:       t.Source,
+		ParentID:     t.ParentID,
 	}
 }
 

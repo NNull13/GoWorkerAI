@@ -79,10 +79,16 @@ function renderQueue(tasks, approvals) {
   }
 }
 
+// Subtasks a person folded away in the Work list, by parent task ID.
+const collapsedParents = new Set();
+
 function renderTaskList(list, tasks, ages = new Map()) {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   list.replaceChildren();
-  const buttons = tasks.map((task) => {
+  const allTasks = currentSnapshot?.tasks ?? tasks;
+  const shown = [];
+  const renderRow = (row, into) => {
+    const task = row.task;
     const item = element("li");
     const button = element("button", "task-button");
     button.type = "button";
@@ -93,12 +99,46 @@ function renderTaskList(list, tasks, ages = new Map()) {
       ? t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ages.get(task.id), formatNumber, formatDecimal) })
       : task.project;
     button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", project));
+    const family = GoWorkerLogic.taskFamily(allTasks, task.id);
+    if (family.children.length) {
+      const progress = GoWorkerLogic.childProgress(family.children);
+      button.append(element("span", "queue-subtasks", tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) })));
+    }
+    // A subtask shown away from its parent says where it came from.
+    if (task.parent_id && into === list && family.parent) {
+      button.append(element("span", "queue-parent", t("queue.launched_by", { title: taskTitle(family.parent) })));
+    }
     item.append(button);
-    list.append(item);
-    return button;
-  });
-  buttons.forEach((button, index) => {
-    button.onclick = () => selectTask(tasks[index].id);
+    shown.push({ button, task });
+    if (row.children.length) {
+      const collapsed = collapsedParents.has(task.id);
+      const toggle = element("button", "subtask-toggle", collapsed
+        ? tn("queue.subtasks_show", { count: row.children.length })
+        : t("queue.subtasks_hide"));
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      toggle.onclick = () => {
+        if (collapsedParents.has(task.id)) collapsedParents.delete(task.id);
+        else collapsedParents.add(task.id);
+        queueKey = "";
+        renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+        list.querySelector(`.subtask-toggle[data-parent="${CSS.escape(task.id)}"]`)?.focus();
+      };
+      toggle.dataset.parent = task.id;
+      item.append(toggle);
+      if (!collapsed) {
+        const nested = element("ol", "subtask-list");
+        nested.setAttribute("aria-label", t("queue.subtasks_of", { title: taskTitle(task) }));
+        for (const child of row.children) renderRow(child, nested);
+        item.append(nested);
+      }
+    }
+    into.append(item);
+  };
+  for (const row of GoWorkerLogic.nestTasks(tasks)) renderRow(row, list);
+  const buttons = shown.map((entry) => entry.button);
+  shown.forEach(({ button, task }, index) => {
+    button.onclick = () => selectTask(task.id);
     button.onkeydown = (event) => {
       let destination;
       switch (event.key) {
@@ -110,7 +150,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
       }
       event.preventDefault();
       buttons[destination].focus();
-      selectTask(tasks[destination].id);
+      selectTask(shown[destination].task.id);
     };
     if (button.dataset.task === focused) button.focus({preventScroll: true});
   });
