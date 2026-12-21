@@ -588,6 +588,16 @@ func (a *checkFixAgent) Run(ctx context.Context, step agents.Step, sink func(age
 
 func startCheckFixTask(t *testing.T, agent *checkFixAgent, attempts int, secondApproval bool) (*Hub, storage.Store, tasks.Task) {
 	t.Helper()
+	cfg := strings.Replace(runConfig, `"profile":"agent"`, fmt.Sprintf(`"profile":"agent","max_fix_attempts":%d`, attempts), 1)
+	if secondApproval {
+		marker := `{"id":"review","type":"approval","of":["implement","verify"]}`
+		cfg = strings.Replace(cfg, marker, marker+`,{"id":"second","type":"approval","of":["verify"]}`, 1)
+	}
+	return startCheckFixManifest(t, agent, cfg)
+}
+
+func startCheckFixManifest(t *testing.T, agent *checkFixAgent, cfg string) (*Hub, storage.Store, tasks.Task) {
+	t.Helper()
 	db := openTestStore(t)
 	h := New(Deps{
 		Store: db, Workspace: checkFixWorkspace{}, StateDir: t.TempDir(), Specs: testAdapters(),
@@ -603,12 +613,7 @@ func startCheckFixTask(t *testing.T, agent *checkFixAgent, attempts int, secondA
 		},
 	})
 	startHub(t, h)
-	cfg := strings.Replace(runConfig, `"profile":"agent"`, fmt.Sprintf(`"profile":"agent","max_fix_attempts":%d`, attempts), 1)
 	cfg = strings.Replace(cfg, `"fake-check"`, `"/bin/sh","-c","printf '%04096d\n' 0; printf 'check: '; cat result; test \"$(cat result)\" = fixed"`, 1)
-	if secondApproval {
-		marker := `{"id":"review","type":"approval","of":["implement","verify"]}`
-		cfg = strings.Replace(cfg, marker, marker+`,{"id":"second","type":"approval","of":["verify"]}`, 1)
-	}
 	if _, err := h.Publish(t.Context(), []byte(cfg), "none", false); err != nil {
 		t.Fatal(err)
 	}
@@ -617,6 +622,46 @@ func startCheckFixTask(t *testing.T, agent *checkFixAgent, attempts int, secondA
 		t.Fatal(err)
 	}
 	return h, db, task
+}
+
+func TestImplicitCheckRepairsAndReachesApproval(t *testing.T) {
+	const config = `{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo","check":{"argv":["fake-check"]}}},
+		"profiles":{"agent":{"adapter":"fake","access":"edit"}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[
+			{"id":"implement","type":"agent","profile":"agent","check":true,"max_fix_attempts":1},
+			{"id":"review","type":"approval","of":["implement"]}
+		]}}
+	}`
+	_, db, task := startCheckFixManifest(t, &checkFixAgent{fix: "fixed"}, config)
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	var subject tasks.Subject[workflows.StepEvidence]
+	if err := json.Unmarshal(soleApproval(t, db).Subject, &subject); err != nil {
+		t.Fatal(err)
+	}
+	wantSteps := []string{"implement", "implement.check", "implement", "implement.check"}
+	wantOutput := []string{"agent: broken", "check: broken", "agent: fixed", "check: fixed"}
+	if len(subject.Evidence) != len(wantSteps) {
+		t.Fatalf("evidence = %+v", subject.Evidence)
+	}
+	for i, step := range subject.Evidence {
+		if step.Step != wantSteps[i] || !strings.Contains(step.Output, wantOutput[i]) {
+			t.Fatalf("evidence[%d] = %+v", i, step)
+		}
+	}
+}
+
+func TestRoleStepExecutionFailsBeforeResolvingProfile(t *testing.T) {
+	h := New(Deps{NewAgent: func(string, agents.Options) (agents.Agent, error) {
+		t.Fatal("role step reached adapter creation")
+		return nil, nil
+	}})
+	step := workflows.Step{ID: "implement", Kind: workflows.StepAgent, Role: "editor"}
+	_, err := h.executeStep(t.Context(), workflows.Catalog{}, workflows.Project{}, tasks.Task{}, step, "", "", "", nil, nil, 0, nil, "")
+	if err == nil || err.Error() != `step implement: role-based execution is not supported yet (role "editor")` {
+		t.Fatalf("role step error = %v", err)
+	}
 }
 
 func TestCheckFixLoopReachesApprovalWithOrderedEvidence(t *testing.T) {

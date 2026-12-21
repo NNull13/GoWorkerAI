@@ -221,6 +221,9 @@ func (s *Hub) recordStepObservation(ctx context.Context, task tasks.Task, kind t
 }
 
 func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, failure *checkFailure, feedback string) (workflows.StepEvidence, error) {
+	if step.Kind == workflows.StepAgent && step.Role != "" {
+		return workflows.StepEvidence{}, fmt.Errorf("step %s: role-based execution is not supported yet (role %q)", step.ID, step.Role)
+	}
 	stepArtifacts := artifacts
 	if fixAttempt > 0 {
 		// A separate directory keeps retries from overwriting the original artifacts

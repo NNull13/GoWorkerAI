@@ -30,7 +30,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `max_slots` | no | Global dispatch slot limit, from 1 to 64. Defaults to 1. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
-| `team` | no | Optional map from member name to `{profile, role, description}`. Informational only; not part of workflow authority. |
+| `team` | no | Optional map from member name to `{profile, role, description, max_parallel}`. A non-empty team needs a member with a configured `task.submit` grant. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `approvals` | no | `timeout` for pending approvals. Default: `24h`. |
 
@@ -86,7 +86,7 @@ The profile calls `goworker agent task submit --workflow W --inputs <json>` or `
 
 - `workflows` is only valid on `task.submit`. It lists 1 to 16 unique, existing workflows.
 - Every listed workflow must end with an approval step, so each launched task stops for a person before it is delivered.
-- No listed workflow may run an agent step whose profile holds the `task.submit` grant, so launched tasks cannot launch tasks themselves.
+- A listed workflow may only reference profiles and role members without the `task.submit` grant, so launched tasks cannot launch tasks themselves.
 - `input_schema` cannot be combined with `workflows`.
 - `max_children` limits how many tasks one parent may launch, from 1 to 20. It defaults to 3 and requires `workflows`.
 - An identical submission from the same parent (same workflow and inputs) returns the existing child with `deduplicated: true`, before the limit is counted, so a retried call never queues a duplicate.
@@ -199,15 +199,21 @@ The macOS sandbox restricts writes to the workspace (except in `read_only`), a p
 
 ### Team
 
-The optional `team` section maps a member name to a profile, a role, and a short single-line description. It is stored in the revision snapshot so operators and the desktop app can inspect the roster with `goworker team` and `GET /team`, and it is not part of any workflow's authority hash (it describes members and grants nothing).
+The optional `team` section maps member names to profiles and roles. The revision snapshot stores the roster for `goworker team` and `GET /team`. Team membership grants no permissions and is outside the workflow authority hash.
 
 - Member names must match `^[a-z][a-z0-9-]{0,31}$`.
 - `profile` must reference a profile defined in `profiles`. Two members may share the same profile.
 - `role` must be 1 to 64 characters on a single line.
 - `description` must be 1 to 200 characters on a single line.
+- `max_parallel` accepts integers from 1 through 8 and defaults to 1. The catalog records the value for future member-level dispatch.
+- A non-empty team needs at least one member whose profile grants the `task.submit` hub tool with a non-empty `workflows` list. See [Launching tasks from an agent](#launching-tasks-from-an-agent).
 
 ```yaml
 team:
+  pilot:
+    profile: coordinator
+    role: Coordinator
+    description: Queues child workflows.
   ada:
     profile: senior-dev
     role: Engineer
@@ -216,6 +222,7 @@ team:
     profile: reviewer
     role: Reviewer
     description: Reviews diffs and test evidence.
+    max_parallel: 2
 ```
 
 Limits to know: Codex and the Claude Code command sandbox confine writes and network, not reads, so a command may read files outside the workspace. Codex reads your `~/.codex/config.toml`, even though the daemon clears the environment, and MCP servers configured there join the run; this release cannot remove them (`-c mcp_servers={}` drops only some, and `--ignore-user-config` leaves account-level connectors), so keep sensitive MCP servers out of the Codex configuration that GoWorkerAI uses.
@@ -232,11 +239,15 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, `profile`, optional `prompt`, `from`, `context`, `output`, and `max_fix_attempts` | Runs the profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
+| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, and `max_fix_attempts` | Runs the configured profile's adapter in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. Role-based execution is pending. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
-`max_fix_attempts` accepts an integer from 1 through 5 on an agent step immediately followed by a check step. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output, then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
+`check: true` inserts a check step immediately after the agent step when the manifest is loaded. The inserted ID is the agent ID followed by `.check` and must be valid and unique in the workflow. Each approval's `of` list automatically includes the inserted check immediately after any reference to the agent step. The agent profile or every member of the agent role must have `edit` or `edit_and_run` access, every workflow project must configure `check.argv`, and the next declared step cannot be an explicit check. The default is `false`.
+
+`max_fix_attempts` accepts an integer from 1 through 5 on an agent step with `check: true` or an immediately following explicit check. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output, then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
+
+`role` matches the role of one or more team members exactly. On a role step, `cross_provider: true` requires an earlier edit-capable agent step. For each member of that step's role, or its fixed profile, the reviewer role must have at least one member on a different adapter. Validation uses the nearest earlier agent step with an edit-capable profile or member. The hub returns an error if execution reaches a role step.
 
 ### Agent step context
 
@@ -266,7 +277,7 @@ An approval can end in three ways: approve, reject, or request changes. Requesti
 
 `max_revisions` accepts an integer from 1 through 5 on an approval step. Omit it to allow 2. A request beyond the limit fails with `REVISION_LIMIT` and leaves the approval pending, so it can still be approved or rejected. An explicit `max_revisions` is part of the workflow authority, like `max_fix_attempts`. A workflow needs an agent step before the approval to accept change requests.
 
-`revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes, instead of the last agent step before the approval. Use it when a read-only reviewer step sits between the implementation and the approval: the implementer receives the feedback, then every following step (check, reviewer, and so on) runs again in order before a new approval opens. The named step must be an agent step declared before the approval whose profile allows edits (`edit` or `edit_and_run`). The field is part of the workflow authority; omitting it leaves the authority unchanged. The step continues a stored provider session only when that session belongs to the same profile.
+`revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes, instead of the last agent step before the approval. Use it when a read-only reviewer step sits between the implementation and the approval: the implementer receives the feedback, then every following step (check, reviewer, and so on) runs again in order before a new approval opens. The named step must be an agent step declared before the approval. Its profile or every member of its role must allow edits (`edit` or `edit_and_run`). The field is part of the workflow authority; omitting it leaves the authority unchanged. The step continues a stored provider session only when that session belongs to the same profile.
 
 ### Input definitions
 

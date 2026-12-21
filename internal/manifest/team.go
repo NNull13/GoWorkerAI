@@ -2,9 +2,12 @@ package manifest
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 const (
@@ -18,6 +21,7 @@ var teamNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 func (c configDTO) validateTeam(errs *Errors) {
 	checkEntries(errs, "team", len(c.Team))
+	hasSubmitter := false
 	for _, name := range sortedKeys(c.Team) {
 		path := joinPath("team", name)
 		if !teamNamePattern.MatchString(name) {
@@ -31,9 +35,36 @@ func (c configDTO) validateTeam(errs *Errors) {
 		case !hasKey(c.Profiles, member.Profile):
 			errs.add(CodeUnknownProfile, profilePath, "unknown profile %q", member.Profile)
 		}
+		hasSubmitter = hasSubmitter || slices.Contains(c.Profiles[member.Profile].Tools, workflows.TaskSubmitTool)
 		checkTeamText(errs, joinPath(path, "role"), member.Role, MaxTeamRoleChars)
 		checkTeamText(errs, joinPath(path, "description"), member.Description, MaxTeamDescriptionChars)
+		if limit := member.MaxParallel; limit != nil && (*limit < 1 || *limit > 8) {
+			errs.add(CodeInvalidValue, joinPath(path, "max_parallel"), "max_parallel must be from 1 to 8")
+		}
 	}
+	if len(c.Team) > 0 && (!hasSubmitter || !slices.ContainsFunc(c.Tools, func(tool Tool) bool {
+		return tool.Kind == "hub" && tool.Name == workflows.TaskSubmitTool && len(tool.Workflows) > 0
+	})) {
+		errs.add(CodeRequired, "team", "team needs a member whose profile grants task.submit with workflows")
+	}
+}
+
+type stepCandidate struct {
+	member  string
+	profile string
+}
+
+func (c configDTO) stepCandidates(s Step) []stepCandidate {
+	if s.Role == "" {
+		return []stepCandidate{{profile: s.Profile}}
+	}
+	var candidates []stepCandidate
+	for _, name := range sortedKeys(c.Team) {
+		if member := c.Team[name]; member.Role == s.Role {
+			candidates = append(candidates, stepCandidate{member: name, profile: member.Profile})
+		}
+	}
+	return candidates
 }
 
 func hasKey[M ~map[K]V, K comparable, V any](m M, key K) bool {

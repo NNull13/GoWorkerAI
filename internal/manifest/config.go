@@ -91,11 +91,11 @@ type configDTO struct {
 }
 
 // TeamMember describes a named member of the team roster mapped to a profile.
-// It is informational only and is not part of workflow authority.
 type TeamMember struct {
 	Profile     string `json:"profile" yaml:"profile"`
 	Role        string `json:"role" yaml:"role"`
 	Description string `json:"description" yaml:"description"`
+	MaxParallel *int   `json:"max_parallel,omitempty" yaml:"max_parallel,omitempty"`
 }
 
 // Skill stores either an operator path or materialized snapshot files.
@@ -195,17 +195,20 @@ type Input struct {
 
 // Step is one stage of a workflow.
 //
-// Agent steps need Profile and may set Prompt, From (earlier steps whose
-// handoff they receive), and MaxFixAttempts. Check steps run the project check command.
+// Agent steps need a Profile or Role and may set Prompt, From (earlier steps
+// whose handoff they receive), and MaxFixAttempts. Check steps run the project check command.
 // Approval steps need Of, the earlier steps whose evidence is reviewed.
 type Step struct {
-	FreshSession *bool    `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
-	ID           string   `json:"id" yaml:"id"`
-	Type         string   `json:"type" yaml:"type"`
-	Profile      string   `json:"profile,omitempty" yaml:"profile,omitempty"`
-	Prompt       string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
-	From         []string `json:"from,omitempty" yaml:"from,omitempty"`
-	Of           []string `json:"of,omitempty" yaml:"of,omitempty"`
+	FreshSession  *bool    `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
+	ID            string   `json:"id" yaml:"id"`
+	Type          string   `json:"type" yaml:"type"`
+	Profile       string   `json:"profile,omitempty" yaml:"profile,omitempty"`
+	Role          string   `json:"role,omitempty" yaml:"role,omitempty"`
+	CrossProvider *bool    `json:"cross_provider,omitempty" yaml:"cross_provider,omitempty"`
+	Check         *bool    `json:"check,omitempty" yaml:"check,omitempty"`
+	Prompt        string   `json:"prompt,omitempty" yaml:"prompt,omitempty"`
+	From          []string `json:"from,omitempty" yaml:"from,omitempty"`
+	Of            []string `json:"of,omitempty" yaml:"of,omitempty"`
 	// Context guides repository exploration and prior evidence rendering.
 	Context *StepContext `json:"context,omitempty" yaml:"context,omitempty"`
 	// Output declares the typed handoff an agent step returns to later steps.
@@ -370,6 +373,12 @@ func (c configDTO) normalized() configDTO {
 	}
 	if len(c.Team) > 0 {
 		n.Team = maps.Clone(c.Team)
+		for name, member := range n.Team {
+			if member.MaxParallel != nil {
+				member.MaxParallel = new(*member.MaxParallel)
+				n.Team[name] = member
+			}
+		}
 	}
 	if len(c.Workflows) > 0 {
 		n.Workflows = make(map[string]Workflow, len(c.Workflows))
@@ -450,6 +459,12 @@ func (w Workflow) normalized() Workflow {
 			}
 			if s.FreshSession != nil {
 				s.FreshSession = new(*s.FreshSession)
+			}
+			if s.Check != nil {
+				s.Check = new(*s.Check)
+			}
+			if s.CrossProvider != nil {
+				s.CrossProvider = new(*s.CrossProvider)
 			}
 			if s.MaxFixAttempts != nil {
 				s.MaxFixAttempts = new(*s.MaxFixAttempts)

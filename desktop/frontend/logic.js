@@ -15,6 +15,8 @@
 
   function stepProgress(steps, stepIndex, status) {
     if (!Array.isArray(steps) || !Number.isInteger(stepIndex) || stepIndex < 0) return [];
+    steps = steps.flatMap((step) => step.type === "agent" && step.check === true
+      ? [step, {id: `${step.id}.check`, type: "check"}] : [step]);
     // A finished task points one past its last step.
     if (stepIndex >= steps.length && !(status === "succeeded" && stepIndex === steps.length)) return [];
     return steps.map((step, index) => ({

@@ -205,8 +205,14 @@ func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
 			errs.add(CodeInvalidValue, wp, "workflow %q must end with an approval step", id)
 		}
 		for _, s := range w.Steps {
-			if s.Type == StepAgent && slices.Contains(c.Profiles[s.Profile].Tools, workflows.TaskSubmitTool) {
-				errs.add(CodeConflict, wp, "workflow %q step %q runs profile %q, which holds the task.submit grant", id, s.ID, s.Profile)
+			if s.Type != StepAgent {
+				continue
+			}
+			candidates := c.stepCandidates(s)
+			if i := slices.IndexFunc(candidates, func(candidate stepCandidate) bool {
+				return slices.Contains(c.Profiles[candidate.profile].Tools, workflows.TaskSubmitTool)
+			}); i >= 0 {
+				errs.add(CodeConflict, wp, "workflow %q step %q runs profile %q, which holds the task.submit grant", id, s.ID, candidates[i].profile)
 				break
 			}
 		}

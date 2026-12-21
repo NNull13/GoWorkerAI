@@ -106,6 +106,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 			Profile:     m.Profile,
 			Role:        m.Role,
 			Description: m.Description,
+			MaxParallel: dispatchLimit(m.MaxParallel),
 		}
 	}
 	return cat, nil
@@ -140,14 +141,28 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 			Enum:     cloneStrings(in.Enum),
 		})
 	}
+	implicitChecks := make(map[string]string)
+	for _, s := range w.Steps {
+		if s.hasImplicitCheck() {
+			implicitChecks[s.ID] = s.ID + implicitCheckSuffix
+		}
+	}
 	for _, s := range w.Steps {
 		step := workflows.Step{
-			ID:      s.ID,
-			Kind:    workflows.StepKind(s.Type),
-			Profile: s.Profile,
-			Prompt:  s.Prompt,
-			From:    cloneStrings(s.From),
-			Of:      cloneStrings(s.Of),
+			ID:            s.ID,
+			Kind:          workflows.StepKind(s.Type),
+			Profile:       s.Profile,
+			Role:          s.Role,
+			CrossProvider: s.CrossProvider != nil && *s.CrossProvider,
+			Check:         s.hasImplicitCheck(),
+			Prompt:        s.Prompt,
+			From:          cloneStrings(s.From),
+		}
+		for _, ref := range s.Of {
+			step.Of = append(step.Of, ref)
+			if checkID, ok := implicitChecks[ref]; ok {
+				step.Of = append(step.Of, checkID)
+			}
 		}
 		step.CompletionStatus = s.Type == StepAgent && profiles[s.Profile].MaxContinues > 0
 		if s.FreshSession != nil {
@@ -181,8 +196,17 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		}
 		step.Revise = s.Revise
 		out.Steps = append(out.Steps, step)
+		if step.Check {
+			out.Steps = append(out.Steps, workflows.Step{ID: implicitChecks[s.ID], Kind: workflows.StepCheck})
+		}
 	}
 	return out
+}
+
+const implicitCheckSuffix = ".check"
+
+func (s Step) hasImplicitCheck() bool {
+	return s.Type == StepAgent && s.Check != nil && *s.Check
 }
 
 func parseDuration(path, s string, def time.Duration) (time.Duration, error) {

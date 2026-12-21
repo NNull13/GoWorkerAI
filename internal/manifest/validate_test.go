@@ -3,6 +3,8 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -24,4 +26,139 @@ func TestValidateDispatchLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateImplicitCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name, field, code, message string
+		edit                       func(*Workflow)
+	}{
+		{"valid", "", "", "", func(*Workflow) {}},
+		{"read-only profile", "steps[0].check", CodeInvalidValue, "access", func(w *Workflow) {
+			w.Steps[0].Profile = "fake"
+		}},
+		{"missing project command", "steps[0].check", CodeRequired, `project "docs" has no check command`, func(w *Workflow) {
+			w.Projects = append(w.Projects, "docs")
+		}},
+		{"next explicit check", "steps[0].check", CodeConflict, "explicit check", func(w *Workflow) {
+			w.Steps[1] = Step{ID: "summarize", Type: StepCheck}
+		}},
+		{"overlong id", "steps[0].check", CodeInvalidID, "must match", func(w *Workflow) {
+			w.Steps[0].ID = strings.Repeat("x", 59)
+			w.Steps[2].Of[0] = w.Steps[0].ID
+		}},
+		{"id collision", "steps[0].check", CodeDuplicateStep, `"implement.check"`, func(w *Workflow) {
+			w.Steps[1].ID = "implement.check"
+		}},
+		{"approval check", "steps[2].check", CodeInvalidValue, "not allowed", func(w *Workflow) {
+			w.Steps[2].Check = new(true)
+		}},
+		{"false with retries", "steps[0].max_fix_attempts", CodeInvalidValue, "max_fix_attempts", func(w *Workflow) {
+			w.Steps[0].Check = new(false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := validConfig()
+			editProfile(&c, "dev", func(p *Profile) { p.Access = AccessEditAndRun })
+			editWorkflow(&c, func(w *Workflow) {
+				w.Steps = slices.Delete(w.Steps, 1, 2)
+				w.Steps[0].Check = new(true)
+				w.Steps[0].MaxFixAttempts = new(2)
+				w.Steps[1].From = nil
+				w.Steps[2].Of = []string{"implement"}
+				tc.edit(w)
+			})
+			err := c.Validate(testAdapters)
+			if tc.code == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			requireManifestProblem(t, err, "workflows.fix."+tc.field, tc.code, tc.message)
+		})
+	}
+}
+
+func requireManifestProblem(t *testing.T, err error, path, code, message string) {
+	t.Helper()
+	if problems, ok := err.(Errors); ok {
+		for _, problem := range problems {
+			if problem.Path == path && problem.Code == code && strings.Contains(problem.Message, message) {
+				return
+			}
+		}
+	}
+	t.Fatalf("error = %v, want %s at %s containing %q", err, code, path, message)
+}
+
+const teamRoleManifest = `{
+  "apiVersion":"goworker/v1",
+  "projects":{"app":{"root":"/work/app","check":{"argv":["go","test","./..."]}}},
+  "tools":[{"name":"task.submit","kind":"hub","workflows":["fix"]}],
+  "profiles":{
+    "coord":{"adapter":"fake","tools":["task.submit"]},
+    "codex-edit":{"adapter":"codex","access":"edit_and_run"},
+    "fake-edit":{"adapter":"fake","access":"edit"},
+    "codex-read":{"adapter":"codex"},
+    "fake-read":{"adapter":"fake"}
+  },
+  "team":{
+    "pilot":{"profile":"coord","role":"coordinator","description":"Queues work."},
+    "ada":{"profile":"codex-edit","role":"editor","description":"Edits."},
+    "grace":{"profile":"fake-edit","role":"editor","description":"Edits."},
+    "lin":{"profile":"codex-read","role":"reviewer","description":"Reviews."},
+    "sam":{"profile":"fake-read","role":"reviewer","description":"Reviews."}
+  },
+  "workflows":{"fix":{"projects":["app"],"steps":[
+    {"id":"implement","type":"agent","role":"editor","check":true,"max_fix_attempts":2},
+    {"id":"audit","type":"agent","role":"reviewer","cross_provider":true},
+    {"id":"gate","type":"approval","of":["implement","audit"],"revise":"implement"}
+  ]}}
+}`
+
+func TestValidateRoleSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name, old, new, path, code, message string
+	}{
+		{"valid", "", "", "", "", ""},
+		{"unknown role", `"role":"editor","check"`, `"role":"missing","check"`, "workflows.fix.steps[0].role", CodeInvalidValue, "unknown team role"},
+		{"both profile and role", `"role":"editor","check"`, `"role":"editor","profile":"codex-edit","check"`, "workflows.fix.steps[0].role", CodeConflict, "mutually exclusive"},
+		{"neither profile nor role", `,"role":"editor","check":true,"max_fix_attempts":2`, "", "workflows.fix.steps[0].profile", CodeRequired, "exactly one"},
+		{"role on approval", `"type":"approval"`, `"type":"approval","role":"editor"`, "workflows.fix.steps[2].role", CodeInvalidValue, "not allowed"},
+		{"cross-provider on approval", `"type":"approval"`, `"type":"approval","cross_provider":false`, "workflows.fix.steps[2].cross_provider", CodeInvalidValue, "not allowed"},
+		{"cross-provider without role", `"type":"agent","role":"reviewer"`, `"type":"agent","profile":"codex-read"`, "workflows.fix.steps[1].cross_provider", CodeInvalidValue, "requires a role"},
+		{"no earlier editor", `"role":"editor","check":true,"max_fix_attempts":2`, `"profile":"fake-read"`, "workflows.fix.steps[1].cross_provider", CodeInvalidValue, "earlier edit-capable"},
+		{"one editor has no reviewer", `"profile":"fake-read","role":"reviewer"`, `"profile":"codex-read","role":"reviewer"`, "workflows.fix.steps[1].cross_provider", CodeInvalidValue, `no cross-provider reviewer for member "ada"`},
+		{"check requires every member to edit", `"profile":"fake-edit","role":"editor"`, `"profile":"fake-read","role":"editor"`, "workflows.fix.steps[0].check", CodeInvalidValue, `member "grace"`},
+		{"revise requires every member to edit", `"profile":"fake-edit","role":"editor"`, `"profile":"fake-read","role":"editor"`, "workflows.fix.steps[2].revise", CodeInvalidValue, `member "grace"`},
+		{"nested submit grant via role", `"profile":"fake-edit","role":"editor"`, `"profile":"coord","role":"editor"`, "tools[0].workflows[0]", CodeConflict, `profile "coord"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := strings.Replace(teamRoleManifest, tc.old, tc.new, 1)
+			cat, _, err := ParseSnapshot([]byte(data), testAdapters)
+			if tc.code != "" {
+				requireManifestProblem(t, err, tc.path, tc.code, tc.message)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			steps := cat.Workflows["fix"].Steps
+			if len(steps) != 4 || steps[0].Role != "editor" || steps[0].Profile != "" ||
+				steps[2].Role != "reviewer" || !steps[2].CrossProvider || steps[3].Revise != "implement" {
+				t.Fatalf("steps = %+v", steps)
+			}
+		})
+	}
+}
+
+func TestValidateCrossProviderFromFixedProfile(t *testing.T) {
+	data := strings.Replace(teamRoleManifest, `"type":"agent","role":"editor"`, `"type":"agent","profile":"codex-edit"`, 1)
+	if _, err := Parse([]byte(data), testAdapters); err != nil {
+		t.Fatal(err)
+	}
+	data = strings.Replace(data, `"profile":"fake-read","role":"reviewer"`, `"profile":"codex-read","role":"reviewer"`, 1)
+	_, err := Parse([]byte(data), testAdapters)
+	requireManifestProblem(t, err, "workflows.fix.steps[1].cross_provider", CodeInvalidValue, `no cross-provider reviewer for profile "codex-edit"`)
 }

@@ -12,12 +12,13 @@ func TestTeamValidAndSharedProfile(t *testing.T) {
 	data := []byte(`{
 		"apiVersion": "goworker/v1",
 		"projects": {"app": {"root": "/work/app"}},
-		"profiles": {"dev": {"adapter": "fake", "access": "edit"}},
+		"tools": [{"name":"task.submit","kind":"hub","workflows":["wf"]}],
+		"profiles": {"dev": {"adapter": "fake", "access": "edit", "tools": ["task.submit"]}, "worker": {"adapter": "fake"}},
 		"team": {
 			"ada": {"profile": "dev", "role": "Engineer", "description": "Builds features."},
-			"grace": {"profile": "dev", "role": "Reviewer", "description": "Checks changes."}
+			"grace": {"profile": "dev", "role": "Reviewer", "description": "Checks changes.", "max_parallel": 8}
 		},
-		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "dev"}]}}
+		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "worker"}, {"id": "gate", "type": "approval", "of": ["s1"]}]}}
 	}`)
 	cat, snap, err := ParseSnapshot(data, testAdapters)
 	if err != nil {
@@ -28,6 +29,9 @@ func TestTeamValidAndSharedProfile(t *testing.T) {
 	}
 	if cat.Team["ada"].Profile != "dev" || cat.Team["grace"].Profile != "dev" {
 		t.Fatalf("expected shared profile dev, got %+v", cat.Team)
+	}
+	if cat.Team["ada"].MaxParallel != 1 || cat.Team["grace"].MaxParallel != 8 {
+		t.Fatalf("parallel limits = %+v", cat.Team)
 	}
 	if !bytes.Contains(snap, []byte(`"team"`)) || !bytes.Contains(snap, []byte(`"ada"`)) {
 		t.Fatalf("snapshot missing team section: %s", snap)
@@ -127,17 +131,19 @@ func TestTeamDoesNotChangeAuthorityHash(t *testing.T) {
 	beforeJSON := []byte(`{
 		"apiVersion": "goworker/v1",
 		"projects": {"app": {"root": "/work/app"}},
-		"profiles": {"dev": {"adapter": "fake", "access": "read_only"}},
-		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "dev"}]}}
+		"tools": [{"name":"task.submit","kind":"hub","workflows":["wf"]}],
+		"profiles": {"dev": {"adapter": "fake"}, "coord": {"adapter": "fake", "tools":["task.submit"]}},
+		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "dev"}, {"id": "gate", "type": "approval", "of": ["s1"]}]}}
 	}`)
 	afterJSON := []byte(`{
 		"apiVersion": "goworker/v1",
 		"projects": {"app": {"root": "/work/app"}},
-		"profiles": {"dev": {"adapter": "fake", "access": "read_only"}},
+		"tools": [{"name":"task.submit","kind":"hub","workflows":["wf"]}],
+		"profiles": {"dev": {"adapter": "fake"}, "coord": {"adapter": "fake", "tools":["task.submit"]}},
 		"team": {
-			"ada": {"profile": "dev", "role": "Engineer", "description": "Implements changes."}
+			"ada": {"profile": "coord", "role": "Coordinator", "description": "Queues work.", "max_parallel": 2}
 		},
-		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "dev"}]}}
+		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "dev"}, {"id": "gate", "type": "approval", "of": ["s1"]}]}}
 	}`)
 	before, err := Parse(beforeJSON, testAdapters)
 	if err != nil {
@@ -160,5 +166,33 @@ func TestTeamDoesNotChangeAuthorityHash(t *testing.T) {
 	}
 	if changes := workflows.AuthorityChanges(before, after); len(changes) != 0 {
 		t.Fatalf("authority changes = %v, want empty", changes)
+	}
+}
+
+func TestTeamRequiresMemberWithConfiguredSubmitGrant(t *testing.T) {
+	for _, tc := range []struct{ name, old, new string }{
+		{"grant belongs to a nonmember", `"profile":"coord","role":"coordinator"`, `"profile":"fake-read","role":"coordinator"`},
+		{"allowlist omitted", `,"workflows":["fix"]`, ""},
+		{"allowlist empty", `"workflows":["fix"]`, `"workflows":[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(strings.Replace(teamRoleManifest, tc.old, tc.new, 1)), testAdapters)
+			requireManifestProblem(t, err, "team", CodeRequired, "task.submit with workflows")
+		})
+	}
+}
+
+func TestTeamMemberParallelLimit(t *testing.T) {
+	for _, limit := range []string{"-1", "0", "9", "1.5"} {
+		t.Run(limit, func(t *testing.T) {
+			data := strings.Replace(teamRoleManifest, `"description":"Queues work."`,
+				`"description":"Queues work.","max_parallel":`+limit, 1)
+			_, err := Parse([]byte(data), testAdapters)
+			code, message := CodeInvalidValue, "from 1 to 8"
+			if limit == "1.5" {
+				code, message = CodeInvalidType, "integer"
+			}
+			requireManifestProblem(t, err, "team.pilot.max_parallel", code, message)
+		})
 	}
 }
