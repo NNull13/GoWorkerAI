@@ -258,19 +258,22 @@ type Approvals struct {
 	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 }
 
-// Parse validates a JSON snapshot and returns its normalized workflow catalog.
-// It reads only the snapshot bytes, which must already embed the instructions.
+// Parse validates a stored JSON snapshot and returns its normalized workflow
+// catalog. It reads only the snapshot bytes, which must already embed the
+// instructions. It checks integrity but not the rules that constrain only new
+// publications, so a revision accepted when it was published stays loadable.
 func Parse(data []byte, adapters Adapters) (workflows.Catalog, error) {
-	c, err := parse(data, adapters)
+	c, err := parse(data, adapters, false)
 	if err != nil {
 		return workflows.Catalog{}, err
 	}
 	return c.Catalog()
 }
 
-// ParseSnapshot returns the catalog and canonical bytes for publication.
+// ParseSnapshot returns the catalog and canonical bytes for publication. It
+// enforces the publication rules that Parse leaves out.
 func ParseSnapshot(data []byte, adapters Adapters) (workflows.Catalog, []byte, error) {
-	c, err := parse(data, adapters)
+	c, err := parse(data, adapters, true)
 	if err != nil {
 		return workflows.Catalog{}, nil, err
 	}
@@ -282,7 +285,7 @@ func ParseSnapshot(data []byte, adapters Adapters) (workflows.Catalog, []byte, e
 	return cat, snapshot, err
 }
 
-func parse(data []byte, adapters Adapters) (configDTO, error) {
+func parse(data []byte, adapters Adapters, publishing bool) (configDTO, error) {
 	if len(data) > MaxSnapshotBytes {
 		return configDTO{}, newErrors(CodeTooLarge, "", "snapshot exceeds %d bytes", MaxSnapshotBytes)
 	}
@@ -291,7 +294,7 @@ func parse(data []byte, adapters Adapters) (configDTO, error) {
 		return configDTO{}, err
 	}
 	c = c.normalized()
-	if err := c.validateSnapshot(adapters); err != nil {
+	if err := c.validateSnapshot(adapters, publishing); err != nil {
 		return configDTO{}, err
 	}
 	return c, nil
@@ -302,17 +305,18 @@ func parse(data []byte, adapters Adapters) (configDTO, error) {
 // instructions file. c itself is not modified.
 func (c configDTO) Canonical(adapters Adapters) ([]byte, error) {
 	n := c.normalized()
-	if err := n.validateSnapshot(adapters); err != nil {
+	if err := n.validateSnapshot(adapters, true); err != nil {
 		return nil, err
 	}
 	return marshalCanonical(n)
 }
 
 // validateSnapshot validates a normalized config that must be
-// self-contained.
-func (c configDTO) validateSnapshot(adapters Adapters) error {
+// self-contained. publishing adds the rules that constrain only new
+// publications; stored snapshots are checked without them.
+func (c configDTO) validateSnapshot(adapters Adapters, publishing bool) error {
 	var errs Errors
-	c.validate(&errs, adapters)
+	c.validate(&errs, adapters, publishing)
 	for _, id := range sortedKeys(c.Skills) {
 		if c.Skills[id].Path != "" {
 			errs.add(CodeInvalidValue, joinPath("skills", id), "a snapshot must embed skill files")

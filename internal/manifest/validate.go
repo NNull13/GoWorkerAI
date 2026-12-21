@@ -33,12 +33,14 @@ const (
 func (c configDTO) Validate(adapters Adapters) error {
 	n := c.normalized()
 	var errs Errors
-	n.validate(&errs, adapters)
+	n.validate(&errs, adapters, true)
 	return errs.err()
 }
 
 // validate checks a normalized config.
-func (c configDTO) validate(errs *Errors, adapters Adapters) {
+// validate collects every violation. publishing adds the rules that apply only
+// to a manifest being published, never to a revision already stored.
+func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	switch c.APIVersion {
 	case APIVersion:
 	case "":
@@ -137,7 +139,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters) {
 			}
 		}
 	}
-	c.validateTeam(errs)
+	c.validateTeam(errs, publishing)
 
 	if len(c.Workflows) == 0 {
 		errs.add(CodeRequired, "workflows", "at least one workflow is required")
