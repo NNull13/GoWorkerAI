@@ -19,7 +19,7 @@ const (
 
 var teamNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-func (c configDTO) validateTeam(errs *Errors) {
+func (c configDTO) validateTeam(errs *Errors, publishing bool) {
 	checkEntries(errs, "team", len(c.Team))
 	hasSubmitter := false
 	for _, name := range sortedKeys(c.Team) {
@@ -42,7 +42,7 @@ func (c configDTO) validateTeam(errs *Errors) {
 			errs.add(CodeInvalidValue, joinPath(path, "max_parallel"), "max_parallel must be from 1 to 8")
 		}
 	}
-	if len(c.Team) > 0 && (!hasSubmitter || !slices.ContainsFunc(c.Tools, func(tool Tool) bool {
+	if publishing && len(c.Team) > 0 && (!hasSubmitter || !slices.ContainsFunc(c.Tools, func(tool Tool) bool {
 		return tool.Kind == "hub" && tool.Name == workflows.TaskSubmitTool && len(tool.Workflows) > 0
 	})) {
 		errs.add(CodeRequired, "team", "team needs a member whose profile grants task.submit with workflows")

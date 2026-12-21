@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -109,5 +110,56 @@ func TestCatalogMemoEvictsOldestAndRetriesErrors(t *testing.T) {
 	}
 	if calls != catalogMemoLimit+4 || len(s.catalogs.entries) != catalogMemoLimit {
 		t.Fatalf("memo has %d entries after %d parses", len(s.catalogs.entries), calls)
+	}
+}
+
+// A revision published before a publication-only rule (a team without a
+// coordinator) must stay usable: publishing over it and running its pinned
+// tasks must not re-validate it with the current publication rules.
+func TestPublishOverRevisionPredatingCoordinatorRule(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	old := []byte(`{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo"}},
+		"profiles":{"agent":{"adapter":"fake"}},
+		"team":{"ada":{"profile":"agent","role":"Engineer","description":"Builds."}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[
+			{"id":"first","type":"agent","profile":"agent"},
+			{"id":"gate","type":"approval","of":["first"]}
+		]}}
+	}`)
+	if _, _, err := manifest.ParseSnapshot(old, testAdapters()); err == nil {
+		t.Fatal("the old snapshot must not pass the publication rules")
+	}
+	revision, err := db.Publish(ctx, "none", old, storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{StateDir: t.TempDir(), Store: db, Workspace: memoWorkspace{}, NewAgent: fakeFactory, Specs: testAdapters()})
+	if _, err := s.catalog(revision); err != nil {
+		t.Fatalf("catalog of the stored revision: %v", err)
+	}
+	next := []byte(`{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo"}},
+		"tools":[{"name":"task.submit","kind":"hub","workflows":["demo"]}],
+		"profiles":{"coord":{"adapter":"fake","tools":["task.submit"]},"agent":{"adapter":"fake"}},
+		"team":{"pilot":{"profile":"coord","role":"coordinator","description":"Queues."}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[
+			{"id":"first","type":"agent","profile":"agent"},
+			{"id":"gate","type":"approval","of":["first"]}
+		]}}
+	}`)
+	if _, err := s.Publish(ctx, next, revision.ID, true); err != nil {
+		t.Fatalf("Publish over the old active revision: %v", err)
+	}
+	var publishErr *Error
+	if _, err := s.Publish(ctx, old, "none", true); !errors.As(err, &publishErr) || publishErr.Kind != ConfigInvalid {
+		t.Fatalf("publishing a team without a coordinator = %v, want ConfigInvalid", err)
 	}
 }

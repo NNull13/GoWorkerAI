@@ -74,7 +74,7 @@ func load(path string, adapters Adapters) (configDTO, error) {
 	// Validate before touching any instructions file, so that a path
 	// escaping the manifest directory is never opened.
 	var errs Errors
-	c.validate(&errs, adapters)
+	c.validate(&errs, adapters, true)
 	if len(errs) > 0 {
 		return configDTO{}, errs
 	}

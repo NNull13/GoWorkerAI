@@ -201,7 +201,7 @@ func TestValidateReportsPaths(t *testing.T) {
 }
 
 func TestNormalizationDefaults(t *testing.T) {
-	c, err := parse(mustCanonical(t, validConfig()), testAdapters)
+	c, err := parse(mustCanonical(t, validConfig()), testAdapters, true)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestNormalizationDefaults(t *testing.T) {
 
 func TestCanonicalRoundTrip(t *testing.T) {
 	data := mustCanonical(t, validConfig())
-	c, err := parse(data, testAdapters)
+	c, err := parse(data, testAdapters, true)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -371,7 +371,7 @@ func TestCanonicalDispatchLimits(t *testing.T) {
 	p.MaxParallel = new(1)
 	c.Projects["backend"] = p
 	data := mustCanonical(t, c)
-	parsed, err := parse(data, testAdapters)
+	parsed, err := parse(data, testAdapters, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -176,10 +176,42 @@ func TestTeamRequiresMemberWithConfiguredSubmitGrant(t *testing.T) {
 		{"allowlist empty", `"workflows":["fix"]`, `"workflows":[]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse([]byte(strings.Replace(teamRoleManifest, tc.old, tc.new, 1)), testAdapters)
+			_, _, err := ParseSnapshot([]byte(strings.Replace(teamRoleManifest, tc.old, tc.new, 1)), testAdapters)
 			requireManifestProblem(t, err, "team", CodeRequired, "task.submit with workflows")
 		})
 	}
+}
+
+// A revision published before the coordinator rule has a team without a
+// task.submit member. It must stay loadable, while a new publication of the
+// same manifest is refused.
+func TestStoredTeamWithoutCoordinatorStaysLoadable(t *testing.T) {
+	old := `{
+		"apiVersion": "goworker/v1",
+		"projects": {"app": {"root": "/work/app"}},
+		"profiles": {"worker": {"adapter": "fake"}},
+		"team": {"ada": {"profile": "worker", "role": "Engineer", "description": "Builds features."}},
+		"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "worker"}, {"id": "gate", "type": "approval", "of": ["s1"]}]}}
+	}`
+	cat, err := Parse([]byte(old), testAdapters)
+	if err != nil {
+		t.Fatalf("Parse of a stored snapshot: %v", err)
+	}
+	if len(cat.Team) != 1 {
+		t.Fatalf("team = %+v, want the stored member", cat.Team)
+	}
+	_, _, err = ParseSnapshot([]byte(old), testAdapters)
+	requireManifestProblem(t, err, "team", CodeRequired, "task.submit with workflows")
+	requireManifestProblem(t, validConfigFromJSON(t, old).Validate(testAdapters), "team", CodeRequired, "task.submit with workflows")
+}
+
+func validConfigFromJSON(t *testing.T, data string) configDTO {
+	t.Helper()
+	c, err := decode([]byte(data), formatJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 func TestTeamMemberParallelLimit(t *testing.T) {
