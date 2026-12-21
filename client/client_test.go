@@ -251,6 +251,61 @@ func TestInvalidResponse(t *testing.T) {
 	})
 }
 
+func TestOperatorTokenAuthorizesMutations(t *testing.T) {
+	socket := socketPath(t)
+	tokenPath := client.OperatorTokenPath(filepath.Dir(socket))
+	seen := make(chan string, 1)
+	c := startSocketAt(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, "[]")
+			return
+		}
+		_, _ = io.WriteString(w, `{"accepted":true}`)
+	}))
+	expect := func(want string) {
+		t.Helper()
+		if got := <-seen; got != want {
+			t.Errorf("request = %q, want %q", got, want)
+		}
+	}
+
+	if _, err := c.CancelTask(t.Context(), "t_1"); err != nil {
+		t.Fatal(err)
+	}
+	expect("POST ")
+	if err := os.WriteFile(tokenPath, []byte("operator-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListTasks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect("GET ")
+	if _, err := c.CancelTask(t.Context(), "t_1"); err != nil {
+		t.Fatal(err)
+	}
+	expect("POST Bearer operator-secret")
+	// The token is read per request, so a restarted daemon's new token is used.
+	if err := os.WriteFile(tokenPath, []byte("rotated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CancelTask(t.Context(), "t_1"); err != nil {
+		t.Fatal(err)
+	}
+	expect("POST Bearer rotated")
+
+	if err := os.Remove(tokenPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(tokenPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CancelTask(t.Context(), "t_1"); err == nil || !strings.Contains(err.Error(), "read operator token") {
+		t.Fatalf("unreadable token error = %v", err)
+	}
+}
+
 func asAny[T any](fn func(*client.Client, context.Context) (T, error)) func(*client.Client, context.Context) (any, error) {
 	return func(c *client.Client, ctx context.Context) (any, error) {
 		return fn(c, ctx)
@@ -285,7 +340,11 @@ func socketPath(t *testing.T) string {
 
 func startSocket(t *testing.T, handler http.Handler) *client.Client {
 	t.Helper()
-	socket := socketPath(t)
+	return startSocketAt(t, socketPath(t), handler)
+}
+
+func startSocketAt(t *testing.T, socket string, handler http.Handler) *client.Client {
+	t.Helper()
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -305,4 +364,47 @@ func startSocket(t *testing.T, handler http.Handler) *client.Client {
 		<-done
 	})
 	return c
+}
+
+func TestOperatorRefusalRetriesOnceWithTheNewCredential(t *testing.T) {
+	socket := socketPath(t)
+	tokenPath := client.OperatorTokenPath(filepath.Dir(socket))
+	if err := os.WriteFile(tokenPath, []byte("before-restart"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	c := startSocketAt(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer after-restart" {
+			// The daemon restarted with a new credential while the request was sent.
+			_ = os.WriteFile(tokenPath, []byte("after-restart"), 0o600)
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"code":"OPERATOR_TOKEN_INVALID","message":"stale"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"accepted":true}`)
+	}))
+	if _, err := c.CancelTask(t.Context(), "t_1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || seen[0] != "Bearer before-restart" || seen[1] != "Bearer after-restart" {
+		t.Fatalf("requests = %q", seen)
+	}
+}
+
+func TestOperatorRefusalIsRetriedOnlyOnce(t *testing.T) {
+	socket := socketPath(t)
+	requests := 0
+	c := startSocketAt(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"code":"OPERATOR_TOKEN_REQUIRED","message":"missing"}`)
+	}))
+	_, err := c.CancelTask(t.Context(), "t_1")
+	var apiErr *client.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "OPERATOR_TOKEN_REQUIRED" || requests != 2 {
+		t.Fatalf("err = %v, requests = %d", err, requests)
+	}
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -340,19 +339,14 @@ func (s *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 				continue
 			}
 			server := agents.MCPServer{Name: tool.Name, Command: tool.Command, Args: tool.Args}
-			keys := make([]string, 0, len(tool.Env))
-			for key := range tool.Env {
-				keys = append(keys, key)
+			env, withheld, err := process.ResolveEnv(tool.Env)
+			if err != nil {
+				return workflows.StepEvidence{}, fmt.Errorf("direct MCP server %s: %w", tool.Name, err)
 			}
-			sort.Strings(keys)
-			for _, key := range keys {
-				source := strings.TrimPrefix(tool.Env[key], "env:")
-				value, ok := os.LookupEnv(source)
-				if !ok {
-					return workflows.StepEvidence{}, fmt.Errorf("direct MCP server %s: environment variable %s is not set", tool.Name, source)
-				}
-				server.Env = append(server.Env, key+"="+value)
+			if len(withheld) > 0 {
+				log.Printf("task %s: direct MCP server %s: withheld reserved environment %s", task.ID, tool.Name, strings.Join(withheld, ", "))
 			}
+			server.Env = env
 			agentStep.MCPServers = append(agentStep.MCPServers, server)
 		}
 		agentStep.Skills = profile.Skills

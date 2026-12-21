@@ -38,3 +38,9 @@ func TestSocketPath(t *testing.T) {
 		t.Fatalf("SocketPath = %q", got)
 	}
 }
+
+func TestOperatorTokenPath(t *testing.T) {
+	if got := OperatorTokenPath("/s"); got != "/s/operator.token" {
+		t.Fatalf("OperatorTokenPath = %q", got)
+	}
+}

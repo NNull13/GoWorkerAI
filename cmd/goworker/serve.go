@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -65,6 +67,12 @@ func serve(ctx context.Context, deps serveDeps) error {
 	}
 	defer db.Close()
 
+	operatorToken, err := writeOperatorToken(dir)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(client.OperatorTokenPath(dir))
+
 	listener, err := listenControlSocket(client.SocketPath(dir))
 	if err != nil {
 		return err
@@ -84,7 +92,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
 	httpServer := &http.Server{
-		Handler:           api.NewHandler(app, db),
+		Handler:           api.NewHandler(app, db, operatorToken),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -142,6 +150,38 @@ func lockStateDir(rawDir string) (string, *os.File, error) {
 		return "", nil, fmt.Errorf("state directory is already owned by a daemon: %w", err)
 	}
 	return dir, lock, nil
+}
+
+// writeOperatorToken replaces the operator token with a fresh random one,
+// readable only by the user. The hub never learns the token, so it cannot
+// reach an agent's environment; only the CLI, desktop app and operator MCP
+// read it from the state directory.
+func writeOperatorToken(dir string) (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generate operator token: %w", err)
+	}
+	token := hex.EncodeToString(raw)
+	file, err := os.CreateTemp(dir, ".operator.token-*")
+	if err != nil {
+		return "", fmt.Errorf("write operator token: %w", err)
+	}
+	temp := file.Name()
+	_, err = file.WriteString(token + "\n")
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Chmod(temp, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(temp, client.OperatorTokenPath(dir))
+	}
+	if err != nil {
+		_ = os.Remove(temp)
+		return "", fmt.Errorf("write operator token: %w", err)
+	}
+	return token, nil
 }
 
 func listenControlSocket(socket string) (net.Listener, error) {

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -47,15 +47,13 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool 
 	key := task + "\x00" + def.Name
 	s := r.servers[key]
 	if s == nil {
-		env := make([]string, 0, len(def.Env))
-		for name, ref := range def.Env {
-			source := strings.TrimPrefix(ref, "env:")
-			value, ok := os.LookupEnv(source)
-			if !ok {
-				r.mu.Unlock()
-				return nil, false, fmt.Errorf("environment variable %s is missing", source)
-			}
-			env = append(env, name+"="+value)
+		env, withheld, err := process.ResolveEnv(def.Env)
+		if err != nil {
+			r.mu.Unlock()
+			return nil, false, err
+		}
+		if len(withheld) > 0 {
+			log.Printf("MCP server %s: withheld reserved environment %s", def.Name, strings.Join(withheld, ", "))
 		}
 		inR, inW := io.Pipe()
 		outR, outW := io.Pipe()
@@ -70,7 +68,7 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool 
 		}()
 		s.mu.Lock()
 		r.mu.Unlock()
-		err := s.start(ctx, def)
+		err = s.start(ctx, def)
 		if err != nil {
 			s.mu.Unlock()
 			r.remove(key, s)

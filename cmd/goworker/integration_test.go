@@ -693,6 +693,13 @@ func (d *daemonTestClient) call(t *testing.T, method, path string, body any, sta
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	if method != http.MethodGet {
+		token, err := os.ReadFile(client.OperatorTokenPath(d.state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	}
 	response, err := d.Do(request)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)

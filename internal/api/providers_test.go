@@ -22,11 +22,11 @@ func TestProviderQueryValidation(t *testing.T) {
 }
 
 func TestProvidersRouteGuardAndMethod(t *testing.T) {
-	handler := NewHandler(nil, nil)
+	handler := NewHandler(nil, nil, testOperatorToken)
 	for _, tc := range []struct {
 		method, authorization string
 		want                  int
-	}{{http.MethodGet, "Bearer token", http.StatusForbidden}, {http.MethodPost, "", http.StatusMethodNotAllowed}} {
+	}{{http.MethodGet, "Bearer token", http.StatusUnauthorized}, {http.MethodPost, "Bearer " + testOperatorToken, http.StatusMethodNotAllowed}} {
 		r := httptest.NewRequest(tc.method, "/providers", nil)
 		if tc.authorization != "" {
 			r.Header.Set("Authorization", tc.authorization)
@@ -45,7 +45,7 @@ func TestProvidersResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	handler := NewHandler(hub.New(hub.Deps{Store: db}), db)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers?refresh=1", nil))
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {

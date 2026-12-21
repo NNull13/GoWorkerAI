@@ -46,4 +46,4 @@ goworker agent team
 
 ## Isolation
 
-Agent bearer tokens are rejected with `403 FORBIDDEN_AGENT` on every operator route. Agents cannot decide approvals, publish configuration, cancel tasks, or resume the hub.
+Agent bearer tokens are rejected with `403 FORBIDDEN_AGENT` on every operator route. Operator routes that change state also require the operator token, which agents never receive: their environment carries only `GOWORKER_SOCKET` and `GOWORKER_AGENT_TOKEN_FILE`, never `GOWORKER_STATE_DIR`. Agents cannot decide approvals, publish configuration, cancel tasks, or resume the hub through the socket. An agent that can read the state directory can still read the operator token; see [Security](SECURITY.md).

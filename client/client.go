@@ -11,6 +11,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -39,15 +42,22 @@ var (
 // Client calls the daemon at one Unix socket. It is safe for concurrent use.
 // Create a Client with New and reuse it across requests.
 type Client struct {
-	http *http.Client
+	http      *http.Client
+	tokenPath string
 }
 
 // New creates a client for socketPath, typically STATE_DIR/hub.sock.
 // It connects on the first request. Requests time out after 12 seconds and
 // callers can use a context for cancellation or an earlier deadline.
+//
+// Requests that change state carry the operator token that the daemon keeps
+// next to the socket (see OperatorTokenPath). The client reads the file on
+// each such request, so a restarted daemon's new token is picked up. When
+// the file does not exist the request is sent without a token and the daemon
+// refuses it with OPERATOR_TOKEN_REQUIRED.
 func New(socketPath string) *Client {
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
-	return &Client{http: &http.Client{
+	return &Client{tokenPath: OperatorTokenPath(filepath.Dir(socketPath)), http: &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return dialer.DialContext(ctx, "unix", socketPath)
@@ -100,7 +110,29 @@ func (e *TransportError) Unwrap() error {
 	return e.Err
 }
 
+// call sends one request. When the daemon refuses the operator credential, as
+// happens while it restarts with a new one, it re-reads the credential and
+// tries once more: the refusal happens before any handler runs, so the retry
+// cannot repeat an action.
 func call[T any](ctx context.Context, c *Client, method, path string, data any, requestLimit int) (T, error) {
+	out, err := callOnce[T](ctx, c, method, path, data, requestLimit)
+	var apiErr *APIError
+	if err == nil || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		return out, err
+	}
+	select {
+	case <-ctx.Done():
+		return out, err
+	case <-time.After(operatorRetryDelay):
+	}
+	return callOnce[T](ctx, c, method, path, data, requestLimit)
+}
+
+// operatorRetryDelay gives a restarting daemon time to write its new
+// operator credential.
+var operatorRetryDelay = 500 * time.Millisecond
+
+func callOnce[T any](ctx context.Context, c *Client, method, path string, data any, requestLimit int) (T, error) {
 	var out T
 	var body io.Reader
 	if data != nil {
@@ -119,6 +151,15 @@ func call[T any](ctx context.Context, c *Client, method, path string, data any, 
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method != http.MethodGet && method != http.MethodHead {
+		token, err := c.operatorToken()
+		if err != nil {
+			return out, err
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
@@ -147,6 +188,19 @@ func call[T any](ctx context.Context, c *Client, method, path string, data any, 
 		return zero, fmt.Errorf("decode daemon response: %w", err)
 	}
 	return out, nil
+}
+
+// operatorToken reads the daemon's operator token. A missing file yields an
+// empty token so the daemon, not the client, reports the refusal.
+func (c *Client) operatorToken() (string, error) {
+	raw, err := os.ReadFile(c.tokenPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read operator token: %w", err)
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 func resourcePath(resource, id string) (string, error) {

@@ -6,6 +6,13 @@ Go programs can use the [typed socket client](../client/README.md). The CLI uses
 
 - **Transport:** HTTP/1.1 over the Unix socket `STATE_DIR/hub.sock`, mode 0600. Clients use `http://local`.
 - **Trust:** only the local operator, the user who owns the state directory, can connect.
+- **Operator token:** at every start the daemon writes a new random token to `STATE_DIR/operator.token` (mode 0600) and removes it on shutdown. The rules apply to every endpoint below outside `/agent/v1/`, as the **Token** column shows, and are checked on the route the router matched, however the path is encoded:
+  - Every `POST` needs exactly one `Authorization: Bearer <token>` header with the current token. Without an `Authorization` header it fails with `401 OPERATOR_TOKEN_REQUIRED`.
+  - A `GET` (and the `HEAD` the router serves for it) needs no token. It may send the operator token, but no other credential.
+  - Any other `Authorization` value, on any of these routes, fails with `401 OPERATOR_TOKEN_INVALID`: a wrong or earlier token, another scheme, or more than one header. A live agent token fails with `403 FORBIDDEN_AGENT` instead.
+  - A path or method that matches no endpoint gets the router's plain `404` or `405` before any token check.
+
+  The CLI, the desktop app, `goworker mcp`, and the [Go client](../client/README.md) read the file on each `POST` and send reads without it. Agent routes under `/agent/v1/` use per-attempt agent tokens instead. See [Security](SECURITY.md) for what this protects against.
 - **Encoding:** JSON request and response bodies on the endpoints below. Unknown request fields are rejected.
 
 ## Errors
@@ -35,7 +42,9 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `REVISION_LIMIT` | 409 | 4 | The approval has used all its revisions. It stays pending and can still be approved or rejected. |
 | `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
 | `UNAUTHORIZED` | 401 | 6 | Missing, malformed, unknown, or revoked agent bearer token on `/agent/v1/`. |
-| `FORBIDDEN_AGENT` | 403 | 6 | Agent bearer token sent to an operator route. |
+| `OPERATOR_TOKEN_REQUIRED` | 401 | 6 | An operator request that changes state arrived without credentials. |
+| `OPERATOR_TOKEN_INVALID` | 401 | 6 | An operator request carried credentials that are not the current operator token, such as a token from an earlier daemon start. |
+| `FORBIDDEN_AGENT` | 403 | 6 | A live agent bearer token sent to an operator route. |
 | `TOOL_DENIED` | 403 | 6 | Tool is not granted to the caller's profile or requires approval, or the profile may not submit the requested workflow. |
 | `TOOL_INVALID_INPUT` | 400 | 2 | Tool input failed schema validation. |
 | `TOOL_NOT_FOUND` | 404 | 3 | Tool is unknown or not granted to the caller's profile. |
@@ -74,36 +83,37 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 
 ## Endpoints
 
-| Method and path | Purpose | Status |
-| --- | --- | --- |
-| `GET /config` | Active revision. 404 when none. | Implemented |
-| `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Implemented |
-| `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | Implemented |
-| `GET /hub` | Read the hub's dispatch state and active revision. | Implemented |
-| `GET /tasks` | All tasks in `seq` order. | Implemented |
-| `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Implemented |
-| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | Implemented |
-| `GET /tasks/{id}/events` | Events of one task, in order. | Implemented |
-| `POST /tasks/{id}/cancel` | Request cancellation. | Implemented |
-| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled. Operator only. | Implemented |
-| `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | Implemented |
-| `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Implemented |
-| `GET /approvals` | Pending approvals. | Implemented |
-| `GET /approvals/{id}` | One approval with its subject. | Implemented |
-| `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Implemented |
-| `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | Implemented |
-| `GET /team` | Team roster sorted by name with profile, adapter, model, models, model strategy, model state, access, network, tools, MCP server names (never env or args), skills, 7-day usage (`null` when unknown), and load: `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order; a task that may run on any member of its role is listed under each of them). | Implemented |
-| `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | Implemented |
-| `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Implemented |
-| `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Implemented |
-| `GET /agent/v1/help` | Agent profile, granted tools summary, and available commands. Requires `Authorization: Bearer`. | Implemented |
-| `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Implemented |
-| `GET /agent/v1/tools/{name}` | Tool description and input schema (404 if not granted). | Implemented |
-| `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. | Implemented |
-| `POST /agent/v1/tasks` | Submit `{workflow, inputs?}` as a child task in the same project. The calling profile needs the `task.submit` grant with the workflow listed in its definition (`TOOL_DENIED` otherwise). Replies `{id, workflow, project, status, step, source: agent/<task_id>, parent_id, deduplicated?}`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Implemented |
-| `GET /agent/v1/tasks/{id}` | Status of the calling task or the children it launched (404 otherwise). | Implemented |
-| `POST /agent/v1/notes` | Append `{text}` (max 4 KiB) as an `agent_note` event on the calling task. | Implemented |
-| `GET /agent/v1/team` | List team members with only `{name, role, description}`. Never exposes profiles, tools, MCP servers, skills, models, or usage. | Implemented |
+| Method and path | Purpose | Token | Status |
+| --- | --- | --- | --- |
+| `GET /config` | Active revision. 404 when none. | None | Implemented |
+| `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required | Implemented |
+| `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | None | Implemented |
+| `GET /hub` | Read the hub's dispatch state and active revision. | None | Implemented |
+| `GET /tasks` | All tasks in `seq` order. | None | Implemented |
+| `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Required | Implemented |
+| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | None | Implemented |
+| `GET /tasks/{id}/events` | Events of one task, in order. | None | Implemented |
+| `POST /tasks/{id}/cancel` | Request cancellation. | Required | Implemented |
+| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled. | Required | Implemented |
+| `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | None | Implemented |
+| `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required | Implemented |
+| `GET /approvals` | Pending approvals. | None | Implemented |
+| `GET /approvals/{id}` | One approval with its subject. | None | Implemented |
+| `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Required | Implemented |
+| `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | None | Implemented |
+| `GET /team` | Team roster sorted by name with profile, adapter, model, models, model strategy, model state, access, network, tools, MCP server names (never env or args), skills, 7-day usage (`null` when unknown), and load: `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order; a task that may run on any member of its role is listed under each of them). | None | Implemented |
+| `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | None | Implemented |
+| `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | None | Implemented |
+| `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required | Implemented |
+| `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Required | Implemented |
+| `GET /agent/v1/help` | Agent profile, granted tools summary, and available commands. Requires `Authorization: Bearer`. | Agent token | Implemented |
+| `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Agent token | Implemented |
+| `GET /agent/v1/tools/{name}` | Tool description and input schema (404 if not granted). | Agent token | Implemented |
+| `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. | Agent token | Implemented |
+| `POST /agent/v1/tasks` | Submit `{workflow, inputs?}` as a child task in the same project. The calling profile needs the `task.submit` grant with the workflow listed in its definition (`TOOL_DENIED` otherwise). Replies `{id, workflow, project, status, step, source: agent/<task_id>, parent_id, deduplicated?}`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Agent token | Implemented |
+| `GET /agent/v1/tasks/{id}` | Status of the calling task or the children it launched (404 otherwise). | Agent token | Implemented |
+| `POST /agent/v1/notes` | Append `{text}` (max 4 KiB) as an `agent_note` event on the calling task. | Agent token | Implemented |
+| `GET /agent/v1/team` | List team members with only `{name, role, description}`. Never exposes profiles, tools, MCP servers, skills, models, or usage. | Agent token | Implemented |
 
 ### Recovery
 
