@@ -14,7 +14,9 @@ func viewTask(t client.Task) task {
 		Step:         t.Step,
 		AttemptID:    t.AttemptID,
 		Reason:       t.Reason,
+		ResumeAt:     t.ResumeAt,
 		Delivery:     t.Delivery,
+		Steps:        t.Steps,
 		Deduplicated: t.Deduplicated,
 	}
 }

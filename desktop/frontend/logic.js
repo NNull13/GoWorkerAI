@@ -167,6 +167,126 @@
     return `${inText} / ${outText}`;
   }
 
+  function quotaCountdown(resumeAt, nowMs = Date.now()) {
+    if (!resumeAt) return null;
+    const targetMs = new Date(resumeAt).getTime();
+    if (!Number.isFinite(targetMs)) return null;
+    const diffMs = targetMs - Number(nowMs);
+    if (!Number.isFinite(diffMs) || diffMs <= 0) {
+      return { key: "task.countdown.soon", params: {} };
+    }
+    const totalMinutes = Math.max(1, Math.ceil(diffMs / 60000));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours > 0 && minutes > 0) {
+      return { key: "task.countdown.hm", params: { hours, minutes } };
+    }
+    if (hours > 0) {
+      return { key: "task.countdown.h", params: { hours } };
+    }
+    return { key: "task.countdown.m", params: { minutes } };
+  }
+
+  function taskStopBanner(task, nowMs = Date.now()) {
+    if (!task || typeof task !== "object") return null;
+    switch (task.status) {
+      case "paused_quota": {
+        const validResume = Boolean(task.resume_at) && Number.isFinite(new Date(task.resume_at).getTime());
+        return {
+          kind: "paused_quota",
+          tone: "amber",
+          resumeAt: validResume ? String(task.resume_at) : null,
+          countdown: validResume ? quotaCountdown(task.resume_at, nowMs) : null,
+        };
+      }
+      case "awaiting_approval":
+        return { kind: "awaiting_approval", tone: "amber" };
+      case "failed":
+      case "interrupted":
+        return {
+          kind: task.status,
+          tone: "red",
+          reason: typeof task.reason === "string" ? task.reason : "",
+        };
+      case "cancelled":
+        return {
+          kind: "cancelled",
+          tone: "neutral",
+          reason: typeof task.reason === "string" ? task.reason : "",
+        };
+      default:
+        return null;
+    }
+  }
+
+  function formatStepDuration(durationMs, formatInt = String, formatDec = (n, d) => n.toFixed(d)) {
+    if (durationMs === null || durationMs === undefined) return "—";
+    const ms = Number(durationMs);
+    if (!Number.isFinite(ms) || ms < 0) return "—";
+    if (ms === 0) return "0s";
+    if (ms < 1000) return `${formatInt(Math.round(ms))}ms`;
+    if (ms < 9950) return `${formatDec(ms / 1000, 1)}s`;
+    const roundedSec = Math.round(ms / 1000);
+    if (roundedSec < 60) return `${formatInt(roundedSec)}s`;
+    const totalMin = Math.floor(roundedSec / 60);
+    const sec = roundedSec % 60;
+    if (totalMin < 60) {
+      return sec > 0 ? `${formatInt(totalMin)}m ${formatInt(sec)}s` : `${formatInt(totalMin)}m`;
+    }
+    const hours = Math.floor(totalMin / 60);
+    const min = totalMin % 60;
+    return min > 0 ? `${formatInt(hours)}h ${formatInt(min)}m` : `${formatInt(hours)}h`;
+  }
+
+  function nullableStepNumber(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  function stepCostTable(steps) {
+    if (!Array.isArray(steps) || steps.length === 0) return null;
+    const rows = steps.map((raw, idx) => {
+      const stepNum = Number.isInteger(raw?.step) && raw.step >= 0 ? raw.step : null;
+      const rawId = typeof raw?.step_id === "string" ? raw.step_id.trim() : "";
+      const step = rawId && stepNum !== null
+        ? `${stepNum + 1}. ${rawId}`
+        : rawId || String((stepNum ?? idx) + 1);
+      const profile = typeof raw?.profile === "string" && raw.profile.trim() ? raw.profile.trim() : null;
+      const rawDur = nullableStepNumber(raw?.duration_ms);
+      const duration_ms = rawDur !== null && rawDur >= 0 ? rawDur : null;
+      const tokens_in = nullableStepNumber(raw?.tokens_in);
+      const tokens_out = nullableStepNumber(raw?.tokens_out);
+      const cost_micro_usd = nullableStepNumber(raw?.cost_micro_usd);
+      return { step, profile, duration_ms, tokens_in, tokens_out, cost_micro_usd };
+    });
+    const columns = {
+      profile: rows.some((r) => r.profile !== null),
+      duration: rows.some((r) => r.duration_ms !== null),
+      tokensIn: rows.some((r) => r.tokens_in !== null),
+      tokensOut: rows.some((r) => r.tokens_out !== null),
+      cost: rows.some((r) => r.cost_micro_usd !== null),
+    };
+    const total = {
+      duration_ms: columns.duration ? rows.reduce((sum, r) => sum + (r.duration_ms ?? 0), 0) : null,
+      tokens_in: columns.tokensIn ? rows.reduce((sum, r) => sum + (r.tokens_in ?? 0), 0) : null,
+      tokens_out: columns.tokensOut ? rows.reduce((sum, r) => sum + (r.tokens_out ?? 0), 0) : null,
+      cost_micro_usd: columns.cost ? rows.reduce((sum, r) => sum + (r.cost_micro_usd ?? 0), 0) : null,
+    };
+    return { columns, rows, total };
+  }
+
+  function formatInputPreview(value, limit = 200) {
+    const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+    if (text.length <= limit) return { preview: text, full: null };
+    let cut = limit;
+    if (cut > 0) {
+      const code = text.charCodeAt(cut - 1);
+      if (code >= 0xd800 && code <= 0xdbff) cut--;
+    }
+    return { preview: `${text.slice(0, cut)}…`, full: text };
+  }
+
   function dailyTotals(totals, limit = 7) {
     const byDay = new Map();
     for (const row of totals ?? []) {
@@ -1344,6 +1464,11 @@
     taskUsageMap,
     formatCost,
     formatTokenPair,
+    quotaCountdown,
+    taskStopBanner,
+    formatStepDuration,
+    stepCostTable,
+    formatInputPreview,
     dailyTotals,
     permissionLabelKey,
     providerLabelKey,
