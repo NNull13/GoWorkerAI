@@ -13,9 +13,16 @@ function renderConnection() {
 }
 
 function renderHub(snapshot, active, queued, approvals) {
-  const tasks = snapshot.tasks;
+  const tasks = snapshot.tasks ?? [];
   const count = (...statuses) => tasks.filter((task) => statuses.includes(task.status)).length;
-  const summary = GoWorkerLogic.statusSummary({paused: snapshot.hub.paused, interrupted: count("interrupted"), needsReview: count("awaiting_approval", "interrupted"), running: count("running", "cancelling"), waiting: count("queued", "ready", "paused_quota")});
+  const summary = GoWorkerLogic.statusSummary({
+    paused: snapshot.hub.paused,
+    failed: count("failed"),
+    interrupted: count("interrupted"),
+    needsReview: count("awaiting_approval"),
+    running: count("running", "cancelling"),
+    waiting: count("queued", "ready", "paused_quota"),
+  });
   $("status-bar").className = `status-bar tone-${summary.tone}`;
   $("status-text").textContent = summary.parts.map((part) => part.count === undefined ? t(part.key) : tn(part.key, {count: part.count})).join(" · ");
   const resume = $("resume-button");
@@ -105,7 +112,15 @@ function renderSnapshot(snapshot) {
     }
     const chosen = GoWorkerLogic.chooseTask(tasks, selectedTaskId, snapshot.hub, slots);
     selectTask(chosen.id, false);
-    if (GoWorkerLogic.groupTasks([chosen]).done.length) $("group-done-details").open = true;
+    const chosenGroup = GoWorkerLogic.groupTasks([chosen]);
+    if (chosenGroup.needsLook.length) {
+      needsLookOpen = true;
+      $("group-needs-look-details").open = true;
+    }
+    if (chosenGroup.done.length) {
+      doneOpen = true;
+      $("group-done-details").open = true;
+    }
   }
   $("task-detail").hidden = tasks.length === 0;
   $("workspace").hidden = false;

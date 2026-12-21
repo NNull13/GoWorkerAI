@@ -3,6 +3,9 @@ package main
 import (
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -30,18 +33,44 @@ const titleCases = [
 ];
 for (const [name, task, expected] of titleCases) assert.equal(logic.taskTitle(task), expected, name);
 
+assert.deepEqual(logic.statusSummary(), {tone: "green", parts: [{key: "summary.ready"}]});
 assert.deepEqual(logic.statusSummary({paused: false}), {tone: "green", parts: [{key: "summary.ready"}]});
-assert.equal(logic.statusSummary({paused: true}).tone, "amber");
-assert.equal(logic.statusSummary({paused: true, interrupted: 1}).tone, "red");
+assert.deepEqual(logic.statusSummary({paused: false, running: 1, waiting: 2}), {
+  tone: "green", parts: [{key: "summary.ready"}, {key: "summary.working", count: 1}, {key: "summary.waiting", count: 2}],
+});
+assert.deepEqual(logic.statusSummary({paused: true}), {tone: "amber", parts: [{key: "summary.paused"}]});
+assert.deepEqual(logic.statusSummary({paused: true, interrupted: 1}), {
+  tone: "red", parts: [{key: "summary.paused"}, {key: "summary.interrupted", count: 1}],
+});
+assert.deepEqual(logic.statusSummary({paused: true, failed: 2}), {
+  tone: "red", parts: [{key: "summary.paused"}, {key: "summary.failed", count: 2}],
+});
+assert.deepEqual(logic.statusSummary({paused: false, failed: 1}), {
+  tone: "red", parts: [{key: "summary.failed", count: 1}],
+});
+assert.deepEqual(logic.statusSummary({paused: false, interrupted: 2}), {
+  tone: "red", parts: [{key: "summary.interrupted", count: 2}],
+});
+assert.deepEqual(logic.statusSummary({paused: false, failed: 2, interrupted: 1, needsReview: 1, running: 3, waiting: 4}), {
+  tone: "red", parts: [
+    {key: "summary.failed", count: 2},
+    {key: "summary.interrupted", count: 1},
+    {key: "summary.needs_review", count: 1},
+    {key: "summary.working", count: 3},
+    {key: "summary.waiting", count: 4},
+  ],
+});
 assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3, waiting: 4}), {
   tone: "amber", parts: [{key: "summary.ready"}, {key: "summary.needs_review", count: 2},
     {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
 });
+assert.deepEqual(logic.groupTasks(null), {attention: [], active: [], needsLook: [], done: []});
 const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused_quota", "succeeded", "failed", "cancelled", "unknown"];
 const grouped = logic.groupTasks(statuses.map((status) => ({status})));
-assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval", "interrupted"]);
+assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval"]);
 assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota"]);
-assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded", "failed", "cancelled", "unknown"]);
+assert.deepEqual(grouped.needsLook.map((task) => task.status), ["interrupted", "failed", "cancelled", "unknown"]);
+assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded"]);
 assert.equal(logic.showFilters(3, "", ""), false);
 assert.equal(logic.showFilters(4, "", ""), true);
 assert.equal(logic.showFilters(1, "project", ""), true);
@@ -663,5 +692,45 @@ assert.equal(logic.chooseTask([], null, {}, {tasks: []}), undefined);
 	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("logic.js test failed: %v\n%s", err, out)
+	}
+}
+
+func TestHomeFailureCopyAndCatalogUsage(t *testing.T) {
+	c := catalogs(t)
+	wantCopy := map[string][2]string{
+		"group.needs_look":          {"Needs a look", "Para revisar"},
+		"summary.failed.one":        {"{count} failed", "{count} fallida"},
+		"summary.failed.other":      {"{count} failed", "{count} fallidas"},
+		"summary.interrupted.one":   {"{count} interrupted", "{count} interrumpida"},
+		"summary.interrupted.other": {"{count} interrupted", "{count} interrumpidas"},
+	}
+	for key, pair := range wantCopy {
+		if got := c["en"][key]; got != pair[0] {
+			t.Errorf("en %s = %q, want %q", key, got, pair[0])
+		}
+		if got := c["es"][key]; got != pair[1] {
+			t.Errorf("es %s = %q, want %q", key, got, pair[1])
+		}
+	}
+
+	app := readFrontendApp(t)
+	sources := readFrontend(t, "index.html") + "\n" + readFrontend(t, "logic.js") + "\n" + app
+	dyn := regexp.MustCompile("\\b(?:t|has)\\(\\s*`([^`$]+)\\$\\{")
+	var prefixes []string
+	for _, m := range dyn.FindAllStringSubmatch(app, -1) {
+		prefixes = append(prefixes, m[1])
+	}
+	for _, key := range keys(c["en"]) {
+		if strings.Contains(sources, `"`+key+`"`) {
+			continue
+		}
+		base := strings.TrimSuffix(strings.TrimSuffix(key, ".one"), ".other")
+		if base != key && strings.Contains(sources, `"`+base+`"`) {
+			continue
+		}
+		if slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(key, p) }) {
+			continue
+		}
+		t.Errorf("unused catalog key %q", key)
 	}
 }

@@ -34,6 +34,7 @@ function renderFilters(tasks) {
   };
 }
 
+let needsLookOpen = true;
 let doneOpen = false;
 
 function renderQueue(tasks) {
@@ -43,18 +44,30 @@ function renderQueue(tasks) {
   $("queue-empty").hidden = tasks.length > 0;
   $("queue-filtered-empty").hidden = tasks.length === 0 || filtered.length > 0;
   $("task-count").textContent = tn("queue.count", {count: filtered.length});
+  if (!GoWorkerLogic.groupTasks(tasks).needsLook.length) needsLookOpen = true;
   const groups = GoWorkerLogic.groupTasks(filtered);
   const attention = $("group-attention");
   attention.hidden = groups.attention.length === 0;
   attention.classList.toggle("group-urgent", groups.attention.length > 0);
   $("active-empty").hidden = groups.active.length > 0;
+  const needsLook = $("group-needs-look-details");
+  needsLook.hidden = groups.needsLook.length === 0;
+  needsLook.classList.toggle(
+    "group-failed",
+    groups.needsLook.some((task) => task.status === "failed" || task.status === "interrupted"),
+  );
+  needsLook.ontoggle = () => { needsLookOpen = needsLook.open; };
+  if (groups.needsLook.some((task) => task.id === selectedTaskId)) needsLookOpen = true;
+  needsLook.open = needsLookOpen;
+  $("group-needs-look-summary").textContent = `${t("group.needs_look")} (${formatNumber(groups.needsLook.length)})`;
   const details = $("group-done-details");
   details.ontoggle = () => { doneOpen = details.open; };
   if (groups.done.some((task) => task.id === selectedTaskId)) doneOpen = true;
   details.open = doneOpen;
-  $("group-done-summary").textContent = `${t("group.done")} (${groups.done.length})`;
+  $("group-done-summary").textContent = `${t("group.done")} (${formatNumber(groups.done.length)})`;
   renderTaskList(attention.querySelector("ol"), groups.attention);
   renderTaskList($("group-active").querySelector("ol"), groups.active);
+  renderTaskList($("group-needs-look"), groups.needsLook);
   renderTaskList($("group-done"), groups.done);
 }
 

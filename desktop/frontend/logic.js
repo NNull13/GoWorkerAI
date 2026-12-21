@@ -44,10 +44,19 @@
     return result;
   }
 
-  function statusSummary({ paused, interrupted = 0, running = 0, waiting = 0, needsReview = 0 }) {
-    const tone = paused ? (interrupted > 0 ? "red" : "amber") : (needsReview > 0 ? "amber" : "green");
-    const parts = [{ key: paused ? "summary.paused" : "summary.ready" }];
-    for (const [key, count] of [["summary.needs_review", needsReview], ["summary.working", running], ["summary.waiting", waiting]]) {
+  function statusSummary({ paused = false, failed = 0, interrupted = 0, running = 0, waiting = 0, needsReview = 0 } = {}) {
+    const hasFailure = failed > 0 || interrupted > 0;
+    const tone = hasFailure ? "red" : (paused || needsReview > 0 ? "amber" : "green");
+    const parts = [];
+    if (paused) parts.push({ key: "summary.paused" });
+    else if (!hasFailure) parts.push({ key: "summary.ready" });
+    for (const [key, count] of [
+      ["summary.failed", failed],
+      ["summary.interrupted", interrupted],
+      ["summary.needs_review", needsReview],
+      ["summary.working", running],
+      ["summary.waiting", waiting],
+    ]) {
       if (count > 0) parts.push({ key, count });
     }
     return { tone, parts };
@@ -78,10 +87,11 @@
   }
 
   function groupTasks(tasks) {
-    const groups = { attention: [], active: [], done: [] };
+    const groups = { attention: [], active: [], needsLook: [], done: [] };
     for (const task of tasks ?? []) {
-      const group = ["awaiting_approval", "interrupted"].includes(task.status) ? "attention"
-        : ["queued", "running", "cancelling", "ready", "paused_quota"].includes(task.status) ? "active" : "done";
+      const group = task.status === "awaiting_approval" ? "attention"
+        : ["queued", "running", "cancelling", "ready", "paused_quota"].includes(task.status) ? "active"
+        : task.status === "succeeded" ? "done" : "needsLook";
       groups[group].push(task);
     }
     return groups;

@@ -730,14 +730,20 @@ button:disabled { opacity: .6; cursor: wait; }
 .changes-hint { color: var(--muted); font-size: 11px; }
 
 .status-bar { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; padding: 10px 14px; color: var(--tone, var(--text)); background: var(--tone-bg, var(--panel)); border: 1px solid var(--tone-line, var(--line)); border-radius: 10px; }
-.queue h3 { margin: 14px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.queue h3, .queue details > summary { padding: 0 14px; margin: 12px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.queue details { border-top: 1px solid var(--line); }
+.queue details > summary { margin: 0; padding: 10px 14px 8px; }
+#active-empty { padding: 0 14px 10px; color: var(--muted); font-size: 12.5px; }
 .summary-card dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 8px; }
 .summary-card dt { color: var(--muted); }
 .summary-card dd { margin: 0; overflow-wrap: anywhere; }
 #new-task-dialog { max-width: 640px; width: calc(100% - 2rem); color: var(--text); background: var(--panel); border: 1px solid var(--line); }
 #new-task-dialog::backdrop { background: rgba(0, 0, 0, .75); }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; }
-.group-urgent { border-left: 3px solid var(--amber); padding-left: .5rem; }
+.group-urgent { border-left: 3px solid var(--amber); }
+.group-urgent > h3 { color: var(--amber); }
+.group-failed { border-left: 3px solid var(--red); }
+.group-failed > summary { color: var(--red); }
 
 .step-progress { display: flex; flex-wrap: wrap; gap: 1rem; list-style: none; padding: 0; }
 .step-done, .diff-add { color: var(--green); }
