@@ -606,6 +606,36 @@ assert.deepEqual(editedFix.steps[2], {
   max_revisions: 3,
 });
 
+// applyWorkflowEdit: step fields the editor does not model round-trip unchanged
+const gatedBase = {
+  workflows: {
+    gated: {
+      projects: ["repo"],
+      steps: [
+        { id: "implement", type: "agent", role: "Engineer", check: true, context: { touches: ["internal/"] } },
+        { id: "review", type: "agent", profile: "dev", output: { fields: [{ name: "verdict", type: "string", max_bytes: 10 }] },
+          rework: { step: "implement", when: { field: "verdict", equals: "changes" }, max_rounds: 2 } },
+        { id: "coordinate", type: "agent", profile: "dev", wake: { on: ["child_finished"], batch: "2m" } },
+        { id: "gate", type: "approval", of: ["implement", "review"], revise: "implement", policy: "by_risk", judge: "review" },
+      ],
+    },
+  },
+};
+const gatedEdited = logic.applyWorkflowEdit(gatedBase, {
+  originalName: "gated", name: "gated", projects: ["repo"],
+  steps: [
+    { id: "implement", type: "agent", profile: "", prompt: "", from: [], output: null, max_fix_attempts: "", fresh_session: false },
+    { id: "review", type: "agent", profile: "dev", prompt: "Review.", from: [], output: null, max_fix_attempts: "", fresh_session: false },
+    { id: "coordinate", type: "agent", profile: "dev", prompt: "", from: [], output: null, max_fix_attempts: "", fresh_session: false },
+    { id: "gate", type: "approval", of: ["implement", "review"], max_revisions: "" },
+  ],
+}).workflows.gated.steps;
+assert.deepEqual(gatedEdited[0], { id: "implement", type: "agent", role: "Engineer", check: true, context: { touches: ["internal/"] } });
+assert.deepEqual(gatedEdited[1].rework, gatedBase.workflows.gated.steps[1].rework);
+assert.equal(gatedEdited[1].prompt, "Review.");
+assert.deepEqual(gatedEdited[2].wake, { on: ["child_finished"], batch: "2m" });
+assert.deepEqual(gatedEdited[3], { id: "gate", type: "approval", of: ["implement", "review"], revise: "implement", policy: "by_risk", judge: "review" });
+
 // applyWorkflowEdit: add new workflow & error paths
 const addedWf = logic.applyWorkflowEdit(wfBase, {
   isNew: true,

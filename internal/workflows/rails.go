@@ -245,7 +245,9 @@ func AccessAbove(access, ceiling string) bool {
 }
 
 // RailsWidened lists the effective rails that next widens compared with
-// prior, as rails/<workflow>/<project>/<field>. Workflow and project pairs
+// prior, as rails/<workflow>/<project>/<field>. A less strict policy of an
+// approval step, its own or inherited from the rails, is reported as
+// steps.<id>.policy. Workflow and project pairs
 // missing from prior are new authority and are reported by AuthorityChanges.
 // Narrowing reports nothing.
 func RailsWidened(prior, next Catalog) []string {
@@ -262,6 +264,13 @@ func RailsWidened(prior, next Catalog) []string {
 			scope := "rails/" + id + "/" + project + "/"
 			for _, field := range widenedFields(EffectiveRails(prior, project, id), EffectiveRails(next, project, id)) {
 				changes = append(changes, scope+field)
+			}
+			for _, step := range w.Steps {
+				before, _, ok := old.Step(step.ID)
+				if ok && step.Kind == StepApproval && before.Kind == StepApproval &&
+					approvalRank[GatePolicy(next, project, id, step)] > approvalRank[GatePolicy(prior, project, id, before)] {
+					changes = append(changes, scope+"steps."+step.ID+".policy")
+				}
 			}
 		}
 	}

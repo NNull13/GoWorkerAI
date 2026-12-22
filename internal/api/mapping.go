@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/client"
@@ -90,6 +91,16 @@ func wireApproval(value tasks.Approval) client.Approval {
 		var findings string
 		result.Verdict, findings, _ = workflows.LatestReview(subject.Evidence)
 		result.Findings = clipFindings(findings)
+		var risk struct {
+			Policy  string               `json:"policy"`
+			Outcome string               `json:"outcome"`
+			Why     []string             `json:"why"`
+			Facts   []workflows.RiskFact `json:"facts"`
+		}
+		if len(subject.Risk) > 0 && json.Unmarshal(subject.Risk, &risk) == nil {
+			blocked := slices.ContainsFunc(risk.Facts, func(f workflows.RiskFact) bool { return f.Level == workflows.RiskBlock })
+			result.Risk = &client.ApprovalRisk{Policy: risk.Policy, Outcome: risk.Outcome, Blocked: blocked, Reasons: risk.Why}
+		}
 	}
 	return result
 }

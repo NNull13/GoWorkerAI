@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
@@ -112,5 +113,27 @@ func TestLatestDiff(t *testing.T) {
 				t.Fatalf("latestDiff error = %v (exit %d), want exit %d", err, ExitStatus(err), tt.wantCode)
 			}
 		})
+	}
+}
+
+func TestGateDecisions(t *testing.T) {
+	t.Parallel()
+	events := []client.Event{
+		{Kind: "step_completed", Data: json.RawMessage(`{"step":"implement"}`)},
+		{Kind: "approval_auto", Data: json.RawMessage(`{"approval_id":"ap_0001","policy":"by_risk","outcome":"approve","facts":[]}`)},
+		{Kind: "approval_auto", Data: json.RawMessage(`{"policy":"never","outcome":"request_changes","facts":["block secrets: private key in a.go"]}`)},
+		{Kind: "approval_forced", Data: json.RawMessage(`{"approval_id":"ap_0002","policy":"by_risk","outcome":"approve","facts":["block paths.deny: .env matches .env*"],"reason":"fixture","actor":"operator"}`)},
+	}
+	decisions := gateDecisions(events)
+	if len(decisions) != 3 || decisions[0].Kind != "approval_auto" || decisions[2].Reason != "fixture" {
+		t.Fatalf("gateDecisions = %+v", decisions)
+	}
+	var out bytes.Buffer
+	printGateDecisions(&out, decisions)
+	want := "gate ap_0001: automatic approve (policy by_risk)\n" +
+		"gate: automatic request_changes (policy never)\n  block secrets: private key in a.go\n" +
+		"gate ap_0002: forced approval (policy by_risk)\n  block paths.deny: .env matches .env*\n  reason: fixture\n"
+	if out.String() != want {
+		t.Fatalf("printGateDecisions = %q, want %q", out.String(), want)
 	}
 }

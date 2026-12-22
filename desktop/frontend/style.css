@@ -586,6 +586,7 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .event-header strong { font-size: 13px; font-weight: 650; }
 .event-header time, .event-index, .event-payload > summary { color: var(--muted); font-size: 11px; }
 .event-subject { display: block; margin-top: 2px; color: var(--tone); overflow-wrap: anywhere; }
+.event-facts, .decision-risk { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .event-index, .event-payload { margin-top: 3px; }
 .event-payload pre, .evidence-body pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .event-payload pre { margin-top: 5px; padding: 8px; background: var(--inset); border-radius: 5px; }

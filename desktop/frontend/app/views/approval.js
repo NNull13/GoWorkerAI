@@ -129,6 +129,17 @@ function buildDecisionPanel(panel, approval, task) {
     if (approval.findings) review.append(element("p", "decision-findings-label", t("decision.findings")), element("pre", "review-output", approval.findings));
     panel.append(review);
   }
+  const risk = approval.risk;
+  if (risk?.reasons?.length) {
+    // The gate's reasons say why a person decides instead of the hub.
+    const why = element("div", "decision-review");
+    why.append(element("p", "decision-findings-label", t("decision.risk_reasons")));
+    const list = element("ul", "decision-risk");
+    for (const reason of risk.reasons) list.append(element("li", "", reason));
+    why.append(list);
+    if (risk.blocked) why.append(element("p", "decision-verdict tone-red", t("decision.risk_blocked")));
+    panel.append(why);
+  }
   panel.append(actions, form);
 }
 
@@ -186,8 +197,8 @@ async function submitDecision(approval) {
   const text = $("decision-text");
   if (!config || !text) return;
   const value = text.value.trim();
-  if (config.required && !value) {
-    showDecisionError(decisionMode === "reject" ? t("errors.REASON_REQUIRED") : t("errors.FEEDBACK_REQUIRED"));
+  if ((config.required || (decisionMode === "approve" && approval.risk?.blocked)) && !value) {
+    showDecisionError(decisionMode === "changes" ? t("errors.FEEDBACK_REQUIRED") : t("errors.REASON_REQUIRED"));
     text.focus();
     return;
   }

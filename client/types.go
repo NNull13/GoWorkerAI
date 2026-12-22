@@ -206,6 +206,17 @@ type Approval struct {
 	// string verdict field; findings are cut at MaxReportExcerptBytes.
 	Verdict  string `json:"verdict,omitempty"`
 	Findings string `json:"findings,omitempty"`
+	// Risk is the risk gate's assessment, when the gate made one.
+	Risk *ApprovalRisk `json:"risk,omitempty"`
+}
+
+// ApprovalRisk is why the risk gate left an approval to a person.
+type ApprovalRisk struct {
+	Policy  string `json:"policy"`            // always, by_risk, or never.
+	Outcome string `json:"outcome"`           // human, or the automatic decision the gate attempted.
+	Blocked bool   `json:"blocked,omitempty"` // A rail blocks the change: approving it needs a reason.
+	// Reasons are the facts and rules that need a person, most severe first.
+	Reasons []string `json:"reasons,omitempty"`
 }
 
 // MaxHandleTaskBytes bounds the request body of [Client.HandleTask].

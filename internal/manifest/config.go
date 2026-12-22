@@ -245,6 +245,12 @@ type Step struct {
 	// asks for changes at an approval step. It defaults to the last agent step
 	// before the approval.
 	Revise string `json:"revise,omitempty" yaml:"revise,omitempty"`
+	// Policy replaces the effective rails approval policy at an approval
+	// step: always, by_risk or never.
+	Policy string `json:"policy,omitempty" yaml:"policy,omitempty"`
+	// Judge names the earlier agent step whose typed handoff verdict a
+	// by_risk approval reads.
+	Judge string `json:"judge,omitempty" yaml:"judge,omitempty"`
 	// Wake makes an agent step a coordinator that parks between turns.
 	Wake *StepWake `json:"wake,omitempty" yaml:"wake,omitempty"`
 	// Rework sends an earlier agent step back for another round when this

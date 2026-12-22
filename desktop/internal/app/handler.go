@@ -62,6 +62,8 @@ type approval struct {
 	// Verdict and Findings are the reviewer's, from the reviewed handoffs.
 	Verdict  string `json:"verdict,omitempty"`
 	Findings string `json:"findings,omitempty"`
+	// Risk is why the risk gate left the approval to a person.
+	Risk *client.ApprovalRisk `json:"risk,omitempty"`
 }
 
 type approvalDecision struct {

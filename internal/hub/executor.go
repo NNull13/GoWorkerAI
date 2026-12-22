@@ -194,10 +194,11 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		}
 		if step.Kind == workflows.StepApproval {
 			output.flushUsage(ctx)
-			err := h.gate(ctx, task, step, workflows.EffectiveRails(cfg, task.Project, task.Workflow).Approval.Timeout, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
+			report, err := h.gate(ctx, task, cfg, index, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
 			if err != nil {
 				return executionFailure(err), err
 			}
+			h.decideGate(ctx, task, report)
 			return tasks.AwaitingApproval, nil
 		}
 		data, session, err := runStep(step, index, 0, nil)
@@ -746,29 +747,47 @@ func (e *executionEvidence) forApproval(workflow workflows.Workflow, selected []
 	return history
 }
 
-func (h *Hub) gate(ctx context.Context, task tasks.Task, step workflows.Step, timeout time.Duration, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) error {
-	snapshot, _, err := workspaceEvidence(ctx, h.ws, workspace, artifacts, base)
+// gate opens the approval at position index with its risk report and returns
+// the report.
+func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, index int, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) (riskReport, error) {
+	step := workflow.Steps[index]
+	snapshot, diff, err := workspaceEvidence(ctx, h.ws, workspace, artifacts, base)
 	if err != nil {
-		return err
+		return riskReport{}, err
 	}
 	subject := tasks.Subject[workflows.StepEvidence]{Policy: policy, Snapshot: snapshot}
 	for _, id := range step.Of {
 		item, ok := observed.latest[id]
 		if !ok {
-			return fmt.Errorf("approval evidence for step %q is missing", id)
+			return riskReport{}, fmt.Errorf("approval evidence for step %q is missing", id)
 		}
 		subject.Evidence = append(subject.Evidence, item)
 	}
 	if len(subject.Evidence) == 0 || subject.Evidence[len(subject.Evidence)-1].Snapshot != snapshot {
-		return errors.New("workspace changed after the last reviewed step; submit a new run")
+		return riskReport{}, errors.New("workspace changed after the last reviewed step; submit a new run")
 	}
 	subject.Evidence = observed.forApproval(workflow, subject.Evidence)
+	requested, err := h.db.Events(ctx, task.ID, tasks.ApprovalChangesRequested)
+	if err != nil {
+		return riskReport{}, err
+	}
+	revisions := 0
+	for _, event := range requested {
+		if event.Step == index {
+			revisions++
+		}
+	}
+	report := h.assessRisk(ctx, task, cfg, workflow, index, diff, snapshot, observed, revisions)
+	if subject.Risk, err = json.Marshal(report); err != nil {
+		return riskReport{}, err
+	}
 	value, err := json.Marshal(subject)
 	if err != nil {
-		return err
+		return riskReport{}, err
 	}
-	return h.db.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{
-		Hash: hashJSON(subject), Subject: value, Expires: h.now().Add(timeout),
+	return report, h.db.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{
+		Hash: hashJSON(subject), Subject: value,
+		Expires: h.now().Add(workflows.EffectiveRails(cfg, task.Project, task.Workflow).Approval.Timeout),
 		Session: session, MaxRevisions: step.RevisionLimit(),
 	})
 }

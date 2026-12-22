@@ -181,6 +181,12 @@ type Step struct {
 	// reviewer asks for changes at an approval step. Empty means the last
 	// agent step before the approval.
 	Revise string
+	// Policy, if set, replaces the effective rails approval policy at an
+	// approval step; see GatePolicy.
+	Policy string
+	// Judge names the earlier agent step whose typed handoff carries the
+	// verdict, needs_human and risk_reasons a by_risk approval reads.
+	Judge string
 	// Wake, if set, makes an agent step a coordinator that parks between turns.
 	Wake *Wake
 	// Rework, if set, sends an earlier agent step's work back for another

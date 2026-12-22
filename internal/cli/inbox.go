@@ -82,6 +82,17 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		}
 		_, _ = io.WriteString(w, review.String())
 	}
+	if item.Risk != nil && len(item.Risk.Reasons) > 0 {
+		var why strings.Builder
+		why.WriteString("  why a person decides:\n")
+		for _, reason := range item.Risk.Reasons {
+			block(&why, "    ", reason)
+		}
+		if item.Risk.Blocked {
+			why.WriteString("  the rails block this change: approving it needs --reason\n")
+		}
+		_, _ = io.WriteString(w, why.String())
+	}
 	for _, action := range item.NextActions {
 		_, _ = fmt.Fprintln(w, "  "+strings.Replace(action, "goworker ", "goworker "+globals, 1))
 	}

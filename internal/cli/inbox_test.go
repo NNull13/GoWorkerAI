@@ -258,6 +258,12 @@ func TestApprovalInboxItemShowsTheReviewerVerdict(t *testing.T) {
 		{"approve without findings", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Verdict: "approve"},
 			[]string{"  reviewer verdict: approve\n"}, "findings"},
 		{"no review", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1"}, nil, "reviewer"},
+		{"risk reasons", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Risk: &client.ApprovalRisk{
+			Policy: "by_risk", Outcome: "human", Reasons: []string{"require paths.require_approval: go.mod matches go.mod"}}},
+			[]string{"  why a person decides:\n    require paths.require_approval: go.mod matches go.mod\n"}, "--reason"},
+		{"blocked change", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Risk: &client.ApprovalRisk{
+			Blocked: true, Reasons: []string{"block secrets: private key in a.go"}}},
+			[]string{"block secrets: private key in a.go", "approving it needs --reason"}, ""},
 		{"control characters are escaped", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Verdict: "changes\x1b[2J"},
 			[]string{"reviewer verdict: changes"}, "\x1b"},
 	} {
