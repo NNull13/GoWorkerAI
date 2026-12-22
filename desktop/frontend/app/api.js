@@ -61,6 +61,29 @@ async function loadTaskHistory(id) {
   }
 }
 
+// loadRoster reads who runs and waits for each member. Every view that names members uses it, so it
+// loads with the first snapshot and again when the hub assigns or queues a member, on any tab.
+let rosterRequest = null;
+
+function loadRoster() {
+  if (rosterRequest) return rosterRequest;
+  rosterRequest = request("./team").then((data) => {
+    currentMembers = data?.members ?? [];
+    if (currentTeam) currentTeam = { ...currentTeam, members: currentMembers };
+    renderCockpit();
+    refreshTeamActivity();
+    if (activeTab === "work" && currentSnapshot) {
+      queueKey = "";
+      renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+    }
+  }).catch(() => {
+    // Keep the last roster; the next snapshot or assignment tries again.
+  }).finally(() => {
+    rosterRequest = null;
+  });
+  return rosterRequest;
+}
+
 async function loadTeam() {
   const errNode = $("team-error");
   try {
@@ -69,6 +92,7 @@ async function loadTeam() {
       request("./config"),
     ]);
     currentTeam = teamData;
+    currentMembers = teamData?.members ?? currentMembers;
     currentConfigRevision = configData?.revision ?? "";
     currentConfig = configData?.config ?? null;
     teamConfigLoaded = true;
@@ -158,7 +182,7 @@ async function watchFeed() {
       if (page.events?.length) {
         renderCockpit();
         refreshTeamActivity();
-        if (page.events.some((event) => event.kind === "member_assigned" || event.kind === "member_queued")) refreshTeamLoad();
+        if (page.events.some((event) => event.kind === "member_assigned" || event.kind === "member_queued")) void loadRoster();
         if (activeTab === "workflows" && page.events.some((event) => event.kind.startsWith("trigger_"))) loadTriggers();
       }
       if (configPublished) {

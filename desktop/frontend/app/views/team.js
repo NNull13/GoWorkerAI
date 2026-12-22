@@ -51,10 +51,7 @@ function providerBadgeNode(adapter) {
 }
 
 function formatMemberTokens(member) {
-  const usage = member?.usage_7d;
-  if (usage?.tokens_in == null && usage?.tokens_out == null) return "—";
-  const count = (value) => (value == null ? "—" : compactNumber(value));
-  return t("team.card.tokens_value", { in: count(usage.tokens_in), out: count(usage.tokens_out) });
+  return formatUsageTokens(member?.usage_7d);
 }
 
 function mergedTeamMembers() {
@@ -165,21 +162,6 @@ function refreshTeamActivity() {
     card.querySelector(".member-avatar")?.setAttribute("data-state", next.dataset.state);
     if (focused && next.tagName === "BUTTON") next.focus({ preventScroll: true });
   }
-}
-
-let teamLoadRefresh = null;
-
-// refreshTeamLoad re-reads who runs and waits for each member after the hub assigns or queues one.
-function refreshTeamLoad() {
-  if (activeTab !== "team" || teamLoadRefresh) return;
-  teamLoadRefresh = request("./team").then((data) => {
-    if (currentTeam && data?.members) currentTeam = { ...currentTeam, members: data.members };
-    refreshTeamActivity();
-  }).catch(() => {
-    // The next full team load shows any change; the cards keep their last state.
-  }).finally(() => {
-    teamLoadRefresh = null;
-  });
 }
 
 function renderTeam() {

@@ -179,7 +179,7 @@ function setSubmitMode(mode) {
 async function openNewTask() {
   const dialog = $("new-task-dialog");
   if (!dialog.open) dialog.showModal();
-  if (!currentMembers) await loadCockpitSources(true);
+  if (!currentMembers) await loadRoster();
   submitMode = "ask";
   refreshAskTarget();
   if (!$("ask-form").hidden) $("ask-brief").focus();

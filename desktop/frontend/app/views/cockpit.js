@@ -13,10 +13,9 @@ async function loadCockpitSources(force = false) {
   const now = Date.now();
   if (!force && now - cockpitLoadedAt < cockpitRefreshMs) return;
   cockpitLoadedAt = now;
-  const [providers, team, inbox] = await Promise.allSettled([request("./providers"), request("./team"), request("./inbox")]);
+  const [providers, inbox] = await Promise.allSettled([request("./providers"), request("./inbox")]);
   // Keep the last good value when an endpoint is unavailable; the cockpit never shows invented data.
   if (providers.status === "fulfilled") currentProviders = providers.value;
-  if (team.status === "fulfilled") currentMembers = team.value?.members ?? [];
   if (inbox.status === "fulfilled") currentInbox = inbox.value;
   renderCockpit();
 }
@@ -29,6 +28,13 @@ async function loadInbox() {
   } catch {
     // Keep the last inbox; the connection banner already reports an unreachable daemon.
   }
+}
+
+// formatUsageTokens is the compact "1 M in · 16 k out" text of the Team cards and the agent lanes.
+function formatUsageTokens(usage) {
+  if (usage?.tokens_in == null && usage?.tokens_out == null) return "—";
+  const count = (value) => (value == null ? "—" : compactNumber(value));
+  return t("team.card.tokens_value", { in: count(usage.tokens_in), out: count(usage.tokens_out) });
 }
 
 function compactNumber(value) {
@@ -133,6 +139,36 @@ async function copyCommand(command) {
   }
 }
 
+// An approval is decided in the Work card, which asks for the reason and the confirmation.
+// The other actions the desktop can do run as they do in task detail; the rest copy their command.
+function alertActionButton(alert, action) {
+  const id = encodeURIComponent(alert.taskId);
+  const label = action.kind === "copy" ? t(action.labelKey, { verb: action.verb }) : t(action.labelKey);
+  const button = element("button", `action-button${action.kind === "decide" && action.mode === "approve" ? " action-primary" : ""}${action.mode === "reject" ? " action-danger" : ""}`, label);
+  button.type = "button";
+  const run = {
+    decide: () => {
+      openCockpitTask(alert.taskId);
+      openDecisionMode(action.mode);
+    },
+    repin: () => sendAction(`./tasks/${id}/repin`, undefined, t("task.repin_requested", { id: alert.taskId })),
+    resume: () => sendAction("./resume", undefined, t("hub.resumed")),
+    cancel: () => sendAction(`./tasks/${id}/cancel`, undefined, t("task.cancel_requested", { id: alert.taskId })),
+    copy: () => copyCommand(action.command),
+  }[action.kind];
+  if (action.kind === "copy") {
+    button.title = t("cockpit.alert.copy_title", { command: action.command });
+    button.setAttribute("aria-label", `${label}. ${t("cockpit.alert.copy_title", { command: action.command })}`);
+  } else {
+    button.setAttribute("aria-label", `${label} · ${alert.taskId}`);
+  }
+  button.onclick = async () => {
+    await run();
+    if (action.kind !== "decide" && action.kind !== "copy") void loadInbox();
+  };
+  return button;
+}
+
 function renderAlerts(alerts) {
   const list = $("cockpit-alert-list");
   list.replaceChildren();
@@ -168,14 +204,7 @@ function renderAlerts(alerts) {
       open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: alert.taskId }));
       open.onclick = () => openCockpitTask(alert.taskId);
       item.append(open);
-      for (const action of alert.actions ?? []) {
-        const button = element("button", "action-button", action.verb);
-        button.type = "button";
-        button.title = t("cockpit.alert.copy_title", { command: action.command });
-        button.setAttribute("aria-label", t("cockpit.alert.copy_title", { command: action.command }));
-        button.onclick = () => copyCommand(action.command);
-        item.append(button);
-      }
+      for (const action of alert.actions ?? []) item.append(alertActionButton(alert, action));
     }
     list.append(item);
   }
@@ -225,7 +254,7 @@ function renderLanes(lanes) {
     const parts = [step];
     if (lane.elapsedMs !== null) parts.push(t("cockpit.lanes.in_step", { time: spanText(lane.elapsedMs) }));
     const usage = usageByTask[lane.taskId];
-    if (usage) parts.push(t("cockpit.lanes.tokens", { tokens: GoWorkerLogic.formatTokenPair(usage, compactNumber) }));
+    if (usage) parts.push(t("cockpit.lanes.tokens", { tokens: formatUsageTokens(usage) }));
     const head = element("span", "cockpit-lane-head");
     head.append(element("strong", "", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
     if (lane.overBudget) head.append(element("span", "cockpit-over", t("cockpit.lanes.over")));
@@ -285,7 +314,7 @@ function renderTimeline(timeline) {
   body.append(axis);
   for (const lane of active) {
     const row = element("div", "tl-row");
-    row.append(element("div", "tl-label", lane.profile ?? t("cockpit.lanes.unassigned")));
+    row.append(element("div", "tl-label", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
     const track = element("div", "tl-track");
     for (const fraction of [0.25, 0.5, 0.75]) {
       const grid = element("span", "tl-grid");
@@ -298,7 +327,7 @@ function renderTimeline(timeline) {
       let sub = rowEnds.findIndex((end) => end <= bar.start);
       if (sub < 0) sub = rowEnds.length;
       rowEnds[sub] = bar.end;
-      const node = element("button", `tl-bar outcome-${bar.outcome}${bar.ongoing ? " is-live" : ""}`);
+      const node = element("button", `tl-bar outcome-${bar.outcome}${bar.ongoing ? " is-live" : ""}${bar.clipped ? " is-clipped" : ""}`);
       node.type = "button";
       node.style.top = `${3 + sub * 22}px`;
       const left = (bar.start - timeline.start) / span;
@@ -335,7 +364,7 @@ function renderCockpit() {
   const approvals = currentSnapshot.approvals ?? [];
   const workflows = currentSnapshot.workflows ?? {};
   const lanes = GoWorkerLogic.cockpitLanes({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now });
-  const gauges = GoWorkerLogic.providerGauges({ report: currentProviders, members: currentMembers, nowMs: now });
+  const gauges = GoWorkerLogic.providerGauges({ report: currentProviders, members: currentMembers, profiles: currentConfig?.profiles, nowMs: now });
   renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes }));
   renderKpis(GoWorkerLogic.cockpitKpis({ tasks, approvals, members: currentMembers, workflows, usage: currentUsage, eventsByTask: taskEvents, nowMs: now }));
   renderProviders(gauges);
@@ -345,8 +374,9 @@ function renderCockpit() {
   $("cockpit-timeline-card").hidden = tasks.length === 0;
   renderWindowPicker();
   renderLegend();
-  const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").map((member) => member.profile);
-  renderTimeline(GoWorkerLogic.buildTimeline({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now, windowMs: cockpitWindowHours * 3600000, order }));
+  const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").flatMap((member) => [member.name, member.profile]);
+  const stepped = tasks.map((task) => ({ ...task, steps: taskSteps.get(task.id) ?? task.steps }));
+  renderTimeline(GoWorkerLogic.buildTimeline({ tasks: stepped, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now, windowMs: cockpitWindowHours * 3600000, order }));
 }
 
 // Relative times and countdowns move without new events, so redraw on a slow tick while the Cockpit or Work tab is visible.
@@ -366,6 +396,7 @@ function startCockpitTimer() {
       return;
     }
     if (activeTab !== "cockpit") return;
+    if (!currentMembers) void loadRoster();
     void loadCockpitSources(false);
     renderCockpit();
   }, cockpitTickMs);

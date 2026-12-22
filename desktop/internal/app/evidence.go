@@ -82,19 +82,40 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 		out.DiffUnavailable = err != nil
 		out.Files = parseDiff(patch)
 	}
-	workflow := cfg.Workflows[task.Workflow]
-	for _, event := range events {
-		if event.Kind != "step_completed" || event.Step >= value.Step || event.Step < 0 || event.Step >= len(workflow.Steps) {
-			continue
-		}
-		step := workflow.Steps[event.Step]
-		var completed stepEvidence
-		if step.Kind == "check" && json.Unmarshal(event.Data, &completed) == nil && completed.Step == step.ID {
-			out.Checks = append(out.Checks, checkResult{Step: step.ID, Status: checkPassed, Output: completed.Output})
-		}
-	}
+	out.Checks = passedChecks(events, cfg.Workflows[task.Workflow], value.Step)
 	out.Summary, out.Usage = approvalObservations(events, value)
 	return out, nil
+}
+
+// passedChecks lists the checks that passed before the approval step. A check
+// step records check_passed when it succeeds, after any repairs, and an agent
+// step with check: true runs its check without a step of its own in the
+// workflow, so that event is the source; a separate check step's completion
+// also counts. Each check is listed once.
+func passedChecks(events []client.Event, workflow workflowForm, approvalStep int) []checkResult {
+	var checks []checkResult
+	seen := map[string]bool{}
+	add := func(id, output string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		checks = append(checks, checkResult{Step: id, Status: checkPassed, Output: output})
+	}
+	for _, event := range events {
+		if event.Step >= approvalStep || event.Step < 0 {
+			continue
+		}
+		var data stepEvidence
+		switch {
+		case event.Kind == "check_passed" && json.Unmarshal(event.Data, &data) == nil:
+			add(data.Step, "")
+		case event.Kind == "step_completed" && event.Step < len(workflow.Steps) && workflow.Steps[event.Step].Kind == "check" &&
+			json.Unmarshal(event.Data, &data) == nil && data.Step == workflow.Steps[event.Step].ID:
+			add(data.Step, data.Output)
+		}
+	}
+	return checks
 }
 
 func approvalObservations(events []client.Event, approval client.Approval) (string, json.RawMessage) {

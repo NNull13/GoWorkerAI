@@ -827,6 +827,38 @@ assert.ok(tl.lanes[0].bars[0].start >= tl.start);
 assert.equal(logic.timelineTicks(0, 100, 4).length, 5);
 assert.deepEqual(logic.timelineTicks(5, 5), []);
 
+// Lanes are members: the usage row, then the member_assigned event, then the running member; an approval step inherits.
+const roster = [{name: "dev-a", profile: "dev", running: []}, {name: "dev-b", profile: "dev", running: []}, {name: "rev", profile: "reviewer", running: []}];
+const t9 = {id: "t_9", workflow: "fix", status: "succeeded", step: 4, inputs: {}, steps: [{step: 0, member: "dev-a", profile: "dev", duration_ms: 600000}]};
+const t10 = {id: "t_10", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
+const assigned = (seq, step, member) => ({seq, at: at(-50), kind: "member_assigned", step, data: {member}});
+const flow = (id, from) => [ev(1, from, "running", 0), ev(2, from + 5, "step_completed", 0), ev(3, from + 6, "step_completed", 1), ev(4, from + 6, "awaiting_approval", 2), ev(5, from + 8, "approval_approved", 2), ev(6, from + 8, "running", 3), ev(7, from + 12, "step_completed", 3), ev(8, from + 12, "succeeded", 4)];
+const memberLanes = logic.buildTimeline({
+  tasks: [t9, t10], workflows, members: roster, nowMs: now, windowMs: 3 * 3600000,
+  eventsByTask: new Map([["t_9", flow("t_9", -60)], ["t_10", [assigned(0, 0, "dev-b"), ...flow("t_10", -40)]]]),
+});
+assert.deepEqual(memberLanes.lanes.map((l) => [l.member, l.profile]), [["dev-a", "dev"], ["dev-b", "dev"], ["rev", "reviewer"]]);
+assert.deepEqual(memberLanes.lanes.map((l) => l.bars.map((b) => [b.taskId, b.step])), [[["t_9", 0], ["t_9", 1], ["t_9", 2]], [["t_10", 0], ["t_10", 1], ["t_10", 2]], [["t_9", 3], ["t_10", 3]]]);
+assert.equal(logic.memberAt(t9, 2, [], workflows, roster), "dev-a"); // the approval step inherits the agent step's member
+assert.equal(logic.memberAt(t10, 3, [], workflows, roster), "rev"); // the only member on the profile
+assert.equal(logic.memberAt(t10, 0, [], workflows, roster), null); // two members share dev: nothing names one
+assert.equal(logic.memberAt({...t10, status: "running", step: 0}, 0, [], workflows, [{...roster[1], running: ["t_10"]}]), "dev-b");
+// With no member to name, the lane keeps the profile; with neither it is unassigned.
+const byProfile = logic.buildTimeline({tasks: [t10], workflows, members: [], nowMs: now, windowMs: 3 * 3600000, eventsByTask: new Map([["t_10", flow("t_10", -40)]])});
+assert.deepEqual(byProfile.lanes.map((l) => [l.member, l.profile]), [[null, "dev"], [null, "reviewer"]]);
+assert.deepEqual(logic.buildTimeline({tasks: [t10], workflows: {}, members: [], nowMs: now, windowMs: 3600000, eventsByTask: new Map([["t_10", [ev(1, 50, "running", 0), ev(2, 59, "step_completed", 0)]]])}).lanes.map((l) => [l.member, l.profile]), [[null, null]]);
+
+// A bar starts at its real start. An event with no real time (the daemon's zero time) is ignored, a step whose
+// start was never seen takes it from its recorded duration, and with neither it draws no bar.
+const zero = {seq: 1, at: "0001-01-01T00:00:00Z", kind: "running", step: 0};
+const unknownStart = [zero, ev(2, -5, "step_completed", 0), ev(3, -2, "step_completed", 1), ev(4, -2, "succeeded", 4)];
+assert.deepEqual(logic.timelineSegments(t10, unknownStart, workflows, now).bars.map((b) => [b.step, (b.end - b.start) / 60000]), [[1, 3]]);
+assert.deepEqual(logic.timelineSegments(t9, unknownStart, workflows, now).bars.map((b) => [b.step, (b.end - b.start) / 60000]), [[0, 10], [1, 3]]);
+assert.equal(logic.timelineSegments(t10, [ev(1, -5, "step_completed", 0)], workflows, now).bars.length, 0);
+// A bar that began before the window is cut at its left edge and says so.
+const wide = logic.buildTimeline({tasks: [t10], workflows, members: [], nowMs: now, windowMs: 3600000, eventsByTask: new Map([["t_10", [ev(1, -30, "running", 0), ev(2, 30, "step_completed", 0)]]])});
+assert.deepEqual(wide.lanes[0].bars.map((b) => [b.start === wide.start, b.clipped, (b.end - b.start) / 60000]), [[true, true, 30]]);
+
 // Usage windows: today is the UTC day, fresh excludes cached, unknown cost stays unknown.
 const report = {totals: [
   {day: "2026-12-21", attempts: 2, unknown_cost_attempts: 0, tokens_in: 1000, cached: 400, tokens_out: 100, cost_micro_usd: 2500000},
@@ -878,16 +910,22 @@ assert.deepEqual(unattributed.map((lane) => [lane.member, lane.profile]), [[null
 assert.deepEqual(logic.cockpitKpis({tasks: live, approvals: [], members: teamPayload.members, workflows: {}, usage: null, eventsByTask: new Map(), nowMs: now}).agents.counts, {working: 1, idle: 2, waiting: 0, paused: 0});
 assert.deepEqual(logic.memberStates({members: teamPayload.members, tasks: [], workflows: {}}).counts, {working: 1, idle: 2, waiting: 0, paused: 0});
 const lanesTimeline = logic.buildTimeline({tasks: live, eventsByTask: new Map(live.map((task) => [task.id, [ev(1, 5, "running", 0)]])), workflows: {}, members: teamPayload.members, nowMs: now, windowMs: 3600000});
-assert.deepEqual(lanesTimeline.lanes.map((lane) => lane.profile), ["claude-dev"]);
+assert.deepEqual(lanesTimeline.lanes.map((lane) => [lane.member, lane.profile]), [["implementer-claude", "claude-dev"]]);
 
 // Providers and alerts.
-const gauges = logic.providerGauges({members, nowMs: now, report: {providers: [
+const gaugeReport = {providers: [
   {id: "codex", installed: true, auth: "signed_in", quota: {state: "available"}},
   {id: "claude", installed: true, auth: "signed_in", quota: {state: "exhausted", renews_at: new Date(now + 125 * 60000).toISOString()}},
   {id: "agy", installed: false, auth: "", quota: {state: "available"}},
   {id: "gem", installed: true, auth: "signed_out", quota: {state: "available"}},
   {id: "odd", installed: true, auth: "unknown", quota: {state: "available"}},
-]}});
+  {id: "fake", installed: true, auth: "signed_in", quota: {state: "available"}},
+]};
+// The fake test adapter and any provider no member and no profile uses stay out; a profile alone counts.
+const gauges = logic.providerGauges({members, profiles: {a: {adapter: "agy"}, b: {adapter: "gem"}, c: {adapter: "odd"}}, nowMs: now, report: gaugeReport});
+assert.deepEqual(logic.providerGauges({members, nowMs: now, report: gaugeReport}).map((g) => g.id), ["codex", "claude"]);
+assert.deepEqual(logic.providerGauges({members: null, nowMs: now, report: gaugeReport}).map((g) => g.id), ["codex", "claude", "agy", "gem", "odd", "fake"]);
+assert.deepEqual(logic.providerGauges({members: [], profiles: {a: {adapter: "fake"}}, nowMs: now, report: gaugeReport}).map((g) => g.id), ["fake"]);
 // A provider with no recorded quota pause is signed in, never "available".
 assert.deepEqual(gauges.map((g) => [g.id, g.state]), [["codex", "signed_in"], ["claude", "exhausted"], ["agy", "missing"], ["gem", "signed_out"], ["odd", "unknown"]]);
 assert.deepEqual(gauges[0].members, ["dev-a", "idle"]);
@@ -904,9 +942,19 @@ const inbox = {items: [
 const alerts = logic.cockpitAlerts({inbox, tasks, gauges, lanes});
 assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "interrupted", "quota", "config_changed", "coordinator", "provider", "stuck"]);
 assert.equal(alerts[4].reason, "");
-assert.deepEqual(alerts[4].actions.map((a) => a.verb), ["repin", "cancel"]);
+assert.deepEqual(alerts[4].actions.map((a) => [a.kind, a.labelKey]), [["repin", "task.repin"], ["cancel", "task.cancel"]]);
+assert.deepEqual(alerts[3].actions.map((a) => [a.kind, a.verb]), [["copy", "resubmit"]]);
 assert.equal(alerts[0].taskId, "t_5");
-assert.deepEqual(alerts[0].actions.map((a) => a.verb), ["approve", "request-changes", "reject"]);
+assert.deepEqual(alerts[0].actions.map((a) => [a.kind, a.mode, a.labelKey]), [
+  ["decide", "approve", "approvals.approve"], ["decide", "changes", "approvals.request_changes"], ["decide", "reject", "approvals.reject"],
+]);
+assert.deepEqual(alerts[1].actions.map((a) => [a.kind, a.verb]), [["copy", "handle"], ["copy", "resubmit"]]);
+// What the desktop cannot do stays a command to copy; status is the Open button; a login pause resumes the hub.
+const actionKinds = (item) => logic.alertActions(item).map((a) => [a.kind, a.verb]);
+assert.deepEqual(actionKinds({kind: "paused", task_id: "t_1", next_actions: ["goworker resume"]}), [["resume", "resume"]]);
+assert.deepEqual(actionKinds({kind: "coordinator", task_id: "t_1", next_actions: ["goworker status t_1", "goworker cancel t_1 --tree"]}), [["copy", "cancel"]]);
+assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker recover show t_1"]}), [["copy", "recover"]]);
+assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker approve t_1"]}), [["copy", "approve"]]);
 assert.equal(alerts[1].reason, "check failed");
 assert.equal(alerts[2].params.title, "Gone task");
 assert.deepEqual(logic.cockpitAlerts({inbox: {items: []}, tasks: [], gauges: [], lanes: []}), []);
@@ -1277,6 +1325,9 @@ assert.deepEqual(rows.map((row) => row.ageMs), [30 * 60000, 5 * 60000, null]);
 // The decision names the step id, who worked on it and where it sits.
 const workflows = {flow: {steps: [{id: "implement", type: "agent", profile: "dev-codex"}, {id: "review", type: "agent", profile: "reviewer-claude"}, {id: "approve", type: "approval"}]}};
 assert.deepEqual(logic.decisionContext({task: {workflow: "flow", step: 2}, approval: {step: 2}, workflows}), {stepId: "approve", profile: "reviewer-claude", number: 3, total: 3});
+// A check:true agent step counts once, like the step strip, though the check has its own step index.
+const checked = {flow: {steps: [{id: "implement", type: "agent", check: true, profile: "dev-codex"}, {id: "gate", type: "approval"}, {id: "review", type: "agent", profile: "reviewer-claude"}]}};
+assert.deepEqual(logic.decisionContext({task: {workflow: "flow", step: 2}, approval: {step: 2}, workflows: checked}), {stepId: "gate", profile: "dev-codex", number: 2, total: 3});
 assert.deepEqual(logic.decisionContext({task: {workflow: "gone", step: 0}, approval: {step: 0}, workflows}), {stepId: null, profile: null, number: 1, total: null});
 
 // A failure shows one line and the last 20 lines of its log.
@@ -1494,7 +1545,7 @@ func TestHandBrakeIsWiredAndBilingual(t *testing.T) {
 	}
 	c := catalogs(t)
 	for _, key := range []string{
-		"hub.pause_all", "hub.resume_all", "hub.pause_done", "hub.heading", "hub.pause_note", "hub.reason_label", "hub.state_running",
+		"hub.pause_all", "hub.resume_all", "hub.pause_done", "hub.heading",
 		"hub.state_paused_operator", "hub.state_paused_operator_plain", "hub.state_paused_recovery", "hub.state_paused_recovery_plain",
 		"mission.cancel", "mission.confirm_title", "mission.confirm", "mission.keep", "mission.requested",
 	} {
@@ -1609,7 +1660,7 @@ func TestMemberActivityIsWired(t *testing.T) {
 			t.Errorf("team.js lacks %s", want)
 		}
 	}
-	if apiJS := readFrontend(t, "app/api.js"); !strings.Contains(apiJS, "refreshTeamActivity()") || !strings.Contains(apiJS, "refreshTeamLoad()") {
+	if apiJS := readFrontend(t, "app/api.js"); !strings.Contains(apiJS, "refreshTeamActivity()") || !strings.Contains(apiJS, "loadRoster()") {
 		t.Error("the feed does not refresh the Team cards")
 	}
 	css := readFrontend(t, "style.css")
@@ -1780,5 +1831,30 @@ func TestTaskReportIsWired(t *testing.T) {
 	index := readFrontend(t, "index.html")
 	if !strings.Contains(index, `id="task-report"`) || !strings.Contains(index, `src="./app/views/report.js"`) {
 		t.Error("index.html lacks the report section or its script")
+	}
+}
+
+func TestCockpitPolishIsWired(t *testing.T) {
+	tests := []struct {
+		file string
+		want []string
+	}{
+		// The roster loads with the first snapshot and follows the feed on every tab.
+		{"app/views/hub.js", []string{"void loadRoster();", "$(\"cockpit-hub\").hidden = !paused"}},
+		{"app/api.js", []string{"function loadRoster()", "currentMembers = data?.members", "void loadRoster();"}},
+		// Agent lanes and Team cards share one compact token format.
+		{"app/views/cockpit.js", []string{"function formatUsageTokens(", "tokens: formatUsageTokens(usage)", "lane.member ?? lane.profile", "alertActionButton(alert, action)", "openDecisionMode(action.mode)"}},
+		{"app/views/team.js", []string{"formatUsageTokens(member?.usage_7d)"}},
+	}
+	for _, tt := range tests {
+		src := readFrontend(t, tt.file)
+		for _, want := range tt.want {
+			if !strings.Contains(src, want) {
+				t.Errorf("%s lacks %q", tt.file, want)
+			}
+		}
+	}
+	if strings.Contains(readFrontend(t, "app/api.js"), "refreshTeamLoad") {
+		t.Error("the roster refresh must not be tied to the Team tab")
 	}
 }

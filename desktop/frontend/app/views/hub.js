@@ -35,8 +35,10 @@ function renderHub(snapshot) {
   $("snapshot-time").replaceChildren(timestamp(snapshot.at));
 }
 
-// Pause all and Resume live in the header and the cockpit. The state is always spelled out in words,
-// never only by colour; resuming a hub paused by an interruption still goes through recovery.
+// Pause all and Resume live in the header. While the hub runs, that button is enough; the cockpit
+// panel shows only while it is paused, with who paused it and why, and Resume. The state is always
+// spelled out in words, never only by colour; resuming a hub paused by an interruption still goes
+// through recovery.
 function renderHubControls(hub) {
   const paused = Boolean(hub.paused);
   const toggle = $("hub-toggle-button");
@@ -44,28 +46,20 @@ function renderHubControls(hub) {
   toggle.classList.toggle("action-primary", paused);
   $("hub-toggle-icon").textContent = paused ? "▶" : "⏸";
   $("hub-toggle-label").textContent = t(paused ? "hub.resume_all" : "hub.pause_all");
+  const act = () => (paused
+    ? sendAction("./resume", undefined, t("hub.resumed"))
+    : sendAction("./pause", undefined, t("hub.pause_done")));
+  toggle.onclick = act;
+  $("cockpit-hub").hidden = !paused;
+  if (!paused) return;
   const why = hub.paused_why || "";
-  const stateKey = !paused ? "hub.state_running"
-    : hub.paused_by === "recovery" ? (why ? "hub.state_paused_recovery" : "hub.state_paused_recovery_plain")
+  const stateKey = hub.paused_by === "recovery" ? (why ? "hub.state_paused_recovery" : "hub.state_paused_recovery_plain")
     : (why ? "hub.state_paused_operator" : "hub.state_paused_operator_plain");
   $("cockpit-hub-state").textContent = t(stateKey, { why });
-  $("cockpit-hub").classList.toggle("is-paused", paused);
-  $("cockpit-hub-reason-label").hidden = paused;
-  $("cockpit-hub-note").hidden = paused;
   const button = $("cockpit-hub-button");
-  button.textContent = t(paused ? "hub.resume_all" : "hub.pause_all");
-  button.classList.toggle("action-primary", paused);
-  const act = () => {
-    if (paused) return sendAction("./resume", undefined, t("hub.resumed"));
-    const reason = $("cockpit-hub-reason").value.trim();
-    $("cockpit-hub-reason").value = "";
-    return sendAction(`./pause${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`, undefined, t("hub.pause_done"));
-  };
+  button.textContent = t("hub.resume_all");
+  button.classList.add("action-primary");
   button.onclick = act;
-  toggle.onclick = () => {
-    $("cockpit-hub-reason").value = "";
-    return act();
-  };
 }
 
 function openSettings() {
@@ -132,6 +126,7 @@ function renderSnapshot(snapshot) {
   renderQueue(tasks, approvals);
   renderCockpit();
   refreshTeamActivity();
+  void loadRoster();
   void loadCockpitSources(false);
   void loadUsage(false);
   if (tasks.length) {

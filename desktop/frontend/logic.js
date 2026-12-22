@@ -1751,9 +1751,12 @@
     return parseDurationMs(step.timeout) ?? COCKPIT_DEFAULT_BUDGET_MS;
   }
 
+  // The daemon's zero time ("0001-01-01") and anything before 2000 means the event has no real time.
+  const EARLIEST_EVENT_MS = Date.UTC(2000, 0, 1);
+
   function eventTime(event) {
     const time = new Date(event?.at).getTime();
-    return Number.isFinite(time) ? time : null;
+    return Number.isFinite(time) && time >= EARLIEST_EVENT_MS ? time : null;
   }
 
   // timelineSegments turns one task's events into bars (step runs) and markers.
@@ -1764,8 +1767,16 @@
     const marks = [];
     const steps = expandSteps(workflows?.[task.workflow]?.steps);
     let open = null;
+    // A step whose start the feed never showed takes it from the recorded duration; without one
+    // there is no real start, so no bar is drawn rather than one that spans the whole window.
+    const startOf = (end) => {
+      if (open.start !== null) return open.start;
+      const duration = (task.steps ?? []).find((row) => row.step === open.step)?.duration_ms;
+      return Number.isFinite(duration) && duration > 0 ? end - duration : null;
+    };
     const push = (end, outcome, ongoing = false) => {
-      if (open && end >= open.start) bars.push({ taskId: task.id, step: open.step, start: open.start, end, outcome, ongoing });
+      const start = open ? startOf(end) : null;
+      if (start !== null && end >= start) bars.push({ taskId: task.id, step: open.step, start, end, outcome, ongoing });
       open = null;
     };
     const mark = (kind, time, step) => marks.push({ taskId: task.id, kind, time, step });
@@ -1782,7 +1793,7 @@
           break;
         }
         case "step_completed": {
-          if (!open || open.kind !== "run") open = { start: marksEnd(bars, time), step, kind: "run" };
+          if (!open || open.kind !== "run") open = { start: bars.length ? bars[bars.length - 1].end : null, step, kind: "run" };
           open.step = step;
           push(time, "done");
           const next = steps[step + 1];
@@ -1835,18 +1846,40 @@
     return { bars, marks };
   }
 
-  function marksEnd(bars, fallback) {
-    return bars.length ? bars[bars.length - 1].end : fallback;
+  // memberAt names who worked a step: the member the usage row recorded, the member the hub
+  // assigned for it, or, for the step the task is on now, the roster member running it. An
+  // approval or check step inherits the previous agent step's member. When nothing names a
+  // member, the only roster member on the step's profile stands in. Otherwise it is null.
+  function memberAt(task, index, events, workflows, members) {
+    if (index === task?.step) {
+      const running = memberOfTask(task, members);
+      if (running) return running.name;
+    }
+    const assigned = new Map();
+    for (const event of events ?? []) {
+      if (event.kind === "member_assigned" && event.data?.member) assigned.set(event.step, event.data.member);
+    }
+    const steps = expandSteps(workflows?.[task?.workflow]?.steps);
+    for (let i = index; i >= 0; i--) {
+      const name = (task?.steps ?? []).find((item) => item.step === i && item.member)?.member ?? assigned.get(i);
+      if (name) return name;
+      if (steps[i]?.type === "agent") break; // an agent step has its own member; only approvals and checks inherit
+    }
+    const profile = profileAt(task, index, workflows);
+    const sameProfile = (members ?? []).filter((member) => member.profile === profile);
+    return profile && sameProfile.length === 1 ? sameProfile[0].name : null;
   }
 
-  // buildTimeline groups the bars of every task into one lane per profile over the last windowMs.
-  // order lists profile names that go first (for example the coordinator).
+  // buildTimeline groups the bars of every task into one lane per member over the last windowMs;
+  // work no member can be named for falls back to its profile. order lists member or profile
+  // names that go first (for example the coordinator). A bar that began before the window is
+  // drawn from its left edge and says so with clipped.
   function buildTimeline({ tasks, eventsByTask, workflows, members, nowMs, windowMs, order = [] }) {
     const start = nowMs - windowMs;
     const lanes = new Map();
-    const lane = (profile) => {
-      const key = profile ?? "";
-      if (!lanes.has(key)) lanes.set(key, { profile: profile ?? null, bars: [], marks: [] });
+    const lane = (member, profile) => {
+      const key = member ?? (profile ? `profile:${profile}` : "");
+      if (!lanes.has(key)) lanes.set(key, { member: member ?? null, profile: profile ?? null, bars: [], marks: [] });
       return lanes.get(key);
     };
     for (const task of tasks ?? []) {
@@ -1854,18 +1887,22 @@
       if (!events?.length) continue;
       const { bars, marks } = timelineSegments(task, events, workflows, nowMs);
       const stepsList = expandSteps(workflows?.[task.workflow]?.steps);
+      const owner = (step) => lane(memberAt(task, step, events, workflows, members), profileAt(task, step, workflows, members));
       for (const bar of bars) {
         if (bar.end < start) continue;
-        const owner = lane(profileAt(task, bar.step, workflows, members));
-        owner.bars.push({ ...bar, start: Math.max(bar.start, start), stepId: stepsList[bar.step]?.id ?? null, title: taskTitle(task) });
+        owner(bar.step).bars.push({ ...bar, start: Math.max(bar.start, start), clipped: bar.start < start, stepId: stepsList[bar.step]?.id ?? null, title: taskTitle(task) });
       }
       for (const m of marks) {
         if (m.time < start) continue;
-        lane(profileAt(task, m.step, workflows, members)).marks.push({ ...m, title: taskTitle(task) });
+        owner(m.step).marks.push({ ...m, title: taskTitle(task) });
       }
     }
-    const rank = (name) => { const i = order.indexOf(name); return i < 0 ? order.length : i; };
-    const list = [...lanes.values()].sort((a, b) => rank(a.profile) - rank(b.profile) || String(a.profile).localeCompare(String(b.profile)));
+    const name = (item) => item.member ?? item.profile ?? "";
+    const rank = (item) => {
+      const i = [item.member, item.profile].map((label) => order.indexOf(label)).filter((index) => index >= 0);
+      return i.length ? Math.min(...i) : order.length;
+    };
+    const list = [...lanes.values()].sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)));
     return { start, end: nowMs, lanes: list };
   }
 
@@ -2084,8 +2121,12 @@
   }
 
   // providerGauges merges /providers with the roster so each gauge names who depends on it.
-  function providerGauges({ report, members, nowMs }) {
-    return (report?.providers ?? []).map((provider) => {
+  // A provider that no member and no profile uses (such as the fake test adapter) is left out;
+  // while neither the roster nor the profiles are known, nothing can be called unused.
+  function providerGauges({ report, members, profiles, nowMs }) {
+    const used = new Set([...(members ?? []).map((member) => member.adapter), ...Object.values(profiles ?? {}).map((profile) => profile?.adapter)]);
+    const known = Array.isArray(members) || Boolean(profiles);
+    return (report?.providers ?? []).filter((provider) => !known || used.has(provider.id)).map((provider) => {
       const exhausted = provider.quota?.state === "exhausted";
       const renews = provider.quota?.renews_at ?? null;
       return {
@@ -2100,6 +2141,32 @@
         members: (members ?? []).filter((member) => member.adapter === provider.id).map((member) => member.name),
       };
     });
+  }
+
+  // alertActions turns the daemon's next_actions (CLI commands) into what the desktop can do
+  // itself: decide an approval, repin, resume, or cancel one task. "status" is the Open button.
+  // Anything else stays a command to copy. labelKey is the catalog key of the button text.
+  const APPROVAL_VERBS = { approve: ["approve", "approvals.approve"], "request-changes": ["changes", "approvals.request_changes"], reject: ["reject", "approvals.reject"] };
+
+  function alertActions(item) {
+    const actions = [];
+    for (const command of item.next_actions ?? []) {
+      const words = String(command).trim().split(/\s+/);
+      const verb = words[1] ?? "";
+      if (words[0] !== "goworker" || !verb || verb === "status") continue;
+      if (item.kind === "approval" && APPROVAL_VERBS[verb]) {
+        actions.push({ kind: "decide", mode: APPROVAL_VERBS[verb][0], labelKey: APPROVAL_VERBS[verb][1], verb, command });
+      } else if (verb === "repin") {
+        actions.push({ kind: "repin", labelKey: "task.repin", verb, command });
+      } else if (verb === "resume" && words.length === 2) {
+        actions.push({ kind: "resume", labelKey: "task.resume_login", verb, command });
+      } else if (verb === "cancel" && words.length === 3 && words[2] === item.task_id) {
+        actions.push({ kind: "cancel", labelKey: "task.cancel", verb, command });
+      } else {
+        actions.push({ kind: "copy", labelKey: "cockpit.alert.copy", verb, command });
+      }
+    }
+    return actions;
   }
 
   // cockpitAlerts lists only what the pilot can act on, most urgent first. What needs the
@@ -2117,7 +2184,7 @@
       alerts.push({
         kind, tone: kind === "failed" || kind === "interrupted" ? "red" : "amber", taskId: item.task_id,
         params: { id: item.task_id, title }, reason: item.reason && !paused ? firstLine(item.reason, 160) : "",
-        actions: (item.next_actions ?? []).map((command) => ({ verb: command.split(" ")[1] ?? command, command })),
+        actions: alertActions(item),
       });
     }
     for (const gauge of gauges ?? []) {
@@ -2165,11 +2232,13 @@
   function decisionContext({ task, approval, workflows }) {
     const steps = expandSteps(workflows?.[task?.workflow]?.steps);
     const index = Number.isInteger(approval?.step) ? approval.step : task?.step;
+    // Count the way the step strip does: a check belongs to its agent step.
+    const position = stepPosition(workflows?.[task?.workflow]?.steps, index);
     return {
       stepId: steps[index]?.id ?? null,
       profile: profileAt(task, index, workflows),
-      number: Number.isInteger(index) ? index + 1 : null,
-      total: steps.length || null,
+      number: Number.isInteger(index) ? (position.n ?? index + 1) : null,
+      total: position.total || null,
     };
   }
 
@@ -2263,6 +2332,7 @@
     groupAlerts,
     pendingApprovals,
     decisionContext,
+    alertActions,
     tailLines,
     firstLine,
     inputLabel,
@@ -2273,6 +2343,7 @@
     parseDurationMs,
     expandSteps,
     profileAt,
+    memberAt,
     stepBudgetMs,
     timelineSegments,
     buildTimeline,
