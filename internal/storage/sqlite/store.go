@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,9 @@ import (
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
 	schemaVersion = 8
+	// baselineVersion is the oldest schema that migrations upgrade. Older
+	// databases come from development builds and are refused.
+	baselineVersion = 8
 
 	taskPrefix     = "t"
 	approvalPrefix = "ap"
@@ -40,7 +44,22 @@ const (
 	maxEventDataBytes  = 64 << 10  // 64 KiB
 
 	errUnsupportedSchema = "state store schema is not supported: move the state directory aside and start again"
+	errNewerSchema       = "state store schema version %d is newer than this build supports (%d): use a newer goworker"
 )
+
+// migrations[i] is the SQL that takes the schema from version baselineVersion+i
+// to the next one; schemaVersion must equal baselineVersion+len(migrations), and
+// the CREATE statements in schema must match the migrated result.
+//
+// Each step runs in its own transaction with foreign keys off, so it can change a
+// CHECK constraint by rebuilding the table as SQLite documents
+// (https://sqlite.org/lang_altertable.html#otheralter): CREATE TABLE x_new with
+// the new definition, INSERT INTO x_new SELECT ... FROM x, DROP TABLE x, ALTER
+// TABLE x_new RENAME TO x, then recreate the indexes and triggers of x. With
+// foreign keys off, DROP TABLE does not cascade to child rows and references to x
+// from other tables stay valid. PRAGMA foreign_key_check must pass before a step
+// commits.
+var migrations []string
 
 // Store implements storage.Store on top of SQLite.
 type Store struct {
@@ -269,8 +288,14 @@ func commonPragmas() []string {
 	}
 }
 
-// Open initializes a SQLite run store. The caller owns the daemon lock for path.
+// Open initializes a SQLite run store, upgrading an older schema in place. The
+// caller owns the daemon lock for path.
 func Open(path string, clocks ...func() time.Time) (*Store, error) {
+	return open(path, migrations, clocks...)
+}
+
+// open is Open with the migration steps as a parameter.
+func open(path string, steps []string, clocks ...func() time.Time) (*Store, error) {
 	options := url.Values{
 		"_pragma": commonPragmas(),
 		"_txlock": {"immediate"},
@@ -354,14 +379,23 @@ func Open(path string, clocks ...func() time.Time) (*Store, error) {
 			db.Close()
 			return nil, fmt.Errorf("initialize run store: %w", err)
 		}
-	case appID == applicationID && version == schemaVersion:
+		version = schemaVersion
+	case appID != applicationID || version < baselineVersion:
+		db.Close()
+		return nil, errors.New(errUnsupportedSchema)
+	case version > baselineVersion+len(steps):
+		// A database from a newer build is never modified.
+		db.Close()
+		return nil, fmt.Errorf(errNewerSchema, version, baselineVersion+len(steps))
+	default:
 		if _, err := db.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("set journal mode: %w", err)
 		}
-	default:
+	}
+	if err = migrate(ctx, db, absolute, version, steps); err != nil {
 		db.Close()
-		return nil, errors.New(errUnsupportedSchema)
+		return nil, err
 	}
 
 	readPragmas := append(commonPragmas(), "query_only(1)")
@@ -374,6 +408,96 @@ func Open(path string, clocks ...func() time.Time) (*Store, error) {
 	}
 	s.readDB.SetMaxOpenConns(4)
 	return s, nil
+}
+
+// migrate applies the steps that take the database at path from version to
+// baselineVersion+len(steps). It first copies the database to
+// path.v<version>.bak; an interrupted upgrade resumes after the last committed
+// step.
+func migrate(ctx context.Context, db *sql.DB, path string, version int, steps []string) error {
+	if version >= baselineVersion+len(steps) {
+		return nil
+	}
+	if err := backup(ctx, db, fmt.Sprintf("%s.v%d.bak", path, version)); err != nil {
+		return fmt.Errorf("back up state store: %w", err)
+	}
+	// foreign_keys cannot change inside a transaction, so the steps share one
+	// connection with it off. On error Open closes the database, so the
+	// connection is never used again with foreign keys off.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err = conn.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		return fmt.Errorf("disable foreign keys: %w", err)
+	}
+	for from := version; from < baselineVersion+len(steps); from++ {
+		if err = applyStep(ctx, conn, steps[from-baselineVersion], from+1); err != nil {
+			return fmt.Errorf("upgrade state store from version %d: %w", from, err)
+		}
+	}
+	if _, err = conn.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		return fmt.Errorf("enable foreign keys: %w", err)
+	}
+	return nil
+}
+
+// applyStep runs step and sets user_version to version in one transaction.
+func applyStep(ctx context.Context, conn *sql.Conn, step string, version int) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, step); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+		return err
+	}
+	var table string
+	err = tx.QueryRowContext(ctx, `SELECT "table" FROM pragma_foreign_key_check LIMIT 1`).Scan(&table)
+	if err == nil {
+		return fmt.Errorf("foreign key violation in table %s", table)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check foreign keys: %w", err)
+	}
+	return tx.Commit()
+}
+
+// backup copies the database to backupPath with mode 0600 unless that file
+// already exists. The copy is written under a temporary name first, so a
+// partial copy never takes the backup's name.
+func backup(ctx context.Context, db *sql.DB, backupPath string) error {
+	_, err := os.Lstat(backupPath)
+	if err == nil {
+		// Keep the existing backup.
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	partial := backupPath + ".partial"
+	if err = os.Remove(partial); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// VACUUM INTO writes into an existing empty file, which keeps its mode.
+	f, err := os.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if closeErr := f.Close(); closeErr != nil {
+		return closeErr
+	}
+	if _, err = db.ExecContext(ctx, "VACUUM INTO ?", partial); err != nil {
+		return errors.Join(err, os.Remove(partial))
+	}
+	if err = os.Rename(partial, backupPath); err != nil {
+		return errors.Join(err, os.Remove(partial))
+	}
+	return nil
 }
 
 // Close closes the underlying SQLite database handle.

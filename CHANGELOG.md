@@ -5,6 +5,7 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - The new task form gives the task text the full width and mentions its length limit only when you get close to it.
+- From schema version 8 on, a later build upgrades the state database in place instead of asking for a fresh state directory. It first copies the database to `state.sqlite.v<old>.bak` next to it. A database from a newer build is refused untouched, with a message to use a newer goworker. See [State](docs/STATE.md).
 - Added [Operating GoWorkerAI](docs/OPERATING.md), a one-page guide from `submit` to `deliver`, and `goworker help --agent`, which prints a condensed copy as plain text. The operator MCP server (`goworker mcp`) now sends the same text as its `initialize` instructions.
 - The desktop first run takes two steps: choose a folder (the repository and its test command are detected) and confirm a team of an implementer, a reviewer, and a coordinator picked from the agent CLIs that are ready, then start your first task. A second workflow splits a big goal into tasks. The previous first-run setup could not be published.
 - A project's next task now waits, before creating its workspace, until the automatic delivery of the previous task of the same project ends (delivered or failed), so it starts from the branch the delivery moved. The waiting task stays `running` and keeps its slot; it still cancels, and stopping the daemon ends it. Other projects and a manual `goworker deliver` are unaffected.

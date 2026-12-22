@@ -1,0 +1,295 @@
+package sqlite
+
+import (
+	"bytes"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+)
+
+// schemaV8 is the schema of version 8, the baseline that migrations upgrade.
+//
+//go:embed testdata/schema_v8.sql
+var schemaV8 string
+
+// execRaw runs statements on path through a plain connection.
+func execRaw(t *testing.T, path, statements string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.ExecContext(t.Context(), statements); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// queryInt returns the integer result of query on path through a plain connection.
+func queryInt(t *testing.T, path, query string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err = db.QueryRowContext(t.Context(), query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// createStore creates a closed store at path with the current schema.
+func createStore(t *testing.T, path string) {
+	t.Helper()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// schemaOf returns the entries of sqlite_master on path with their SQL
+// normalized: identifier quotes removed and whitespace collapsed.
+func schemaOf(t *testing.T, path string) []string {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(t.Context(), "SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master ORDER BY type, name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var entries []string
+	for rows.Next() {
+		var kind, name, table, statement string
+		if err = rows.Scan(&kind, &name, &table, &statement); err != nil {
+			t.Fatal(err)
+		}
+		normalized := strings.Join(strings.Fields(strings.ReplaceAll(statement, `"`, "")), " ")
+		entries = append(entries, kind+" "+name+" "+table+": "+normalized)
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func TestMigrationsReproduceFreshSchema(t *testing.T) {
+	dir := t.TempDir()
+	upgraded := filepath.Join(dir, "upgraded.sqlite")
+	execRaw(t, upgraded, schemaV8+"\nINSERT INTO hub_state (id, updated_at) VALUES (1, 0);\nPRAGMA application_id = 1196900681;\nPRAGMA user_version = 8;")
+	createStore(t, upgraded)
+	fresh := filepath.Join(dir, "fresh.sqlite")
+	createStore(t, fresh)
+
+	if got, want := queryInt(t, upgraded, "PRAGMA user_version"), queryInt(t, fresh, "PRAGMA user_version"); got != want {
+		t.Fatalf("upgraded user_version = %d, fresh = %d: add a migration for the new schema version", got, want)
+	}
+	got, want := schemaOf(t, upgraded), schemaOf(t, fresh)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("upgraded schema differs from a fresh one: add a migration for the change\nupgraded:\n%s\nfresh:\n%s",
+			strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestOpenAppliesStepsInOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	createStore(t, path)
+	s, err := open(path, []string{"CREATE TABLE m (n INTEGER)", "INSERT INTO m VALUES (1)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	var version, rowCount, foreignKeys int
+	if err = s.db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM m").Scan(&rowCount); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.db.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
+		t.Fatal(err)
+	}
+	if version != 10 || rowCount != 1 || foreignKeys != 1 {
+		t.Fatalf("user_version = %d, rows = %d, foreign_keys = %d; want 10, 1, 1", version, rowCount, foreignKeys)
+	}
+}
+
+func TestOpenResumesAfterFailedStep(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		failedStep string
+	}{
+		{name: "statement error", failedStep: "INSERT INTO missing VALUES (1)"},
+		{name: "foreign key violation", failedStep: "INSERT INTO attempts (task_id, attempt_no, first_step, opened_at) VALUES (999, 1, 0, 0)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "state.sqlite")
+			createStore(t, path)
+			first := "CREATE TABLE m (n INTEGER)"
+			if _, err := open(path, []string{first, tt.failedStep}); err == nil || !strings.Contains(err.Error(), "upgrade state store from version 9") {
+				t.Fatalf("open error = %v, want a failed upgrade from version 9", err)
+			}
+			if version := queryInt(t, path, "PRAGMA user_version"); version != 9 {
+				t.Fatalf("user_version after failure = %d, want 9", version)
+			}
+			if orphans := queryInt(t, path, "SELECT COUNT(*) FROM attempts"); orphans != 0 {
+				t.Fatalf("attempts after failure = %d, want 0", orphans)
+			}
+
+			s, err := open(path, []string{first, "INSERT INTO m VALUES (1)"})
+			if err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			defer func() { _ = s.Close() }()
+			publishTestRevision(t, s, `{"v":"retry"}`)
+			if rowCount := queryInt(t, path, "SELECT COUNT(*) FROM m"); rowCount != 1 {
+				t.Fatalf("rows in m = %d, want 1", rowCount)
+			}
+		})
+	}
+}
+
+func TestOpenRefusesUnsupportedVersionUntouched(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		version int
+		wantErr string
+	}{
+		{name: "development build", version: 7, wantErr: errUnsupportedSchema},
+		{name: "newer build", version: 9, wantErr: "state store schema version 9 is newer than this build supports (8): use a newer goworker"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "state.sqlite")
+			createStore(t, path)
+			execRaw(t, path, fmt.Sprintf("PRAGMA user_version = %d", tt.version))
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = Open(path); err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("open error = %v, want %q", err, tt.wantErr)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("refused database was modified")
+			}
+			if backups, _ := filepath.Glob(path + ".v*"); len(backups) != 0 {
+				t.Fatalf("refused database was backed up: %v", backups)
+			}
+		})
+	}
+}
+
+func TestOpenBacksUpBeforeUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	createStore(t, path)
+	s, err := open(path, []string{"CREATE TABLE m (n INTEGER)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := path + ".v8.bak"
+	info, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("backup mode = %o, want 0600", mode)
+	}
+	if version := queryInt(t, backupPath, "PRAGMA user_version"); version != 8 {
+		t.Fatalf("backup user_version = %d, want 8", version)
+	}
+	if tables := queryInt(t, backupPath, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('m', 'tasks')"); tables != 1 {
+		t.Fatalf("backup has %d of tables m and tasks, want only tasks", tables)
+	}
+	if _, err = os.Stat(backupPath + ".partial"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("partial backup left behind: %v", err)
+	}
+
+	// A second upgrade from the same version keeps the existing backup.
+	execRaw(t, path, "DROP TABLE m; PRAGMA user_version = 8")
+	if err = os.WriteFile(backupPath, []byte("earlier backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = open(path, []string{"CREATE TABLE m (n INTEGER)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(backupPath)
+	if err != nil || string(kept) != "earlier backup" {
+		t.Fatalf("existing backup = %q, %v; want it kept", kept, err)
+	}
+}
+
+func TestOpenStepRebuildsTableWithNewCheck(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	s := openTestStore(t, path)
+	revision := publishTestRevision(t, s, `{"v":"rebuild"}`)
+	task, err := s.Submit(ctx, revision.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: testHash("rebuild")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	rebuild := `CREATE TABLE revisions_new (
+	id         TEXT    PRIMARY KEY CHECK (length(id) = 64),
+	data       TEXT    NOT NULL CHECK (json_valid(data) AND octet_length(data) <= 2097152),
+	created_at INTEGER NOT NULL CHECK (created_at > 0)
+) STRICT;
+INSERT INTO revisions_new (id, data, created_at) SELECT id, data, created_at FROM revisions;
+DROP TABLE revisions;
+ALTER TABLE revisions_new RENAME TO revisions;`
+	s, err = open(path, []string{rebuild})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
+	active, err := s.Active(ctx)
+	if err != nil || active.ID != revision.ID {
+		t.Fatalf("active revision = %q, %v; want %q", active.ID, err, revision.ID)
+	}
+	got, err := s.Get(ctx, task.ID)
+	if err != nil || got.Revision != revision.ID {
+		t.Fatalf("task revision = %q, %v; want %q", got.Revision, err, revision.ID)
+	}
+	if _, err = s.db.ExecContext(ctx, "UPDATE tasks SET revision_id = ?", testHash("missing")); err == nil {
+		t.Fatal("foreign key from tasks to revisions is not enforced after the rebuild")
+	}
+	if _, err = s.db.ExecContext(ctx, "INSERT INTO revisions (id, data, created_at) VALUES (?, '{}', 0)", testHash("zero")); err == nil {
+		t.Fatal("new CHECK on revisions is not enforced")
+	}
+}
