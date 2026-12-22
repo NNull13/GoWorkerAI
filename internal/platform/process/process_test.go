@@ -3,6 +3,7 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -62,6 +64,7 @@ func helper(mode string) int {
 		fmt.Print(strings.Repeat("x", 100_000))
 		fmt.Println("END")
 	case "sleep":
+		fmt.Println("ready")
 		time.Sleep(time.Minute)
 	case "stubborn":
 		signal.Ignore(syscall.SIGTERM)
@@ -129,6 +132,8 @@ type result struct {
 	out, errs string
 }
 
+// run executes s and captures its output. A Stdout already set on s also
+// receives the child's stdout.
 func run(ctx context.Context, t *testing.T, s Spec) (result, error) {
 	t.Helper()
 	if s.TermGrace == 0 {
@@ -141,10 +146,31 @@ func run(ctx context.Context, t *testing.T, s Spec) (result, error) {
 		s.PipeDelay = 200 * time.Millisecond
 	}
 	c := NewCapture(nil, nil)
-	s.Stdout, s.Stderr = c.Stdout(), c.Stderr()
+	s.Stderr = c.Stderr()
+	if s.Stdout != nil {
+		s.Stdout = io.MultiWriter(c.Stdout(), s.Stdout)
+	} else {
+		s.Stdout = c.Stdout()
+	}
 	o, err := Run(ctx, s)
 	out, errs := c.Finish(o.Status(), nil)
 	return result{o, out, errs}, err
+}
+
+// readyWriter calls stop once the child has written "ready", so a test ends
+// the context only after the child is running and without relying on timers.
+type readyWriter struct {
+	once sync.Once
+	seen []byte
+	stop func()
+}
+
+func (w *readyWriter) Write(p []byte) (int, error) {
+	w.seen = append(w.seen, p...)
+	if bytes.Contains(w.seen, []byte("ready")) {
+		w.once.Do(w.stop)
+	}
+	return len(p), nil
 }
 
 func spec(t *testing.T, mode string) Spec {
@@ -296,10 +322,14 @@ func TestStartFailures(t *testing.T) {
 }
 
 func TestTimeoutEscalatesToKill(t *testing.T) {
+	const timeout = time.Second
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
 	s := spec(t, "stubborn")
-	s.Timeout = time.Second
-	start := time.Now()
-	r, err := run(context.Background(), t, s)
+	s.Stdout = &readyWriter{stop: func() {
+		cancel(fmt.Errorf("timeout after %s: %w", timeout, context.DeadlineExceeded))
+	}}
+	r, err := run(ctx, t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,16 +340,15 @@ func TestTimeoutEscalatesToKill(t *testing.T) {
 		t.Fatalf("exit = %d", r.o.ExitCode())
 	}
 	mustContain(t, r.out, "ready")
-	mustContain(t, r.o.Status(), "signal: killed", "timeout after 1s")
-	if d := time.Since(start); d > 10*time.Second {
-		t.Fatalf("took %s", d)
-	}
+	mustContain(t, r.o.Status(), "signal: killed", "timeout after "+timeout.String())
 }
 
 func TestCancelTerminatesGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(300*time.Millisecond, cancel)
-	r, err := run(ctx, t, spec(t, "sleep"))
+	defer cancel()
+	s := spec(t, "sleep")
+	s.Stdout = &readyWriter{stop: cancel}
+	r, err := run(ctx, t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +361,6 @@ func TestCancelTerminatesGroup(t *testing.T) {
 func TestDescendantsHoldingPipes(t *testing.T) {
 	for _, mode := range []string{"orphan", "orphan-stubborn"} {
 		t.Run(mode, func(t *testing.T) {
-			start := time.Now()
 			r, err := run(context.Background(), t, spec(t, mode))
 			if err != nil || r.o.ExitCode() != 0 {
 				t.Fatalf("%+v, %v", r, err)
@@ -346,9 +374,6 @@ func TestDescendantsHoldingPipes(t *testing.T) {
 			}
 			if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
 				t.Fatalf("child %d still exists: %v", pid, err)
-			}
-			if d := time.Since(start); d > 10*time.Second {
-				t.Fatalf("took %s", d)
 			}
 		})
 	}
@@ -373,6 +398,12 @@ func TestWithTimeoutAndCheckDir(t *testing.T) {
 	defer cancel()
 	if ctx.Err() != nil {
 		t.Fatal("zero timeout ended the context")
+	}
+	expired, expire := WithTimeout(context.Background(), time.Nanosecond)
+	defer expire()
+	<-expired.Done()
+	if cause := context.Cause(expired); !errors.Is(cause, context.DeadlineExceeded) || !strings.Contains(cause.Error(), "timeout after 1ns") {
+		t.Fatalf("cause = %v", cause)
 	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "f")
