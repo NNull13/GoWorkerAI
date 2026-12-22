@@ -140,14 +140,6 @@ func stepAuthority(cat Catalog, step Step, members []string) ([]any, bool) {
 			MaxWakes int      `json:"max_wakes"`
 		}{slices.Sorted(slices.Values(step.Wake.On)), step.Wake.Batch.String(), step.Wake.MaxWakes})
 	}
-	if step.Wake != nil {
-		// JSON tags define the canonical bytes of a wake budget; changing them changes the workflow authority hash.
-		fields = append(fields, struct {
-			On       []string `json:"on"`
-			Batch    string   `json:"batch"`
-			MaxWakes int      `json:"max_wakes"`
-		}{slices.Sorted(slices.Values(step.Wake.On)), step.Wake.Batch.String(), step.Wake.MaxWakes})
-	}
 	if step.Rework != nil {
 		// JSON tags define the canonical bytes of a rework loop; changing them changes the workflow authority hash.
 		fields = append(fields, struct {
