@@ -77,6 +77,7 @@ function renderQueue(tasks, approvals) {
   for (const button of document.querySelectorAll(".task-list button")) {
     if (button.dataset.task === selectedTaskId) button.setAttribute("aria-current", "true");
   }
+  if (workView === "board") renderBoard(tasks);
 }
 
 // Subtasks a person folded away in the Work list, by parent task ID.
@@ -155,3 +156,89 @@ function renderTaskList(list, tasks, ages = new Map()) {
     if (button.dataset.task === focused) button.focus({preventScroll: true});
   });
 }
+
+const workViewKey = "goworker.workView";
+const boardColumnOrder = ["queued", "working", "waiting", "done", "problems"];
+const boardDoneLimit = 20;
+
+function storedWorkView() {
+  try {
+    return localStorage.getItem(workViewKey) === "board" ? "board" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+let workView = storedWorkView();
+
+// setWorkView switches the Work view; remember false opens a task from the board
+// without changing the view the person picked.
+function setWorkView(next, remember = true) {
+  workView = next === "board" ? "board" : "list";
+  if (remember) {
+    try {
+      localStorage.setItem(workViewKey, workView);
+    } catch {
+      // Without storage the choice lasts until the window closes.
+    }
+  }
+  applyWorkView();
+}
+
+function applyWorkView() {
+  const board = workView === "board";
+  $("work-view-list").setAttribute("aria-pressed", String(!board));
+  $("work-view-board").setAttribute("aria-pressed", String(board));
+  $("work-board").hidden = !board;
+  document.querySelector("#panel-work .workspace-grid").hidden = board;
+  if (board && currentSnapshot) renderBoard(currentSnapshot.tasks);
+}
+
+// renderBoard draws the Work board: five fixed columns, read-only, with no
+// dragging, because the daemon owns each task's status. A card opens the task.
+function renderBoard(tasks) {
+  const board = $("work-board");
+  if (board.hidden) return;
+  const focused = board.contains(document.activeElement) ? document.activeElement.dataset.task : null;
+  const columns = GoWorkerLogic.boardColumns(tasks);
+  board.replaceChildren();
+  for (const name of boardColumnOrder) {
+    const all = columns[name];
+    const shown = name === "done" ? all.slice(0, boardDoneLimit) : all;
+    const column = element("section", `board-column board-${name}`);
+    const heading = element("h3", "board-heading");
+    heading.id = `board-heading-${name}`;
+    heading.append(element("span", "", t(`work.board.${name}`)), element("span", "board-count numeric", formatNumber(all.length)));
+    column.setAttribute("aria-labelledby", heading.id);
+    const list = element("ol", "board-cards");
+    for (const task of shown) {
+      const item = element("li");
+      const card = element("button", "board-card");
+      card.type = "button";
+      card.dataset.task = task.id;
+      const top = element("span", "queue-task-top");
+      top.append(element("code", "", task.id), badge(task.status, task.handled === true));
+      card.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", task.project));
+      const total = currentSnapshot?.workflows?.[task.workflow]?.steps?.length;
+      if (total && task.step < total && name !== "done") {
+        card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(task.step + 1), total: formatNumber(total) })));
+      }
+      card.onclick = () => {
+        setWorkView("list", false);
+        selectTask(task.id);
+        document.querySelector(`.task-list button[data-task="${CSS.escape(task.id)}"]`)?.focus({ preventScroll: true });
+      };
+      item.append(card);
+      list.append(item);
+    }
+    column.append(heading, list);
+    if (!all.length) column.append(element("p", "empty board-empty", t("work.board.empty")));
+    if (all.length > shown.length) column.append(element("p", "board-more", tn("work.board.more", { count: all.length - shown.length })));
+    board.append(column);
+  }
+  if (focused) board.querySelector(`[data-task="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+$("work-view-list").onclick = () => setWorkView("list");
+$("work-view-board").onclick = () => setWorkView("board");
+applyWorkView();

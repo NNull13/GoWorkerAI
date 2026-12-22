@@ -10,7 +10,47 @@
       if (!hasSummary) return `${boardId} · ${task.workflow}`;
       return summary.startsWith(boardId) ? summary : `${boardId} · ${summary}`;
     }
-    return hasSummary ? summary : task.workflow;
+    if (hasSummary) return summary;
+    return firstInputLine(task.inputs) ?? task.workflow;
+  }
+
+  // firstInputLine is the first line of a task's brief, issue, or first text
+  // input, so a task without a summary is not named only by its workflow.
+  function firstInputLine(inputs) {
+    if (!inputs || typeof inputs !== "object") return null;
+    const preferred = ["brief", "issue", "title", "goal", "prompt", "request"];
+    const keys = [...preferred.filter((key) => key in inputs), ...Object.keys(inputs).filter((key) => !preferred.includes(key)).sort()];
+    for (const key of keys) {
+      const value = inputs[key];
+      if (typeof value !== "string") continue;
+      const line = value.split("\n").map((part) => part.trim()).find(Boolean);
+      if (!line) continue;
+      return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+    }
+    return null;
+  }
+
+  // boardColumns sorts tasks into the Work board's five columns. They match the
+  // Cockpit counts: queued and ready wait to start; running, cancelling and paused
+  // by quota are in progress; an approval waits for you; done holds successes and
+  // handled tasks; anything else that ended needs a look.
+  function boardColumns(tasks) {
+    const columns = { queued: [], working: [], waiting: [], done: [], problems: [] };
+    for (const task of tasks ?? []) {
+      const column = ["queued", "ready"].includes(task.status) ? "queued"
+        : ["running", "cancelling", "paused_quota"].includes(task.status) ? "working"
+        : task.status === "awaiting_approval" ? "waiting"
+        : task.status === "succeeded" || task.handled === true ? "done" : "problems";
+      columns[column].push(task);
+    }
+    const oldest = (a, b) => (a.seq ?? 0) - (b.seq ?? 0);
+    const newest = (a, b) => (b.seq ?? 0) - (a.seq ?? 0);
+    columns.queued.sort(oldest);
+    columns.working.sort(oldest);
+    columns.waiting.sort(oldest);
+    columns.done.sort(newest);
+    columns.problems.sort(newest);
+    return columns;
   }
 
   function stepProgress(steps, stepIndex, status) {
@@ -2065,6 +2105,8 @@
     activeSlots,
     chooseTask,
     groupTasks,
+    boardColumns,
+    firstInputLine,
     taskFamily,
     childProgress,
     nestTasks,

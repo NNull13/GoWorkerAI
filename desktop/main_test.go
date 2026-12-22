@@ -1497,3 +1497,65 @@ func TestMemberActivityIsWired(t *testing.T) {
 		t.Error("states need a shape as well as a color")
 	}
 }
+
+func TestWorkBoardHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+
+// A task without a summary is named by its brief, issue, or first text input.
+assert.equal(logic.taskTitle({workflow: "fix", inputs: {brief: "\n  Add a login page\nwith tests"}}), "Add a login page");
+assert.equal(logic.taskTitle({workflow: "fix", inputs: {issue: "Crash on start", brief: "Fix it"}}), "Fix it", "brief comes first");
+assert.equal(logic.taskTitle({workflow: "fix", inputs: {zeta: "z", alpha: "a"}}), "a", "other keys in name order");
+assert.equal(logic.taskTitle({workflow: "fix", inputs: {brief: "  ", count: 3}}), "fix", "no text falls back to the workflow");
+assert.equal(logic.taskTitle({workflow: "fix", inputs: {summary: "Repair", brief: "Other"}}), "Repair", "summary wins");
+const long = logic.taskTitle({workflow: "fix", inputs: {brief: "x".repeat(100)}});
+assert.equal(long.length, 80);
+assert.ok(long.endsWith("…"));
+assert.equal(logic.firstInputLine(null), null);
+
+const tasks = [
+  {id: "q2", seq: 2, status: "queued"}, {id: "q1", seq: 1, status: "ready"},
+  {id: "r", seq: 3, status: "running"}, {id: "c", seq: 4, status: "cancelling"}, {id: "p", seq: 5, status: "paused_quota"},
+  {id: "a", seq: 6, status: "awaiting_approval"},
+  {id: "s1", seq: 7, status: "succeeded"}, {id: "s2", seq: 9, status: "succeeded"}, {id: "h", seq: 8, status: "failed", handled: true},
+  {id: "f", seq: 10, status: "failed"}, {id: "i", seq: 11, status: "interrupted"}, {id: "x", seq: 12, status: "cancelled"},
+];
+const ids = (list) => list.map((task) => task.id);
+const columns = logic.boardColumns(tasks);
+assert.deepEqual(ids(columns.queued), ["q1", "q2"], "queued oldest first");
+assert.deepEqual(ids(columns.working), ["r", "c", "p"]);
+assert.deepEqual(ids(columns.waiting), ["a"]);
+assert.deepEqual(ids(columns.done), ["s2", "h", "s1"], "done newest first");
+assert.deepEqual(ids(columns.problems), ["x", "i", "f"]);
+assert.equal(Object.values(columns).flat().length, tasks.length, "every task lands in one column");
+assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waiting: [], done: [], problems: []});
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("logic.js test failed: %v\n%s", err, out)
+	}
+}
+
+func TestWorkBoardIsWired(t *testing.T) {
+	queue := readFrontend(t, "app/views/queue.js")
+	for _, want := range []string{"GoWorkerLogic.boardColumns(", "function renderBoard(", "localStorage.setItem(workViewKey", `setAttribute("aria-pressed"`} {
+		if !strings.Contains(queue, want) {
+			t.Errorf("queue.js lacks %s", want)
+		}
+	}
+	index := readFrontend(t, "index.html")
+	for _, id := range []string{`id="work-board"`, `id="work-view-list"`, `id="work-view-board"`} {
+		if !strings.Contains(index, id) {
+			t.Errorf("index.html lacks %s", id)
+		}
+	}
+}
