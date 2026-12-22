@@ -220,11 +220,21 @@ type MailboxRound struct {
 	Latest []json.RawMessage
 }
 
+// TaskPage is the unfinished tasks and one page of finished tasks, oldest first.
+type TaskPage struct {
+	Tasks []tasks.Task
+	// Next is the oldest finished task in Tasks when older finished tasks
+	// remain, to pass as before for the next page; empty otherwise.
+	Next string
+}
+
 // Reader provides configuration, task, and approval queries to the HTTP adapter.
 type Reader interface {
 	Active(ctx context.Context) (tasks.Revision, error)
 	Get(ctx context.Context, id string) (tasks.Task, error)
 	List(ctx context.Context) ([]tasks.Task, error)
+	// ListPage returns every unfinished task and the newest finished ones.
+	ListPage(ctx context.Context, limit int, before string) (TaskPage, error)
 	TaskStatuses(ctx context.Context) (map[string]tasks.Status, error)
 	Approval(ctx context.Context, id string) (tasks.Approval, error)
 	Approvals(ctx context.Context) ([]tasks.Approval, error)

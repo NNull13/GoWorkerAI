@@ -47,9 +47,21 @@ func (c *Client) PublishConfig(ctx context.Context, req PublishConfigRequest) (R
 	return call[Revision](ctx, c, http.MethodPost, "/config", req, MaxPublishConfigBytes)
 }
 
-// ListTasks returns all tasks in ascending sequence order.
-func (c *Client) ListTasks(ctx context.Context) ([]Task, error) {
-	return call[[]Task](ctx, c, http.MethodGet, "/tasks", nil, 0)
+// ListTasks returns every unfinished task and a page of finished ones in
+// ascending sequence order, with clipped inputs. Use GetTask for full inputs.
+func (c *Client) ListTasks(ctx context.Context, opts ListTasksOptions) (TaskPage, error) {
+	query := url.Values{}
+	if opts.Limit != 0 {
+		query.Set("limit", strconv.Itoa(opts.Limit))
+	}
+	if opts.Before != "" {
+		query.Set("before", opts.Before)
+	}
+	path := "/tasks"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	return call[TaskPage](ctx, c, http.MethodGet, path, nil, 0)
 }
 
 // SubmitTask submits a task and returns it after the daemon commits it.

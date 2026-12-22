@@ -44,7 +44,7 @@ go run ./cmd/goworker config validate FILE
 go run ./cmd/goworker --state-dir DIR config apply FILE --expect REVISION|none|current [--yes]
 go run ./cmd/goworker --state-dir DIR config show
 go run ./cmd/goworker --state-dir DIR submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY]
-go run ./cmd/goworker --state-dir DIR list
+go run ./cmd/goworker --state-dir DIR list [--all] [--before TASK]
 go run ./cmd/goworker --state-dir DIR status [TASK]
 go run ./cmd/goworker --state-dir DIR watch TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK
@@ -77,7 +77,7 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `config validate` works offline. It does not need a daemon.
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`. `--expect current` reads the active revision and sends its ID, so you do not copy it. With no active revision it behaves like `none`. A publish by someone else between the read and the write still fails with `REVISION_CONFLICT`.
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
-- `config show` prints the active revision ID and its normalized manifest. `list` and `status TASK` show each task's `source` and, for a task launched by another task, its `parent_id`. `status TASK` also lists the tasks it launched in `children`. `status` with no argument prints the hub snapshot: `paused`, the running tasks in `active_tasks`, `max_slots`, `queued` and `revision`.
+- `config show` prints the active revision ID and its normalized manifest. `list` prints the unfinished tasks and the newest 200 finished ones with clipped `inputs`, and says on stderr when older finished tasks remain: read them with `list --before TASK`. `status TASK` prints the full `inputs`. `list` and `status TASK` show each task's `source` and, for a task launched by another task, its `parent_id`. `status TASK` also lists the tasks it launched in `children`. `status` with no argument prints the hub snapshot: `paused`, the running tasks in `active_tasks`, `max_slots`, `queued` and `revision`.
 - Every command prints its usage line on `-h` or `--help` (exit 0) and after an argument error (exit 2).
 - `status TASK` adds `reviews` to its JSON for each step whose typed handoff has a `verdict`: the `step`, the `verdict`, and its `findings`. It also writes each verdict and its findings as text to stderr.
 - `diff TASK` prints the latest diff a step of the task stored, the one an approval shows. It exits with code 3 when the task has none.

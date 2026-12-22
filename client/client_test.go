@@ -33,7 +33,14 @@ func TestEndpoints(t *testing.T) {
 			asAny(func(c *client.Client, ctx context.Context) (client.Revision, error) {
 				return c.PublishConfig(ctx, client.PublishConfigRequest{Expected: "none", Config: json.RawMessage("{}"), Confirm: true})
 			})},
-		{"list tasks", http.MethodGet, "/tasks", "", "[" + task + "]", asAny((*client.Client).ListTasks)},
+		{"list tasks", http.MethodGet, "/tasks", "", `{"tasks":[` + task + `]}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.TaskPage, error) {
+				return c.ListTasks(ctx, client.ListTasksOptions{})
+			})},
+		{"list older tasks", http.MethodGet, "/tasks?before=t_0005&limit=50", "", `{"tasks":[` + task + `],"next":"t_0001"}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.TaskPage, error) {
+				return c.ListTasks(ctx, client.ListTasksOptions{Limit: 50, Before: "t_0005"})
+			})},
 		{"submit task", http.MethodPost, "/tasks", `{"workflow":"plan","project":"demo","inputs":{"active":true},"key":"retry"}`, task,
 			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
 				return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: "plan", Project: "demo", Inputs: json.RawMessage(`{"active":true}`), Key: "retry"})
@@ -173,7 +180,7 @@ func TestStructuredError(t *testing.T) {
 
 func TestTransportError(t *testing.T) {
 	c := client.New(socketPath(t))
-	_, err := c.ListTasks(t.Context())
+	_, err := c.ListTasks(t.Context(), client.ListTasksOptions{})
 	var transportErr *client.TransportError
 	if !errors.As(err, &transportErr) || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected missing Unix socket error, got %v", err)
@@ -190,7 +197,7 @@ func TestContextCancellation(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.ListTasks(ctx)
+		_, err := c.ListTasks(ctx, client.ListTasksOptions{})
 		done <- err
 	}()
 	select {
@@ -209,7 +216,7 @@ func TestContextCancellation(t *testing.T) {
 	}
 	deadline, cancelDeadline := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancelDeadline()
-	if _, err := c.ListTasks(deadline); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := c.ListTasks(deadline, client.ListTasksOptions{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected expired deadline, got %v", err)
 	}
 }
@@ -238,7 +245,7 @@ func TestOversizedResponse(t *testing.T) {
 			}
 		}
 	}))
-	if _, err := c.ListTasks(t.Context()); !errors.Is(err, client.ErrResponseTooLarge) {
+	if _, err := c.ListTasks(t.Context(), client.ListTasksOptions{}); !errors.Is(err, client.ErrResponseTooLarge) {
 		t.Fatalf("expected ErrResponseTooLarge, got %v", err)
 	}
 }
@@ -248,7 +255,7 @@ func TestInvalidResponse(t *testing.T) {
 		c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, "[] {}")
 		}))
-		if _, err := c.ListTasks(t.Context()); err == nil {
+		if _, err := c.ListTasks(t.Context(), client.ListTasksOptions{}); err == nil {
 			t.Fatal("expected invalid response error")
 		}
 	})
@@ -259,7 +266,7 @@ func TestInvalidResponse(t *testing.T) {
 			}
 			http.Redirect(w, r, "/other-route", http.StatusFound)
 		}))
-		if _, err := c.ListTasks(t.Context()); err == nil || !strings.Contains(err.Error(), "302 Found") {
+		if _, err := c.ListTasks(t.Context(), client.ListTasksOptions{}); err == nil || !strings.Contains(err.Error(), "302 Found") {
 			t.Fatalf("expected redirect response error, got %v", err)
 		}
 	})
@@ -273,7 +280,7 @@ func TestOperatorTokenAuthorizesMutations(t *testing.T) {
 		seen <- r.Method + " " + r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, "[]")
+			_, _ = io.WriteString(w, `{"tasks":[]}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"accepted":true}`)
@@ -292,7 +299,7 @@ func TestOperatorTokenAuthorizesMutations(t *testing.T) {
 	if err := os.WriteFile(tokenPath, []byte("operator-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.ListTasks(t.Context()); err != nil {
+	if _, err := c.ListTasks(t.Context(), client.ListTasksOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	expect("GET ")

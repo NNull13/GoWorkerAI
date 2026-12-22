@@ -712,7 +712,7 @@ func TestBootstrapPragmasFileModeAndUnsupportedVersion(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
 		t.Fatal(err)
 	}
-	if appID != 1196900681 || version != 8 || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
+	if appID != 1196900681 || version != schemaVersion || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
 		t.Fatalf("pragmas: appID=%d version=%d auto_vacuum=%d journal_mode=%q synchronous=%d",
 			appID, version, autoVacuum, journalMode, synchronous)
 	}
@@ -753,6 +753,18 @@ func TestExplainQueryPlansUseADRIndexes(t *testing.T) {
 					AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
 				)) ORDER BY t.status = 'ready' DESC, t.id LIMIT 1`,
 			index: "tasks_dispatch",
+		},
+		{
+			name:  "ListPage",
+			query: taskPageQuery,
+			index: "tasks_dispatch",
+			args:  []any{int64(1000), 201},
+		},
+		{
+			name:  "ListPage superseded",
+			query: taskPageQuery,
+			index: "tasks_workflow_project",
+			args:  []any{int64(1000), 201},
 		},
 		{
 			name:  "DuePaused",

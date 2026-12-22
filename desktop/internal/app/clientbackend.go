@@ -44,7 +44,7 @@ func (b *ClientBackend) RunFeed(ctx context.Context) {
 }
 
 func (b *ClientBackend) Snapshot(ctx context.Context) (snapshot, error) {
-	taskList, err := b.api.ListTasks(ctx)
+	page, err := b.api.ListTasks(ctx, client.ListTasksOptions{})
 	if err != nil {
 		return snapshot{}, b.mapError(err)
 	}
@@ -67,8 +67,16 @@ func (b *ClientBackend) Snapshot(ctx context.Context) (snapshot, error) {
 	slices.SortStableFunc(approvals, func(a, b client.Approval) int { return a.Expires.Compare(b.Expires) })
 	return snapshot{
 		Mode: "live", At: time.Now().UTC(), Hub: status,
-		Tasks: viewTasks(taskList), Approvals: viewApprovals(approvals), Workflows: cfg.Workflows,
+		Tasks: viewTasks(page.Tasks), Next: page.Next, Approvals: viewApprovals(approvals), Workflows: cfg.Workflows,
 	}, nil
+}
+
+func (b *ClientBackend) OlderTasks(ctx context.Context, before string) (taskPage, error) {
+	page, err := b.api.ListTasks(ctx, client.ListTasksOptions{Before: before})
+	if err != nil {
+		return taskPage{}, b.mapError(err)
+	}
+	return taskPage{Tasks: viewTasks(page.Tasks), Next: page.Next}, nil
 }
 
 func (b *ClientBackend) Feed(ctx context.Context, after int64) (client.EventsPage, error) {

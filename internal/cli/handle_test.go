@@ -45,6 +45,14 @@ func TestHandleCommandRequiresATaskAndANote(t *testing.T) {
 	}
 }
 
+func TestListCommandRejectsBadArguments(t *testing.T) {
+	for _, args := range [][]string{{"extra"}, {"--bogus"}, {"--before"}, {"--all", "extra"}} {
+		if _, err := listTasks(t.Context(), nil, args); ExitStatus(err) != 2 {
+			t.Errorf("list %q = %v, want usage error", args, err)
+		}
+	}
+}
+
 func TestWatchResultCoversRejected(t *testing.T) {
 	if got := ExitStatus(WatchResult(client.Task{Status: client.TaskRejected, Reason: "no"})); got != 13 {
 		t.Fatalf("rejected exit code = %d, want 13", got)
@@ -81,14 +89,16 @@ func TestRunHandleThenListHidesAndAllIncludes(t *testing.T) {
 	var mu sync.Mutex
 	handled := map[string]string{}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, _ *http.Request) {
+	var before string
+	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		before = r.URL.Query().Get("before")
 		list := []client.Task{{ID: "t_0001", Status: client.TaskFailed}, {ID: "t_0002", Status: client.TaskFailed}}
 		for i := range list {
 			_, list[i].Handled = handled[list[i].ID]
 		}
-		_ = json.NewEncoder(w).Encode(list)
+		_ = json.NewEncoder(w).Encode(client.TaskPage{Tasks: list, Next: "t_0001"})
 	})
 	mux.HandleFunc("POST /tasks/{id}/handle", func(w http.ResponseWriter, r *http.Request) {
 		var body client.HandleTaskRequest
@@ -169,5 +179,12 @@ func TestRunHandleThenListHidesAndAllIncludes(t *testing.T) {
 	handled["t_0002"] = "x"
 	if got := ids("list", "--all"); len(got) != 2 {
 		t.Fatalf("list --all = %v", got)
+	}
+	if before != "" {
+		t.Fatalf("list asked for tasks before %q, want the newest page", before)
+	}
+	ids("list", "--before", "t_0009")
+	if before != "t_0009" {
+		t.Fatalf("list --before asked for tasks before %q", before)
 	}
 }

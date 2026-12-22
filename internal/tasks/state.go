@@ -76,6 +76,9 @@ type Task struct {
 	HandledAt time.Time
 	// HandledNote is the operator's note recorded with HandledAt.
 	HandledNote string
+	// Superseded is set only by a task page: a failed or interrupted task
+	// that a newer task with the same workflow, project, parent and inputs replaced.
+	Superseded bool
 }
 
 // MaxHandledNoteBytes bounds the note that marks a task handled.

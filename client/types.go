@@ -115,6 +115,30 @@ type Task struct {
 	HandledNote string     `json:"handled_note,omitempty"`
 	// Children lists the tasks this one launched. Only GET /tasks/{id} sets it.
 	Children []string `json:"children,omitempty"`
+	// Superseded is true for a failed or interrupted task that a newer task
+	// with the same workflow, project, parent and inputs replaced. Only
+	// GET /tasks sets it.
+	Superseded bool `json:"superseded,omitempty"`
+}
+
+// ListTasksOptions controls a task list request. Zero values return the
+// default page of finished tasks, the newest ones.
+type ListTasksOptions struct {
+	// Limit is how many finished tasks to return, 1 to 1000. Zero means 200.
+	Limit int
+	// Before is a task ID: return finished tasks older than it.
+	Before string
+}
+
+// TaskPage is every unfinished task and one page of finished ones, oldest
+// first. In a list, a task's Inputs hold only the fields a list shows, clipped:
+// board_id, summary, and the first line of the main text. GetTask returns the
+// full inputs.
+type TaskPage struct {
+	Tasks []Task `json:"tasks"`
+	// Next is the oldest finished task in Tasks when older finished tasks
+	// remain. Pass it as Before to read them.
+	Next string `json:"next,omitempty"`
 }
 
 // TaskStep is what one agent step of a task consumed. A null count or cost is

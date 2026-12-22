@@ -27,9 +27,9 @@ func TestServiceUsage(t *testing.T) {
 	}
 }
 
-type serviceProbe func(context.Context) ([]client.Task, error)
+type serviceProbe func(context.Context) (client.TaskPage, error)
 
-func (probe serviceProbe) ListTasks(ctx context.Context) ([]client.Task, error) {
+func (probe serviceProbe) ListTasks(ctx context.Context, _ client.ListTasksOptions) (client.TaskPage, error) {
 	return probe(ctx)
 }
 
@@ -54,11 +54,11 @@ func TestServiceStatus(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var out strings.Builder
-			probe := serviceProbe(func(ctx context.Context) ([]client.Task, error) {
+			probe := serviceProbe(func(ctx context.Context) (client.TaskPage, error) {
 				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) <= 0 || time.Until(deadline) > 2*time.Second {
 					t.Errorf("unexpected socket probe deadline: %v, %v", deadline, ok)
 				}
-				return nil, tt.probeErr
+				return client.TaskPage{}, tt.probeErr
 			})
 			err := RunService(t.Context(), probe, []string{"status"}, "", &out, func() (service.Manager, error) {
 				return service.Manager{GOOS: "linux", Home: home, Run: func(_ context.Context, name string, args ...string) ([]byte, error) {

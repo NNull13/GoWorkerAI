@@ -405,18 +405,24 @@ func copyEvalRepo(src, dst string) error {
 // evalRequireIdle refuses to run when a task is unfinished, so swapping the
 // configuration cannot supersede or disturb live work.
 func evalRequireIdle(ctx context.Context, c *client.Client) error {
-	list, err := c.ListTasks(ctx)
-	if err != nil {
-		return err
-	}
-	for _, t := range list {
-		switch t.Status {
-		case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled, client.TaskRejected:
-		case client.TaskInterrupted:
-			return fmt.Errorf("eval needs an idle hub: reconcile interrupted task %s first", t.ID)
-		default:
-			return fmt.Errorf("eval needs an idle hub: task %s is %s", t.ID, t.Status)
+	opts := client.ListTasksOptions{Limit: 1000}
+	for {
+		page, err := c.ListTasks(ctx, opts)
+		if err != nil {
+			return err
 		}
+		for _, t := range page.Tasks {
+			switch t.Status {
+			case client.TaskSucceeded, client.TaskFailed, client.TaskCancelled, client.TaskRejected:
+			case client.TaskInterrupted:
+				return fmt.Errorf("eval needs an idle hub: reconcile interrupted task %s first", t.ID)
+			default:
+				return fmt.Errorf("eval needs an idle hub: task %s is %s", t.ID, t.Status)
+			}
+		}
+		if page.Next == "" {
+			return nil
+		}
+		opts.Before = page.Next
 	}
-	return nil
 }

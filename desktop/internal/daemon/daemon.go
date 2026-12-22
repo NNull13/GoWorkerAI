@@ -84,7 +84,7 @@ func (l Launcher) Ensure(ctx context.Context) error {
 func reachable(ctx context.Context, api *client.Client) bool {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	_, err := api.ListTasks(ctx)
+	_, err := api.ListTasks(ctx, client.ListTasksOptions{Limit: 1})
 	var transport *client.TransportError
 	return !errors.As(err, &transport)
 }

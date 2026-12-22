@@ -55,6 +55,27 @@ func TestConfigRoutes(t *testing.T) {
 	}
 }
 
+type olderBackend struct {
+	backend
+	before string
+	page   taskPage
+}
+
+func (b *olderBackend) OlderTasks(_ context.Context, before string) (taskPage, error) {
+	b.before = before
+	return b.page, nil
+}
+
+func TestOlderTasksRoute(t *testing.T) {
+	b := &olderBackend{page: taskPage{Tasks: []task{{ID: "t_1", Seq: 1, Status: "succeeded"}}, Next: "t_1"}}
+	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks?before=t_5", http.NoBody))
+	if w.Code != http.StatusOK || b.before != "t_5" || !strings.Contains(w.Body.String(), `"next":"t_1"`) {
+		t.Fatalf("GET /tasks = %d %s, before %q", w.Code, w.Body, b.before)
+	}
+}
+
 func TestAssetHandlerRoutes(t *testing.T) {
 	b, rec := newStubBackend(t)
 	h := newTestHandler(t, b)

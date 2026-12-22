@@ -18,7 +18,7 @@ import (
 )
 
 type serviceTaskLister interface {
-	ListTasks(context.Context) ([]client.Task, error)
+	ListTasks(context.Context, client.ListTasksOptions) (client.TaskPage, error)
 }
 
 // RunService runs goworker service install|uninstall|status.
@@ -72,7 +72,7 @@ func printServiceStatus(ctx context.Context, w io.Writer, manager service.Manage
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	_, probeErr := c.ListTasks(probeCtx)
+	_, probeErr := c.ListTasks(probeCtx, client.ListTasksOptions{Limit: 1})
 	if err := ctx.Err(); err != nil {
 		return err
 	}

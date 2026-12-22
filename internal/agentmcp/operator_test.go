@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +57,8 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 		t.Fatal(err)
 	}
 	task := func(id, status string) string {
-		return `{"id":"` + id + `","workflow":"w","project":"p","inputs":{"summary":"do it"},"status":"` + status + `","step":1,"reason":"` + strings.Repeat("r", 400) + `"}`
+		seq, _ := strconv.Atoi(strings.TrimPrefix(id, "t_"))
+		return `{"id":"` + id + `","seq":` + strconv.Itoa(seq) + `,"workflow":"w","project":"p","inputs":{"summary":"do it"},"status":"` + status + `","step":1,"reason":"` + strings.Repeat("r", 400) + `"}`
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +88,12 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 		case "POST /tasks":
 			_, _ = w.Write([]byte(task("t_new", "queued")))
 		case "GET /tasks":
-			_, _ = w.Write([]byte("[" + task("t_1", "failed") + "," + task("t_2", "succeeded") + "," + task("t_3", "failed") + "]"))
+			// The newest finished tasks come first; t_1 is only on the older page.
+			if r.URL.Query().Get("before") == "t_2" {
+				_, _ = w.Write([]byte(`{"tasks":[` + task("t_1", "failed") + "]}"))
+				break
+			}
+			_, _ = w.Write([]byte(`{"tasks":[` + task("t_2", "succeeded") + "," + task("t_3", "failed") + `],"next":"t_2"}`))
 		case "GET /tasks/t_1", "GET /tasks/t_2":
 			_, _ = w.Write([]byte(task(strings.TrimPrefix(r.URL.Path, "/tasks/"), "failed")))
 		case "GET /tasks/t_1/report":
@@ -247,6 +254,11 @@ func TestOperatorToolRouting(t *testing.T) {
 	var list []taskSummary
 	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list) != 1 || list[0].ID != "t_3" || list[0].Summary != "do it" || len(list[0].Reason) > operatorReasonLimit+4 {
 		t.Fatalf("task_list = %+v %v", r, list)
+	}
+	r = f.call(t, "task_list", `{"status":"failed"}`)
+	list = nil
+	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list) != 2 || list[0].ID != "t_3" || list[1].ID != "t_1" {
+		t.Fatalf("task_list failed beyond the first page = %s %v", r.Text, err)
 	}
 	if r := f.call(t, "task_list", `{}`); !strings.HasPrefix(r.Text, `[{"id":"t_3"`) {
 		t.Fatalf("task_list newest first: %s", r.Text)

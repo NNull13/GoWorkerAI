@@ -123,6 +123,56 @@ assert.equal(logic.isClosed({handled: true}), true);
 assert.equal(logic.isClosed({superseded: true}), true);
 assert.equal(logic.isClosed({status: "failed"}), false);
 assert.deepEqual(logic.groupTasks([{id: "a", status: "failed", superseded: true}, {id: "b", status: "failed"}]).needsLook.map((task) => task.id), ["b"]);
+const olderCases = [
+  ["keeps loaded finished tasks the newest page moved past",
+    {tasks: [{id: "t_3", seq: 3, status: "succeeded"}, {id: "t_4", seq: 4, status: "running"}]},
+    {tasks: [{id: "t_1", seq: 1, status: "failed"}, {id: "t_2", seq: 2, status: "succeeded"}, {id: "t_3", seq: 3, status: "succeeded"}], next: "t_1"},
+    ["t_1", "t_2", "t_3", "t_4"], "t_1"],
+  ["the new snapshot wins for a task in both",
+    {tasks: [{id: "t_2", seq: 2, status: "succeeded", handled: true}]},
+    {tasks: [{id: "t_2", seq: 2, status: "succeeded"}], next: "t_2"},
+    ["t_2"], "t_2"],
+  ["drops an earlier task that was not finished",
+    {tasks: [{id: "t_3", seq: 3, status: "succeeded"}]},
+    {tasks: [{id: "t_1", seq: 1, status: "running"}], next: "t_1"},
+    ["t_3"], "t_1"],
+  ["no older tasks left",
+    {tasks: [{id: "t_2", seq: 2, status: "succeeded"}], next: "t_2"},
+    {tasks: [{id: "t_1", seq: 1, status: "succeeded"}]},
+    ["t_1", "t_2"], undefined],
+];
+for (const [name, snapshot, earlier, ids, next] of olderCases) {
+  const merged = logic.withOlderTasks(snapshot, earlier);
+  assert.deepEqual(merged.tasks.map((task) => task.id), ids, name);
+  assert.equal(merged.next, next, name);
+}
+
+const reloadCases = [
+  ["reads older pages until the loaded count is back, with fresh marks",
+    {tasks: [{id: "t_4", seq: 4, status: "succeeded"}], next: "t_4"},
+    {tasks: [{id: "t_2", seq: 2, status: "failed"}, {id: "t_3", seq: 3, status: "succeeded"}, {id: "t_4", seq: 4, status: "succeeded"}], next: "t_2"},
+    {t_4: {tasks: [{id: "t_3", seq: 3, status: "succeeded"}, {id: "t_2", seq: 2, status: "failed", handled: true}], next: "t_2"}},
+    ["t_2", "t_3", "t_4"], ["t_4"], "t_2"],
+  ["reads nothing when nothing was loaded",
+    {tasks: [{id: "t_4", seq: 4, status: "succeeded"}], next: "t_4"},
+    {tasks: [{id: "t_4", seq: 4, status: "succeeded"}], next: "t_4"},
+    {}, ["t_4"], [], "t_4"],
+  ["stops when no older tasks remain",
+    {tasks: [{id: "t_4", seq: 4, status: "succeeded"}]},
+    {tasks: [{id: "t_1", seq: 1, status: "succeeded"}, {id: "t_4", seq: 4, status: "succeeded"}]},
+    {}, ["t_4"], [], undefined],
+];
+(async () => {
+  for (const [name, snapshot, earlier, pages, ids, fetched, next] of reloadCases) {
+    const asked = [];
+    const merged = await logic.reloadOlderTasks(snapshot, earlier, async (before) => { asked.push(before); return pages[before]; });
+    assert.deepEqual(merged.tasks.map((task) => task.id), ids, name);
+    assert.deepEqual(asked, fetched, name);
+    assert.equal(merged.next, next, name);
+    assert.equal(merged.tasks.some((task) => task.handled), name.includes("fresh marks"), name);
+  }
+})();
+
 assert.deepEqual(logic.mergeEvents([{seq: 3}, {seq: 4}], [{seq: 1}, {seq: 3}, {seq: 2}]).map((event) => event.seq), [1, 2, 3, 4]);
 const pruned = logic.pruneEvents([{seq: 1, kind: "agent_message"}, {seq: 2, kind: "running"}, {seq: 3, kind: "agent_message"}, {seq: 4, kind: "agent_message"}], 3, new Set(["agent_message"]));
 assert.deepEqual(pruned.map((event) => event.seq), [2, 3, 4]);
@@ -1075,6 +1125,29 @@ assert.equal(logic.cockpitKpis({tasks: [{...t7, status: "failed", handled: false
 	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cockpit logic test failed: %v\n%s", err, out)
+	}
+}
+
+func TestLoadOlderButtonIsWiredAndBilingual(t *testing.T) {
+	html := readFrontend(t, "index.html")
+	_, rest, found := strings.Cut(html, `id="group-done-details"`)
+	if !found {
+		t.Fatal("index.html has no finished group")
+	}
+	group, _, _ := strings.Cut(rest, "</details>")
+	if !strings.Contains(group, `id="load-older"`) || !strings.Contains(group, `data-i18n="group.load_older"`) {
+		t.Error("the finished group has no Load older button")
+	}
+	app := readFrontendApp(t)
+	for _, want := range []string{"loadOlder.onclick = loadOlderTasks", "./tasks?before=", "withOlderTasks"} {
+		if !strings.Contains(app, want) {
+			t.Errorf("the frontend does not wire %q", want)
+		}
+	}
+	for lang, c := range catalogs(t) {
+		if c["group.load_older"] == "" {
+			t.Errorf("%s has no group.load_older", lang)
+		}
 	}
 }
 

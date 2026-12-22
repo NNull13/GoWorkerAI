@@ -1,6 +1,7 @@
 package agentmcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -254,16 +255,31 @@ func opTaskList(ctx context.Context, c *client.Client, raw json.RawMessage) (any
 		a.Limit = operatorListDefault
 	}
 	a.Limit = min(a.Limit, operatorListMax)
-	taskList, err := c.ListTasks(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]taskSummary, 0, a.Limit)
-	for i := len(taskList) - 1; i >= 0 && len(out) < a.Limit; i-- {
-		t := taskList[i]
-		if a.Status != "" && string(t.Status) != a.Status {
-			continue
+	// A page holds every unfinished task and the newest finished ones, so a
+	// status filter may need older pages to find enough matches.
+	var matches []client.Task
+	seen := map[string]bool{}
+	before := ""
+	for len(matches) < a.Limit {
+		page, err := c.ListTasks(ctx, client.ListTasksOptions{Limit: operatorListMax, Before: before})
+		if err != nil {
+			return nil, err
 		}
+		for _, t := range page.Tasks {
+			if !seen[t.ID] && (a.Status == "" || string(t.Status) == a.Status) {
+				matches = append(matches, t)
+			}
+			seen[t.ID] = true
+		}
+		if page.Next == "" {
+			break
+		}
+		before = page.Next
+	}
+	slices.SortFunc(matches, func(x, y client.Task) int { return cmp.Compare(x.Seq, y.Seq) })
+	out := make([]taskSummary, 0, a.Limit)
+	for i := len(matches) - 1; i >= 0 && len(out) < a.Limit; i-- {
+		t := matches[i]
 		var in struct {
 			Summary string `json:"summary"`
 		}

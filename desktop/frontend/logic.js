@@ -32,8 +32,32 @@
 
   // isClosed is true for a failure the operator marked handled or that a newer
   // identical task replaced; it no longer needs attention.
+  const FINISHED = ["succeeded", "failed", "cancelled", "interrupted", "rejected"];
+
   function isClosed(task) {
     return task?.handled === true || task?.superseded === true;
+  }
+
+  // withOlderTasks adds to a snapshot the finished tasks of an earlier one that the newest
+  // page has moved past, so tasks loaded with "Load older" stay in the list. It keeps the
+  // earlier snapshot's cursor for the next older page.
+  function withOlderTasks(snapshot, earlier) {
+    const shown = new Set(snapshot.tasks.map((task) => task.id));
+    const kept = earlier.tasks.filter((task) => FINISHED.includes(task.status) && !shown.has(task.id));
+    return { ...snapshot, tasks: [...kept, ...snapshot.tasks].sort((a, b) => a.seq - b.seq), next: earlier.next };
+  }
+
+  // reloadOlderTasks reads again, through fetchPage, the older finished pages a person loaded,
+  // until the snapshot holds as many finished tasks as the earlier one did. The older tasks
+  // come from the server, so their handled and superseded marks are current.
+  async function reloadOlderTasks(snapshot, earlier, fetchPage) {
+    const finished = (list) => list.filter((task) => FINISHED.includes(task.status)).length;
+    const wanted = finished(earlier.tasks);
+    let merged = snapshot;
+    while (merged.next && finished(merged.tasks) < wanted) {
+      merged = withOlderTasks(merged, await fetchPage(merged.next));
+    }
+    return merged;
   }
 
   // mergeEvents joins two lists of one task's events by sequence number, oldest first.
@@ -2737,6 +2761,8 @@
     stepOwners,
     memberOfTask,
     isClosed,
+    withOlderTasks,
+    reloadOlderTasks,
     mergeEvents,
     pruneEvents,
     parseDiff,

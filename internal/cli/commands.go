@@ -239,6 +239,26 @@ func visibleTasks(list []client.Task, all bool) []client.Task {
 	return open
 }
 
+// listTasks lists every unfinished task and the newest finished ones. When
+// older finished tasks remain, it says on stderr how to read them.
+func listTasks(ctx context.Context, c *client.Client, args []string) ([]client.Task, error) {
+	flags := flag.NewFlagSet("list", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	all := flags.Bool("all", false, "include handled tasks")
+	before := flags.String("before", "", "list finished tasks older than TASK")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return nil, usage(Usage("list"))
+	}
+	page, err := c.ListTasks(ctx, client.ListTasksOptions{Before: *before})
+	if err != nil {
+		return nil, err
+	}
+	if page.Next != "" {
+		fmt.Fprintf(os.Stderr, "older finished tasks: goworker list --before %s\n", page.Next)
+	}
+	return visibleTasks(page.Tasks, *all), nil
+}
+
 func handleTask(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return usage(Usage("handle"))
@@ -364,10 +384,8 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 	var response any
 	var err error
 	switch {
-	case args[0] == "list" && (len(args) == 1 || len(args) == 2 && args[1] == "--all"):
-		var list []client.Task
-		list, err = c.ListTasks(ctx)
-		response = visibleTasks(list, len(args) == 2)
+	case args[0] == "list":
+		response, err = listTasks(ctx, c, args[1:])
 	case args[0] == "status" && len(args) == 1:
 		response, err = c.Hub(ctx)
 	case args[0] == "status" && len(args) == 2:

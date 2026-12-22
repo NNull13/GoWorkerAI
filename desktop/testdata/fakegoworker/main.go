@@ -28,7 +28,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("[]"))
+		_, _ = w.Write([]byte(`{"tasks":[]}`))
 	})
 	go func() {
 		time.Sleep(60 * time.Second) // safety net if a test forgets to kill it

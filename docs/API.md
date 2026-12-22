@@ -56,10 +56,16 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `TOOL_TIMEOUT` | 504 | 1 | Tool execution timed out. |
 | `INTERNAL` | 500 | 1 | Unexpected server error. |
 
+## Task list
+
+`GET /tasks?limit=N&before=TASK` returns `{"tasks":[...],"next":"t_0042"}`. `tasks` holds every unfinished task (any status other than `succeeded`, `failed`, `cancelled`, `interrupted`, and `rejected`) and the newest `limit` finished ones, in ascending `seq` order. Both query parameters are optional, and unknown or repeated ones return `INVALID_REQUEST`. `limit` defaults to 200 and is capped at 1000. `before` is a task ID: only finished tasks older than it are returned. `next` is the oldest finished task in `tasks`, and is present only when older finished tasks remain; pass it as `before` to read the next page. Unfinished tasks are in every page. A malformed `before` returns `NOT_FOUND`.
+
+To keep the list small, a listed task's `inputs` holds only what a list shows, each text clipped to 256 bytes with a trailing `…`: `board_id` and `summary` when they are non-blank text, and the first non-blank line of the main text input under its own name (the first of `brief`, `issue`, `title`, `goal`, `prompt` and `request` that is text, then any other text input in name order). `GET /tasks/{id}` returns the full `inputs`; read it before resubmitting a task. A listed failed or interrupted task has `superseded: true` when a newer task, anywhere in the history, has the same workflow, project, parent and inputs, as a resubmission leaves them. `GET /tasks/{id}` and `POST /tasks` never set `superseded`.
+
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, children?, integration?, handled, handled_at?, handled_note?}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, children?, integration?, handled, handled_at?, handled_note?, superseded?}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires, revisions?, max_revisions?, feedback?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
@@ -100,7 +106,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /triggers/{id}/fire` | Admit a manual event with `{request_id, data?}`. Body limit 128 KiB. | Required | Implemented |
 | `POST /triggers/{id}/pause` | Pause a trigger. | Required | Implemented |
 | `POST /triggers/{id}/resume` | Resume a trigger. | Required | Implemented |
-| `GET /tasks` | All tasks in `seq` order. | None | Implemented |
+| `GET /tasks` | Every unfinished task and a page of the newest finished ones, in `seq` order, as `{tasks, next?}` with clipped `inputs`. See [Task list](#task-list). Query `limit`, `before`. | None | Implemented |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Required | Implemented |
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded the tasks it launched in `children`, and `integration` when it left work to deliver. | None | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | None | Implemented |
@@ -241,7 +247,7 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 - `out_of_scope` collects the agent notes that start with `out_of_scope` (`source: note`) and the `out_of_scope` field of handoffs (`source: handoff`), each cut at 2 KiB.
 - `totals` sums the task alone and `tree_totals` adds every task below it, however deep. A token total is null when no step reported that count. `revisions` counts requested changes.
 - The size limit is checked against the final serialized report (children and choices included) and kept under 4 MiB so the client, which reads up to 8 MiB, can read it. Anything cut sets `truncated: true` on the root and on each task whose detail was cut; as a last step every excerpt is shortened to 256 bytes. When a tree is larger, the latest tasks keep their row and totals but drop their evidence and carry `detail_omitted: true`. If that is not enough, the root drops its evidence too, then the latest tasks leave `children` and are counted in the parent's `omitted_tasks`, and finally the root's `choices` lose their text and then their tail (`omitted_choices` counts them). Free text in a task row, brief and choice is cut at 2 KiB. A task nested 256 generations deep lists no children and reports `omitted_tasks`, the number of tasks below it that only the totals count.
-- Check outcomes (`check_passed`) and the repair lifecycle are read from events, so a passing rerun appears. Reports read the current state schema only (v5, beta: use a fresh state directory); state from an earlier schema is not supported (see [State](STATE.md)).
+- Check outcomes (`check_passed`) and the repair lifecycle are read from events, so a passing rerun appears. Reports read the current state schema (see [State](STATE.md)).
 
 ### Review verdicts and stored diffs
 

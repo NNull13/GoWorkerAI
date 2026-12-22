@@ -206,7 +206,7 @@ function handleOnboardingError(error) {
   const code = error instanceof RequestError ? error.payload?.code : "";
   if (code === "REVISION_CONFLICT") {
     void checkHomeConfig(true);
-    request("./snapshot.json").then(renderSnapshot).catch(() => {});
+    loadSnapshot().then(renderSnapshot).catch(() => {});
     return;
   }
   const banner = $("onboarding-error");
@@ -235,7 +235,7 @@ async function finishOnboardingPublish(response, manifest, projectName) {
   homeConfigChecked = true;
   renderOnboarding();
   try {
-    renderSnapshot(await request("./snapshot.json"));
+    renderSnapshot(await loadSnapshot());
   } catch {
     // Feed loop will refresh snapshot if busy.
   }

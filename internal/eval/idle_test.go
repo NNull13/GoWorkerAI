@@ -23,7 +23,7 @@ func TestEvalRequireIdleAcceptsRejectedHistory(t *testing.T) {
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"id":"t_1","status":"rejected"},{"id":"t_2","status":"failed"}]`))
+		_, _ = w.Write([]byte(`{"tasks":[{"id":"t_1","status":"rejected"},{"id":"t_2","status":"failed"}]}`))
 	})}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })

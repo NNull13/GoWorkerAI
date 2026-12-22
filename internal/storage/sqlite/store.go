@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 8
+	schemaVersion = 9
 	// baselineVersion is the oldest schema that migrations upgrade. Older
 	// databases come from development builds and are refused.
 	baselineVersion = 8
@@ -59,7 +59,10 @@ const (
 // foreign keys off, DROP TABLE does not cascade to child rows and references to x
 // from other tables stay valid. PRAGMA foreign_key_check must pass before a step
 // commits.
-var migrations []string
+var migrations = []string{
+	// 9: a task page finds newer tasks of the same workflow and project.
+	"CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id)",
+}
 
 // Store implements storage.Store on top of SQLite.
 type Store struct {
@@ -154,6 +157,7 @@ CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused'
 CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND reconciled_at IS NULL;
 CREATE INDEX tasks_trigger_source ON tasks (source, created_at);
 CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
+CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id);
 
 CREATE TABLE attempts (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,

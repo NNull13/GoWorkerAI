@@ -42,6 +42,8 @@ const stateKinds = new Set([
 ]);
 
 let currentSnapshot = null;
+// True once a person loaded older finished tasks; later snapshots then keep them.
+let olderLoaded = false;
 let currentUsage = null;
 let currentTeam = null;
 let currentConfigRevision = "";

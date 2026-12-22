@@ -69,10 +69,10 @@ func stubMux(rec *recorder) *http.ServeMux {
 		}
 	}
 	mux.HandleFunc("GET /tasks", wrap(func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, 200, []client.Task{
+		reply(w, 200, client.TaskPage{Tasks: []client.Task{
 			{ID: "t_1", Seq: 1, Status: client.TaskSucceeded, Inputs: json.RawMessage(`{}`)},
 			{ID: "t_2", Seq: 2, Status: client.TaskAwaitingApproval, Step: 1, Inputs: json.RawMessage(`{}`)},
-		})
+		}, Next: "t_1"})
 	}))
 	mux.HandleFunc("GET /tasks/{id}/events", wrap(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, []client.Event{{Seq: 1, Kind: "started", Data: json.RawMessage(`{"for":"` + r.PathValue("id") + `"}`), At: at}})
@@ -146,7 +146,7 @@ func TestSnapshotReadsTheDaemon(t *testing.T) {
 	if snap.Mode != "live" || (snap.Hub.Revision == nil || *snap.Hub.Revision != "rev1") || snap.Hub.Paused {
 		t.Fatalf("unexpected snapshot header: %+v", snap)
 	}
-	if len(snap.Tasks) != 2 || snap.Tasks[1].Status != "awaiting_approval" {
+	if len(snap.Tasks) != 2 || snap.Tasks[1].Status != "awaiting_approval" || snap.Next != "t_1" {
 		t.Fatalf("tasks = %+v", snap.Tasks)
 	}
 	if len(snap.Approvals) != 1 || snap.Approvals[0].Hash != "fullhash" {
@@ -184,7 +184,7 @@ func TestSnapshotCarriesEverySlotHolder(t *testing.T) {
 func TestSnapshotUsesHubPauseEvenWithInterruptedTasks(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, 200, []client.Task{{ID: "t_1", Status: client.TaskInterrupted}})
+		reply(w, 200, client.TaskPage{Tasks: []client.Task{{ID: "t_1", Status: client.TaskInterrupted}}})
 	})
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) {
 		at := time.Now()
@@ -808,13 +808,13 @@ func TestTaskEventsAndInboxRoutes(t *testing.T) {
 	}
 }
 
-func TestSnapshotMarksResubmittedFailuresSuperseded(t *testing.T) {
+func TestSnapshotKeepsTheDaemonsSupersededFlags(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, http.StatusOK, []client.Task{
-			{ID: "t_1", Seq: 1, Status: client.TaskFailed, Workflow: "w", Project: "p", Inputs: json.RawMessage(`{"a":1}`)},
-			{ID: "t_2", Seq: 2, Status: client.TaskQueued, Workflow: "w", Project: "p", Inputs: json.RawMessage(`{"a": 1}`)},
-		})
+		reply(w, http.StatusOK, client.TaskPage{Tasks: []client.Task{
+			{ID: "t_1", Seq: 1, Status: client.TaskFailed, Workflow: "w", Project: "p", Superseded: true},
+			{ID: "t_2", Seq: 2, Status: client.TaskQueued, Workflow: "w", Project: "p"},
+		}})
 	})
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, []client.Approval{}) })
 	mux.HandleFunc("GET /hub", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, client.HubStatus{}) })
@@ -827,5 +827,24 @@ func TestSnapshotMarksResubmittedFailuresSuperseded(t *testing.T) {
 	}
 	if !snap.Tasks[0].Superseded || snap.Tasks[1].Superseded {
 		t.Fatalf("superseded flags = %v %v, want true false", snap.Tasks[0].Superseded, snap.Tasks[1].Superseded)
+	}
+}
+
+func TestOlderTasksAsksTheDaemonForTheNextPage(t *testing.T) {
+	var query string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		reply(w, http.StatusOK, client.TaskPage{Tasks: []client.Task{{ID: "t_1", Seq: 1, Status: client.TaskSucceeded}}, Next: "t_1"})
+	})
+	dir := stubDaemon(t, mux)
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	page, err := NewClientBackend(daemonClient, dir, "").OlderTasks(t.Context(), "t_9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query != "before=t_9" || len(page.Tasks) != 1 || page.Tasks[0].ID != "t_1" || page.Next != "t_1" {
+		t.Fatalf("query %q, page %+v", query, page)
 	}
 }

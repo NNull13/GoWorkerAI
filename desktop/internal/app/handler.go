@@ -15,12 +15,21 @@ import (
 
 // A snapshot holds current state. Event history is served by the feed.
 type snapshot struct {
-	Mode      string                  `json:"mode"`
-	At        time.Time               `json:"at"`
-	Hub       client.HubStatus        `json:"hub"`
-	Tasks     []task                  `json:"tasks"`
+	Mode  string           `json:"mode"`
+	At    time.Time        `json:"at"`
+	Hub   client.HubStatus `json:"hub"`
+	Tasks []task           `json:"tasks"`
+	// Next is the oldest finished task in Tasks when older ones remain.
+	Next      string                  `json:"next,omitempty"`
 	Approvals []approval              `json:"approvals"`
 	Workflows map[string]workflowForm `json:"workflows"`
+}
+
+// taskPage is one page of finished tasks older than a given task, plus every
+// unfinished one.
+type taskPage struct {
+	Tasks []task `json:"tasks"`
+	Next  string `json:"next,omitempty"`
 }
 
 type task struct {
@@ -102,6 +111,8 @@ type backend interface {
 	Config(context.Context) (configView, error)
 	PublishConfig(context.Context, client.PublishConfigRequest) (configView, error)
 	Snapshot(context.Context) (snapshot, error)
+	// OlderTasks returns the finished tasks older than before.
+	OlderTasks(ctx context.Context, before string) (taskPage, error)
 	Feed(context.Context, int64) (client.EventsPage, error)
 	Task(context.Context, string) (task, error)
 	Submit(context.Context, client.SubmitTaskRequest) (task, error)
@@ -181,6 +192,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 			return
 		}
 		writeJSON(w, http.StatusOK, view)
+	})
+	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
+		page, err := data.OlderTasks(r.Context(), r.URL.Query().Get("before"))
+		writeResult(w, page, err)
 	})
 	mux.HandleFunc("/snapshot.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", http.MethodGet)

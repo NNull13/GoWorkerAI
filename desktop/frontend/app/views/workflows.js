@@ -1262,7 +1262,7 @@ async function finishWorkflowSave(response, fallbackConfig, workflowName, isNew)
   }
   await loadWorkflows();
   try {
-    renderSnapshot(await request("./snapshot.json"));
+    renderSnapshot(await loadSnapshot());
   } catch {
     // Feed loop will refresh snapshot if busy.
   }

@@ -50,9 +50,9 @@ func TestDaemonRestartKeepsAdmittedTask(t *testing.T) {
 	if retry.ID != first.ID || retry.Seq != first.Seq || !retry.Deduplicated {
 		t.Fatalf("retry after restart = %+v, original = %+v", retry, first)
 	}
-	var listed []client.Task
+	var listed client.TaskPage
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &listed)
-	if len(listed) != 1 {
+	if len(listed.Tasks) != 1 {
 		t.Fatalf("tasks after restart = %+v", listed)
 	}
 	d.awaitTask(t, first.ID, client.TaskAwaitingApproval)
@@ -78,9 +78,9 @@ func TestDaemonRejectsInvalidConfigAndInputs(t *testing.T) {
 	if problem.Code != "INPUT_INVALID" {
 		t.Fatalf("wrong input type code = %q", problem.Code)
 	}
-	var listed []client.Task
+	var listed client.TaskPage
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &listed)
-	if len(listed) != 0 {
+	if len(listed.Tasks) != 0 {
 		t.Fatalf("rejected input stored tasks: %+v", listed)
 	}
 }
@@ -451,9 +451,9 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	if problem.Code != "IDEMPOTENCY_CONFLICT" {
 		t.Fatalf("changed request code = %q", problem.Code)
 	}
-	var listed []client.Task
+	var listed client.TaskPage
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, &listed)
-	if len(listed) != 1 || listed[0].ID != first.ID {
+	if len(listed.Tasks) != 1 || listed.Tasks[0].ID != first.ID {
 		t.Fatalf("admitted listed = %+v", listed)
 	}
 }

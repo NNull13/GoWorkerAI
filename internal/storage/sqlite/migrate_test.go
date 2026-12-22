@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,6 +61,9 @@ func createStore(t *testing.T, path string) {
 	}
 }
 
+// withSteps returns the real migrations followed by extra ones for later versions.
+func withSteps(extra ...string) []string { return append(slices.Clone(migrations), extra...) }
+
 // schemaOf returns the entries of sqlite_master on path with their SQL
 // normalized: identifier quotes removed and whitespace collapsed.
 func schemaOf(t *testing.T, path string) []string {
@@ -110,7 +114,7 @@ func TestMigrationsReproduceFreshSchema(t *testing.T) {
 func TestOpenAppliesStepsInOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	createStore(t, path)
-	s, err := open(path, []string{"CREATE TABLE m (n INTEGER)", "INSERT INTO m VALUES (1)"})
+	s, err := open(path, withSteps("CREATE TABLE m (n INTEGER)", "INSERT INTO m VALUES (1)"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +129,8 @@ func TestOpenAppliesStepsInOrder(t *testing.T) {
 	if err = s.db.QueryRowContext(t.Context(), "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
 		t.Fatal(err)
 	}
-	if version != 10 || rowCount != 1 || foreignKeys != 1 {
-		t.Fatalf("user_version = %d, rows = %d, foreign_keys = %d; want 10, 1, 1", version, rowCount, foreignKeys)
+	if version != schemaVersion+2 || rowCount != 1 || foreignKeys != 1 {
+		t.Fatalf("user_version = %d, rows = %d, foreign_keys = %d; want %d, 1, 1", version, rowCount, foreignKeys, schemaVersion+2)
 	}
 }
 
@@ -145,17 +149,17 @@ func TestOpenResumesAfterFailedStep(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.sqlite")
 			createStore(t, path)
 			first := "CREATE TABLE m (n INTEGER)"
-			if _, err := open(path, []string{first, tt.failedStep}); err == nil || !strings.Contains(err.Error(), "upgrade state store from version 9") {
-				t.Fatalf("open error = %v, want a failed upgrade from version 9", err)
+			if _, err := open(path, withSteps(first, tt.failedStep)); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("upgrade state store from version %d", schemaVersion+1)) {
+				t.Fatalf("open error = %v, want the second step to fail", err)
 			}
-			if version := queryInt(t, path, "PRAGMA user_version"); version != 9 {
-				t.Fatalf("user_version after failure = %d, want 9", version)
+			if version := queryInt(t, path, "PRAGMA user_version"); version != schemaVersion+1 {
+				t.Fatalf("user_version after failure = %d, want %d", version, schemaVersion+1)
 			}
 			if orphans := queryInt(t, path, "SELECT COUNT(*) FROM attempts"); orphans != 0 {
 				t.Fatalf("attempts after failure = %d, want 0", orphans)
 			}
 
-			s, err := open(path, []string{first, "INSERT INTO m VALUES (1)"})
+			s, err := open(path, withSteps(first, "INSERT INTO m VALUES (1)"))
 			if err != nil {
 				t.Fatalf("retry: %v", err)
 			}
@@ -175,8 +179,8 @@ func TestOpenRefusesUnsupportedVersionUntouched(t *testing.T) {
 		version int
 		wantErr string
 	}{
-		{name: "development build", version: 7, wantErr: errUnsupportedSchema},
-		{name: "newer build", version: 9, wantErr: "state store schema version 9 is newer than this build supports (8): use a newer goworker"},
+		{name: "development build", version: baselineVersion - 1, wantErr: errUnsupportedSchema},
+		{name: "newer build", version: schemaVersion + 1, wantErr: fmt.Sprintf(errNewerSchema, schemaVersion+1, schemaVersion)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -208,14 +212,14 @@ func TestOpenRefusesUnsupportedVersionUntouched(t *testing.T) {
 func TestOpenBacksUpBeforeUpgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	createStore(t, path)
-	s, err := open(path, []string{"CREATE TABLE m (n INTEGER)"})
+	s, err := open(path, withSteps("CREATE TABLE m (n INTEGER)"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	backupPath := path + ".v8.bak"
+	backupPath := fmt.Sprintf("%s.v%d.bak", path, schemaVersion)
 	info, err := os.Stat(backupPath)
 	if err != nil {
 		t.Fatal(err)
@@ -223,8 +227,8 @@ func TestOpenBacksUpBeforeUpgrade(t *testing.T) {
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Fatalf("backup mode = %o, want 0600", mode)
 	}
-	if version := queryInt(t, backupPath, "PRAGMA user_version"); version != 8 {
-		t.Fatalf("backup user_version = %d, want 8", version)
+	if version := queryInt(t, backupPath, "PRAGMA user_version"); version != schemaVersion {
+		t.Fatalf("backup user_version = %d, want %d", version, schemaVersion)
 	}
 	if tables := queryInt(t, backupPath, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('m', 'tasks')"); tables != 1 {
 		t.Fatalf("backup has %d of tables m and tasks, want only tasks", tables)
@@ -234,11 +238,11 @@ func TestOpenBacksUpBeforeUpgrade(t *testing.T) {
 	}
 
 	// A second upgrade from the same version keeps the existing backup.
-	execRaw(t, path, "DROP TABLE m; PRAGMA user_version = 8")
+	execRaw(t, path, fmt.Sprintf("DROP TABLE m; PRAGMA user_version = %d", schemaVersion))
 	if err = os.WriteFile(backupPath, []byte("earlier backup"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err = open(path, []string{"CREATE TABLE m (n INTEGER)"})
+	s, err = open(path, withSteps("CREATE TABLE m (n INTEGER)"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +276,7 @@ func TestOpenStepRebuildsTableWithNewCheck(t *testing.T) {
 INSERT INTO revisions_new (id, data, created_at) SELECT id, data, created_at FROM revisions;
 DROP TABLE revisions;
 ALTER TABLE revisions_new RENAME TO revisions;`
-	s, err = open(path, []string{rebuild})
+	s, err = open(path, withSteps(rebuild))
 	if err != nil {
 		t.Fatal(err)
 	}

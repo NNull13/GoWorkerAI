@@ -70,6 +70,9 @@ function renderQueue(tasks, approvals) {
   if (groups.done.some((task) => task.id === selectedTaskId)) doneOpen = true;
   details.open = doneOpen;
   $("group-done-summary").textContent = `${t("group.done")} (${formatNumber(groups.done.length)})`;
+  const loadOlder = $("load-older");
+  loadOlder.hidden = !currentSnapshot?.next;
+  loadOlder.onclick = loadOlderTasks;
   renderTaskList(attention.querySelector("ol"), groups.attention, ages);
   renderTaskList($("group-active").querySelector("ol"), groups.active);
   renderTaskList($("group-needs-look"), groups.needsLook);

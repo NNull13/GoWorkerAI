@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -217,6 +219,79 @@ func (s *Store) List(ctx context.Context) ([]tasks.Task, error) {
 		result = append(result, task)
 	}
 	return result, rows.Err()
+}
+
+// taskPageQuery selects every unfinished task and, per finished status, the
+// newest ?2 tasks below ?1 through tasks_dispatch (status, id), then keeps the
+// newest ?2 of those. Only the rows of the page are read from tasks.
+var taskPageQuery = func() string {
+	open := []tasks.Status{tasks.Queued, tasks.Running, tasks.Cancelling, tasks.AwaitingApproval, tasks.Ready, tasks.Paused, tasks.Waiting}
+	finished := []tasks.Status{tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted, tasks.TaskRejected}
+	quoted := func(statuses []tasks.Status) []string {
+		out := make([]string, len(statuses))
+		for i, status := range statuses {
+			out[i] = "'" + string(status) + "'"
+		}
+		return out
+	}
+	newest := make([]string, len(finished))
+	for i, status := range finished {
+		newest[i] = "SELECT id FROM (SELECT id FROM tasks WHERE status = '" + string(status) + "' AND id < ?1 ORDER BY id DESC LIMIT ?2)"
+	}
+	return `WITH page(id) AS (
+			SELECT id FROM tasks WHERE status IN (` + strings.Join(quoted(open), ", ") + `)
+			UNION ALL
+			SELECT id FROM (` + strings.Join(newest, " UNION ALL ") + ` ORDER BY id DESC LIMIT ?2)
+		)
+		SELECT ` + taskColumns + `, t.status IN ('failed', 'interrupted') AND EXISTS (
+			SELECT 1 FROM tasks newer WHERE newer.id > t.id AND newer.workflow = t.workflow AND newer.project = t.project
+			AND newer.parent_task_id IS t.parent_task_id AND json(newer.inputs) = json(t.inputs))
+		FROM page JOIN tasks t ON t.id = page.id LEFT JOIN slots sl ON sl.task_id = t.id ORDER BY t.id`
+}()
+
+// ListPage returns every unfinished task and the newest limit finished tasks
+// below before (all of them when before is empty), oldest first. Next names
+// the oldest finished task returned when older ones remain.
+func (s *Store) ListPage(ctx context.Context, limit int, before string) (storage.TaskPage, error) {
+	ceiling := int64(math.MaxInt64)
+	if before != "" {
+		id, err := parseID(taskPrefix, before)
+		if err != nil {
+			return storage.TaskPage{}, err
+		}
+		ceiling = id
+	}
+	// One more finished task than asked for says whether older ones remain.
+	rows, err := s.readDB.QueryContext(ctx, taskPageQuery, ceiling, limit+1)
+	if err != nil {
+		return storage.TaskPage{}, err
+	}
+	defer rows.Close()
+	var page storage.TaskPage
+	finished := 0
+	for rows.Next() {
+		var superseded bool
+		task, scanErr := scanTask(rows, &superseded)
+		if scanErr != nil {
+			return storage.TaskPage{}, scanErr
+		}
+		task.Superseded = superseded
+		if task.Status.Terminal() {
+			finished++
+		}
+		page.Tasks = append(page.Tasks, task)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return storage.TaskPage{}, rowsErr
+	}
+	if finished > limit {
+		// Drop the extra, oldest finished task; the next oldest names the page.
+		i := slices.IndexFunc(page.Tasks, func(task tasks.Task) bool { return task.Status.Terminal() })
+		page.Tasks = slices.Delete(page.Tasks, i, i+1)
+		j := slices.IndexFunc(page.Tasks, func(task tasks.Task) bool { return task.Status.Terminal() })
+		page.Next = page.Tasks[j].ID
+	}
+	return page, nil
 }
 
 // Claim opens an attempt for the next task if a slot in 1..max_slots is free:

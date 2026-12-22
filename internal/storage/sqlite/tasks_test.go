@@ -438,3 +438,97 @@ func TestFinishAfterCancelDropsTheDelivery(t *testing.T) {
 		t.Fatalf("task = %+v, want no delivery", task)
 	}
 }
+
+func TestListPage(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "{}")
+	submit := func(project, inputs string) tasks.Task {
+		t.Helper()
+		task, err := s.Submit(ctx, revision.ID, storage.Request{
+			Workflow: "demo", Project: project, Inputs: json.RawMessage(inputs), Signature: testHash(project + inputs),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	// t_1..t_5 finish in order; t_6 and t_7 stay queued.
+	outcomes := []struct {
+		inputs string
+		status tasks.Status
+	}{
+		{`{"n":1}`, tasks.Failed}, {`{"n":2}`, tasks.Succeeded}, {`{ "n": 1 }`, tasks.Failed},
+		{`{"n":4}`, tasks.Cancelled}, {`{"n":1}`, tasks.Interrupted},
+	}
+	var ids []string
+	for _, outcome := range outcomes {
+		ids = append(ids, submit("p", outcome.inputs).ID)
+		claimed, err := s.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.Finish(ctx, claimed.ID, claimed.AttemptID, outcome.status, "", tasks.Delivery{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids = append(ids, submit("p", `{"n":6}`).ID, submit("q", `{"n":7}`).ID)
+
+	// t_1 and t_3 have a newer task with the same inputs (t_3 and t_5),
+	// whatever their spacing; t_5 has none.
+	tests := []struct {
+		name           string
+		limit          int
+		before         string
+		want           []int // indexes into ids
+		wantNext       int   // index into ids, or -1
+		wantSuperseded []int // indexes into ids
+	}{
+		{"all fit", 200, "", []int{0, 1, 2, 3, 4, 5, 6}, -1, []int{0, 2}},
+		{"exactly the finished count", 5, "", []int{0, 1, 2, 3, 4, 5, 6}, -1, []int{0, 2}},
+		{"newest finished first", 2, "", []int{3, 4, 5, 6}, 3, nil},
+		{"older page", 2, "t_4", []int{1, 2, 5, 6}, 1, []int{2}},
+		{"last page", 2, "t_2", []int{0, 5, 6}, -1, []int{0}},
+		{"before the oldest", 2, "t_1", []int{5, 6}, -1, nil},
+		{"one at a time", 1, "", []int{4, 5, 6}, 4, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page, err := s.ListPage(ctx, tt.limit, tt.before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want, gotSuperseded, wantSuperseded []string
+			for _, task := range page.Tasks {
+				got = append(got, task.ID)
+				if task.Superseded {
+					gotSuperseded = append(gotSuperseded, task.ID)
+				}
+			}
+			for _, i := range tt.want {
+				want = append(want, ids[i])
+			}
+			for _, i := range tt.wantSuperseded {
+				wantSuperseded = append(wantSuperseded, ids[i])
+			}
+			wantNext := ""
+			if tt.wantNext >= 0 {
+				wantNext = ids[tt.wantNext]
+			}
+			if !slices.Equal(got, want) || page.Next != wantNext {
+				t.Fatalf("page = %v next %q, want %v next %q", got, page.Next, want, wantNext)
+			}
+			if !slices.Equal(gotSuperseded, wantSuperseded) {
+				t.Fatalf("superseded = %v, want %v", gotSuperseded, wantSuperseded)
+			}
+		})
+	}
+
+	for _, before := range []string{"nope", "t_x", "ap_1", "t_"} {
+		t.Run("malformed before "+before, func(t *testing.T) {
+			if _, err := s.ListPage(ctx, 1, before); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("error = %v, want not found", err)
+			}
+		})
+	}
+}

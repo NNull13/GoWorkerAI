@@ -89,10 +89,11 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 	}
 	list := httptest.NewRecorder()
 	handler.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/tasks", http.NoBody))
-	var got []client.Task
-	if err := json.Unmarshal(list.Body.Bytes(), &got); err != nil || len(got) != 2 {
+	var page client.TaskPage
+	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || len(page.Tasks) != 2 {
 		t.Fatalf("list: %v %s", err, list.Body.String())
 	}
+	got := page.Tasks
 	if !got[0].Handled || got[0].HandledAt == nil || got[0].HandledNote != "fixed by hand" || got[1].Handled {
 		t.Fatalf("handled fields: %+v", got)
 	}

@@ -30,6 +30,28 @@ async function sendAction(url, body, successMessage) {
   }
 }
 
+// loadSnapshot reads the current state, reading again the older finished tasks a person loaded.
+async function loadSnapshot() {
+  const snapshot = await request("./snapshot.json");
+  if (!olderLoaded) return snapshot;
+  return GoWorkerLogic.reloadOlderTasks(snapshot, currentSnapshot, (before) => request(`./tasks?before=${encodeURIComponent(before)}`));
+}
+
+// loadOlderTasks adds the next page of finished tasks to the list.
+async function loadOlderTasks() {
+  const button = $("load-older");
+  button.disabled = true;
+  try {
+    const page = await request(`./tasks?before=${encodeURIComponent(currentSnapshot.next)}`);
+    olderLoaded = true;
+    renderSnapshot(GoWorkerLogic.withOlderTasks(currentSnapshot, { tasks: page.tasks, next: page.next }));
+  } catch (error) {
+    setFeedback(errorText(error), "red");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function loadUsage(force = false) {
   const now = Date.now();
   if (!force && now - usageLoadedAt < 3000) return;
@@ -157,7 +179,7 @@ async function watchFeed() {
   while (true) {
     try {
       if (refresh) {
-        renderSnapshot(await request("./snapshot.json"));
+        renderSnapshot(await loadSnapshot());
         refresh = false;
         void loadInbox();
         connectionStatus(null);
