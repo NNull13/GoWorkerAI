@@ -36,6 +36,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
 | `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. Default: `24h`. |
 | `triggers` | no | Map from trigger ID to a scheduled, GitHub-labeled, or manual workflow launch. |
+| `retention` | no | `{max_age, max_bytes}` limits for the automatic prune of old run data. See [Retention](#retention). |
 
 ### Triggers
 
@@ -568,6 +569,23 @@ Each wake runs the step again in a new attempt and a fresh provider conversation
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `timeout` | no | Duration after which a pending approval expires and counts as a rejection. It is an alias of `rails.approval.timeout`; setting both fails with `CONFLICT` at `approvals.timeout`, and an invalid duration is reported at `approvals.timeout`. |
+
+### Retention
+
+The hub prunes old run data by itself: within a few minutes of the daemon starting and then every 24 hours. Each run removes what `goworker storage prune` removes with the same two limits, and skips the partial work that failed tasks saved, which can be the only copy of that work. Open, waiting, paused and interrupted tasks and the data of tasks still awaiting a decision are never touched. The daemon logs one line when a run removes something. A run never overlaps a manual prune: it waits for the next check.
+
+```yaml
+retention:
+  max_age: 720h        # default
+  max_bytes: 5368709120 # default, 5 GiB
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `max_age` | `720h` | Go duration. Data of finished tasks older than this is removed. |
+| `max_bytes` | `5368709120` | Then the oldest data of finished tasks is removed until the artifacts fit this many bytes. |
+
+A field you leave out takes its default. `0s` or `0` turns that limit off, and setting both to zero turns automatic pruning off. Negative values are rejected. Changing `retention` needs no authority confirmation and never pauses a task. A manifest without the block keeps its canonical form.
 
 ### Rails
 

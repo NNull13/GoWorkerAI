@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,11 +28,23 @@ const (
 	PruneReasonMaxBytes = "max_bytes"
 )
 
+const (
+	// pruneDelay is how long after start the first automatic prune runs.
+	pruneDelay = time.Minute
+	// pruneEvery is the time between automatic prunes.
+	pruneEvery = 24 * time.Hour
+	// pruneCheckEvery is how often the retention loop looks at the clock.
+	pruneCheckEvery = time.Minute
+)
+
 // PruneOptions controls Hub.Prune. Zero limits are not applied.
+// KeepPartialWork protects the partial work a failed task saved, which can be
+// the only copy of that work once its workspace is gone.
 type PruneOptions struct {
-	OlderThan time.Duration
-	MaxBytes  int64
-	DryRun    bool
+	OlderThan       time.Duration
+	MaxBytes        int64
+	DryRun          bool
+	KeepPartialWork bool
 }
 
 // StorageStats summarizes per-attempt artifact usage under the state directory.
@@ -114,6 +127,68 @@ func (h *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
 // Every deleted file records an artifact_pruned audit event on its task with
 // the file's SHA-256 digest computed before deletion.
 func (h *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
+	h.pruneMu.Lock()
+	defer h.pruneMu.Unlock()
+	return h.prune(ctx, opts)
+}
+
+// runRetention prunes automatically until ctx ends; see autoPrune.
+func (h *Hub) runRetention(ctx context.Context) {
+	tick := time.NewTicker(pruneCheckEvery)
+	defer tick.Stop()
+	for {
+		h.autoPrune(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// autoPrune prunes with the limits of the active retention once pruneDelay
+// after its first call and then every pruneEvery by the hub's clock. It skips
+// the pass while another prune runs and tries again at the next call. It
+// keeps the protections of Prune, and the partial work of failed tasks.
+func (h *Hub) autoPrune(ctx context.Context) {
+	if !h.pruneMu.TryLock() {
+		return
+	}
+	defer h.pruneMu.Unlock()
+	now := h.now()
+	if h.pruneNext.IsZero() {
+		h.pruneNext = now.Add(pruneDelay)
+	}
+	if now.Before(h.pruneNext) {
+		return
+	}
+	cat, err := h.activeCatalog(ctx)
+	if errors.Is(err, storage.ErrNotFound) {
+		return
+	}
+	h.pruneNext = now.Add(pruneEvery)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("automatic prune: %v", err)
+		}
+		return
+	}
+	limits := cat.Retention
+	if limits.MaxAge == 0 && limits.MaxBytes == 0 {
+		return
+	}
+	result, err := h.prune(ctx, PruneOptions{OlderThan: limits.MaxAge, MaxBytes: limits.MaxBytes, KeepPartialWork: true})
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			log.Printf("automatic prune: %v", err)
+		}
+	case result.PrunedCount > 0 || result.EventsDeleted > 0:
+		log.Printf("automatic prune removed %d files (%d bytes) and %d events", result.PrunedCount, result.PrunedBytes, result.EventsDeleted)
+	}
+}
+
+func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
 	if opts.OlderThan < 0 {
 		return PruneResult{}, &Error{Kind: InputInvalid, Err: errors.New("older_than must not be negative")}
 	}
@@ -128,7 +203,7 @@ func (h *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 	var eligible []artifactFile
 	for _, f := range files {
 		remaining += f.size
-		if f.eligible {
+		if f.eligible && (!opts.KeepPartialWork || filepath.Base(f.relPath) != partialWorkFile) {
 			eligible = append(eligible, f)
 		}
 	}

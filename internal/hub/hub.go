@@ -85,8 +85,12 @@ type Hub struct {
 	// budgetNoted holds the held budgets already audited. Only the
 	// dispatcher uses it.
 	budgetNoted map[string]bool
-	runOnce     sync.Once
-	ready       chan struct{}
+	// pruneMu keeps one prune at a time, automatic or manual. pruneNext, the
+	// time of the next automatic prune, is guarded by it.
+	pruneMu   sync.Mutex
+	pruneNext time.Time
+	runOnce   sync.Once
+	ready     chan struct{}
 	// maintenanceEvery is the interval between maintenance passes of schedule.
 	maintenanceEvery time.Duration
 }

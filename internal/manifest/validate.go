@@ -159,6 +159,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 		}
 	}
 	c.Rails.validate(errs, "rails")
+	c.Retention.validate(errs)
 	if publishing {
 		c.validateRailsCeilings(errs)
 	}

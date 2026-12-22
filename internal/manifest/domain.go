@@ -37,6 +37,9 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 	if cat.Rails, err = c.Rails.catalog("rails"); err != nil {
 		return workflows.Catalog{}, err
 	}
+	if cat.Retention, err = c.Retention.domain(); err != nil {
+		return workflows.Catalog{}, err
+	}
 	if c.Approvals.Timeout != "" && cat.Rails.Approval.Timeout == 0 {
 		if cat.Rails.Approval.Timeout, err = parseDuration("approvals.timeout", c.Approvals.Timeout, 0); err != nil {
 			return workflows.Catalog{}, err

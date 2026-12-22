@@ -92,6 +92,10 @@ type configDTO struct {
 	Triggers  map[string]triggerDTO `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 	Rails     *Rails                `json:"rails,omitempty" yaml:"rails,omitempty"`
 
+	// Retention bounds the automatic prune of run data. It grants nothing, so
+	// it is not part of workflow authority.
+	Retention *Retention `json:"retention,omitempty" yaml:"retention,omitempty"`
+
 	// Approvals.Timeout is an alias of rails.approval.timeout. Normalization
 	// moves it there.
 	Approvals Approvals `json:"approvals,omitzero" yaml:"approvals,omitempty"`
@@ -390,6 +394,7 @@ func (c configDTO) normalized() configDTO {
 		Tools:      append([]Tool(nil), c.Tools...),
 		Language:   c.Language,
 		Rails:      c.Rails.normalized(),
+		Retention:  c.Retention.normalized(),
 	}
 	if c.KeepAwake != nil && !*c.KeepAwake {
 		// Keeping awake is the default, so only an opt-out is recorded.

@@ -11,6 +11,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
+// partialWorkFile is the artifact that holds the partial work of a failed task.
+const partialWorkFile = "partial-work.diff"
+
 // preserveFailedWork keeps the workspace whenever its patch cannot be safely saved.
 func (h *Hub) preserveFailedWork(ctx context.Context, task tasks.Task, workspace string) error {
 	err := h.saveFailedWork(ctx, task, workspace)
@@ -38,7 +41,7 @@ func (h *Hub) saveFailedWork(ctx context.Context, task tasks.Task, workspace str
 	if len(diff) == 0 {
 		return nil
 	}
-	target := filepath.Join(artifacts, "partial-work.diff")
+	target := filepath.Join(artifacts, partialWorkFile)
 	rel, err := h.relState(target)
 	if err != nil {
 		return err

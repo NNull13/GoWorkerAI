@@ -253,6 +253,19 @@ func TestAuthorityIgnoresLanguage(t *testing.T) {
 	}
 }
 
+func TestAuthorityIgnoresRetention(t *testing.T) {
+	prior, next := authorityFixture(), authorityFixture()
+	next.Retention = Retention{MaxAge: time.Hour, MaxBytes: 1}
+	if got := AuthorityChanges(prior, next); len(got) != 0 {
+		t.Fatalf("retention changed authority: %v", got)
+	}
+	before, _ := Authority(prior, "repo", "flow")
+	after, _ := Authority(next, "repo", "flow")
+	if before != after {
+		t.Fatalf("authority hash changed with retention: %s != %s", before, after)
+	}
+}
+
 func TestAuthorityChangesOnMaxRevisions(t *testing.T) {
 	cat := authorityFixture()
 	hashes := make(map[string]bool)

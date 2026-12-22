@@ -33,6 +33,7 @@ func (h *Hub) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var poller sync.WaitGroup
 	poller.Go(func() { h.runTriggers(ctx) })
+	poller.Go(func() { h.runRetention(ctx) })
 	close(h.ready)
 	h.schedule(ctx)
 	cancel()

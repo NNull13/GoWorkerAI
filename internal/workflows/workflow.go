@@ -266,6 +266,9 @@ type Catalog struct {
 	// Rails are the top level of the rails; see EffectiveRails. They are not
 	// part of workflow authority.
 	Rails Rails
+	// Retention bounds the automatic prune of run data. It grants nothing, so
+	// Authority ignores it.
+	Retention Retention
 	// Language is the language of agent replies, en or es. Empty means en. It
 	// does not grant authority, so Authority ignores it.
 	Language string
