@@ -90,6 +90,34 @@ func (c *Client) TaskEvents(ctx context.Context, id string) ([]Event, error) {
 	return call[[]Event](ctx, c, http.MethodGet, path+"/events", nil, 0)
 }
 
+// TaskLogs lists the logs of a task in the order they were written.
+func (c *Client) TaskLogs(ctx context.Context, id string) (TaskLogList, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return TaskLogList{}, err
+	}
+	return call[TaskLogList](ctx, c, http.MethodGet, path+"/logs", nil, 0)
+}
+
+// TaskLog reads the end of one log of a task.
+func (c *Client) TaskLog(ctx context.Context, id string, opts TaskLogOptions) (TaskLogText, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return TaskLogText{}, err
+	}
+	query := url.Values{"step": {opts.Step}}
+	if opts.Round != 0 {
+		query.Set("round", strconv.Itoa(opts.Round))
+	}
+	if opts.Repair != nil {
+		query.Set("repair", strconv.Itoa(*opts.Repair))
+	}
+	if opts.Tail != 0 {
+		query.Set("tail", strconv.Itoa(opts.Tail))
+	}
+	return call[TaskLogText](ctx, c, http.MethodGet, path+"/logs?"+query.Encode(), nil, 0)
+}
+
 // CancelTask requests cancellation of a task.
 func (c *Client) CancelTask(ctx context.Context, id string) (Acceptance, error) {
 	path, err := resourcePath("tasks", id)

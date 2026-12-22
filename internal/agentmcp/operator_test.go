@@ -97,6 +97,12 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(task(strings.TrimPrefix(r.URL.Path, "/tasks/"), "failed")))
 		case "GET /tasks/t_1/report":
 			_, _ = w.Write([]byte(`{"task":{"id":"t_1","workflow":"w","status":"failed"},"steps":[],"checks":[],"handoffs":[],"approvals":[],"out_of_scope":[],"totals":{"tasks":1},"tree_totals":{"tasks":1}}`))
+		case "GET /tasks/t_1/logs":
+			if r.URL.Query().Get("step") == "" {
+				_, _ = w.Write([]byte(`{"logs":[{"step":"implement","round":1,"kind":"agent","size":9,"time":"2026-12-21T00:00:00Z"}]}`))
+				break
+			}
+			_, _ = w.Write([]byte(`{"step":"implement","round":1,"kind":"agent","size":9,"time":"2026-12-21T00:00:00Z","text":"{}\n","truncated":false}`))
 		case "GET /tasks/t_run":
 			_, _ = w.Write([]byte(task("t_run", status)))
 		case "GET /tasks/t_rej":
@@ -218,7 +224,7 @@ func TestOperatorToolsList(t *testing.T) {
 	for _, tool := range list.Result.Tools {
 		got = append(got, tool.Name)
 	}
-	want := "hub_status,inbox,next,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_wait,task_resubmit,task_repin,approvals_list,approval_show,approval_request_changes,usage"
+	want := "hub_status,inbox,next,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_logs,task_wait,task_resubmit,task_repin,approvals_list,approval_show,approval_request_changes,usage"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v", got)
 	}
@@ -271,6 +277,21 @@ func TestOperatorToolRouting(t *testing.T) {
 
 	if r := f.call(t, "task_report", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, `"tree_totals"`) {
 		t.Fatalf("task_report = %+v", r)
+	}
+	if r := f.call(t, "task_logs", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, `"logs":[{"step":"implement"`) {
+		t.Fatalf("task_logs list = %+v", r)
+	}
+	for _, tail := range []string{``, `,"tail":99999999`, `,"tail":-5`} {
+		before := len(f.seen())
+		if r := f.call(t, "task_logs", `{"id":"t_1","step":"implement","round":1,"repair":0`+tail+`}`); r.IsError || !strings.Contains(r.Text, `"truncated":false`) {
+			t.Fatalf("task_logs read = %+v", r)
+		}
+		if got := f.seen()[before]; got != "GET /tasks/t_1/logs?repair=0&round=1&step=implement&tail=16384" {
+			t.Fatalf("task_logs request = %s, want the 16 KiB bound", got)
+		}
+	}
+	if r := f.call(t, "task_logs", `{}`); !r.IsError {
+		t.Fatalf("task_logs without id must fail: %+v", r)
 	}
 	r = f.call(t, "task_status", `{"id":"t_1"}`)
 	var st struct {

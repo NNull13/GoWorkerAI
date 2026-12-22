@@ -27,6 +27,7 @@ const (
 	operatorWaitMax      = 600
 	operatorEventsInTask = 10
 	operatorUsageMaxDays = 90
+	operatorLogTail      = 16 << 10
 )
 
 // operatorHumanOnly lists the actions an external coordinator never gets.
@@ -154,6 +155,13 @@ func operatorTools() []operatorTool {
 		})}, opTaskList},
 		{mcpToolDef{Name: "task_status", Description: "A task with per-step usage and its last 10 events.", InputSchema: idSchema}, opTaskStatus},
 		{mcpToolDef{Name: "task_report", Description: "Audit report of a task and the tasks it launched: steps with member, wait, duration and tokens, checks, handoff excerpts, approvals, out-of-scope notes, and totals for the task and its tree.", InputSchema: idSchema}, opTaskReport},
+		{mcpToolDef{Name: "task_logs", Description: "The logs of a task, or with step the end of one log, at most 16 KiB cut at a line start, with truncated set when it was cut. Agent logs are the provider's raw JSON lines.", InputSchema: objectSchema([]string{"id"}, map[string]any{
+			"id":     typed("string", "Task ID."),
+			"step":   typed("string", "Step ID from the list. Omit it to list the logs."),
+			"round":  typed("integer", "Round of the step, default the latest."),
+			"repair": typed("integer", "Repair attempt, 0 for the original run, default the latest."),
+			"tail":   typed("integer", "Bytes from the end, at most 16384."),
+		})}, opTaskLogs},
 		{mcpToolDef{Name: "task_wait", Description: "Wait until tasks end, or with until=attention also until one waits for a person (an approval, or a pause that needs one; a quota pause does not count). Returns each task's id, status, reason and next_actions; on timeout it returns the current states with timed_out true.", InputSchema: objectSchema([]string{"ids"}, map[string]any{
 			"ids":             map[string]any{"type": "array", "items": typed("string", "Task ID."), "description": "Tasks to wait for."},
 			"until":           typed("string", "terminal (default) or attention."),
@@ -297,6 +305,29 @@ func opTaskReport(ctx context.Context, c *client.Client, raw json.RawMessage) (a
 		return nil, err
 	}
 	return c.TaskReport(ctx, id)
+}
+
+func opTaskLogs(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+	var a struct {
+		ID     string `json:"id"`
+		Step   string `json:"step"`
+		Round  int    `json:"round"`
+		Repair *int   `json:"repair"`
+		Tail   int    `json:"tail"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return nil, err
+	}
+	if a.ID == "" {
+		return nil, errors.New("id is required")
+	}
+	if a.Step == "" {
+		return c.TaskLogs(ctx, a.ID)
+	}
+	if a.Tail < 1 || a.Tail > operatorLogTail {
+		a.Tail = operatorLogTail
+	}
+	return c.TaskLog(ctx, a.ID, client.TaskLogOptions{Step: a.Step, Round: a.Round, Repair: a.Repair, Tail: a.Tail})
 }
 
 func opTaskStatus(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {

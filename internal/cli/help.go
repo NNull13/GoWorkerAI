@@ -45,6 +45,7 @@ var commandUsage = map[string]string{
 	"team":            usagePrefix + "team [--json]",
 	"triggers":        usagePrefix + "triggers list | log [ID] | pause ID | resume ID | run|fire ID --request-id ID [--input FILE|-]",
 	"report":          usagePrefix + "report TASK [--json]",
+	"logs":            usagePrefix + "logs TASK [--step ID [--round N] [--repair N] [--tail BYTES]]",
 	"storage":         usagePrefix + "storage stats | prune [--older-than DURATION] [--max-bytes N] [--dry-run]",
 	"token":           usagePrefix + "token create NAME [--expires DURATION] | list | revoke NAME",
 	"whoami":          usagePrefix + "whoami",

@@ -430,6 +430,52 @@ type PruneResult struct {
 	RemainingBytes int64        `json:"remaining_bytes"`
 }
 
+// TaskLog kinds.
+const (
+	LogAgent   = "agent"
+	LogCheck   = "check"
+	LogLint    = "lint"
+	LogDeliver = "deliver"
+)
+
+// MaxLogTail is the most bytes of one log that GET /tasks/{id}/logs returns.
+const MaxLogTail = 64 << 10
+
+// TaskLog describes one log file of a task. Round is 1 for the first run of a
+// step and grows when the step runs again after a pause. Repair is 0 for the
+// original run and N for the Nth repair of a failed check.
+type TaskLog struct {
+	Step   string    `json:"step"`
+	Round  int       `json:"round"`
+	Repair int       `json:"repair,omitempty"`
+	Kind   string    `json:"kind"` // LogAgent, LogCheck, LogLint or LogDeliver
+	Size   int64     `json:"size"`
+	Time   time.Time `json:"time"`
+}
+
+// TaskLogList is the logs of a task in the order they were written.
+type TaskLogList struct {
+	Logs []TaskLog `json:"logs"`
+}
+
+// TaskLogText is the end of one log. Truncated is true when the log is longer
+// than Text, which starts at a line boundary or, for a line longer than the
+// window, at a character.
+type TaskLogText struct {
+	TaskLog
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated"`
+}
+
+// TaskLogOptions selects one log. Without Round or Repair the latest log of
+// Step is read. Tail zero means MaxLogTail.
+type TaskLogOptions struct {
+	Step   string
+	Round  int
+	Repair *int
+	Tail   int
+}
+
 // Recovery describes the remaining work and available recovery actions.
 type Recovery struct {
 	Workspace    string   `json:"workspace,omitempty"`

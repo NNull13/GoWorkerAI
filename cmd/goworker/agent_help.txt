@@ -33,6 +33,11 @@ LOOP
      It prints one JSON line per task with status, reason and next_actions, and
      exits 0 when every task ended or one waits for a person (--any: the first),
      14 on timeout, 3 for an unknown task. A quota pause is not attention.
+     To read what a step printed, list the logs, then read one:
+       goworker logs TASK
+       goworker logs TASK --step ID --tail 16384
+     It prints at most 64 KiB from the end, from a line start (a note on stderr
+     says when it was cut). Agent logs are raw JSON lines. In MCP use task_logs.
   4. See what needs you. Each item lists the exact commands that resolve it:
        goworker inbox
        goworker next

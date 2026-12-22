@@ -207,3 +207,45 @@ func TestDeliverTaskHasNoTimeoutAndSendsTheToken(t *testing.T) {
 		t.Errorf("client timeout changed to %s", c.http.Timeout)
 	}
 }
+
+func TestTaskLogRequests(t *testing.T) {
+	t.Parallel()
+	one := 1
+	tests := []struct {
+		name    string
+		call    func(*Client) (any, error)
+		wantURI string
+		body    string
+	}{
+		{"list", func(c *Client) (any, error) { return c.TaskLogs(t.Context(), "t_0001") }, "/tasks/t_0001/logs",
+			`{"logs":[{"step":"implement","round":2,"repair":1,"kind":"check","size":5,"time":"2026-12-19T12:30:00Z"}]}`},
+		{"one log", func(c *Client) (any, error) {
+			return c.TaskLog(t.Context(), "t_0001", TaskLogOptions{Step: "a b", Round: 2, Repair: &one, Tail: 10})
+		}, "/tasks/t_0001/logs?repair=1&round=2&step=a+b&tail=10",
+			`{"step":"a b","round":2,"kind":"agent","size":5,"time":"2026-12-19T12:30:00Z","text":"x\n","truncated":true}`},
+		{"latest log", func(c *Client) (any, error) {
+			return c.TaskLog(t.Context(), "t_0001", TaskLogOptions{Step: "implement"})
+		}, "/tasks/t_0001/logs?step=implement", `{"step":"implement","round":1,"kind":"agent","size":0,"time":"2026-12-19T12:30:00Z","text":"","truncated":false}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got string
+			c := &Client{http: &http.Client{Timeout: time.Second}}
+			c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+				got = r.URL.RequestURI()
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tt.body))}, nil
+			})
+			if _, err := tt.call(c); err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.wantURI {
+				t.Fatalf("request = %s, want %s", got, tt.wantURI)
+			}
+		})
+	}
+	c := &Client{http: &http.Client{Timeout: time.Second}}
+	if _, err := c.TaskLogs(t.Context(), "../x"); err == nil {
+		t.Fatal("a task ID that is a path was accepted")
+	}
+}

@@ -76,6 +76,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return usageReport(ctx, c, args[1:])
 	case "report":
 		return reportCommand(ctx, c, args[1:])
+	case "logs":
+		return logsCommand(ctx, c, args[1:])
 	case "team":
 		return TeamCommand(ctx, c, args[1:], os.Stdout)
 	case "triggers":
