@@ -1,0 +1,118 @@
+"use strict";
+
+// Triggers in the Flows tab: each workflow card says how its tasks start. The
+// app only reads triggers and can pause, resume, or run a fire trigger; they
+// are defined in the configuration.
+
+let currentTriggers = null;
+let triggersRequest = null;
+const triggerActionsPending = new Set();
+
+const originGlyphs = { operator: "●", agent: "↳", recovery: "↺", trigger: "⏱" };
+
+async function loadTriggers() {
+  if (triggersRequest) return triggersRequest;
+  triggersRequest = (async () => {
+    try {
+      currentTriggers = await request("./triggers");
+    } catch {
+      // Keep the last list; the cards say "By hand" when none is known.
+    } finally {
+      triggersRequest = null;
+    }
+    if (activeTab === "workflows") renderWorkflowTriggers();
+  })();
+  return triggersRequest;
+}
+
+// taskOriginNode names who started a task, with a shape for each kind.
+function taskOriginNode(task) {
+  const origin = GoWorkerLogic.taskOrigin(task.source);
+  const node = element("span", `task-origin origin-${origin.kind}`);
+  const glyph = element("span", "task-origin-glyph", originGlyphs[origin.kind]);
+  glyph.setAttribute("aria-hidden", "true");
+  node.append(glyph, t(`origin.${origin.kind}`, { trigger: origin.trigger ?? "" }));
+  return node;
+}
+
+function triggerStateText(trigger) {
+  if (trigger.paused) return t("triggers.state.paused");
+  if (trigger.last_error) return t("triggers.state.error", { error: trigger.last_error });
+  if (trigger.deferred) return t("triggers.state.deferred", { limit: trigger.deferred });
+  if (trigger.next_poll_at) {
+    return t("triggers.state.next", { time: formatDate(trigger.next_poll_at) });
+  }
+  const last = GoWorkerLogic.triggerLastEvent(trigger);
+  if (last?.at && has(`triggers.event.${last.kind}`)) {
+    return t("triggers.state.last", { event: t(`triggers.event.${last.kind}`), time: formatDate(last.at) });
+  }
+  return t("triggers.state.ready");
+}
+
+async function triggerAction(trigger, action, button) {
+  const key = `${trigger.id}/${action}`;
+  if (triggerActionsPending.has(key)) return;
+  triggerActionsPending.add(key);
+  button.disabled = true;
+  const messages = {
+    pause: t("triggers.paused_feedback", { id: trigger.id }),
+    resume: t("triggers.resumed_feedback", { id: trigger.id }),
+    fire: t("triggers.fired_feedback", { id: trigger.id }),
+  };
+  try {
+    const result = await request(`./triggers/${encodeURIComponent(trigger.id)}/${action}`, post());
+    setWorkflowsFeedback(action === "fire" && result?.id ? t("triggers.fired_task", { id: trigger.id, task: result.id }) : messages[action]);
+  } catch (error) {
+    setWorkflowsFeedback(errorText(error), "red");
+  } finally {
+    triggerActionsPending.delete(key);
+    await loadTriggers();
+  }
+}
+
+// workflowTriggersNode is the "When it starts" block of a workflow card.
+function workflowTriggersNode(workflow) {
+  const section = element("section", "workflow-starts");
+  section.dataset.workflow = workflow;
+  section.append(element("h4", "workflow-starts-heading", t("triggers.heading")));
+  const list = element("ul", "workflow-starts-list");
+  const manual = element("li", "workflow-start");
+  manual.append(element("span", "workflow-start-name", t("triggers.manual")));
+  list.append(manual);
+  for (const trigger of GoWorkerLogic.workflowTriggers(currentTriggers, workflow)) {
+    const item = element("li", `workflow-start${trigger.paused ? " is-paused" : ""}${trigger.last_error ? " has-error" : ""}`);
+    const head = element("span", "workflow-start-name");
+    const glyph = element("span", "task-origin-glyph", originGlyphs.trigger);
+    glyph.setAttribute("aria-hidden", "true");
+    head.append(glyph, t(`triggers.kind.${trigger.source === "fire" ? "fire" : "schedule"}`, { id: trigger.id }));
+    const state = element("span", "workflow-start-state", triggerStateText(trigger));
+    const actions = element("span", "workflow-start-actions");
+    const toggle = element("button", "action-button", t(trigger.paused ? "triggers.resume" : "triggers.pause"));
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", t(trigger.paused ? "triggers.resume_named" : "triggers.pause_named", { id: trigger.id }));
+    toggle.onclick = () => triggerAction(trigger, trigger.paused ? "resume" : "pause", toggle);
+    actions.append(toggle);
+    if (trigger.source === "fire") {
+      const fire = element("button", "action-button", t("triggers.fire"));
+      fire.type = "button";
+      fire.disabled = trigger.paused;
+      fire.setAttribute("aria-label", t("triggers.fire_named", { id: trigger.id }));
+      fire.onclick = () => triggerAction(trigger, "fire", fire);
+      actions.append(fire);
+    }
+    item.append(head, state, actions);
+    list.append(item);
+  }
+  section.append(list);
+  return section;
+}
+
+// renderWorkflowTriggers redraws the "When it starts" blocks without rebuilding the cards.
+function renderWorkflowTriggers() {
+  for (const section of document.querySelectorAll(".workflow-starts")) {
+    const focusedLabel = section.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+    const next = workflowTriggersNode(section.dataset.workflow);
+    section.replaceWith(next);
+    if (focusedLabel) next.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus({ preventScroll: true });
+  }
+}

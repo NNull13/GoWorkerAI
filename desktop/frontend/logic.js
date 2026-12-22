@@ -10,7 +10,47 @@
       if (!hasSummary) return `${boardId} · ${task.workflow}`;
       return summary.startsWith(boardId) ? summary : `${boardId} · ${summary}`;
     }
-    return hasSummary ? summary : task.workflow;
+    if (hasSummary) return summary;
+    return firstInputLine(task.inputs) ?? task.workflow;
+  }
+
+  // firstInputLine is the first line of a task's brief, issue, or first text
+  // input, so a task without a summary is not named only by its workflow.
+  function firstInputLine(inputs) {
+    if (!inputs || typeof inputs !== "object") return null;
+    const preferred = ["brief", "issue", "title", "goal", "prompt", "request"];
+    const keys = [...preferred.filter((key) => key in inputs), ...Object.keys(inputs).filter((key) => !preferred.includes(key)).sort()];
+    for (const key of keys) {
+      const value = inputs[key];
+      if (typeof value !== "string") continue;
+      const line = value.split("\n").map((part) => part.trim()).find(Boolean);
+      if (!line) continue;
+      return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+    }
+    return null;
+  }
+
+  // boardColumns sorts tasks into the Work board's five columns. They match the
+  // Cockpit counts: queued and ready wait to start; running, cancelling and paused
+  // by quota are in progress; an approval waits for you; done holds successes and
+  // handled tasks; anything else that ended needs a look.
+  function boardColumns(tasks) {
+    const columns = { queued: [], working: [], waiting: [], done: [], problems: [] };
+    for (const task of tasks ?? []) {
+      const column = ["queued", "ready"].includes(task.status) ? "queued"
+        : ["running", "cancelling", "paused_quota"].includes(task.status) ? "working"
+        : task.status === "awaiting_approval" ? "waiting"
+        : task.status === "succeeded" || task.handled === true ? "done" : "problems";
+      columns[column].push(task);
+    }
+    const oldest = (a, b) => (a.seq ?? 0) - (b.seq ?? 0);
+    const newest = (a, b) => (b.seq ?? 0) - (a.seq ?? 0);
+    columns.queued.sort(oldest);
+    columns.working.sort(oldest);
+    columns.waiting.sort(oldest);
+    columns.done.sort(newest);
+    columns.problems.sort(newest);
+    return columns;
   }
 
   function stepProgress(steps, stepIndex, status) {
@@ -97,6 +137,59 @@
       groups[group].push(task);
     }
     return groups;
+  }
+
+  // taskOrigin reads a task's source: who admitted it, and the trigger ID for a
+  // trigger admission. Unknown or missing sources count as the operator's.
+  function taskOrigin(source) {
+    if (typeof source === "string" && source.startsWith("trigger/") && source.length > "trigger/".length) {
+      return { kind: "trigger", trigger: source.slice("trigger/".length) };
+    }
+    if (source === "agent" || (typeof source === "string" && source.startsWith("agent/"))) return { kind: "agent" };
+    if (source === "recovery") return { kind: "recovery" };
+    return { kind: "operator" };
+  }
+
+  // workflowTriggers lists the triggers that start a workflow, sorted by ID.
+  function workflowTriggers(triggers, workflow) {
+    return (triggers ?? []).filter((trigger) => trigger.workflow === workflow)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  }
+
+  // triggerLastEvent is a trigger's newest audit event, if any.
+  function triggerLastEvent(trigger) {
+    let latest = null;
+    for (const event of trigger?.events ?? []) {
+      if (!latest || event.seq > latest.seq) latest = event;
+    }
+    return latest;
+  }
+
+  // reportFacts lists the figures of an audit report's totals that the task
+  // detail shows, in order. A null token count is unknown and is left out.
+  function reportFacts(totals) {
+    if (!totals) return [];
+    const facts = [
+      { key: "report.fact.steps", value: totals.steps, kind: "count" },
+      { key: "report.fact.duration", value: totals.duration_ms, kind: "duration" },
+      { key: "report.fact.waited", value: totals.waited_ms, kind: "duration" },
+      { key: "report.fact.tokens_in", value: totals.tokens_in, kind: "count" },
+      { key: "report.fact.tokens_out", value: totals.tokens_out, kind: "count" },
+      { key: "report.fact.failed_checks", value: totals.failed_checks, kind: "count" },
+      { key: "report.fact.repairs", value: totals.repairs, kind: "count" },
+      { key: "report.fact.revisions", value: totals.revisions, kind: "count" },
+    ];
+    return facts.filter((fact) => fact.value !== null && fact.value !== undefined && !(fact.kind === "duration" && fact.key === "report.fact.waited" && fact.value === 0));
+  }
+
+  // reportCut says what an audit report left out, so the view can say so.
+  function reportCut(report) {
+    return {
+      truncated: report?.truncated === true,
+      detailOmitted: report?.detail_omitted === true,
+      omittedTasks: report?.omitted_tasks ?? 0,
+      omittedChoices: report?.omitted_choices ?? 0,
+    };
   }
 
   // taskFamily returns the task that launched this one, when the list holds it,
@@ -1777,8 +1870,9 @@
 
   // memberActivity says what each roster member is doing now, for the Team cards.
   // The owner of a task's current step is, in order: the member whose running list
-  // holds the task, the member a member_assigned event named for that step, or the
-  // only member on the step's profile. A member shows its most urgent task:
+  // holds the task, the member a member_assigned event named for that step (for a
+  // task waiting for review, the latest earlier assignment), or the only member on
+  // the step's profile. A member shows its most urgent task:
   // working, then waiting for review, then paused by quota; with none it is queued
   // when tasks wait for it, else idle.
   function memberActivity({ members, tasks, workflows, eventsByTask, nowMs }) {
@@ -1797,13 +1891,19 @@
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
       if (!owner) {
-        let seq = -1;
+        // An approval step has no member of its own: the review waits on whoever
+        // worked the task last, so a waiting task also takes the latest earlier assignment.
+        let best = null;
         for (const event of eventsOf(task.id)) {
-          if (event.kind === "member_assigned" && event.step === task.step && event.seq > seq && byName.has(event.data?.member)) {
-            owner = event.data.member;
-            seq = event.seq;
+          if (event.kind !== "member_assigned" || !byName.has(event.data?.member)) continue;
+          const fits = event.step === task.step || (state === "waiting" && event.step < task.step);
+          if (!fits) continue;
+          const key = [event.step === task.step ? 1 : 0, event.step, event.seq];
+          if (!best || key[0] > best.key[0] || (key[0] === best.key[0] && (key[1] > best.key[1] || (key[1] === best.key[1] && key[2] > best.key[2])))) {
+            best = { key, member: event.data.member };
           }
         }
+        owner = best?.member ?? null;
       }
       if (!owner) {
         const names = byProfile.get(profileAt(task, task.step, workflows)) ?? [];
@@ -2058,7 +2158,14 @@
     activeSlots,
     chooseTask,
     groupTasks,
+    boardColumns,
+    firstInputLine,
     taskFamily,
+    taskOrigin,
+    workflowTriggers,
+    triggerLastEvent,
+    reportFacts,
+    reportCut,
     childProgress,
     nestTasks,
     showFilters,

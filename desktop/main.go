@@ -48,6 +48,8 @@ func main() {
 			DisableLogging: true,
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		// On Linux the window manager groups windows and finds the icon by this name.
+		Linux: application.LinuxOptions{ProgramName: "goworkerai"},
 	})
 	desktopApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "GoWorkerAI",
