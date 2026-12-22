@@ -129,10 +129,21 @@ func TestProvidersShutdown(t *testing.T) {
 type quotaStore struct {
 	storage.Store
 	rows []storage.ProviderQuota
+	err  error
 }
 
-func (s *quotaStore) ActiveProviderQuotas(context.Context, time.Time) ([]storage.ProviderQuota, error) {
-	return s.rows, nil
+// ActiveProviderQuotas returns the rows that renew after now, like the store.
+func (s *quotaStore) ActiveProviderQuotas(_ context.Context, now time.Time) ([]storage.ProviderQuota, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	var active []storage.ProviderQuota
+	for _, q := range s.rows {
+		if q.RenewsAt.After(now) {
+			active = append(active, q)
+		}
+	}
+	return active, nil
 }
 
 func TestProvidersQuotaFresh(t *testing.T) {

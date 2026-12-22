@@ -223,6 +223,16 @@ type memberAssignment struct {
 	Profile  string `json:"profile"`
 	Provider string `json:"provider"`
 	WaitedMS int64  `json:"waited_ms"`
+	// Skipped lists the eligible members passed over because their provider
+	// or model was out of quota.
+	Skipped []memberSkip `json:"skipped,omitempty"`
+}
+
+// memberSkip names an eligible member left out of an assignment and why: the
+// reason of its quota window, provider_limit or retry_window.
+type memberSkip struct {
+	Member string `json:"member"`
+	Reason string `json:"reason"`
 }
 
 // settle releases the held place unless it still covers the step at index.
@@ -252,6 +262,7 @@ func (r *memberRun) hold(ctx context.Context, step workflows.Step, index int) (s
 	if err != nil {
 		return "", err
 	}
+	candidates, skipped := r.skipExhausted(ctx, candidates)
 	started := r.hub.now()
 	member, err := r.hub.members.acquire(ctx, r.task.Seq, r.task.ID, step.Role, candidates, func(position int) error {
 		return r.hub.recordStepObservation(ctx, r.task, tasks.MemberQueued, index, struct {
@@ -266,7 +277,7 @@ func (r *memberRun) hold(ctx context.Context, step workflows.Step, index int) (s
 	r.assigned[index] = member
 	profile := r.cfg.Team[member].Profile
 	assignment := memberAssignment{Member: member, Profile: profile, Provider: r.cfg.Profiles[profile].Adapter,
-		WaitedMS: r.hub.now().Sub(started).Milliseconds()}
+		WaitedMS: r.hub.now().Sub(started).Milliseconds(), Skipped: skipped}
 	if err := r.hub.recordStepObservation(ctx, r.task, tasks.MemberAssigned, index, assignment); err != nil {
 		return "", err
 	}
@@ -275,6 +286,55 @@ func (r *memberRun) hold(ctx context.Context, step workflows.Step, index int) (s
 		return "", err
 	}
 	return member, nil
+}
+
+// skipExhausted drops the candidates whose provider and model have an active
+// quota window, and reports them. When every candidate is exhausted it keeps
+// them all, so the task waits for the quota as before. Quota knowledge only
+// refines the choice: when the store cannot tell, every candidate stays. The
+// snapshot is taken before the member queue, so a long wait can leave the
+// choice stale; the step then runs, or pauses, on the member it queued for.
+func (r *memberRun) skipExhausted(ctx context.Context, candidates []memberCandidate) ([]memberCandidate, []memberSkip) {
+	windows, err := r.hub.quotaWindows(ctx, r.hub.now())
+	if err != nil {
+		return candidates, nil
+	}
+	var open []memberCandidate
+	var skipped []memberSkip
+	for _, candidate := range candidates {
+		if window := r.exhaustion(windows, candidate.name); !window.end.IsZero() {
+			skipped = append(skipped, memberSkip{Member: candidate.name, Reason: window.reason})
+			continue
+		}
+		open = append(open, candidate)
+	}
+	if len(open) == 0 {
+		return candidates, nil
+	}
+	return open, skipped
+}
+
+// exhaustion returns the quota window that stops the member, or the zero
+// window when one of its models can still run. When every model is exhausted
+// it returns the window that ends first. A profile without a model list
+// uses its single model, or the adapter default when that is empty.
+func (r *memberRun) exhaustion(windows map[quotaKey]quotaWindow, name string) quotaWindow {
+	profile := r.cfg.Profiles[r.cfg.Team[name].Profile]
+	models := profile.Models
+	if len(models) == 0 {
+		models = []string{profile.Model}
+	}
+	var earliest quotaWindow
+	for _, model := range models {
+		window := quotaFor(windows, profile.Adapter, model)
+		if window.end.IsZero() {
+			return quotaWindow{}
+		}
+		if earliest.end.IsZero() || window.end.Before(earliest.end) {
+			earliest = window
+		}
+	}
+	return earliest
 }
 
 // candidates lists the members that may run the role step at index: the

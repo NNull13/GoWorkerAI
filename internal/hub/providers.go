@@ -59,21 +59,9 @@ func (h *Hub) projectProviderQuotas(ctx context.Context, now time.Time, provider
 		models[profile.Adapter] = append(models[profile.Adapter], profile.Models...)
 	}
 
-	quotas, err := h.db.ActiveProviderQuotas(ctx, now)
+	windows, err := h.quotaWindows(ctx, now)
 	if err != nil {
 		return err
-	}
-	windows := h.modelQuotas.snapshot(now)
-	if windows == nil {
-		windows = make(map[quotaKey]quotaWindow)
-	}
-	for _, q := range quotas {
-		// A pause with an unnamed model came from a profile on the adapter's
-		// default model, so it marks the whole provider.
-		key := quotaKey{q.Provider, q.Model}
-		if q.RenewsAt.After(windows[key].end) {
-			windows[key] = quotaWindow{start: q.ExhaustedAt, end: q.RenewsAt, reason: q.Reason}
-		}
 	}
 	for i := range providers {
 		p := &providers[i]
@@ -98,6 +86,28 @@ func (h *Hub) projectProviderQuotas(ctx context.Context, now time.Time, provider
 		p.Quota = earliest.projection()
 	}
 	return nil
+}
+
+// quotaWindows merges the quota windows the hub saw in memory with the active
+// pauses of stored tasks.
+func (h *Hub) quotaWindows(ctx context.Context, now time.Time) (map[quotaKey]quotaWindow, error) {
+	quotas, err := h.db.ActiveProviderQuotas(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	windows := h.modelQuotas.snapshot(now)
+	if windows == nil {
+		windows = make(map[quotaKey]quotaWindow)
+	}
+	for _, q := range quotas {
+		// A pause with an unnamed model came from a profile on the adapter's
+		// default model, so it marks the whole provider.
+		key := quotaKey{q.Provider, q.Model}
+		if q.RenewsAt.After(windows[key].end) {
+			windows[key] = quotaWindow{start: q.ExhaustedAt, end: q.RenewsAt, reason: q.Reason}
+		}
+	}
+	return windows, nil
 }
 
 func (h *Hub) probeProviders(done chan struct{}) {

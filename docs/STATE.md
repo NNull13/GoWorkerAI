@@ -30,7 +30,7 @@ Task transitions and their events commit together. Raw transcripts and diffs are
 
 A check step publishes `check_queued` (with `step`) when every check slot of its project is taken (`check.max_parallel`). The task stays `running` and keeps its dispatch slot and project reservation, and the wait is not a failure or a fix attempt. Check slots are not stored: after a restart the checks that run again compete for them anew.
 
-Role steps publish `member_queued` when the task has to wait for a team member and `member_assigned` when a member takes the step, under the active task attempt. Member queues are not stored: a waiting task is `running`, holds its slot and project reservation, and its queue place is rebuilt when it runs again. The `member_assigned` events of a task are durable milestones, and the hub reads them to run a step again on the member that ran it before.
+Role steps publish `member_queued` when the task has to wait for a team member and `member_assigned` when a member takes the step, under the active task attempt. Member queues are not stored: a waiting task is `running`, holds its slot and project reservation, and its queue place is rebuilt when it runs again. The `member_assigned` events of a task are durable milestones, and the hub reads them to run a step again on the member that ran it before. When a member was passed over because its provider or model had an active quota pause, `member_assigned` lists it in `skipped` as `{member, reason}`, where `reason` is `provider_limit` or `retry_window`; the field is absent otherwise.
 
 For a profile with multiple models, `model_selected` and `model_fallback` are
 durable milestones. The hub reads them to recover each task step's model across
