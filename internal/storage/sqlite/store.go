@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -50,6 +49,8 @@ type Store struct {
 	now          func() time.Time
 	notify       atomic.Pointer[func()]
 	scopedNotify atomic.Pointer[func([]string)]
+	// temp is the file backing a ":memory:" store, removed on Close.
+	temp string
 }
 
 var _ storage.Store = (*Store)(nil)
@@ -270,30 +271,37 @@ func Open(path string, clocks ...func() time.Time) (*Store, error) {
 		"_pragma": commonPragmas(),
 		"_txlock": {"immediate"},
 	}
-	dsn := "file:" + uuid.NewString() + "?mode=memory&cache=shared&" + options.Encode()
-	var absolute string
-	if path != ":memory:" {
-		var err error
-		absolute, err = filepath.Abs(path)
+	var temp string
+	if path == ":memory:" {
+		// A private file keeps the WAL locking of a real store: a shared-cache memory
+		// database takes table locks that can deadlock its read and write connections.
+		f, err := os.CreateTemp("", "goworker-store-*.sqlite")
 		if err != nil {
-			return nil, err
-		}
-		f, err := os.OpenFile(absolute, os.O_CREATE|os.O_RDWR, 0o600)
-		if err != nil {
-			return nil, fmt.Errorf("open store file: %w", err)
+			return nil, fmt.Errorf("create temporary store: %w", err)
 		}
 		if err := f.Close(); err != nil {
 			return nil, err
 		}
-		uri := url.URL{Scheme: "file", Path: absolute, RawQuery: options.Encode()}
-		dsn = uri.String()
+		path, temp = f.Name(), f.Name()
 	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(absolute, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open store file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	dsn := (&url.URL{Scheme: "file", Path: absolute, RawQuery: options.Encode()}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, now: time.Now}
+	s := &Store{db: db, now: time.Now, temp: temp}
 	if len(clocks) > 0 && clocks[0] != nil {
 		s.now = clocks[0]
 	}
@@ -354,10 +362,7 @@ func Open(path string, clocks ...func() time.Time) (*Store, error) {
 
 	readPragmas := append(commonPragmas(), "query_only(1)")
 	readOptions := url.Values{"_pragma": readPragmas}
-	readDSN := "file:" + strings.Split(strings.TrimPrefix(dsn, "file:"), "?")[0] + "?mode=memory&cache=shared&" + readOptions.Encode()
-	if path != ":memory:" {
-		readDSN = (&url.URL{Scheme: "file", Path: absolute, RawQuery: readOptions.Encode()}).String()
-	}
+	readDSN := (&url.URL{Scheme: "file", Path: absolute, RawQuery: readOptions.Encode()}).String()
 	s.readDB, err = sql.Open("sqlite", readDSN)
 	if err != nil {
 		db.Close()
@@ -369,7 +374,13 @@ func Open(path string, clocks ...func() time.Time) (*Store, error) {
 
 // Close closes the underlying SQLite database handle.
 func (s *Store) Close() error {
-	return errors.Join(s.readDB.Close(), s.db.Close())
+	err := errors.Join(s.readDB.Close(), s.db.Close())
+	if s.temp != "" {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			_ = os.Remove(s.temp + suffix)
+		}
+	}
+	return err
 }
 
 // SetCommitNotifier installs a callback invoked after each successful write transaction.
