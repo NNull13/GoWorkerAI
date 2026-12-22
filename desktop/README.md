@@ -44,26 +44,20 @@ export CGO_CFLAGS=-mmacosx-version-min=13.0
 export CGO_LDFLAGS=-mmacosx-version-min=13.0
 ```
 
-To get [notifications](#notifications), run it from an application bundle. From `desktop/`:
+### Application bundle
+
+[Notifications](#notifications) need an application bundle. From the repository root, run:
 
 ```sh
-app=/tmp/GoWorkerAI.app
-mkdir -p "$app/Contents/MacOS"
-go build -tags production -o "$app/Contents/MacOS/goworkerai-desktop" .
-cp "$(command -v goworker)" "$app/Contents/MacOS/"
-cat > "$app/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>io.github.nnull13.goworkerai</string>
-  <key>CFBundleName</key><string>GoWorkerAI</string>
-  <key>CFBundleExecutable</key><string>goworkerai-desktop</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-</dict></plist>
-PLIST
-codesign --force --sign - "$app"
-open "$app"
+desktop/package-macos.sh
+open dist/macos/GoWorkerAI.app
 ```
+
+The script builds `GoWorkerAI.app` with the `goworker` CLI inside, signs it ad hoc, and checks the result. It writes to `dist/macos`, or to the directory you pass as its argument, and replaces the bundle from an earlier run. It builds for the architecture of your Go toolchain. `VERSION` sets the bundle version (default: the latest `v*` tag, or `0.0.0`), and `CODESIGN_IDENTITY` signs with a certificate from your keychain instead. The bundle has no custom icon yet.
+
+The bundle is not notarized: a copy that was downloaded or sent from another Mac is blocked by Gatekeeper on first launch until you allow it in **System Settings > Privacy & Security** (**Open Anyway**) or run `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
+
+Opened from Finder or the Dock, the app gets the system's short `PATH`, and so does a daemon it starts, which then cannot find agent CLIs installed outside it. In that case, start the daemon from a terminal (`goworker serve`) before opening the app.
 
 ## Run on Linux
 

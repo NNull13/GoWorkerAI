@@ -203,7 +203,7 @@ The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and 
 
 With a configuration published, the desktop app can submit work, stream the transcript, review and decide approvals, and copy the checkout command for a delivered branch. The interface is in English by default; use the EN | ES switch in the header to change it. Follow the [desktop fake smoke flow](desktop/README.md#fake-smoke-from-the-app) to submit, watch, and approve a task from the app.
 
-Releases do not include the desktop app. Build it from source on macOS or Linux as described in the [desktop guide](desktop/README.md). On macOS the resulting `.app` is unsigned and not notarized, so macOS Gatekeeper blocks the first launch. Right-click the app and choose **Open**, or remove the quarantine attribute: `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
+Releases do not include the desktop app. Build it from source on macOS or Linux as described in the [desktop guide](desktop/README.md). On macOS `desktop/package-macos.sh` builds an ad-hoc signed `.app` that is not notarized; see [Application bundle](desktop/README.md#application-bundle) before copying it to another Mac.
 
 ## Run as a service
 

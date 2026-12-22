@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- `desktop/package-macos.sh` builds and checks a macOS `GoWorkerAI.app` with the `goworker` CLI inside, so notifications and the Dock badge work from a local build. See the [desktop guide](desktop/README.md#application-bundle).
 - An approval step without a `judge` no longer approves work automatically when a reviewed step asked for changes or for a person.
 - The desktop app now updates as soon as a task pauses or a coordinator starts waiting for its subtasks, instead of showing the previous status until another event arrives.
 - Role steps now skip team members whose provider or model is out of quota while another eligible member has quota, instead of pausing for the exhausted provider's renewal. `member_assigned` lists the passed-over members in `skipped` (`member`, `reason`). If every eligible member is exhausted, the step waits as before. See [Configuration](docs/CONFIGURATION.md#role-steps-and-member-queues).
