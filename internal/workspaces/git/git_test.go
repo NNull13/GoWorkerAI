@@ -5,6 +5,7 @@ package git
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,9 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
+
+//go:embed testdata/preserve.golden
+var preserveGolden string
 
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -419,11 +423,7 @@ func TestEvidencePreservesFileKinds(t *testing.T) {
 	}
 	// Index abbreviations depend on object IDs, so blank them before comparing.
 	normalized := regexp.MustCompile(`(?m)^index [0-9a-f]+\.\.[0-9a-f]+`).ReplaceAllString(string(got), "index X..Y")
-	want, err := os.ReadFile(filepath.Join("testdata", "preserve.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if normalized != string(want) {
+	if normalized != preserveGolden {
 		t.Errorf("evidence differs from testdata/preserve.golden:\n%s", normalized)
 	}
 }

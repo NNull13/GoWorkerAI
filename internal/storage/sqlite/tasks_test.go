@@ -423,3 +423,18 @@ func TestAdvanceReworkCountsRoundsAndWritesNothingAtTheLimit(t *testing.T) {
 		t.Fatalf("event data = %s, %v", events[0].Data, err)
 	}
 }
+
+// A cancel can arrive while the hub creates the task's branch.
+func TestFinishAfterCancelDropsTheDelivery(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	claimed := claimTestTask(t, s)
+	if err := s.Cancel(t.Context(), claimed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Finish(t.Context(), claimed.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{Branch: "goworker/" + claimed.ID, Commit: "abc"}); err != nil {
+		t.Fatalf("finish = %v, want the task to end cancelled", err)
+	}
+	if task := assertStatus(t, s, claimed.ID, tasks.Cancelled); task.Delivery != nil || task.Reason != "cancel_requested" {
+		t.Fatalf("task = %+v, want no delivery", task)
+	}
+}

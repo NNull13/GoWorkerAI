@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/examples"
 	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
@@ -37,6 +39,13 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tools/script"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+)
+
+var (
+	//go:embed testdata/agent_help.golden
+	agentHelpGolden string
+	//go:embed testdata/team_table.golden
+	teamTableGolden string
 )
 
 func TestAgentHelpGolden(t *testing.T) {
@@ -66,12 +75,8 @@ func TestAgentHelpGolden(t *testing.T) {
 	if lines := strings.Count(got, "\n"); lines > 20 {
 		t.Fatalf("agent help has %d lines, want <= 20:\n%s", lines, got)
 	}
-	golden, err := os.ReadFile(filepath.Join("testdata", "agent_help.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != string(golden) {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, string(golden))
+	if got != agentHelpGolden {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, agentHelpGolden)
 	}
 }
 
@@ -1203,42 +1208,27 @@ func TestConfigDirectMCPWarnings(t *testing.T) {
 	}
 }
 
-func TestEvalGoldenCasesFail(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs Go tests in fixtures")
-	}
-	cases, err := eval.Cases("../../evals/cases")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) != 6 {
-		t.Fatalf("got %d cases", len(cases))
-	}
-	for _, c := range cases {
-		t.Run(c.Name, func(t *testing.T) {
-			repo := filepath.Join(t.TempDir(), "repo")
-			if err := eval.CopyRepo(c, repo); err != nil {
+// evalCases writes two throwaway cases. The cases in evals/cases are nested
+// modules, which cannot be embedded, so archtest covers them.
+func evalCases(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"first", "second"} {
+		repo := filepath.Join(dir, name, "repo")
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for path, content := range map[string]string{
+			filepath.Join(dir, name, "case.yaml"): "name: " + name + "\nworkflow: issue\ncheck: go test ./...\ntimeout: 2m\n",
+			filepath.Join(dir, name, "task.md"):   "Fix it",
+			filepath.Join(repo, "go.mod"):         "module example.com/eval\n\ngo 1.27.0\n",
+		} {
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("go", "test", "./...")
-			cmd.Dir = repo
-			if output, err := cmd.CombinedOutput(); err == nil {
-				t.Fatalf("fixture unexpectedly passed: %s", output)
-			}
-		})
+		}
 	}
-}
-
-func TestEvalList(t *testing.T) {
-	var out bytes.Buffer
-	err := eval.Run(t.Context(), nil, "", manifestAdapters(), []string{"list", "--cases", "../../evals/cases"}, &out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "comparison\nerror-check\nnil-map\noff-by-one\noverflow\nstring-trim\n"
-	if out.String() != want {
-		t.Fatalf("got %q", out.String())
-	}
+	return dir
 }
 
 func TestEvalRejectsApproval(t *testing.T) {
@@ -1246,7 +1236,7 @@ func TestEvalRejectsApproval(t *testing.T) {
 	d.publish(t, "none", "demo", "Fix it")
 	c := client.New(client.SocketPath(d.state))
 	defer c.CloseIdleConnections()
-	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t)}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "approval") {
 		t.Fatalf("got %v", err)
 	}
@@ -1260,7 +1250,7 @@ func TestEvalRefusesWhileWorkIsUnfinished(t *testing.T) {
 	if _, err := c.SubmitTask(t.Context(), client.SubmitTaskRequest{Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":"pending"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases"}, &bytes.Buffer{})
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t)}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "idle hub") {
 		t.Fatalf("got %v", err)
 	}
@@ -1283,7 +1273,7 @@ func TestEvalRunFake(t *testing.T) {
 	}
 	report := filepath.Join(t.TempDir(), "result.jsonl")
 	var out bytes.Buffer
-	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", "../../evals/cases", "--out", report}, &out)
+	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t), "--out", report}, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1292,7 +1282,7 @@ func TestEvalRunFake(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 6 {
+	if len(lines) != 2 {
 		t.Fatalf("got %d rows: %s", len(lines), data)
 	}
 	for _, line := range lines {
@@ -1668,7 +1658,11 @@ func TestInitRejectsNonRepoAndExtraArgs(t *testing.T) {
 }
 
 func TestExamplesValidate(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", "examples", "*.yaml"))
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, examples.Manifests); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
 	if err != nil || len(files) != 3 {
 		t.Fatalf("examples = %v, %v", files, err)
 	}
@@ -2098,12 +2092,8 @@ func TestTeamTableGolden(t *testing.T) {
 		},
 	}
 	got := cli.FormatTeamTable(resp)
-	wantBytes, err := os.ReadFile(filepath.Join("testdata", "team_table.golden"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != string(wantBytes) {
-		t.Fatalf("got:\n%s\nwant:\n%s", got, string(wantBytes))
+	if got != teamTableGolden {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, teamTableGolden)
 	}
 	resp.Members[0].Models = []string{"sonnet", "opus"}
 	resp.Members[0].ModelStrategy = "fallback"

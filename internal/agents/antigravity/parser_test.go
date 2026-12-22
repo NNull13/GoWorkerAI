@@ -1,15 +1,17 @@
 package antigravity
 
 import (
+	"embed"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 )
+
+//go:embed testdata
+var testdata embed.FS
 
 // TestReplay feeds streams recorded from agy 1.6.1 through the parser.
 func TestReplay(t *testing.T) {
@@ -42,7 +44,7 @@ func TestReplay(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("testdata", c.name+".jsonl"))
+			data, err := testdata.ReadFile("testdata/" + c.name + ".jsonl")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,7 +170,7 @@ func TestDeniedReadDoesNotFail(t *testing.T) {
 }
 
 func TestEmptyResultAfterDeniedRead(t *testing.T) {
-	data, err := os.ReadFile("testdata/empty-denied-read.jsonl")
+	data, err := testdata.ReadFile("testdata/empty-denied-read.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

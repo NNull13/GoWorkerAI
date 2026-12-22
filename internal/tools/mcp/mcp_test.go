@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -36,17 +37,20 @@ func (a *audit) Record(_ context.Context, id string, c tools.Call) error {
 	return a.db.RecordAgentEvents(context.Background(), id, a.attempt, []tasks.Event{{Kind: tasks.BrokerCall, Data: data}})
 }
 
+//go:embed testdata/fixture/main.go
+var fixtureSource []byte
+
 // buildFixture builds the MCP server in testdata and returns its path.
 func buildFixture(t *testing.T) string {
 	t.Helper()
-	const source = "./testdata/fixture"
-	// Only files this process reads invalidate a cached pass, not those the
-	// go build subprocess reads.
-	if _, err := os.ReadDir(source); err != nil {
+	dir := t.TempDir()
+	source, path := filepath.Join(dir, "main.go"), filepath.Join(dir, "fixture")
+	if err := os.WriteFile(source, fixtureSource, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "fixture")
-	if out, err := exec.Command("go", "build", "-o", path, source).CombinedOutput(); err != nil {
+	cmd := exec.Command("go", "build", "-o", path, source)
+	cmd.Dir = dir // the build must not read the repository
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
 	return path

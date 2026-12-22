@@ -3,8 +3,6 @@ package hub
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -174,17 +172,7 @@ func TestReportJSONShapeGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got = append(got, '\n')
-	path := filepath.Join("testdata", "report.golden.json")
-	if *updateGolden {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile(path)
-	if err != nil || string(want) != string(got) {
-		t.Fatalf("report JSON differs from %s (run go test -run Golden -update): %v\n%s", path, err, got)
-	}
+	checkGolden(t, "report.golden.json", string(got))
 }
 
 const reportRunConfig = `{

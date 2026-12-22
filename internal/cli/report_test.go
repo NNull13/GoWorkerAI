@@ -1,30 +1,30 @@
 package cli
 
 import (
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	hubtestdata "github.com/NNull13/GoWorkerAI/internal/hub/testdata"
 )
 
 var updateReportGolden = flag.Bool("update", false, "rewrite golden files")
 
+//go:embed testdata/report_table.golden
+var reportTable string
+
 // The input is the JSON golden of the hub report, so the table covers the wire shape.
 func TestFormatReportGolden(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "hub", "testdata", "report.golden.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var report client.TaskReport
-	if err := json.Unmarshal(raw, &report); err != nil {
+	if err := json.Unmarshal(hubtestdata.Report, &report); err != nil {
 		t.Fatal(err)
 	}
 	got := FormatReport(report)
-	path := filepath.Join("testdata", "report_table.golden")
+	const path = "testdata/report_table.golden"
 	if *updateReportGolden {
 		if err := os.MkdirAll("testdata", 0o755); err != nil {
 			t.Fatal(err)
@@ -32,10 +32,10 @@ func TestFormatReportGolden(t *testing.T) {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		return
 	}
-	want, err := os.ReadFile(path)
-	if err != nil || string(want) != got {
-		t.Fatalf("table differs from %s (run go test -run Golden -update): %v\n%s", path, err, got)
+	if reportTable != got {
+		t.Fatalf("table differs from %s (run go test -run Golden -update):\n%s", path, got)
 	}
 }
 
