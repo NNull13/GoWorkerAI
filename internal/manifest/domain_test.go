@@ -312,3 +312,52 @@ func TestLoadExpandsImplicitCheckAndRewritesEachApproval(t *testing.T) {
 		t.Fatalf("implicit authority %q differs from explicit authority %q", implicitHash, explicitHash)
 	}
 }
+
+func TestKeepAwakeCanonicalAndAuthority(t *testing.T) {
+	cfg := validConfig()
+	defaultSnapshot, err := cfg.Canonical(testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, field string
+		want        bool
+	}{
+		{"omitted defaults on", "", true},
+		{"enabled is the default", `"keep_awake":true,`, true},
+		{"disabled", `"keep_awake":false,`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := []byte("{" + tt.field + string(defaultSnapshot[1:]))
+			cat, snapshot, err := ParseSnapshot(raw, testAdapters)
+			if err != nil || cat.KeepAwake != tt.want {
+				t.Fatalf("KeepAwake = %t, err = %v, want %t", cat.KeepAwake, err, tt.want)
+			}
+			if recorded := strings.Contains(string(snapshot), `"keep_awake":false`); recorded == tt.want {
+				t.Fatalf("snapshot records opt-out = %t, want %t: %s", recorded, !tt.want, snapshot)
+			}
+			if tt.want && string(snapshot) != string(defaultSnapshot) {
+				t.Fatalf("the default changed the canonical snapshot: %s", snapshot)
+			}
+			baseline, err := Parse(defaultSnapshot, testAdapters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changes := workflows.AuthorityChanges(baseline, cat); len(changes) != 0 {
+				t.Fatalf("authority changes = %v", changes)
+			}
+		})
+	}
+}
+
+func TestKeepAwakeYAML(t *testing.T) {
+	cfg, err := decode([]byte("apiVersion: goworker/v1\nkeep_awake: false\n"), formatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := cfg.Catalog()
+	if err != nil || cat.KeepAwake {
+		t.Fatalf("KeepAwake = %t, err = %v", cat.KeepAwake, err)
+	}
+}

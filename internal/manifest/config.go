@@ -73,6 +73,7 @@ const (
 type configDTO struct {
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
 	MaxSlots   *int   `json:"max_slots,omitempty" yaml:"max_slots,omitempty"`
+	KeepAwake  *bool  `json:"keep_awake,omitempty" yaml:"keep_awake,omitempty"`
 
 	// Language is the language of agent replies: en (default) or es. It does
 	// not change tools or approvals, so it is not part of workflow authority.
@@ -369,6 +370,10 @@ func (c configDTO) normalized() configDTO {
 		Tools:      append([]Tool(nil), c.Tools...),
 		Language:   c.Language,
 		Rails:      c.Rails.normalized(),
+	}
+	if c.KeepAwake != nil && !*c.KeepAwake {
+		// Keeping awake is the default, so only an opt-out is recorded.
+		n.KeepAwake = c.KeepAwake
 	}
 	if c.Approvals.Timeout != "" {
 		timeout := normalizeDuration(c.Approvals.Timeout, 0)

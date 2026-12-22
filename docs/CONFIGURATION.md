@@ -28,6 +28,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `tools` | no | Tool definitions recorded with the revision. |
 | `skills` | no | Named skill folders recorded with the revision. |
 | `max_slots` | no | Global dispatch slot limit, from 1 to 64. Defaults to 1. |
+| `keep_awake` | no | Boolean, defaults to `true`. On macOS the daemon holds a power assertion (`caffeinate -i`) while a task holds a slot or work is queued with dispatch enabled, so the Mac does not sleep from idleness, and releases it when idle. Work waiting only for approval, quota renewal, or operator intervention allows sleep. The display can still sleep, and closing a laptop lid can still suspend the machine. Set `false` to opt out. Other systems ignore it. Changing it needs no authority confirmation. |
 | `projects` | yes | Map from project ID to project settings. |
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
 | `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. A non-empty team needs a member with a configured `task.submit` grant. |

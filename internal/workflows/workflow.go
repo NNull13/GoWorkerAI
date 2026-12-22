@@ -252,6 +252,9 @@ type Catalog struct {
 	// Language is the language of agent replies, en or es. Empty means en. It
 	// does not grant authority, so Authority ignores it.
 	Language string
+	// KeepAwake lets the daemon hold a macOS power assertion during work. The
+	// manifest default is true.
+	KeepAwake bool
 }
 
 // Step returns the step with the given ID and its position.
