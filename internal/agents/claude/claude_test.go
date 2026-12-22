@@ -16,6 +16,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
+	"github.com/NNull13/GoWorkerAI/internal/clitest"
 	"github.com/NNull13/GoWorkerAI/internal/skills"
 )
 
@@ -23,9 +24,7 @@ import (
 func script(t *testing.T, body string) *Agent {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	clitest.Write(t, path, body)
 	a, err := New(path)
 	if err != nil {
 		t.Fatal(err)
@@ -545,10 +544,8 @@ func TestLoginRequiredResult(t *testing.T) {
 func fixtureAgent(t *testing.T, base string, exit int) *Agent {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "claude")
-	scriptBody := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
-	if err := os.WriteFile(path, []byte(scriptBody), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	scriptBody := fmt.Sprintf("cat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
+	clitest.Write(t, path, scriptBody)
 	a, err := New(path)
 	if err != nil {
 		t.Fatal(err)

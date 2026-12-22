@@ -20,6 +20,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
+	"github.com/NNull13/GoWorkerAI/internal/clitest"
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
 )
 
@@ -59,9 +60,7 @@ func mustClaude(t *testing.T, mode string) agents.Agent {
 		"big":  "cat >/dev/null; yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -c 2097152",
 	}[mode]
 	path := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	clitest.Write(t, path, body)
 	a, err := claude.New(path)
 	if err != nil {
 		t.Fatal(err)
@@ -266,15 +265,13 @@ func TestNewStepDoesNotResume(t *testing.T) {
 			dir := t.TempDir()
 			argsPath := filepath.Join(dir, "args")
 			executable := filepath.Join(dir, name)
-			body := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsPath + "'\ncat >/dev/null\n"
+			body := "printf '%s\\n' \"$@\" > '" + argsPath + "'\ncat >/dev/null\n"
 			if name == agents.Codex {
 				body += "printf '%s\\n' '{\"type\":\"turn.completed\"}'\n"
 			} else {
 				body += "printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}'\n"
 			}
-			if err := os.WriteFile(executable, []byte(body), 0755); err != nil {
-				t.Fatal(err)
-			}
+			clitest.Write(t, executable, body)
 			var a agents.Agent
 			var err error
 			if name == agents.Codex {

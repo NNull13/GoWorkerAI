@@ -62,6 +62,7 @@ func classify(path string) packageRole {
 		{"internal/agentmcp", app},
 		{"internal/platform", platform},
 		{"internal/archtest", testHelper},
+		{"internal/clitest", testHelper},
 		{"client", public},
 		{"cmd/goworker", root},
 	}
@@ -107,7 +108,7 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 	case implementation:
 		return target == from.parent || to.class == domain || to.class == platform || to.class == public
 	case testHelper:
-		return target == from.parent || to.class == domain
+		return target == from.parent || to.class == domain || target == modulePrefix+"internal/clitest"
 	case config:
 		return to.class == domain || to.class == capability
 	case app:

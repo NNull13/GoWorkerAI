@@ -15,6 +15,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
+	"github.com/NNull13/GoWorkerAI/internal/clitest"
 )
 
 func TestHelperProcess(t *testing.T) { agenttest.Main() }
@@ -191,11 +192,9 @@ func TestCodexHomeReachesChildOnly(t *testing.T) {
 	t.Setenv("CODEX_HOME", "/opt/codex-home")
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 	exe := filepath.Join(t.TempDir(), "codex")
-	scriptBody := "#!/bin/sh\n[ \"$CODEX_HOME\" = /opt/codex-home ] || exit 1\n[ -z \"$OPENAI_API_KEY\" ] || exit 1\n" +
+	scriptBody := "[ \"$CODEX_HOME\" = /opt/codex-home ] || exit 1\n[ -z \"$OPENAI_API_KEY\" ] || exit 1\n" +
 		"printf '%s\\n' '{\"type\":\"turn.completed\"}'\n"
-	if err := os.WriteFile(exe, []byte(scriptBody), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	clitest.Write(t, exe, scriptBody)
 	a, err := New(exe)
 	if err != nil {
 		t.Fatal(err)
@@ -210,9 +209,7 @@ func TestAuth(t *testing.T) {
 	write := func(body string) string {
 		t.Helper()
 		exe := filepath.Join(t.TempDir(), "codex")
-		if err := os.WriteFile(exe, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		clitest.Write(t, exe, body)
 		return exe
 	}
 	ctx := context.Background()
@@ -424,10 +421,8 @@ func TestUsageLimitStream(t *testing.T) {
 			if tc.recovered {
 				exit = "0"
 			}
-			body := "#!/bin/sh\ncat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit " + exit + "\n"
-			if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			body := "cat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit " + exit + "\n"
+			clitest.Write(t, exe, body)
 			a, err := New(exe)
 			if err != nil {
 				t.Fatal(err)
@@ -457,10 +452,8 @@ func fixtureAgent(t *testing.T, base string, exit int) *Agent {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "codex")
-	scriptBody := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
-	if err := os.WriteFile(path, []byte(scriptBody), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	scriptBody := fmt.Sprintf("cat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
+	clitest.Write(t, path, scriptBody)
 	a, err := New(path)
 	if err != nil {
 		t.Fatal(err)
@@ -632,10 +625,8 @@ func TestLoginRequiredStream(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exe := filepath.Join(t.TempDir(), "codex")
-			body := "#!/bin/sh\ncat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit 1\n"
-			if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			body := "cat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit 1\n"
+			clitest.Write(t, exe, body)
 			a, err := New(exe)
 			if err != nil {
 				t.Fatal(err)

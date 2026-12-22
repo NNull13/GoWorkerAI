@@ -50,7 +50,7 @@ For imports between GoWorkerAI packages, apply these rules to production code.
 7. The public `client` may import only the Go standard library.
 8. The composition root (`cmd/goworker`) may import any package.
 
-Shared test helpers under a capability's nested `internal/` directory may import their parent capability and domain packages. The desktop module uses the public client and cannot import core `internal/` packages.
+Shared test helpers under a capability's nested `internal/` directory may import their parent capability, domain packages, and `internal/clitest`, which writes the scripts that stand in for provider CLIs in tests. The desktop module uses the public client and cannot import core `internal/` packages.
 
 `internal/archtest` enforces the package import rules using non-test imports. Classify new packages in the test as the layout changes. Each exception needs a reason. Remove its allowlist entry when the dependency is fixed.
 

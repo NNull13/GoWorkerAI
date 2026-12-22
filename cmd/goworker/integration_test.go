@@ -17,6 +17,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/clitest"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
@@ -218,8 +219,7 @@ func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 func TestDaemonRunsCodexWithEditAndRunAccess(t *testing.T) {
 	d := startDaemonTest(t)
 	executable := filepath.Join(t.TempDir(), "codex")
-	scriptBody := `#!/bin/sh
-case "$*" in
+	scriptBody := `case "$*" in
   '-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import '*'mcp_servers.goworker.args=["agent","mcp"]'*'mcp_servers.goworker.default_tools_approval_mode="approve" exec --json --ephemeral --sandbox workspace-write -') ;;
   *) exit 1 ;;
 esac
@@ -227,9 +227,7 @@ esac
 echo edited > codex-edit.txt
 printf '%s\n' '{"type":"turn.completed"}'
 `
-	if err := os.WriteFile(executable, []byte(scriptBody), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	clitest.Write(t, executable, scriptBody)
 	var cfg map[string]json.RawMessage
 	if err := json.Unmarshal(d.manifest(t, "demo", "Implement the request."), &cfg); err != nil {
 		t.Fatal(err)
