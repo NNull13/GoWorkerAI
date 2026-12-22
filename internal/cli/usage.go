@@ -8,8 +8,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 )
 
-const usageSyntax = "usage: goworker usage [--days N]"
-
 // usageReport prints what attempts consumed. The daemon defaults to 7 days
 // and allows at most 90.
 func usageReport(ctx context.Context, c *client.Client, args []string) error {
@@ -17,7 +15,7 @@ func usageReport(ctx context.Context, c *client.Client, args []string) error {
 	flags.SetOutput(io.Discard)
 	days := flags.Int("days", 0, "days to report")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *days < 0 {
-		return usage(usageSyntax)
+		return usage(Usage("usage"))
 	}
 	report, err := c.Usage(ctx, *days)
 	if err != nil {

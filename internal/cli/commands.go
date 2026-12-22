@@ -28,11 +28,17 @@ type Deps struct {
 	Auth     map[string]func(ctx context.Context, executable string) string
 	Flags    map[string]func(access string, network bool) ([]string, error)
 	Warnings map[string]string
+	// StateDir is the private daemon state directory, where artifacts live.
+	StateDir string
 }
 
 // Run dispatches one operator CLI command. globals holds the global flags the
 // user passed, rendered for shell reuse, so printed hints reach the same daemon.
 func Run(ctx context.Context, deps Deps, c *client.Client, args []string, globals string) error {
+	return withUsage(args[0], dispatch(ctx, deps, c, args, globals))
+}
+
+func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, globals string) error {
 	switch args[0] {
 	case "init":
 		return InitCommand(ctx, args[1:])
@@ -44,11 +50,13 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 		return resubmit(ctx, c, args[1:])
 	case "doctor":
 		if len(args) > 2 {
-			return usage("usage: goworker doctor [FILE]")
+			return usage(Usage("doctor"))
 		}
 		return doctor(ctx, deps, c, args[1:])
 	case "list", "status", "cancel", "repin", "pause", "resume", "approvals":
 		return control(ctx, deps.Adapters, c, args, globals)
+	case "diff":
+		return diffCommand(ctx, c, deps.StateDir, args[1:])
 	case "handle":
 		return handleTask(ctx, c, args[1:])
 	case "approve", "reject":
@@ -71,7 +79,7 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 		return storageCommand(ctx, c, args[1:])
 	case "watch":
 		if len(args) != 2 {
-			return usage("usage: goworker watch TASK")
+			return usage(Usage("watch"))
 		}
 		return watch(ctx, deps.Adapters, c, args[1])
 	default:
@@ -89,7 +97,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 		return printJSON(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)})
 	}
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
-		return usage("usage: goworker config validate FILE [--json] | apply FILE --expect REV|none|current [--yes] | show")
+		return usage(Usage("config"))
 	}
 	payload, err := manifest.LoadSnapshot(args[1], adapters)
 	if err != nil {
@@ -103,7 +111,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	if args[0] == "validate" {
 		withRails := len(args) == 3 && args[2] == "--json"
 		if len(args) != 2 && !withRails {
-			return usage("usage: goworker config validate FILE [--json]")
+			return usage(Usage("config"))
 		}
 		printWarnings(warnings)
 		result := map[string]any{"valid": true}
@@ -120,7 +128,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	expect := flags.String("expect", "", "expected revision or none")
 	yes := flags.Bool("yes", false, "confirm reviewed authority changes")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
-		return usage("usage: goworker config apply FILE --expect REV|none|current [--yes]")
+		return usage(Usage("config"))
 	}
 	printWarnings(warnings)
 	if *expect == "current" {
@@ -185,7 +193,7 @@ func CurrentRevision(ctx context.Context, c *client.Client) (string, error) {
 
 func submit(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 0 {
-		return usage("usage: goworker submit WORKFLOW --project ID --input FILE|- [--key KEY]")
+		return usage(Usage("submit"))
 	}
 	flags := flag.NewFlagSet("submit", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -193,7 +201,7 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 	input := flags.String("input", "", "JSON input file or - for stdin")
 	key := flags.String("key", "", "idempotency key")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || *project == "" {
-		return usage("usage: goworker submit WORKFLOW --project ID --input FILE|- [--key KEY]")
+		return usage(Usage("submit"))
 	}
 	data := []byte("{}")
 	if *input != "" {
@@ -228,15 +236,14 @@ func visibleTasks(list []client.Task, all bool) []client.Task {
 }
 
 func handleTask(ctx context.Context, c *client.Client, args []string) error {
-	const hint = `usage: goworker handle TASK --note "..."`
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
-		return usage(hint)
+		return usage(Usage("handle"))
 	}
 	flags := flag.NewFlagSet("handle", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	note := flags.String("note", "", "why the task needs no further action")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || strings.TrimSpace(*note) == "" {
-		return usage(hint)
+		return usage(Usage("handle"))
 	}
 	// The daemon checks the submitted length before it trims; do the same.
 	if len(*note) > client.MaxHandledNoteBytes {
@@ -251,15 +258,14 @@ func handleTask(ctx context.Context, c *client.Client, args []string) error {
 }
 
 func resubmit(ctx context.Context, c *client.Client, args []string) error {
-	const hint = "usage: goworker resubmit TASK [--cancel]"
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
-		return usage(hint)
+		return usage(Usage("resubmit"))
 	}
 	flags := flag.NewFlagSet("resubmit", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	cancel := flags.Bool("cancel", false, "cancel a paused task first")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
-		return usage(hint)
+		return usage(Usage("resubmit"))
 	}
 	source, err := c.GetTask(ctx, args[0])
 	if err != nil {
@@ -329,12 +335,7 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 	case args[0] == "status" && len(args) == 1:
 		response, err = c.Hub(ctx)
 	case args[0] == "status" && len(args) == 2:
-		task, err := c.GetTask(ctx, args[1])
-		if err != nil {
-			return err
-		}
-		printDelivery(ctx, adapters, c, task)
-		return printJSON(task)
+		return statusTask(ctx, c, args[1], func(task client.Task) { printDelivery(ctx, adapters, c, task) })
 	case args[0] == "cancel" && len(args) == 2:
 		response, err = c.CancelTask(ctx, args[1])
 	case args[0] == "cancel" && len(args) == 3 && args[2] == "--tree":
@@ -359,7 +360,7 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 		}
 		response = approval
 	default:
-		return usage("invalid arguments for " + args[0])
+		return usage(Usage(args[0]))
 	}
 	if err != nil {
 		return err
@@ -411,11 +412,9 @@ func printDelivery(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 }
 
-const decideUsage = "usage: goworker approve TASK|APPROVAL [--hash HASH] | reject TASK|APPROVAL --reason REASON"
-
 func decide(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
-		return usage(decideUsage)
+		return usage(Usage(args[0]))
 	}
 	approve := args[0] == "approve"
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -423,7 +422,7 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	hash := flags.String("hash", "", "subject hash or a prefix of at least 12 characters")
 	reason := flags.String("reason", "", "decision reason")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (!approve && *reason == "") {
-		return usage(decideUsage)
+		return usage(Usage(args[0]))
 	}
 	askUser := approve && *hash == ""
 	if askUser && !promptIsTTY() {
@@ -523,12 +522,10 @@ func confirmApproval(approval client.Approval) bool {
 	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
 }
 
-const requestChangesUsage = "usage: goworker request-changes TASK|APPROVAL [--hash HASH] --feedback TEXT|- | --feedback-file FILE|-"
-
 // requestChanges asks for the reviewed agent step to run again with feedback.
 func requestChanges(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
-		return usage(requestChangesUsage)
+		return usage(Usage(args[0]))
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -536,7 +533,7 @@ func requestChanges(ctx context.Context, c *client.Client, args []string) error 
 	feedback := flags.String("feedback", "", "what the agent should change, or - to read stdin")
 	file := flags.String("feedback-file", "", "file with the feedback, or - for stdin")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (*feedback == "") == (*file == "") {
-		return usage(requestChangesUsage)
+		return usage(Usage(args[0]))
 	}
 	if *feedback == "-" {
 		*feedback, *file = "", "-"

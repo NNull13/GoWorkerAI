@@ -12,7 +12,6 @@ import (
 )
 
 func triggersCommand(ctx context.Context, c *client.Client, args []string) error {
-	const hint = "usage: goworker triggers list | log [ID] | pause ID | resume ID | run|fire ID --request-id ID [--input FILE|-]"
 	switch {
 	case len(args) == 1 && args[0] == "list":
 		return printResult(c.ListTriggers(ctx))
@@ -28,7 +27,7 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 		requestID := flags.String("request-id", "", "idempotency key for the event")
 		input := flags.String("input", "", "JSON event data file or - for stdin")
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *requestID == "" {
-			return usage(hint)
+			return usage(Usage("triggers"))
 		}
 		req := client.FireTriggerRequest{RequestID: *requestID}
 		if *input != "" {
@@ -40,7 +39,7 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 		}
 		return printResult(c.FireTrigger(ctx, args[1], req))
 	default:
-		return usage(hint)
+		return usage(Usage("triggers"))
 	}
 }
 

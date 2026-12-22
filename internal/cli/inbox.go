@@ -14,12 +14,11 @@ import (
 // inboxCommand prints what needs the operator (inbox) or its first item
 // (next), as text by default and as JSON with --json.
 func inboxCommand(ctx context.Context, c *client.Client, args []string, globals string) error {
-	hint := "usage: goworker " + args[0] + " [--json]"
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	asJSON := flags.Bool("json", false, "print JSON")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
-		return usage(hint)
+		return usage(Usage(args[0]))
 	}
 	inbox, err := c.Inbox(ctx)
 	if err != nil {

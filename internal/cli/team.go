@@ -12,15 +12,13 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 )
 
-const teamSyntax = "usage: goworker team [--json]"
-
 // TeamCommand runs goworker team.
 func TeamCommand(ctx context.Context, c *client.Client, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("team", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	asJSON := flags.Bool("json", false, "print JSON response")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return usage(teamSyntax)
+		return usage(Usage("team"))
 	}
 	resp, err := c.Team(ctx)
 	if err != nil {

@@ -24,7 +24,7 @@ type serviceTaskLister interface {
 // RunService runs goworker service install|uninstall|status.
 func RunService(ctx context.Context, c serviceTaskLister, args []string, stateDir string, w io.Writer, newManager func() (service.Manager, error)) error {
 	if len(args) != 1 || (args[0] != "install" && args[0] != "uninstall" && args[0] != "status") {
-		return usage("usage: goworker [--state-dir DIR] service install|uninstall|status")
+		return usage(Usage("service"))
 	}
 	manager, err := newManager()
 	if err != nil {

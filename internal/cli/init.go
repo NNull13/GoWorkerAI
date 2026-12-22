@@ -17,8 +17,6 @@ import (
 	"text/template"
 )
 
-const initUsage = "usage: goworker init [--dir DIR] [--template basic|coordinator] [--force]"
-
 // DefaultManifestName is the file that init writes inside the chosen directory.
 const DefaultManifestName = defaultManifestName
 
@@ -232,11 +230,11 @@ func InitCommand(ctx context.Context, args []string) error {
 	templateName := flags.String("template", "basic", "manifest template (basic or coordinator)")
 	force := flags.Bool("force", false, "overwrite an existing manifest")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return usage(initUsage)
+		return usage(Usage("init"))
 	}
 	selected, ok := initTemplates[*templateName]
 	if !ok {
-		return usage(fmt.Sprintf("unknown init template %q\n%s", *templateName, initUsage))
+		return usage(fmt.Sprintf("unknown init template %q", *templateName))
 	}
 	abs, err := filepath.Abs(*dir)
 	if err != nil {

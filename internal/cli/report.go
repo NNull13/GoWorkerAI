@@ -17,8 +17,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 )
 
-const reportSyntax = "usage: goworker report TASK [--json]"
-
 // reportCommand runs goworker report.
 func reportCommand(ctx context.Context, c *client.Client, args []string) error {
 	return ReportCommand(ctx, c, args, os.Stdout)
@@ -33,18 +31,18 @@ func ReportCommand(ctx context.Context, c *client.Client, args []string, out io.
 	var id string
 	for rest := args; ; {
 		if err := flags.Parse(rest); err != nil {
-			return usage(reportSyntax)
+			return usage(Usage("report"))
 		}
 		if flags.NArg() == 0 {
 			break
 		}
 		if id != "" {
-			return usage(reportSyntax)
+			return usage(Usage("report"))
 		}
 		id, rest = flags.Arg(0), flags.Args()[1:]
 	}
 	if id == "" {
-		return usage(reportSyntax)
+		return usage(Usage("report"))
 	}
 	report, err := c.TaskReport(ctx, id)
 	if err != nil {

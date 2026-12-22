@@ -466,14 +466,14 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"resubmit_missing", []string{"resubmit"}, "usage: goworker resubmit"},
 		{"resubmit_extra", []string{"resubmit", "t_0001", "extra"}, "usage: goworker resubmit"},
 		{"resubmit_flag", []string{"resubmit", "t_0001", "--bad"}, "usage: goworker resubmit"},
-		{"list", []string{"list", "extra"}, "invalid arguments for list"},
-		{"status", []string{"status", "one", "two"}, "invalid arguments for status"},
+		{"list", []string{"list", "extra"}, "usage: goworker list [--all]"},
+		{"status", []string{"status", "one", "two"}, "usage: goworker status [TASK]"},
 		{"watch", []string{"watch"}, "usage: goworker watch TASK"},
-		{"cancel", []string{"cancel"}, "invalid arguments for cancel"},
-		{"resume", []string{"resume", "extra"}, "invalid arguments for resume"},
+		{"cancel", []string{"cancel"}, "usage: goworker cancel TASK [--tree]"},
+		{"resume", []string{"resume", "extra"}, "usage: goworker resume [--force]"},
 		{"doctor", []string{"doctor", doctorManifest, "extra"}, "usage: goworker doctor [FILE]"},
-		{"approvals_list", []string{"approvals", "list", "extra"}, "invalid arguments for approvals"},
-		{"approvals_show", []string{"approvals", "show"}, "invalid arguments for approvals"},
+		{"approvals_list", []string{"approvals", "list", "extra"}, "usage: goworker approvals list | show APPROVAL"},
+		{"approvals_show", []string{"approvals", "show"}, "usage: goworker approvals list | show APPROVAL"},
 		{"approve", []string{"approve", "a_0001"}, "approve needs --hash"},
 		{"reject", []string{"reject", "a_0001"}, "--reason REASON"},
 		{"global_flag", []string{"--bogus", "list"}, "flag provided but not defined"},
@@ -481,6 +481,54 @@ func TestCLIInvalidArguments(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			requireCLIFailure(t, 2, tt.hint, append([]string{"--state-dir", dir}, tt.args...)...)
+		})
+	}
+}
+
+func TestCLIUsageOutput(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name string
+		args []string // wrong arguments of the command
+	}{
+		{"init", []string{"init", "--unknown"}},
+		{"serve", []string{"serve", "extra"}},
+		{"service", []string{"service"}},
+		{"doctor", []string{"doctor", "a", "b"}},
+		{"config", []string{"config", "show", "extra"}},
+		{"submit", []string{"submit"}},
+		{"resubmit", []string{"resubmit"}},
+		{"list", []string{"list", "extra"}},
+		{"status", []string{"status", "one", "two"}},
+		{"diff", []string{"diff"}},
+		{"inbox", []string{"inbox", "extra"}},
+		{"next", []string{"next", "extra"}},
+		{"watch", []string{"watch"}},
+		{"cancel", []string{"cancel"}},
+		{"pause", []string{"pause", "extra"}},
+		{"resume", []string{"resume", "extra"}},
+		{"handle", []string{"handle"}},
+		{"approvals", []string{"approvals"}},
+		{"approve", []string{"approve"}},
+		{"reject", []string{"reject"}},
+		{"request-changes", []string{"request-changes"}},
+		{"recover", []string{"recover"}},
+		{"usage", []string{"usage", "extra"}},
+		{"team", []string{"team", "extra"}},
+		{"triggers", []string{"triggers"}},
+		{"report", []string{"report"}},
+		{"storage", []string{"storage"}},
+		{"mcp", []string{"mcp", "extra"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := cli.Usage(tt.name)
+			for _, help := range []string{"-h", "--help"} {
+				stdout, stderr := cliSuccess(t, "--state-dir", dir, tt.name, help)
+				if stdout != want+"\n" || stderr != "" {
+					t.Errorf("%s %s: stdout = %q, stderr = %q, want usage %q", tt.name, help, stdout, stderr, want)
+				}
+			}
+			requireCLIFailure(t, 2, want, append([]string{"--state-dir", dir}, tt.args...)...)
 		})
 	}
 }
@@ -1790,11 +1838,21 @@ func TestPauseAndTreeCancelCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil || !slices.Equal(result.Cancelled, []string{"t_0001", "t_0002"}) {
 		t.Fatalf("tree cancel output = %q, %v", stdout, err)
 	}
-	for _, args := range [][]string{{"pause", "--reason"}, {"pause", "now"}, {"cancel", "t_0001", "--all"}} {
-		_, stderr := cliProcess(t, 2, append([]string{"--state-dir", state}, args...)...)
-		if !strings.Contains(stderr, "invalid arguments") {
-			t.Fatalf("%v: stderr = %q", args, stderr)
-		}
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"pause missing reason", []string{"pause", "--reason"}, "usage: goworker pause"},
+		{"pause positional", []string{"pause", "now"}, "usage: goworker pause"},
+		{"cancel unknown flag", []string{"cancel", "t_0001", "--all"}, "usage: goworker cancel"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, stderr := cliProcess(t, 2, append([]string{"--state-dir", state}, tt.args...)...)
+			if !strings.Contains(stderr, tt.want) {
+				t.Fatalf("stderr = %q, want %q", stderr, tt.want)
+			}
+		})
 	}
 }
 

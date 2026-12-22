@@ -225,6 +225,10 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 - The size limit is checked against the final serialized report (children and choices included) and kept under 4 MiB so the client, which reads up to 8 MiB, can read it. Anything cut sets `truncated: true` on the root and on each task whose detail was cut; as a last step every excerpt is shortened to 256 bytes. When a tree is larger, the latest tasks keep their row and totals but drop their evidence and carry `detail_omitted: true`. If that is not enough, the root drops its evidence too, then the latest tasks leave `children` and are counted in the parent's `omitted_tasks`, and finally the root's `choices` lose their text and then their tail (`omitted_choices` counts them). Free text in a task row, brief and choice is cut at 2 KiB. A task nested 256 generations deep lists no children and reports `omitted_tasks`, the number of tasks below it that only the totals count.
 - Check outcomes (`check_passed`) and the repair lifecycle are read from events, so a passing rerun appears. Reports read the current state schema only (v5, beta: use a fresh state directory); state from an earlier schema is not supported (see [State](STATE.md)).
 
+### Review verdicts and stored diffs
+
+`goworker status TASK` and `goworker diff TASK` read `GET /tasks/{id}/events`. A `step_completed` event whose `handoff` is true carries the step's typed handoff as `output`; `status` copies its `verdict` and `findings` into `reviews`. A `step_completed` event of an agent step also names its diff in `report`, a state-relative path `artifacts/<task>/<step>.diff`; `diff` prints the latest one from the state directory and exits with code 3 when no event names one or the file is missing.
+
 ### Usage
 
 `GET /usage?days=N` reports attempts that started in the last `N` days. `days` is optional, defaults to 7, and is capped at 90. A value below 1, a non-integer, or an unknown or repeated parameter returns `INVALID_REQUEST`.

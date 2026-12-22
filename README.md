@@ -54,6 +54,7 @@ go run ./cmd/goworker --state-dir DIR recover show|discard|keep|retry TASK
 go run ./cmd/goworker --state-dir DIR resume [--force]
 go run ./cmd/goworker --state-dir DIR usage [--days N]
 go run ./cmd/goworker --state-dir DIR report TASK [--json]
+go run ./cmd/goworker --state-dir DIR diff TASK
 go run ./cmd/goworker --state-dir DIR eval run WORKFLOW --profile P [--cases DIR] [--out FILE]
 go run ./cmd/goworker --state-dir DIR storage stats
 go run ./cmd/goworker --state-dir DIR storage prune [--older-than DURATION] [--max-bytes N] [--dry-run]
@@ -73,6 +74,9 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`. `--expect current` reads the active revision and sends its ID, so you do not copy it. With no active revision it behaves like `none`. A publish by someone else between the read and the write still fails with `REVISION_CONFLICT`.
 - `config apply` over an existing revision fails with `AUTHORITY_CONFIRMATION` when the new manifest changes execution authority. Review the reported changes, then repeat with `--yes`. Changing only instructions needs no confirmation. See [Configuration](docs/CONFIGURATION.md#publishing).
 - `config show` prints the active revision ID and its normalized manifest. `list` and `status TASK` show each task's `source` and, for a task launched by another task, its `parent_id`. `status TASK` also lists the tasks it launched in `children`. `status` with no argument prints the hub snapshot: `paused`, the running tasks in `active_tasks`, `max_slots`, `queued` and `revision`.
+- Every command prints its usage line on `-h` or `--help` (exit 0) and after an argument error (exit 2).
+- `status TASK` adds `reviews` to its JSON for each step whose typed handoff has a `verdict`: the `step`, the `verdict`, and its `findings`. It also writes each verdict and its findings as text to stderr.
+- `diff TASK` prints the latest diff a step of the task stored, the one an approval shows. It exits with code 3 when the task has none.
 - `report TASK` prints the audit report of a task and the tasks it launched as tables: the task row, the brief and choices of a coordinator, each step with its member, wait, duration and tokens, check results and repairs, handoff and report excerpts, approvals with feedback and revisions, out-of-scope notes, and totals for the task and its tree. `--json` prints the same report as JSON. See [Task report](docs/API.md#task-report).
 - `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex, Claude Code and Antigravity are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.

@@ -8,7 +8,7 @@ import (
 
 func recoverCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) != 2 || args[1] == "" {
-		return usage("usage: goworker recover show|discard|keep|retry TASK")
+		return usage(Usage("recover"))
 	}
 	if args[0] == "show" {
 		result, err := c.Recovery(ctx, args[1])
@@ -20,7 +20,7 @@ func recoverCommand(ctx context.Context, c *client.Client, args []string) error 
 	switch args[0] {
 	case "discard", "keep", "retry":
 	default:
-		return usage("usage: goworker recover show|discard|keep|retry TASK")
+		return usage(Usage("recover"))
 	}
 	result, err := c.Recover(ctx, args[1], args[0])
 	if err != nil {

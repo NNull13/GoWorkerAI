@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -31,14 +32,20 @@ func run(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	state := flags.String("state-dir", "", "private daemon state directory")
 	if err := flags.Parse(args); err != nil {
-		return usage(err.Error())
+		if errors.Is(err, flag.ErrHelp) {
+			return cli.PrintUsage(os.Stdout, "")
+		}
+		return usage(err.Error() + "\n" + cli.Usage(""))
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|resubmit|list|status|inbox|next|watch|cancel|repin|pause|handle|approvals|approve|reject|request-changes|recover|resume|usage|team|triggers|report|mcp|agent")
+		return usage(cli.Usage(""))
 	}
 	if args[0] == "agent" {
 		return agentmcp.Run(ctx, args[1:])
+	}
+	if cli.WantsHelp(args[1:]) {
+		return cli.PrintUsage(os.Stdout, args[0])
 	}
 	if args[0] == "eval" && len(args) > 1 && args[1] == "list" {
 		return eval.Run(ctx, nil, "", manifestAdapters(), args[1:], os.Stdout)
@@ -59,7 +66,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "serve" {
 		if len(args) != 1 {
-			return usage("usage: goworker [--state-dir DIR] serve")
+			return usage(cli.Usage("serve"))
 		}
 		return serve(ctx, daemonDeps(stateDir))
 	}
@@ -70,14 +77,16 @@ func run(ctx context.Context, args []string) error {
 	}
 	if args[0] == "mcp" {
 		if len(args) != 1 {
-			return usage("usage: goworker [--state-dir DIR] mcp")
+			return usage(cli.Usage("mcp"))
 		}
 		return agentmcp.RunOperator(ctx, connection, os.Stdin, os.Stdout)
 	}
 	if args[0] == "service" {
 		return cli.RunService(ctx, connection, args[1:], stateDir, os.Stdout, cli.UserServiceManager)
 	}
-	return cli.Run(ctx, cliDeps(), connection, args, globalArgs(flags, stateDir))
+	deps := cliDeps()
+	deps.StateDir = stateDir
+	return cli.Run(ctx, deps, connection, args, globalArgs(flags, stateDir))
 }
 
 func isOfflineCommand(args []string) bool {
