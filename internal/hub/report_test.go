@@ -384,7 +384,8 @@ func TestReportKeepsAnOversizedRootUnderTheLimit(t *testing.T) {
 }
 
 func TestReportKeepsLargeChoicesUnderTheLimit(t *testing.T) {
-	text := strings.Repeat("z", 8<<10)
+	// One byte over the excerpt limit is clipped like any longer text.
+	text := strings.Repeat("z", client.MaxReportExcerptBytes+1)
 	inputs := json.RawMessage(`{"brief":"` + text + `","touches":"` + text + `"}`)
 	const kids = 3000
 	tree := make([]storage.TaskAudit, kids+1)

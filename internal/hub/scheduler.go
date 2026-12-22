@@ -43,7 +43,7 @@ func (h *Hub) Run(ctx context.Context) error {
 func (h *Hub) schedule(parent context.Context) {
 	const maxWorkers = 64
 	ctx, cancel := context.WithCancel(parent)
-	tick := time.NewTicker(time.Second)
+	tick := time.NewTicker(h.maintenanceEvery)
 	defer tick.Stop()
 	var running sync.WaitGroup
 	defer func() { cancel(); running.Wait() }()

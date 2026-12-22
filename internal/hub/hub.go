@@ -80,6 +80,8 @@ type Hub struct {
 	budgetNoted map[string]bool
 	runOnce     sync.Once
 	ready       chan struct{}
+	// maintenanceEvery is the interval between maintenance passes of schedule.
+	maintenanceEvery time.Duration
 }
 
 // New builds a Hub. ArtifactsDir defaults to the artifacts subdirectory of
@@ -104,6 +106,7 @@ func New(deps Deps) *Hub {
 		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI,
 		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
+		maintenanceEvery: time.Second,
 	}
 	if h.db != nil {
 		if clock, ok := h.db.(interface{ SetClock(func() time.Time) }); ok {

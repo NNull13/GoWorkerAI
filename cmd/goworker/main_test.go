@@ -26,6 +26,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
 	"github.com/NNull13/GoWorkerAI/internal/api"
 	"github.com/NNull13/GoWorkerAI/internal/cli"
+	"github.com/NNull13/GoWorkerAI/internal/clitest"
 	"github.com/NNull13/GoWorkerAI/internal/eval"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
@@ -169,9 +170,7 @@ func startAgentTestDaemon(t *testing.T) agentTestDaemon {
 
 	// Script tool echoes stdin JSON.
 	scriptPath := filepath.Join(stateDir, "echo.sh")
-	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\ncat\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	clitest.Write(t, scriptPath, "cat")
 
 	agent := liveAgent{started: make(chan agents.Step, 1), release: make(chan struct{})}
 	h := hub.New(hub.Deps{
@@ -823,10 +822,8 @@ func TestCLIWatchErrorExits(t *testing.T) {
 
 func TestDoctorResolvesCodexExecutable(t *testing.T) {
 	executable := filepath.Join(t.TempDir(), "codex")
-	scriptBody := "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'codex-cli 9.9.9'\n"
-	if err := os.WriteFile(executable, []byte(scriptBody), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	scriptBody := "[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'codex-cli 9.9.9'\n"
+	clitest.Write(t, executable, scriptBody)
 
 	for _, tc := range []struct {
 		name    string
@@ -897,11 +894,9 @@ func TestDoctorReportsCodexAuth(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			executable := filepath.Join(t.TempDir(), "codex")
-			scriptBody := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'codex-cli 9.9.9'; exit 0; }\n" +
+			scriptBody := "[ \"$1\" = --version ] && { echo 'codex-cli 9.9.9'; exit 0; }\n" +
 				"[ \"$1 $2\" = \"login status\" ] || exit 9\n" + tc.login + "\n"
-			if err := os.WriteFile(executable, []byte(scriptBody), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			clitest.Write(t, executable, scriptBody)
 			if got := codexAuth(context.Background(), executable); !strings.HasPrefix(`"auth":"`+got+`"`, tc.want) {
 				t.Fatalf("auth = %q, want %s", got, tc.want)
 			}
@@ -915,9 +910,7 @@ func TestDoctorReportsCodexAuth(t *testing.T) {
 func TestClaudeAuthRow(t *testing.T) {
 	write := func(body string) string {
 		path := filepath.Join(t.TempDir(), "claude")
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		clitest.Write(t, path, body)
 		return path
 	}
 	tests := []struct{ name, exe, auth string }{
@@ -943,10 +936,8 @@ func TestClaudeAuthRow(t *testing.T) {
 // failing on a logged-out CLI.
 func TestDoctorClaudeProfile(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "claude")
-	body := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.0 (Claude Code)'; else echo '{\"loggedIn\":false}'; exit 1; fi\n"
-	if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	body := "if [ \"$1\" = --version ]; then echo '2.1.0 (Claude Code)'; else echo '{\"loggedIn\":false}'; exit 1; fi\n"
+	clitest.Write(t, exe, body)
 	root := t.TempDir()
 	path := writeDoctorManifest(t, root, claude.Name, map[string]string{claude.Name: exe})
 	out := captureStdout(t, func() {
@@ -995,10 +986,8 @@ func captureCLIStream(t *testing.T, stream **os.File, fn func()) string {
 // Doctor prints the effective policy and the flags that enforce it.
 func TestDoctorPrintsPolicyAndFlags(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tool")
-	body := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '1.0.0'; else exit 1; fi\n"
-	if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	body := "if [ \"$1\" = --version ]; then echo '1.0.0'; else exit 1; fi\n"
+	clitest.Write(t, exe, body)
 	for _, tc := range []struct {
 		adapter, access string
 		network         bool
@@ -1033,10 +1022,8 @@ func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
 	root := t.TempDir()
 	counter := filepath.Join(root, "invocations")
 	exe := filepath.Join(root, "claude")
-	scriptBody := fmt.Sprintf("#!/bin/sh\necho x >> %q\nif [ \"$1\" = --version ]; then echo '2.1.0'; else echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'; fi\n", counter)
-	if err := os.WriteFile(exe, []byte(scriptBody), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	scriptBody := fmt.Sprintf("echo x >> %q\nif [ \"$1\" = --version ]; then echo '2.1.0'; else echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'; fi\n", counter)
+	clitest.Write(t, exe, scriptBody)
 	manifestData := fmt.Appendf(nil, `{
 		"apiVersion":"goworker/v1",
 		"executables":{"claude":%q},

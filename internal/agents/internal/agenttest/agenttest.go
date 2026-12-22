@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/clitest"
 )
 
 // Main runs the helper mode named after "--" in os.Args and exits. It returns
@@ -33,7 +35,8 @@ func Main() {
 	if len(args) < 2 {
 		return
 	}
-	os.Exit(run(args[1], args[2:]))
+	// os.Exit would make a race-enabled helper sleep one second first.
+	syscall.Exit(run(args[1], args[2:]))
 }
 
 // Argv returns a command line that runs the helper in the given mode.
@@ -52,10 +55,8 @@ func FakeCodex(t testing.TB, mode string) string {
 	t.Helper()
 	argv := Argv(t, mode)
 	path := filepath.Join(t.TempDir(), "codex")
-	scriptBody := fmt.Sprintf("#!/bin/sh\nexec '%s' '%s' -- %s \"$@\"\n", argv[0], argv[1], mode)
-	if err := os.WriteFile(path, []byte(scriptBody), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	scriptBody := fmt.Sprintf("exec '%s' '%s' -- %s \"$@\"\n", argv[0], argv[1], mode)
+	clitest.Write(t, path, scriptBody)
 	return path
 }
 
@@ -132,17 +133,14 @@ func run(mode string, args []string) int {
 func RecordingCLI(t testing.TB, name, output string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	scriptBody := `#!/bin/sh
-set -eu
+	scriptBody := `set -eu
 printf '%s\000' "$@" > recorded-argv
 pwd -P > recorded-cwd
 cat > recorded-stdin
 printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > recorded-auto-memory
 cat <<'PROVIDER_OUTPUT'
 ` + output + "\nPROVIDER_OUTPUT\n"
-	if err := os.WriteFile(path, []byte(scriptBody), 0755); err != nil {
-		t.Fatal(err)
-	}
+	clitest.Write(t, path, scriptBody)
 	return path
 }
 

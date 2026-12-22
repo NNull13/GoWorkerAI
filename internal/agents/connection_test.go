@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/clitest"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -57,9 +59,7 @@ func TestProbeFixtures(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.provider+strconv.Itoa(len(tc.script)), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "cli")
-			if err := os.WriteFile(path, []byte("#!/bin/sh\n"+tc.script+"\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
+			clitest.Write(t, path, tc.script)
 			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tc.provider)
 			if !got.Installed || got.Auth != tc.auth || (got.Version != nil) != tc.version {
 				t.Fatalf("got %+v", got)
@@ -74,9 +74,7 @@ func TestProbeFixtures(t *testing.T) {
 
 func TestProbeTimeout(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cli")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nsleep 10\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	clitest.Write(t, path, "sleep 10")
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	got := Probe(ctx, path, "codex")
@@ -112,10 +110,8 @@ func TestProbeArgv(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "cli")
 			record := filepath.Join(dir, "argv")
-			scriptBody := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\ncase \"$*\" in\n--version) echo %q;;\n'login --help') echo --status;;\n'auth status --json') echo '{\"loggedIn\":true}';;\nesac\n", record, tc.version)
-			if err := os.WriteFile(path, []byte(scriptBody), 0700); err != nil {
-				t.Fatal(err)
-			}
+			scriptBody := fmt.Sprintf("printf '%%s\\n' \"$*\" >> %q\ncase \"$*\" in\n--version) echo %q;;\n'login --help') echo --status;;\n'auth status --json') echo '{\"loggedIn\":true}';;\nesac\n", record, tc.version)
+			clitest.Write(t, path, scriptBody)
 			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tc.provider)
 			b, err := os.ReadFile(record)
 			if err != nil {
@@ -141,10 +137,8 @@ func TestProbeOverflow(t *testing.T) {
 	for _, provider := range []string{"codex", "claude", "antigravity"} {
 		t.Run(provider, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "cli")
-			scriptBody := "#!/bin/sh\nhead -c 17000 /dev/zero | tr '\\0' x\n"
-			if err := os.WriteFile(path, []byte(scriptBody), 0700); err != nil {
-				t.Fatal(err)
-			}
+			scriptBody := "head -c 17000 /dev/zero | tr '\\0' x\n"
+			clitest.Write(t, path, scriptBody)
 			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, provider)
 			if got.Version != nil || (provider != "codex" && got.Auth != AuthUnknown) {
 				t.Fatalf("got %+v", got)
@@ -155,10 +149,8 @@ func TestProbeOverflow(t *testing.T) {
 
 func TestProbeAntigravityHelpOnStderr(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agy")
-	scriptBody := "#!/bin/sh\ncase \"$*\" in\n--version) echo 1.6.1;;\n'login --help') echo '  --status  Check status' >&2;;\n'login --status') exit 0;;\nesac\n"
-	if err := os.WriteFile(path, []byte(scriptBody), 0700); err != nil {
-		t.Fatal(err)
-	}
+	scriptBody := "case \"$*\" in\n--version) echo 1.6.1;;\n'login --help') echo '  --status  Check status' >&2;;\n'login --status') exit 0;;\nesac\n"
+	clitest.Write(t, path, scriptBody)
 	if got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, "antigravity"); got.Auth != AuthSignedIn {
 		t.Fatalf("got %+v", got)
 	}

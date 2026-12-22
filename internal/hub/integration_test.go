@@ -227,8 +227,17 @@ func openTestStore(t *testing.T) *sqlite.Store {
 	return db
 }
 
+// testMaintenanceEvery replaces the one-second maintenance interval in tests, so
+// a test that advances its clock does not wait for a real second.
+const testMaintenanceEvery = 100 * time.Millisecond
+
+// awaitMaintenance gives the hub time for several maintenance passes. Tests use
+// it before they check that a pass changed nothing.
+func awaitMaintenance() { time.Sleep(5 * testMaintenanceEvery) }
+
 func startHub(t *testing.T, h *Hub) {
 	t.Helper()
+	h.maintenanceEvery = testMaintenanceEvery
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	var runErr error

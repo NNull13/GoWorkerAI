@@ -34,7 +34,8 @@ func TestHelperProcess(t *testing.T) {
 	if len(args) < 2 {
 		return
 	}
-	os.Exit(helper(args[1]))
+	// os.Exit would make a race-enabled helper sleep one second first.
+	syscall.Exit(helper(args[1]))
 }
 
 func helper(mode string) int {
