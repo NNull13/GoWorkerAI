@@ -202,6 +202,10 @@ type Approval struct {
 	MaxRevisions int `json:"max_revisions,omitempty"`
 	// Feedback is the reviewer's request, set once the state is changes_requested.
 	Feedback string `json:"feedback,omitempty"`
+	// Verdict and Findings come from the last reviewed typed handoff with a
+	// string verdict field; findings are cut at MaxReportExcerptBytes.
+	Verdict  string `json:"verdict,omitempty"`
+	Findings string `json:"findings,omitempty"`
 }
 
 // MaxHandleTaskBytes bounds the request body of [Client.HandleTask].

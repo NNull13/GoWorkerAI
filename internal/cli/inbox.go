@@ -72,6 +72,17 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		line += "  (" + item.Reason + ")"
 	}
 	_, _ = fmt.Fprintln(w, line)
+	if item.Verdict != "" {
+		var review strings.Builder
+		review.WriteString("  reviewer verdict: ")
+		writeSafe(&review, item.Verdict, true)
+		review.WriteString("\n")
+		if strings.TrimSpace(item.Findings) != "" {
+			review.WriteString("  findings:\n")
+			block(&review, "    ", item.Findings)
+		}
+		_, _ = io.WriteString(w, review.String())
+	}
 	for _, action := range item.NextActions {
 		_, _ = fmt.Fprintln(w, "  "+strings.Replace(action, "goworker ", "goworker "+globals, 1))
 	}

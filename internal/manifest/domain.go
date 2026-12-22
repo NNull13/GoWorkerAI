@@ -237,6 +237,9 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		if s.Wake != nil {
 			step.Wake = s.Wake.normalized().domain()
 		}
+		if s.Rework != nil {
+			step.Rework = s.Rework.normalized().domain()
+		}
 		out.Steps = append(out.Steps, step)
 		if step.Check {
 			out.Steps = append(out.Steps, workflows.Step{ID: implicitChecks[s.ID], Kind: workflows.StepCheck})

@@ -73,7 +73,8 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 	}
 	review := run("p5", "needs review")
 	hash := strings.Repeat("b", 64)
-	if err := db.PauseApproval(ctx, review.ID, review.AttemptID, storage.Gate{Hash: hash, Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour), MaxRevisions: 1}); err != nil {
+	reviewSubject := json.RawMessage(`{"evidence":[{"step":"review","handoff":true,"output":"{\"findings\":\"Add a test.\",\"verdict\":\"changes\"}"}]}`)
+	if err := db.PauseApproval(ctx, review.ID, review.AttemptID, storage.Gate{Hash: hash, Subject: reviewSubject, Expires: time.Now().Add(time.Hour), MaxRevisions: 1}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,7 +106,8 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 		}
 	}
 	approval := inbox.Items[0]
-	if approval.Hash != hash || approval.ApprovalID == "" || approval.Summary != "needs review" || approval.MaxRevisions != 1 {
+	if approval.Hash != hash || approval.ApprovalID == "" || approval.Summary != "needs review" || approval.MaxRevisions != 1 ||
+		approval.Verdict != "changes" || approval.Findings != "Add a test." {
 		t.Errorf("approval item = %+v", approval)
 	}
 	if got := inbox.Items[4]; got.ResumeAt == nil || !got.ResumeAt.Equal(sooner) {

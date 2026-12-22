@@ -365,3 +365,61 @@ func TestHandleRejectsOtherStatesAndBadNotes(t *testing.T) {
 		t.Fatalf("note at the limit: %v", err)
 	}
 }
+
+func TestAdvanceReworkCountsRoundsAndWritesNothingAtTheLimit(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	advance := func(rework *storage.Rework) error {
+		return s.Advance(ctx, task.ID, task.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{"step":"x"}`), Rework: rework})
+	}
+	for range 2 {
+		if err := advance(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rework := storage.Rework{Target: 0, StepID: "review", TargetID: "implement", MaxRounds: 1, Verdict: "changes", Findings: strings.Repeat("é", 400)}
+	for _, tt := range []struct {
+		name   string
+		rework storage.Rework
+	}{
+		{"target is the reviewing step", storage.Rework{Target: 2, MaxRounds: 1}},
+		{"target is out of range", storage.Rework{Target: -1, MaxRounds: 1}},
+		{"no rounds", storage.Rework{Target: 0}},
+	} {
+		if err := advance(&tt.rework); !errors.Is(err, storage.ErrConflict) || errors.Is(err, storage.ErrReworkLimit) {
+			t.Fatalf("%s: error = %v", tt.name, err)
+		}
+	}
+	if err := advance(&rework); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, task.ID)
+	if err != nil || got.Step != 0 {
+		t.Fatalf("task after rework = %+v, %v; want step 0", got, err)
+	}
+	for range 2 {
+		if err := advance(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := countRows(t, s, `SELECT COUNT(*) FROM events`)
+	if err := advance(&rework); !errors.Is(err, storage.ErrReworkLimit) {
+		t.Fatalf("spent rounds error = %v", err)
+	}
+	if after := countRows(t, s, `SELECT COUNT(*) FROM events`); after != before {
+		t.Fatalf("a refused round wrote %d events", after-before)
+	}
+	events, err := s.Events(ctx, task.ID, tasks.ReviewRevise)
+	if err != nil || len(events) != 1 || events[0].Step != 2 {
+		t.Fatalf("review_revise events = %+v, %v", events, err)
+	}
+	var data struct {
+		Round    int    `json:"round"`
+		Findings string `json:"findings"`
+	}
+	if err := json.Unmarshal(events[0].Data, &data); err != nil || data.Round != 1 || len(data.Findings) > maxMailboxFindingsBytes ||
+		!strings.Contains(string(events[0].Data), `"step":"review","target":"implement","round":1,"max_rounds":1,"verdict":"changes"`) {
+		t.Fatalf("event data = %s, %v", events[0].Data, err)
+	}
+}

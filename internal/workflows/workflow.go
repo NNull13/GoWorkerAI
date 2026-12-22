@@ -178,6 +178,9 @@ type Step struct {
 	Revise string
 	// Wake, if set, makes an agent step a coordinator that parks between turns.
 	Wake *Wake
+	// Rework, if set, sends an earlier agent step's work back for another
+	// round when this agent step's handoff asks for changes.
+	Rework *Rework
 }
 
 // StepContext configures an agent step's reading list and prior evidence.

@@ -1305,6 +1305,9 @@ button:disabled { opacity: .6; cursor: wait; }
 .decision-step { padding: 1px 6px; border: 1px solid #5e5037; border-radius: 4px; background: var(--inset); }
 .decision-position, .decision-meta { color: var(--muted); font-size: 12px; }
 .decision-checks { font-size: 12px; font-weight: 620; color: var(--tone, var(--muted)); }
+.decision-review { margin: 8px 0 4px; }
+.decision-verdict { margin: 0; font-weight: 620; color: var(--tone, var(--muted)); }
+.decision-findings-label { margin: 6px 0 2px; color: var(--muted); font-size: 12px; }
 .decision-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .decision-actions button[aria-pressed="true"] { outline: 2px solid var(--amber); outline-offset: 1px; }
 kbd {

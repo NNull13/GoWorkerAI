@@ -220,6 +220,10 @@ const (
 	// StepContinued authorizes one more invocation of an unfinished agent step. It
 	// leaves the cursor in place and carries no session ID or prompt.
 	StepContinued EventKind = "step_continued"
+	// ReviewRevise sends a reviewed step back for another round. Its data holds
+	// the reviewing and the revised step IDs, the one-based round, the round
+	// limit, the verdict, and a findings excerpt.
+	ReviewRevise EventKind = "review_revise"
 	// MemberQueued records that a role step waits for a free team member.
 	MemberQueued EventKind = "member_queued"
 	// MemberAssigned records the team member that runs a role step.

@@ -332,7 +332,7 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, and `wake` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
+| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, and `rework` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
@@ -395,7 +395,35 @@ An approval can end in three ways: approve, reject, or request changes. Requesti
 
 `revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes. Use it when a read-only reviewer step sits between the implementation and the approval. The implementer receives the feedback, then every following step runs again in order before a new approval opens. The named step must be an agent step declared before the approval. Its profile or every member of its role must allow edits (`edit` or `edit_and_run`). The field is part of the workflow authority.
 
-When the named step completes on the way to its approval, the step's provider session is saved for change requests at the gate, but only when its profile has a positive `max_continues` and the step declares a handoff `output` (a positive `max_continues` already requires one). A revision resumes the conversation when the same member and profile run the step again. It starts a new conversation if either condition is missing or no matching session is available. A quota restart of the revised step also starts a new conversation.
+When the named step completes on the way to its approval, the step's provider session is saved for change requests at the gate and for [review rounds](#review-rounds), but only when its profile has a positive `max_continues` and the step declares a handoff `output` (a positive `max_continues` already requires one). A revision resumes the conversation when the same member and profile run the step again. It starts a new conversation if either condition is missing or no matching session is available. A quota restart of the revised step also starts a new conversation.
+
+### Review rounds
+
+`rework` on an agent step sends an earlier step's work back automatically when the step's handoff gives a chosen verdict, before a person sees it:
+
+```yaml
+- {id: implement, type: agent, role: implementer, check: true}
+- id: review
+  type: agent
+  role: reviewer
+  output:
+    fields:
+      - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+      - {name: findings, type: string, max_bytes: 4000}
+  rework: {step: implement, when: {field: verdict, equals: changes}, max_rounds: 2}
+- {id: gate, type: approval, of: [implement, review], revise: implement}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `step` | required | The agent step that runs again. It must be declared earlier and its profile, or every member of its role, must allow edits (`edit` or `edit_and_run`). |
+| `when.field` | required | A string field of this step's `output` with an `enum`. |
+| `when.equals` | required | The `enum` value that asks for another round. |
+| `max_rounds` | `2` | Rounds allowed for the step in the task, from 1 to 5. |
+
+When the step completes with `when.field` equal to `when.equals` and rounds remain, the task goes back to `step`. That step runs again with the handoff's `findings` field (or `summary` when `findings` is empty, or else the whole handoff) as reviewer feedback, the same "Reviewer feedback" section that a person's change request adds, and every following step runs again in order, including checks and their repairs. When `step` is the `revise` target of the next approval, the round resumes the saved provider session like a change request at that approval. The next approval lists only the last round's attempts. Any other value, or a handoff that leaves the field out, moves on as usual.
+
+The rounds used are counted for the task and step, across attempts, pauses, restarts, and change requests at the approval. When they are spent, the task moves on to the next step even if the verdict still asks for changes. An approval then shows that verdict and the findings, so a person sees that the reviewer still asks for changes. `rework` is valid only on an agent step without `wake`. The field is part of the workflow authority.
 
 ### Input definitions
 

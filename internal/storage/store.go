@@ -29,6 +29,8 @@ var (
 	// ErrWakeLimit reports that a waiting coordinator used every wake its step
 	// allows. The task keeps waiting, marked with WakeBudgetSpent.
 	ErrWakeLimit = fmt.Errorf("%w: wake limit reached", ErrConflict)
+	// ErrReworkLimit reports that a step used every rework round it allows.
+	ErrReworkLimit = fmt.Errorf("%w: rework limit reached", ErrConflict)
 	// ErrWakeDeferred reports that a due wake must wait because the
 	// coordinator's project has no free reservation. The task keeps waiting.
 	ErrWakeDeferred = fmt.Errorf("%w: project reservations are full", ErrConflict)
@@ -69,6 +71,23 @@ type StepCompletion struct {
 	Evidence json.RawMessage
 	// ReviseSession replaces the checkpoint when set. An empty value clears it.
 	ReviseSession *string
+	// Rework, when set, sends the task back to an earlier step for another
+	// round instead of advancing it.
+	Rework *Rework
+}
+
+// Rework sends a task back from the reviewing step to an earlier step. The
+// count of committed review_revise events of the reviewing task step is the
+// durable round budget.
+type Rework struct {
+	// Target is the workflow position of the step that runs again.
+	Target int
+	// StepID and TargetID name the reviewing and the revised steps.
+	StepID, TargetID string
+	// MaxRounds is the round budget of the reviewing step.
+	MaxRounds int
+	// Verdict and Findings summarize the review; findings are clipped.
+	Verdict, Findings string
 }
 
 // FeedEvent pairs a sequenced audit event with its task, if any.
@@ -257,6 +276,9 @@ type Store interface {
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	SaveTrigger(ctx context.Context, state *TriggerState, events ...TriggerEvent) error
 	Claim(ctx context.Context, retiring ...string) (tasks.Task, error)
+	// Advance records the current step's evidence and moves the cursor to the
+	// next step, or back to completion.Rework's target with a review_revise
+	// event. It returns ErrReworkLimit, writing nothing, when the rounds are spent.
 	Advance(ctx context.Context, id, attempt string, completion StepCompletion, usage ...StepUsage) error
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error

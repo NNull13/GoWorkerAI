@@ -94,13 +94,9 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if task.Step < 0 || task.Step > len(workflow.Steps) {
 		return tasks.Failed, errors.New("task step is outside its workflow")
 	}
-	reviseTarget := ""
-	for _, step := range workflow.Steps[task.Step:] {
-		if step.Kind == workflows.StepApproval {
-			reviseTarget = step.Revise
-			break
-		}
-	}
+	reviseTarget := nextGateRevise(workflow, task.Step)
+	// checkpoint follows the stored revision checkpoint as this attempt replaces it.
+	checkpoint := task.ReviseSession
 	if revision != nil && revision.named && !revision.quotaPaused {
 		// A named revision uses its own checkpoint. The gate's legacy session
 		// belongs to the last agent that ran before approval.
@@ -145,7 +141,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			// The checkpoint is the original run's session, so only the first run of
 			// the step resumes it; a fix attempt starts its own conversation.
 			if revision.named && !revision.quotaPaused && fixAttempt == 0 {
-				resumeRevision = revisionSessionID(task.ReviseSession, step.Profile, member)
+				resumeRevision = revisionSessionID(checkpoint, step.Profile, member)
 			}
 		}
 		profile := cfg.Profiles[step.Profile]
@@ -283,15 +279,29 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			return tasks.Failed, err
 		}
 		pending := output.takePendingUsage()
-		completion := storage.StepCompletion{Evidence: payload}
+		completion := storage.StepCompletion{Evidence: payload, Rework: reworkRequest(workflow, step, data)}
 		if step.ID == reviseTarget {
 			completion.ReviseSession = &session
 		}
-		if err := h.db.Advance(ctx, task.ID, task.AttemptID, completion, pending...); err != nil {
+		err = h.db.Advance(ctx, task.ID, task.AttemptID, completion, pending...)
+		if errors.Is(err, storage.ErrReworkLimit) {
+			// The rounds are spent: the task moves on and the approval shows the verdict.
+			completion.Rework = nil
+			err = h.db.Advance(ctx, task.ID, task.AttemptID, completion, pending...)
+		}
+		if err != nil {
 			output.pending = append(pending, output.pending...)
 			return executionFailure(err), err
 		}
+		if completion.ReviseSession != nil {
+			checkpoint = session
+		}
 		evidence.add(data)
+		if completion.Rework != nil {
+			revision = evidence.rework(workflow, index)
+			index = completion.Rework.Target - 1
+			reviseTarget = nextGateRevise(workflow, completion.Rework.Target)
+		}
 	}
 	return tasks.Succeeded, nil
 }
@@ -734,7 +744,7 @@ type pendingRevision struct {
 
 func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflow) (executionEvidence, *tasks.Subject[workflows.StepEvidence], *pendingRevision, error) {
 	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
-		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.EventKind(tasks.Paused), tasks.TaskRepinned}, coordinatorRestoreKinds...)
+		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.ReviewRevise, tasks.EventKind(tasks.Paused), tasks.TaskRepinned}, coordinatorRestoreKinds...)
 	events, err := h.db.Events(ctx, id, kinds...)
 	if err != nil {
 		return executionEvidence{}, nil, nil, err
@@ -774,6 +784,10 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 				}
 				approved = &subject
 			}
+		case tasks.ReviewRevise:
+			if revision = evidence.rework(workflow, event.Step); revision == nil {
+				return executionEvidence{}, nil, nil, fmt.Errorf("review round at step %d has no step to send back", event.Step)
+			}
 		case tasks.ApprovalSuperseded, tasks.TaskRepinned:
 			// A repin moves the task to the active revision on the operator's
 			// decision, so an approval pinned to the prior revision no longer gates it.
@@ -803,6 +817,55 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 		}
 	}
 	return evidence, approved, revision, nil
+}
+
+// nextGateRevise returns the revise target of the first approval step at or
+// after position from, or "" if it names none.
+func nextGateRevise(workflow workflows.Workflow, from int) string {
+	for _, step := range workflow.Steps[min(from, len(workflow.Steps)):] {
+		if step.Kind == workflows.StepApproval {
+			return step.Revise
+		}
+	}
+	return ""
+}
+
+// reworkRequest returns the rework round that a completed step's handoff asks
+// for, or nil.
+func reworkRequest(workflow workflows.Workflow, step workflows.Step, data workflows.StepEvidence) *storage.Rework {
+	if step.Rework == nil || !data.Handoff || !step.Rework.Matches(data.Output) {
+		return nil
+	}
+	_, target, ok := workflow.Step(step.Rework.Step)
+	if !ok {
+		return nil
+	}
+	return &storage.Rework{Target: target, StepID: step.ID, TargetID: step.Rework.Step, MaxRounds: step.Rework.MaxRounds,
+		Verdict: step.Rework.Equals, Findings: workflows.Findings(data.Output)}
+}
+
+// rework starts the round that the reviewing step at index sent back: the
+// target runs again with the review's findings as feedback, and the next
+// approval shows only the new round's attempts. It returns nil if the step
+// declares no rework.
+func (e *executionEvidence) rework(workflow workflows.Workflow, index int) *pendingRevision {
+	if index < 0 || index >= len(workflow.Steps) || workflow.Steps[index].Rework == nil {
+		return nil
+	}
+	review := workflow.Steps[index]
+	target := review.Rework.Step
+	e.ordered = nil
+	return &pendingRevision{step: target, feedback: reworkFeedback(e.latest[review.ID].Output),
+		named: target == nextGateRevise(workflow, index)}
+}
+
+// reworkFeedback is the feedback a review round sends back: the handoff's
+// findings, or the whole handoff when it has none.
+func reworkFeedback(handoff string) string {
+	if findings := workflows.Findings(handoff); strings.TrimSpace(findings) != "" {
+		return findings
+	}
+	return handoff
 }
 
 // revisionPrompt adds a reviewer's feedback to the original prompt. The

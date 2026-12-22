@@ -59,6 +59,9 @@ type approval struct {
 	Revisions    int             `json:"revisions,omitempty"`
 	MaxRevisions int             `json:"max_revisions,omitempty"`
 	Feedback     string          `json:"feedback,omitempty"`
+	// Verdict and Findings are the reviewer's, from the reviewed handoffs.
+	Verdict  string `json:"verdict,omitempty"`
+	Findings string `json:"findings,omitempty"`
 }
 
 type approvalDecision struct {

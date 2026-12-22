@@ -407,6 +407,10 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		validateWake(errs, joinPath(path, "wake"), s)
 	}
 
+	if s.Rework != nil {
+		c.validateRework(errs, joinPath(path, "rework"), w, pos, s, first)
+	}
+
 	if s.Output != nil {
 		outputPath := joinPath(path, "output")
 		if s.Type != StepAgent {

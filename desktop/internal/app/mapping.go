@@ -37,6 +37,8 @@ func viewApproval(a client.Approval) approval {
 		Revisions:    a.Revisions,
 		MaxRevisions: a.MaxRevisions,
 		Feedback:     a.Feedback,
+		Verdict:      a.Verdict,
+		Findings:     a.Findings,
 	}
 }
 
