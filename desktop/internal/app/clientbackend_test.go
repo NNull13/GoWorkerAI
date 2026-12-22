@@ -102,7 +102,15 @@ func stubMux(rec *recorder) *http.ServeMux {
 			reply(w, 409, map[string]string{"code": "CONFLICT", "message": "cannot cancel"})
 			return
 		}
+		if r.URL.Query().Get("tree") == "true" {
+			reply(w, 200, client.Acceptance{Accepted: true, Cancelled: []string{r.PathValue("id"), "t_9"}})
+			return
+		}
 		reply(w, 200, client.Acceptance{Accepted: true})
+	}))
+	mux.HandleFunc("POST /pause", wrap(func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r, r.URL.RawQuery)
+		reply(w, 200, client.PauseResult{Paused: true})
 	}))
 	mux.HandleFunc("POST /resume", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.ResumeResult{Resumed: true})
@@ -261,6 +269,23 @@ func TestCancelAndResume(t *testing.T) {
 	}
 	if !rec.has("POST /tasks/t_2/cancel") || !rec.has("POST /resume") {
 		t.Fatalf("requests = %v", rec.reqs)
+	}
+}
+
+func TestPauseAndCancelTree(t *testing.T) {
+	b, rec := newStubBackend(t)
+	if err := b.PauseHub(t.Context(), "lunch & more"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.body["POST /pause"]; got != "reason=lunch+%26+more" {
+		t.Fatalf("pause query = %q", got)
+	}
+	cancelled, err := b.CancelTree(t.Context(), "t_2")
+	if err != nil || !slices.Equal(cancelled, []string{"t_2", "t_9"}) {
+		t.Fatalf("CancelTree = %v, %v", cancelled, err)
+	}
+	if _, err := b.CancelTree(t.Context(), ""); err == nil {
+		t.Fatal("CancelTree accepted an empty ID")
 	}
 }
 

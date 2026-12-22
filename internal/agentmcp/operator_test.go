@@ -304,7 +304,7 @@ func TestOperatorMutationsCarryTheOperatorToken(t *testing.T) {
 
 func TestOperatorHumanOnlyTools(t *testing.T) {
 	f := newOperatorFixture(t)
-	for _, name := range []string{"approve", "reject", "cancel", "config_apply", "resume", "recover", "storage_prune", "service"} {
+	for _, name := range []string{"approve", "reject", "cancel", "config_apply", "pause", "resume", "recover", "storage_prune", "service"} {
 		r := f.call(t, name, `{"id":"ap1"}`)
 		if !r.IsError || !strings.Contains(r.Text, "human-only") {
 			t.Fatalf("%s = %+v", name, r)

@@ -86,6 +86,12 @@ func TestAssetHandlerRoutes(t *testing.T) {
 	if w := do(http.MethodPost, "/tasks/t_done/cancel", ""); w.Code != 409 {
 		t.Fatalf("cancel conflict: %d", w.Code)
 	}
+	if w := do(http.MethodPost, "/tasks/t_2/cancel?tree=true", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"cancelled":["t_2","t_9"]`) {
+		t.Fatalf("cancel tree: %d %s", w.Code, w.Body)
+	}
+	if w := do(http.MethodPost, "/pause?reason=break", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"paused":true`) {
+		t.Fatalf("pause: %d %s", w.Code, w.Body)
+	}
 	if w := do(http.MethodPost, "/resume", ""); w.Code != 200 {
 		t.Fatalf("resume: %d", w.Code)
 	}

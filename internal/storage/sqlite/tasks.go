@@ -395,7 +395,7 @@ func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attempt
 		if _, err := tx.ExecContext(ctx, "UPDATE hub_state SET paused = 1, updated_at = ?", now); err != nil {
 			return err
 		}
-		if err := record(ctx, tx, 0, 0, 0, tasks.HubPaused, nil, now); err != nil {
+		if err := recordFields(ctx, tx, 0, 0, 0, tasks.HubPaused, map[string]string{"source": "recovery", "reason": "task " + task.ID + " interrupted"}, now); err != nil {
 			return err
 		}
 	}
@@ -533,6 +533,22 @@ func (s *Store) Resume(ctx context.Context) error {
 			return false, err
 		}
 		return true, record(ctx, tx, 0, 0, 0, tasks.HubResumed, nil, now)
+	})
+}
+
+// Pause stops dispatch until Resume. Claims already granted keep running.
+func (s *Store) Pause(ctx context.Context, source, reason string) error {
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
+		now := s.nowMillis()
+		result, err := tx.ExecContext(ctx, "UPDATE hub_state SET paused = 1, updated_at = ? WHERE paused = 0", now)
+		if err != nil {
+			return false, err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil || changed == 0 {
+			return false, err
+		}
+		return true, recordFields(ctx, tx, 0, 0, 0, tasks.HubPaused, map[string]string{"source": source, "reason": reason}, now)
 	})
 }
 

@@ -99,7 +99,8 @@ Wails handles these routes inside its webview asset handler. The backend uses th
 - `GET /tasks/{id}/check` returns the recorded failure output when available.
 - `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the macOS clipboard.
 - `POST /approvals/{id}` (`{approve, hash, reason?}`)
-- `POST /tasks/{id}/cancel`
+- `POST /tasks/{id}/cancel` (`?tree=true` cancels the tasks it launched too)
+- `POST /pause` (`?reason=`)
 - `POST /resume`
 
 Task, event, and approval shapes follow the [control socket API](../docs/API.md). Daemon error codes reach the window unchanged; an unreachable daemon is reported as `DAEMON_UNAVAILABLE`.

@@ -250,6 +250,36 @@ function renderTaskCost(steps) {
   container.append(table);
 }
 
+// Cancel mission: a task that launched others can stop them all. The tasks that would be cancelled
+// are listed first and nothing happens until the pilot confirms.
+function renderMissionControl(task) {
+  const affected = GoWorkerLogic.missionTasks(currentSnapshot.tasks, task.id, cancellableStatuses);
+  const launched = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id).children.length > 0;
+  const open = $("cancel-mission-button");
+  const confirm = $("mission-confirm");
+  confirm.hidden = true;
+  open.hidden = !launched || affected.length === 0;
+  open.onclick = () => {
+    const list = $("mission-confirm-list");
+    list.replaceChildren();
+    for (const item of affected) {
+      const row = element("li", "");
+      row.append(element("code", "", item.id), ` ${taskTitle(item)} · `, badge(item.status, item.handled === true));
+      list.append(row);
+    }
+    confirm.hidden = false;
+    $("mission-confirm-yes").focus();
+  };
+  $("mission-confirm-no").onclick = () => {
+    confirm.hidden = true;
+    open.focus();
+  };
+  $("mission-confirm-yes").onclick = async () => {
+    confirm.hidden = true;
+    await sendAction(`./tasks/${encodeURIComponent(task.id)}/cancel?tree=true`, undefined, t("mission.requested", { id: task.id }));
+  };
+}
+
 function renderTask(task, approval) {
   selectedTaskId = task.id;
   $("task-detail").hidden = false;
@@ -266,6 +296,8 @@ function renderTask(task, approval) {
     undefined,
     t("task.cancel_requested", { id: task.id })
   );
+
+  renderMissionControl(task);
 
   const meta = $("task-meta");
   meta.replaceChildren();

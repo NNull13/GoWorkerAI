@@ -393,6 +393,56 @@ func (h *Hub) Cancel(ctx context.Context, taskID string) error {
 	return nil
 }
 
+// CancelTree cancels a task and every non-terminal task below it, parents
+// first so a launching coordinator stops before its tasks do. It returns the
+// IDs it asked to cancel; tasks already finishing or cancelling are skipped.
+func (h *Hub) CancelTree(ctx context.Context, taskID string) ([]string, error) {
+	cancelled := []string{}
+	queue := []string{taskID}
+	for seen := map[string]bool{taskID: true}; len(queue) > 0; queue = queue[1:] {
+		id := queue[0]
+		task, err := h.db.Get(ctx, id)
+		if err != nil {
+			return cancelled, err
+		}
+		if !task.Status.Terminal() && task.Status != tasks.Cancelling {
+			switch err := h.Cancel(ctx, id); {
+			case err == nil:
+				cancelled = append(cancelled, id)
+			case !errors.Is(err, storage.ErrConflict): // a conflict means the task finished meanwhile
+				return cancelled, err
+			}
+		}
+		children, err := h.db.Children(ctx, id)
+		if err != nil {
+			return cancelled, err
+		}
+		for _, child := range children {
+			if !seen[child] {
+				seen[child] = true
+				queue = append(queue, child)
+			}
+		}
+	}
+	return cancelled, nil
+}
+
+// MaxPauseReasonBytes bounds the free-text reason of an operator pause.
+const MaxPauseReasonBytes = 200
+
+// Pause stops dispatching new work until Resume. Attempts that already hold a
+// slot finish; queued, ready and quota-resumed tasks wait. Submissions are
+// still queued. Pausing a paused hub keeps the original reason.
+func (h *Hub) Pause(ctx context.Context, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > MaxPauseReasonBytes {
+		return &Error{Kind: InputInvalid, Err: fmt.Errorf("reason is longer than %d bytes", MaxPauseReasonBytes)}
+	}
+	h.recovery.Lock()
+	defer h.recovery.Unlock()
+	return h.db.Pause(ctx, "operator", reason)
+}
+
 // Handle marks a failed, interrupted, or cancelled task handled. It
 // fails with NoteInvalid unless note holds 1 to tasks.MaxHandledNoteBytes bytes.
 func (h *Hub) Handle(ctx context.Context, taskID, note string) error {

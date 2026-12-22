@@ -1742,6 +1742,62 @@ func TestRecoveryCLI(t *testing.T) {
 	}
 }
 
+func TestPauseAndTreeCancelCLI(t *testing.T) {
+	state, err := os.MkdirTemp("", "gwp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	listener, err := net.Listen("unix", filepath.Join(state, "hub.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan string, 10)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/pause" {
+			_ = json.NewEncoder(w).Encode(client.PauseResult{Paused: true})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(client.Acceptance{Accepted: true, Cancelled: []string{"t_0001", "t_0002"}})
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"pause", []string{"pause"}, "POST /pause"},
+		{"pause with reason", []string{"pause", "--reason", "lunch & more"}, "POST /pause?reason=lunch+%26+more"},
+		{"cancel", []string{"cancel", "t_0001"}, "POST /tasks/t_0001/cancel"},
+		{"cancel tree", []string{"cancel", "t_0001", "--tree"}, "POST /tasks/t_0001/cancel?tree=true"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, _ := cliProcess(t, 0, append([]string{"--state-dir", state}, tt.args...)...)
+			if !json.Valid([]byte(stdout)) {
+				t.Fatalf("invalid JSON: %q", stdout)
+			}
+			if got := <-seen; got != tt.want {
+				t.Fatalf("request = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	stdout, _ := cliProcess(t, 0, "--state-dir", state, "cancel", "t_0001", "--tree")
+	<-seen
+	var result client.Acceptance
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil || !slices.Equal(result.Cancelled, []string{"t_0001", "t_0002"}) {
+		t.Fatalf("tree cancel output = %q, %v", stdout, err)
+	}
+	for _, args := range [][]string{{"pause", "--reason"}, {"pause", "now"}, {"cancel", "t_0001", "--all"}} {
+		_, stderr := cliProcess(t, 2, append([]string{"--state-dir", state}, args...)...)
+		if !strings.Contains(stderr, "invalid arguments") {
+			t.Fatalf("%v: stderr = %q", args, stderr)
+		}
+	}
+}
+
 func TestRequestChangesUsageErrors(t *testing.T) {
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.txt")

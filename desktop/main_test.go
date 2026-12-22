@@ -1358,6 +1358,14 @@ assert.equal(logic.taskFamily(tasks, "t_4").parent.id, "t_3");
 assert.equal(logic.taskFamily(tasks, "t_5").parent, null, "missing parent");
 assert.deepEqual(logic.taskFamily(tasks, "gone"), {parent: null, children: []});
 
+// A mission is the task and its descendants that can still be cancelled, parents first.
+const cancellable = new Set(["queued", "running", "awaiting_approval", "ready", "paused_quota"]);
+assert.deepEqual(logic.missionTasks(tasks, "t_1", cancellable).map((task) => task.id), ["t_1", "t_3", "t_4"]);
+assert.deepEqual(logic.missionTasks(tasks, "t_3", cancellable).map((task) => task.id), ["t_3", "t_4"]);
+assert.deepEqual(logic.missionTasks(tasks, "t_2", cancellable), [], "a finished task with no live children");
+assert.deepEqual(logic.missionTasks([{id: "a", status: "running", parent_id: "b"}, {id: "b", status: "running", parent_id: "a"}], "a", cancellable).map((task) => task.id), ["a", "b"], "cycles end");
+assert.deepEqual(logic.missionTasks(undefined, "x", cancellable), []);
+
 assert.deepEqual(logic.childProgress(family.children), {done: 1, total: 2});
 assert.deepEqual(logic.childProgress([]), {done: 0, total: 0});
 assert.deepEqual(logic.childProgress(undefined), {done: 0, total: 0});
@@ -1389,6 +1397,39 @@ func TestSubtaskHierarchyIsWired(t *testing.T) {
 	for _, id := range []string{`id="task-children"`, `id="task-children-list"`, `id="task-children-progress"`} {
 		if !strings.Contains(index, id) {
 			t.Errorf("index.html lacks %s", id)
+		}
+	}
+}
+
+func TestHandBrakeIsWiredAndBilingual(t *testing.T) {
+	html := readFrontend(t, "index.html")
+	for _, id := range []string{"hub-toggle-button", "cockpit-hub", "cockpit-hub-button", "cockpit-hub-state", "cancel-mission-button", "mission-confirm", "mission-confirm-list", "mission-confirm-yes", "mission-confirm-no"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html has no #%s", id)
+		}
+	}
+	hub := readFrontend(t, "app/views/hub.js")
+	for _, want := range []string{"./pause", "./resume", "paused_by", "paused_why", "aria-pressed"} {
+		if !strings.Contains(hub, want) {
+			t.Errorf("hub.js lacks %s", want)
+		}
+	}
+	task := readFrontend(t, "app/views/task.js")
+	for _, want := range []string{"GoWorkerLogic.missionTasks(", "/cancel?tree=true"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("task.js lacks %s", want)
+		}
+	}
+	c := catalogs(t)
+	for _, key := range []string{
+		"hub.pause_all", "hub.resume_all", "hub.pause_done", "hub.heading", "hub.pause_note", "hub.reason_label", "hub.state_running",
+		"hub.state_paused_operator", "hub.state_paused_operator_plain", "hub.state_paused_recovery", "hub.state_paused_recovery_plain",
+		"mission.cancel", "mission.confirm_title", "mission.confirm", "mission.keep", "mission.requested",
+	} {
+		for _, lang := range []string{"en", "es"} {
+			if c[lang][key] == "" {
+				t.Errorf("%s catalog lacks %q", lang, key)
+			}
 		}
 	}
 }

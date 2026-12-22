@@ -46,7 +46,8 @@ go run ./cmd/goworker --state-dir DIR submit WORKFLOW --project PROJECT [--input
 go run ./cmd/goworker --state-dir DIR list
 go run ./cmd/goworker --state-dir DIR status [TASK]
 go run ./cmd/goworker --state-dir DIR watch TASK
-go run ./cmd/goworker --state-dir DIR cancel TASK
+go run ./cmd/goworker --state-dir DIR cancel TASK [--tree]
+go run ./cmd/goworker --state-dir DIR pause [--reason TEXT]
 go run ./cmd/goworker --state-dir DIR recover show|discard|keep|retry TASK
 go run ./cmd/goworker --state-dir DIR resume [--force]
 go run ./cmd/goworker --state-dir DIR usage [--days N]
@@ -81,6 +82,7 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `usage` prints per-attempt token and cost figures and per-day totals as JSON for the last `N` days (default 7, at most 90). An unknown figure is `null`, never `0`. See [Usage](docs/API.md#usage).
 - `storage stats` reports artifact disk usage (total bytes, file count, eligible bytes, protected bytes) as JSON. `storage prune` deletes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `--older-than` first, then the oldest remaining eligible files until total bytes do not exceed `--max-bytes`. Pass `--dry-run` to preview deletions without modifying files or audit events. See [Storage retention](docs/API.md#storage-retention).
 - `recover show TASK` reports the kept worktree, whether it has uncommitted changes (or why that is unknown), recent events, process-group state, and available actions. `recover discard TASK` removes the worktree; `recover keep TASK` commits its contents on `goworker/TASK-recovered` using the project Git identity and removes the worktree; `recover retry TASK` queues a new task with the same workflow, project, and inputs. Each choice reconciles the old task. Review possible orphan processes: the recorded process-group state can be `unknown`. `resume` refuses while any interruption is unreconciled; `resume --force` overrides that check and records the override.
+- `pause` is a hand brake: the daemon stops starting new work, tasks already running finish, and `resume` lifts it. `cancel TASK --tree` cancels a task and every task it launched, printing their IDs. The desktop app has the same controls: **Pause all** in the header and the cockpit, and **Cancel mission** on a task that launched others, which lists what it will cancel and asks first.
 - A provider usage limit pauses the task as `paused_quota` instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
 - `submit` needs a running daemon. Without one it exits with code 5.
 

@@ -110,6 +110,24 @@
     return { parent, children };
   }
 
+  // missionTasks lists a task and every task below it whose status is in cancellable,
+  // parents first, so the pilot sees exactly what cancelling the mission would stop.
+  function missionTasks(tasks, rootId, cancellable) {
+    const list = tasks ?? [];
+    const found = [];
+    const seen = new Set([rootId]);
+    for (let queue = [rootId]; queue.length;) {
+      const id = queue.shift();
+      const task = list.find((item) => item.id === id);
+      if (task && cancellable.has(task.status)) found.push(task);
+      for (const child of list.filter((item) => item.parent_id === id && !seen.has(item.id))) {
+        seen.add(child.id);
+        queue.push(child.id);
+      }
+    }
+    return found;
+  }
+
   // childProgress counts launched tasks that finished successfully.
   function childProgress(children) {
     const list = children ?? [];
@@ -2059,6 +2077,7 @@
     chooseTask,
     groupTasks,
     taskFamily,
+    missionTasks,
     childProgress,
     nestTasks,
     showFilters,

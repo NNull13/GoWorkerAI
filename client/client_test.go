@@ -72,6 +72,16 @@ func TestEndpoints(t *testing.T) {
 				return c.Decide(ctx, "ap1", client.DecisionRequest{Decision: client.DecisionRequestChanges, Hash: "full-hash", Feedback: "rename it"})
 			})},
 		{"resume", http.MethodPost, "/resume", "", `{"resumed":true}`, asAny((*client.Client).Resume)},
+		{"pause", http.MethodPost, "/pause", "", `{"paused":true}`, asAny(func(c *client.Client, ctx context.Context) (client.PauseResult, error) {
+			return c.Pause(ctx, "")
+		})},
+		{"pause with reason", http.MethodPost, "/pause?reason=lunch+%26+more", "", `{"paused":true}`, asAny(func(c *client.Client, ctx context.Context) (client.PauseResult, error) {
+			return c.Pause(ctx, "lunch & more")
+		})},
+		{"cancel tree", http.MethodPost, "/tasks/t_0001/cancel?tree=true", "", `{"accepted":true,"cancelled":["t_0001","t_0002"]}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
+				return c.CancelTaskTree(ctx, "t_0001")
+			})},
 	}
 
 	for _, tt := range tests {

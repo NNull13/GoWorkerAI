@@ -152,6 +152,18 @@ func (b *ClientBackend) CancelTask(ctx context.Context, id string) error {
 	return b.mapError(err)
 }
 
+// CancelTree cancels a task and the non-terminal tasks it launched.
+func (b *ClientBackend) CancelTree(ctx context.Context, id string) ([]string, error) {
+	result, err := b.api.CancelTaskTree(ctx, id)
+	return result.Cancelled, b.mapError(err)
+}
+
+// PauseHub stops the daemon from starting new work until it is resumed.
+func (b *ClientBackend) PauseHub(ctx context.Context, reason string) error {
+	_, err := b.api.Pause(ctx, reason)
+	return b.mapError(err)
+}
+
 func (b *ClientBackend) ResumeHub(ctx context.Context) error {
 	_, err := b.api.Resume(ctx)
 	return b.mapError(err)

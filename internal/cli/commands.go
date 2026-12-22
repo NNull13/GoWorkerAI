@@ -47,7 +47,7 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 			return usage("usage: goworker doctor [FILE]")
 		}
 		return doctor(ctx, deps, c, args[1:])
-	case "list", "status", "cancel", "resume", "approvals":
+	case "list", "status", "cancel", "pause", "resume", "approvals":
 		return control(ctx, deps.Adapters, c, args, globals)
 	case "handle":
 		return handleTask(ctx, c, args[1:])
@@ -337,6 +337,12 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 		return printJSON(task)
 	case args[0] == "cancel" && len(args) == 2:
 		response, err = c.CancelTask(ctx, args[1])
+	case args[0] == "cancel" && len(args) == 3 && args[2] == "--tree":
+		response, err = c.CancelTaskTree(ctx, args[1])
+	case args[0] == "pause" && len(args) == 1:
+		response, err = c.Pause(ctx, "")
+	case args[0] == "pause" && len(args) == 3 && args[1] == "--reason":
+		response, err = c.Pause(ctx, args[2])
 	case args[0] == "resume" && len(args) == 1:
 		response, err = c.Resume(ctx)
 	case args[0] == "resume" && len(args) == 2 && args[1] == "--force":

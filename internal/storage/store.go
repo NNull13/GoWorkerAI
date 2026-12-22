@@ -74,6 +74,8 @@ const MaxAgentEventBytes = 4 << 10
 // HubStatus is a snapshot of dispatch state and the active configuration.
 type HubStatus struct {
 	Paused      bool
+	PausedBy    string // who paused: "operator" or "recovery"; empty unless Paused
+	PausedWhy   string // free-text reason of the pause; may be empty
 	ActiveTask  *string
 	ActiveTasks []string
 	MaxSlots    int
@@ -217,6 +219,9 @@ type Store interface {
 	Handle(ctx context.Context, id, note string) error
 	Recover(ctx context.Context) error
 	Resume(ctx context.Context) error
+	// Pause stops dispatch until Resume and records who paused and why. It is
+	// a no-op while the hub is already paused.
+	Pause(ctx context.Context, source, reason string) error
 	// ResumeRecovery checks reconciliation and resumes dispatch in one transaction.
 	ResumeRecovery(ctx context.Context, force bool) error
 	// Reconcile records an action and its reconciliation, optionally admitting a retry atomically.
