@@ -425,3 +425,55 @@ func TestProjectAuthorityLint(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckMaxParallelAuthority(t *testing.T) {
+	check := func(limit int) Command {
+		return Command{Argv: []string{"go", "test", "./..."}, Timeout: time.Minute, MaxParallel: limit}
+	}
+	t.Run("bytes", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			limit int
+			want  string
+		}{
+			{"omitted keeps the previous bytes", 0, `{"root":"/repo","check":{"argv":["go","test","./..."],"timeout":"1m0s"}}`},
+			{"one keeps the previous bytes", 1, `{"root":"/repo","check":{"argv":["go","test","./..."],"timeout":"1m0s"}}`},
+			{"two", 2, `{"root":"/repo","check":{"argv":["go","test","./..."],"timeout":"1m0s","max_parallel":2}}`},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				got, err := json.Marshal(projectAuthority(Project{Root: "/repo", Check: check(tt.limit)}))
+				if err != nil || string(got) != tt.want {
+					t.Fatalf("projectAuthority = %s, %v, want %s", got, err, tt.want)
+				}
+			})
+		}
+	})
+	t.Run("changes", func(t *testing.T) {
+		changed := []string{"project/repo", "workflow/flow/repo"}
+		tests := []struct {
+			name        string
+			prior, next int
+			want        []string
+		}{
+			{"omitted and one are the same", 0, 1, []string{}},
+			{"raised", 1, 2, changed},
+			{"lowered", 3, 2, changed},
+			{"unchanged", 2, 2, []string{}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				with := func(limit int) Catalog {
+					cat := authorityFixture()
+					project := cat.Projects["repo"]
+					project.Check = check(limit)
+					cat.Projects["repo"] = project
+					return cat
+				}
+				if got := AuthorityChanges(with(tt.prior), with(tt.next)); !reflect.DeepEqual(got, tt.want) {
+					t.Fatalf("AuthorityChanges = %v, want %v", got, tt.want)
+				}
+			})
+		}
+	})
+}

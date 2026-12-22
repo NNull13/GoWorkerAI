@@ -179,6 +179,7 @@ func (p Project) validate(errs *Errors, path string) {
 	}
 	p.Check.validate(errs, joinPath(path, "check"))
 	p.Check.validateLint(errs, joinPath(path, "check"))
+	p.validateCheckParallel(errs, joinPath(path, "check"))
 	p.Rails.validate(errs, joinPath(path, "rails"))
 }
 
@@ -222,10 +223,27 @@ func (cmd Command) validateLint(errs *Errors, path string) {
 		errs.add(CodeInvalidValue, lintPath, "lint requires check argv")
 	case len(cmd.Lint.Argv) == 0:
 		errs.add(CodeInvalidValue, joinPath(lintPath, "argv"), "lint requires argv")
-	case cmd.Lint.Format != "" || cmd.Lint.Lint != nil:
+	case cmd.Lint.Format != "" || cmd.Lint.Lint != nil || cmd.Lint.MaxParallel != nil:
 		errs.add(CodeInvalidValue, lintPath, "lint accepts only argv and timeout")
 	}
 	cmd.Lint.validate(errs, lintPath)
+}
+
+// validateCheckParallel checks check.max_parallel: it needs a check command
+// and cannot exceed the project's own max_parallel (default 1).
+func (p Project) validateCheckParallel(errs *Errors, path string) {
+	limit := p.Check.MaxParallel
+	if limit == nil {
+		return
+	}
+	limitPath := joinPath(path, "max_parallel")
+	ceiling := dispatchLimit(p.MaxParallel)
+	switch {
+	case len(p.Check.Argv) == 0:
+		errs.add(CodeInvalidValue, limitPath, "max_parallel requires argv")
+	case *limit < 1 || *limit > ceiling:
+		errs.add(CodeInvalidValue, limitPath, "must be between 1 and the project max_parallel (%d)", ceiling)
+	}
 }
 
 func (p Profile) validate(errs *Errors, path string, adapters Adapters) {

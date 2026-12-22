@@ -211,6 +211,8 @@ const (
 	StepCompleted EventKind = "step_completed"
 	// CheckFailed records a failed check without advancing the step cursor.
 	CheckFailed EventKind = "check_failed"
+	// CheckQueued records that a check waits for a free check slot of its project.
+	CheckQueued EventKind = "check_queued"
 	// CheckPassed records a check step that succeeded, after any repairs.
 	CheckPassed EventKind = "check_passed"
 	// FixAttemptStarted records a retry of the preceding step without advancing the cursor.

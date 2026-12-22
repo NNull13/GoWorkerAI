@@ -201,3 +201,40 @@ func TestValidateCheckLint(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateCheckMaxParallel(t *testing.T) {
+	number := func(n int) *int { return &n }
+	tests := []struct {
+		name     string
+		project  *int
+		check    Command
+		wantPath string
+	}{
+		{"omitted", nil, Command{Argv: []string{"go", "test"}}, ""},
+		{"one", nil, Command{Argv: []string{"go", "test"}, MaxParallel: number(1)}, ""},
+		{"within the project limit", number(3), Command{Argv: []string{"go", "test"}, MaxParallel: number(3)}, ""},
+		{"above the project limit", number(2), Command{Argv: []string{"go", "test"}, MaxParallel: number(3)}, "projects.backend.check.max_parallel"},
+		{"above the default project limit", nil, Command{Argv: []string{"go", "test"}, MaxParallel: number(2)}, "projects.backend.check.max_parallel"},
+		{"zero", number(2), Command{Argv: []string{"go", "test"}, MaxParallel: number(0)}, "projects.backend.check.max_parallel"},
+		{"negative", number(2), Command{Argv: []string{"go", "test"}, MaxParallel: number(-1)}, "projects.backend.check.max_parallel"},
+		{"without argv", number(2), Command{MaxParallel: number(1)}, "projects.backend.check.max_parallel"},
+		{"on lint", number(2), Command{Argv: []string{"go", "test"}, Lint: &Command{Argv: []string{"golangci-lint"}, MaxParallel: number(1)}}, "projects.backend.check.lint"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validConfig()
+			p := c.Projects["backend"]
+			p.MaxParallel = tt.project
+			p.Check = tt.check
+			c.Projects["backend"] = p
+			err := c.Validate(testAdapters)
+			var e *Error
+			switch {
+			case tt.wantPath == "" && err != nil:
+				t.Fatalf("Validate = %v", err)
+			case tt.wantPath != "" && (!errors.As(err, &e) || e.Path != tt.wantPath):
+				t.Fatalf("Validate = %v, want an error at %s", err, tt.wantPath)
+			}
+		})
+	}
+}

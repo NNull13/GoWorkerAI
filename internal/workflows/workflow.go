@@ -57,6 +57,9 @@ type Command struct {
 	Argv    []string
 	Timeout time.Duration
 	Format  string
+	// MaxParallel is how many tasks of a project may run the check at once;
+	// zero means one. Only the project check uses it.
+	MaxParallel int
 }
 
 // CheckFormatGoTest enables Go test text diagnostics for a check command.

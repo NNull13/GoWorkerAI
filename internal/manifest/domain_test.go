@@ -389,3 +389,31 @@ func TestCatalogMapsCheckLint(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogMapsCheckMaxParallel(t *testing.T) {
+	number := func(n int) *int { return &n }
+	tests := []struct {
+		name  string
+		limit *int
+		want  int
+	}{
+		{"omitted", nil, 0},
+		{"two", number(2), 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validConfig()
+			p := c.Projects["backend"]
+			p.MaxParallel = number(2)
+			p.Check.MaxParallel = tt.limit
+			c.Projects["backend"] = p
+			cat, err := c.Catalog()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cat.Projects["backend"].Check.MaxParallel; got != tt.want {
+				t.Fatalf("Check.MaxParallel = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}

@@ -191,6 +191,8 @@ type authorityCommand struct {
 	Argv    []string `json:"argv,omitempty"`
 	Timeout string   `json:"timeout,omitempty"`
 	Format  string   `json:"format,omitempty"`
+	// MaxParallel stays out of the bytes at its default of one, so projects that never set it keep their hash.
+	MaxParallel int `json:"max_parallel,omitempty"`
 }
 
 func projectAuthority(p Project) any {
@@ -202,6 +204,9 @@ func projectAuthority(p Project) any {
 	}{Root: p.Root}
 	if len(p.Check.Argv) > 0 {
 		value.Check = authorityCommand{Argv: p.Check.Argv, Timeout: p.Check.Timeout.String(), Format: p.Check.Format}
+		if p.Check.MaxParallel > 1 {
+			value.Check.MaxParallel = p.Check.MaxParallel
+		}
 	}
 	if len(p.Lint.Argv) > 0 {
 		value.Lint = authorityCommand{Argv: p.Lint.Argv, Timeout: p.Lint.Timeout.String()}
@@ -281,7 +286,7 @@ func AuthorityChanges(prior, next Catalog) []string {
 	changes := make([]string, 0)
 	for id, p := range next.Projects {
 		old, ok := prior.Projects[id]
-		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || old.Check.Format != p.Check.Format || !slices.Equal(old.Check.Argv, p.Check.Argv) ||
+		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || old.Check.Format != p.Check.Format || max(1, old.Check.MaxParallel) != max(1, p.Check.MaxParallel) || !slices.Equal(old.Check.Argv, p.Check.Argv) ||
 			old.Lint.Timeout != p.Lint.Timeout || !slices.Equal(old.Lint.Argv, p.Lint.Argv) {
 			changes = append(changes, "project/"+id)
 		}

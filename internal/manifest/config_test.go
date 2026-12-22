@@ -988,3 +988,33 @@ func TestModelListKeepsWorkflowAuthority(t *testing.T) {
 		t.Fatalf("runtime profile = %+v", p)
 	}
 }
+
+func TestCanonicalCheckMaxParallel(t *testing.T) {
+	number := func(n int) *int { return &n }
+	with := func(limit *int) []byte {
+		c := validConfig()
+		p := c.Projects["backend"]
+		p.MaxParallel = number(3)
+		p.Check.MaxParallel = limit
+		c.Projects["backend"] = p
+		return mustCanonical(t, c)
+	}
+	omitted := with(nil)
+	if bytes.Contains(omitted, []byte(`"check":{"argv":["go","test","./..."],"timeout":"10m0s","max_parallel"`)) {
+		t.Errorf("omitted check.max_parallel appears in the canonical form:\n%s", omitted)
+	}
+	explicit := with(number(2))
+	if want := `"check":{"argv":["go","test","./..."],"timeout":"10m0s","max_parallel":2}`; !bytes.Contains(explicit, []byte(want)) {
+		t.Errorf("canonical form lacks %s:\n%s", want, explicit)
+	}
+	if bytes.Equal(omitted, explicit) {
+		t.Error("an explicit limit does not change the canonical form")
+	}
+	parsed, err := parse(explicit, testAdapters, true)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if again := mustCanonical(t, parsed); !bytes.Equal(again, explicit) {
+		t.Errorf("canonical form is not stable:\n%s\n%s", explicit, again)
+	}
+}
