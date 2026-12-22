@@ -1214,6 +1214,22 @@ func TestWaitingCoordinatorIsCancellableAndExplained(t *testing.T) {
 	}
 }
 
+// A status whose event does not reload the snapshot leaves the old status on screen.
+func TestEveryStatusChangeReloadsTheSnapshot(t *testing.T) {
+	kinds := regexp.MustCompile(`const stateKinds = new Set\(\[([^\]]*)\]\)`).FindStringSubmatch(readFrontend(t, "app/state.js"))
+	if len(kinds) < 2 {
+		t.Fatal("stateKinds not found")
+	}
+	for _, kind := range []string{
+		"queued", "running", "cancelling", "awaiting_approval", "ready", "paused", "waiting",
+		"succeeded", "failed", "cancelled", "interrupted", "approval_rejected",
+	} {
+		if !strings.Contains(kinds[1], `"`+kind+`"`) {
+			t.Errorf("%s does not reload the snapshot", kind)
+		}
+	}
+}
+
 func TestCatalogsDefineSameKeys(t *testing.T) {
 	c := catalogs(t)
 	if len(c["en"]) < 100 || len(c["es"]) < 100 {
