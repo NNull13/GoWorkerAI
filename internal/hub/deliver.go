@@ -485,6 +485,9 @@ func (h *Hub) land(ctx context.Context, d delivery, tip string) error {
 			return errors.New("autonomy was paused before the branch moved")
 		}
 	}
+	if err := h.stillAllowed(ctx, d); err != nil {
+		return err
+	}
 	h.gitMu.Lock()
 	defer h.gitMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -495,6 +498,22 @@ func (h *Hub) land(ctx context.Context, d delivery, tip string) error {
 	}
 	// Stopping halfway could leave a user's checkout half updated.
 	return d.git.Land(context.WithoutCancel(ctx), d.project.Root, d.Into, tip, d.Commit)
+}
+
+// stillAllowed reads the rails again before the branch moves, because they can
+// narrow while the check runs.
+func (h *Hub) stillAllowed(ctx context.Context, d delivery) error {
+	_, rails, err := h.deliveryRails(ctx, d.task)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !d.Protected && protectedBranch(rails, d.Into):
+		return &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s became protected during the delivery", d.Into)}
+	case d.Actor == deliveredAuto && rails.Git.Integrate == nil:
+		return &Error{Kind: RailBlocked, Err: errors.New("rails.git.integrate was removed during the delivery")}
+	}
+	return nil
 }
 
 // finishDelivery records a delivery whose target has the work, then deletes

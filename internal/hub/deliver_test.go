@@ -409,6 +409,16 @@ func TestIntegrationOffersAProtectedBranch(t *testing.T) {
 	}
 }
 
+// narrowDuringCheck publishes rails while the project check runs.
+func narrowDuringCheck(rails string) func(t *testing.T, f *deliverFixture) {
+	return func(t *testing.T, f *deliverFixture) {
+		f.check = func(string) int {
+			f.publish(t, "", rails)
+			return 0
+		}
+	}
+}
+
 func TestAutomaticDelivery(t *testing.T) {
 	t.Parallel()
 	const integrate = `"git":{"integrate":{"into":["develop"],"method":"squash"}}`
@@ -429,6 +439,8 @@ func TestAutomaticDelivery(t *testing.T) {
 				return 0
 			}
 		}},
+		{name: "target protected during the check", rails: integrate, state: client.IntegrationFailed, before: narrowDuringCheck(`"git":{"protected_branches":["develop"]}`)},
+		{name: "rule removed during the check", rails: integrate, state: client.IntegrationFailed, before: narrowDuringCheck("")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
