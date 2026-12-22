@@ -322,7 +322,13 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := s.hub.ResumeRecovery(r.Context(), force == "true")
-	respond(w, client.ResumeResult{Resumed: err == nil}, err)
+	result := client.ResumeResult{Resumed: err == nil}
+	if err == nil {
+		var status storage.HubStatus
+		status, err = s.reader.HubStatus(r.Context())
+		result.Held = wireHeld(status.Held)
+	}
+	respond(w, result, err)
 }
 
 func (s *server) handleAutonomyPause(w http.ResponseWriter, r *http.Request) {

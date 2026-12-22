@@ -181,9 +181,9 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if err := s.Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
-	next, err := s.Claim(ctx)
-	if err != nil || next.ID != second.ID {
-		t.Fatalf("claim after resume = %+v, %v", next, err)
+	// Resuming releases no project: the interruption still holds its own.
+	if task, err := s.Claim(ctx); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("claim of a held project after resume = %+v, %v", task, err)
 	}
 	events, err := s.Events(ctx, first.ID)
 	if err != nil || len(events) != 7 {
@@ -191,6 +191,13 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	}
 	if events[2].Kind != "step_completed" || events[2].Step != 0 || string(events[2].Data) != `{"artifact":"one"}` {
 		t.Fatalf("unexpected step event %+v", events[2])
+	}
+	if _, err := s.Reconcile(ctx, first.ID, "discard", nil); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.Claim(ctx)
+	if err != nil || next.ID != second.ID {
+		t.Fatalf("claim after reconcile = %+v, %v", next, err)
 	}
 }
 

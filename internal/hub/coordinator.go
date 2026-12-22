@@ -115,11 +115,11 @@ func (h *Hub) wakeCoordinator(ctx context.Context, w storage.WaitingTask, now ti
 // finished attempt, then ends the task.
 func (h *Hub) endWaiting(ctx context.Context, task tasks.Task, cfg workflows.Catalog, status tasks.Status, cause error) error {
 	root := cfg.Projects[task.Project].Root
-	status, reason, delivery := h.settle(task, root, status, cause)
+	status, reason, delivery, hold := h.settle(task, root, status, cause)
 	if status == tasks.Succeeded {
 		h.holdDelivery(task, root)
 	}
-	if err := h.db.EndWaiting(ctx, task.ID, status, reason, delivery); err != nil {
+	if err := h.db.EndWaiting(ctx, task.ID, status, reason, delivery, hold); err != nil {
 		h.pending.end(task.ID)
 		return err
 	}

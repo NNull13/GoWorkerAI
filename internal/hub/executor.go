@@ -1032,21 +1032,34 @@ func revisionPrompt(original, feedback string) string {
 }
 
 func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cause error, usage ...storage.StepUsage) {
-	status, reason, delivery := h.settle(task, project, status, cause)
+	status, reason, delivery, hold := h.settle(task, project, status, cause)
 	if status == tasks.Succeeded {
 		h.holdDelivery(task, project)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
-	if err := h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...); err != nil {
+	var err error
+	if status == tasks.Interrupted {
+		err = h.db.Interrupt(ctx, task.ID, task.AttemptID, reason, delivery, hold, usage...)
+	} else {
+		err = h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...)
+	}
+	if err != nil {
 		log.Printf("finish task %s: %v", task.ID, err)
 	}
 }
 
 // settle delivers a succeeding task's workspace and removes the workspace
-// unless the task is interrupted. It returns the final status and reason.
-func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause error) (tasks.Status, string, tasks.Delivery) {
+// unless the task is interrupted. It returns the final status and reason,
+// and the hold of an interruption: a failed delivery, evidence capture or
+// cleanup of this task holds only its project, while an interruption it was
+// given, such as an unverified process termination, holds every project.
+func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause error) (tasks.Status, string, tasks.Delivery, storage.Hold) {
 	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	hold := storage.HoldAll
+	if status != tasks.Interrupted {
+		hold = storage.HoldProject
+	}
 	var delivery tasks.Delivery
 	if status == tasks.Succeeded {
 		var err error
@@ -1076,7 +1089,7 @@ func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause
 	if cause != nil {
 		reason = cause.Error()
 	}
-	return status, reason, delivery
+	return status, reason, delivery, hold
 }
 
 func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {

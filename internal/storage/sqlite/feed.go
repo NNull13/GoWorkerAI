@@ -80,11 +80,12 @@ func (s *Store) Deliveries(ctx context.Context) (map[string]tasks.Event, error) 
 // HubStatus reads queue and dispatch state in one SQLite snapshot.
 // ActiveTasks lists slot holders in ascending slot order and is never nil.
 // ActiveTask is the legacy single-task projection: the first slot holder,
-// otherwise the oldest awaiting-approval or ready task.
+// otherwise the oldest awaiting-approval or ready task. Held is sorted by
+// project and never nil.
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
 	var activeTask sql.NullInt64
-	var holders, pause string
+	var holders, pause, held string
 	var autonomy bool
 	var by, reason string
 	err := s.readDB.QueryRowContext(ctx, `SELECT paused,
@@ -96,9 +97,12 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		max_slots,
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), active_revision_id,
 		CASE WHEN paused THEN COALESCE((SELECT data FROM events WHERE kind = 'hub_paused' ORDER BY seq DESC LIMIT 1), '{}') ELSE '{}' END,
-		autonomy_paused, autonomy_by, autonomy_why
+		autonomy_paused, autonomy_by, autonomy_why,
+		(SELECT COALESCE(json_group_array(json_object('project', project, 'id', id)), '[]') FROM (
+			SELECT project, id FROM tasks INDEXED BY tasks_unreconciled
+			WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY project, id))
 		FROM hub_state`).Scan(&status.Paused, &activeTask, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
-		&autonomy, &by, &reason)
+		&autonomy, &by, &reason, &held)
 	if err != nil {
 		return status, err
 	}
@@ -121,6 +125,21 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	if activeTask.Valid {
 		formatted := formatID(taskPrefix, activeTask.Int64)
 		status.ActiveTask = &formatted
+	}
+	var interrupted []struct {
+		Project string
+		ID      int64
+	}
+	if err := json.Unmarshal([]byte(held), &interrupted); err != nil {
+		return status, fmt.Errorf("decode held projects: %w", err)
+	}
+	status.Held = []storage.HeldProject{}
+	for _, task := range interrupted {
+		if n := len(status.Held); n == 0 || status.Held[n-1].Project != task.Project {
+			status.Held = append(status.Held, storage.HeldProject{Project: task.Project})
+		}
+		last := &status.Held[len(status.Held)-1]
+		last.Tasks = append(last.Tasks, formatID(taskPrefix, task.ID))
 	}
 	return status, nil
 }

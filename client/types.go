@@ -256,6 +256,18 @@ type HubStatus struct {
 	Revision    *string  `json:"revision"`
 	// AutonomyPaused is set while the autonomy kill switch is on.
 	AutonomyPaused *Autonomy `json:"autonomy_paused,omitempty"`
+	// Held lists the projects whose queued tasks wait for their interrupted
+	// tasks to be reconciled. Other projects go on unless Paused is set.
+	Held []HeldProject `json:"held"`
+}
+
+// HeldProject is a project whose queued tasks are not started until each of
+// Tasks, its unreconciled interrupted tasks, is reconciled. NextActions
+// inspect and reconcile the oldest one.
+type HeldProject struct {
+	Project     string   `json:"project"`
+	Tasks       []string `json:"tasks"`
+	NextActions []string `json:"next_actions"`
 }
 
 // Autonomy says who paused autonomy and why.
@@ -344,9 +356,11 @@ type PauseResult struct {
 	Paused bool `json:"paused"`
 }
 
-// ResumeResult reports whether the daemon resumed.
+// ResumeResult reports whether the daemon resumed. Held lists the projects
+// that stay held after it, since resuming releases none.
 type ResumeResult struct {
-	Resumed bool `json:"resumed"`
+	Resumed bool          `json:"resumed"`
+	Held    []HeldProject `json:"held,omitempty"`
 }
 
 // ErrorResponse is the JSON body returned when an endpoint fails.

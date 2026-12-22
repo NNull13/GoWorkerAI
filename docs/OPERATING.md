@@ -36,11 +36,12 @@ By default a project has one unfinished task at a time and the daemon runs one t
 | `config_changed` | A published configuration changed the authority of the next step. | `goworker repin TASK` to continue under the active configuration, or `goworker cancel TASK`. |
 | `budget` | A daily budget is spent. It resumes the next day. | Wait, or `goworker cancel TASK`. |
 
-Other inbox kinds: `failure` (`failed` or `interrupted`): read `goworker report TASK` and `goworker logs TASK`, then `goworker resubmit TASK` or `goworker handle TASK --note "..."`; for `interrupted` also `goworker recover show TASK`. `delivery`: a delivery that failed on a conflict or a check: fix it and repeat `goworker deliver TASK`, or dismiss it with `goworker handle`. `autonomy_paused`: `goworker autonomy resume`.
+Other inbox kinds: `failure` (`failed` or `interrupted`): read `goworker report TASK` and `goworker logs TASK`, then `goworker resubmit TASK` or `goworker handle TASK --note "..."`; for `interrupted` also `goworker recover show TASK`. An interrupted task that is not yet recovered holds its project: its item names the project in `holds` and stays listed even if handled, and its actions are `goworker recover show`, `retry`, `keep` and `discard`, which release the project. `delivery`: a delivery that failed on a conflict or a check: fix it and repeat `goworker deliver TASK`, or dismiss it with `goworker handle`. `autonomy_paused`: `goworker autonomy resume`.
 
 ## Brakes
 
-- `goworker pause [--reason TEXT]` stops the daemon from starting new work. Running tasks finish. `goworker resume` lifts it. After an unexpected stop, `resume` refuses while a task is `interrupted` and unreconciled: run `goworker recover show TASK`, then `recover discard`, `keep` or `retry`.
+- `goworker pause [--reason TEXT]` stops the daemon from starting new work. Running tasks finish. `goworker resume` lifts it. After an unexpected stop, or when a process could not be stopped for sure, `resume` refuses while that task is `interrupted` and unreconciled: run `goworker recover show TASK`, then `recover discard`, `keep` or `retry`.
+- A failed delivery or workspace cleanup of one task holds only its project: other projects keep running, and the project's queued tasks wait until you recover the task. `goworker status` lists held projects in `held` with the commands, and the desktop names them. `resume` does not release a held project; its answer lists the ones still held.
 - `goworker autonomy pause` is the kill switch for unattended work: no automatic approvals, coordinator wakes, trigger admissions, automatic deliveries, or child tasks launched by a running coordinator (`task.submit` is refused with `AUTONOMY_PAUSED`) until `goworker autonomy resume`. Your own commands keep working.
 - `goworker cancel TASK` cancels one task. `goworker cancel TASK --tree` cancels it and every task it launched, and prints their IDs.
 

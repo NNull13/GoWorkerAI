@@ -21,7 +21,17 @@ func wireHub(value storage.HubStatus) client.HubStatus {
 	if a := value.AutonomyPaused; a != nil {
 		status.AutonomyPaused = &client.Autonomy{By: a.By, Why: a.Why}
 	}
+	status.Held = wireHeld(value.Held)
 	return status
+}
+
+// wireHeld maps held projects, never returning nil.
+func wireHeld(held []storage.HeldProject) []client.HeldProject {
+	result := make([]client.HeldProject, len(held))
+	for i, project := range held {
+		result[i] = client.HeldProject{Project: project.Project, Tasks: project.Tasks, NextActions: recoverActions(project.Tasks[0])}
+	}
+	return result
 }
 
 func wireTask(value tasks.Task) client.Task {

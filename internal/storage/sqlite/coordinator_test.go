@@ -167,7 +167,7 @@ func TestEndWaitingAndMailboxOfFinishedParents(t *testing.T) {
 	parent := submitProjectTask(t, s, revision, "repo")
 	run := claimID(t, s, parent.ID)
 	child := submitChild(t, s, revision, parent, "one")
-	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}); !errors.Is(err, storage.ErrConflict) {
+	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}, storage.HoldAll); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("end a running task = %v", err)
 	}
 	if err := s.Park(ctx, parent.ID, run.AttemptID, json.RawMessage(`not json`)); err == nil {
@@ -199,10 +199,10 @@ func TestEndWaitingAndMailboxOfFinishedParents(t *testing.T) {
 		t.Fatalf("mailbox = %+v", entries)
 	}
 	child = submitChild(t, s, revision, parent, "three")
-	if err := s.EndWaiting(ctx, parent.ID, tasks.Ready, "", tasks.Delivery{}); !errors.Is(err, storage.ErrConflict) {
+	if err := s.EndWaiting(ctx, parent.ID, tasks.Ready, "", tasks.Delivery{}, storage.HoldAll); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("end as ready = %v", err)
 	}
-	if err := s.EndWaiting(ctx, parent.ID, tasks.Failed, "workspace_lost", tasks.Delivery{}); err != nil {
+	if err := s.EndWaiting(ctx, parent.ID, tasks.Failed, "workspace_lost", tasks.Delivery{}, storage.HoldAll); err != nil {
 		t.Fatal(err)
 	}
 	if got := assertStatus(t, s, parent.ID, tasks.Failed); got.Reason != "workspace_lost" {
@@ -356,14 +356,14 @@ func TestEndWaitingRefusesAnIdleEndWithNews(t *testing.T) {
 	if err := s.Park(ctx, parent.ID, run.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}); !errors.Is(err, storage.ErrConflict) {
+	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}, storage.HoldAll); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("idle end with an open child = %v", err)
 	}
 	claimed := claimID(t, s, child.ID)
 	if err := s.Finish(ctx, claimed.ID, claimed.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}); !errors.Is(err, storage.ErrConflict) {
+	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}, storage.HoldAll); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("idle end with an unread mailbox entry = %v", err)
 	}
 	assertStatus(t, s, parent.ID, tasks.Waiting)
@@ -378,7 +378,7 @@ func TestEndWaitingRefusesAnIdleEndWithNews(t *testing.T) {
 	if err := s.Park(ctx, parent.ID, rerun.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+	if err := s.EndWaiting(ctx, parent.ID, tasks.Succeeded, "", tasks.Delivery{}, storage.HoldAll); err != nil {
 		t.Fatalf("idle end after the mailbox was read = %v", err)
 	}
 	assertStatus(t, s, parent.ID, tasks.Succeeded)

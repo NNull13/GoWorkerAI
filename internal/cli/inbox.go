@@ -77,6 +77,9 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		line += "  (" + item.Reason + ")"
 	}
 	_, _ = fmt.Fprintln(w, line)
+	if item.Holds != "" {
+		_, _ = fmt.Fprintf(w, "  project %s is held: its queued tasks wait until this task is recovered\n", item.Holds)
+	}
 	if item.Verdict != "" {
 		var review strings.Builder
 		review.WriteString("  reviewer verdict: ")

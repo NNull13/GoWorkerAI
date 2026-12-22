@@ -86,6 +86,7 @@ BRAKES
   goworker pause --reason "why" stops new work; running tasks finish.
   goworker resume lifts it. After an unexpected stop, resume refuses while a task is
   interrupted: goworker recover show TASK, then recover discard, keep or retry.
+  A failed delivery or cleanup holds only its project until recovered; see held in status.
   goworker autonomy pause stops automatic approvals, coordinator wakes, trigger
   admissions, automatic deliveries and child tasks launched through task.submit
   (refused with AUTONOMY_PAUSED: return next: wait) until goworker autonomy resume.

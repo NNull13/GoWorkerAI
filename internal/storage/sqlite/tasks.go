@@ -305,7 +305,8 @@ func (s *Store) ListPage(ctx context.Context, limit int, before string) (storage
 
 // Claim opens an attempt for the next task if a slot in 1..max_slots is free:
 // the oldest eligible ready or queued task outside the local worker set. A
-// queued task waits while a coordinator of its project has a due wake.
+// queued task waits while a coordinator of its project has a due wake or an
+// interrupted task of its project is unreconciled.
 func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, error) {
 	var task tasks.Task
 	var exclude string
@@ -345,7 +346,10 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1)
 				-- While autonomy is paused no wake comes, so a due one holds nothing.
 				AND ((SELECT autonomy_paused FROM hub_state) OR NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting
-					WHERE due.status = 'waiting' AND due.reason = ? AND due.project = t.project)))
+					WHERE due.status = 'waiting' AND due.reason = ? AND due.project = t.project))
+				-- An unreconciled interruption holds its project.
+				AND NOT EXISTS (SELECT 1 FROM tasks held INDEXED BY tasks_unreconciled
+					WHERE held.status = 'interrupted' AND held.reconciled_at IS NULL AND held.project = t.project))
 			ORDER BY t.id LIMIT 1`, append(args, storage.WakeDue)...))
 		if err != nil {
 			return err
@@ -472,11 +476,25 @@ func reworkRound(ctx context.Context, tx *sql.Tx, task tasks.Task, rework storag
 }
 
 // Finish closes an attempt after the caller reconciles the process and workspace.
+// An interrupted status holds every project, as Interrupt with HoldAll does.
 // Any usage entries are written in the same transaction.
 func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...storage.StepUsage) error {
 	if !status.Terminal() {
 		return fmt.Errorf("%w: %s is not terminal", storage.ErrConflict, status)
 	}
+	return s.closeOwned(ctx, id, attempt, status, reason, delivery, storage.HoldAll, usage)
+}
+
+// Interrupt closes an attempt as interrupted and records hold on its
+// interrupted event. Any usage entries are written in the same transaction.
+func (s *Store) Interrupt(ctx context.Context, id, attempt, reason string, delivery tasks.Delivery, hold storage.Hold, usage ...storage.StepUsage) error {
+	if hold != storage.HoldAll && hold != storage.HoldProject {
+		return fmt.Errorf("%w: unknown hold %q", storage.ErrConflict, hold)
+	}
+	return s.closeOwned(ctx, id, attempt, tasks.Interrupted, reason, delivery, hold, usage)
+}
+
+func (s *Store) closeOwned(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, hold storage.Hold, usage []storage.StepUsage) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -499,11 +517,14 @@ func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Sta
 				return err
 			}
 		}
-		return s.finish(ctx, tx, task, attemptNum, status, reason, delivery)
+		return s.finish(ctx, tx, task, attemptNum, status, reason, delivery, hold)
 	})
 }
 
-func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attemptNum int64, status tasks.Status, reason string, delivery tasks.Delivery) error {
+// finish ends task with status. hold applies only to an interrupted status:
+// the project of an unreconciled interrupted task is held in Claim, and
+// HoldAll also pauses dispatch.
+func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attemptNum int64, status tasks.Status, reason string, delivery tasks.Delivery, hold storage.Hold) error {
 	now := s.nowMillis()
 	if attemptNum > 0 {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM slots WHERE task_id = ?", task.Seq); err != nil {
@@ -520,7 +541,11 @@ func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attempt
 		WHERE id = ?`, status, reason, delivery.Branch, delivery.Commit, now, task.Seq); err != nil {
 		return err
 	}
+	fields := map[string]string{"reason": reason}
 	if status == tasks.Interrupted {
+		fields["hold"] = string(hold)
+	}
+	if status == tasks.Interrupted && hold == storage.HoldAll {
 		if _, err := tx.ExecContext(ctx, "UPDATE hub_state SET paused = 1, updated_at = ?", now); err != nil {
 			return err
 		}
@@ -528,7 +553,6 @@ func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attempt
 			return err
 		}
 	}
-	fields := map[string]string{"reason": reason}
 	if attemptNum > 0 {
 		fields["attempt_id"] = formatID(attemptPrefix, attemptNum)
 	}
@@ -571,7 +595,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 		}
 		switch task.Status {
 		case tasks.Queued, tasks.Ready, tasks.Paused, tasks.Waiting:
-			return s.finish(ctx, tx, task, 0, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
+			return s.finish(ctx, tx, task, 0, tasks.Cancelled, "cancel_requested", tasks.Delivery{}, storage.HoldAll)
 		case tasks.AwaitingApproval:
 			approval, err := pendingApproval(ctx, tx, taskNum)
 			if err != nil {
@@ -644,7 +668,7 @@ func (s *Store) Recover(ctx context.Context) error {
 			if err != nil {
 				return false, fmt.Errorf("orphaned task %s has no valid lease: %w", task.ID, err)
 			}
-			if err := s.finish(ctx, tx, task, attemptNum, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{}); err != nil {
+			if err := s.finish(ctx, tx, task, attemptNum, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{}, storage.HoldAll); err != nil {
 				return false, err
 			}
 		}

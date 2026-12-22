@@ -1,9 +1,14 @@
 "use strict";
 
+// The banner shows while the hub is paused with interrupted tasks, or while an interrupted task holds
+// its project; then only that project waits and the others keep running.
 function renderRecoveryBanner(snapshot) {
   const banner = $("recovery-banner");
-  const interrupted = snapshot.tasks.filter((item) => item.status === "interrupted");
-  const show = Boolean(snapshot.hub.paused && interrupted.length > 0);
+  const paused = Boolean(snapshot.hub.paused);
+  const held = snapshot.hub.held || [];
+  const holds = new Map(held.flatMap((project) => project.tasks.map((id) => [id, project.project])));
+  const interrupted = snapshot.tasks.filter((item) => item.status === "interrupted" && (paused || holds.has(item.id)));
+  const show = interrupted.length > 0;
   banner.hidden = !show;
   if (!show) {
     pendingRecoveryConfirm = null;
@@ -12,6 +17,8 @@ function renderRecoveryBanner(snapshot) {
     return;
   }
   const key = JSON.stringify([
+    paused,
+    held,
     interrupted.map((item) => item.id),
     pendingRecoveryConfirm,
     pendingForceConfirm,
@@ -19,6 +26,18 @@ function renderRecoveryBanner(snapshot) {
   ]);
   if (key === recoveryKey) return;
   recoveryKey = key;
+
+  for (const [id, textKey] of [["recovery-title", paused ? "recovery.title" : "recovery.held_title"],
+    ["recovery-subtitle", paused ? "recovery.subtitle" : "recovery.held_subtitle"]]) {
+    $(id).dataset.i18n = textKey;
+    $(id).textContent = t(textKey);
+  }
+  $("recovery-hub-actions").hidden = !paused;
+  $("recovery-held").replaceChildren(...held.map((project) => {
+    const line = element("li", "", t("recovery.held_project", { project: project.project }));
+    line.append(" ", element("code", "", project.next_actions[1]));
+    return line;
+  }));
 
   $("recovery-resume-button").onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
   $("recovery-force-button").onclick = () => {
@@ -52,6 +71,7 @@ function renderRecoveryBanner(snapshot) {
     const row = element("li", "recovery-item");
     const info = element("div", "recovery-item-info");
     info.append(element("code", "", item.id), element("span", "", taskTitle(item)));
+    if (holds.has(item.id)) info.append(element("span", "recovery-holds", t("recovery.holds", { project: holds.get(item.id) })));
     if (item.reason) info.append(element("span", "recovery-reason", item.reason));
     const actions = element("div", "recovery-item-actions");
     const discardBtn = element("button", "action-button action-danger", t("recovery.discard"));

@@ -829,10 +829,15 @@ func TestCLIWatchErrorExits(t *testing.T) {
 			t.Fatalf("watch did not explain interruption: %q", stderr)
 		}
 
-		if !cliJSON[client.ResumeResult](t, append(state, "resume", "--force")...).Resumed {
-			t.Fatal("resume did not report success")
+		// Resuming releases no held project; recovering the task does.
+		resumed := cliJSON[client.ResumeResult](t, append(state, "resume")...)
+		if !resumed.Resumed || len(resumed.Held) != 1 || resumed.Held[0].Project != task.Project {
+			t.Fatalf("resume = %+v, want the project still held", resumed)
 		}
-		next := d.submit(t, "after-resume", "Show that dispatch resumed")
+		if !cliJSON[client.RecoveryResult](t, append(state, "recover", "discard", task.ID)...).Accepted {
+			t.Fatal("recover discard did not report acceptance")
+		}
+		next := d.submit(t, "after-recover", "Show that the project is released")
 		d.awaitTask(t, next.ID, client.TaskAwaitingApproval)
 	})
 }

@@ -348,5 +348,5 @@ func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, ap
 		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = step + 1, provider_session = NULL, revise_session = NULL WHERE id = ?", task.Seq)
 		return err
 	}
-	return s.finish(ctx, tx, task, 0, status, reason, tasks.Delivery{})
+	return s.finish(ctx, tx, task, 0, status, reason, tasks.Delivery{}, storage.HoldAll)
 }

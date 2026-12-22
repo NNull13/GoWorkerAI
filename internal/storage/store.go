@@ -115,7 +115,30 @@ type HubStatus struct {
 	Revision    *string
 	// AutonomyPaused is set while the autonomy kill switch is on.
 	AutonomyPaused *Autonomy
+	// Held lists, by project name, the projects whose queued tasks wait for
+	// a person to reconcile their interrupted tasks. It is never nil.
+	Held []HeldProject
 }
+
+// HeldProject is a project whose queued tasks are not claimed while Tasks,
+// its unreconciled interrupted tasks in ID order, remain.
+type HeldProject struct {
+	Project string
+	Tasks   []string
+}
+
+// Hold says how much dispatch an interrupted task stops until it is
+// reconciled. Every unreconciled interrupted task holds its own project.
+type Hold string
+
+// Holds of an interrupted task.
+const (
+	// HoldAll also pauses dispatch for every project, for an interruption that
+	// may affect work outside its project.
+	HoldAll Hold = "all"
+	// HoldProject holds only the project of the task.
+	HoldProject Hold = "project"
+)
 
 // Token is a scoped operator token given to an external agent. Hash is the hex
 // SHA-256 of its secret, which is stored nowhere but in the token's file.
@@ -322,7 +345,12 @@ type Store interface {
 	// next step, or back to completion.Rework's target with a review_revise
 	// event. It returns ErrReworkLimit, writing nothing, when the rounds are spent.
 	Advance(ctx context.Context, id, attempt string, completion StepCompletion, usage ...StepUsage) error
+	// Finish closes an attempt with a terminal status. An interrupted status
+	// holds as Interrupt with HoldAll does.
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
+	// Interrupt closes an attempt as interrupted with hold recorded on its
+	// interrupted event, so the hold outlives a restart.
+	Interrupt(ctx context.Context, id, attempt, reason string, delivery tasks.Delivery, hold Hold, usage ...StepUsage) error
 	Cancel(ctx context.Context, id string) error
 	// Handle marks a failed, interrupted, or cancelled task handled
 	// with an operator note of 1 to tasks.MaxHandledNoteBytes bytes and records a
@@ -333,7 +361,9 @@ type Store interface {
 	// Pause stops dispatch until Resume and records who paused and why. It is
 	// a no-op while the hub is already paused.
 	Pause(ctx context.Context, source, reason string) error
-	// ResumeRecovery checks reconciliation and resumes dispatch in one transaction.
+	// ResumeRecovery lifts the dispatch pause in one transaction. Unless force
+	// is set it refuses while an interrupted task held with HoldAll is
+	// unreconciled. It releases no held project.
 	ResumeRecovery(ctx context.Context, force bool) error
 	// Reconcile records an action and its reconciliation, optionally admitting a retry atomically.
 	Reconcile(ctx context.Context, id, action string, fields map[string]string) (tasks.Task, error)
@@ -388,9 +418,10 @@ type Store interface {
 	// MailboxRound reads the mailbox entries with a sequence in (after,
 	// through] and the newest entry of each child through that sequence.
 	MailboxRound(ctx context.Context, id string, after, through int64) (MailboxRound, error)
-	// EndWaiting ends a waiting task with a final status. It refuses to end
-	// it as succeeded while children are open or mailbox entries are unread.
-	EndWaiting(ctx context.Context, id string, status tasks.Status, reason string, delivery tasks.Delivery) error
+	// EndWaiting ends a waiting task with a final status, and with hold if it
+	// is interrupted. It refuses to end it as succeeded while children are open
+	// or mailbox entries are unread.
+	EndWaiting(ctx context.Context, id string, status tasks.Status, reason string, delivery tasks.Delivery, hold Hold) error
 	// Queued returns the tasks that have not started yet, oldest first.
 	Queued(ctx context.Context) ([]tasks.Task, error)
 	// DayUsage counts the work since a time; an empty project or workflow

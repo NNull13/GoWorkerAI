@@ -69,6 +69,14 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 		wire[i] = wireTask(task)
 	}
 	superseded := client.Superseded(wire)
+	// An interrupted task that holds its project stays listed, even if handled
+	// or replaced, until it is reconciled.
+	holds := map[string]string{}
+	for _, held := range status.Held {
+		for _, id := range held.Tasks {
+			holds[id] = held.Project
+		}
+	}
 	deliveries, err := s.reader.Deliveries(ctx)
 	if err != nil {
 		return client.Inbox{}, err
@@ -87,6 +95,10 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 			if len(events) > 0 {
 				spent = append(spent, task)
 			}
+		case holds[task.ID] != "":
+			item := inboxItem(client.InboxFailure, task)
+			item.Holds, item.NextActions = holds[task.ID], recoverActions(task.ID)
+			items = append(items, item)
 		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero() && !superseded[task.ID]:
 			item := inboxItem(client.InboxFailure, task)
 			item.NextActions = failureActions(task)
@@ -186,6 +198,12 @@ func shellBranch(name string) string {
 		return name
 	}
 	return "'" + strings.ReplaceAll(name, "'", `'\''`) + "'"
+}
+
+// recoverActions inspect an unreconciled interrupted task and reconcile it,
+// which releases the hold on its project.
+func recoverActions(id string) []string {
+	return []string{"goworker recover show " + id, "goworker recover retry " + id, "goworker recover keep " + id, "goworker recover discard " + id}
 }
 
 func failureActions(task tasks.Task) []string {

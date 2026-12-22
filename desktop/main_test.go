@@ -1717,6 +1717,29 @@ func TestSubtaskHierarchyIsWired(t *testing.T) {
 	}
 }
 
+func TestHeldProjectIsShownAndBilingual(t *testing.T) {
+	html := readFrontend(t, "index.html")
+	for _, id := range []string{"recovery-title", "recovery-subtitle", "recovery-held", "recovery-hub-actions"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html has no #%s", id)
+		}
+	}
+	recovery := readFrontend(t, "app/views/recovery.js")
+	for _, want := range []string{"snapshot.hub.held", "next_actions", `"recovery.held_title"`, `"recovery.held_subtitle"`, `"recovery.held_project"`, `"recovery.holds"`} {
+		if !strings.Contains(recovery, want) {
+			t.Errorf("recovery.js lacks %s", want)
+		}
+	}
+	c := catalogs(t)
+	for _, key := range []string{"recovery.held_title", "recovery.held_subtitle", "recovery.held_project", "recovery.holds"} {
+		for _, lang := range []string{"en", "es"} {
+			if c[lang][key] == "" {
+				t.Errorf("%s catalog lacks %q", lang, key)
+			}
+		}
+	}
+}
+
 func TestHandBrakeIsWiredAndBilingual(t *testing.T) {
 	html := readFrontend(t, "index.html")
 	for _, id := range []string{"hub-toggle-button", "cockpit-hub", "cockpit-hub-button", "cockpit-hub-state", "cancel-mission-button", "mission-confirm", "mission-confirm-list", "mission-confirm-yes", "mission-confirm-no"} {

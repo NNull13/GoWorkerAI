@@ -119,3 +119,59 @@ func TestPauseRecordsWhoAndWhy(t *testing.T) {
 		t.Fatalf("hub_paused events = %d, want 2 (operator, recovery)", paused)
 	}
 }
+
+// TestResumeRecoveryKeepsHeldProjects checks that resuming refuses only an
+// interruption that holds every project and never releases a held project.
+func TestResumeRecoveryKeepsHeldProjects(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// interrupt leaves task, the oldest one of project a, interrupted.
+		interrupt  func(t *testing.T, s *Store, task tasks.Task)
+		force      bool
+		wantErr    error
+		wantPaused bool
+	}{
+		{name: "project hold under an operator pause", interrupt: func(t *testing.T, s *Store, task tasks.Task) {
+			interruptNext(t, s, task.ID, storage.HoldProject)
+			if err := s.Pause(t.Context(), "operator", "lunch"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "unverified process", interrupt: func(t *testing.T, s *Store, task tasks.Task) {
+			interruptNext(t, s, task.ID, storage.HoldAll)
+		}, wantErr: storage.ErrConflict, wantPaused: true},
+		{name: "unexpected stop", interrupt: func(t *testing.T, s *Store, task tasks.Task) {
+			claimID(t, s, task.ID)
+			if err := s.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: storage.ErrConflict, wantPaused: true},
+		{name: "forced over an unexpected stop", interrupt: func(t *testing.T, s *Store, task tasks.Task) {
+			claimID(t, s, task.ID)
+			if err := s.Recover(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}, force: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s, submitted := heldStore(t, ":memory:", "a", "a", "b")
+			tt.interrupt(t, s, submitted[0])
+			if err := s.ResumeRecovery(t.Context(), tt.force); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("resume = %v, want %v", err, tt.wantErr)
+			}
+			assertHeld(t, s, "a", submitted[0].ID)
+			if tt.wantPaused {
+				if _, err := s.Claim(t.Context()); !errors.Is(err, storage.ErrPaused) {
+					t.Fatalf("claim after a refused resume = %v", err)
+				}
+				return
+			}
+			claimID(t, s, submitted[2].ID)
+			if task, err := s.Claim(t.Context()); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("claim in a held project after resume = %+v, %v", task, err)
+			}
+		})
+	}
+}

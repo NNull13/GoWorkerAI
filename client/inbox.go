@@ -54,6 +54,9 @@ type InboxItem struct {
 	Conflicts []string `json:"conflicts,omitempty"`
 	// ResumeAt is when a task paused for a provider limit is queued again.
 	ResumeAt *time.Time `json:"resume_at,omitempty"`
+	// Holds names the project whose queued tasks wait until this interrupted
+	// task is reconciled.
+	Holds string `json:"holds,omitempty"`
 	// NextActions are the exact goworker commands that resolve the item.
 	NextActions []string `json:"next_actions"`
 }

@@ -407,10 +407,10 @@ func (s *Store) Wake(ctx context.Context, id string, throughSeq int64, limit int
 	return err
 }
 
-// EndWaiting ends a waiting task with a final status and optional delivery.
-// It refuses to end a task as succeeded while it has open children or unread
-// mailbox entries.
-func (s *Store) EndWaiting(ctx context.Context, id string, status tasks.Status, reason string, delivery tasks.Delivery) error {
+// EndWaiting ends a waiting task with a final status and optional delivery,
+// and with hold if it is interrupted. It refuses to end a task as succeeded
+// while it has open children or unread mailbox entries.
+func (s *Store) EndWaiting(ctx context.Context, id string, status tasks.Status, reason string, delivery tasks.Delivery, hold storage.Hold) error {
 	if !tasks.CanTransition(tasks.Waiting, status) || !status.Terminal() {
 		return fmt.Errorf("%w: a waiting task cannot end as %s", storage.ErrConflict, status)
 	}
@@ -436,6 +436,6 @@ func (s *Store) EndWaiting(ctx context.Context, id string, status tasks.Status, 
 				return fmt.Errorf("%w: task %s has open children or unread mailbox entries", storage.ErrConflict, id)
 			}
 		}
-		return s.finish(ctx, tx, task, 0, status, reason, delivery)
+		return s.finish(ctx, tx, task, 0, status, reason, delivery, hold)
 	})
 }

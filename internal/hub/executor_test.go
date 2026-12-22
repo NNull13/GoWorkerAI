@@ -20,6 +20,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
 
 type funcAgent func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error)
@@ -237,6 +238,74 @@ func TestDeliverySubject(t *testing.T) {
 			task := tasks.Task{ID: "t_0001", Workflow: "demo", Inputs: json.RawMessage(tt.inputs)}
 			if got := deliverySubject(task); got != tt.want {
 				t.Fatalf("deliverySubject = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+type failingRemoveWorkspace struct {
+	workspaces.Workspace
+	err error
+}
+
+func (w failingRemoveWorkspace) Remove(context.Context, string, string) error { return w.err }
+
+// TestCompleteHoldsByCause checks that a cleanup failure of one task holds
+// only its project, while an unverified process termination pauses all.
+func TestCompleteHoldsByCause(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		status     tasks.Status
+		cause      error
+		removeErr  error
+		wantPaused bool
+	}{
+		{name: "failed workspace cleanup", status: tasks.Cancelled, removeErr: errors.New("name already taken")},
+		{name: "unverified process termination", status: tasks.Interrupted, cause: fmt.Errorf("kill: %w", agents.ErrUncertain), wantPaused: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			db, err := sqlite.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			submitted := map[string]string{}
+			for _, project := range []string{"repo", "repo", "other"} {
+				task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: project, Signature: testSignature})
+				if err != nil {
+					t.Fatal(err)
+				}
+				submitted[task.ID] = project
+			}
+			task, err := db.Claim(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := New(Deps{Store: db, Workspace: failingRemoveWorkspace{err: tt.removeErr}, StateDir: t.TempDir()})
+			h.complete(task, "project", tt.status, tt.cause)
+			if got, err := db.Get(ctx, task.ID); err != nil || got.Status != tasks.Interrupted {
+				t.Fatalf("completed task = %+v, %v", got, err)
+			}
+			status, err := db.HubStatus(ctx)
+			if err != nil || status.Paused != tt.wantPaused || len(status.Held) != 1 || status.Held[0].Project != "repo" {
+				t.Fatalf("hub status = %+v, %v", status, err)
+			}
+			next, err := db.Claim(ctx)
+			if tt.wantPaused {
+				if !errors.Is(err, storage.ErrPaused) {
+					t.Fatalf("claim while paused = %+v, %v", next, err)
+				}
+				return
+			}
+			if err != nil || submitted[next.ID] != "other" {
+				t.Fatalf("claim beside a held project = %+v, %v", next, err)
 			}
 		})
 	}

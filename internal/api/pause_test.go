@@ -84,3 +84,49 @@ func TestCancelTreeRoute(t *testing.T) {
 		t.Fatalf("plain cancel of a cancelled task = %d, want 409", got.Code)
 	}
 }
+
+// TestHeldProjectIsShown checks that GET /hub, the inbox and a resume name
+// the project an interrupted task holds and the commands that release it.
+func TestHeldProjectIsShown(t *testing.T) {
+	db := openFeedStore(t)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
+	ctx := t.Context()
+	revision, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Submit(ctx, revision.ID, storage.Request{Project: "repo", Workflow: "test", Signature: testSignature}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Interrupt(ctx, task.ID, task.AttemptID, "deliver: name already taken", tasks.Delivery{}, storage.HoldProject); err != nil {
+		t.Fatal(err)
+	}
+	// Handling records a note but does not reconcile, so the item stays.
+	if err := db.Handle(ctx, task.ID, "seen"); err != nil {
+		t.Fatal(err)
+	}
+	want := []client.HeldProject{{Project: "repo", Tasks: []string{task.ID}, NextActions: []string{
+		"goworker recover show " + task.ID, "goworker recover retry " + task.ID,
+		"goworker recover keep " + task.ID, "goworker recover discard " + task.ID,
+	}}}
+	sameHeld := func(a, b client.HeldProject) bool {
+		return a.Project == b.Project && slices.Equal(a.Tasks, b.Tasks) && slices.Equal(a.NextActions, b.NextActions)
+	}
+	if status := getFeedJSON[client.HubStatus](t, handler, "/hub"); status.Paused || !slices.EqualFunc(status.Held, want, sameHeld) {
+		t.Fatalf("hub status = %+v", status)
+	}
+	inbox := getFeedJSON[client.Inbox](t, handler, "/inbox")
+	if len(inbox.Items) != 1 || inbox.Items[0].TaskID != task.ID || inbox.Items[0].Holds != "repo" ||
+		!slices.Equal(inbox.Items[0].NextActions, want[0].NextActions) {
+		t.Fatalf("inbox = %+v", inbox)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, operatorRequest(http.MethodPost, "/resume", nil))
+	if result := decodeFeedJSON[client.ResumeResult](t, response); !result.Resumed || !slices.EqualFunc(result.Held, want, sameHeld) {
+		t.Fatalf("resume response = %s", response.Body)
+	}
+}

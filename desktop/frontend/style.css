@@ -744,6 +744,8 @@ button:disabled { opacity: .6; cursor: wait; }
 }
 .recovery-header h2 { font-size: 15px; font-weight: 680; color: var(--red); }
 .recovery-subtitle { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.recovery-held { list-style: none; padding: 0; margin-top: 4px; font-size: 12px; }
+.recovery-holds { color: var(--muted); }
 .recovery-hub-actions, .recovery-item-actions, .recovery-confirm {
   display: flex;
   align-items: center;

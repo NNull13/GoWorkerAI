@@ -64,11 +64,16 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 	return replacement, err
 }
 
-// ResumeRecovery guards dispatch against unresolved interruptions in the same transaction.
+// ResumeRecovery guards dispatch against unresolved interruptions in the same
+// transaction. An interruption that holds only its project does not block it,
+// and its project stays held.
 func (s *Store) ResumeRecovery(ctx context.Context, force bool) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		var taskNum int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY id LIMIT 1`).Scan(&taskNum)
+		err := tx.QueryRowContext(ctx, `SELECT t.id FROM tasks t INDEXED BY tasks_unreconciled
+			WHERE t.status = 'interrupted' AND t.reconciled_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = ? AND json_extract(e.data, '$.hold') = ?)
+			ORDER BY t.id LIMIT 1`, tasks.EventKind(tasks.Interrupted), storage.HoldProject).Scan(&taskNum)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

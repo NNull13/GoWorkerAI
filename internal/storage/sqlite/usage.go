@@ -187,7 +187,7 @@ func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time
 			return err
 		}
 		if task.Status == tasks.Cancelling {
-			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
+			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{}, storage.HoldAll)
 		}
 		now := s.nowMillis()
 		var resumeMillis sql.NullInt64

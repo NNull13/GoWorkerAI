@@ -3,6 +3,7 @@ package sqlite
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -530,5 +531,152 @@ func TestListPage(t *testing.T) {
 				t.Fatalf("error = %v, want not found", err)
 			}
 		})
+	}
+}
+
+// heldStore opens a store at path whose projects a and b take two tasks each
+// and submits one task per project, in order.
+func heldStore(t *testing.T, path string, projects ...string) (*Store, []tasks.Task) {
+	t.Helper()
+	s := openTestStore(t, path)
+	revision, err := s.Publish(t.Context(), "none", []byte(`{}`), storage.DispatchLimits{MaxSlots: 3, MaxParallel: map[string]int{"a": 2, "b": 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted := make([]tasks.Task, len(projects))
+	for i, project := range projects {
+		submitted[i] = submitProjectTask(t, s, revision, project)
+	}
+	return s, submitted
+}
+
+// interruptNext claims want and interrupts it with hold.
+func interruptNext(t *testing.T, s *Store, want string, hold storage.Hold) {
+	t.Helper()
+	task := claimID(t, s, want)
+	if err := s.Interrupt(t.Context(), task.ID, task.AttemptID, "cleanup workspace: name already taken", tasks.Delivery{}, hold); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertHeld checks that only project is held, by the interrupted tasks want.
+func assertHeld(t *testing.T, s *Store, project string, want ...string) {
+	t.Helper()
+	status, err := s.HubStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project == "" {
+		if len(status.Held) != 0 {
+			t.Fatalf("held = %+v, want none", status.Held)
+		}
+		return
+	}
+	if len(status.Held) != 1 || status.Held[0].Project != project || !slices.Equal(status.Held[0].Tasks, want) {
+		t.Fatalf("held = %+v, want %s by %v", status.Held, project, want)
+	}
+}
+
+func TestInterruptHoldsByScope(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		hold       storage.Hold
+		wantPaused bool
+	}{
+		{name: "project", hold: storage.HoldProject},
+		{name: "all", hold: storage.HoldAll, wantPaused: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s, submitted := heldStore(t, ":memory:", "a", "a", "b")
+			interruptNext(t, s, submitted[0].ID, tt.hold)
+			assertHeld(t, s, "a", submitted[0].ID)
+			events, err := s.Events(t.Context(), submitted[0].ID, tasks.EventKind(tasks.Interrupted))
+			if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"hold":"`+string(tt.hold)+`"`) {
+				t.Fatalf("interrupted events = %+v, %v", events, err)
+			}
+			status, err := s.HubStatus(t.Context())
+			if err != nil || status.Paused != tt.wantPaused {
+				t.Fatalf("hub status = %+v, %v", status, err)
+			}
+			if tt.wantPaused {
+				if _, err := s.Claim(t.Context()); !errors.Is(err, storage.ErrPaused) {
+					t.Fatalf("claim while paused = %v", err)
+				}
+				return
+			}
+			// The other project goes on; the older task of the held one waits.
+			claimID(t, s, submitted[2].ID)
+			if task, err := s.Claim(t.Context()); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("claim in a held project = %+v, %v", task, err)
+			}
+		})
+	}
+}
+
+func TestInterruptRefusesAnUnknownHold(t *testing.T) {
+	s, submitted := heldStore(t, ":memory:", "a")
+	task := claimID(t, s, submitted[0].ID)
+	if err := s.Interrupt(t.Context(), task.ID, task.AttemptID, "lost", tasks.Delivery{}, "some"); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("interrupt with an unknown hold = %v", err)
+	}
+	assertStatus(t, s, task.ID, tasks.Running)
+}
+
+func TestReconcileReleasesTheHeldProject(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"discard", "keep", "retry"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			s, submitted := heldStore(t, ":memory:", "a", "a")
+			interruptNext(t, s, submitted[0].ID, storage.HoldProject)
+			if _, err := s.Reconcile(t.Context(), submitted[0].ID, action, nil); err != nil {
+				t.Fatal(err)
+			}
+			assertHeld(t, s, "")
+			claimID(t, s, submitted[1].ID)
+		})
+	}
+}
+
+func TestEveryInterruptedTaskOfAProjectHoldsIt(t *testing.T) {
+	s, submitted := heldStore(t, ":memory:", "a", "a", "a")
+	first := claimID(t, s, submitted[0].ID)
+	second := claimID(t, s, submitted[1].ID)
+	for _, task := range []tasks.Task{first, second} {
+		if err := s.Interrupt(t.Context(), task.ID, task.AttemptID, "deliver: name already taken", tasks.Delivery{}, storage.HoldProject); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertHeld(t, s, "a", first.ID, second.ID)
+	if _, err := s.Reconcile(t.Context(), first.ID, "discard", nil); err != nil {
+		t.Fatal(err)
+	}
+	assertHeld(t, s, "a", second.ID)
+	if task, err := s.Claim(t.Context()); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("claim while one interruption remains = %+v, %v", task, err)
+	}
+	if _, err := s.Reconcile(t.Context(), second.ID, "keep", nil); err != nil {
+		t.Fatal(err)
+	}
+	claimID(t, s, submitted[2].ID)
+}
+
+func TestHeldProjectOutlivesARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, submitted := heldStore(t, path, "a", "a", "b")
+	interruptNext(t, s, submitted[0].ID, storage.HoldProject)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTestStore(t, path)
+	if err := reopened.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertHeld(t, reopened, "a", submitted[0].ID)
+	claimID(t, reopened, submitted[2].ID)
+	if task, err := reopened.Claim(t.Context()); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("claim in a held project after a restart = %+v, %v", task, err)
 	}
 }

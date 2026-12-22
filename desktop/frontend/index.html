@@ -45,10 +45,11 @@
         <section id="recovery-banner" class="recovery-banner panel" role="alert" hidden>
           <div class="recovery-header">
             <div>
-              <h2 data-i18n="recovery.title">Hub paused with interrupted tasks</h2>
-              <p class="recovery-subtitle" data-i18n="recovery.subtitle">Resolve each interrupted task before resuming the hub.</p>
+              <h2 id="recovery-title" data-i18n="recovery.title">Hub paused with interrupted tasks</h2>
+              <p id="recovery-subtitle" class="recovery-subtitle" data-i18n="recovery.subtitle">Resolve each interrupted task before resuming the hub.</p>
+              <ul id="recovery-held" class="recovery-held"></ul>
             </div>
-            <div class="recovery-hub-actions">
+            <div id="recovery-hub-actions" class="recovery-hub-actions">
               <button type="button" id="recovery-resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
               <button type="button" id="recovery-force-button" class="action-button action-danger" data-i18n="recovery.force_resume">Force resume</button>
             </div>

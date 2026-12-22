@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,7 +116,7 @@ func TestDaemonCancelKillsStubbornStepAndRunsNext(t *testing.T) {
 	}
 }
 
-func TestDaemonCaptureFailureInterruptsAndPauses(t *testing.T) {
+func TestDaemonCaptureFailureInterruptsAndHoldsProject(t *testing.T) {
 	d := startDaemonTest(t)
 	// A file that nobody may read breaks evidence capture.
 	d.check = []string{"/bin/sh", "-c", "echo secret > unreadable && chmod 000 unreadable"}
@@ -127,17 +128,25 @@ func TestDaemonCaptureFailureInterruptsAndPauses(t *testing.T) {
 	if !strings.Contains(first.Reason, "preserve failed workspace") {
 		t.Fatalf("interrupted reason = %q", first.Reason)
 	}
+	var status client.HubStatus
+	d.call(t, http.MethodGet, "/hub", nil, http.StatusOK, &status)
+	if status.Paused || len(status.Held) != 1 || status.Held[0].Project != first.Project ||
+		!slices.Equal(status.Held[0].Tasks, []string{first.ID}) {
+		t.Fatalf("hub status after a capture failure = %+v", status)
+	}
+	// Resuming releases no held project.
+	d.call(t, http.MethodPost, "/resume?force=true", nil, http.StatusOK, nil)
 	time.Sleep(1500 * time.Millisecond)
 	var task client.Task
 	d.call(t, http.MethodGet, "/tasks/"+second.ID, nil, http.StatusOK, &task)
 	if task.Status != client.TaskQueued {
-		t.Fatalf("task dispatched while the hub is paused: %+v", task)
+		t.Fatalf("task dispatched while its project is held: %+v", task)
 	}
 	if _, err := os.Stat(filepath.Join(d.state, "workspaces", first.ID)); err != nil {
 		t.Fatalf("interrupted workspace was not kept for inspection: %v", err)
 	}
-	// Only the pause held the second task: resuming dispatches it, and it breaks the same way.
-	d.call(t, http.MethodPost, "/resume?force=true", nil, http.StatusOK, nil)
+	// Only the hold kept the second task: recovering the first dispatches it, and it breaks the same way.
+	d.call(t, http.MethodPost, "/tasks/"+first.ID+"/recovery/retry", nil, http.StatusOK, nil)
 	d.awaitTask(t, second.ID, client.TaskInterrupted)
 }
 
