@@ -127,6 +127,10 @@ func operatorTools() []operatorTool {
 	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task or approval ID.")})
 	return []operatorTool{
 		{mcpToolDef{Name: "hub_status", Description: "Hub dispatch state and provider connection and quota state, without probing providers.", InputSchema: objectSchema(nil, map[string]any{})}, opHubStatus},
+		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, tasks paused for quota. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+			return c.Inbox(ctx)
+		}},
+		{mcpToolDef{Name: "next", Description: "The first inbox item, or null when nothing needs the operator.", InputSchema: objectSchema(nil, map[string]any{})}, opNext},
 		{mcpToolDef{Name: "team", Description: "Team roster of the active configuration.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.Team(ctx)
 		}},
@@ -159,7 +163,8 @@ func operatorTools() []operatorTool {
 			return c.ListApprovals(ctx)
 		}},
 		{mcpToolDef{Name: "approval_show", Description: "An approval with its hash and the step evidence it covers (output and report, each cut at 4 KiB).", InputSchema: idSchema}, opApprovalShow},
-		{mcpToolDef{Name: "approval_request_changes", Description: "Ask for changes at an approval gate. Approving or rejecting is human-only.", InputSchema: objectSchema([]string{"id", "hash", "feedback"}, map[string]any{
+		{mcpToolDef{Name: "approval_request_changes", Description: "Ask for changes at an approval gate, by task or by approval id and hash. Approving or rejecting is human-only.", InputSchema: objectSchema([]string{"feedback"}, map[string]any{
+			"task":     typed("string", "Task ID with a pending approval; its current hash is used. Use this or id and hash."),
 			"id":       typed("string", "Approval ID."),
 			"hash":     typed("string", "Full approval hash from approval_show."),
 			"feedback": typed("string", "What to change, at most 8 KiB."),
@@ -384,8 +389,17 @@ func opApprovalShow(ctx context.Context, c *client.Client, raw json.RawMessage) 
 	}, nil
 }
 
+func opNext(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+	inbox, err := c.Inbox(ctx)
+	if err != nil || len(inbox.Items) == 0 {
+		return nil, err
+	}
+	return inbox.Items[0], nil
+}
+
 func opRequestChanges(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
 	var a struct {
+		Task     string `json:"task"`
 		ID       string `json:"id"`
 		Hash     string `json:"hash"`
 		Feedback string `json:"feedback"`
@@ -393,11 +407,23 @@ func opRequestChanges(ctx context.Context, c *client.Client, raw json.RawMessage
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, err
 	}
-	if a.ID == "" || a.Hash == "" || strings.TrimSpace(a.Feedback) == "" {
-		return nil, errors.New("id, hash and feedback are required")
+	byTask := a.Task != ""
+	if byTask == (a.ID != "" || a.Hash != "") || (!byTask && (a.ID == "" || a.Hash == "")) || strings.TrimSpace(a.Feedback) == "" {
+		return nil, errors.New("feedback and either task or both id and hash are required")
 	}
 	if len(a.Feedback) > operatorFeedbackCap {
 		return nil, fmt.Errorf("feedback exceeds %d bytes", operatorFeedbackCap)
+	}
+	if byTask {
+		pending, err := c.ListApprovals(ctx)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(pending, func(p client.Approval) bool { return p.TaskID == a.Task })
+		if i < 0 {
+			return nil, fmt.Errorf("task %s has no pending approval", a.Task)
+		}
+		a.ID, a.Hash = pending[i].ID, pending[i].Hash
 	}
 	return c.Decide(ctx, a.ID, client.DecisionRequest{Decision: client.DecisionRequestChanges, Hash: a.Hash, Feedback: a.Feedback})
 }

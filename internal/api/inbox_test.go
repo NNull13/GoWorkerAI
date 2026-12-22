@@ -1,0 +1,117 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// run submits one task on its own project and claims it.
+	run := func(project, summary string) tasks.Task {
+		inputs := json.RawMessage(`{"summary":"` + summary + `"}`)
+		if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: project, Inputs: inputs, Signature: strings.Repeat("0", 64)}); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := db.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claimed
+	}
+	later := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
+	sooner := later.Add(-time.Hour)
+
+	slow := run("p1", "slow quota")
+	if err := db.PauseQuota(ctx, slow.ID, slow.AttemptID, later, "", "limit"); err != nil {
+		t.Fatal(err)
+	}
+	failed := run("p2", "broken build")
+	if err := db.Finish(ctx, failed.ID, failed.AttemptID, tasks.Failed, "boom", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	handled := run("p3", "already dealt with")
+	if err := db.Finish(ctx, handled.ID, handled.AttemptID, tasks.Failed, "boom", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Handle(ctx, handled.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	soon := run("p4", "soon quota")
+	if err := db.PauseQuota(ctx, soon.ID, soon.AttemptID, sooner, "", "limit"); err != nil {
+		t.Fatal(err)
+	}
+	review := run("p5", "needs review")
+	hash := strings.Repeat("b", 64)
+	if err := db.PauseApproval(ctx, review.ID, review.AttemptID, storage.Gate{Hash: hash, Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour), MaxRevisions: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	var inbox client.Inbox
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &inbox) != nil {
+		t.Fatalf("GET /inbox: %d %s", w.Code, w.Body.String())
+	}
+	order := make([]string, len(inbox.Items))
+	for i, item := range inbox.Items {
+		order[i] = item.Kind + ":" + item.TaskID
+	}
+	want := []string{"approval:" + review.ID, "failure:" + failed.ID, "quota:" + soon.ID, "quota:" + slow.ID}
+	if !slices.Equal(order, want) {
+		t.Fatalf("inbox order = %v, want %v", order, want)
+	}
+	for i, wantActions := range [][]string{
+		{"goworker approve " + review.ID, "goworker request-changes " + review.ID + " --feedback -", `goworker reject ` + review.ID + ` --reason "..."`},
+		{`goworker handle ` + failed.ID + ` --note "..."`, "goworker resubmit " + failed.ID},
+		{"goworker resubmit " + soon.ID + " --cancel"},
+		{"goworker resubmit " + slow.ID + " --cancel"},
+	} {
+		if !slices.Equal(inbox.Items[i].NextActions, wantActions) {
+			t.Errorf("item %d next_actions = %q, want %q", i, inbox.Items[i].NextActions, wantActions)
+		}
+	}
+	approval := inbox.Items[0]
+	if approval.Hash != hash || approval.ApprovalID == "" || approval.Summary != "needs review" || approval.MaxRevisions != 1 {
+		t.Errorf("approval item = %+v", approval)
+	}
+	if got := inbox.Items[2]; got.ResumeAt == nil || !got.ResumeAt.Equal(sooner) {
+		t.Errorf("quota item resume_at = %v, want %v", got.ResumeAt, sooner)
+	}
+}
+
+func TestInboxIsAnEmptyListWhenNothingNeedsTheOperator(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	if strings.TrimSpace(w.Body.String()) != `{"items":[]}` {
+		t.Fatalf("GET /inbox = %d %s", w.Code, w.Body.String())
+	}
+}

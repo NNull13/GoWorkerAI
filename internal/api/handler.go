@@ -43,6 +43,7 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 	operator("POST /config", s.handlePublish)
 	operator("GET /events", s.handleEvents)
 	operator("GET /hub", s.handleHub)
+	operator("GET /inbox", s.handleInbox)
 	operator("GET /providers", s.handleProviders)
 	operator("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.List(r.Context())

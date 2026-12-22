@@ -25,6 +25,8 @@ type operatorFixture struct {
 	bodies    map[string]string
 	status    string
 	tokenPath string
+	// inbox is the body of GET /inbox, and approvals the body of GET /approvals.
+	inbox, approvals string
 }
 
 const fixtureOperatorToken = "fixture-operator-token"
@@ -43,7 +45,7 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s")
-	f := &operatorFixture{bodies: map[string]string{}, status: "running", tokenPath: client.OperatorTokenPath(dir)}
+	f := &operatorFixture{bodies: map[string]string{}, status: "running", tokenPath: client.OperatorTokenPath(dir), inbox: `{"items":[]}`, approvals: `[]`}
 	// Like the daemon, the fixture keeps an operator token next to the socket
 	// and refuses mutations that do not carry it.
 	if err := os.WriteFile(f.tokenPath, []byte(fixtureOperatorToken+"\n"), 0o600); err != nil {
@@ -62,7 +64,7 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 		f.mu.Lock()
 		f.calls = append(f.calls, r.Method+" "+r.URL.RequestURI())
 		f.bodies[r.Method+" "+r.URL.Path] = string(body)
-		status := f.status
+		status, inbox, approvals := f.status, f.inbox, f.approvals
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodGet && r.Header.Get("Authorization") != "Bearer "+fixtureOperatorToken {
@@ -102,7 +104,9 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			}
 			_, _ = w.Write([]byte("[" + strings.Join(evs, ",") + "]"))
 		case "GET /approvals":
-			_, _ = w.Write([]byte(`[]`))
+			_, _ = w.Write([]byte(approvals))
+		case "GET /inbox":
+			_, _ = w.Write([]byte(inbox))
 		case "GET /approvals/ap1":
 			out, _ := json.Marshal(strings.Repeat("o", 5000))
 			_, _ = w.Write([]byte(`{"id":"ap1","task_id":"t_1","attempt_id":"a","step":2,"hash":"H","subject":{"evidence":[{"step":"s","report":"rep","output":` + string(out) + `}]},"state":"pending","expires":"2026-12-21T00:00:00Z"}`))
@@ -176,7 +180,7 @@ func TestOperatorToolsList(t *testing.T) {
 	for _, tool := range list.Result.Tools {
 		got = append(got, tool.Name)
 	}
-	want := "hub_status,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
+	want := "hub_status,inbox,next,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v", got)
 	}
@@ -348,5 +352,47 @@ func TestOperatorTaskWait(t *testing.T) {
 	r = f.call(t, "task_wait", `{"id":"t_run","timeout_seconds":5}`)
 	if r.IsError || !strings.Contains(r.Text, `"changed":true`) || !strings.Contains(r.Text, `"succeeded"`) {
 		t.Fatalf("change path = %+v", r)
+	}
+}
+
+func TestOperatorInboxAndNext(t *testing.T) {
+	f := newOperatorFixture(t)
+	for _, name := range []string{"inbox", "next"} {
+		want := map[string]string{"inbox": `{"items":[]}`, "next": "null"}[name]
+		if r := f.call(t, name, `{}`); r.IsError || r.Text != want {
+			t.Fatalf("empty %s = %+v, want %s", name, r, want)
+		}
+	}
+	f.mu.Lock()
+	f.inbox = `{"items":[{"kind":"approval","task_id":"t_1","next_actions":["goworker approve t_1"]},{"kind":"failure","task_id":"t_2","next_actions":[]}]}`
+	f.mu.Unlock()
+	if r := f.call(t, "inbox", `{}`); r.IsError || !strings.Contains(r.Text, `"t_2"`) {
+		t.Fatalf("inbox = %+v", r)
+	}
+	if r := f.call(t, "next", `{}`); r.IsError || !strings.Contains(r.Text, `"t_1"`) || strings.Contains(r.Text, "t_2") {
+		t.Fatalf("next = %+v", r)
+	}
+}
+
+func TestOperatorRequestChangesByTask(t *testing.T) {
+	f := newOperatorFixture(t)
+	f.mu.Lock()
+	f.approvals = `[{"id":"ap1","task_id":"t_1","hash":"H","state":"pending","expires":"2026-12-21T00:00:00Z"}]`
+	f.mu.Unlock()
+	if r := f.call(t, "approval_request_changes", `{"task":"t_1","feedback":"fix it"}`); r.IsError {
+		t.Fatalf("by task = %+v", r)
+	}
+	if body := f.bodies["POST /approvals/ap1"]; !strings.Contains(body, `"hash":"H"`) || !strings.Contains(body, `"request_changes"`) {
+		t.Fatalf("decision body %s", body)
+	}
+	for name, args := range map[string]string{
+		"no pending approval": `{"task":"t_9","feedback":"x"}`,
+		"task and id":         `{"task":"t_1","id":"ap1","hash":"H","feedback":"x"}`,
+		"neither":             `{"feedback":"x"}`,
+		"blank feedback":      `{"task":"t_1","feedback":" "}`,
+	} {
+		if r := f.call(t, "approval_request_changes", args); !r.IsError {
+			t.Errorf("%s accepted: %+v", name, r)
+		}
 	}
 }

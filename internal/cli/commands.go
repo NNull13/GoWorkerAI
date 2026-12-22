@@ -55,6 +55,8 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 		return decide(ctx, c, args)
 	case "request-changes":
 		return requestChanges(ctx, c, args)
+	case "inbox", "next":
+		return inboxCommand(ctx, c, args, globals)
 	case "recover":
 		return recoverCommand(ctx, c, args[1:])
 	case "usage":
@@ -401,27 +403,37 @@ func printDelivery(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 }
 
+const decideUsage = "usage: goworker approve TASK|APPROVAL [--hash HASH] | reject TASK|APPROVAL --reason REASON"
+
 func decide(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
-		return usage("usage: goworker approve ID --hash HASH | reject ID --reason REASON")
+		return usage(decideUsage)
 	}
 	approve := args[0] == "approve"
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	hash := flags.String("hash", "", "complete subject hash")
+	hash := flags.String("hash", "", "subject hash or a prefix of at least 12 characters")
 	reason := flags.String("reason", "", "decision reason")
-	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (approve && *hash == "") || (!approve && *reason == "") {
-		return usage("usage: goworker approve ID --hash HASH | reject ID --reason REASON")
+	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (!approve && *reason == "") {
+		return usage(decideUsage)
 	}
-	if !approve {
-		approval, err := c.GetApproval(ctx, args[1])
-		if err != nil {
-			return err
+	askUser := approve && *hash == ""
+	if askUser && !promptIsTTY() {
+		return usage("approve needs --hash when input is not a terminal")
+	}
+	approval, err := resolveApproval(ctx, c, args[1])
+	if err != nil {
+		return err
+	}
+	if askUser {
+		if !confirmApproval(approval) {
+			return ExitError{Code: 1, Message: "approval not confirmed"}
 		}
-		*hash = approval.Hash
+	} else if err := checkHash(approval, *hash); err != nil {
+		return err
 	}
-	response, err := c.DecideApproval(ctx, args[1], client.DecideApprovalRequest{
-		Approve: approve, Hash: *hash, Reason: *reason,
+	response, err := c.DecideApproval(ctx, approval.ID, client.DecideApprovalRequest{
+		Approve: approve, Hash: approval.Hash, Reason: *reason,
 	})
 	if err != nil {
 		return err
@@ -429,7 +441,81 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	return printJSON(response)
 }
 
-const requestChangesUsage = "usage: goworker request-changes ID --hash HASH --feedback TEXT | --feedback-file FILE|-"
+// approvalIDPrefix starts every approval ID; any other reference is a task ID.
+const approvalIDPrefix = "ap_"
+
+// minHashPrefix is the shortest subject hash prefix that identifies an approval.
+const minHashPrefix = 12
+
+// resolveApproval finds the approval ref names: an approval ID, or the single
+// pending approval of a task.
+func resolveApproval(ctx context.Context, c *client.Client, ref string) (client.Approval, error) {
+	if strings.HasPrefix(ref, approvalIDPrefix) {
+		return c.GetApproval(ctx, ref)
+	}
+	pending, err := c.ListApprovals(ctx)
+	if err != nil {
+		return client.Approval{}, err
+	}
+	i := slices.IndexFunc(pending, func(a client.Approval) bool { return a.TaskID == ref })
+	if i < 0 {
+		return client.Approval{}, ExitError{Code: 3, Message: "task " + ref + " has no pending approval"}
+	}
+	return pending[i], nil
+}
+
+// checkHash accepts an empty hash or a prefix of the approval's current hash
+// that is at least minHashPrefix long. A hash that is not a prefix is stale.
+func checkHash(approval client.Approval, given string) error {
+	switch {
+	case given == "":
+		return nil
+	case !strings.HasPrefix(approval.Hash, given):
+		return ExitError{Code: 4, Message: "hash does not match the current approval; read it again with: goworker approvals show " + approval.ID}
+	case len(given) < minHashPrefix && given != approval.Hash:
+		return usage(fmt.Sprintf("--hash needs at least %d characters", minHashPrefix))
+	}
+	return nil
+}
+
+// Test seams for the approve prompt.
+var (
+	promptIn    io.Reader = os.Stdin
+	promptIsTTY           = stdinIsTerminal
+	promptOut   io.Writer = os.Stderr
+)
+
+// stdinIsTerminal reports whether stdin is an interactive terminal: a
+// character device other than /dev/null.
+func stdinIsTerminal() bool {
+	in, err := os.Stdin.Stat()
+	if err != nil || in.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(in, null)
+}
+
+// confirmApproval shows what approving authorizes and asks y/N.
+func confirmApproval(approval client.Approval) bool {
+	var subject struct {
+		Evidence []struct {
+			Step string `json:"step"`
+		} `json:"evidence"`
+	}
+	_ = json.Unmarshal(approval.Subject, &subject)
+	steps := make([]string, len(subject.Evidence))
+	for i, e := range subject.Evidence {
+		steps[i] = e.Step
+	}
+	fmt.Fprintf(promptOut, "Approve task %s (%s), after step %d\nevidence: %s\nhash: %.*s\nApprove? [y/N] ",
+		approval.TaskID, approval.ID, approval.Step, strings.Join(steps, ", "), minHashPrefix, approval.Hash)
+	var answer string
+	_, _ = fmt.Fscanln(promptIn, &answer)
+	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+}
+
+const requestChangesUsage = "usage: goworker request-changes TASK|APPROVAL [--hash HASH] --feedback TEXT|- | --feedback-file FILE|-"
 
 // requestChanges asks for the reviewed agent step to run again with feedback.
 func requestChanges(ctx context.Context, c *client.Client, args []string) error {
@@ -438,11 +524,14 @@ func requestChanges(ctx context.Context, c *client.Client, args []string) error 
 	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	hash := flags.String("hash", "", "complete subject hash")
-	feedback := flags.String("feedback", "", "what the agent should change")
+	hash := flags.String("hash", "", "subject hash or a prefix of at least 12 characters")
+	feedback := flags.String("feedback", "", "what the agent should change, or - to read stdin")
 	file := flags.String("feedback-file", "", "file with the feedback, or - for stdin")
-	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *hash == "" || (*feedback == "") == (*file == "") {
+	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || (*feedback == "") == (*file == "") {
 		return usage(requestChangesUsage)
+	}
+	if *feedback == "-" {
+		*feedback, *file = "", "-"
 	}
 	if *file != "" {
 		data, err := ReadFeedback(*file)
@@ -454,8 +543,15 @@ func requestChanges(ctx context.Context, c *client.Client, args []string) error 
 	if strings.TrimSpace(*feedback) == "" || len(*feedback) > tasks.MaxFeedbackBytes {
 		return usage(fmt.Sprintf("feedback must not be empty and must be at most %d bytes", tasks.MaxFeedbackBytes))
 	}
-	response, err := c.Decide(ctx, args[1], client.DecisionRequest{
-		Decision: client.DecisionRequestChanges, Hash: *hash, Feedback: *feedback,
+	approval, err := resolveApproval(ctx, c, args[1])
+	if err != nil {
+		return err
+	}
+	if err := checkHash(approval, *hash); err != nil {
+		return err
+	}
+	response, err := c.Decide(ctx, approval.ID, client.DecisionRequest{
+		Decision: client.DecisionRequestChanges, Hash: approval.Hash, Feedback: *feedback,
 	})
 	if err != nil {
 		return err

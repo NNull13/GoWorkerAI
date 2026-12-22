@@ -1,0 +1,48 @@
+package client
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+// Inbox item kinds, in the order the daemon lists them.
+const (
+	InboxApproval = "approval"
+	InboxFailure  = "failure"
+	InboxQuota    = "quota"
+)
+
+// InboxItem is one thing that needs the operator, with the commands that resolve it.
+type InboxItem struct {
+	Kind     string     `json:"kind"` // InboxApproval, InboxFailure, or InboxQuota.
+	TaskID   string     `json:"task_id"`
+	Workflow string     `json:"workflow"`
+	Project  string     `json:"project"`
+	Summary  string     `json:"summary,omitempty"`
+	Status   TaskStatus `json:"status"`
+	Reason   string     `json:"reason,omitempty"`
+	// Step, StepID and Member name the step an approval waits after.
+	Step         int    `json:"step,omitempty"`
+	StepID       string `json:"step_id,omitempty"`
+	Member       string `json:"member,omitempty"`
+	ApprovalID   string `json:"approval_id,omitempty"`
+	Hash         string `json:"hash,omitempty"`
+	Revisions    int    `json:"revisions,omitempty"`
+	MaxRevisions int    `json:"max_revisions,omitempty"`
+	// ResumeAt is when a paused_quota task is queued again.
+	ResumeAt *time.Time `json:"resume_at,omitempty"`
+	// NextActions are the exact goworker commands that resolve the item.
+	NextActions []string `json:"next_actions"`
+}
+
+// Inbox is what needs the operator: pending approvals first, then open
+// failures, then tasks paused for quota.
+type Inbox struct {
+	Items []InboxItem `json:"items"`
+}
+
+// Inbox returns what needs the operator, ordered by need.
+func (c *Client) Inbox(ctx context.Context) (Inbox, error) {
+	return call[Inbox](ctx, c, http.MethodGet, "/inbox", nil, 0)
+}

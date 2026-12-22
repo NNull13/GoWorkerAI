@@ -1,0 +1,220 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+const testHash = "0123456789abcdef0123456789abcdef"
+
+// decisionDaemon serves one pending approval ap_0001 for task t_0001 and
+// records the decisions posted to it.
+type decisionDaemon struct {
+	mu        sync.Mutex
+	decisions []map[string]any
+}
+
+func (d *decisionDaemon) last(t *testing.T) map[string]any {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.decisions) != 1 {
+		t.Fatalf("decisions = %v, want exactly one", d.decisions)
+	}
+	return d.decisions[0]
+}
+
+func startDecisionDaemon(t *testing.T, inbox client.Inbox) (*client.Client, *decisionDaemon) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "gw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	daemon := &decisionDaemon{}
+	approval := client.Approval{ID: "ap_0001", TaskID: "t_0001", Step: 2, Hash: testHash, State: client.ApprovalPending,
+		Subject: json.RawMessage(`{"evidence":[{"step":"implement"}]}`)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]client.Approval{approval})
+	})
+	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != approval.ID {
+			http.Error(w, `{"error":{"code":"NOT_FOUND","message":"no"}}`, http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(approval)
+	})
+	mux.HandleFunc("POST /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		body["id"] = r.PathValue("id")
+		daemon.mu.Lock()
+		daemon.decisions = append(daemon.decisions, body)
+		daemon.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(client.Acceptance{Accepted: true})
+	})
+	mux.HandleFunc("GET /inbox", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(inbox) })
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return client.New(socket), daemon
+}
+
+// exitCode is 0 for a nil error and the process exit status otherwise.
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	return ExitStatus(err)
+}
+
+// stubPrompt replaces the approve prompt seams until the test ends.
+func stubPrompt(t *testing.T, tty bool, in string, out io.Writer) {
+	t.Helper()
+	oldTTY, oldIn, oldOut := promptIsTTY, promptIn, promptOut
+	t.Cleanup(func() { promptIsTTY, promptIn, promptOut = oldTTY, oldIn, oldOut })
+	promptIsTTY = func() bool { return tty }
+	promptIn, promptOut = strings.NewReader(in), out
+}
+
+func TestDecideByTaskOrApproval(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		args     []string
+		wantExit int
+		want     map[string]any // subset of the posted decision; nil means none is posted
+	}{
+		{"approve by task with full hash", []string{"approve", "t_0001", "--hash", testHash}, 0, map[string]any{"id": "ap_0001", "approve": true, "hash": testHash}},
+		{"approve by approval with prefix", []string{"approve", "ap_0001", "--hash", testHash[:12]}, 0, map[string]any{"id": "ap_0001", "approve": true, "hash": testHash}},
+		{"approve with a prefix that is too short", []string{"approve", "t_0001", "--hash", testHash[:11]}, 2, nil},
+		{"approve with a stale hash", []string{"approve", "t_0001", "--hash", "ffffffffffffffff"}, 4, nil},
+		{"approve without hash and without a terminal", []string{"approve", "t_0001"}, 2, nil},
+		{"approve a task without an approval", []string{"approve", "t_0002", "--hash", testHash}, 3, nil},
+		{"reject by task", []string{"reject", "t_0001", "--reason", "no"}, 0, map[string]any{"id": "ap_0001", "approve": false, "hash": testHash, "reason": "no"}},
+		{"reject needs a reason", []string{"reject", "t_0001"}, 2, nil},
+		{"reject with a stale hash", []string{"reject", "t_0001", "--reason", "no", "--hash", "ffffffffffffffff"}, 4, nil},
+		{"request changes by task", []string{"request-changes", "t_0001", "--feedback", "rename it"}, 0, map[string]any{"id": "ap_0001", "decision": "request_changes", "hash": testHash, "feedback": "rename it"}},
+		{"request changes by approval", []string{"request-changes", "ap_0001", "--feedback", "rename it"}, 0, map[string]any{"id": "ap_0001", "decision": "request_changes", "hash": testHash}},
+		{"request changes with a stale hash", []string{"request-changes", "t_0001", "--hash", "ffffffffffffffff", "--feedback", "x"}, 4, nil},
+		{"request changes with a hash prefix", []string{"request-changes", "t_0001", "--hash", testHash[:12], "--feedback", "x"}, 0, map[string]any{"hash": testHash}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, daemon := startDecisionDaemon(t, client.Inbox{})
+			stubPrompt(t, false, "", io.Discard)
+			var err error
+			captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, tt.args, "") })
+			if got := exitCode(err); got != tt.wantExit {
+				t.Fatalf("exit = %d (%v), want %d", got, err, tt.wantExit)
+			}
+			if tt.want == nil {
+				if len(daemon.decisions) != 0 {
+					t.Fatalf("decisions = %v, want none", daemon.decisions)
+				}
+				return
+			}
+			got := daemon.last(t)
+			for key, want := range tt.want {
+				if got[key] != want {
+					t.Errorf("%s = %v, want %v (decision %v)", key, got[key], want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestApproveWithoutHashAsksOnATerminal(t *testing.T) {
+	for _, tt := range []struct {
+		answer   string
+		wantExit int
+	}{{"y\n", 0}, {"yes\n", 0}, {"n\n", 1}, {"\n", 1}} {
+		t.Run(strings.TrimSpace(tt.answer), func(t *testing.T) {
+			c, daemon := startDecisionDaemon(t, client.Inbox{})
+			var prompt strings.Builder
+			stubPrompt(t, true, tt.answer, &prompt)
+			var err error
+			captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, []string{"approve", "t_0001"}, "") })
+			if got := exitCode(err); got != tt.wantExit {
+				t.Fatalf("exit = %d (%v), want %d", got, err, tt.wantExit)
+			}
+			if !strings.Contains(prompt.String(), "implement") || !strings.Contains(prompt.String(), testHash[:12]) {
+				t.Errorf("prompt = %q, want the evidence step and the hash prefix", prompt.String())
+			}
+			if tt.wantExit == 0 && daemon.last(t)["hash"] != testHash {
+				t.Errorf("approved hash = %v", daemon.last(t)["hash"])
+			}
+		})
+	}
+}
+
+func TestInboxAndNextPrint(t *testing.T) {
+	inbox := client.Inbox{Items: []client.InboxItem{
+		{Kind: client.InboxApproval, TaskID: "t_0001", Workflow: "demo", Step: 2, Member: "dev", Summary: "add login",
+			NextActions: []string{"goworker approve t_0001", "goworker reject t_0001 --reason \"...\""}},
+		{Kind: client.InboxFailure, TaskID: "t_0002", Workflow: "demo", Reason: "boom", NextActions: []string{"goworker resubmit t_0002"}},
+	}}
+	c, _ := startDecisionDaemon(t, inbox)
+	for _, tt := range []struct {
+		name string
+		args []string
+		want []string
+		not  []string
+	}{
+		{"inbox text", []string{"inbox"}, []string{"approval  t_0001  demo  after step 2 by dev  add login", "  goworker --state-dir /s approve t_0001", "failure  t_0002", "(boom)"}, nil},
+		{"next text", []string{"next"}, []string{"t_0001", "approve t_0001"}, []string{"t_0002"}},
+		{"inbox json", []string{"inbox", "--json"}, []string{`"items"`, `"t_0002"`}, nil},
+		{"next json", []string{"next", "--json"}, []string{`"task_id":"t_0001"`}, []string{"t_0002", `"items"`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var err error
+			out := captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, tt.args, "--state-dir /s ") })
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("output %q missing %q", out, want)
+				}
+			}
+			for _, not := range tt.not {
+				if strings.Contains(out, not) {
+					t.Errorf("output %q contains %q", out, not)
+				}
+			}
+		})
+	}
+}
+
+func TestEmptyInbox(t *testing.T) {
+	c, _ := startDecisionDaemon(t, client.Inbox{Items: []client.InboxItem{}})
+	for args, want := range map[string]string{"inbox": "Nothing needs you.\n", "next": "Nothing needs you.\n", "next --json": "null\n", "inbox --json": "{\"items\":[]}\n"} {
+		out := captureStdout(t, func() {
+			if err := Run(t.Context(), Deps{}, c, strings.Fields(args), ""); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if out != want {
+			t.Errorf("%s = %q, want %q", args, out, want)
+		}
+	}
+	if err := Run(t.Context(), Deps{}, c, []string{"inbox", "extra"}, ""); ExitStatus(err) != 2 {
+		t.Errorf("extra argument = %v, want usage error", err)
+	}
+}

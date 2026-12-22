@@ -474,7 +474,7 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"doctor", []string{"doctor", doctorManifest, "extra"}, "usage: goworker doctor [FILE]"},
 		{"approvals_list", []string{"approvals", "list", "extra"}, "invalid arguments for approvals"},
 		{"approvals_show", []string{"approvals", "show"}, "invalid arguments for approvals"},
-		{"approve", []string{"approve", "a_0001"}, "--hash HASH"},
+		{"approve", []string{"approve", "a_0001"}, "approve needs --hash"},
 		{"reject", []string{"reject", "a_0001"}, "--reason REASON"},
 		{"global_flag", []string{"--bogus", "list"}, "flag provided but not defined"},
 		{"unknown_command", []string{"unknown"}, "unknown command: unknown"},
@@ -588,7 +588,11 @@ func TestCLIContractSmoke(t *testing.T) {
 	if unauthenticated.StatusCode != http.StatusUnauthorized || !strings.Contains(string(refusal), `"code":"OPERATOR_TOKEN_REQUIRED"`) {
 		t.Fatalf("approval without operator token = %d %s", unauthenticated.StatusCode, refusal)
 	}
-	if !cliJSON[client.Acceptance](t, append(state, "approve", approval.ID, "--hash", approval.Hash)...).Accepted {
+	inboxOut, _ := cliSuccess(t, append(state, "next", "--json")...)
+	if next := decodeCLIJSON[client.InboxItem](t, inboxOut); next.Kind != client.InboxApproval || next.TaskID != task.ID || next.ApprovalID != approval.ID || next.Hash != approval.Hash {
+		t.Fatalf("next output = %s", inboxOut)
+	}
+	if !cliJSON[client.Acceptance](t, append(state, "approve", task.ID, "--hash", approval.Hash[:12])...).Accepted {
 		t.Fatal("approve did not report acceptance")
 	}
 
@@ -1748,14 +1752,13 @@ func TestRequestChangesUsageErrors(t *testing.T) {
 	if err := os.WriteFile(large, []byte(strings.Repeat("x", tasks.MaxFeedbackBytes+1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const hint = "usage: goworker request-changes ID --hash HASH"
+	const hint = "usage: goworker request-changes TASK|APPROVAL"
 	for _, tt := range []struct {
 		name string
 		args []string
 		hint string
 	}{
 		{"no id", []string{"request-changes"}, hint},
-		{"no hash", []string{"request-changes", "ap_0001", "--feedback", "x"}, hint},
 		{"no feedback", []string{"request-changes", "ap_0001", "--hash", "h"}, hint},
 		{"both feedback sources", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback", "x", "--feedback-file", empty}, hint},
 		{"extra argument", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback", "x", "more"}, hint},
@@ -1820,7 +1823,7 @@ func TestCLIRequestChangesFlow(t *testing.T) {
 	requireCLIHints(t, stderr,
 		"revisions: 0 of 2 requested",
 		"changes: goworker --state-dir "+cli.ShellQuote(d.state)+" request-changes "+first.ID+" --hash "+first.Hash+" --feedback \"...\"")
-	requireCLIFailure(t, 4, "EVIDENCE_CHANGED", append(state, "request-changes", first.ID, "--hash", "stale", "--feedback", "x")...)
+	requireCLIFailure(t, 4, "hash does not match", append(state, "request-changes", first.ID, "--hash", "stale", "--feedback", "x")...)
 	if !cliJSON[client.Acceptance](t, append(state, "request-changes", first.ID, "--hash", first.Hash, "--feedback", "Rename the helper")...).Accepted {
 		t.Fatal("request-changes did not report acceptance")
 	}
