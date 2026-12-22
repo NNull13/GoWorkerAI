@@ -15,24 +15,24 @@ import (
 )
 
 // Ready closes once startup recovery has committed.
-func (s *Hub) Ready() <-chan struct{} { return s.ready }
+func (h *Hub) Ready() <-chan struct{} { return h.ready }
 
 // Run recovers orphaned attempts and dispatches eligible tasks until ctx ends.
 // Call Run once, after acquiring exclusive ownership of the state directory.
-func (s *Hub) Run(ctx context.Context) error {
+func (h *Hub) Run(ctx context.Context) error {
 	started := false
-	s.runOnce.Do(func() { started = true })
+	h.runOnce.Do(func() { started = true })
 	if !started {
 		return errors.New("hub has already run")
 	}
-	if err := s.db.Recover(ctx); err != nil {
+	if err := h.db.Recover(ctx); err != nil {
 		return fmt.Errorf("recover task state: %w", err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var poller sync.WaitGroup
-	poller.Go(func() { s.runTriggers(ctx) })
-	close(s.ready)
-	s.schedule(ctx)
+	poller.Go(func() { h.runTriggers(ctx) })
+	close(h.ready)
+	h.schedule(ctx)
 	cancel()
 	poller.Wait()
 	return nil
@@ -40,7 +40,7 @@ func (s *Hub) Run(ctx context.Context) error {
 
 // schedule retains a worker until local teardown has finished, even when the
 // durable slot has already been released by an approval or quota pause.
-func (s *Hub) schedule(parent context.Context) {
+func (h *Hub) schedule(parent context.Context) {
 	const maxWorkers = 64
 	ctx, cancel := context.WithCancel(parent)
 	tick := time.NewTicker(time.Second)
@@ -55,11 +55,11 @@ func (s *Hub) schedule(parent context.Context) {
 		}
 	}
 	maintain := func() {
-		if err := s.db.Expire(ctx, s.now()); err != nil && ctx.Err() == nil {
+		if err := h.db.Expire(ctx, h.now()); err != nil && ctx.Err() == nil {
 			log.Printf("expire approvals: %v", err)
 		}
-		s.resumeQuota(ctx)
-		if err := s.cleanupTerminal(ctx, workers); err != nil && ctx.Err() == nil {
+		h.resumeQuota(ctx)
+		if err := h.cleanupTerminal(ctx, workers); err != nil && ctx.Err() == nil {
 			log.Printf("cleanup terminal workspaces: %v", err)
 		}
 	}
@@ -71,15 +71,15 @@ func (s *Hub) schedule(parent context.Context) {
 		default:
 		}
 		if len(workers) < maxWorkers && ctx.Err() == nil {
-			task, err := s.db.Claim(ctx, slices.Collect(maps.Keys(workers))...)
+			task, err := h.db.Claim(ctx, slices.Collect(maps.Keys(workers))...)
 			if err == nil {
 				workerCtx, stop := context.WithCancel(ctx)
 				workers[task.ID] = task.AttemptID
-				s.notify.start(task.ID, task.AttemptID, stop)
+				h.notify.start(task.ID, task.AttemptID, stop)
 				running.Go(func() {
-					s.run(workerCtx, task)
+					h.run(workerCtx, task)
 					stop()
-					s.notify.clear(task.ID, task.AttemptID)
+					h.notify.clear(task.ID, task.AttemptID)
 					finished <- task
 				})
 				continue
@@ -90,7 +90,7 @@ func (s *Hub) schedule(parent context.Context) {
 		}
 		select {
 		case <-ctx.Done():
-		case <-s.notify.wake:
+		case <-h.notify.wake:
 		case <-tick.C:
 			maintain()
 		case task := <-finished:

@@ -21,6 +21,7 @@ func (s *brokerStore) RecordAgentEvents(_ context.Context, _, _ string, events [
 	s.events = append(s.events, events...)
 	return nil
 }
+
 func TestCallToolUsesProfileGrantsAndAuditsDenial(t *testing.T) {
 	store := &brokerStore{}
 	task := tasks.Task{ID: "task", AttemptID: "attempt"}

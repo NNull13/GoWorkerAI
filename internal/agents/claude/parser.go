@@ -201,7 +201,7 @@ func resultQuotaAt(result string, isError bool, apiError string, now time.Time) 
 	explicit := hasReset && strings.EqualFold(message, "Claude AI usage limit reached")
 	lower := strings.ToLower(result)
 	limitText := strings.Contains(lower, "usage limit") || (strings.Contains(lower, "hit your") && strings.Contains(lower, "limit"))
-	if !explicit && apiError != "usage_limit_reached" && !(isError && limitText) {
+	if !explicit && apiError != "usage_limit_reached" && (!isError || !limitText) {
 		return nil
 	}
 	q := &agents.QuotaError{Message: process.Clip(result, 300)}

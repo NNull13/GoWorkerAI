@@ -332,7 +332,7 @@ function startCockpitTimer() {
       return;
     }
     if (activeTab !== "cockpit") return;
-    loadCockpitSources(false);
+    void loadCockpitSources(false);
     renderCockpit();
   }, cockpitTickMs);
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,7 +31,7 @@ func (s *Store) RecordStepUsage(ctx context.Context, id, attempt string, usage s
 	return s.write(ctx, func(tx *sql.Tx) error {
 		var exists int
 		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM attempts WHERE id = ? AND task_id = ?`, attemptNum, taskNum).Scan(&exists); err != nil {
-			if err == sql.ErrNoRows {
+			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: attempt does not belong to task %s", storage.ErrConflict, id)
 			}
 			return err
@@ -226,7 +227,7 @@ func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, err
 		return nil, err
 	}
 	defer rows.Close()
-	due := []tasks.Task{}
+	var due []tasks.Task
 	for rows.Next() {
 		task, err := scanTask(rows)
 		if err != nil {

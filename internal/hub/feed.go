@@ -79,22 +79,22 @@ func (f *Feed) signal() {
 }
 
 // Events returns the next page of the audit feed, waiting for matching events if requested.
-func (s *Hub) Events(ctx context.Context, after int64, limit int, wait time.Duration, taskID string) ([]storage.FeedEvent, error) {
+func (h *Hub) Events(ctx context.Context, after int64, limit int, wait time.Duration, taskID string) ([]storage.FeedEvent, error) {
 	if taskID != "" {
-		if _, err := s.db.Get(ctx, taskID); err != nil {
+		if _, err := h.db.Get(ctx, taskID); err != nil {
 			return nil, err
 		}
 	}
 	if wait <= 0 {
-		return s.db.EventsAfter(ctx, after, limit, taskID)
+		return h.db.EventsAfter(ctx, after, limit, taskID)
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	for {
 		// Subscribe before querying so a commit between the query and select
 		// cannot leave this request waiting on the next generation.
-		changed := s.feed.watch(taskID)
-		events, err := s.db.EventsAfter(ctx, after, limit, taskID)
+		changed := h.feed.watch(taskID)
+		events, err := h.db.EventsAfter(ctx, after, limit, taskID)
 		if err != nil || len(events) != 0 {
 			return events, err
 		}
@@ -292,7 +292,7 @@ func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.St
 		limitErr := outputLimitError{limit: limit}
 		appendLogNote(step.LogPath, fmt.Sprintf("\n[%s: stream stopped]\n", limitErr.Error()))
 		if errors.Is(err, agents.ErrUncertain) {
-			return result, fmt.Errorf("%w: %v", err, limitErr)
+			return result, fmt.Errorf("%w: %w", err, limitErr)
 		}
 		return result, limitErr
 	}
@@ -385,13 +385,15 @@ func (s *stepOutput) flush(ctx context.Context) {
 	s.attempt.persist(ctx, events)
 }
 
-func (payload agentPayload) event(kind tasks.EventKind, step int) tasks.Event {
-	data, _ := json.Marshal(payload)
+// event encodes a copy of p, so clipping an oversized payload leaves p intact.
+func (p *agentPayload) event(kind tasks.EventKind, step int) tasks.Event {
+	bounded := *p
+	data, _ := json.Marshal(bounded)
 	// Escaping can expand strings. Keep the metadata and trim the observation
 	// fields until the encoded payload itself fits.
 	for limit := storage.MaxAgentEventBytes / 2; len(data) > storage.MaxAgentEventBytes; limit /= 2 {
-		payload.clip(limit)
-		data, _ = json.Marshal(payload)
+		bounded.clip(limit)
+		data, _ = json.Marshal(bounded)
 		if limit == 0 {
 			break
 		}

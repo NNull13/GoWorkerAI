@@ -52,8 +52,8 @@ func FakeCodex(t testing.TB, mode string) string {
 	t.Helper()
 	argv := Argv(t, mode)
 	path := filepath.Join(t.TempDir(), "codex")
-	script := fmt.Sprintf("#!/bin/sh\nexec '%s' '%s' -- %s \"$@\"\n", argv[0], argv[1], mode)
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	scriptBody := fmt.Sprintf("#!/bin/sh\nexec '%s' '%s' -- %s \"$@\"\n", argv[0], argv[1], mode)
+	if err := os.WriteFile(path, []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -67,12 +67,14 @@ func run(mode string, args []string) int {
 	case "exit3":
 		return 3
 	case "stdin":
-		io.Copy(os.Stdout, os.Stdin)
+		_, _ = io.Copy(os.Stdout, os.Stdin)
 	case "pwd":
 		wd, _ := os.Getwd()
 		fmt.Println("cwd=" + wd)
 	case "touch":
-		os.WriteFile("launched", nil, 0o600)
+		if err := os.WriteFile("launched", nil, 0o600); err != nil {
+			return 1
+		}
 	case "spam":
 		fmt.Print(strings.Repeat("x", 100_000))
 		fmt.Println("END")
@@ -108,7 +110,7 @@ func run(mode string, args []string) int {
 		fmt.Println(`{"type":"item.completed","item":{"id":"i2","type":"command_execution","command":"ls","aggregated_output":"a\n","exit_code":0}}`)
 		fmt.Println(`{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}`)
 	case "codex-incomplete":
-		io.ReadAll(os.Stdin)
+		_, _ = io.ReadAll(os.Stdin)
 		fmt.Println(`{"type":"turn.started"}`)
 		fmt.Println("not json")
 	case "codex-failed":
@@ -130,7 +132,7 @@ func run(mode string, args []string) int {
 func RecordingCLI(t testing.TB, name, output string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	script := `#!/bin/sh
+	scriptBody := `#!/bin/sh
 set -eu
 printf '%s\000' "$@" > recorded-argv
 pwd -P > recorded-cwd
@@ -138,7 +140,7 @@ cat > recorded-stdin
 printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > recorded-auto-memory
 cat <<'PROVIDER_OUTPUT'
 ` + output + "\nPROVIDER_OUTPUT\n"
-	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+	if err := os.WriteFile(path, []byte(scriptBody), 0755); err != nil {
 		t.Fatal(err)
 	}
 	return path

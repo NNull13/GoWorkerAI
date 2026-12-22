@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,22 +11,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"text/tabwriter"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
-	"gopkg.in/yaml.v3"
 )
 
-type evalCase struct {
+// Case defines one evaluation scenario loaded from disk.
+type Case struct {
 	Name    string `yaml:"name"`
 	Input   string `yaml:"workflow"`
 	Check   string `yaml:"check"`
 	Timeout string `yaml:"timeout"`
 	dir     string
 }
+
 type evalResult struct {
 	Case        string `json:"case"`
 	CheckPass   bool   `json:"check_pass"`
@@ -36,18 +41,13 @@ type evalResult struct {
 	WallMS      int64  `json:"wall_time_ms"`
 }
 
-// Case defines one evaluation scenario loaded from disk.
-type Case = evalCase
-
 // Cases loads evaluation cases from dir.
-func Cases(dir string) ([]Case, error) { return evalCases(dir) }
-
-func evalCases(dir string) ([]evalCase, error) {
+func Cases(dir string) ([]Case, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	var cases []evalCase
+	var cases []Case
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
@@ -57,8 +57,8 @@ func evalCases(dir string) ([]evalCase, error) {
 		if err != nil {
 			return nil, err
 		}
-		var c evalCase
-		if err = yaml.Unmarshal(data, &c); err != nil {
+		var c Case
+		if err := yaml.Unmarshal(data, &c); err != nil {
 			return nil, err
 		}
 		if c.Name == "" || c.Input == "" || c.Check != "go test ./..." {
@@ -108,7 +108,7 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 	if flags.Parse(rest) != nil || flags.NArg() != 0 || (mode == "run" && *profile == "") {
 		return usage("invalid eval arguments")
 	}
-	cases, err := evalCases(*dir)
+	cases, err := Cases(*dir)
 	if err != nil {
 		return err
 	}
@@ -160,25 +160,29 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 		Workflows   map[string]manifest.Workflow `json:"workflows"`
 		Approvals   manifest.Approvals           `json:"approvals"`
 	}
-	if err = json.Unmarshal(rev.Data, &config); err != nil {
+	if err := json.Unmarshal(rev.Data, &config); err != nil {
 		return err
 	}
 	if *output == "" {
 		*output = filepath.Join(state, "evals", "results.jsonl")
 	}
-	if err = os.MkdirAll(filepath.Dir(*output), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(*output), 0700); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(*output, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	if err = f.Chmod(0600); err != nil {
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close eval results: %w", closeErr))
+		}
+	}()
+	if err := f.Chmod(0600); err != nil {
 		return err
 	}
 	scratchRoot := filepath.Join(state, "evals")
-	if err = os.MkdirAll(scratchRoot, 0700); err != nil {
+	if err := os.MkdirAll(scratchRoot, 0700); err != nil {
 		return err
 	}
 	scratch, err := os.MkdirTemp(scratchRoot, "run-")
@@ -198,7 +202,7 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 		}
 		_, err := c.PublishConfig(context.WithoutCancel(ctx), client.PublishConfigRequest{Expected: current, Config: rev.Data, Confirm: true})
 		if err != nil {
-			retErr = fmt.Errorf("restore original configuration: %w (previous error: %v)", err, retErr)
+			retErr = errors.Join(retErr, fmt.Errorf("restore original configuration: %w", err))
 		}
 	}()
 	table := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
@@ -206,7 +210,7 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 	var results []evalResult
 	for i, item := range cases {
 		repo := filepath.Join(scratch, fmt.Sprintf("case-%d", i))
-		if err = copyEvalRepo(filepath.Join(item.dir, "repo"), repo); err != nil {
+		if err := copyEvalRepo(filepath.Join(item.dir, "repo"), repo); err != nil {
 			return err
 		}
 		for _, argv := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=GoWorker Eval", "-c", "user.email=eval@goworker.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial case"}} {
@@ -300,14 +304,15 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 		}
 		var unknownIn, unknownOut, unknownCost bool
 		for _, a := range usageReport.Attempts {
-			if a.TaskID == task.ID {
-				unknownIn = unknownIn || a.TokensIn == nil
-				unknownOut = unknownOut || a.TokensOut == nil
-				unknownCost = unknownCost || a.CostMicroUSD == nil
-				r.TokensIn = addEval(r.TokensIn, a.TokensIn)
-				r.TokensOut = addEval(r.TokensOut, a.TokensOut)
-				r.Cost = addEval(r.Cost, a.CostMicroUSD)
+			if a.TaskID != task.ID {
+				continue
 			}
+			unknownIn = unknownIn || a.TokensIn == nil
+			unknownOut = unknownOut || a.TokensOut == nil
+			unknownCost = unknownCost || a.CostMicroUSD == nil
+			r.TokensIn = addEval(r.TokensIn, a.TokensIn)
+			r.TokensOut = addEval(r.TokensOut, a.TokensOut)
+			r.Cost = addEval(r.Cost, a.CostMicroUSD)
 		}
 		if unknownIn {
 			r.TokensIn = nil
@@ -318,7 +323,7 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 		if unknownCost {
 			r.Cost = nil
 		}
-		if err = json.NewEncoder(f).Encode(r); err != nil {
+		if err := json.NewEncoder(f).Encode(r); err != nil {
 			return err
 		}
 		results = append(results, r)
@@ -350,6 +355,7 @@ func Run(ctx context.Context, c *client.Client, state string, adapters manifest.
 	fmt.Fprintf(table, "TOTAL\t%d/%d\t%d\t%s\t%s\t%s\t%d\n", passed, len(results), total.FixAttempts, evalNumber(total.TokensIn), evalNumber(total.TokensOut), evalNumber(total.Cost), total.WallMS)
 	return table.Flush()
 }
+
 func addEval(a, b *int64) *int64 {
 	if b == nil {
 		return a
@@ -361,11 +367,12 @@ func addEval(a, b *int64) *int64 {
 	*a += *b
 	return a
 }
+
 func evalNumber(n *int64) string {
 	if n == nil {
 		return "null"
 	}
-	return fmt.Sprint(*n)
+	return strconv.FormatInt(*n, 10)
 }
 
 // CopyRepo copies a case's fixture repository into dst.

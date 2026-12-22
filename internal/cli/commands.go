@@ -37,7 +37,7 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 	case "init":
 		return InitCommand(ctx, args[1:])
 	case "config":
-		return configCommand(ctx, deps.Adapters, c, args[1:])
+		return ConfigCommand(ctx, deps.Adapters, c, args[1:])
 	case "submit":
 		return submit(ctx, c, args[1:])
 	case "resubmit":
@@ -79,10 +79,6 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 
 // ConfigCommand runs goworker config validate|apply|show.
 func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Client, args []string) error {
-	return configCommand(ctx, adapters, c, args)
-}
-
-func configCommand(ctx context.Context, adapters manifest.Adapters, c *client.Client, args []string) error {
 	if len(args) == 1 && args[0] == "show" {
 		rev, err := c.GetConfig(ctx)
 		if err != nil {
@@ -126,13 +122,13 @@ func configCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 	printWarnings(warnings)
 	if *expect == "current" {
-		if *expect, err = currentRevision(ctx, c); err != nil {
+		if *expect, err = CurrentRevision(ctx, c); err != nil {
 			return err
 		}
 		AfterCurrentRevision()
 	}
 	rev, err := c.PublishConfig(ctx, client.PublishConfigRequest{
-		Config: json.RawMessage(payload), Expected: *expect, Confirm: *yes,
+		Config: payload, Expected: *expect, Confirm: *yes,
 	})
 	if err != nil {
 		return err
@@ -171,14 +167,9 @@ var AfterCurrentRevision = func() {}
 // configuration.
 const codeNotFound = "NOT_FOUND"
 
-// currentRevision returns the active revision ID, or "none" when nothing is
+// CurrentRevision returns the active revision ID, or "none" when nothing is
 // active. The daemon still compares it atomically at publish time.
-// CurrentRevision returns the active revision ID, or "none" if unset.
 func CurrentRevision(ctx context.Context, c *client.Client) (string, error) {
-	return currentRevision(ctx, c)
-}
-
-func currentRevision(ctx context.Context, c *client.Client) (string, error) {
 	rev, err := c.GetConfig(ctx)
 	var api *client.APIError
 	if errors.As(err, &api) && api.Code == codeNotFound {
@@ -211,7 +202,7 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 		}
 	}
 	task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{
-		Workflow: args[0], Project: *project, Inputs: json.RawMessage(data), Key: *key,
+		Workflow: args[0], Project: *project, Inputs: data, Key: *key,
 	})
 	if err != nil {
 		return err
@@ -282,7 +273,7 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 			return fmt.Errorf("cancel source task: %w", err)
 		}
 		if !accepted.Accepted {
-			return fmt.Errorf("cancel source task: cancellation was not accepted")
+			return errors.New("cancel source task: cancellation was not accepted")
 		}
 		current, err := c.GetTask(ctx, source.ID)
 		if err != nil {
@@ -354,7 +345,7 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 		var approval client.Approval
 		approval, err = c.GetApproval(ctx, args[2])
 		if err == nil && approval.State == client.ApprovalPending {
-			printDecisionHints(os.Stderr, approval, globals)
+			PrintDecisionHints(os.Stderr, approval, globals)
 		}
 		response = approval
 	default:
@@ -366,15 +357,11 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 	return printJSON(response)
 }
 
-// printDecisionHints writes the exact decision commands for a pending approval.
-// It writes to w (stderr) so the JSON on stdout stays machine-readable.
-// globals is inserted after "goworker" and is empty or ends with a space.
-// PrintDecisionHints prints copy-pasteable approval/reject/changes commands.
+// PrintDecisionHints writes the copy-pasteable decision commands for a pending
+// approval. It writes to w (stderr) so the JSON on stdout stays
+// machine-readable. globals is inserted after "goworker" and is empty or ends
+// with a space.
 func PrintDecisionHints(w io.Writer, a client.Approval, globals string) {
-	printDecisionHints(w, a, globals)
-}
-
-func printDecisionHints(w io.Writer, a client.Approval, globals string) {
 	fmt.Fprintf(w, "approve: goworker %sapprove %s --hash %s\nreject:  goworker %sreject %s --reason \"...\"\n",
 		globals, a.ID, a.Hash, globals, a.ID)
 	if a.MaxRevisions == 0 {
@@ -458,7 +445,7 @@ func requestChanges(ctx context.Context, c *client.Client, args []string) error 
 		return usage(requestChangesUsage)
 	}
 	if *file != "" {
-		data, err := readFeedback(*file)
+		data, err := ReadFeedback(*file)
 		if err != nil {
 			return usage(err.Error())
 		}
@@ -477,9 +464,7 @@ func requestChanges(ctx context.Context, c *client.Client, args []string) error 
 }
 
 // ReadFeedback reads reviewer feedback from a file path or stdin ("-").
-func ReadFeedback(path string) (string, error) { return readFeedback(path) }
-
-func readFeedback(path string) (string, error) {
+func ReadFeedback(path string) (string, error) {
 	var input io.Reader = os.Stdin
 	if path != "-" {
 		f, err := os.Open(path)

@@ -160,13 +160,13 @@ func (e InputError) Error() string {
 // InputErrors collects input validation failures in field order.
 type InputErrors []InputError
 
-func (errs InputErrors) Error() string {
-	if len(errs) == 1 {
-		return errs[0].Error()
+func (e InputErrors) Error() string {
+	if len(e) == 1 {
+		return e[0].Error()
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d configuration errors:", len(errs))
-	for _, err := range errs {
+	fmt.Fprintf(&b, "%d configuration errors:", len(e))
+	for _, err := range e {
 		b.WriteString("\n\t")
 		b.WriteString(err.Error())
 	}

@@ -412,7 +412,8 @@ func TestProfileLimits(t *testing.T) {
 				}
 				return
 			}
-			if problems, ok := err.(Errors); ok {
+			var problems Errors
+			if errors.As(err, &problems) {
 				for _, problem := range problems {
 					if problem.Path == "profiles.senior-dev."+tt.key && problem.Code == tt.code {
 						return
@@ -438,8 +439,8 @@ func TestContinuationProfileLimits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			data := strings.Replace(specJSON, `"adapter": "codex",`, `"adapter": "codex", `+tc.field+`,`, 1)
 			_, _, err := ParseSnapshot([]byte(data), tc.adapters)
-			problems, ok := err.(Errors)
-			if ok {
+			var problems Errors
+			if errors.As(err, &problems) {
 				for _, p := range problems {
 					if p.Path == "profiles.senior-dev.max_continues" && p.Code == tc.want {
 						return
@@ -537,7 +538,8 @@ func TestContinuationStepValidation(t *testing.T) {
 			if tc.want == "" && err == nil {
 				return
 			}
-			if problems, ok := err.(Errors); ok && tc.want != "" {
+			var problems Errors
+			if errors.As(err, &problems) && tc.want != "" {
 				for _, p := range problems {
 					if p.Code == CodeInvalidValue && p.Path == "workflows.fix.steps[0]."+tc.want {
 						return
@@ -584,7 +586,8 @@ func TestMaxRevisions(t *testing.T) {
 				}
 				return
 			}
-			if problems, ok := err.(Errors); ok {
+			var problems Errors
+			if errors.As(err, &problems) {
 				for _, problem := range problems {
 					if problem.Path == "workflows.fix."+tt.path+".max_revisions" &&
 						problem.Code == tt.code && strings.Contains(problem.Message, tt.message) {
@@ -608,8 +611,8 @@ func TestMaxRevisionsDefaultsToUnset(t *testing.T) {
 }
 
 func TestMaxRevisionsYAML(t *testing.T) {
-	manifest := strings.Replace(specYAML, "of: [implement, test]}", "of: [implement, test], max_revisions: 3}", 1)
-	path := writeFile(t, t.TempDir(), "valid.yaml", manifest)
+	manifestYAML := strings.Replace(specYAML, "of: [implement, test]}", "of: [implement, test], max_revisions: 3}", 1)
+	path := writeFile(t, t.TempDir(), "valid.yaml", manifestYAML)
 	snapshot, err := LoadSnapshot(path, testAdapters)
 	if err != nil {
 		t.Fatal(err)
@@ -635,7 +638,8 @@ func TestFreshSessionManifest(t *testing.T) {
 		data := strings.Replace(specJSON, `"id": "`+tc.id+`"`, `"id": "`+tc.id+`", "fresh_session": false`, 1)
 		_, _, err := ParseSnapshot([]byte(data), testAdapters)
 		found := false
-		if problems, ok := err.(Errors); ok {
+		var problems Errors
+		if errors.As(err, &problems) {
 			for _, p := range problems {
 				if p.Path == "workflows.fix."+tc.path+".fresh_session" && p.Code == CodeInvalidValue {
 					found = true
@@ -673,9 +677,9 @@ func TestOutputValid(t *testing.T) {
 }
 
 func TestOutputYAML(t *testing.T) {
-	manifest := strings.Replace(specYAML, "profile: senior-dev}",
+	manifestYAML := strings.Replace(specYAML, "profile: senior-dev}",
 		"profile: senior-dev, output: {fields: [{name: verdict, type: string, max_bytes: 8}]}}", 1)
-	path := writeFile(t, t.TempDir(), "valid.yaml", manifest)
+	path := writeFile(t, t.TempDir(), "valid.yaml", manifestYAML)
 	snapshot, err := LoadSnapshot(path, testAdapters)
 	if err != nil {
 		t.Fatal(err)
@@ -711,7 +715,8 @@ func TestOutputErrors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, err := ParseSnapshot([]byte(withOutput(tt.after, tt.output)), testAdapters)
-			if problems, ok := err.(Errors); ok {
+			var problems Errors
+			if errors.As(err, &problems) {
 				for _, problem := range problems {
 					if problem.Path == "workflows.fix."+tt.path && problem.Code == tt.code &&
 						strings.Contains(problem.Message, tt.message) {
@@ -850,7 +855,8 @@ func TestReviseStep(t *testing.T) {
 				}
 				return
 			}
-			if problems, ok := err.(Errors); ok {
+			var problems Errors
+			if errors.As(err, &problems) {
 				for _, p := range problems {
 					if p.Path == "workflows.fix."+tt.path && p.Code == tt.code && strings.Contains(p.Message, tt.message) {
 						return

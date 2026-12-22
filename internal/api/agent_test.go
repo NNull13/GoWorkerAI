@@ -32,6 +32,7 @@ func (stubRunner) Run(_ context.Context, _ string, def workflows.Tool, _ string,
 	b, err := json.Marshal(map[string]any{"tool": def.Name, "input": input})
 	return b, false, err
 }
+
 func (stubRunner) Close(string) {}
 
 type stubWorkspace struct{ workspaces.Workspace }
@@ -41,9 +42,11 @@ func (stubWorkspace) Base(context.Context, string, string, bool) (string, error)
 func (stubWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
 	return nil, nil
 }
+
 func (stubWorkspace) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
 	return "", workspaces.ErrNoChanges
 }
+
 func (stubWorkspace) Remove(context.Context, string, string) error { return nil }
 
 type gateAgent struct {
@@ -95,7 +98,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	gate := gateAgent{started: make(chan agents.Step, 8), release: make(chan struct{})}
 	h := hub.New(hub.Deps{
@@ -144,7 +147,12 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	// Reset by creating a fresh DB? No, just use "t_9999" as an unrelated task ID.
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()
-	defer func() { cancel(); <-done }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
 	<-h.Ready()
 
 	var step agents.Step
@@ -177,28 +185,28 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 		return w
 	}
 
-	if w := do("GET", "/agent/v1/help", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"member":"member"`) {
+	if w := do(http.MethodGet, "/agent/v1/help", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"member":"member"`) {
 		t.Fatalf("help = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("GET", "/agent/v1/tools?query=ec", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"echo"`) || strings.Contains(w.Body.String(), "secret") {
+	if w := do(http.MethodGet, "/agent/v1/tools?query=ec", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"echo"`) || strings.Contains(w.Body.String(), "secret") {
 		t.Fatalf("tools = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("GET", "/agent/v1/tools/echo", ""); w.Code != http.StatusOK {
+	if w := do(http.MethodGet, "/agent/v1/tools/echo", ""); w.Code != http.StatusOK {
 		t.Fatalf("describe echo = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("GET", "/agent/v1/tools/secret", ""); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "secret") {
+	if w := do(http.MethodGet, "/agent/v1/tools/secret", ""); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "secret") {
 		t.Fatalf("describe secret = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("POST", "/agent/v1/tools/echo/call", `{}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"tool":"echo"`) {
+	if w := do(http.MethodPost, "/agent/v1/tools/echo/call", `{}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"tool":"echo"`) {
 		t.Fatalf("call echo = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("POST", "/agent/v1/tools/secret/call", `{}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"TOOL_DENIED"`) {
+	if w := do(http.MethodPost, "/agent/v1/tools/secret/call", `{}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"TOOL_DENIED"`) {
 		t.Fatalf("call secret = %d %s", w.Code, w.Body.String())
 	}
 
 	var childIDs []string
 	for i := range hub.AgentFollowUpLimit {
-		w := do("POST", "/agent/v1/tasks", fmt.Sprintf(`{"workflow":"child","inputs":{"n":%d}}`, i))
+		w := do(http.MethodPost, "/agent/v1/tasks", fmt.Sprintf(`{"workflow":"child","inputs":{"n":%d}}`, i))
 		if w.Code != http.StatusOK {
 			t.Fatalf("submit follow-up %d = %d %s", i, w.Code, w.Body.String())
 		}
@@ -212,23 +220,23 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 		childIDs = append(childIDs, resp.ID)
 	}
 	childID := childIDs[0]
-	if w := do("POST", "/agent/v1/tasks", `{"workflow":"child","inputs":{"n":0}}`); w.Code != http.StatusOK ||
+	if w := do(http.MethodPost, "/agent/v1/tasks", `{"workflow":"child","inputs":{"n":0}}`); w.Code != http.StatusOK ||
 		!strings.Contains(w.Body.String(), `"id":"`+childID+`"`) || !strings.Contains(w.Body.String(), `"deduplicated":true`) {
 		t.Fatalf("retried follow-up = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("POST", "/agent/v1/tasks", `{"workflow":"child","inputs":{"n":9}}`); w.Code != http.StatusConflict {
+	if w := do(http.MethodPost, "/agent/v1/tasks", `{"workflow":"child","inputs":{"n":9}}`); w.Code != http.StatusConflict {
 		t.Fatalf("4th follow-up = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("POST", "/agent/v1/tasks", `{"workflow":"wf","inputs":{}}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"TOOL_DENIED"`) {
+	if w := do(http.MethodPost, "/agent/v1/tasks", `{"workflow":"wf","inputs":{}}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"TOOL_DENIED"`) {
 		t.Fatalf("unlisted workflow = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("POST", "/agent/v1/tools/task.submit/call", `{"workflow":"wf","inputs":{}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"TOOL_INVALID_INPUT"`) {
+	if w := do(http.MethodPost, "/agent/v1/tools/task.submit/call", `{"workflow":"wf","inputs":{}}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"TOOL_INVALID_INPUT"`) {
 		t.Fatalf("broker unlisted workflow = %d %s", w.Code, w.Body.String())
 	}
 	operator := func(path string) client.Task {
 		t.Helper()
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
 		var task client.Task
 		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &task) != nil {
 			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body.String())
@@ -241,13 +249,13 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	if child := operator("/tasks/" + childID); child.ParentID != other.ID || child.Source != "agent" || child.Children != nil {
 		t.Fatalf("child = %+v", child)
 	}
-	if w := do("GET", "/agent/v1/tasks/"+childID, ""); w.Code != http.StatusOK {
+	if w := do(http.MethodGet, "/agent/v1/tasks/"+childID, ""); w.Code != http.StatusOK {
 		t.Fatalf("child status = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("GET", "/agent/v1/tasks/t_9999", ""); w.Code != http.StatusNotFound {
+	if w := do(http.MethodGet, "/agent/v1/tasks/t_9999", ""); w.Code != http.StatusNotFound {
 		t.Fatalf("foreign status = %d %s", w.Code, w.Body.String())
 	}
-	if w := do("POST", "/agent/v1/notes", `{"text":"checkpoint"}`); w.Code != http.StatusOK {
+	if w := do(http.MethodPost, "/agent/v1/notes", `{"text":"checkpoint"}`); w.Code != http.StatusOK {
 		t.Fatalf("note = %d %s", w.Code, w.Body.String())
 	}
 	// A live agent token never authorizes an operator route, read or write.
@@ -270,7 +278,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	close(gate.release)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		w := do("GET", "/agent/v1/help", "")
+		w := do(http.MethodGet, "/agent/v1/help", "")
 		_, err := os.Stat(tokenFile)
 		if w.Code == http.StatusUnauthorized && os.IsNotExist(err) {
 			break

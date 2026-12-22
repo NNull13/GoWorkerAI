@@ -236,7 +236,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		hasToken = hasToken || strings.HasPrefix(entry, "GOWORKER_AGENT_TOKEN_FILE=")
 	}
 	if hasSocket && hasToken {
-		for i := 0; i < len(flags)-1; i++ {
+		for i := range len(flags) - 1 {
 			switch flags[i] {
 			case "--tools":
 				tools := strings.Split(flags[i+1], ",")

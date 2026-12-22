@@ -136,7 +136,7 @@ func TestRailsValidationErrors(t *testing.T) {
 		{"integrate into", top(Rails{Git: &RailsGit{Integrate: &RailsIntegrate{}}}), CodeRequired, "rails.git.integrate.into"},
 		{"integrate method", top(Rails{Git: &RailsGit{Integrate: &RailsIntegrate{Into: []string{"develop"}, Method: "rebase"}}}), CodeInvalidValue, "rails.git.integrate.method"},
 		{"absolute path", top(Rails{Paths: &RailsPaths{Deny: []string{"/etc/**"}}}), CodeInvalidPath, "rails.paths.deny[0]"},
-		{"dot dot path", top(Rails{Paths: &RailsPaths{RequireApproval: []string{"../x"}}}), CodeInvalidPath, "rails.paths.require_approval[0]"},
+		{"parent path", top(Rails{Paths: &RailsPaths{RequireApproval: []string{"../x"}}}), CodeInvalidPath, "rails.paths.require_approval[0]"},
 		{"bad glob", top(Rails{Paths: &RailsPaths{Deny: []string{"a/[b"}}}), CodeInvalidPath, "rails.paths.deny[0]"},
 		{"empty path", top(Rails{Paths: &RailsPaths{Deny: []string{""}}}), CodeInvalidValue, "rails.paths.deny[0]"},
 		{"diff limit", top(Rails{Diff: &RailsDiff{MaxLines: new(0)}}), CodeInvalidValue, "rails.diff.max_lines"},

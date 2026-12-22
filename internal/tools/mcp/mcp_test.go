@@ -34,6 +34,7 @@ func (a *audit) Record(_ context.Context, id string, c tools.Call) error {
 	}
 	return a.db.RecordAgentEvents(context.Background(), id, a.attempt, []tasks.Event{{Kind: tasks.BrokerCall, Data: data}})
 }
+
 func TestBrokerFixture(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fixture")
 	cmd := exec.Command("go", "build", "-o", path, "./testdata/fixture")
@@ -47,7 +48,7 @@ func TestBrokerFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rev, err := db.Publish(context.Background(), "none", []byte(`{}`), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +85,7 @@ func TestBrokerFixture(t *testing.T) {
 		t.Fatal("secret leaked")
 	}
 }
+
 func TestMissingExposedTool(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fixture")
 	if out, err := exec.Command("go", "build", "-o", path, "./testdata/fixture").CombinedOutput(); err != nil {
@@ -117,7 +119,7 @@ func TestCallRejectsOversizedResponse(t *testing.T) {
 	inR, inW := io.Pipe()
 	go func() { _, _ = io.Copy(io.Discard, inR) }()
 	outR, outW := io.Pipe()
-	defer outW.Close()
+	defer func() { _ = outW.Close() }()
 	go func() { _, _ = outW.Write([]byte(strings.Repeat("x", maxResponseLine+64<<10))) }()
 	s := &server{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -5,13 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/manifest"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"io"
 	"net"
 	"net/http"
@@ -21,6 +14,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func TestCLIResubmitUsesCurrentRevision(t *testing.T) {
@@ -161,13 +160,15 @@ func TestPromptKeepsInputsInDataSection(t *testing.T) {
 	}
 }
 
+type daemonTestClient struct {
+	*http.Client
+	state string
+	repo  string
+	check []string
+	stop  func()
+}
+
 // awaitStep waits until the task runs the step at the given index.
-
-// A step whose workspace diff exceeds the evidence capture limit must fail the
-// task instead of storing or approving truncated evidence.
-
-// The check writes a 5 MB file, larger than the 4 MiB capture limit once diffed.
-
 func (d *daemonTestClient) awaitStep(t *testing.T, id string, step int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -184,10 +185,7 @@ func (d *daemonTestClient) awaitStep(t *testing.T, id string, step int) {
 
 func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 	d := startDaemonTest(t)
-	initial := d.publish(t, "none", "demo",
-
-		// Leave room for the random suffix and socket name within macOS's sun_path.
-		"Initial instructions.")
+	initial := d.publish(t, "none", "demo", "Initial instructions.")
 
 	var same client.Revision
 	d.call(t, http.MethodPost, "/config",
@@ -214,15 +212,13 @@ func TestDaemonPublishRequiresConfirmationForAuthorityChanges(t *testing.T) {
 	confirmed := d.publish(t, same.ID, "demo", "Reworded instructions.")
 	if confirmed.ID == same.ID {
 		t.Fatal("confirmed authority change did not publish a new revision")
-
-		// start serves the state directory and waits until the control socket answers.
 	}
 }
 
 func TestDaemonRunsCodexWithEditAndRunAccess(t *testing.T) {
 	d := startDaemonTest(t)
 	executable := filepath.Join(t.TempDir(), "codex")
-	script := `#!/bin/sh
+	scriptBody := `#!/bin/sh
 case "$*" in
   '-a never -c approval_policy="never" --disable memories --disable external_agent_memory_import '*'mcp_servers.goworker.args=["agent","mcp"]'*'mcp_servers.goworker.default_tools_approval_mode="approve" exec --json --ephemeral --sandbox workspace-write -') ;;
   *) exit 1 ;;
@@ -231,7 +227,7 @@ esac
 echo edited > codex-edit.txt
 printf '%s\n' '{"type":"turn.completed"}'
 `
-	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(executable, []byte(scriptBody), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var cfg map[string]json.RawMessage
@@ -250,15 +246,13 @@ printf '%s\n' '{"type":"turn.completed"}'
 	}
 	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{Expected: "none", Config: data}, http.StatusOK, nil)
 	task := d.submit(t, "codex-workspace", "workspace profile")
-	d.awaitTask(t,
-
-		// restart stops the daemon and serves the same state directory again.
-		task.ID, client.TaskAwaitingApproval)
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 	approval := d.pendingApproval(t, task.ID)
 	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
 		client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
 	d.awaitTask(t, task.ID, client.TaskSucceeded)
 }
+
 func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 	for _, collision := range []bool{false, true} {
 		name := "success"
@@ -273,7 +267,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 			approval := d.pendingApproval(t, task.ID)
 			branch := "goworker/" + task.ID
-			git := func(args ...string) []byte {
+			runGit := func(args ...string) []byte {
 				t.Helper()
 				cmd := exec.Command("git", args...)
 				cmd.Dir = d.repo
@@ -284,7 +278,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				return out
 			}
 			if collision {
-				git("branch", branch)
+				runGit("branch", branch)
 			}
 			d.call(t, http.MethodPost, "/approvals/"+approval.ID,
 				client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
@@ -294,7 +288,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				if finished.Delivery != nil || !strings.Contains(finished.Reason, "deliver: git update-ref") {
 					t.Fatalf("interrupted task = %+v", finished)
 				}
-				if !bytes.Equal(git("rev-parse", branch), git("rev-parse", "HEAD")) {
+				if !bytes.Equal(runGit("rev-parse", branch), runGit("rev-parse", "HEAD")) {
 					t.Fatal("delivery moved the existing branch")
 				}
 				if got, err := os.ReadFile(filepath.Join(workspace, "approved.txt")); err != nil || string(got) != "approved\n" {
@@ -304,7 +298,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			}
 			finished := d.awaitTask(t, task.ID, client.TaskSucceeded)
 			if finished.Delivery == nil || finished.Delivery.Branch != branch ||
-				finished.Delivery.Commit != strings.TrimSpace(string(git("rev-parse", branch))) {
+				finished.Delivery.Commit != strings.TrimSpace(string(runGit("rev-parse", branch))) {
 				t.Fatalf("successful task delivery = %+v", finished.Delivery)
 			}
 			if _, err := os.Stat(workspace); !os.IsNotExist(err) {
@@ -322,16 +316,19 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if diff := git("diff", "HEAD", branch, "--binary"); !bytes.Equal(diff, evidence) {
+			if diff := runGit("diff", "HEAD", branch, "--binary"); !bytes.Equal(diff, evidence) {
 				t.Fatalf("branch diff = %q; approved evidence = %q", diff, evidence)
 			}
 		})
 	}
 }
 
+// A step whose workspace diff exceeds the evidence capture limit must fail the
+// task instead of storing or approving truncated evidence.
 func TestDaemonFailsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 	d := startDaemonTest(t)
 
+	// The check writes a 5 MB file, larger than the 4 MiB capture limit once diffed.
 	d.check = []string{"/bin/sh", "-c", "head -c 5000000 /dev/zero | tr '\\0' 'x' > big.txt"}
 	d.publish(t, "none", "demo", "Implement the request.")
 	task := d.submit(t, "oversize", "produces oversized evidence")
@@ -343,11 +340,12 @@ func TestDaemonFailsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 		}
 	}
 	for _, ev := range d.events(t, task.ID) {
-		if strings.Contains(string(ev.Kind), "complete") && ev.Step > 0 {
+		if strings.Contains(ev.Kind, "complete") && ev.Step > 0 {
 			t.Errorf("oversized step recorded as completed: %+v", ev)
 		}
 	}
 }
+
 func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 	d := startDaemonTest(t)
 	revision := d.publish(t, "none", "demo", "Implement the request.")
@@ -484,20 +482,13 @@ func TestDaemonDeniesApprovalAfterWorkspaceChanges(t *testing.T) {
 	}
 }
 
-type daemonTestClient struct {
-	*http.Client
-	state string
-	repo  string
-	check []string
-	stop  func()
-}
-
 func startDaemonTest(t *testing.T) *daemonTestClient {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo := t.TempDir()
 
+	// Leave room for the random suffix and socket name within macOS's sun_path.
 	tempDir := os.TempDir()
 	if len(client.SocketPath(filepath.Join(tempDir, "gw-0123456789"))) >= 104 {
 		tempDir = "/tmp"
@@ -511,7 +502,7 @@ func startDaemonTest(t *testing.T) *daemonTestClient {
 			t.Errorf("remove test directory: %v", err)
 		}
 	})
-	git := func(args ...string) {
+	runGit := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir = repo
@@ -519,12 +510,12 @@ func startDaemonTest(t *testing.T) *daemonTestClient {
 			t.Fatalf("git %v: %v\n%s", args, err, output)
 		}
 	}
-	git("init", "--quiet")
+	runGit("init", "--quiet")
 	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("initial contents\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	git("add", "README.md")
-	git("-c", "user.name=Test Operator", "-c", "user.email=operator@example.test",
+	runGit("add", "README.md")
+	runGit("-c", "user.name=Test Operator", "-c", "user.email=operator@example.test",
 		"-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial fixture")
 
 	d := &daemonTestClient{state: state, repo: repo, check: []string{"/bin/test", "-f", "README.md"}}
@@ -533,6 +524,7 @@ func startDaemonTest(t *testing.T) *daemonTestClient {
 	return d
 }
 
+// start serves the state directory and waits until the control socket answers.
 func (d *daemonTestClient) start(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -578,6 +570,7 @@ func (d *daemonTestClient) start(t *testing.T) {
 	t.Fatal("daemon never became ready")
 }
 
+// restart stops the daemon and serves the same state directory again.
 func (d *daemonTestClient) restart(t *testing.T) {
 	t.Helper()
 	d.stop()
@@ -718,6 +711,7 @@ func (d *daemonTestClient) call(t *testing.T, method, path string, body any, sta
 		}
 	}
 }
+
 func TestWatchPrintsFakeAgentEventsAndExits(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Implement the request.")

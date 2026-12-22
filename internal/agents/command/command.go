@@ -55,7 +55,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		return res, fmt.Errorf("command: %w", err)
 	}
 	argv := append([]string{path}, a.argv[1:]...)
-	if err = process.CheckDir(step.Workspace); err != nil {
+	if err := process.CheckDir(step.Workspace); err != nil {
 		return res, err
 	}
 	log, err := process.OpenLog(step.LogPath, 0)

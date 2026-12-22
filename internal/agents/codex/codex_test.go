@@ -6,14 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
 )
 
 func TestHelperProcess(t *testing.T) { agenttest.Main() }
@@ -190,9 +191,9 @@ func TestCodexHomeReachesChildOnly(t *testing.T) {
 	t.Setenv("CODEX_HOME", "/opt/codex-home")
 	t.Setenv("OPENAI_API_KEY", "sk-test")
 	exe := filepath.Join(t.TempDir(), "codex")
-	script := "#!/bin/sh\n[ \"$CODEX_HOME\" = /opt/codex-home ] || exit 1\n[ -z \"$OPENAI_API_KEY\" ] || exit 1\n" +
+	scriptBody := "#!/bin/sh\n[ \"$CODEX_HOME\" = /opt/codex-home ] || exit 1\n[ -z \"$OPENAI_API_KEY\" ] || exit 1\n" +
 		"printf '%s\\n' '{\"type\":\"turn.completed\"}'\n"
-	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(exe, []byte(scriptBody), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	a, err := New(exe)
@@ -456,8 +457,8 @@ func fixtureAgent(t *testing.T, base string, exit int) *Agent {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "codex")
-	script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	scriptBody := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
+	if err := os.WriteFile(path, []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	a, err := New(path)

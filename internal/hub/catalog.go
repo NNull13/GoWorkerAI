@@ -24,8 +24,8 @@ type catalogMemo struct {
 	parse   func([]byte, manifest.Adapters) (workflows.Catalog, error)
 }
 
-func (s *Hub) catalog(revision tasks.Revision) (workflows.Catalog, error) {
-	m := &s.catalogs
+func (h *Hub) catalog(revision tasks.Revision) (workflows.Catalog, error) {
+	m := &h.catalogs
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, entry := range m.entries {
@@ -37,7 +37,7 @@ func (s *Hub) catalog(revision tasks.Revision) (workflows.Catalog, error) {
 	if parse == nil {
 		parse = manifest.Parse
 	}
-	cat, err := parse(revision.Data, s.specs)
+	cat, err := parse(revision.Data, h.specs)
 	if err == nil {
 		m.remember(revision.ID, cat)
 	}
@@ -59,10 +59,10 @@ func (m *catalogMemo) remember(id string, cat workflows.Catalog) {
 	m.entries[len(m.entries)-1] = entry
 }
 
-func (s *Hub) publishCatalog(ctx context.Context, expected string, data []byte, cat workflows.Catalog) (tasks.Revision, error) {
+func (h *Hub) publishCatalog(ctx context.Context, expected string, data []byte, cat workflows.Catalog) (tasks.Revision, error) {
 	// Hold the memo lock across publication so readers of the new revision
 	// reuse the catalog already validated by the publish request.
-	m := &s.catalogs
+	m := &h.catalogs
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	limits := storage.DispatchLimits{
@@ -79,17 +79,17 @@ func (s *Hub) publishCatalog(ctx context.Context, expected string, data []byte, 
 			limits.Triggers[id] = trigger.Source + "/" + trigger.Timezone + "/" + trigger.Cron
 		}
 	}
-	revision, err := s.db.Publish(ctx, expected, data, limits)
+	revision, err := h.db.Publish(ctx, expected, data, limits)
 	if err == nil {
 		m.remember(revision.ID, cat)
 	}
 	return revision, err
 }
 
-func (s *Hub) activeCatalog(ctx context.Context) (workflows.Catalog, error) {
-	revision, err := s.db.Active(ctx)
+func (h *Hub) activeCatalog(ctx context.Context) (workflows.Catalog, error) {
+	revision, err := h.db.Active(ctx)
 	if err != nil {
 		return workflows.Catalog{}, err
 	}
-	return s.catalog(revision)
+	return h.catalog(revision)
 }

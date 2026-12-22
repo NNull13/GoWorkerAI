@@ -39,9 +39,9 @@ type TriggerStatus struct {
 
 // Triggers lists active triggers in ID order. It only reads, so it does not
 // wait for a poll or publication in progress.
-func (s *Hub) Triggers(ctx context.Context) ([]TriggerStatus, error) {
+func (h *Hub) Triggers(ctx context.Context) ([]TriggerStatus, error) {
 	result := make([]TriggerStatus, 0)
-	cat, err := s.activeCatalog(ctx)
+	cat, err := h.activeCatalog(ctx)
 	if errors.Is(err, storage.ErrNotFound) {
 		return result, nil
 	}
@@ -50,7 +50,7 @@ func (s *Hub) Triggers(ctx context.Context) ([]TriggerStatus, error) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(cat.Triggers)) {
 		trigger := cat.Triggers[id]
-		state, err := s.db.TriggerState(ctx, id)
+		state, err := h.db.TriggerState(ctx, id)
 		if errors.Is(err, storage.ErrNotFound) {
 			// A publication replaced the catalog after it was read.
 			continue
@@ -58,7 +58,7 @@ func (s *Hub) Triggers(ctx context.Context) ([]TriggerStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		events, err := s.db.TriggerEvents(ctx, id, triggerHistory)
+		events, err := h.db.TriggerEvents(ctx, id, triggerHistory)
 		if err != nil {
 			return nil, err
 		}
@@ -84,17 +84,17 @@ func checkSchedules(cat workflows.Catalog, now time.Time) error {
 }
 
 // PauseTrigger sets the durable runtime pause without changing the manifest.
-func (s *Hub) PauseTrigger(ctx context.Context, id string, paused bool) error {
-	s.policy.Lock()
-	defer s.policy.Unlock()
-	return s.db.SetTriggerPaused(ctx, id, paused)
+func (h *Hub) PauseTrigger(ctx context.Context, id string, paused bool) error {
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	return h.db.SetTriggerPaused(ctx, id, paused)
 }
 
 // FireTrigger admits a manual source event through the configured workflow.
-func (s *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.RawMessage) (tasks.Task, bool, error) {
-	s.policy.Lock()
-	defer s.policy.Unlock()
-	cat, err := s.activeCatalog(ctx)
+func (h *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.RawMessage) (tasks.Task, bool, error) {
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	cat, err := h.activeCatalog(ctx)
 	if err != nil {
 		return tasks.Task{}, false, err
 	}
@@ -108,7 +108,7 @@ func (s *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 	if len(triggerKey(id, requestID)) > 128 || !triggerRequestID.MatchString(requestID) {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: fmt.Errorf("request_id must use letters, digits, dots, underscores, or hyphens and start with a letter or digit (at most %d bytes)", 122-len(id))}
 	}
-	state, err := s.db.TriggerState(ctx, id)
+	state, err := h.db.TriggerState(ctx, id)
 	if err != nil {
 		return tasks.Task{}, false, err
 	}
@@ -116,7 +116,7 @@ func (s *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 		return tasks.Task{}, false, storage.ErrTriggerPaused
 	}
 	item := triggers.Item{Key: requestID}
-	if err := s.db.SaveTrigger(ctx, nil, triggerEvent(id, item.Key, tasks.TriggerFired, "")); err != nil {
+	if err := h.db.SaveTrigger(ctx, nil, triggerEvent(id, item.Key, tasks.TriggerFired, "")); err != nil {
 		return tasks.Task{}, false, err
 	}
 	item.Fields, err = triggers.FireFields(requestID, data)
@@ -125,10 +125,10 @@ func (s *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 	if err != nil {
 		err = &Error{Kind: InputInvalid, Err: fmt.Errorf("data: %w", err)}
 	} else {
-		value, duplicate, err = s.admitTrigger(ctx, id, trigger, item)
+		value, duplicate, err = h.admitTrigger(ctx, id, trigger, item)
 	}
 	if _, event := triggerOutcome(id, item.Key, duplicate, err); event.Kind != "" {
-		if saveErr := s.db.SaveTrigger(ctx, nil, event); saveErr != nil {
+		if saveErr := h.db.SaveTrigger(ctx, nil, event); saveErr != nil {
 			return tasks.Task{}, false, saveErr
 		}
 	}
@@ -137,12 +137,12 @@ func (s *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 
 func triggerKey(id, item string) string { return "trig/" + id + "/" + item }
 
-func (s *Hub) admitTrigger(ctx context.Context, id string, t workflows.Trigger, item triggers.Item) (tasks.Task, bool, error) {
+func (h *Hub) admitTrigger(ctx context.Context, id string, t workflows.Trigger, item triggers.Item) (tasks.Task, bool, error) {
 	inputs, err := t.Mapping.Render(item.Fields)
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
-	return s.Submit(ctx, storage.Request{
+	return h.Submit(ctx, storage.Request{
 		Workflow: t.Workflow, Project: t.Project, Inputs: inputs,
 		Key: triggerKey(id, item.Key), Source: "trigger/" + id,
 		Trigger: &storage.TriggerAdmission{ID: id, Item: item.Key,
@@ -205,11 +205,11 @@ func triggerDiagnostic(summary string, err error) string {
 	return triggers.Trunc(maxTriggerDiagnostic, text)
 }
 
-func (s *Hub) runTriggers(ctx context.Context) {
+func (h *Hub) runTriggers(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for ctx.Err() == nil {
-		if err := s.pollTriggers(ctx); err != nil && ctx.Err() == nil {
+		if err := h.pollTriggers(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("poll triggers: %v", err)
 		}
 		select {
@@ -222,10 +222,10 @@ func (s *Hub) runTriggers(ctx context.Context) {
 
 // pollTriggers handles at most one slot per trigger per pass, allowing every
 // schedule to make progress while a catch-up backlog is being replayed.
-func (s *Hub) pollTriggers(ctx context.Context) error {
-	s.policy.Lock()
-	defer s.policy.Unlock()
-	cat, err := s.activeCatalog(ctx)
+func (h *Hub) pollTriggers(ctx context.Context) error {
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	cat, err := h.activeCatalog(ctx)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}
@@ -233,21 +233,21 @@ func (s *Hub) pollTriggers(ctx context.Context) error {
 		return err
 	}
 	var failures []error
-	now := s.now().UTC()
+	now := h.now().UTC()
 	for _, id := range slices.Sorted(maps.Keys(cat.Triggers)) {
 		trigger := cat.Triggers[id]
 		if trigger.Schedule == nil {
 			continue
 		}
-		if err := s.pollTrigger(ctx, id, trigger, now); err != nil {
+		if err := h.pollTrigger(ctx, id, trigger, now); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", id, err))
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func (s *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, now time.Time) error {
-	state, err := s.db.TriggerState(ctx, id)
+func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, now time.Time) error {
+	state, err := h.db.TriggerState(ctx, id)
 	if err != nil || state.Paused || (state.NextPollAt != nil && now.Before(*state.NextPollAt)) {
 		return err
 	}
@@ -260,13 +260,13 @@ func (s *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 			event := triggerEvent(id, state.Pending, tasks.TriggerError, triggerDiagnostic("pending slot is unreadable", err))
 			state.Pending, state.Deferred, state.NextPollAt = "", "", nil
 			state.LastError, state.Failures = event.Reason, 0
-			return s.db.SaveTrigger(ctx, &state, event)
+			return h.db.SaveTrigger(ctx, &state, event)
 		}
 	} else {
 		var source triggers.Source = t.Schedule
 		result, err := source.Poll(ctx, state.Cursor, now)
 		if err != nil {
-			return s.failTriggerPoll(ctx, state, now, triggerEvent(id, "", tasks.TriggerError, triggerDiagnostic("source polling failed", err)))
+			return h.failTriggerPoll(ctx, state, now, triggerEvent(id, "", tasks.TriggerError, triggerDiagnostic("source polling failed", err)))
 		}
 		item = result.Item
 		var events []storage.TriggerEvent
@@ -279,23 +279,23 @@ func (s *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 			state.NextPollAt = new(minute.Add(time.Minute))
 			// last_error stays visible until a slot is admitted.
 			state.Failures = 0
-			return s.db.SaveTrigger(ctx, &state, events...)
+			return h.db.SaveTrigger(ctx, &state, events...)
 		}
 		state.Pending = item.Key
 		events = append(events, triggerEvent(id, item.Key, tasks.TriggerFired, ""))
-		if err := s.db.SaveTrigger(ctx, &state, events...); err != nil {
+		if err := h.db.SaveTrigger(ctx, &state, events...); err != nil {
 			return err
 		}
 	}
 
-	_, duplicate, err := s.admitTrigger(ctx, id, t, item)
+	_, duplicate, err := h.admitTrigger(ctx, id, t, item)
 	outcome, event := triggerOutcome(id, item.Key, duplicate, err)
 	var events []storage.TriggerEvent
 	switch outcome {
 	case failed:
-		return s.failTriggerPoll(ctx, state, now, event)
+		return h.failTriggerPoll(ctx, state, now, event)
 	case held:
-		return s.db.SaveTrigger(ctx, &state)
+		return h.db.SaveTrigger(ctx, &state)
 	case deferred:
 		// Only the start of a deferral is audited; retries update the state.
 		if state.Deferred == "" {
@@ -315,15 +315,15 @@ func (s *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 		state.Cursor, state.Pending, state.Deferred, state.NextPollAt = item.Key, "", "", nil
 		state.LastError, state.Failures = "", 0
 	}
-	return s.db.SaveTrigger(ctx, &state, events...)
+	return h.db.SaveTrigger(ctx, &state, events...)
 }
 
 // failTriggerPoll keeps the pending slot and retries after an exponential
 // backoff capped at 30 minutes.
-func (s *Hub) failTriggerPoll(ctx context.Context, state storage.TriggerState, now time.Time, event storage.TriggerEvent) error {
+func (h *Hub) failTriggerPoll(ctx context.Context, state storage.TriggerState, now time.Time, event storage.TriggerEvent) error {
 	state.LastError = event.Reason
 	state.Failures++
 	delay := min(time.Second<<min(state.Failures-1, 11), 30*time.Minute)
 	state.NextPollAt = new(now.Add(delay))
-	return s.db.SaveTrigger(ctx, &state, event)
+	return h.db.SaveTrigger(ctx, &state, event)
 }

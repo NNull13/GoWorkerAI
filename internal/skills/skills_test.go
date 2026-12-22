@@ -72,7 +72,7 @@ func TestValidateFileLimitsAndCollisions(t *testing.T) {
 		{Name: "review", Description: "Wrong", Files: valid.Files},
 	}
 	tooMany := valid
-	for i := 0; i < MaxFiles; i++ {
+	for i := range MaxFiles {
 		tooMany.Files = append(tooMany.Files, File{Path: fmt.Sprintf("f%d", i)})
 	}
 	tests = append(tests, tooMany)

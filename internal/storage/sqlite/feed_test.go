@@ -16,7 +16,7 @@ func TestFeedResumesAfterRestart(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	s := openTestStore(t, path)
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	first := submitTestTask(t, s, revision)
 	second := submitTestTask(t, s, revision)
 	if err := s.Cancel(ctx, first.ID); err != nil {
@@ -62,7 +62,7 @@ func TestFeedResumesAfterRestart(t *testing.T) {
 func TestRecordAgentEventsFencesAndRollsBack(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {
@@ -91,7 +91,7 @@ func TestRecordAgentEventsFencesAndRollsBack(t *testing.T) {
 func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {
@@ -126,7 +126,7 @@ func TestFixObservationsDoNotAdvanceStep(t *testing.T) {
 func TestMemberObservationsAreMilestones(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {
@@ -155,7 +155,7 @@ func TestMemberObservationsAreMilestones(t *testing.T) {
 func TestBrokerCallInFeed(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {
@@ -178,7 +178,7 @@ func TestBrokerCallInFeed(t *testing.T) {
 func TestRecordTaskEventArtifactPruned(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	task := submitTestTask(t, s, revision)
 	claimed, err := s.Claim(ctx)
 	if err != nil {
@@ -211,7 +211,7 @@ func TestPruneEventsRetentionAndSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 
 	// Terminal task with old ephemeral events and a milestone event.
 	oldTask := submitTestTask(t, s, revision)

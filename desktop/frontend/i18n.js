@@ -1253,7 +1253,7 @@ function has(key) {
 
 function t(key, params = {}) {
   const text = messages[language][key] ?? messages.en[key] ?? key;
-  return text.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match));
+  return text.replace(/\{(\w+)}/g, (match, name) => (name in params ? String(params[name]) : match));
 }
 
 // tn picks the .one or .other entry for params.count using the language's plural rules.

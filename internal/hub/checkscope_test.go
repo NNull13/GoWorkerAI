@@ -17,7 +17,7 @@ import (
 )
 
 func TestParseCheckOutput(t *testing.T) {
-	const text = "--- FAIL: TestOne (0.00s)\n    --- FAIL: TestOne/sub (0.00s)\nFAIL\nFAIL\texample.org/one\t0.001s\n"
+	const text = "--- FAIL: TestOne (0.00s)\n    --- FAIL: TestOne/sub (0.00s)\nFAIL\nFAIL\texample.org/one\t0.001s\n" //nolint:dupword // go test prints a binary FAIL line before the package FAIL line
 	const jsonTest = `{"Action":"fail","Package":"example.org/one","Test":"TestOne/sub"}` + "\n"
 	const jsonPackage = `{"Action":"fail","Package":"example.org/one"}` + "\n"
 	for _, tc := range []struct {

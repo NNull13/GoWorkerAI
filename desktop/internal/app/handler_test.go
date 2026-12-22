@@ -3,11 +3,12 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"github.com/NNull13/GoWorkerAI/client"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/client"
 )
 
 type configBackend struct {
@@ -22,6 +23,7 @@ func (b *configBackend) PublishConfig(_ context.Context, r client.PublishConfigR
 	b.request = r
 	return b.view, b.err
 }
+
 func TestConfigRoutes(t *testing.T) {
 	b := &configBackend{}
 	h := NewAssetHandler(http.NotFoundHandler(), b, nil)
@@ -46,7 +48,7 @@ func TestConfigRoutes(t *testing.T) {
 	for _, e := range []*apiError{{status: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}}, {status: 409, Code: "REVISION_CONFLICT"}, {status: 400, Code: "CONFIG_INVALID", Path: "agents.x"}} {
 		b.err = e
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("POST", "/config", strings.NewReader(`{"config":{}}`)))
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/config", strings.NewReader(`{"config":{}}`)))
 		if w.Code != e.status || !strings.Contains(w.Body.String(), e.Code) || !strings.Contains(w.Body.String(), e.Path) || (len(e.Changes) > 0 && !strings.Contains(w.Body.String(), e.Changes[0])) {
 			t.Fatal(w.Body.String())
 		}
@@ -95,7 +97,7 @@ func TestAssetHandlerRoutes(t *testing.T) {
 func TestSnapshotRouteReportsAnUnreachableDaemon(t *testing.T) {
 	b := NewClientBackend(client.New(client.SocketPath(shortDir(t))), "", "Run: goworker serve")
 	w := httptest.NewRecorder()
-	newTestHandler(t, b).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/snapshot.json", nil))
+	newTestHandler(t, b).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/snapshot.json", http.NoBody))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "DAEMON_UNAVAILABLE") {
 		t.Fatalf("response %d %s", w.Code, w.Body)
 	}

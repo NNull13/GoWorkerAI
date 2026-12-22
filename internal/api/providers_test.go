@@ -1,19 +1,20 @@
 package api
 
 import (
-	"github.com/NNull13/GoWorkerAI/internal/hub"
-	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 )
 
 func TestProviderQueryValidation(t *testing.T) {
 	s := &server{}
 	for _, query := range []string{"refresh=0", "refresh=1&refresh=1", "other=1", "x=%zz"} {
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/providers?"+query, nil)
+		r := httptest.NewRequest(http.MethodGet, "/providers?"+query, http.NoBody)
 		s.handleProviders(w, r)
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("%q: got %d", query, w.Code)
@@ -27,7 +28,7 @@ func TestProvidersRouteGuardAndMethod(t *testing.T) {
 		method, authorization string
 		want                  int
 	}{{http.MethodGet, "Bearer token", http.StatusUnauthorized}, {http.MethodPost, "Bearer " + testOperatorToken, http.StatusMethodNotAllowed}} {
-		r := httptest.NewRequest(tc.method, "/providers", nil)
+		r := httptest.NewRequest(tc.method, "/providers", http.NoBody)
 		if tc.authorization != "" {
 			r.Header.Set("Authorization", tc.authorization)
 		}
@@ -44,10 +45,10 @@ func TestProvidersResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers?refresh=1", nil))
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers?refresh=1", http.NoBody))
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %v", w.Code, w.Header())
 	}

@@ -55,13 +55,13 @@ func TestTeamBackendMappingMatchesCLI(t *testing.T) {
 		reply(w, http.StatusOK, fixture)
 	})
 	dir := stubDaemon(t, mux)
-	api := client.New(client.SocketPath(dir))
-	t.Cleanup(api.CloseIdleConnections)
-	b := NewClientBackend(api, dir, "")
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	b := NewClientBackend(daemonClient, dir, "")
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/team", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/team", http.NoBody))
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /team = %d %s", w.Code, w.Body.String())
 	}

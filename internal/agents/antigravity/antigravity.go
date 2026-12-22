@@ -86,10 +86,12 @@ func Flags(access string, network bool) ([]string, error) {
 	}
 	return append(flags, "--settings", string(b)), nil
 }
+
 func inside(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
+
 func profile(access, executable, home string) string {
 	write, extra, pty := "", "", ""
 	if access != workflows.AccessReadOnly && access != "" {
@@ -110,6 +112,7 @@ func promptMessage(prompt string) string {
 	b, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"role": "user", "content": prompt}})
 	return string(b) + "\n"
 }
+
 func resolve(path string) (string, error) {
 	p, e := filepath.Abs(path)
 	if e != nil {
@@ -270,7 +273,7 @@ func runTurn(ctx context.Context, spec process.Spec, session, prompt string, raw
 		output += "\n" + p.providerError
 	}
 	res.Output = process.Clip(output, process.OutputLimit)
-	if e = agents.FromProcess(o.Err()); e != nil {
+	if e := agents.FromProcess(o.Err()); e != nil {
 		return res, "", e
 	}
 	if q := p.quotaError(stderr, time.Now()); q != nil {
@@ -300,7 +303,7 @@ func Version(ctx context.Context, executable string) (string, error) {
 		return "", err
 	}
 	out, _ := c.Finish(o.Status(), nil)
-	if err = agents.FromProcess(o.Err()); err != nil {
+	if err := agents.FromProcess(o.Err()); err != nil {
 		return "", err
 	}
 	if o.ExitCode() != 0 || strings.TrimSpace(out) == "" {

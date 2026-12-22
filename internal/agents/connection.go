@@ -4,14 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
-	"regexp"
-	"strings"
 )
 
 // AuthState describes the authentication state reported by a provider.
@@ -115,7 +116,7 @@ func (runner probeRunner) probe(ctx context.Context, executable, provider string
 			decoder := json.NewDecoder(strings.NewReader(raw))
 			if decoder.Decode(&obj) == nil && obj != nil {
 				var extra any
-				if decoder.Decode(&extra) == io.EOF {
+				if errors.Is(decoder.Decode(&extra), io.EOF) {
 					var logged bool
 					v := obj["loggedIn"]
 					if string(v) != "null" && json.Unmarshal(v, &logged) == nil {

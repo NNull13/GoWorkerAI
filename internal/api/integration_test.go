@@ -28,7 +28,7 @@ func TestGetTaskReturnsPerStepRowsForTwoStepFakeRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	h := hub.New(hub.Deps{
 		StateDir:   stateDir,
@@ -44,7 +44,9 @@ func TestGetTaskReturnsPerStepRowsForTwoStepFakeRun(t *testing.T) {
 	go func() { done <- h.Run(ctx) }()
 	defer func() {
 		cancel()
-		<-done
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
 	}()
 
 	const cfgJSON = `{
@@ -86,7 +88,7 @@ func TestGetTaskReturnsPerStepRowsForTwoStepFakeRun(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	NewHandler(h, db, testOperatorToken).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tasks/"+submitted.ID, nil))
+	NewHandler(h, db, testOperatorToken).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tasks/"+submitted.ID, http.NoBody))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /tasks/%s = %d %s", submitted.ID, rec.Code, rec.Body.String())
 	}

@@ -48,9 +48,9 @@ func (l Launcher) manualCommand() string {
 
 // Ensure returns nil once the daemon answers on its socket, starting it when needed.
 func (l Launcher) Ensure(ctx context.Context) error {
-	api := client.New(client.SocketPath(l.stateDir))
-	defer api.CloseIdleConnections()
-	if reachable(ctx, api) {
+	daemonClient := client.New(client.SocketPath(l.stateDir))
+	defer daemonClient.CloseIdleConnections()
+	if reachable(ctx, daemonClient) {
 		return nil
 	}
 	bin, err := l.find()
@@ -71,7 +71,7 @@ func (l Launcher) Ensure(ctx context.Context) error {
 		case <-deadline.C:
 			return fmt.Errorf("the daemon did not answer within %s; see %s", l.wait, l.logPath())
 		case <-tick.C:
-			if reachable(ctx, api) {
+			if reachable(ctx, daemonClient) {
 				return nil
 			}
 		}

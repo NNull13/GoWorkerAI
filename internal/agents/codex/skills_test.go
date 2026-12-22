@@ -4,10 +4,10 @@ package codex
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,6 +26,7 @@ func testGit(t *testing.T, dir string, args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
 func TestSkillsInstallAndEvidence(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -94,7 +95,7 @@ func TestSkillsRunCleanup(t *testing.T) {
 func TestSkillsRejectExistingAndSymlink(t *testing.T) {
 	doc := []byte("---\nname: review\ndescription: Review\n---\nReview.\n")
 	for _, link := range []bool{false, true} {
-		t.Run(fmt.Sprint(link), func(t *testing.T) {
+		t.Run(strconv.FormatBool(link), func(t *testing.T) {
 			root := t.TempDir()
 			work := filepath.Join(root, "work")
 			if err := os.Mkdir(work, 0700); err != nil {

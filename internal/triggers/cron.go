@@ -3,6 +3,7 @@ package triggers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -55,10 +56,10 @@ type Schedule struct {
 func ParseSchedule(expr, zone, catchUp string) (*Schedule, error) {
 	parts := strings.Fields(expr)
 	if len(parts) != 5 {
-		return nil, fmt.Errorf("cron requires five fields")
+		return nil, errors.New("cron requires five fields")
 	}
 	if zone == "Local" {
-		return nil, fmt.Errorf("timezone must name an IANA location")
+		return nil, errors.New("timezone must name an IANA location")
 	}
 	loc, err := time.LoadLocation(zone)
 	if err != nil {
@@ -67,7 +68,7 @@ func ParseSchedule(expr, zone, catchUp string) (*Schedule, error) {
 	switch catchUp {
 	case Skip, Once, All:
 	default:
-		return nil, fmt.Errorf("catch_up must be skip, once, or all")
+		return nil, errors.New("catch_up must be skip, once, or all")
 	}
 
 	s := &Schedule{location: loc, catchUp: catchUp}
@@ -152,8 +153,8 @@ func (s *Schedule) matchesDate(dayOfMonth int, month time.Month, weekday time.We
 	return matchesDay && s.month.matches(int(month))
 }
 
-// HasSlotWithin reports whether a slot falls strictly after after and no
-// later than until. It walks calendar days, so it stays fast over years, and
+// HasSlotWithin reports whether a slot falls strictly after the after time and
+// no later than until. It walks calendar days, so it stays fast over years, and
 // ignores local times that a daylight-saving gap skips.
 func (s *Schedule) HasSlotWithin(after, until time.Time) bool {
 	start := after.In(s.location)

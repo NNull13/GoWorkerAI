@@ -34,7 +34,7 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 		t.Fatalf("handle: %d %s", w.Code, w.Body.String())
 	}
 	list := httptest.NewRecorder()
-	handler.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/tasks", nil))
+	handler.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/tasks", http.NoBody))
 	var got []client.Task
 	if err := json.Unmarshal(list.Body.Bytes(), &got); err != nil || len(got) != 2 {
 		t.Fatalf("list: %v %s", err, list.Body.String())
@@ -122,7 +122,7 @@ func TestRejectedApprovalIsReportedAsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestRejectedApprovalIsReportedAsRejected(t *testing.T) {
 		t.Fatalf("reject: %d %s", w.Code, w.Body.String())
 	}
 	r := httptest.NewRecorder()
-	handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/tasks/"+claimed.ID, nil))
+	handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/tasks/"+claimed.ID, http.NoBody))
 	var task client.Task
 	if err := json.Unmarshal(r.Body.Bytes(), &task); err != nil || task.Status != client.TaskRejected || task.Reason != "no" {
 		t.Fatalf("task: %v %s", err, r.Body.String())

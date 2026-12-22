@@ -178,7 +178,7 @@ func decodeArgs(raw json.RawMessage, dst any) error {
 }
 
 func opHubStatus(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
-	hub, err := c.Hub(ctx)
+	hubStatus, err := c.Hub(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func opHubStatus(ctx context.Context, c *client.Client, _ json.RawMessage) (any,
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"hub": hub, "providers": providers}, nil
+	return map[string]any{"hub": hubStatus, "providers": providers}, nil
 }
 
 func opTriggerRun(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
@@ -240,13 +240,13 @@ func opTaskList(ctx context.Context, c *client.Client, raw json.RawMessage) (any
 		a.Limit = operatorListDefault
 	}
 	a.Limit = min(a.Limit, operatorListMax)
-	tasks, err := c.ListTasks(ctx)
+	taskList, err := c.ListTasks(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]taskSummary, 0, a.Limit)
-	for i := len(tasks) - 1; i >= 0 && len(out) < a.Limit; i-- {
-		t := tasks[i]
+	for i := len(taskList) - 1; i >= 0 && len(out) < a.Limit; i-- {
+		t := taskList[i]
 		if a.Status != "" && string(t.Status) != a.Status {
 			continue
 		}

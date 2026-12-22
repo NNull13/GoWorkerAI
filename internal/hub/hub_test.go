@@ -5,6 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
@@ -12,11 +18,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-	"testing"
 )
 
 func testAdapters() manifest.Adapters {
@@ -225,9 +226,11 @@ func (stubWorkspace) Remove(context.Context, string, string) error { return nil 
 func (stubWorkspace) Base(context.Context, string, string, bool) (string, error) {
 	return "0123abc", nil
 }
+
 func (w stubWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
 	return w.diff, nil
 }
+
 func (stubWorkspace) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
 	panic("unexpected delivery in snapshot test")
 }

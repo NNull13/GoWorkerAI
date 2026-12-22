@@ -3,6 +3,7 @@ package skills
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,14 +36,14 @@ type Skill struct {
 func Parse(data []byte) (name, description string, err error) {
 	data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	if !bytes.HasPrefix(data, []byte("---\n")) {
-		return "", "", fmt.Errorf("missing YAML front matter")
+		return "", "", errors.New("missing YAML front matter")
 	}
 	end := bytes.Index(data[4:], []byte("\n---\n"))
 	if end < 0 && bytes.HasSuffix(data, []byte("\n---")) {
 		end = len(data) - 4 - len("\n---")
 	}
 	if end < 0 {
-		return "", "", fmt.Errorf("missing front matter closing delimiter")
+		return "", "", errors.New("missing front matter closing delimiter")
 	}
 	var metadata struct {
 		Name        string `yaml:"name"`
@@ -55,7 +56,7 @@ func Parse(data []byte) (name, description string, err error) {
 		return "", "", fmt.Errorf("invalid skill name %q", metadata.Name)
 	}
 	if !utf8.ValidString(metadata.Description) || len([]rune(metadata.Description)) < 1 || len([]rune(metadata.Description)) > 1024 || strings.TrimSpace(metadata.Description) == "" {
-		return "", "", fmt.Errorf("invalid skill description")
+		return "", "", errors.New("invalid skill description")
 	}
 	return metadata.Name, metadata.Description, nil
 }
@@ -66,7 +67,7 @@ func Validate(s Skill) error {
 		return fmt.Errorf("invalid skill name %q", s.Name)
 	}
 	if len(s.Files) > MaxFiles {
-		return fmt.Errorf("invalid file count")
+		return errors.New("invalid file count")
 	}
 	seen := map[string]bool{}
 	size := 0
@@ -81,7 +82,7 @@ func Validate(s Skill) error {
 		seen[f.Path] = true
 		size += len(f.Data)
 		if size > MaxBytes {
-			return fmt.Errorf("skill exceeds size limit")
+			return errors.New("skill exceeds size limit")
 		}
 		if f.Path == "SKILL.md" {
 			name, description, err := Parse(f.Data)
@@ -89,13 +90,13 @@ func Validate(s Skill) error {
 				return err
 			}
 			if name != s.Name || description != s.Description {
-				return fmt.Errorf("skill metadata does not match")
+				return errors.New("skill metadata does not match")
 			}
 			found = true
 		}
 	}
 	if !found {
-		return fmt.Errorf("missing SKILL.md")
+		return errors.New("missing SKILL.md")
 	}
 	return nil
 }
@@ -114,7 +115,7 @@ func Install(dir string, values []Skill) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for _, s := range values {
 		if err := root.Mkdir(s.Name, 0700); err != nil {
 			return fmt.Errorf("create skill %s: %w", s.Name, err)
@@ -144,7 +145,7 @@ func Install(dir string, values []Skill) error {
 // AttemptDir creates a private temporary directory beside the attempt log, outside the workspace.
 func AttemptDir(logPath, workspace string) (string, error) {
 	if logPath == "" {
-		return "", fmt.Errorf("skills require an attempt log path")
+		return "", errors.New("skills require an attempt log path")
 	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(logPath))
 	if err != nil {
@@ -159,7 +160,7 @@ func AttemptDir(logPath, workspace string) (string, error) {
 		return "", err
 	}
 	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
-		return "", fmt.Errorf("attempt directory is inside workspace")
+		return "", errors.New("attempt directory is inside workspace")
 	}
 	return os.MkdirTemp(parent, ".skills-")
 }

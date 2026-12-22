@@ -175,8 +175,7 @@
   function filterTasks(tasks, project, status) {
     return (tasks ?? []).filter((task) => {
       if (project && task.project !== project) return false;
-      if (status && task.status !== status) return false;
-      return true;
+      return !status || task.status === status;
     });
   }
 
@@ -495,7 +494,7 @@
       if (path === `${profPrefix}.skills` || path.startsWith(`${profPrefix}.skills[`)) return "skills";
       if (path === `${profPrefix}.tools` || path.startsWith(`${profPrefix}.tools[`)) {
         const suffix = path.slice(`${profPrefix}.tools`.length);
-        const match = /^\[(\d+)\]$/.exec(suffix);
+        const match = /^\[(\d+)]$/.exec(suffix);
         if (match && Number(match[1]) >= regularToolsCount) return "mcp";
         return "tools";
       }
@@ -503,7 +502,8 @@
     return null;
   }
 
-  function applyMemberEdit(config, edit) {
+  // editedName validates an edit request and returns the original and target names; renames are not allowed.
+  function editedName(config, edit, noun, label) {
     if (!config || typeof config !== "object" || Array.isArray(config)) {
       throw new Error("config must be an object");
     }
@@ -513,12 +513,17 @@
     const rawName = typeof edit.name === "string" ? edit.name.trim() : "";
     const origName = typeof edit.originalName === "string" ? edit.originalName.trim() : "";
     if (origName && rawName && rawName !== origName) {
-      throw new Error("renaming a team member is not allowed");
+      throw new Error(`renaming ${noun} is not allowed`);
     }
     const name = origName || rawName;
     if (!name) {
-      throw new Error("team member name is required");
+      throw new Error(`${label} name is required`);
     }
+    return { origName, name };
+  }
+
+  function applyMemberEdit(config, edit) {
+    const { origName, name } = editedName(config, edit, "a team member", "team member");
 
     const existingTeam = config.team && typeof config.team === "object" && !Array.isArray(config.team) ? config.team : {};
     const hasExisting = Object.prototype.hasOwnProperty.call(existingTeam, name);
@@ -660,10 +665,7 @@
     if (/^[-?:,\[\]{}#&*!|>'"%@`]/.test(str)) return true;
     if (str.includes(": ") || str.includes(" #") || str.endsWith(":")) return true;
     if (/[\[\]{}"\\]/.test(str)) return true;
-    if (isKey && (str.includes(":") || str.includes("#") || str.includes(",") || /\s/.test(str))) {
-      return true;
-    }
-    return false;
+    return isKey && (str.includes(":") || str.includes("#") || str.includes(",") || /\s/.test(str));
   }
 
   function formatYamlKey(key) {
@@ -977,7 +979,7 @@
         : undefined;
     const prevEnum = Array.isArray(prevField?.enum) ? cleanEnumList(prevField.enum) : undefined;
 
-    let manifestType = "string";
+    let manifestType;
     let enumList;
     if (rawKind === "text") {
       manifestType = "string";
@@ -1234,21 +1236,7 @@
   }
 
   function applyWorkflowEdit(config, edit) {
-    if (!config || typeof config !== "object" || Array.isArray(config)) {
-      throw new Error("config must be an object");
-    }
-    if (!edit || typeof edit !== "object" || Array.isArray(edit)) {
-      throw new Error("edit must be an object");
-    }
-    const rawName = typeof edit.name === "string" ? edit.name.trim() : "";
-    const origName = typeof edit.originalName === "string" ? edit.originalName.trim() : "";
-    if (origName && rawName && rawName !== origName) {
-      throw new Error("renaming a workflow is not allowed");
-    }
-    const name = origName || rawName;
-    if (!name) {
-      throw new Error("workflow name is required");
-    }
+    const { origName, name } = editedName(config, edit, "a workflow", "workflow");
 
     const existingWorkflows = config.workflows && typeof config.workflows === "object" && !Array.isArray(config.workflows)
       ? config.workflows
@@ -1340,7 +1328,7 @@
     if (rest === "steps") {
       return { section: "steps" };
     }
-    const stepMatch = /^steps\[(\d+)\](?:\.(.*))?$/.exec(rest);
+    const stepMatch = /^steps\[(\d+)](?:\.(.*))?$/.exec(rest);
     if (stepMatch) {
       const stepIndex = Number(stepMatch[1]);
       const sub = stepMatch[2] || "";
@@ -2056,8 +2044,6 @@
     buildTimeline,
     timelineTicks,
     usageWindows,
-    taskStepStart,
-    awaitingSince,
     cockpitLanes,
     memberStates,
     memberActivity,

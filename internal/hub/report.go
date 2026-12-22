@@ -29,8 +29,8 @@ var reportKinds = []tasks.EventKind{
 
 // Report builds the audit report of a task and, recursively, the tasks it
 // launched. Every task of the tree is read from one snapshot of the store.
-func (s *Hub) Report(ctx context.Context, id string) (client.TaskReport, error) {
-	tree, err := s.db.ReportTree(ctx, id, reportKinds...)
+func (h *Hub) Report(ctx context.Context, id string) (client.TaskReport, error) {
+	tree, err := h.db.ReportTree(ctx, id, reportKinds...)
 	if err != nil {
 		return client.TaskReport{}, err
 	}
@@ -122,26 +122,25 @@ func enforceFinalSize(root *client.TaskReport) {
 		}
 		rec(node)
 	}
-	const short = 256
 	walk(root, func(n *client.TaskReport) {
 		for i := range n.Handoffs {
-			n.Handoffs[i].Excerpt, n.Handoffs[i].Truncated = shorten(n.Handoffs[i].Excerpt, short, n.Handoffs[i].Truncated)
+			n.Handoffs[i].Excerpt, n.Handoffs[i].Truncated = shorten(n.Handoffs[i].Excerpt, n.Handoffs[i].Truncated)
 		}
 		for i := range n.Repairs {
-			n.Repairs[i].Excerpt, n.Repairs[i].Truncated = shorten(n.Repairs[i].Excerpt, short, n.Repairs[i].Truncated)
+			n.Repairs[i].Excerpt, n.Repairs[i].Truncated = shorten(n.Repairs[i].Excerpt, n.Repairs[i].Truncated)
 		}
 		for i := range n.OutOfScope {
-			n.OutOfScope[i].Text, _ = shorten(n.OutOfScope[i].Text, short, false)
+			n.OutOfScope[i].Text, _ = shorten(n.OutOfScope[i].Text, false)
 		}
 		for i := range n.Approvals {
-			n.Approvals[i].Feedback, _ = shorten(n.Approvals[i].Feedback, short, false)
-			n.Approvals[i].Reason, _ = shorten(n.Approvals[i].Reason, short, false)
+			n.Approvals[i].Feedback, _ = shorten(n.Approvals[i].Feedback, false)
+			n.Approvals[i].Reason, _ = shorten(n.Approvals[i].Reason, false)
 		}
 		for i := range n.Choices {
-			n.Choices[i].Brief, _ = shorten(n.Choices[i].Brief, short, false)
-			n.Choices[i].Touches, _ = shorten(n.Choices[i].Touches, short, false)
+			n.Choices[i].Brief, _ = shorten(n.Choices[i].Brief, false)
+			n.Choices[i].Touches, _ = shorten(n.Choices[i].Touches, false)
 		}
-		n.Brief, _ = shorten(n.Brief, short, false)
+		n.Brief, _ = shorten(n.Brief, false)
 		n.Truncated = true
 	})
 	if fits() {
@@ -188,12 +187,17 @@ func enforceFinalSize(root *client.TaskReport) {
 	}
 }
 
-// shorten cuts text to max bytes on a character boundary and reports whether it cut.
-func shorten(text string, max int, already bool) (string, bool) {
-	if len(text) <= max {
+// shortTextLimit is the byte length enforceFinalSize cuts excerpts and other
+// free text to when a report is too large.
+const shortTextLimit = 256
+
+// shorten cuts text to shortTextLimit bytes on a character boundary and
+// reports whether it cut.
+func shorten(text string, already bool) (string, bool) {
+	if len(text) <= shortTextLimit {
 		return text, already
 	}
-	cut := max
+	cut := shortTextLimit
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}

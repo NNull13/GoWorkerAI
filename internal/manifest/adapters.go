@@ -51,23 +51,23 @@ func (a Adapters) names() string {
 }
 
 // allows reports whether the adapter can enforce the access and network pair.
-func (x Adapter) allows(p workflows.Policy) bool {
-	return len(x.Policies) == 0 || slices.Contains(x.Policies, p)
+func (a Adapter) allows(p workflows.Policy) bool {
+	return len(a.Policies) == 0 || slices.Contains(a.Policies, p)
 }
 
 // allowsAccess reports whether any supported pair uses the access level.
-func (x Adapter) allowsAccess(access string) bool {
-	return len(x.Policies) == 0 || slices.ContainsFunc(x.Policies, func(p workflows.Policy) bool { return p.Access == access })
+func (a Adapter) allowsAccess(access string) bool {
+	return len(a.Policies) == 0 || slices.ContainsFunc(a.Policies, func(p workflows.Policy) bool { return p.Access == access })
 }
 
 // policyList describes the supported pairs, such as `access "edit" with
 // network false`. An adapter without a restriction supports every pair.
-func (x Adapter) policyList() string {
-	if len(x.Policies) == 0 {
+func (a Adapter) policyList() string {
+	if len(a.Policies) == 0 {
 		return "every combination"
 	}
-	parts := make([]string, len(x.Policies))
-	for i, p := range x.Policies {
+	parts := make([]string, len(a.Policies))
+	for i, p := range a.Policies {
 		parts[i] = fmt.Sprintf("%s with network %t", p.Access, p.Network)
 	}
 	return strings.Join(parts, "; ")

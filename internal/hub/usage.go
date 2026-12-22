@@ -126,7 +126,7 @@ func (l *attemptLedger) sessionToKeep() string {
 	return l.taken.String()
 }
 
-func (s *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
+func (h *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
 	rows := ledger.takePendingUsage()
 	if len(rows) == 0 {
 		return
@@ -134,7 +134,7 @@ func (s *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, row := range rows {
-		if err := s.db.RecordStepUsage(ctx, task.ID, task.AttemptID, row); err != nil {
+		if err := h.db.RecordStepUsage(ctx, task.ID, task.AttemptID, row); err != nil {
 			log.Printf("record step usage for task %s step %s: %v", task.ID, row.StepID, err)
 		}
 	}
@@ -142,8 +142,8 @@ func (s *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
 
 // pauseQuota holds the task until the provider limit lifts. It reports false
 // if the pause could not be stored, so the caller can fail the task instead.
-func (s *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bool {
-	resumeAt := s.now().Add(defaultQuotaPause)
+func (h *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bool {
+	resumeAt := h.now().Add(defaultQuotaPause)
 	reason := "retry_window"
 	var quota *agents.QuotaError
 	if errors.As(cause, &quota) && !quota.ResumeAt.IsZero() {
@@ -160,7 +160,7 @@ func (s *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bo
 	if len(notice.Exhausted) > 0 && session == "" {
 		session = ledger.resume.String()
 	}
-	if err := s.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, session, cause.Error(), notice); err != nil {
+	if err := h.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, session, cause.Error(), notice); err != nil {
 		log.Printf("pause task %s for usage limit: %v", task.ID, err)
 		return false
 	}
@@ -170,8 +170,8 @@ func (s *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bo
 // resumeQuota queues paused tasks whose limit has lifted. A task whose
 // authority changed while it waited ends failed instead of running with
 // permissions nobody reviewed.
-func (s *Hub) resumeQuota(ctx context.Context) {
-	due, err := s.db.DuePaused(ctx, s.now())
+func (h *Hub) resumeQuota(ctx context.Context) {
+	due, err := h.db.DuePaused(ctx, h.now())
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("list paused tasks: %v", err)
@@ -179,36 +179,36 @@ func (s *Hub) resumeQuota(ctx context.Context) {
 		return
 	}
 	for _, task := range due {
-		if err := s.resumePaused(ctx, task); err != nil && ctx.Err() == nil {
+		if err := h.resumePaused(ctx, task); err != nil && ctx.Err() == nil {
 			log.Printf("resume task %s: %v", task.ID, err)
 		}
 	}
 }
 
-func (s *Hub) resumePaused(ctx context.Context, task tasks.Task) error {
+func (h *Hub) resumePaused(ctx context.Context, task tasks.Task) error {
 	// Hold the policy lock so a publication cannot slip between check and decision.
-	s.policy.Lock()
-	defer s.policy.Unlock()
-	revision, err := s.db.Revision(ctx, task.Revision)
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	revision, err := h.db.Revision(ctx, task.Revision)
 	if err != nil {
 		return err
 	}
-	cfg, err := s.catalog(revision)
+	cfg, err := h.catalog(revision)
 	if err != nil {
 		return err
 	}
 	pinned, _ := workflows.Authority(cfg, task.Project, task.Workflow)
-	ok, err := s.policyMatches(ctx, task, pinned)
+	ok, err := h.policyMatches(ctx, task, pinned)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		err = s.db.FailPaused(ctx, task.ID, ReasonPolicyChanged)
+		err = h.db.FailPaused(ctx, task.ID, ReasonPolicyChanged)
 	} else {
-		err = s.db.ReadyQuota(ctx, task.ID)
+		err = h.db.ReadyQuota(ctx, task.ID)
 	}
 	if err == nil {
-		s.notify.signal()
+		h.notify.signal()
 	}
 	return err
 }
@@ -238,13 +238,13 @@ type UsageReport struct {
 	Totals   []UsageDay
 }
 
-// Usage reports attempts that started in the last days days (default 7, at most 90).
-func (s *Hub) Usage(ctx context.Context, days int) (UsageReport, error) {
+// Usage reports attempts that started within the last days (default 7, at most 90).
+func (h *Hub) Usage(ctx context.Context, days int) (UsageReport, error) {
 	if days <= 0 {
 		days = defaultUsageDays
 	}
 	days = min(days, maxUsageDays)
-	rows, err := s.db.UsageSince(ctx, s.now().AddDate(0, 0, -days))
+	rows, err := h.db.UsageSince(ctx, h.now().AddDate(0, 0, -days))
 	if err != nil {
 		return UsageReport{}, err
 	}

@@ -95,7 +95,7 @@ func TestLog(t *testing.T) {
 		t.Fatal("existing log path was reused")
 	}
 	hung := filepath.Join(t.TempDir(), "hang.log")
-	New(Config{Hang: true}).Run(context.Background(), agents.Step{LogPath: hung, Timeout: 20 * time.Millisecond}, nil)
+	_, _ = New(Config{Hang: true}).Run(context.Background(), agents.Step{LogPath: hung, Timeout: 20 * time.Millisecond}, nil)
 	if data, _ := os.ReadFile(hung); !strings.Contains(string(data), "status: stopped") {
 		t.Fatalf("hang log: %q", data)
 	}

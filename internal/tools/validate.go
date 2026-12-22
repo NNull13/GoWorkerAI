@@ -21,11 +21,12 @@ func Validate(schema map[string]any, input json.RawMessage) error {
 		return errors.New("malformed JSON")
 	}
 	var extra any
-	if d.Decode(&extra) != io.EOF {
+	if !errors.Is(d.Decode(&extra), io.EOF) {
 		return errors.New("malformed JSON")
 	}
 	return validateValue(schema, v)
 }
+
 func validateValue(s map[string]any, v any) error {
 	fail := func() error { return errors.New("value does not match schema") }
 	switch s["type"] {

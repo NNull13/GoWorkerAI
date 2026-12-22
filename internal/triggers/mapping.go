@@ -3,6 +3,7 @@ package triggers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -99,7 +100,7 @@ func (m Mapping) Render(fields map[string]any) (json.RawMessage, error) {
 	}
 	result := bytes.TrimSuffix(out.Bytes(), []byte("\n"))
 	if len(result) > 128<<10 {
-		return nil, fmt.Errorf("rendered trigger inputs exceed 128 KiB")
+		return nil, errors.New("rendered trigger inputs exceed 128 KiB")
 	}
 	return result, nil
 }

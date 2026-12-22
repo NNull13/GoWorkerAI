@@ -6,9 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
-	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +13,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 )
 
 // script writes an executable named claude with the given /bin/sh body.
@@ -292,7 +293,7 @@ func TestAgentAllowedTool(t *testing.T) {
 	agentEnv := []string{"GOWORKER_SOCKET=/tmp/socket", "GOWORKER_AGENT_TOKEN_FILE=/tmp/token"}
 
 	flagValue := func(argv []string, flag string) string {
-		for i := 0; i < len(argv)-1; i++ {
+		for i := range len(argv) - 1 {
 			if argv[i] == flag {
 				return argv[i+1]
 			}
@@ -523,8 +524,8 @@ func TestUsageLimitResult(t *testing.T) {
 func fixtureAgent(t *testing.T, base string, exit int) *Agent {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "claude")
-	script := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+	scriptBody := fmt.Sprintf("#!/bin/sh\ncat >/dev/null\ncat '%s.jsonl'\ncat '%s.stderr' >&2\nexit %d\n", base, base, exit)
+	if err := os.WriteFile(path, []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	a, err := New(path)

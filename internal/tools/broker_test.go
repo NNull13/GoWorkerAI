@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 type recorder struct{ calls []Call }
@@ -21,6 +22,7 @@ type runner struct{}
 func (runner) Run(_ context.Context, _ string, _ workflows.Tool, _ string, _ json.RawMessage) ([]byte, bool, error) {
 	return []byte("ok"), false, nil
 }
+
 func (runner) Close(string) {}
 func TestBrokerPolicyAndAudit(t *testing.T) {
 	a := &recorder{}
@@ -51,6 +53,7 @@ type failingRunner struct{}
 func (failingRunner) Run(context.Context, string, workflows.Tool, string, json.RawMessage) ([]byte, bool, error) {
 	return nil, false, errors.New("sentinel-secret")
 }
+
 func (failingRunner) Close(string) {}
 func TestAuditAndErrorsExcludeSecrets(t *testing.T) {
 	a := &recorder{}
@@ -69,6 +72,7 @@ type hubFailingRunner struct{}
 func (hubFailingRunner) Run(context.Context, string, workflows.Tool, string, json.RawMessage) ([]byte, bool, error) {
 	return nil, false, errHubLimit
 }
+
 func (hubFailingRunner) Close(string) {}
 
 func TestHubToolErrorsReachTheAgent(t *testing.T) {

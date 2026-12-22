@@ -44,7 +44,7 @@ func awaitGate(t *testing.T, s *Store, step int, gate storage.Gate) (tasks.Task,
 func TestClaimSerializesProjectsAndPrefersReadyWork(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	first := submitProjectTask(t, s, revision, "a")
 	blocked := submitProjectTask(t, s, revision, "a")
 	other := submitProjectTask(t, s, revision, "b")
@@ -94,7 +94,7 @@ func TestClaimSerializesProjectsAndPrefersReadyWork(t *testing.T) {
 func TestClaimRunsOldestEligibleTask(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	one := submitProjectTask(t, s, revision, "a")
 	queued := submitProjectTask(t, s, revision, "a") // blocked behind one
 	two := submitProjectTask(t, s, revision, "b")
@@ -136,7 +136,7 @@ func TestClaimRunsOldestEligibleTask(t *testing.T) {
 func TestHubStatusReportsTheRunningTaskBeforeWaitingOnes(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	waiting := submitProjectTask(t, s, revision, "a")
 	running := submitProjectTask(t, s, revision, "b")
 	task, err := s.Claim(ctx)
@@ -166,7 +166,7 @@ func TestHubStatusListsEverySlotHolder(t *testing.T) {
 	if err != nil || idle.ActiveTasks == nil || len(idle.ActiveTasks) != 0 || idle.ActiveTask != nil || idle.MaxSlots != 1 {
 		t.Fatalf("idle status = %+v, %v", idle, err)
 	}
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	if _, err := s.db.ExecContext(ctx, `UPDATE hub_state SET max_slots = 3`); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestHubStatusListsEverySlotHolder(t *testing.T) {
 func TestConcurrentClaimsRespectProjectReservation(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	if _, err := s.db.ExecContext(ctx, `UPDATE hub_state SET max_slots = 3`); err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestConcurrentClaimsRespectProjectReservation(t *testing.T) {
 func TestRejectedApprovalEndsTheTaskAsRejected(t *testing.T) {
 	s := openTestStore(t, ":memory:")
 	ctx := t.Context()
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, approval := awaitGate(t, s, 1, storage.Gate{Hash: testHash("reject")})
 	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Reject, "not this"); err != nil {
@@ -294,7 +294,7 @@ func TestRejectedApprovalEndsTheTaskAsRejected(t *testing.T) {
 func TestHandleMarksUnsuccessfulTasksAndRecordsTheNote(t *testing.T) {
 	s := openTestStore(t, ":memory:")
 	ctx := t.Context()
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	for _, status := range []tasks.Status{tasks.Failed, tasks.Cancelled, tasks.Interrupted} {
 		submitTestTask(t, s, revision)
 		task, err := s.Claim(ctx)
@@ -333,7 +333,7 @@ func TestHandleMarksUnsuccessfulTasksAndRecordsTheNote(t *testing.T) {
 func TestHandleRejectsOtherStatesAndBadNotes(t *testing.T) {
 	s := openTestStore(t, ":memory:")
 	ctx := t.Context()
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {

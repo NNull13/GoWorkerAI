@@ -105,7 +105,7 @@ func TestEventsQueryValidationAndTimeout(t *testing.T) {
 	} {
 		handler := NewHandler(nil, nil, testOperatorToken)
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/events?"+query, nil))
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/events?"+query, http.NoBody))
 		if response.Code != http.StatusBadRequest {
 			t.Errorf("query %q returned %d: %s", query, response.Code, response.Body.String())
 		}
@@ -121,7 +121,7 @@ func TestEventsQueryValidationAndTimeout(t *testing.T) {
 		t.Fatalf("timeout page = %+v", page)
 	}
 	missing := httptest.NewRecorder()
-	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/events?task=missing", nil))
+	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/events?task=missing", http.NoBody))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing task response = %d: %s", missing.Code, missing.Body.String())
 	}
@@ -152,7 +152,7 @@ func TestHubStatusJSONShape(t *testing.T) {
 	db := openFeedStore(t)
 	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hub", nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hub", http.NoBody))
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)

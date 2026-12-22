@@ -7,11 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/agents/command"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +14,12 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/agents/command"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 type funcAgent func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error)
@@ -114,16 +115,16 @@ func TestStepOutputCapStopsStorageAndCancels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var totalText string
+	var totalText strings.Builder
 	for _, ev := range events {
 		var p agentPayload
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
 			t.Fatal(err)
 		}
-		totalText += p.Text
+		totalText.WriteString(p.Text)
 	}
-	if totalText != strings.Repeat("a", 60) {
-		t.Fatalf("stored message text = %q, want only first 60 bytes before cap", totalText)
+	if totalText.String() != strings.Repeat("a", 60) {
+		t.Fatalf("stored message text = %q, want only first 60 bytes before cap", totalText.String())
 	}
 }
 
@@ -156,8 +157,8 @@ func TestOutputCapTerminatesCommandProcess(t *testing.T) {
 	dir := t.TempDir()
 	pidPath := filepath.Join(dir, "child.pid")
 	logPath := filepath.Join(dir, "step.log")
-	script := `echo $$ > "$1"; while true; do printf '012345678901234567890123456789012345678901234567890123456789\n'; sleep 0.01; done`
-	agent, err := command.New([]string{"sh", "-c", script, "sh", pidPath})
+	scriptBody := `echo $$ > "$1"; while true; do printf '012345678901234567890123456789012345678901234567890123456789\n'; sleep 0.01; done`
+	agent, err := command.New([]string{"sh", "-c", scriptBody, "sh", pidPath})
 	if err != nil {
 		t.Fatal(err)
 	}

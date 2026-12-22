@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"flag"
 	"io"
 	"net/http"
@@ -37,7 +36,7 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 			if err != nil {
 				return usage(err.Error())
 			}
-			req.Data = json.RawMessage(raw)
+			req.Data = raw
 		}
 		return printResult(c.FireTrigger(ctx, args[1], req))
 	default:

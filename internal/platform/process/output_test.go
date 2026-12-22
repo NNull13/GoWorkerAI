@@ -12,12 +12,12 @@ import (
 
 func TestTailAndClip(t *testing.T) {
 	tl := Tail{Max: 4}
-	tl.Write([]byte("abc"))
-	tl.Write([]byte("def"))
+	_, _ = tl.Write([]byte("abc"))
+	_, _ = tl.Write([]byte("def"))
 	if got := tl.String(); got != "…cdef" {
 		t.Fatalf("tail = %q", got)
 	}
-	tl.Write([]byte("0123456789"))
+	_, _ = tl.Write([]byte("0123456789"))
 	if got := tl.String(); got != "…6789" {
 		t.Fatalf("tail = %q", got)
 	}
@@ -66,10 +66,10 @@ func TestLinesChunkedAndLong(t *testing.T) {
 func TestCaptureStopsAfterFinish(t *testing.T) {
 	var seen []string
 	c := NewCapture(nil, func(p []byte) { seen = append(seen, string(p)) })
-	c.Stdout().Write([]byte("a"))
-	c.Stderr().Write([]byte("e"))
+	_, _ = c.Stdout().Write([]byte("a"))
+	_, _ = c.Stderr().Write([]byte("e"))
 	out, errs := c.Finish("done", func() { seen = append(seen, "flush") })
-	c.Stdout().Write([]byte("late"))
+	_, _ = c.Stdout().Write([]byte("late"))
 	c.Log([]byte("late"))
 	if out != "a" || errs != "e" || strings.Join(seen, ",") != "a,flush" {
 		t.Fatalf("out=%q errs=%q seen=%q", out, errs, seen)

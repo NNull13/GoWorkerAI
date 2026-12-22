@@ -35,8 +35,8 @@ type changedPathWorkspace interface {
 
 var (
 	packageName    = regexp.MustCompile(`^[[:alnum:]_][[:alnum:]_./+-]*$`)
-	testFailure    = regexp.MustCompile(`^\s*--- FAIL: (\S+) \([0-9]+(\.[0-9]+)?s\)$`)
-	packageFailure = regexp.MustCompile(`^FAIL\s+(\S+)\s+[0-9]+(\.[0-9]+)?s$`)
+	testFailure    = regexp.MustCompile(`^\s*--- FAIL: (\S+) \(\d+(\.\d+)?s\)$`)
+	packageFailure = regexp.MustCompile(`^FAIL\s+(\S+)\s+\d+(\.\d+)?s$`)
 	packagePass    = regexp.MustCompile(`^(ok|\?) *\t(\S+)(\s|$)`)
 )
 
@@ -184,7 +184,7 @@ func parseCheckOutput(output string, jsonOutput bool) ([]workflows.CheckTestFail
 	return failures, complete && len(pending) == 0 && scanner.Err() == nil
 }
 
-func (f checkFindings) boundedFailures() ([]workflows.CheckTestFailure, bool) {
+func (f *checkFindings) boundedFailures() ([]workflows.CheckTestFailure, bool) {
 	var failures []workflows.CheckTestFailure
 	var names int
 	for _, pkg := range slices.Sorted(maps.Keys(f.packages)) {
@@ -207,19 +207,17 @@ func (f checkFindings) boundedFailures() ([]workflows.CheckTestFailure, bool) {
 			tests = tests[:64-names]
 			f.unknown = true
 		}
-		candidate := append(failures, workflows.CheckTestFailure{Package: pkg, Tests: tests})
-		data, _ := json.Marshal(candidate)
-		if len(data) > 8<<10 {
-			return failures, false
+		failures = append(failures, workflows.CheckTestFailure{Package: pkg, Tests: tests})
+		if data, _ := json.Marshal(failures); len(data) > 8<<10 {
+			return failures[:len(failures)-1], false
 		}
-		failures = candidate
 		names += len(tests)
 	}
 	return failures, !f.unknown && len(failures) > 0
 }
 
-func (s *Hub) checkOutput(failed *checkFailure, executable string, argv []string) (string, bool) {
-	filename, err := s.absState(failed.Log)
+func (h *Hub) checkOutput(failed *checkFailure, executable string, argv []string) (string, bool) {
+	filename, err := h.absState(failed.Log)
 	if err != nil {
 		return "", false
 	}
@@ -244,7 +242,7 @@ func (s *Hub) checkOutput(failed *checkFailure, executable string, argv []string
 	return body, complete
 }
 
-func (s *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check workflows.Command, touches []string, workspace, artifacts, base string, retry bool) error {
+func (h *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check workflows.Command, touches []string, workspace, artifacts, base string, retry bool) error {
 	failed.ScopeResult = scopeUnknown
 	if err := context.Cause(ctx); err != nil {
 		return err
@@ -261,7 +259,7 @@ func (s *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 	if err != nil {
 		return nil
 	}
-	output, full := s.checkOutput(failed, executable, argv)
+	output, full := h.checkOutput(failed, executable, argv)
 	if !full {
 		return nil
 	}
@@ -276,7 +274,7 @@ func (s *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 	if !retry || !supported || len(touches) == 0 || slices.ContainsFunc(touches, unsafeTouch) {
 		return nil
 	}
-	ws, ok := s.ws.(changedPathWorkspace)
+	ws, ok := h.ws.(changedPathWorkspace)
 	if !ok {
 		return nil
 	}
@@ -389,7 +387,7 @@ func checkPackageDirs(ctx context.Context, executable, root string, selectors []
 	}
 	data := out.String()
 	if result.ExitCode() != 0 || stderr.String() != "" || strings.HasPrefix(data, "…") {
-		return nil, errors.New("Go package listing unavailable")
+		return nil, errors.New("go package listing unavailable")
 	}
 	return localTestDirs(root, strings.NewReader(data), failures)
 }
@@ -448,7 +446,7 @@ func localTestDirs(root string, input io.Reader, failures []workflows.CheckTestF
 		if !filepath.IsLocal(rel) {
 			if failed[id] || !pkg.Standard && (pkg.Module == nil || pkg.Module.Main ||
 				pkg.Module.Replace != nil && pkg.Module.Replace.Version == "") {
-				return nil, errors.New("Go dependency outside workspace")
+				return nil, errors.New("go dependency outside workspace")
 			}
 			continue
 		}

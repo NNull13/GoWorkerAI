@@ -179,7 +179,7 @@ func readArtifact(stateDir, taskID, step, ext, recordedPath string, limit int64,
 	if err != nil {
 		return "", false, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	file, err := root.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", false, err
@@ -275,10 +275,10 @@ func gitHeaderPath(paths string) string {
 	return paths
 }
 
-func decodeGitPath(path string) string {
-	path = strings.TrimSuffix(path, "\t")
-	if decoded, err := strconv.Unquote(path); err == nil {
+func decodeGitPath(raw string) string {
+	raw = strings.TrimSuffix(raw, "\t")
+	if decoded, err := strconv.Unquote(raw); err == nil {
 		return decoded
 	}
-	return path
+	return raw
 }

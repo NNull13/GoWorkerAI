@@ -20,20 +20,11 @@ import (
 
 const agentUsage = "usage: goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|->|task status <id>|note <text|->|mcp|skill|team"
 
-type agentClient struct {
+// Client talks to the daemon's agent HTTP endpoints over a Unix socket.
+type Client struct {
 	http  *http.Client
 	token string
 }
-
-// Client talks to the daemon's agent HTTP endpoints over a Unix socket.
-type Client = agentClient
-
-// NewClientFromEnv builds an agent Client from GOWORKER_SOCKET and
-// GOWORKER_AGENT_TOKEN_FILE.
-func NewClientFromEnv() (*Client, error) { return newAgentClientFromEnv() }
-
-// Close releases idle HTTP connections.
-func (a *agentClient) Close() { a.close() }
 
 // AgentHelpPayload is the JSON payload returned by /agent/v1/help.
 type AgentHelpPayload struct {
@@ -46,7 +37,9 @@ type AgentHelpPayload struct {
 	Commands []string `json:"commands"`
 }
 
-func newAgentClientFromEnv() (*agentClient, error) {
+// NewClientFromEnv builds an agent Client from GOWORKER_SOCKET and
+// GOWORKER_AGENT_TOKEN_FILE.
+func NewClientFromEnv() (*Client, error) {
 	socket := strings.TrimSpace(os.Getenv("GOWORKER_SOCKET"))
 	tokenFile := strings.TrimSpace(os.Getenv("GOWORKER_AGENT_TOKEN_FILE"))
 	if socket == "" || tokenFile == "" {
@@ -66,19 +59,20 @@ func newAgentClientFromEnv() (*agentClient, error) {
 			return dialer.DialContext(ctx, "unix", socket)
 		},
 	}
-	return &agentClient{
+	return &Client{
 		http:  &http.Client{Transport: transport, Timeout: 5 * time.Minute},
 		token: token,
 	}, nil
 }
 
-func (a *agentClient) close() {
+// Close releases idle HTTP connections.
+func (a *Client) Close() {
 	if a.http != nil {
 		a.http.CloseIdleConnections()
 	}
 }
 
-func (a *agentClient) do(ctx context.Context, method, path string, body []byte, out any) error {
+func (a *Client) do(ctx context.Context, method, path string, body []byte, out any) error {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -130,16 +124,15 @@ func Run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return usage(agentUsage)
 	}
-	switch args[0] {
-	case "skill":
+	if args[0] == "skill" {
 		_, err := fmt.Fprintln(os.Stdout, "not available yet")
 		return err
 	}
-	ac, err := newAgentClientFromEnv()
+	ac, err := NewClientFromEnv()
 	if err != nil {
 		return err
 	}
-	defer ac.close()
+	defer ac.Close()
 
 	switch args[0] {
 	case "help":
@@ -222,7 +215,7 @@ func FormatAgentHelp(info AgentHelpPayload) string {
 	return b.String()
 }
 
-func agentCallCommand(ctx context.Context, ac *agentClient, args []string) error {
+func agentCallCommand(ctx context.Context, ac *Client, args []string) error {
 	if len(args) < 1 {
 		return usage("usage: goworker agent call <tool> --json <json|->")
 	}
@@ -244,7 +237,7 @@ func agentCallCommand(ctx context.Context, ac *agentClient, args []string) error
 	return printJSON(resp)
 }
 
-func agentTaskCommand(ctx context.Context, ac *agentClient, args []string) error {
+func agentTaskCommand(ctx context.Context, ac *Client, args []string) error {
 	if len(args) == 0 {
 		return usage("usage: goworker agent task submit --workflow W --inputs <json|-> | status <id>")
 	}
@@ -287,7 +280,7 @@ func agentTaskCommand(ctx context.Context, ac *agentClient, args []string) error
 	}
 }
 
-func agentNoteCommand(ctx context.Context, ac *agentClient, args []string) error {
+func agentNoteCommand(ctx context.Context, ac *Client, args []string) error {
 	if len(args) != 1 {
 		return usage("usage: goworker agent note <text|->")
 	}

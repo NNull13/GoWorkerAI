@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/NNull13/GoWorkerAI/internal/tools"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func TestScriptTimeoutAndTruncation(t *testing.T) {
@@ -24,6 +25,7 @@ func TestScriptTimeoutAndTruncation(t *testing.T) {
 		t.Fatalf("output %d truncated %v error %v", len(out), truncated, err)
 	}
 }
+
 func TestSecretNotInError(t *testing.T) {
 	t.Setenv("SCRIPT_SECRET_TEST", "sentinel-value")
 	_, _, err := (Runner{}).Run(context.Background(), "", workflows.Tool{Argv: []string{"/bin/false"}, Env: map[string]string{"TOKEN": "env:SCRIPT_SECRET_TEST"}}, "", json.RawMessage(`{}`))

@@ -129,7 +129,7 @@ func submitTestHub(t *testing.T, submitTool string) (*Hub, *sqlite.Store, tasks.
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	manifestJSON := []byte(`{
 		"apiVersion": "goworker/v1",
 		"projects": {"proj": {"root": "/tmp/proj"}},

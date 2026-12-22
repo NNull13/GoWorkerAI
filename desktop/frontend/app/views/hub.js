@@ -78,7 +78,7 @@ function renderUsageDialog() {
 }
 
 function openUsageDialog() {
-  loadUsage(true);
+  void loadUsage(true);
   renderUsageDialog();
   const dialog = $("usage-dialog");
   if (!dialog.open) dialog.showModal();
@@ -89,7 +89,7 @@ function renderSnapshot(snapshot) {
   renderConnection();
   const hasSnapshotConfig = Boolean(snapshot.hub?.revision);
   const configMismatch = homeConfigChecked && (hasSnapshotConfig !== (currentConfig !== null));
-  checkHomeConfig(configMismatch);
+  void checkHomeConfig(configMismatch);
   const { tasks, approvals } = snapshot;
   const slots = GoWorkerLogic.activeSlots(snapshot.hub, tasks);
   renderHub(snapshot);
@@ -98,8 +98,8 @@ function renderSnapshot(snapshot) {
   renderQueue(tasks, approvals);
   renderCockpit();
   refreshTeamActivity();
-  loadCockpitSources(false);
-  loadUsage(false);
+  void loadCockpitSources(false);
+  void loadUsage(false);
   if (tasks.length) {
     if (submittedTaskId && tasks.some((task) => task.id === submittedTaskId)) {
       selectedTaskId = submittedTaskId;

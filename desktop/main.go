@@ -6,10 +6,11 @@ import (
 	"io/fs"
 	"log"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/desktop/internal/app"
 	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed frontend
@@ -34,7 +35,6 @@ func main() {
 		log.Print(hint)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), stateDir, hint)
 	go data.RunFeed(ctx)
 	var desktopApp *application.App
@@ -58,7 +58,9 @@ func main() {
 		MinHeight:        520,
 		BackgroundColour: application.NewRGB(12, 16, 22),
 	})
-	if err := desktopApp.Run(); err != nil {
+	err = desktopApp.Run()
+	cancel()
+	if err != nil {
 		log.Fatal(err)
 	}
 }

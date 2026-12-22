@@ -3,8 +3,6 @@ package manifest
 import (
 	"encoding/base64"
 	"path/filepath"
-
-	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 

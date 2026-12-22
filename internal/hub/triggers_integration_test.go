@@ -51,11 +51,11 @@ type triggerCheckpointFailure struct {
 	err error
 }
 
-func (s triggerCheckpointFailure) SaveTrigger(ctx context.Context, state *storage.TriggerState, events ...storage.TriggerEvent) error {
+func (f triggerCheckpointFailure) SaveTrigger(ctx context.Context, state *storage.TriggerState, events ...storage.TriggerEvent) error {
 	if state != nil && state.Pending == "" {
-		return s.err
+		return f.err
 	}
-	return s.Store.SaveTrigger(ctx, state, events...)
+	return f.Store.SaveTrigger(ctx, state, events...)
 }
 
 func TestScheduleRecoversAdmissionBeforeCursorCommit(t *testing.T) {

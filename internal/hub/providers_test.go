@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,7 +60,7 @@ func TestProvidersCanceledWaiter(t *testing.T) {
 	go func() { _, err := h.Providers(ctx, false); done <- err }()
 	<-started
 	cancel()
-	if err := <-done; err != context.Canceled {
+	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	close(release)
@@ -133,6 +134,7 @@ type quotaStore struct {
 func (s *quotaStore) ActiveProviderQuotas(context.Context, time.Time) ([]storage.ProviderQuota, error) {
 	return s.rows, nil
 }
+
 func TestProvidersQuotaFresh(t *testing.T) {
 	db := &quotaStore{Store: openTestStore(t)}
 	now := time.Now().UTC()

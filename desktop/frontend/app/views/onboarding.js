@@ -99,7 +99,7 @@ function advanceOnboardingStep() {
 function handleOnboardingError(error) {
   const code = error instanceof RequestError ? error.payload?.code : "";
   if (code === "REVISION_CONFLICT") {
-    checkHomeConfig(true);
+    void checkHomeConfig(true);
     request("./snapshot.json").then(renderSnapshot).catch(() => {});
     return;
   }

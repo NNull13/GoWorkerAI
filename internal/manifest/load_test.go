@@ -2,13 +2,15 @@ package manifest
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // specYAML is the example manifest from spec/CONFIG_V2.md.
@@ -101,8 +103,8 @@ func TestMaxFixAttempts(t *testing.T) {
 
 func TestMaxFixAttemptsYAMLPlacement(t *testing.T) {
 	dir := t.TempDir()
-	manifest := strings.Replace(specYAML, "profile: senior-dev}", "profile: senior-dev, max_fix_attempts: 2}", 1)
-	path := writeFile(t, dir, "valid.yaml", manifest)
+	manifestYAML := strings.Replace(specYAML, "profile: senior-dev}", "profile: senior-dev, max_fix_attempts: 2}", 1)
+	path := writeFile(t, dir, "valid.yaml", manifestYAML)
 	snapshot, err := LoadSnapshot(path, testAdapters)
 	if err != nil {
 		t.Fatal(err)
@@ -111,19 +113,20 @@ func TestMaxFixAttemptsYAMLPlacement(t *testing.T) {
 	if err != nil || cat.Workflows["fix"].Steps[0].MaxFixAttempts != 2 {
 		t.Fatalf("snapshot catalog = %+v, %v", cat, err)
 	}
-	path = writeFile(t, dir, "invalid.yaml", strings.Replace(manifest, "      - {id: test, type: check}\n", "", 1))
+	path = writeFile(t, dir, "invalid.yaml", strings.Replace(manifestYAML, "      - {id: test, type: check}\n", "", 1))
 	_, err = Load(path, testAdapters)
 	requireFixAttemptsError(t, err, "steps[0]", CodeInvalidValue, "agent step immediately followed by a check step")
 
-	manifest = strings.Replace(instructionsManifest("instructions.txt"), "profile: dev}", "profile: dev, max_fix_attempts: 1}", 1)
+	manifestYAML = strings.Replace(instructionsManifest("instructions.txt"), "profile: dev}", "profile: dev, max_fix_attempts: 1}", 1)
 	writeFile(t, dir, "instructions.txt", "Test instructions.")
-	_, err = Load(writeFile(t, dir, "last.yaml", manifest), testAdapters)
+	_, err = Load(writeFile(t, dir, "last.yaml", manifestYAML), testAdapters)
 	requireFixAttemptsError(t, err, "steps[0]", CodeInvalidValue, "agent step immediately followed by a check step")
 }
 
 func requireFixAttemptsError(t *testing.T, err error, stepPath, code, message string) {
 	t.Helper()
-	if problems, ok := err.(Errors); ok {
+	var problems Errors
+	if errors.As(err, &problems) {
 		for _, problem := range problems {
 			if problem.Path == "workflows.fix."+stepPath+".max_fix_attempts" &&
 				problem.Code == code && strings.Contains(problem.Message, message) {
@@ -293,16 +296,16 @@ func TestLoadRejectsFile(t *testing.T) {
 func TestLoadMaterializesInstructions(t *testing.T) {
 	dir := t.TempDir()
 	instructions := writeFile(t, dir, "prompts/dev.md", "Follow the plan.\n")
-	manifest := writeFile(t, dir, "goworker.yaml", instructionsManifest("./prompts/dev.md"))
+	manifestPath := writeFile(t, dir, "goworker.yaml", instructionsManifest("./prompts/dev.md"))
 
-	c := mustLoad(t, manifest)
+	c := mustLoad(t, manifestPath)
 	p := c.Profiles["dev"]
 	if p.Instructions != "Follow the plan.\n" || p.InstructionsFile != "" {
 		t.Fatalf("profile = %+v, want materialized instructions", p)
 	}
 
 	// The snapshot is self-contained: later edits do not change it.
-	snapshot, err := LoadSnapshot(manifest, testAdapters)
+	snapshot, err := LoadSnapshot(manifestPath, testAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,9 +394,9 @@ func TestLoadRejectsInstructionsFile(t *testing.T) {
 func TestLoadRejectsInlineAndFileInstructions(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "dev.md", "From file.\n")
-	manifest := strings.Replace(instructionsManifest("dev.md"),
+	manifestYAML := strings.Replace(instructionsManifest("dev.md"),
 		"    adapter: fake\n", "    adapter: fake\n    instructions: Inline.\n", 1)
-	_, err := Load(writeFile(t, dir, "goworker.yaml", manifest), testAdapters)
+	_, err := Load(writeFile(t, dir, "goworker.yaml", manifestYAML), testAdapters)
 	requireCode(t, err, CodeConflict)
 }
 
@@ -473,7 +476,7 @@ func TestSkillsValidation(t *testing.T) {
 		}, skillManifest, "does not match"},
 		{"symlink", func(t *testing.T, d string) {
 			writeFile(t, d, "skill/SKILL.md", skillDocument)
-			symlink(t, "SKILL.md", filepath.Join(d, "skill/link"))
+			symlink(t, "SKILL.md", filepath.Join(d, "skill", "link"))
 		}, skillManifest, "symlink"},
 		{"large", func(t *testing.T, d string) {
 			writeFile(t, d, "skill/SKILL.md", skillDocument)
@@ -481,7 +484,7 @@ func TestSkillsValidation(t *testing.T) {
 		}, skillManifest, "exceeds"},
 		{"too many files", func(t *testing.T, d string) {
 			writeFile(t, d, "skill/SKILL.md", skillDocument)
-			for i := 0; i < 64; i++ {
+			for i := range 64 {
 				writeFile(t, d, fmt.Sprintf("skill/file-%d", i), "x")
 			}
 		}, skillManifest, "file limit"},
