@@ -51,6 +51,8 @@ func submitSchema(ids []string) map[string]any {
 		"properties": map[string]any{
 			"workflow": map[string]any{"type": "string", "enum": enum},
 			"inputs":   map[string]any{"type": "object"},
+			// The task whose delivered commit the new one starts from.
+			"base_task": map[string]any{"type": "string"},
 		},
 		"required":             []any{"workflow"},
 		"additionalProperties": false,

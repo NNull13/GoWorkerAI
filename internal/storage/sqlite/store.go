@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 10
+	schemaVersion = 11
 	// baselineVersion is the oldest schema that migrations upgrade. Older
 	// databases come from development builds and are refused.
 	baselineVersion = 8
@@ -73,6 +73,8 @@ var migrations = []string{
 ) STRICT;
 UPDATE events SET data = json_set(data, '$.actor', json_object('kind', json_extract(data, '$.actor')))
 	WHERE kind IN ('approval_forced', 'delivery_started', 'delivered', 'delivery_failed') AND json_type(data, '$.actor') = 'text';`,
+	// 11: a task can start from the work of another one.
+	"ALTER TABLE tasks ADD COLUMN base_task_id INTEGER REFERENCES tasks(id)",
 }
 
 // Store implements storage.Store on top of SQLite.
@@ -153,6 +155,7 @@ CREATE TABLE tasks (
 	reconciled_at    INTEGER,
 	handled_at       INTEGER,
 	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
+	base_task_id     INTEGER REFERENCES tasks(id),
 	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed')),
 	-- Only a provider limit, a retry window or a spent budget resumes on a timer.
 	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window', 'budget'))),

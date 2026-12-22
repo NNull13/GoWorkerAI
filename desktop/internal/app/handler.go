@@ -56,6 +56,8 @@ type task struct {
 	// ParentID the task that launched it, so the app can nest subtasks.
 	Source   string `json:"source,omitempty"`
 	ParentID string `json:"parent_id,omitempty"`
+	// BaseTask is the task whose delivered commit this one starts from.
+	BaseTask string `json:"base_task,omitempty"`
 }
 
 type approval struct {

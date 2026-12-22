@@ -24,6 +24,9 @@ type SubmitTaskRequest struct {
 	Project  string          `json:"project"`
 	Inputs   json.RawMessage `json:"inputs"`        // A JSON object. Defaults to an empty object.
 	Key      string          `json:"key,omitempty"` // Optional idempotency key.
+	// BaseTask is a succeeded task of the same project whose delivered commit
+	// the new task starts from. Empty starts from the project's base branch.
+	BaseTask string `json:"base_task,omitempty"`
 }
 
 // DecideApprovalRequest contains a decision and the full hash of its subject.
@@ -108,6 +111,8 @@ type Task struct {
 	Source string `json:"source,omitempty"`
 	// ParentID is the task that launched this one, if any.
 	ParentID string `json:"parent_id,omitempty"`
+	// BaseTask is the task whose delivered commit this one starts from, if any.
+	BaseTask string `json:"base_task,omitempty"`
 	// Handled is true once the operator marked a failed, interrupted, or
 	// cancelled task handled. Count only unhandled ones as open failures.
 	Handled     bool       `json:"handled"`
@@ -116,7 +121,7 @@ type Task struct {
 	// Children lists the tasks this one launched. Only GET /tasks/{id} sets it.
 	Children []string `json:"children,omitempty"`
 	// Superseded is true for a failed or interrupted task that a newer task
-	// with the same workflow, project, parent and inputs replaced. Only
+	// with the same workflow, project, parent, base and inputs replaced. Only
 	// GET /tasks sets it.
 	Superseded bool `json:"superseded,omitempty"`
 }

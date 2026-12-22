@@ -1679,6 +1679,7 @@
         prompt: "Reach the goal by launching implement tasks. Split it only when that helps: one focused change is one task. "
           + "Write each task so it stands alone, because whoever does it sees nothing else. Launch with the task.submit tool: "
           + `goworker agent call task.submit --json '{"workflow":"implement","inputs":{"task":"...","summary":"..."}}'. `
+          + "When a task builds on the work of an earlier one, pass its ID as base_task, next to workflow, once that one has succeeded. "
           + "Never approve or reject anything, and do not edit files. Return next wait while tasks are open. "
           + "When the goal is met or cannot be, return next done with a short summary of what was done and what is left.",
         wake: { on: ["child_finished", "child_failed", "out_of_scope", "approval_decided"], batch: "2m", max_wakes: 12 },

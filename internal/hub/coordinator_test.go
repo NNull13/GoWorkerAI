@@ -141,7 +141,7 @@ func (c *fakeCoordinator) run(ctx context.Context, step agents.Step, sink func(a
 	c.mu.Unlock()
 	session := agentSessionOf(c.t, h, step)
 	submit := func(board string) tasks.Task {
-		child, err := h.AgentSubmitTask(ctx, session, "child", json.RawMessage(`{"board_id":"`+board+`"}`))
+		child, err := h.AgentSubmitTask(ctx, session, "child", "", json.RawMessage(`{"board_id":"`+board+`"}`))
 		if err != nil {
 			c.t.Errorf("submit child %s: %v", board, err)
 		}

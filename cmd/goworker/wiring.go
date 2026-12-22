@@ -198,11 +198,12 @@ func (t hubTasks) Submit(ctx context.Context, input json.RawMessage) (json.RawMe
 	var req struct {
 		Workflow string          `json:"workflow"`
 		Inputs   json.RawMessage `json:"inputs"`
+		BaseTask string          `json:"base_task"`
 	}
 	if err := json.Unmarshal(input, &req); err != nil {
 		return nil, err
 	}
-	task, err := h.AgentSubmitTask(ctx, sess, req.Workflow, req.Inputs)
+	task, err := h.AgentSubmitTask(ctx, sess, req.Workflow, req.BaseTask, req.Inputs)
 	if err != nil {
 		return nil, err
 	}

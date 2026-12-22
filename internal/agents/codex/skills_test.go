@@ -43,7 +43,7 @@ func TestSkillsInstallAndEvidence(t *testing.T) {
 	testGit(t, repo, "commit", "-qm", "base")
 	work := filepath.Join(root, "work")
 	ws := gitworkspace.New()
-	if _, err := ws.Ensure(t.Context(), repo, work, ""); err != nil {
+	if _, err := ws.Ensure(t.Context(), repo, work, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	doc := []byte("---\nname: review\ndescription: Review\n---\nReview.\n")

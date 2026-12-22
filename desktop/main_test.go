@@ -1705,7 +1705,7 @@ func TestSubtaskHierarchyIsWired(t *testing.T) {
 			t.Errorf("queue.js lacks %s", want)
 		}
 	}
-	for _, want := range []string{"GoWorkerLogic.taskFamily(", `t("task.launched_by")`, "renderTaskChildren("} {
+	for _, want := range []string{"GoWorkerLogic.taskFamily(", `t("task.launched_by")`, `t("task.starts_from")`, "renderTaskChildren("} {
 		if !strings.Contains(task, want) {
 			t.Errorf("task.js lacks %s", want)
 		}

@@ -38,14 +38,18 @@ func TestEnsureStartsFromBranch(t *testing.T) {
 	t.Parallel()
 	project := repo(t)
 	current := gitIn(t, project, "symbolic-ref", "--short", "HEAD")
+	first := gitIn(t, project, "rev-parse", "HEAD")
 	base := branchCommit(t, project, "develop", "develop.txt", "develop\n")
 	for _, tt := range []struct {
-		name, branch, want, commit string
-		detached, wantErr          bool
+		name, branch, from, want, commit string
+		detached, wantErr                bool
 	}{
 		{name: "named branch", branch: "develop", want: "develop", commit: base},
 		{name: "current branch", want: current, commit: gitIn(t, project, "rev-parse", "HEAD")},
 		{name: "missing branch", branch: "nope", wantErr: true},
+		{name: "commit", from: base, want: current, commit: base},
+		{name: "commit and branch", branch: "develop", from: first, want: "develop", commit: first},
+		{name: "missing commit", from: strings.Repeat("a", 40), wantErr: true},
 		{name: "detached project", detached: true, commit: gitIn(t, project, "rev-parse", "HEAD")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -53,7 +57,7 @@ func TestEnsureStartsFromBranch(t *testing.T) {
 				gitIn(t, project, "switch", "-q", "--detach")
 			}
 			path := filepath.Join(t.TempDir(), "ws")
-			got, err := New().Ensure(t.Context(), project, path, tt.branch)
+			got, err := New().Ensure(t.Context(), project, path, tt.branch, tt.from)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("Ensure succeeded")

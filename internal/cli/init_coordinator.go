@@ -107,5 +107,6 @@ workflows:
           Break the brief into concrete changes. Use implement for general changes and frontend for UI changes.
           Submit up to five child tasks with task.submit. Give each child a self-contained brief, for example:
           goworker agent call task.submit --json '{"workflow":"implement","inputs":{"brief":"Describe the change here."}}'
+          Launch only changes that do not build on each other, and report the others: each needs base_task with the ID of the task it builds on, once that one has succeeded.
           Report the queued child tasks and any submission failures. Finish without waiting for the children.
 `

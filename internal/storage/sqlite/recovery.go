@@ -26,8 +26,7 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 			return fmt.Errorf("%w: task %s is not interrupted", storage.ErrConflict, id)
 		}
 		var reconciledAt sql.NullInt64
-		var signature string
-		if err := tx.QueryRowContext(ctx, `SELECT reconciled_at, signature FROM tasks WHERE id = ?`, taskNum).Scan(&reconciledAt, &signature); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT reconciled_at FROM tasks WHERE id = ?`, taskNum).Scan(&reconciledAt); err != nil {
 			return err
 		}
 		if reconciledAt.Valid {
@@ -41,9 +40,9 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 		case "discard", "keep":
 		case "retry":
 			replacement, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks
-				(revision_id, workflow, project, inputs, signature, source, parent_task_id, created_at)
-				VALUES (?, ?, ?, ?, ?, 'recovery', ?, ?) RETURNING `+taskReturning,
-				task.Revision, task.Workflow, task.Project, string(task.Inputs), signature, taskNum, now))
+				(revision_id, workflow, project, inputs, signature, source, parent_task_id, base_task_id, created_at)
+				SELECT revision_id, workflow, project, inputs, signature, 'recovery', id, base_task_id, ? FROM tasks WHERE id = ?
+				RETURNING `+taskReturning, now, taskNum))
 			if err != nil {
 				return err
 			}

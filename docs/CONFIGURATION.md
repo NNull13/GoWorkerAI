@@ -133,12 +133,13 @@ profiles:
     tools: [task.submit, task.status, task.note]
 ```
 
-The profile calls `goworker agent task submit --workflow W --inputs <json>` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows and `inputs` is an object checked against that workflow's inputs. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
+The profile calls `goworker agent task submit --workflow W --inputs <json> [--base TASK]` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows and `inputs` is an object checked against that workflow's inputs. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
 
 - `workflows` is only valid on `task.submit`. It lists 1 to 16 unique, existing workflows.
 - Every listed workflow must end with an approval step, so each launched task stops for a person before it is delivered.
 - A listed workflow may only reference profiles and role members without the `task.submit` grant, so launched tasks cannot launch tasks themselves.
 - `input_schema` cannot be combined with `workflows`.
+- When a task builds on the work of an earlier one of the mission, the coordinator passes `base_task` once that one has succeeded. See [Building on another task](#building-on-another-task).
 - `max_children` limits how many tasks one parent may launch, from 1 to 20. It defaults to 3 and requires `workflows`.
 - An identical submission from the same parent (same workflow and inputs) returns the existing child with `deduplicated: true`, before the limit is counted, so a retried call never queues a duplicate.
 - `workflows` and `max_children` are part of the tool definition, so changing them changes workflow authority. Definitions without them hash as before.
@@ -875,7 +876,7 @@ Deciding stays with a person. The server never exposes approve, reject, deliver,
 
 ## Submitting
 
-`goworker submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY]`
+`goworker submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY] [--base TASK]`
 
 - `FILE` is a JSON object with one member per input. Use `--input -` for stdin or omit the flag to submit `{}`. The CLI accepts at most 64 KiB of input JSON.
 - The daemon checks the workflow, the project membership, and every input against its definition. It rejects unknown members.
@@ -898,6 +899,15 @@ goworker watch t_0001
 Resubmit does not reuse the original idempotency key or supply a new one, so each invocation creates a new task rather than deduplicating against the source. The normal `submit --key` deduplication behavior remains unchanged. If submission fails after cancellation, the source remains cancelled.
 
 Task and approval IDs in examples are illustrative.
+
+### Building on another task
+
+`--base TASK` (`base_task` in the API, the operator MCP server, and `task.submit`) starts a task from the commit another task delivered, instead of from the tip of the project's branch. Use it when a task needs work that has not reached that branch yet.
+
+- The base must be a succeeded task of the same project that changed files, and the project must still have its commit. Otherwise the submission is refused with the reason. An agent can only build on tasks of its own mission: those that descend from the same first task.
+- The review shows only what the new task adds, because its evidence is measured from the base's commit. Its branch holds both, so delivering it into a branch also brings in the base's work if it is not there yet.
+- The workspace has the base's work and nothing that landed on the project's branch since; the delivery merges the two.
+- `resubmit` and `recover retry` keep the base.
 
 ## Error codes
 

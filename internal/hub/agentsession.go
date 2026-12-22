@@ -250,7 +250,7 @@ func (h *Hub) AgentHelp(session AgentSession) (AgentHelpInfo, error) {
 			"tools [query]",
 			"describe <tool>",
 			"call <tool> --json <json|->",
-			"task submit --workflow W --inputs <json|->",
+			"task submit --workflow W --inputs <json|-> [--base TASK]",
 			"task status <id>",
 			"note <text|->",
 			"mcp",
@@ -328,8 +328,9 @@ func (h *Hub) activeSessionCatalog(session AgentSession) (workflows.Catalog, err
 // The calling profile must hold the task.submit grant with workflow listed in
 // its definition; otherwise it fails with tools.ErrNotGranted. An identical
 // call from the same parent returns the existing child, marked Deduplicated,
-// before the definition's child limit is counted.
-func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflow string, inputs json.RawMessage) (tasks.Task, error) {
+// before the definition's child limit is counted. A base task must belong to the
+// caller's mission: the tasks that descend from the same first one.
+func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflow, baseTask string, inputs json.RawMessage) (tasks.Task, error) {
 	ctx, active, release, err := h.agentOperation(ctx, session)
 	if err != nil {
 		return tasks.Task{}, err
@@ -343,6 +344,11 @@ func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 	if err != nil {
 		return tasks.Task{}, err
 	}
+	if baseTask != "" {
+		if err := h.checkSameMission(ctx, parent, baseTask); err != nil {
+			return tasks.Task{}, err
+		}
+	}
 	steps := active.catalog.Workflows[parent.Workflow].Steps
 	task, _, err := h.Submit(ctx, storage.Request{
 		Workflow:      workflow,
@@ -350,6 +356,7 @@ func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 		Inputs:        inputs,
 		Source:        "agent",
 		ParentTaskID:  session.TaskID,
+		BaseTaskID:    baseTask,
 		FollowUpLimit: grant.ChildLimit(),
 		// Only a wake step reads its children's mailbox entries.
 		Mailbox: parent.Step < len(steps) && steps[parent.Step].Wake != nil,

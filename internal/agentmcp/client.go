@@ -18,7 +18,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 )
 
-const agentUsage = "usage: goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|->|task status <id>|note <text|->|mcp|skill|team"
+const agentUsage = "usage: goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--base TASK]|task status <id>|note <text|->|mcp|skill|team"
 
 // Client talks to the daemon's agent HTTP endpoints over a Unix socket.
 type Client struct {
@@ -239,7 +239,7 @@ func agentCallCommand(ctx context.Context, ac *Client, args []string) error {
 
 func agentTaskCommand(ctx context.Context, ac *Client, args []string) error {
 	if len(args) == 0 {
-		return usage("usage: goworker agent task submit --workflow W --inputs <json|-> | status <id>")
+		return usage("usage: goworker agent task submit --workflow W --inputs <json|-> [--base TASK] | status <id>")
 	}
 	switch args[0] {
 	case "submit":
@@ -247,8 +247,9 @@ func agentTaskCommand(ctx context.Context, ac *Client, args []string) error {
 		flags.SetOutput(io.Discard)
 		workflow := flags.String("workflow", "", "workflow ID")
 		inputsArg := flags.String("inputs", "{}", "JSON inputs or - for stdin")
+		base := flags.String("base", "", "task whose work the new one starts from")
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || *workflow == "" {
-			return usage("usage: goworker agent task submit --workflow W --inputs <json|->")
+			return usage("usage: goworker agent task submit --workflow W --inputs <json|-> [--base TASK]")
 		}
 		inputs, err := readAgentJSONArg(*inputsArg)
 		if err != nil {
@@ -257,7 +258,8 @@ func agentTaskCommand(ctx context.Context, ac *Client, args []string) error {
 		body, err := json.Marshal(struct {
 			Workflow string          `json:"workflow"`
 			Inputs   json.RawMessage `json:"inputs"`
-		}{Workflow: *workflow, Inputs: inputs})
+			BaseTask string          `json:"base_task,omitempty"`
+		}{Workflow: *workflow, Inputs: inputs, BaseTask: *base})
 		if err != nil {
 			return err
 		}
@@ -276,7 +278,7 @@ func agentTaskCommand(ctx context.Context, ac *Client, args []string) error {
 		}
 		return printJSON(resp)
 	default:
-		return usage("usage: goworker agent task submit --workflow W --inputs <json|-> | status <id>")
+		return usage("usage: goworker agent task submit --workflow W --inputs <json|-> [--base TASK] | status <id>")
 	}
 }
 

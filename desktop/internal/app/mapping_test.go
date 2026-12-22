@@ -24,7 +24,7 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		Delivery:    &client.Delivery{Branch: "goworker/t_1", Commit: "commit"},
 		Integration: &client.Integration{State: client.IntegrationPending, Into: "main", Protected: true, Untested: true},
 		Steps:       steps, Deduplicated: true, Handled: true,
-		Source: "agent", ParentID: "t_0", Superseded: true,
+		Source: "agent", ParentID: "t_0", BaseTask: "t_9", Superseded: true,
 	}
 	want := task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
@@ -33,7 +33,7 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		Delivery:    &client.Delivery{Branch: "goworker/t_1", Commit: "commit"},
 		Integration: &client.Integration{State: client.IntegrationPending, Into: "main", Protected: true, Untested: true},
 		Steps:       steps, Deduplicated: true, Handled: true,
-		Source: "agent", ParentID: "t_0", Superseded: true,
+		Source: "agent", ParentID: "t_0", BaseTask: "t_9", Superseded: true,
 	}
 	if got := viewTasks([]client.Task{ct}); !reflect.DeepEqual(got, []task{want}) {
 		t.Fatalf("viewTasks = %+v, want %+v", got, want)

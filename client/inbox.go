@@ -71,7 +71,7 @@ func (c *Client) Inbox(ctx context.Context) (Inbox, error) {
 }
 
 // Superseded returns the IDs of failed or interrupted tasks that a newer task
-// replaced: same workflow, project, parent and inputs, as a resubmission
+// replaced: same workflow, project, parent, base and inputs, as a resubmission
 // leaves them. Such a failure no longer needs the operator.
 func Superseded(list []Task) map[string]bool {
 	replaced := map[string]bool{}
@@ -81,7 +81,7 @@ func Superseded(list []Task) map[string]bool {
 		}
 		for _, next := range list {
 			if next.Seq > old.Seq && next.Workflow == old.Workflow && next.Project == old.Project &&
-				next.ParentID == old.ParentID && sameJSON(next.Inputs, old.Inputs) {
+				next.ParentID == old.ParentID && next.BaseTask == old.BaseTask && sameJSON(next.Inputs, old.Inputs) {
 				replaced[old.ID] = true
 				break
 			}

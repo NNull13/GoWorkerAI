@@ -20,7 +20,7 @@ var commandUsage = map[string]string{
 	"service":         usagePrefix + "[--state-dir DIR] service install|uninstall|status",
 	"doctor":          usagePrefix + "doctor [FILE]",
 	"config":          usagePrefix + "config validate FILE [--json] | apply FILE --expect REV|none|current [--yes] | show",
-	"submit":          usagePrefix + "submit WORKFLOW --project ID [--input FILE|-] [--key KEY]",
+	"submit":          usagePrefix + "submit WORKFLOW --project ID [--input FILE|-] [--key KEY] [--base TASK]",
 	"resubmit":        usagePrefix + "resubmit TASK [--cancel]",
 	"list":            usagePrefix + "list [--all] [--before TASK] | --commit COMMIT",
 	"status":          usagePrefix + "status [TASK]",

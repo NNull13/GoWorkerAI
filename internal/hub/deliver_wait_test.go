@@ -53,13 +53,13 @@ type ensureRecorder struct {
 	tips chan string
 }
 
-func (r *ensureRecorder) Ensure(ctx context.Context, project, path, branch string) (string, error) {
+func (r *ensureRecorder) Ensure(ctx context.Context, project, path, branch, commit string) (string, error) {
 	tip, err := r.BranchTip(ctx, project, "develop")
 	if err != nil {
 		return "", err
 	}
 	r.tips <- tip
-	return r.Workspace.Ensure(ctx, project, path, branch)
+	return r.Workspace.Ensure(ctx, project, path, branch, commit)
 }
 
 // holdDelivery makes the check of a delivery wait until release is called or

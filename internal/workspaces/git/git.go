@@ -40,9 +40,9 @@ type Workspace struct{}
 // New returns a Git-backed workspace adapter.
 func New() *Workspace { return &Workspace{} }
 
-// Ensure creates the workspace at path from the tip of branch, or from the
-// project's HEAD when branch is empty.
-func (*Workspace) Ensure(ctx context.Context, project, path, branch string) (string, error) {
+// Ensure creates the workspace at path from commit, or from the tip of branch
+// when commit is empty. An empty branch is the one the project has checked out.
+func (*Workspace) Ensure(ctx context.Context, project, path, branch, commit string) (string, error) {
 	if _, err := os.Stat(path); err == nil {
 		return "", nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -59,7 +59,10 @@ func (*Workspace) Ensure(ctx context.Context, project, path, branch string) (str
 		branch = strings.TrimSpace(string(head))
 	}
 	start := "HEAD"
-	if branch != "" {
+	switch {
+	case commit != "":
+		start = commit
+	case branch != "":
 		start = branchRef(branch)
 	}
 	return branch, create(ctx, project, path, start, branch)
@@ -87,6 +90,17 @@ func (*Workspace) Remove(ctx context.Context, project, path string) error {
 		}
 	}
 	return errors.Join(os.RemoveAll(path), os.RemoveAll(partial(path)))
+}
+
+// HasCommit reports whether the project still has commit.
+func (*Workspace) HasCommit(ctx context.Context, project, commit string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	_, err := run(ctx, project, nil, "rev-parse", "--quiet", "--verify", "--end-of-options", commit+"^{commit}")
+	if exitCode(err) == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func missing(path string) bool {

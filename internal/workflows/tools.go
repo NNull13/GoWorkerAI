@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 )
@@ -62,9 +63,20 @@ func (c Catalog) SubmitGrant(profile string) (Tool, bool) {
 
 // ToolsDigest hashes the canonical JSON representation of the definitions.
 func ToolsDigest(tools []Tool) string {
-	if len(tools) == 0 {
-		tools = nil
+	var canonical []Tool
+	for _, t := range tools {
+		if t.Kind == "hub" && t.Name == TaskSubmitTool {
+			// The base_task field of the built-in schema grants nothing. Without it
+			// in the digest, approvals from before it existed stay valid.
+			if properties, ok := t.InputSchema["properties"].(map[string]any); ok {
+				properties = maps.Clone(properties)
+				delete(properties, "base_task")
+				t.InputSchema = maps.Clone(t.InputSchema)
+				t.InputSchema["properties"] = properties
+			}
+		}
+		canonical = append(canonical, t)
 	}
-	b, _ := json.Marshal(tools)
+	b, _ := json.Marshal(canonical)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }

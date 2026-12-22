@@ -556,7 +556,7 @@ func TestApprovalExpiryDispatchesNextTask(t *testing.T) {
 
 type checkFixWorkspace struct{ stubWorkspace }
 
-func (checkFixWorkspace) Ensure(_ context.Context, _, path, _ string) (string, error) {
+func (checkFixWorkspace) Ensure(_ context.Context, _, path, _, _ string) (string, error) {
 	return "", os.MkdirAll(path, 0o700)
 }
 
@@ -1792,7 +1792,7 @@ func TestParallelWorkersIsolateAttemptsAndDeliverSameRepository(t *testing.T) {
 			t.Fatalf("tool response for %s = %s %v", task.ID, result.Output, err)
 		}
 	}
-	child, err := h.AgentSubmitTask(ctx, sessions[left.ID], "followup", json.RawMessage(`{}`))
+	child, err := h.AgentSubmitTask(ctx, sessions[left.ID], "followup", "", json.RawMessage(`{}`))
 	if err != nil || child.ParentID != left.ID {
 		t.Fatalf("child = %+v, %v", child, err)
 	}

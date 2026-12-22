@@ -124,8 +124,8 @@ func TestAgentExitStatusUnauthorized(t *testing.T) {
 
 type testWS struct{ workspaces.Workspace }
 
-func (testWS) Ensure(context.Context, string, string, string) (string, error) { return "", nil }
-func (testWS) Base(context.Context, string, string, string) (string, error)   { return "base", nil }
+func (testWS) Ensure(context.Context, string, string, string, string) (string, error) { return "", nil }
+func (testWS) Base(context.Context, string, string, string) (string, error)           { return "base", nil }
 func (testWS) Evidence(context.Context, string, string, string, string) ([]byte, error) {
 	return nil, nil
 }

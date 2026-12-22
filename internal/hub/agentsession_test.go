@@ -179,7 +179,7 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 
 	var children []string
 	for i := range AgentFollowUpLimit {
-		child, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(i))
+		child, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(i))
 		if err != nil {
 			t.Fatalf("follow-up %d: %v", i, err)
 		}
@@ -189,11 +189,11 @@ func TestAgentFollowUpsStatusAndNotes(t *testing.T) {
 		children = append(children, child.ID)
 	}
 	// A retried identical call returns the first child, even at the limit.
-	retried, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(0))
+	retried, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(0))
 	if err != nil || !retried.Deduplicated || retried.ID != children[0] || retried.ParentID != parent.ID {
 		t.Fatalf("retried follow-up = %+v, %v", retried, err)
 	}
-	if _, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(AgentFollowUpLimit)); !errors.Is(err, storage.ErrConflict) || !errors.Is(err, ErrFollowUpLimit) {
+	if _, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(AgentFollowUpLimit)); !errors.Is(err, storage.ErrConflict) || !errors.Is(err, ErrFollowUpLimit) {
 		t.Fatalf("4th follow-up err = %v", err)
 	}
 	launched, err := db.Children(ctx, parent.ID)
@@ -242,7 +242,7 @@ func TestAgentSubmitTaskRequiresGrant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, db, parent, _, catalog := submitTestHub(t, tc.tool)
 			sess := bindTestProfile(t, h, parent, catalog, tc.profile)
-			if _, err := h.AgentSubmitTask(ctx, sess, tc.workflow, childInputs(1)); !errors.Is(err, tools.ErrNotGranted) {
+			if _, err := h.AgentSubmitTask(ctx, sess, tc.workflow, "", childInputs(1)); !errors.Is(err, tools.ErrNotGranted) {
 				t.Fatalf("err = %v, want not granted", err)
 			}
 			if launched, err := db.Children(ctx, parent.ID); err != nil || len(launched) != 0 {
@@ -257,11 +257,11 @@ func TestAgentSubmitTaskMaxChildren(t *testing.T) {
 	h, _, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"], "max_children": 5}`)
 	sess := bindTestSession(t, h, parent, catalog)
 	for i := range 5 {
-		if _, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(i)); err != nil {
+		if _, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(i)); err != nil {
 			t.Fatalf("child %d: %v", i, err)
 		}
 	}
-	if _, err := h.AgentSubmitTask(ctx, sess, "child", childInputs(5)); !errors.Is(err, ErrFollowUpLimit) {
+	if _, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(5)); !errors.Is(err, ErrFollowUpLimit) {
 		t.Fatalf("6th child err = %v", err)
 	}
 }
@@ -273,7 +273,7 @@ func TestRefusedAgentSubmissionNamesTheAgent(t *testing.T) {
 	if err := h.PauseAutonomy(t.Context(), "incident"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.AgentSubmitTask(t.Context(), sess, "child", childInputs(1)); !errors.Is(err, storage.ErrAutonomyPaused) {
+	if _, err := h.AgentSubmitTask(t.Context(), sess, "child", "", childInputs(1)); !errors.Is(err, storage.ErrAutonomyPaused) {
 		t.Fatalf("submit = %v, want autonomy paused", err)
 	}
 	events, err := db.Events(t.Context(), parent.ID, tasks.RailBlockedAdmission)
@@ -305,7 +305,7 @@ func TestAgentSubmitTaskAfterInvocation(t *testing.T) {
 		t.Fatal("expected live attempt")
 	}
 	revoke()
-	if _, err := h.AgentSubmitTask(t.Context(), sess, "child", childInputs(1)); !errors.Is(err, ErrAgentSession) {
+	if _, err := h.AgentSubmitTask(t.Context(), sess, "child", "", childInputs(1)); !errors.Is(err, ErrAgentSession) {
 		t.Fatalf("err = %v, want ended session", err)
 	}
 	if launched, err := db.Children(t.Context(), parent.ID); err != nil || len(launched) != 0 {

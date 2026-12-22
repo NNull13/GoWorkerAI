@@ -96,7 +96,7 @@ func (w scopeTestWorkspace) ChangedPaths(context.Context, string, string, string
 	return w.paths, w.err
 }
 
-func (scopeTestWorkspace) Ensure(_ context.Context, _, root, _ string) (string, error) {
+func (scopeTestWorkspace) Ensure(_ context.Context, _, root, _, _ string) (string, error) {
 	files := map[string]string{
 		"go.mod":                         "module github.com/NNull13/GoWorkerAI\n\ngo 1.27.0\n\ntoolchain go1.27.5\n",
 		"root_test.go":                   "package root\nimport \"testing\"\nfunc TestRoot(*testing.T) {}\n",
@@ -123,7 +123,7 @@ func (scopeTestWorkspace) Ensure(_ context.Context, _, root, _ string) (string, 
 func TestClassifyCheck(t *testing.T) {
 	state := t.TempDir()
 	root := filepath.Join(state, "workspace")
-	if _, err := (scopeTestWorkspace{}).Ensure(t.Context(), "", root, ""); err != nil {
+	if _, err := (scopeTestWorkspace{}).Ensure(t.Context(), "", root, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	goPath, err := exec.LookPath("go")
@@ -215,7 +215,7 @@ func TestCheckPackageDirsRaceDependency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (scopeTestWorkspace{}).Ensure(t.Context(), "", root, ""); err != nil {
+	if _, err := (scopeTestWorkspace{}).Ensure(t.Context(), "", root, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	goPath, err := exec.LookPath("go")

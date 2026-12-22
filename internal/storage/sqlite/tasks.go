@@ -15,11 +15,11 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
-const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, ''), COALESCE(t.revise_session, ''), t.source, COALESCE(t.parent_task_id, 0), t.handled_at, COALESCE(t.handled_note, '')`
+const taskColumns = `t.id, t.revision_id, t.workflow, t.project, t.inputs, t.status, t.step, COALESCE(sl.attempt_id, 0), t.reason, t.delivered_branch, t.delivered_commit, t.resume_at, COALESCE(t.provider_session, ''), COALESCE(t.revise_session, ''), t.source, COALESCE(t.parent_task_id, 0), COALESCE(t.base_task_id, 0), t.handled_at, COALESCE(t.handled_note, '')`
 
 const taskFrom = `FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id`
 
-const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), COALESCE(revise_session, ''), source, COALESCE(parent_task_id, 0), handled_at, COALESCE(handled_note, '')`
+const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), COALESCE(revise_session, ''), source, COALESCE(parent_task_id, 0), COALESCE(base_task_id, 0), handled_at, COALESCE(handled_note, '')`
 
 // Existing returns a previously admitted task matching key and signature.
 // It returns storage.ErrConflict if key belongs to a different request.
@@ -99,6 +99,12 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 				}
 			}
 		}
+		var base any
+		if request.BaseTaskID != "" {
+			if base, err = parseID(taskPrefix, request.BaseTaskID); err != nil {
+				return false, err
+			}
+		}
 		now := s.nowMillis()
 		if request.Trigger != nil {
 			if err := checkTriggerAdmission(ctx, tx, source, request.Trigger, now); err != nil {
@@ -106,10 +112,10 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			}
 		}
 		task, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks
-			(revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, parent_mailbox, created_at)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)
+			(revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, parent_mailbox, base_task_id, created_at)
+			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)
 			RETURNING `+taskReturning, revision, request.Workflow, request.Project, string(inputs), request.Key, request.Signature, source, parent,
-			request.Mailbox && parent != nil, now))
+			request.Mailbox && parent != nil, base, now))
 		if err != nil {
 			return false, err
 		}
@@ -145,13 +151,13 @@ func getTask(ctx context.Context, db taskQueryer, taskNum int64) (tasks.Task, er
 
 func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	var task tasks.Task
-	var taskNum, attemptNum, parentNum int64
+	var taskNum, attemptNum, parentNum, baseNum int64
 	var inputs string
 	var branch, commit sql.NullString
 	var resumeAt, handledAt sql.NullInt64
 	fields := []any{&taskNum, &task.Revision, &task.Workflow, &task.Project,
 		&inputs, &task.Status, &task.Step, &attemptNum, &task.Reason, &branch, &commit, &resumeAt, &task.SessionID,
-		&task.ReviseSession, &task.Source, &parentNum, &handledAt, &task.HandledNote}
+		&task.ReviseSession, &task.Source, &parentNum, &baseNum, &handledAt, &task.HandledNote}
 	err := row.Scan(append(fields, extra...)...)
 	if err != nil {
 		return tasks.Task{}, findError(err)
@@ -164,6 +170,9 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	}
 	if parentNum > 0 {
 		task.ParentID = formatID(taskPrefix, parentNum)
+	}
+	if baseNum > 0 {
+		task.BaseTaskID = formatID(taskPrefix, baseNum)
 	}
 	if resumeAt.Valid {
 		task.ResumeAt = time.UnixMilli(resumeAt.Int64).UTC()
@@ -245,7 +254,7 @@ var taskPageQuery = func() string {
 		)
 		SELECT ` + taskColumns + `, t.status IN ('failed', 'interrupted') AND EXISTS (
 			SELECT 1 FROM tasks newer WHERE newer.id > t.id AND newer.workflow = t.workflow AND newer.project = t.project
-			AND newer.parent_task_id IS t.parent_task_id AND json(newer.inputs) = json(t.inputs))
+			AND newer.parent_task_id IS t.parent_task_id AND newer.base_task_id IS t.base_task_id AND json(newer.inputs) = json(t.inputs))
 		FROM page JOIN tasks t ON t.id = page.id LEFT JOIN slots sl ON sl.task_id = t.id ORDER BY t.id`
 }()
 

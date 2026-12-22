@@ -1,8 +1,10 @@
 package manifest
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -163,14 +165,29 @@ func TestTaskSubmitToolDomain(t *testing.T) {
 	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"workflow": map[string]any{"type": "string", "enum": []any{"build", "fix"}},
-			"inputs":   map[string]any{"type": "object"},
+			"workflow":  map[string]any{"type": "string", "enum": []any{"build", "fix"}},
+			"inputs":    map[string]any{"type": "object"},
+			"base_task": map[string]any{"type": "string"},
 		},
 		"required":             []any{"workflow"},
 		"additionalProperties": false,
 	}
 	if !reflect.DeepEqual(tool.InputSchema, schema) {
 		t.Fatalf("schema = %#v", tool.InputSchema)
+	}
+	// Approvals given before base_task existed must keep matching their digest.
+	before := tool
+	delete(schema["properties"].(map[string]any), "base_task")
+	before.InputSchema = schema
+	data, err := json.Marshal([]workflows.Tool{before})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := workflows.ToolsDigest([]workflows.Tool{tool}), fmt.Sprintf("%x", sha256.Sum256(data)); got != want {
+		t.Fatalf("tools digest = %s, want %s", got, want)
+	}
+	if _, ok := tool.InputSchema["properties"].(map[string]any)["base_task"]; !ok {
+		t.Fatal("computing the digest changed the schema")
 	}
 	if grant, ok := cat.SubmitGrant("lead"); !ok || grant.Name != "task.submit" {
 		t.Fatalf("lead grant = %+v %v", grant, ok)

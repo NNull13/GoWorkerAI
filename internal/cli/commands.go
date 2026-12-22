@@ -216,6 +216,7 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 	project := flags.String("project", "", "project ID")
 	input := flags.String("input", "", "JSON input file or - for stdin")
 	key := flags.String("key", "", "idempotency key")
+	base := flags.String("base", "", "task whose work the new one starts from")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || *project == "" {
 		return usage(Usage("submit"))
 	}
@@ -228,7 +229,7 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 		}
 	}
 	task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{
-		Workflow: args[0], Project: *project, Inputs: data, Key: *key,
+		Workflow: args[0], Project: *project, Inputs: data, Key: *key, BaseTask: *base,
 	})
 	if err != nil {
 		return err
@@ -433,7 +434,7 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 		return fmt.Errorf("task %s is %s; resubmit requires a terminal or paused task", source.ID, source.Status)
 	}
 	task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{
-		Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs,
+		Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs, BaseTask: source.BaseTask,
 	})
 	if err != nil {
 		return err

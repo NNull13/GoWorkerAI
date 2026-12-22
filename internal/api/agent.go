@@ -20,6 +20,7 @@ const (
 type agentSubmitRequest struct {
 	Workflow string          `json:"workflow"`
 	Inputs   json.RawMessage `json:"inputs"`
+	BaseTask string          `json:"base_task"`
 }
 
 type agentNoteRequest struct {
@@ -125,7 +126,7 @@ func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, s
 	if !decode(w, r, &req, maxAgentTaskBytes) {
 		return
 	}
-	task, err := s.hub.AgentSubmitTask(r.Context(), session, req.Workflow, req.Inputs)
+	task, err := s.hub.AgentSubmitTask(r.Context(), session, req.Workflow, req.BaseTask, req.Inputs)
 	if err != nil {
 		respondAgent(w, nil, err)
 		return

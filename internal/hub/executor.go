@@ -72,8 +72,12 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if err := h.waitForDelivery(ctx, workspace, project.Root); err != nil {
 		return executionFailure(err), err
 	}
+	start, err := h.startCommit(ctx, task)
+	if err != nil {
+		return executionFailure(err), err
+	}
 	h.gitMu.Lock()
-	branch, err := h.ws.Ensure(ctx, project.Root, workspace, project.BaseBranch)
+	branch, err := h.ws.Ensure(ctx, project.Root, workspace, project.BaseBranch, start)
 	h.gitMu.Unlock()
 	if err != nil {
 		return executionFailure(err), err

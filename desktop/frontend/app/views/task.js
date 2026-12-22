@@ -414,6 +414,13 @@ function renderTask(task, approval) {
   if (task.parent_id) {
     appendField(meta, t("task.launched_by"), family.parent ? taskLinkButton(family.parent) : element("code", "", task.parent_id));
   }
+  if (task.base_task) {
+    const base = currentSnapshot.tasks.find((item) => item.id === task.base_task);
+    const origin = element("span");
+    origin.append(element("code", "", task.base_task));
+    if (base) origin.append(" ", taskLinkButton(base));
+    appendField(meta, t("task.starts_from"), origin);
+  }
   renderTaskChildren(family.children);
 
   if (Array.isArray(task.steps)) {

@@ -24,7 +24,7 @@ func newTask(t *testing.T, project string) task {
 	t.Helper()
 	root := t.TempDir()
 	w := task{New(), project, filepath.Join(root, "workspaces", "t_0001"), filepath.Join(root, "artifacts"), ""}
-	if _, err := w.Ensure(t.Context(), project, w.path, ""); err != nil {
+	if _, err := w.Ensure(t.Context(), project, w.path, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	w.recordBase(t)
@@ -558,7 +558,7 @@ func TestLinkedWorktree(t *testing.T) {
 	}
 	write(t, w.artifacts, "base", base+"\n")
 	write(t, w.path, "a.txt", "changed\n")
-	if _, err := w.Ensure(t.Context(), project, w.path, ""); err != nil {
+	if _, err := w.Ensure(t.Context(), project, w.path, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	w.useAll(t)
@@ -578,7 +578,7 @@ func TestEnsureFinishesAnInterruptedCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := New()
-	if _, err := w.Ensure(t.Context(), project, path, ""); err != nil {
+	if _, err := w.Ensure(t.Context(), project, path, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if missing(filepath.Join(path, "a.txt")) || !missing(partial(path)) {

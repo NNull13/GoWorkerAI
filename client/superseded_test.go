@@ -10,6 +10,8 @@ func TestSuperseded(t *testing.T) {
 	task := func(id string, seq int64, status TaskStatus, parent, inputs string) Task {
 		return Task{ID: id, Seq: seq, Status: status, Workflow: "w", Project: "p", ParentID: parent, Inputs: json.RawMessage(inputs)}
 	}
+	based := task("t3", 3, TaskQueued, "", `{}`)
+	based.BaseTask = "t0"
 	tests := []struct {
 		name string
 		list []Task
@@ -20,6 +22,7 @@ func TestSuperseded(t *testing.T) {
 		{"older task is not a replacement", []Task{task("t1", 2, TaskFailed, "", `{}`), task("t2", 1, TaskSucceeded, "", `{}`)}, nil},
 		{"different parent", []Task{task("t1", 1, TaskInterrupted, "t0", `{}`), task("t2", 2, TaskRunning, "", `{}`)}, nil},
 		{"same parent", []Task{task("t1", 1, TaskInterrupted, "t0", `{}`), task("t2", 2, TaskRunning, "t0", `{}`)}, []string{"t1"}},
+		{"different base", []Task{task("t1", 1, TaskFailed, "", `{}`), based}, nil},
 		{"only failures are replaced", []Task{task("t1", 1, TaskSucceeded, "", `{}`), task("t2", 2, TaskSucceeded, "", `{}`)}, nil},
 	}
 	for _, tt := range tests {

@@ -251,10 +251,10 @@ func TestOperatorToolRouting(t *testing.T) {
 	if body := f.bodies["POST /triggers/intake/fire"]; !strings.Contains(body, `"request_id":"r-1"`) || !strings.Contains(body, `"title":"hello"`) {
 		t.Fatalf("trigger body %s", body)
 	}
-	if r := f.call(t, "task_submit", `{"workflow":"w","project":"p","inputs":{"a":1},"key":"k"}`); r.IsError || !strings.Contains(r.Text, `"t_new"`) {
+	if r := f.call(t, "task_submit", `{"workflow":"w","project":"p","inputs":{"a":1},"key":"k","base_task":"t_1"}`); r.IsError || !strings.Contains(r.Text, `"t_new"`) {
 		t.Fatalf("task_submit = %+v", r)
 	}
-	if body := f.bodies["POST /tasks"]; !strings.Contains(body, `"key":"k"`) || !strings.Contains(body, `"a":1`) {
+	if body := f.bodies["POST /tasks"]; !strings.Contains(body, `"key":"k"`) || !strings.Contains(body, `"a":1`) || !strings.Contains(body, `"base_task":"t_1"`) {
 		t.Fatalf("submit body %s", body)
 	}
 	if r := f.call(t, "task_submit", `{"workflow":"w"}`); !r.IsError {

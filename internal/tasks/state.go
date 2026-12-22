@@ -71,6 +71,8 @@ type Task struct {
 	Source string
 	// ParentID is the task that launched this one, if any.
 	ParentID string
+	// BaseTaskID is the task whose delivered commit this one starts from, if any.
+	BaseTaskID string
 	// ReviseSession is the provider session for the named revision target.
 	ReviseSession string
 	// HandledAt is when the operator marked the task handled; zero while open.
@@ -78,7 +80,7 @@ type Task struct {
 	// HandledNote is the operator's note recorded with HandledAt.
 	HandledNote string
 	// Superseded is set only by a task page: a failed or interrupted task
-	// that a newer task with the same workflow, project, parent and inputs replaced.
+	// that a newer task with the same workflow, project, parent, base and inputs replaced.
 	Superseded bool
 }
 

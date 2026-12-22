@@ -30,6 +30,11 @@ func TestCLIResubmitUsesCurrentRevision(t *testing.T) {
 	d.awaitTask(t, source.ID, client.TaskAwaitingApproval)
 	state := []string{"--state-dir", d.state}
 	requireCLIFailure(t, 1, "resubmit requires", append(state, "resubmit", source.ID)...)
+	inputs := filepath.Join(t.TempDir(), "inputs.json")
+	if err := os.WriteFile(inputs, source.Inputs, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireCLIFailure(t, 2, "base task "+source.ID+" is awaiting_approval", append(state, "submit", "demo", "--project", "sandbox", "--input", inputs, "--base", source.ID)...)
 	cliJSON[client.Acceptance](t, append(state, "cancel", source.ID)...)
 	revision := d.publish(t, firstRevision.ID, "demo", "Use the updated configuration.")
 	result := cliJSON[client.Task](t, append(state, "resubmit", source.ID)...)

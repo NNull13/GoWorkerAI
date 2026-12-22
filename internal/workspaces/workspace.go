@@ -26,11 +26,11 @@ func (e *ConflictError) Error() string {
 // must be safe for concurrent use and must not alter the project checkout or
 // stage changes inside a task workspace.
 type Workspace interface {
-	// Ensure creates the workspace at path from the tip of branch, or from the
-	// project's current revision when branch is empty. It returns the branch
-	// the workspace started from, if any. It is a no-op that returns no branch
-	// when path already exists.
-	Ensure(ctx context.Context, project, path, branch string) (string, error)
+	// Ensure creates the workspace at path from commit, or from the tip of
+	// branch when commit is empty. An empty branch is the project's current
+	// one. It returns that branch, if any. It is a no-op that returns no
+	// branch when path already exists.
+	Ensure(ctx context.Context, project, path, branch, commit string) (string, error)
 	// Remove deletes the workspace at path, including uncommitted changes.
 	// It is a no-op when path does not exist.
 	Remove(ctx context.Context, project, path string) error

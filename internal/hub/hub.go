@@ -294,7 +294,11 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
-	req.Signature = hashJSON([]any{req.Workflow, req.Project, inputs})
+	identity := []any{req.Workflow, req.Project, inputs}
+	if req.BaseTaskID != "" {
+		identity = append(identity, req.BaseTaskID)
+	}
+	req.Signature = hashJSON(identity)
 	if req.ParentTaskID != "" && req.Key == "" {
 		// A retried identical launch from the same parent returns the first child.
 		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
@@ -329,6 +333,11 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	req.Inputs, err = workflow.ValidateInputs(inputs)
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
+	}
+	if req.BaseTaskID != "" {
+		if err := h.checkBaseTask(ctx, cfg.Projects[req.Project], req); err != nil {
+			return tasks.Task{}, false, err
+		}
 	}
 	if err := h.admitRails(ctx, cfg, req); err != nil {
 		return tasks.Task{}, false, err

@@ -94,7 +94,7 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 	workspace := gitws.New()
 	for _, orphan := range orphans {
 		worktree := filepath.Join(dir, "workspaces", orphan.ID)
-		if _, err := workspace.Ensure(ctx, roots[orphan.Project], worktree, ""); err != nil {
+		if _, err := workspace.Ensure(ctx, roots[orphan.Project], worktree, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(worktree, "retained"), []byte(orphan.AttemptID), 0600); err != nil {
