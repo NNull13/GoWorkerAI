@@ -65,7 +65,7 @@ func ValidateTouches(paths []string) error {
 			return fmt.Errorf("touches path %d exceeds 256 bytes", i+1)
 		case path == ".", !fs.ValidPath(path), hasDrivePrefix(path),
 			strings.ContainsAny(path, `\*?[]{}`), strings.ContainsFunc(path, unicode.IsControl):
-			return fmt.Errorf("touches path %d must be a canonical workspace-relative slash path", i+1)
+			return fmt.Errorf("touches path %d (%q) must be a file or directory path relative to the workspace (end a directory with / to include its subdirectories), without globs, '..' or a leading slash", i+1, value)
 		case seen[value]:
 			return fmt.Errorf("touches path %d is a duplicate", i+1)
 		}

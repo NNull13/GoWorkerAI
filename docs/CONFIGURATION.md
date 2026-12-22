@@ -366,7 +366,7 @@ The prompt presents the reading list as JSON before the agent explores the works
 
 Use either `touches` for a literal list or `touches_input` to name a declared string input. That input contains one path per LF-separated line with an optional final LF. An omitted optional input supplies no reading list. The manifest validates literal lists at configuration load, and the daemon validates input lists before admitting a task.
 
-A list may contain up to 32 distinct, workspace-relative slash paths, each at most 256 UTF-8 bytes. A trailing `/` marks a directory prefix. Absolute and drive-prefixed paths, empty or dot segments, backslashes, glob characters (`* ? [ ] { }`), and control characters are invalid.
+A list may contain up to 32 distinct, workspace-relative slash paths, each at most 256 UTF-8 bytes. A path names a file or a directory. Without a trailing `/`, a directory path covers the files directly in it; with a trailing `/` it also covers its subdirectories, so `internal/platform/process/` covers that directory and everything under it. Globs such as `internal/x/*_test.go` are not accepted; name the directory instead. Absolute and drive-prefixed paths, empty or dot segments, backslashes, glob characters (`* ? [ ] { }`), and control characters are invalid.
 
 `evidence: full` is the default. `evidence: references` keeps the selected evidence entries' step, snapshot, report and log references and any typed handoff in the prompt. It omits their inline prose reports. Task inputs, reviewer feedback, and stored evidence are preserved.
 

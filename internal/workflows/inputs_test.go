@@ -140,22 +140,75 @@ func TestCanonicalInputs(t *testing.T) {
 	}
 }
 
-func TestValidateTouches(t *testing.T) {
-	if err := ValidateTouches([]string{"README.md", "internal/", "path with spaces/é.go", strings.Repeat("é", 128)}); err != nil {
-		t.Fatal(err)
+func TestValidateTouchesPaths(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		wantErr bool
+	}{
+		{"file", "README.md", false},
+		{"bare directory", "internal", false},
+		{"directory with trailing slash", "internal/", false},
+		{"nested directory", "internal/platform/process/", false},
+		{"spaces and unicode", "path with spaces/é.go", false},
+		{"longest path", strings.Repeat("é", 128), false},
+		{"empty", "", true},
+		{"dot", ".", true},
+		{"parent", "..", true},
+		{"dot prefix", "./src", true},
+		{"parent segment", "src/../a", true},
+		{"dot segment", "src/./a", true},
+		{"empty segment", "src//a", true},
+		{"empty trailing segment", "src//", true},
+		{"root", "/", true},
+		{"leading slash", "/src", true},
+		{"drive path", "C:/src", true},
+		{"drive relative", "C:src", true},
+		{"backslash", "src\\file", true},
+		{"test file glob", "internal/platform/process/*_test.go", true},
+		{"question glob", "src/?", true},
+		{"class glob", "src/[ab]", true},
+		{"brace glob", "src/{a,b}", true},
+		{"tab", "src/\t", true},
+		{"next line", "src/\u0085", true},
+		{"nul", "src/\x00", true},
+		{"invalid UTF-8", "src/\xff", true},
+		{"too long", strings.Repeat("é", 129), true},
 	}
-	for _, path := range []string{
-		"", ".", "..", "./src", "src/../a", "src/./a", "src//a", "src//",
-		"/", "/src", "C:/src", "C:src", "src\\file", "src/*", "src/?", "src/[ab]",
-		"src/{a,b}", "src/\t", "src/\u0085", "src/\x00", "src/\xff", strings.Repeat("é", 129),
-	} {
-		if err := ValidateTouches([]string{path}); err == nil {
-			t.Errorf("accepted invalid path %q", path)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateTouches([]string{tt.path})
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ValidateTouches(%q) error = %v, wantErr %v", tt.path, err, tt.wantErr)
+			}
+		})
 	}
-	if err := ValidateTouches([]string{"src/", "src/"}); err == nil {
-		t.Error("accepted duplicate paths")
+}
+
+func TestValidateTouchesMessages(t *testing.T) {
+	const accepted = "must be a file or directory path relative to the workspace (end a directory with / to include its subdirectories), without globs, '..' or a leading slash"
+	tests := []struct {
+		name  string
+		paths []string
+		want  string
+	}{
+		{"glob", []string{"internal/x/*_test.go"}, `touches path 1 ("internal/x/*_test.go") ` + accepted},
+		{"second path", []string{"README.md", "../x"}, `touches path 2 ("../x") ` + accepted},
+		{"absolute", []string{"/etc"}, `touches path 1 ("/etc") ` + accepted},
+		{"duplicate", []string{"src/", "src/"}, "touches path 2 is a duplicate"},
+		{"too long", []string{strings.Repeat("a", 257)}, "touches path 1 exceeds 256 bytes"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateTouches(tt.paths)
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("ValidateTouches(%q) error = %v, want %q", tt.paths, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateTouchesCount(t *testing.T) {
 	paths := make([]string, 33)
 	for i := range paths {
 		paths[i] = strconv.Itoa(i)
