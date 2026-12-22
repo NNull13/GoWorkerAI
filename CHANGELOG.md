@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A daemon started by the desktop app now uses the `PATH` of your login shell, so agent CLIs are found when the app is opened from Finder or the Dock.
 - `desktop/package-macos.sh` builds and checks a macOS `GoWorkerAI.app` with the `goworker` CLI inside, so notifications and the Dock badge work from a local build. See the [desktop guide](desktop/README.md#application-bundle).
 - An approval step without a `judge` no longer approves work automatically when a reviewed step asked for changes or for a person.
 - The desktop app now updates as soon as a task pauses or a coordinator starts waiting for its subtasks, instead of showing the previous status until another event arrives.

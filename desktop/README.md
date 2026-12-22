@@ -57,7 +57,7 @@ The script builds `GoWorkerAI.app` with the `goworker` CLI inside, signs it ad h
 
 The bundle is not notarized: a copy that was downloaded or sent from another Mac is blocked by Gatekeeper on first launch until you allow it in **System Settings > Privacy & Security** (**Open Anyway**) or run `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
 
-Opened from Finder or the Dock, the app gets the system's short `PATH`, and so does a daemon it starts, which then cannot find agent CLIs installed outside it. In that case, start the daemon from a terminal (`goworker serve`) before opening the app.
+Opened from Finder or the Dock, an app gets the system's short `PATH`. The daemon it starts uses the `PATH` of your login shell instead, so it finds the same agent CLIs as your terminal. If your shell does not answer within three seconds, the daemon keeps the short one.
 
 ## Run on Linux
 
