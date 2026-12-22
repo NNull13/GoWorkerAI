@@ -4,8 +4,10 @@ package codex
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +19,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
 	"github.com/NNull13/GoWorkerAI/internal/clitest"
 )
+
+//go:embed testdata
+var testdata embed.FS
 
 func TestHelperProcess(t *testing.T) { agenttest.Main() }
 
@@ -345,7 +350,7 @@ func TestArgvMemoryIsolation(t *testing.T) {
 }
 
 func TestContinuationInvocation(t *testing.T) {
-	initial, err := os.ReadFile("testdata/codex/v0.174.0-alpha.17-readonly-success.jsonl")
+	initial, err := testdata.ReadFile("testdata/codex/v0.174.0-alpha.17-readonly-success.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,28 +525,29 @@ func TestReplayFixtures(t *testing.T) {
 		},
 	}
 
-	files, err := filepath.Glob(prefix + "*.jsonl")
+	files, err := fs.Glob(testdata, prefix+"*.jsonl")
 	if err != nil || len(files) != len(tests) {
 		t.Fatalf("fixtures %v (%v): want %d, add a case for each", files, err, len(tests))
+	}
+	// The stand-in CLI reads the recordings from disk.
+	replays := t.TempDir()
+	if err := os.CopyFS(replays, testdata); err != nil {
+		t.Fatal(err)
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			base := prefix + tc.name
-			raw, err := os.ReadFile(base + ".exit")
+			raw, err := testdata.ReadFile(base + ".exit")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if code, _ := strconv.Atoi(strings.TrimSpace(string(raw))); code != tc.exit {
 				t.Fatalf(".exit holds %d, case expects %d", code, tc.exit)
 			}
-			abs, err := filepath.Abs(base)
-			if err != nil {
-				t.Fatal(err)
-			}
 			kinds := map[agents.EventKind]int{}
 			var calls, results []agents.Event
 			step := agents.Step{Workspace: t.TempDir(), Prompt: "replay"}
-			res, err := fixtureAgent(t, abs, tc.exit).Run(context.Background(), step,
+			res, err := fixtureAgent(t, filepath.Join(replays, base), tc.exit).Run(context.Background(), step,
 				func(e agents.Event) {
 					kinds[e.Kind]++
 					switch e.Kind {

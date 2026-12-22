@@ -4,6 +4,7 @@ package agents_test
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"maps"
 	"os"
@@ -68,9 +69,12 @@ func mustClaude(t *testing.T, mode string) agents.Agent {
 	return a
 }
 
+//go:embed claude/testdata/claude/v2.1.353-readonly-success.jsonl
+var claudeReplay []byte
+
 func claudeFixture(t *testing.T) string {
-	p, err := filepath.Abs("claude/testdata/claude/v2.1.353-readonly-success.jsonl")
-	if err != nil {
+	p := filepath.Join(t.TempDir(), "replay.jsonl")
+	if err := os.WriteFile(p, claudeReplay, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return p

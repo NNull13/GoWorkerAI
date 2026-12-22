@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -156,13 +157,19 @@ func TestPublishReturnsSortedAuthorityChanges(t *testing.T) {
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files in testdata")
 
+// testdata is compiled into the test binary, so a cached pass stays valid in
+// another checkout: Go keys files opened at run time by their absolute path.
+//
+//go:embed testdata
+var testdata embed.FS
+
 // The three hashes below are the policy contract: approvals and pinned
 // authority stored by one build must keep matching in the next. A change to
 // any golden file is a deliberate, changelogged behavior change.
 
 func goldenConfig(t *testing.T) workflows.Catalog {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", "manifest.json"))
+	data, err := testdata.ReadFile("testdata/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,13 +182,13 @@ func goldenConfig(t *testing.T) workflows.Catalog {
 
 func checkGolden(t *testing.T, name, got string) {
 	t.Helper()
-	path := filepath.Join("testdata", name)
 	if *updateGolden {
-		if err := os.WriteFile(path, []byte(got+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join("testdata", name), []byte(got+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		return
 	}
-	want, err := os.ReadFile(path)
+	want, err := testdata.ReadFile("testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
