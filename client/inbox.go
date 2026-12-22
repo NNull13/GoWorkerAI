@@ -12,6 +12,9 @@ import (
 const (
 	InboxApproval = "approval"
 	InboxFailure  = "failure"
+	// InboxDelivery is a succeeded task whose work could not go into a branch;
+	// its Reason says why.
+	InboxDelivery = "delivery"
 	// InboxPaused is a paused task; its Reason is the pause reason.
 	InboxPaused = "paused"
 	// InboxCoordinator is a waiting coordinator that has used every wake it
@@ -26,7 +29,7 @@ const (
 
 // InboxItem is one thing that needs the operator, with the commands that resolve it.
 type InboxItem struct {
-	Kind string `json:"kind"` // InboxAutonomyPaused, InboxApproval, InboxFailure, InboxPaused,
+	Kind string `json:"kind"` // InboxAutonomyPaused, InboxApproval, InboxFailure, InboxDelivery, InboxPaused,
 	// InboxBudget, or InboxCoordinator.
 	TaskID   string     `json:"task_id"`
 	Workflow string     `json:"workflow"`
@@ -47,6 +50,8 @@ type InboxItem struct {
 	Findings string `json:"findings,omitempty"`
 	// Risk is why the risk gate asks for a person, as on [Approval].
 	Risk *ApprovalRisk `json:"risk,omitempty"`
+	// Conflicts lists the files a failed delivery conflicts in.
+	Conflicts []string `json:"conflicts,omitempty"`
 	// ResumeAt is when a task paused for a provider limit is queued again.
 	ResumeAt *time.Time `json:"resume_at,omitempty"`
 	// NextActions are the exact goworker commands that resolve the item.
@@ -55,7 +60,7 @@ type InboxItem struct {
 
 // Inbox is what needs the operator: a paused autonomy first, then pending
 // approvals, open
-// failures, paused tasks, then coordinators out of wakes.
+// failures, failed deliveries, paused tasks, then coordinators out of wakes.
 type Inbox struct {
 	Items []InboxItem `json:"items"`
 }

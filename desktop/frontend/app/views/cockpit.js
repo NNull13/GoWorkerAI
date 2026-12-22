@@ -131,6 +131,7 @@ const groupedAlertKeys = {
   rail_blocked: "cockpit.alert.group.rail_blocked",
   needs_human: "cockpit.alert.group.needs_human",
   budget: "cockpit.alert.group.budget",
+  delivery: "cockpit.alert.group.delivery",
   other: "cockpit.alert.group.other",
 };
 

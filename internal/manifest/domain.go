@@ -59,7 +59,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		if err != nil {
 			return workflows.Catalog{}, err
 		}
-		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, Check: check, Lint: lint, MaxParallel: dispatchLimit(p.MaxParallel), Rails: rails}
+		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, BaseBranch: p.BaseBranch, Check: check, Lint: lint, MaxParallel: dispatchLimit(p.MaxParallel), Rails: rails}
 	}
 
 	for _, id := range sortedKeys(c.Profiles) {

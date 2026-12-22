@@ -172,6 +172,12 @@ func (b *ClientBackend) CancelTask(ctx context.Context, id string) error {
 	return b.mapError(err)
 }
 
+// DeliverTask merges the work of a succeeded task into a local branch.
+func (b *ClientBackend) DeliverTask(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error) {
+	value, err := b.api.DeliverTask(ctx, id, req)
+	return value, b.mapError(err)
+}
+
 // RepinTask moves a task held for a repin to the active configuration.
 func (b *ClientBackend) RepinTask(ctx context.Context, id string) error {
 	_, err := b.api.RepinTask(ctx, id)

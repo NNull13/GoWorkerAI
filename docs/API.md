@@ -38,7 +38,8 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries and, when the publication would hold unfinished tasks for a repin, a `stops` array of their IDs. |
 | `TRIGGER_PAUSED` | 409 | 4 | The trigger is paused. |
 | `AUTONOMY_PAUSED` | 409 | 4 | Autonomy is paused, so a manual trigger request is refused. Send it again after the resume. |
-| `RAIL_BLOCKED` | 409 | 4 | The rails refuse to admit the task. See [Admission rails](CONFIGURATION.md#admission-rails). |
+| `RAIL_BLOCKED` | 409 | 4 | The rails refuse to admit the task ([admission rails](CONFIGURATION.md#admission-rails)) or protect the branch a delivery names. |
+| `DELIVERY_FAILED` | 409 | 4 | The work could not go into the branch, which was left as it was. The message says why. |
 | `TRIGGER_LIMIT` | 429 | 4 | A trigger admission limit was reached. Retry the same request ID later. |
 | `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
 | `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. A changed workspace supersedes the pending approval. |
@@ -58,7 +59,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, children?, handled, handled_at?, handled_note?}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, children?, integration?, handled, handled_at?, handled_note?}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires, revisions?, max_revisions?, feedback?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
@@ -73,7 +74,9 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 - `snapshot` is the digest of the workspace base commit and captured diff at the gate.
 - `evidence` is the ordered list of reviewed steps. Each entry contains `step`, its `snapshot`, the state-relative diff path in `report`, the state-relative log path in `log` (slash-separated, such as `artifacts/t_0001/implement.log`), and an optional bounded `output` excerpt.
 
-Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created.
+Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created. The branch is gone once the work was delivered into another one, unless it was kept.
+
+Task `integration`, only in `GET /tasks/{id}`, says where the work of a succeeded task stands on its way into a branch: `state` (`pending`, `running`, `delivered`, or `failed`), `into`, `method`, `commit`, `actor` (`operator` or `auto`), `keep_branch`, `reason`, `conflicts`, `log` (the check's log), and `at`. While `pending`, `into` is the branch a delivery uses by default, and is omitted when there is none or it is protected.
 
 A task in `failed`, `cancelled`, or `interrupted` can be marked handled. Every task carries `handled` (`false` until then); a handled task also carries `handled_at` (UTC RFC 3339) and `handled_note`. Clients count only unhandled tasks of those statuses as open failures.
 
@@ -99,15 +102,16 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /triggers/{id}/resume` | Resume a trigger. | Required | Implemented |
 | `GET /tasks` | All tasks in `seq` order. | None | Implemented |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Required | Implemented |
-| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | None | Implemented |
+| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded the tasks it launched in `children`, and `integration` when it left work to deliver. | None | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | None | Implemented |
 | `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | None | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). | Required | Implemented |
-| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled. | Required | Implemented |
+| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. | Required | Implemented |
+| `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required | Implemented |
 | `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | Required | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | None | Implemented |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required | Implemented |
-| `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, then `paused` tasks (those without `resume_at` first, then by `resume_at`), then coordinators that used every wake. A paused autonomy comes before all of them as an item of kind `autonomy_paused` with no task, the pause reason as `reason`, and the action `goworker autonomy resume`. A task paused on a spent budget is listed with the paused tasks as kind `budget`, with `resume_at` and no `reason`. Each item has `kind` (`approval`, `failure`, `paused`, `budget`, `coordinator`, `autonomy_paused`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`, and `verdict`, `findings`, and `risk` as on an approval; an approval whose change the rails block has the `reason` `rail_blocked` and the action `goworker approve TASK --reason "..."`; a paused item's `reason` is the pause reason and its `next_actions` are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit, which also adds `resume_at`. | None | Implemented |
+| `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, then succeeded tasks whose last delivery failed, then `paused` tasks (those without `resume_at` first, then by `resume_at`), then coordinators that used every wake. A paused autonomy comes before all of them as an item of kind `autonomy_paused` with no task, the pause reason as `reason`, and the action `goworker autonomy resume`. A task paused on a spent budget is listed with the paused tasks as kind `budget`, with `resume_at` and no `reason`. Each item has `kind` (`approval`, `failure`, `delivery`, `paused`, `budget`, `coordinator`, `autonomy_paused`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`, and `verdict`, `findings`, and `risk` as on an approval; an approval whose change the rails block has the `reason` `rail_blocked` and the action `goworker approve TASK --reason "..."`; a paused item's `reason` is the pause reason and its `next_actions` are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit, which also adds `resume_at`. | None | Implemented |
 | `GET /approvals` | Pending approvals. Each has `verdict` and `findings` when one of its reviewed steps returned a typed handoff with a string `verdict` field: the last such handoff's verdict and its `findings` field, or `summary` when `findings` is empty, cut at 2 KiB. Each has `risk` when the risk gate assessed it: `policy`, `outcome` (`human`, or the automatic decision the hub could not complete), `blocked` when a rail blocks the change, `reasons`, the facts and rules that need a person, and `codes`, one stable code per reason in the same order: `rail_blocked`, `rails_require`, `judge_needs_human`, `judge_verdict`, `policy_always`, `elevated_risk`, `check_not_passed`, `unconfined`, or `autonomy_paused`. | None | Implemented |
 | `GET /approvals/{id}` | One approval with its subject, and `verdict` and `findings` as in `GET /approvals`. | None | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Required | Implemented |
@@ -139,11 +143,17 @@ Before each step, and before each continuation, fix attempt, and model fallback 
 
 `POST /tasks/{id}/repin` takes no body and answers with the task, now `ready` on the active revision at the same step. It records a `repinned` event whose `data` holds `from` and `to` revision IDs, then a `ready` event with the reason `repinned`. It fails with `409 CONFLICT` when the task is not held for a repin, when the active configuration no longer runs the workflow on the project, when the workflow's steps before the task's step changed IDs or order, or when the task's inputs no longer validate. Cancel also works on a held task.
 
-`POST /tasks/{id}/handle` takes `{"note":"..."}` and answers `{"accepted":true}`. It records a `handled` event whose `data` holds `note`. It fails with `409 CONFLICT` for any other task status. Handling a handled task again replaces the note and records another event. Agent tokens get `403 FORBIDDEN_AGENT`. Handling changes no task status and does not release a dispatch pause.
+`POST /tasks/{id}/handle` takes `{"note":"..."}` and answers `{"accepted":true}`. It records a `handled` event whose `data` holds `note`. For a succeeded task whose last delivery failed, it only takes the failure out of the inbox. It fails with `409 CONFLICT` for any other task. Handling a handled task again replaces the note and records another event. Agent tokens get `403 FORBIDDEN_AGENT`. Handling changes no task status and does not release a dispatch pause.
 
 `POST /tasks/{id}/recovery/discard` removes the worktree. `keep` creates `goworker/<task_id>-recovered` at a new commit of its current contents using the project Git identity, then removes the worktree. `retry` queues a new task with the original workflow, project, inputs, and revision, and records `source: recovery/<task_id>` on its queued event. The response is `{"accepted":true}` with `task_id` for a retry and `branch` and `commit` for keep. Each action is available only once, on an interrupted task, and records `recovery_discarded`, `recovery_kept` (with `branch` and `commit`), or `recovery_retried` (with `task_id`), followed by `reconciled`.
 
 `POST /resume` returns a conflict naming the unresolved task and commands until all interruptions are reconciled. `POST /resume?force=true` overrides that check and records `resume_forced`.
+
+### Deliver
+
+`POST /tasks/{id}/deliver` follows the rules of [delivery into a branch](CONFIGURATION.md#delivery-into-a-branch) and answers with the task's `integration`. `method` is `merge` or `squash`. The request stays open while the project check runs, so give it no short timeout; closing it stops the delivery if the branch has not moved yet. It fails with `409 CONFLICT` when the task has no work to deliver or was delivered into another branch, `400 INPUT_INVALID` for a branch that does not exist or when no target is known, `409 RAIL_BLOCKED` for a protected branch, and `409 DELIVERY_FAILED` when the merge, the check, or the move fails. Only a `DELIVERY_FAILED` that is not a dry run is recorded.
+
+A delivery records `delivery_started`, `delivered`, and `delivery_failed` events whose `data` has the fields of `integration` except `state` and `at`, at most 4 KiB; conflicts beyond that are left out. `workspace_created` records the `branch` a task workspace started from.
 
 ### Event feed
 

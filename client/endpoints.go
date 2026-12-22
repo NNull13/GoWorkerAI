@@ -116,6 +116,20 @@ func (c *Client) HandleTask(ctx context.Context, id, note string) (Acceptance, e
 	return call[Acceptance](ctx, c, http.MethodPost, path+"/handle", HandleTaskRequest{Note: note}, MaxHandleTaskBytes)
 }
 
+// DeliverTask merges the work of a succeeded task into a local branch and
+// returns the result; repeating it returns the recorded delivery. The daemon
+// may run the project check first, so the request has no timeout of its own:
+// cancelling ctx stops the delivery before the branch moves.
+func (c *Client) DeliverTask(ctx context.Context, id string, req DeliverTaskRequest) (Integration, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Integration{}, err
+	}
+	httpClient := *c.http
+	httpClient.Timeout = 0
+	return call[Integration](ctx, &Client{http: &httpClient, tokenPath: c.tokenPath}, http.MethodPost, path+"/deliver", req, MaxDeliverTaskBytes)
+}
+
 // ListApprovals returns pending approvals.
 func (c *Client) ListApprovals(ctx context.Context) ([]Approval, error) {
 	return call[[]Approval](ctx, c, http.MethodGet, "/approvals", nil, 0)

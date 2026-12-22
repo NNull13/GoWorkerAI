@@ -108,6 +108,7 @@ func TestValidateRejects(t *testing.T) {
 		{"invalid id", func(c *configDTO) { c.Projects["bad id"] = Project{Root: "/x"} }, CodeInvalidID},
 		{"relative project root", func(c *configDTO) { c.Projects["docs"] = Project{Root: "work/docs"} }, CodeInvalidPath},
 		{"file system root", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/"} }, CodeInvalidPath},
+		{"base branch", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/d", BaseBranch: "bad..name"} }, CodeInvalidValue},
 		{"relative executable", func(c *configDTO) { c.Executables = map[string]string{"codex": "bin/codex"} }, CodeInvalidPath},
 		{"fake executable", func(c *configDTO) { c.Executables = map[string]string{"fake": "/bin/true"} }, CodeUnknownAdapter},
 		{"unknown check format", func(c *configDTO) {

@@ -477,3 +477,25 @@ func TestCheckMaxParallelAuthority(t *testing.T) {
 		}
 	})
 }
+
+func TestBaseBranchAuthority(t *testing.T) {
+	t.Parallel()
+	for branch, want := range map[string]string{
+		"":        `{"root":"/repo"}`,
+		"develop": `{"root":"/repo","base_branch":"develop"}`,
+	} {
+		got, err := json.Marshal(projectAuthority(Project{Root: "/repo", BaseBranch: branch}))
+		if err != nil || string(got) != want {
+			t.Errorf("projectAuthority(%q) = %s, %v, want %s", branch, got, err, want)
+		}
+	}
+	prior, next := authorityFixture(), authorityFixture()
+	next.Projects["repo"] = Project{Root: "/repo", BaseBranch: "develop"}
+	if got, want := AuthorityChanges(prior, next), []string{"project/repo", "workflow/flow/repo"}; !slices.Equal(got, want) {
+		t.Errorf("AuthorityChanges = %v, want %v", got, want)
+	}
+	// A running task already has its workspace, so its steps may go on.
+	if !SameStepAuthority(prior, next, "repo", "flow", "agent") {
+		t.Error("base_branch holds the next step of a running task")
+	}
+}

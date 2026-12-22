@@ -24,21 +24,23 @@ type snapshot struct {
 }
 
 type task struct {
-	ID           string            `json:"id"`
-	Seq          int64             `json:"seq"`
-	Revision     string            `json:"revision"`
-	Workflow     string            `json:"workflow"`
-	Project      string            `json:"project"`
-	Inputs       json.RawMessage   `json:"inputs"`
-	Status       string            `json:"status"`
-	Step         int               `json:"step"`
-	AttemptID    string            `json:"attempt_id,omitempty"`
-	Reason       string            `json:"reason,omitempty"`
-	ResumeAt     *time.Time        `json:"resume_at,omitempty"`
-	Delivery     *client.Delivery  `json:"delivery,omitempty"`
-	Steps        []client.TaskStep `json:"steps,omitempty"`
-	Deduplicated bool              `json:"deduplicated"`
-	Handled      bool              `json:"handled"`
+	ID        string           `json:"id"`
+	Seq       int64            `json:"seq"`
+	Revision  string           `json:"revision"`
+	Workflow  string           `json:"workflow"`
+	Project   string           `json:"project"`
+	Inputs    json.RawMessage  `json:"inputs"`
+	Status    string           `json:"status"`
+	Step      int              `json:"step"`
+	AttemptID string           `json:"attempt_id,omitempty"`
+	Reason    string           `json:"reason,omitempty"`
+	ResumeAt  *time.Time       `json:"resume_at,omitempty"`
+	Delivery  *client.Delivery `json:"delivery,omitempty"`
+	// Integration is set only on the detail of one task.
+	Integration  *client.Integration `json:"integration,omitempty"`
+	Steps        []client.TaskStep   `json:"steps,omitempty"`
+	Deduplicated bool                `json:"deduplicated"`
+	Handled      bool                `json:"handled"`
 	// Superseded is true for a failure that a newer identical task replaced.
 	Superseded bool `json:"superseded,omitempty"`
 	// Source is who admitted the task (operator, agent, or recovery) and
@@ -110,6 +112,7 @@ type backend interface {
 	RequestChanges(context.Context, string, string, string) error
 	CancelTask(context.Context, string) error
 	RepinTask(context.Context, string) error
+	DeliverTask(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error)
 	CancelTree(context.Context, string) ([]string, error)
 	PauseHub(context.Context, string) error
 	ResumeHub(context.Context) error
@@ -304,6 +307,14 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	mux.HandleFunc("POST /tasks/{id}/repin", func(w http.ResponseWriter, r *http.Request) {
 		err := data.RepinTask(r.Context(), r.PathValue("id"))
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/deliver", func(w http.ResponseWriter, r *http.Request) {
+		var req client.DeliverTaskRequest
+		if !decodeJSON(w, r, &req, client.MaxDeliverTaskBytes) {
+			return
+		}
+		value, err := data.DeliverTask(r.Context(), r.PathValue("id"), req)
+		writeResult(w, value, err)
 	})
 	mux.HandleFunc("POST /pause", func(w http.ResponseWriter, r *http.Request) {
 		err := data.PauseHub(r.Context(), r.URL.Query().Get("reason"))

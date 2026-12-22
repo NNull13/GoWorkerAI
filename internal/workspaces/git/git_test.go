@@ -67,10 +67,10 @@ func TestLifecycleAndEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := New()
-	if err := w.Ensure(ctx, project, path); err != nil {
+	if _, err := w.Ensure(ctx, project, path, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Ensure(ctx, project, path); err != nil {
+	if _, err := w.Ensure(ctx, project, path, ""); err != nil {
 		t.Fatalf("second Ensure: %v", err)
 	}
 	base, err := w.Base(ctx, path, artifacts, true)
@@ -123,7 +123,7 @@ func TestRecoverCommit(t *testing.T) {
 	gitIn(t, project, "config", "user.email", "recovery@example.test")
 	path := filepath.Join(t.TempDir(), "workspace")
 	w := New()
-	if err := w.Ensure(ctx, project, path); err != nil {
+	if _, err := w.Ensure(ctx, project, path, ""); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := w.HasChanges(ctx, path); err != nil || changed {
@@ -171,7 +171,7 @@ func TestDeliverMatchesEvidence(t *testing.T) {
 	project, artifacts := repo(t), t.TempDir()
 	path := filepath.Join(t.TempDir(), "workspace")
 	w := New()
-	if err := w.Ensure(ctx, project, path); err != nil {
+	if _, err := w.Ensure(ctx, project, path, ""); err != nil {
 		t.Fatal(err)
 	}
 	base := gitIn(t, project, "rev-parse", "HEAD")
@@ -264,8 +264,8 @@ func TestFailures(t *testing.T) {
 	ctx := context.Background()
 	w := New()
 	notRepo := t.TempDir()
-	err := w.Ensure(ctx, notRepo, filepath.Join(t.TempDir(), "ws"))
-	if err == nil || !strings.Contains(err.Error(), "git worktree") {
+	_, err := w.Ensure(ctx, notRepo, filepath.Join(t.TempDir(), "ws"), "")
+	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
 		t.Errorf("Ensure outside repo = %v", err)
 	}
 	artifacts := t.TempDir()
@@ -287,7 +287,7 @@ func TestFailures(t *testing.T) {
 	project := repo(t)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := w.Ensure(cancelled, project, filepath.Join(t.TempDir(), "ws")); err == nil {
+	if _, err := w.Ensure(cancelled, project, filepath.Join(t.TempDir(), "ws"), ""); err == nil {
 		t.Error("Ensure ignored cancellation")
 	}
 }
@@ -328,7 +328,7 @@ func TestHooksDoNotSeeNonAllowlistedEnvironment(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	out := filepath.Join(t.TempDir(), "env")
 	project := hookRepo(t, out)
-	if err := New().Ensure(context.Background(), project, filepath.Join(t.TempDir(), "ws")); err != nil {
+	if _, err := New().Ensure(context.Background(), project, filepath.Join(t.TempDir(), "ws"), ""); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(out)
@@ -357,7 +357,7 @@ func TestRunKillsProcessGroupOnCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err := New().Ensure(ctx, project, filepath.Join(t.TempDir(), "ws"))
+	_, err := New().Ensure(ctx, project, filepath.Join(t.TempDir(), "ws"), "")
 	if err == nil {
 		t.Fatal("Ensure succeeded despite the hanging hook")
 	}
@@ -540,7 +540,7 @@ func TestEnsureStaleRegistration(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.prepare(t, project, path)
-			err := New().Ensure(context.Background(), project, path)
+			_, err := New().Ensure(context.Background(), project, path, "")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Ensure error = %v, wantErr %v", err, tt.wantErr)
 			}

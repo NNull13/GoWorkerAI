@@ -1,0 +1,514 @@
+package hub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+)
+
+// Actors of a delivery.
+const (
+	deliveredByOperator = "operator"
+	deliveredAuto       = "auto"
+)
+
+// deliveryAttempts is how often a delivery merges again because its target
+// branch moved meanwhile.
+const deliveryAttempts = 3
+
+// integrator is the workspace support for delivering work into a branch. None
+// of its methods pushes, resets or stashes anything.
+type integrator interface {
+	BranchTip(ctx context.Context, project, branch string) (string, error)
+	Contains(ctx context.Context, project, branch, commit string) (bool, error)
+	Merge(ctx context.Context, project, branch, commit, message string, squash bool) (tip, merged string, err error)
+	CheckTarget(ctx context.Context, project, branch string) (string, error)
+	Checkout(ctx context.Context, project, path, commit string) error
+	Land(ctx context.Context, project, branch, tip, commit string) error
+	DeleteBranch(ctx context.Context, project, branch, commit string) error
+}
+
+// workspaceCreated is the data of a workspace_created event.
+type workspaceCreated struct {
+	Branch string `json:"branch"`
+}
+
+// delivery is one run of a task's work into a branch. Its Integration is the
+// data of the events it records.
+type delivery struct {
+	client.Integration
+	task    tasks.Task
+	project workflows.Project
+	git     integrator
+	// check says that the merged tree must pass the project check.
+	check bool
+}
+
+// Deliver merges the approved commit of a succeeded task into a local branch
+// for a person. It never pushes and never writes to a protected branch. A
+// failure leaves the branch as it was and is recorded as delivery_failed;
+// repeating a finished delivery returns it unchanged.
+func (h *Hub) Deliver(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error) {
+	task, err := h.db.Get(ctx, id)
+	if err != nil {
+		return client.Integration{}, err
+	}
+	if task.Status != tasks.Succeeded || task.Delivery == nil {
+		return client.Integration{}, fmt.Errorf("%w: task %s is %s and has no work to deliver", storage.ErrConflict, id, task.Status)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(h.stopping, cancel)()
+	return h.deliverInto(ctx, task, req, deliveredByOperator)
+}
+
+// autoDeliver starts the delivery that rails.git.integrate asks for once a
+// task succeeded, unless autonomy is paused. ctx ends it with the daemon.
+func (h *Hub) autoDeliver(ctx context.Context, id string) {
+	// The daemon may already be stopping: the delivery then fails on record.
+	readCtx := context.WithoutCancel(ctx)
+	task, err := h.db.Get(readCtx, id)
+	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil {
+		return
+	}
+	_, rails, err := h.deliveryRails(readCtx, task)
+	if err != nil {
+		log.Printf("task %s: automatic delivery: %v", id, err)
+		return
+	}
+	if rails.Git.Integrate == nil || h.autonomyPaused(readCtx) {
+		return
+	}
+	h.background.Go(func() {
+		if _, err := h.deliverInto(ctx, task, client.DeliverTaskRequest{}, deliveredAuto); err != nil {
+			log.Printf("task %s: automatic delivery: %v", id, err)
+		}
+	})
+}
+
+func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest, actor string) (client.Integration, error) {
+	d, err := h.planDelivery(ctx, task, req)
+	d.Actor = actor
+	if err != nil {
+		if actor == deliveredAuto {
+			return client.Integration{}, h.failDelivery(ctx, d, err)
+		}
+		return client.Integration{}, err
+	}
+	release, err := h.deliveries.acquire(ctx, d.project.Root, 1, func() error { return nil })
+	if err != nil {
+		if actor == deliveredAuto {
+			err = h.failDelivery(ctx, d, err)
+		}
+		return client.Integration{}, err
+	}
+	defer release()
+	last, err := h.lastDelivery(ctx, task.ID)
+	if err != nil {
+		return client.Integration{}, err
+	}
+	if last != nil && last.State == client.IntegrationRunning {
+		// Nothing else delivers here now, so this one could not record its end.
+		stopped := d
+		stopped.Integration = *last
+		landed, err := h.finishLanded(ctx, stopped)
+		if err != nil {
+			return client.Integration{}, err
+		}
+		if landed {
+			stopped.State = client.IntegrationDelivered
+			last = &stopped.Integration
+		}
+	}
+	if last != nil && last.State == client.IntegrationDelivered {
+		if req.Into != "" && req.Into != last.Into {
+			return client.Integration{}, fmt.Errorf("%w: task %s was already delivered into %s", storage.ErrConflict, task.ID, last.Into)
+		}
+		return *last, nil
+	}
+	if req.DryRun {
+		if _, _, err := h.mergeTask(ctx, d); err != nil {
+			return client.Integration{}, &Error{Kind: DeliveryFailed, Err: err}
+		}
+		d.State = client.IntegrationPending
+		return d.Integration, nil
+	}
+	if err := h.recordDelivery(ctx, d, tasks.DeliveryStarted); err != nil {
+		return client.Integration{}, err
+	}
+	if err := h.integrate(ctx, &d); err != nil {
+		return client.Integration{}, h.failDelivery(ctx, d, err)
+	}
+	return h.finishDelivery(ctx, d)
+}
+
+// deliveryRails returns the task's pinned catalog and the stricter of its
+// pinned and the active rails.
+func (h *Hub) deliveryRails(ctx context.Context, task tasks.Task) (workflows.Catalog, workflows.Rails, error) {
+	revision, err := h.db.Revision(ctx, task.Revision)
+	if err != nil {
+		return workflows.Catalog{}, workflows.Rails{}, err
+	}
+	pinned, err := h.catalog(revision)
+	if err != nil {
+		return workflows.Catalog{}, workflows.Rails{}, err
+	}
+	active, err := h.activeCatalog(ctx)
+	if err != nil {
+		return workflows.Catalog{}, workflows.Rails{}, err
+	}
+	return pinned, workflows.StricterRails(workflows.EffectiveRails(pinned, task.Project, task.Workflow),
+		workflows.EffectiveRails(active, task.Project, task.Workflow)), nil
+}
+
+// defaultTarget returns the first branch of the integrate rule, else the
+// branch the task's workspace started from, else "".
+func (h *Hub) defaultTarget(ctx context.Context, id string, rails workflows.Rails) (string, error) {
+	if rule := rails.Git.Integrate; rule != nil {
+		return rule.Into[0], nil
+	}
+	events, err := h.db.Events(ctx, id, tasks.WorkspaceCreated)
+	if err != nil || len(events) == 0 {
+		return "", err
+	}
+	var created workspaceCreated
+	err = json.Unmarshal(events[len(events)-1].Data, &created)
+	return created.Branch, err
+}
+
+// protectedBranch ignores case, as some file systems do for branch names.
+func protectedBranch(rails workflows.Rails, branch string) bool {
+	return slices.ContainsFunc(rails.Git.ProtectedBranches, func(p string) bool { return strings.EqualFold(p, branch) })
+}
+
+// planDelivery resolves where and how task is delivered. It changes nothing.
+// With an error, the returned delivery holds what was already resolved.
+func (h *Hub) planDelivery(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest) (delivery, error) {
+	d := delivery{task: task}
+	d.Into, d.Method, d.KeepBranch = req.Into, req.Method, req.KeepBranch
+	git, ok := h.ws.(integrator)
+	if !ok {
+		return d, errors.New("workspace does not support delivery into a branch")
+	}
+	d.git = git
+	pinned, rails, err := h.deliveryRails(ctx, task)
+	if err != nil {
+		return d, err
+	}
+	d.project = pinned.Projects[task.Project]
+	// Without a rule the check runs when the project has one.
+	d.check = len(d.project.Check.Argv) > 0
+	if rule := rails.Git.Integrate; rule != nil {
+		if rule.RequireCheck && !d.check {
+			return d, &Error{Kind: InputInvalid, Err: fmt.Errorf("rails.git.integrate requires a check and project %s has none", task.Project)}
+		}
+		d.check = rule.RequireCheck
+		if d.Method == "" {
+			d.Method = rule.Method
+		}
+	}
+	switch d.Method {
+	case "":
+		d.Method = workflows.IntegrateMerge
+	case workflows.IntegrateMerge, workflows.IntegrateSquash:
+	default:
+		return d, &Error{Kind: InputInvalid, Err: fmt.Errorf("unknown method %q; use %s or %s", d.Method, workflows.IntegrateMerge, workflows.IntegrateSquash)}
+	}
+	if d.Into == "" {
+		if d.Into, err = h.defaultTarget(ctx, task.ID, rails); err != nil {
+			return d, err
+		}
+	}
+	switch {
+	case d.Into == "":
+		return d, &Error{Kind: InputInvalid, Err: fmt.Errorf("task %s records no base branch; name the target branch", task.ID)}
+	case protectedBranch(rails, d.Into):
+		return d, &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s is protected by rails.git.protected_branches", d.Into)}
+	case d.Into == task.Delivery.Branch:
+		return d, &Error{Kind: InputInvalid, Err: fmt.Errorf("branch %s is the task's own branch", d.Into)}
+	}
+	if _, err := git.BranchTip(ctx, d.project.Root, d.Into); err != nil {
+		return d, &Error{Kind: InputInvalid, Err: err}
+	}
+	return d, nil
+}
+
+// integrate merges the work and moves the target branch to it. It starts over
+// when the branch moved meanwhile, so a checked tree is what lands.
+func (h *Hub) integrate(ctx context.Context, d *delivery) error {
+	for range deliveryAttempts {
+		tip, merged, err := h.mergeTask(ctx, *d)
+		if err != nil {
+			return err
+		}
+		if merged != tip && d.check {
+			if err := h.checkMerged(ctx, d, merged); err != nil {
+				return err
+			}
+		}
+		d.Commit = merged
+		if merged == tip {
+			return nil
+		}
+		err = h.land(ctx, *d, tip)
+		if !errors.Is(err, workspaces.ErrMoved) {
+			return err
+		}
+		d.Commit = ""
+	}
+	return fmt.Errorf("branch %s moved %d times during the delivery; deliver again", d.Into, deliveryAttempts)
+}
+
+// mergeTask builds the merge commit. The commit equals tip when the target
+// already has the work; otherwise the target is free to move.
+func (h *Hub) mergeTask(ctx context.Context, d delivery) (tip, merged string, err error) {
+	message := deliverySubject(d.task)
+	if d.Method == workflows.IntegrateMerge {
+		message = "Merge: " + message
+	}
+	h.gitMu.Lock()
+	defer h.gitMu.Unlock()
+	tip, merged, err = d.git.Merge(ctx, d.project.Root, d.Into, d.task.Delivery.Commit, message, d.Method == workflows.IntegrateSquash)
+	if err == nil && merged != tip {
+		_, err = d.git.CheckTarget(ctx, d.project.Root, d.Into)
+	}
+	return tip, merged, err
+}
+
+// checkMerged runs the project check and lint on the merged commit in a
+// temporary worktree.
+func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error {
+	release, err := h.checkSlots.acquire(ctx, d.task.Project, d.project.Check.MaxParallel, func() error { return nil })
+	if err != nil {
+		return err
+	}
+	defer release()
+	path := h.deliveryPath(d.task.ID)
+	h.gitMu.Lock()
+	err = d.git.Checkout(ctx, d.project.Root, path, commit)
+	h.gitMu.Unlock()
+	defer func() {
+		if err := h.removeWorkspace(context.WithoutCancel(ctx), d.project.Root, path); err != nil {
+			log.Printf("task %s: remove the delivery worktree: %v", d.task.ID, err)
+		}
+	}()
+	if err != nil {
+		return err
+	}
+	artifacts := filepath.Join(h.artifactsDir, d.task.ID)
+	if err := os.MkdirAll(artifacts, 0o700); err != nil {
+		return err
+	}
+	for _, command := range []workflows.Command{d.project.Check, d.project.Lint} {
+		if len(command.Argv) == 0 {
+			continue
+		}
+		agent, err := h.newAgent(checkAdapter, agents.Options{Argv: command.Argv})
+		if err != nil {
+			return err
+		}
+		logPath := freshLogPath(artifacts, "deliver")
+		if d.Log, err = h.relState(logPath); err != nil {
+			return err
+		}
+		result, err := agent.Run(ctx, agents.Step{Workspace: path, LogPath: logPath, Timeout: command.Timeout}, nil)
+		if err != nil {
+			return fmt.Errorf("check the merged work: %w", err)
+		}
+		if result.ExitCode != 0 {
+			return fmt.Errorf("%s failed on the merged work with exit status %d; see %s", command.Argv[0], result.ExitCode, d.Log)
+		}
+	}
+	return nil
+}
+
+func (h *Hub) deliveryPath(id string) string { return filepath.Join(h.stateDir, "deliveries", id) }
+
+// land moves the target branch from tip to the merged commit. The commit is
+// recorded first, so a restart can tell whether the branch moved.
+func (h *Hub) land(ctx context.Context, d delivery, tip string) error {
+	if d.Actor == deliveredAuto {
+		// No automatic delivery moves a branch once PauseAutonomy returned.
+		h.autonomy.RLock()
+		defer h.autonomy.RUnlock()
+		if h.autonomyPaused(ctx) {
+			return errors.New("autonomy was paused before the branch moved")
+		}
+	}
+	h.gitMu.Lock()
+	defer h.gitMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := h.recordDelivery(ctx, d, tasks.DeliveryStarted); err != nil {
+		return err
+	}
+	// Stopping halfway could leave a user's checkout half updated.
+	return d.git.Land(context.WithoutCancel(ctx), d.project.Root, d.Into, tip, d.Commit)
+}
+
+// finishDelivery records a delivery whose target has the work, then deletes
+// the task branch unless it is kept.
+func (h *Hub) finishDelivery(ctx context.Context, d delivery) (client.Integration, error) {
+	if err := h.recordDelivery(ctx, d, tasks.Delivered); err != nil {
+		return client.Integration{}, err
+	}
+	if !d.KeepBranch {
+		h.gitMu.Lock()
+		err := d.git.DeleteBranch(context.WithoutCancel(ctx), d.project.Root, d.task.Delivery.Branch, d.task.Delivery.Commit)
+		h.gitMu.Unlock()
+		if err != nil {
+			log.Printf("task %s: the delivered task branch stays: %v", d.task.ID, err)
+		}
+	}
+	d.State = client.IntegrationDelivered
+	return d.Integration, nil
+}
+
+// finishLanded finishes a delivery that stopped after its branch moved. It
+// reports false if the branch does not have the recorded commit.
+func (h *Hub) finishLanded(ctx context.Context, d delivery) (bool, error) {
+	if d.Commit == "" {
+		return false, nil
+	}
+	landed, err := d.git.Contains(ctx, d.project.Root, d.Into, d.Commit)
+	if err != nil || !landed {
+		return false, err
+	}
+	_, err = h.finishDelivery(ctx, d)
+	return err == nil, err
+}
+
+// failDelivery records why a delivery failed and returns the failure.
+func (h *Hub) failDelivery(ctx context.Context, d delivery, cause error) error {
+	d.Commit, d.Reason = "", clip(cause.Error(), 500)
+	var conflict *workspaces.ConflictError
+	if errors.As(cause, &conflict) {
+		d.Reason, d.Conflicts = "the merge into "+d.Into+" has conflicts", conflict.Files
+	}
+	return &Error{Kind: DeliveryFailed, Err: errors.Join(cause, h.recordDelivery(ctx, d, tasks.DeliveryFailed))}
+}
+
+// recordDelivery records a delivery event, dropping conflicts from the end to
+// fit. The event is written even when ctx ended the delivery.
+func (h *Hub) recordDelivery(ctx context.Context, d delivery, kind tasks.EventKind) error {
+	// The event's kind and time say these.
+	d.State, d.At = "", nil
+	for {
+		data, err := json.Marshal(d.Integration)
+		if err != nil {
+			return err
+		}
+		if len(data) <= storage.MaxAgentEventBytes || len(d.Conflicts) == 0 {
+			return h.db.RecordTaskEvent(context.WithoutCancel(ctx), d.task.ID, tasks.Event{Kind: kind, Step: d.task.Step, Data: data})
+		}
+		d.Conflicts = d.Conflicts[:len(d.Conflicts)-1]
+	}
+}
+
+// lastDelivery returns the recorded state of a task's delivery, or nil.
+func (h *Hub) lastDelivery(ctx context.Context, id string) (*client.Integration, error) {
+	events, err := h.db.Events(ctx, id, tasks.DeliveryStarted, tasks.Delivered, tasks.DeliveryFailed)
+	if err != nil || len(events) == 0 {
+		return nil, err
+	}
+	return ReadIntegration(events[len(events)-1])
+}
+
+// ReadIntegration decodes a delivery event.
+func ReadIntegration(event tasks.Event) (*client.Integration, error) {
+	var value client.Integration
+	if err := json.Unmarshal(event.Data, &value); err != nil {
+		return nil, fmt.Errorf("decode %s event: %w", event.Kind, err)
+	}
+	switch event.Kind {
+	case tasks.Delivered:
+		value.State = client.IntegrationDelivered
+	case tasks.DeliveryFailed:
+		value.State = client.IntegrationFailed
+	default:
+		value.State = client.IntegrationRunning
+	}
+	value.At = &event.At
+	return &value, nil
+}
+
+// Integration returns where a task's work stands on its way into a branch,
+// or nil if the task left no work.
+func (h *Hub) Integration(ctx context.Context, task tasks.Task) (*client.Integration, error) {
+	if task.Status != tasks.Succeeded || task.Delivery == nil {
+		return nil, nil
+	}
+	last, err := h.lastDelivery(ctx, task.ID)
+	if err != nil || last != nil {
+		return last, err
+	}
+	pending := &client.Integration{State: client.IntegrationPending}
+	_, rails, err := h.deliveryRails(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	if pending.Into, err = h.defaultTarget(ctx, task.ID, rails); protectedBranch(rails, pending.Into) {
+		pending.Into = ""
+	}
+	return pending, err
+}
+
+// recoverDeliveries settles the deliveries that a stopped daemon left
+// halfway: the ones whose branch moved are finished, the others failed.
+func (h *Hub) recoverDeliveries(ctx context.Context) {
+	last, err := h.db.Deliveries(ctx)
+	if err != nil {
+		log.Printf("recover deliveries: %v", err)
+		return
+	}
+	for id, event := range last {
+		if event.Kind != tasks.DeliveryStarted {
+			continue
+		}
+		if err := h.recoverDelivery(ctx, id, event); err != nil {
+			log.Printf("task %s: recover its delivery: %v", id, err)
+		}
+	}
+}
+
+func (h *Hub) recoverDelivery(ctx context.Context, id string, event tasks.Event) error {
+	stopped, err := ReadIntegration(event)
+	if err != nil {
+		return err
+	}
+	task, err := h.db.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	pinned, _, err := h.deliveryRails(ctx, task)
+	if err != nil {
+		return err
+	}
+	d := delivery{Integration: *stopped, task: task, project: pinned.Projects[task.Project]}
+	git, ok := h.ws.(integrator)
+	if !ok {
+		return errors.New("workspace does not support delivery into a branch")
+	}
+	d.git = git
+	removeErr := h.removeWorkspace(ctx, d.project.Root, h.deliveryPath(id))
+	landed, err := h.finishLanded(ctx, d)
+	if landed {
+		return removeErr
+	}
+	_ = h.failDelivery(ctx, d, errors.Join(errors.New("the daemon stopped before the delivery finished"), err))
+	return removeErr
+}

@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -202,10 +203,13 @@ func StricterPolicy(a, b string) string {
 	return a
 }
 
-// StricterRails combines the rails the risk gate reads from a and b: path and
-// secret lists are joined and each diff limit takes the lower one set. The
-// other fields come from a.
+// StricterRails combines the rails the risk gate and a delivery read from a
+// and b: protected branch, path and secret lists are joined, each diff limit
+// takes the lower one set, and integration needs both. The other fields come
+// from a.
 func StricterRails(a, b Rails) Rails {
+	a.Git.ProtectedBranches = union(a.Git.ProtectedBranches, b.Git.ProtectedBranches)
+	a.Git.Integrate = stricterIntegrate(a.Git.Integrate, b.Git.Integrate)
 	a.Paths.Deny = union(a.Paths.Deny, b.Paths.Deny)
 	a.Paths.RequireApproval = union(a.Paths.RequireApproval, b.Paths.RequireApproval)
 	a.Secrets.Patterns = union(a.Secrets.Patterns, b.Secrets.Patterns)
@@ -213,6 +217,24 @@ func StricterRails(a, b Rails) Rails {
 	a.Diff.RequireApprovalOverLines = lowerLimit(a.Diff.RequireApprovalOverLines, b.Diff.RequireApprovalOverLines)
 	a.Diff.MaxDeletedFiles = lowerLimit(a.Diff.MaxDeletedFiles, b.Diff.MaxDeletedFiles)
 	return a
+}
+
+// stricterIntegrate keeps the branches both rules allow, with the method of a
+// and the check if either requires it. It returns nil when none is left.
+func stricterIntegrate(a, b *IntegrateRule) *IntegrateRule {
+	if a == nil || b == nil {
+		return nil
+	}
+	rule := IntegrateRule{Method: a.Method, RequireCheck: a.RequireCheck || b.RequireCheck}
+	for _, branch := range a.Into {
+		if slices.Contains(b.Into, branch) {
+			rule.Into = append(rule.Into, branch)
+		}
+	}
+	if len(rule.Into) == 0 {
+		return nil
+	}
+	return &rule
 }
 
 // lowerLimit returns the lower of two limits where zero means no limit.

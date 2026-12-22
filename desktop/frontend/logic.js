@@ -2406,7 +2406,24 @@
     return "approval";
   }
 
-  const INBOX_KINDS = new Set(["approval", "coordinator", "rail_blocked", "needs_human", "budget", "autonomy_paused"]);
+  const INBOX_KINDS = new Set(["approval", "coordinator", "rail_blocked", "needs_human", "budget", "autonomy_paused", "delivery"]);
+
+  const RED_ALERTS = new Set(["failed", "interrupted", "rail_blocked", "delivery"]);
+
+  // integrationView says where the work of a succeeded task stands and, while a person can
+  // deliver it, into which branch. It is null for a task without work or without its detail.
+  function integrationView(task) {
+    const state = task?.integration;
+    if (!task?.delivery || !state) return null;
+    const branch = state.into ?? "";
+    if (state.state === "delivered") {
+      return { textKey: "deliver.delivered", params: { branch, commit: (state.commit ?? "").slice(0, 7) }, branchDeleted: !state.keep_branch };
+    }
+    if (state.state === "running") return { textKey: "deliver.running", params: { branch } };
+    if (state.state !== "failed") return { into: branch };
+    const reason = [state.reason, (state.conflicts ?? []).join(", ")].filter(Boolean).join(": ");
+    return { into: branch, method: state.method, keepBranch: state.keep_branch, textKey: "deliver.failed", params: { reason } };
+  }
 
   function inboxAlertKind(item) {
     if (item.kind === "failure") return item.status === "interrupted" ? "interrupted" : "failed";
@@ -2432,7 +2449,7 @@
       // The alert kind already says what a pause code or a rails block means.
       const coded = item.kind === "paused" || item.reason === "rail_blocked";
       alerts.push({
-        kind, tone: kind === "failed" || kind === "interrupted" || kind === "rail_blocked" ? "red" : "amber", taskId: item.task_id,
+        kind, tone: RED_ALERTS.has(kind) ? "red" : "amber", taskId: item.task_id,
         params: { id: item.task_id, title }, reason: item.reason && !coded ? firstLine(item.reason, 160) : "",
         facts: riskEntries(item.risk), resumeAt: item.resume_at,
         actions: alertActions(item),
@@ -2621,6 +2638,7 @@
     cockpitKpis,
     providerGauges,
     cockpitAlerts,
+    integrationView,
     autonomyText,
     factEntry,
     riskEntries,

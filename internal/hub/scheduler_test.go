@@ -91,7 +91,7 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 	roots := map[string]string{"repo": parallelRepo(t), "other": parallelRepo(t)}
 	for _, orphan := range orphans {
 		worktree := filepath.Join(dir, "workspaces", orphan.ID)
-		if err := workspace.Ensure(ctx, roots[orphan.Project], worktree); err != nil {
+		if _, err := workspace.Ensure(ctx, roots[orphan.Project], worktree, ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(worktree, "retained"), []byte(orphan.AttemptID), 0600); err != nil {

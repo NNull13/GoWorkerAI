@@ -61,6 +61,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return diffCommand(ctx, c, deps.StateDir, args[1:])
 	case "handle":
 		return handleTask(ctx, c, args[1:])
+	case "deliver":
+		return deliverTask(ctx, c, args[1:])
 	case "approve", "reject":
 		return decide(ctx, c, args)
 	case "request-changes":
@@ -259,6 +261,38 @@ func handleTask(ctx context.Context, c *client.Client, args []string) error {
 	return printJSON(response)
 }
 
+// deliverTask merges the work of a succeeded task into a local branch.
+func deliverTask(ctx context.Context, c *client.Client, args []string) error {
+	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+		return usage(Usage("deliver"))
+	}
+	flags := flag.NewFlagSet("deliver", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var req client.DeliverTaskRequest
+	flags.StringVar(&req.Into, "into", "", "local branch that gets the work")
+	flags.BoolVar(&req.KeepBranch, "keep-branch", false, "keep the task branch")
+	flags.BoolVar(&req.DryRun, "dry-run", false, "only say whether the work merges")
+	squash := flags.Bool("squash", false, "add the work as one commit")
+	merge := flags.Bool("merge", false, "add a merge commit")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || *squash && *merge {
+		return usage(Usage("deliver"))
+	}
+	switch {
+	case *squash:
+		req.Method = workflows.IntegrateSquash
+	case *merge:
+		req.Method = workflows.IntegrateMerge
+	}
+	result, err := c.DeliverTask(ctx, args[0], req)
+	if err != nil {
+		return err
+	}
+	if req.DryRun && result.State == client.IntegrationPending {
+		fmt.Fprintf(os.Stderr, "merges cleanly into %s; nothing was changed and the project check did not run\n", result.Into)
+	}
+	return printJSON(result)
+}
+
 func resubmit(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return usage(Usage("resubmit"))
@@ -400,6 +434,12 @@ func printDelivery(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 		return
 	}
 	delivery := task.Delivery
+	if done := task.Integration; done != nil && done.State == client.IntegrationDelivered {
+		fmt.Fprintf(os.Stderr, "delivered into %s (commit %.7s)\n", done.Into, done.Commit)
+		if !done.KeepBranch {
+			return
+		}
+	}
 	fmt.Fprintf(os.Stderr, "branch: %s (commit %.7s)\n", delivery.Branch, delivery.Commit)
 	revision, err := c.GetConfig(ctx)
 	if err != nil || revision.ID != task.Revision {

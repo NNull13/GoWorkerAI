@@ -34,6 +34,7 @@ var commandUsage = map[string]string{
 	"pause":           usagePrefix + "pause [--reason REASON]",
 	"resume":          usagePrefix + "resume [--force]",
 	"handle":          usagePrefix + `handle TASK --note "..."`,
+	"deliver":         usagePrefix + "deliver TASK [--into BRANCH] [--squash|--merge] [--keep-branch] [--dry-run]",
 	"approvals":       usagePrefix + "approvals list | show APPROVAL",
 	"approve":         usagePrefix + "approve TASK|APPROVAL [--hash HASH] [--reason TEXT]",
 	"reject":          usagePrefix + "reject TASK|APPROVAL --reason REASON [--hash HASH]",

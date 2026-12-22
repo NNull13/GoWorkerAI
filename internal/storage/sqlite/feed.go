@@ -50,6 +50,33 @@ func (s *Store) EventsAfter(ctx context.Context, after int64, limit int, taskID 
 	return result, rows.Err()
 }
 
+// Deliveries returns the last delivery event of each succeeded task that has one.
+func (s *Store) Deliveries(ctx context.Context) (map[string]tasks.Event, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT e.task_id, e.seq, e.kind, e.step, e.data, e.created_at
+		FROM tasks t JOIN events e ON e.seq = (
+			SELECT last.seq FROM events last INDEXED BY events_milestones
+			WHERE last.task_id = t.id AND last.ephemeral = 0
+			AND last.kind IN ('delivery_started', 'delivered', 'delivery_failed', 'handled')
+			ORDER BY last.seq DESC LIMIT 1)
+		WHERE t.status = 'succeeded' AND t.delivered_branch IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]tasks.Event{}
+	for rows.Next() {
+		var event tasks.Event
+		var taskNum, createdAt int64
+		var data string
+		if err := rows.Scan(&taskNum, &event.Seq, &event.Kind, &event.Step, &data, &createdAt); err != nil {
+			return nil, err
+		}
+		event.Data, event.At = json.RawMessage(data), time.UnixMilli(createdAt).UTC()
+		result[formatID(taskPrefix, taskNum)] = event
+	}
+	return result, rows.Err()
+}
+
 // HubStatus reads queue and dispatch state in one SQLite snapshot.
 // ActiveTasks lists slot holders in ascending slot order and is never nil.
 // ActiveTask is the legacy single-task projection: the first slot holder,
@@ -119,7 +146,7 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 			switch event.Kind {
 			case tasks.BrokerCall, tasks.AgentMessage, tasks.AgentToolCall, tasks.AgentToolResult, tasks.AgentFileChange,
 				tasks.AgentUsage, tasks.AgentError, tasks.AgentSession, tasks.AgentNote, tasks.AgentFollowUp, tasks.ArtifactPruned,
-				tasks.MemberQueued, tasks.MemberAssigned, tasks.CheckQueued, tasks.CheckPassed:
+				tasks.MemberQueued, tasks.MemberAssigned, tasks.CheckQueued, tasks.CheckPassed, tasks.WorkspaceCreated:
 			case tasks.FixAttemptStarted, tasks.ModelSelected, tasks.ModelFallback:
 				if task.Status == tasks.Cancelling {
 					return false, storage.ErrCancelRequested
@@ -142,7 +169,7 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 }
 
 // RecordTaskEvent appends an audit event on an existing task without changing task state.
-// It accepts retention and partial-work milestones on existing tasks.
+// It accepts only the milestones the hub records outside an attempt.
 func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
@@ -154,7 +181,8 @@ func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Even
 		}
 		switch event.Kind {
 		case tasks.ArtifactPruned, tasks.PartialWorkSaved, tasks.ApprovalAuto, tasks.ApprovalForced,
-			tasks.BudgetExhausted, tasks.RailBlockedAdmission:
+			tasks.BudgetExhausted, tasks.RailBlockedAdmission,
+			tasks.DeliveryStarted, tasks.Delivered, tasks.DeliveryFailed, tasks.TaskHandled:
 		default:
 			return false, fmt.Errorf("invalid task event kind %q", event.Kind)
 		}

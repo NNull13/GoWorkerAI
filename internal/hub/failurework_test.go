@@ -39,7 +39,7 @@ func TestFailedWorkPreservedBeforeRemoval(t *testing.T) {
 	h.ws = gitws.New()
 	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
 	artifacts := filepath.Join(h.artifactsDir, task.ID)
-	if err := h.ws.Ensure(ctx, project, workspace); err != nil {
+	if _, err := h.ws.Ensure(ctx, project, workspace, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.ws.Base(ctx, workspace, artifacts, true); err != nil {

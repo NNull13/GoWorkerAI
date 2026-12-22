@@ -221,8 +221,8 @@ func TestGoldenApprovalSubject(t *testing.T) {
 
 type stubWorkspace struct{ diff []byte }
 
-func (stubWorkspace) Ensure(context.Context, string, string) error { return nil }
-func (stubWorkspace) Remove(context.Context, string, string) error { return nil }
+func (stubWorkspace) Ensure(context.Context, string, string, string) (string, error) { return "", nil }
+func (stubWorkspace) Remove(context.Context, string, string) error                   { return nil }
 func (stubWorkspace) Base(context.Context, string, string, bool) (string, error) {
 	return "0123abc", nil
 }

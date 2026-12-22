@@ -66,10 +66,17 @@ type Hub struct {
 	feed           Feed
 	members        memberQueue
 	checkSlots     checkSlots
-	modelQuotas    modelQuotas
-	policy         sync.Mutex
-	recovery       sync.Mutex
-	gitMu          sync.Mutex
+	// deliveries lets one delivery at a time into the branches of a repository.
+	deliveries checkSlots
+	// stopping ends when Run stops, and with it the deliveries of API requests.
+	stopping context.Context
+	stop     context.CancelFunc
+	// background tracks automatic deliveries, which outlive their attempt.
+	background  sync.WaitGroup
+	modelQuotas modelQuotas
+	policy      sync.Mutex
+	recovery    sync.Mutex
+	gitMu       sync.Mutex
 	// autonomy keeps an automatic decision and the kill switch apart.
 	autonomy sync.RWMutex
 	// admission keeps a submission from landing between the budget check of
@@ -108,6 +115,7 @@ func New(deps Deps) *Hub {
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 		maintenanceEvery: time.Second,
 	}
+	h.stopping, h.stop = context.WithCancel(context.Background())
 	if h.db != nil {
 		if clock, ok := h.db.(interface{ SetClock(func() time.Time) }); ok {
 			clock.SetClock(h.now)
@@ -145,6 +153,7 @@ const (
 	NoteInvalid
 	RevisionLimit
 	RailBlocked
+	DeliveryFailed
 )
 
 // Error classifies a use-case failure while preserving its original error.
@@ -580,8 +589,9 @@ func (h *Hub) autonomyPaused(ctx context.Context) bool {
 	return err != nil || status.AutonomyPaused != nil
 }
 
-// Handle marks a failed, interrupted, or cancelled task handled. It
-// fails with NoteInvalid unless note holds 1 to tasks.MaxHandledNoteBytes bytes.
+// Handle marks a failed, interrupted, or cancelled task handled, or
+// dismisses the failed delivery of a succeeded one. It fails with NoteInvalid
+// unless note holds 1 to tasks.MaxHandledNoteBytes bytes.
 func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 	if len(note) > tasks.MaxHandledNoteBytes {
 		return &Error{Kind: NoteInvalid, Err: fmt.Errorf("note is longer than %d bytes", tasks.MaxHandledNoteBytes)}
@@ -589,6 +599,17 @@ func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 	note = strings.TrimSpace(note)
 	if note == "" {
 		return &Error{Kind: NoteInvalid, Err: errors.New("give a note to mark a task handled")}
+	}
+	deliveries, err := h.db.Deliveries(ctx)
+	if err != nil {
+		return err
+	}
+	if deliveries[taskID].Kind == tasks.DeliveryFailed {
+		data, err := json.Marshal(map[string]string{"note": note})
+		if err != nil {
+			return err
+		}
+		return h.db.RecordTaskEvent(ctx, taskID, tasks.Event{Kind: tasks.TaskHandled, Data: data})
 	}
 	return h.db.Handle(ctx, taskID, note)
 }

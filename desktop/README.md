@@ -141,7 +141,7 @@ Click **View YAML** to open a read-only, copyable YAML preview generated from th
 1. Prepare a Git repository and the fake manifest from steps 1 and 2 of the [fake smoke quickstart](../README.md#quickstart-fake-smoke). Use the sample check that writes `smoke-result.txt`. Publish the manifest once with `goworker config apply` against the daemon’s state directory.
 2. Launch the desktop app against that state directory. In **Submit work**, choose **fix-issue**, select the project, enter `Smoke test.` in **issue**, and click **Submit task**. Keep the generated idempotency key for retries of the same request.
 3. Watch the fake output in **Agent activity**. When the task is awaiting approval, open it from **Needs your attention** and review `smoke-result.txt`, the check result, and the full subject hash. Click **Approve**.
-4. The task reaches **Succeeded** and shows its delivered branch. Click **Copy checkout command** to put the command on the clipboard.
+4. The task reaches **Succeeded** and shows its task branch. Click **Copy checkout command** to put the command on the clipboard, or **Deliver to BRANCH** to merge the work into the branch it started from. The button is missing when that branch is protected.
 
 After the configuration is published, the app handles submission, monitoring, and approval. The daemon can run in the background or in its own terminal.
 
@@ -157,6 +157,7 @@ Wails handles these routes inside its webview asset handler. The backend uses th
 - `GET /tasks/{id}/check` returns the recorded failure output when available.
 - `GET /tasks/{id}/report` returns the daemon's [task report](../docs/API.md#task-report) unchanged.
 - `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the system clipboard.
+- `POST /tasks/{id}/deliver` (`{into?, method?, keep_branch?, dry_run?}`) delivers the work into a local branch.
 - `POST /approvals/{id}` (`{approve, hash, reason?}`)
 - `POST /tasks/{id}/cancel` (`?tree=true` cancels the tasks it launched too)
 - `POST /pause` (`?reason=`)

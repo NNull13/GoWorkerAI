@@ -99,6 +99,14 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		}
 		_, _ = io.WriteString(w, why.String())
 	}
+	if len(item.Conflicts) > 0 {
+		var files strings.Builder
+		files.WriteString("  conflicts:\n")
+		for _, file := range item.Conflicts {
+			block(&files, "    ", file)
+		}
+		_, _ = io.WriteString(w, files.String())
+	}
 	for _, action := range item.NextActions {
 		_, _ = fmt.Fprintln(w, "  "+strings.Replace(action, "goworker ", "goworker "+globals, 1))
 	}

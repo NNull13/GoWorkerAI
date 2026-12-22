@@ -153,6 +153,32 @@ func TestStricterRails(t *testing.T) {
 	}
 }
 
+func TestStricterRailsOnGit(t *testing.T) {
+	t.Parallel()
+	rule := func(method string, check bool, into ...string) *IntegrateRule {
+		return &IntegrateRule{Into: into, Method: method, RequireCheck: check}
+	}
+	for _, tt := range []struct {
+		name         string
+		a, b, wanted *IntegrateRule
+	}{
+		{"only one side", rule(IntegrateMerge, true, "develop"), nil, nil},
+		{"no common branch", rule(IntegrateMerge, true, "develop"), rule(IntegrateMerge, true, "next"), nil},
+		{"common branches, either check, first method", rule(IntegrateSquash, false, "next", "develop"),
+			rule(IntegrateMerge, true, "develop", "next", "other"), rule(IntegrateSquash, true, "next", "develop")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := StricterRails(Rails{Git: GitRails{ProtectedBranches: []string{"main"}, Integrate: tt.a}},
+				Rails{Git: GitRails{ProtectedBranches: []string{"main", "release"}, Integrate: tt.b}})
+			want := GitRails{ProtectedBranches: []string{"main", "release"}, Integrate: tt.wanted}
+			if !reflect.DeepEqual(got.Git, want) {
+				t.Fatalf("StricterRails git = %+v, want %+v", got.Git, want)
+			}
+		})
+	}
+}
+
 func TestDecideRiskGivesACodePerReason(t *testing.T) {
 	t.Parallel()
 	block := RiskFact{Level: RiskBlock, Rule: "secrets"}

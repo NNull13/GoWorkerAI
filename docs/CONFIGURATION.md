@@ -195,6 +195,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `root` | yes | Absolute path to the repository. |
+| `base_branch` | no | Local branch that task workspaces start from. By default they start from the branch checked out in `root` at that moment. Either way the task records the branch, and `goworker deliver` uses it by default. Part of project and workflow authority; omitting it leaves the project's authority unchanged. A change does not hold tasks that already run. |
 | `max_parallel` | no | Project reservation limit, from 1 to 64. Defaults to 1. |
 | `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
 | `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
@@ -446,7 +447,7 @@ The gate then decides in this order:
 
 A run is confined when every agent step before the approval runs without network access and without effect tools, every step that can edit declares `touches` or `touches_input`, and every changed path is one of those paths or under one ending in `/`.
 
-An automatic decision goes through the same checks as a person's: the hub opens the approval with its subject hash, records `approval_auto`, and then approves with the reason `auto:POLICY` or requests changes, re-checking the workspace snapshot and the approval step's authority. Approved work is still delivered only to the task branch `goworker/TASK`. An approval left to a person shows the reasons in `GET /approvals`, `GET /inbox`, `goworker inbox`, and the desktop decision panel. A person may approve a change that the rails block once the hub can no longer send it back: the approval needs a written reason (`goworker approve TASK --reason "..."`, or the reason box in the desktop) and records `approval_forced` with the blocking facts first. Approval never happens across a block automatically.
+An automatic decision goes through the same checks as a person's: the hub opens the approval with its subject hash, records `approval_auto`, and then approves with the reason `auto:POLICY` or requests changes, re-checking the workspace snapshot and the approval step's authority. An approval leaves the work on the task branch `goworker/TASK`; only [`git.integrate`](#delivery-into-a-branch) takes it further without a person. An approval left to a person shows the reasons in `GET /approvals`, `GET /inbox`, `goworker inbox`, and the desktop decision panel. A person may approve a change that the rails block once the hub can no longer send it back: the approval needs a written reason (`goworker approve TASK --reason "..."`, or the reason box in the desktop) and records `approval_forced` with the blocking facts first. Approval never happens across a block automatically.
 
 The gate uses the stricter of the policy in the task's pinned configuration and in the active one, so publishing a stricter policy applies to admitted tasks without failing them. A less strict policy, on the step or through the rails, needs `--yes` and is reported as `rails/WORKFLOW/PROJECT/steps.STEP.policy`. `policy` stays out of the workflow authority; `judge` is part of it.
 
@@ -594,7 +595,7 @@ rails:
 | `approval.policy` | `always`, `by_risk`, or `never`. Default: `by_risk`. An approval step's own `policy` replaces it; see [risk-based approval](#risk-based-approval). |
 | `approval.timeout` | Duration from `1s` to `720h` after which a pending approval expires and counts as a rejection. Default: `24h`. |
 | `git.protected_branches` | Branch names that `git check-ref-format --branch` accepts, using letters, digits, `.`, `_`, `/`, and `-`. Always includes the built-in `main` and `master`. |
-| `git.integrate` | `into` (required, branch names), `method` (`merge` or `squash`, default `merge`), and `require_check` (default `true`). Without it, approved work stays on the task branch. `into` must not name a protected branch. |
+| `git.integrate` | `into` (required, branch names), `method` (`merge` or `squash`, default `merge`), and `require_check` (default `true`). Work of succeeded tasks is delivered into the first branch of `into`; see [delivery into a branch](#delivery-into-a-branch). Without it, the work stays on the task branch. `into` must not name a protected branch. |
 | `git.push`, `git.force_push` | `allow` or `deny`. Default: `deny`. |
 | `paths.deny`, `paths.require_approval` | Repository-relative glob patterns, without a leading `/` or `..`. `deny` always includes the built-in `.github/workflows/**`, `.env*`, and `**/*.pem`. |
 | `diff.max_lines`, `diff.require_approval_over_lines`, `diff.max_deleted_files` | Positive integers. No limit by default. |
@@ -613,7 +614,30 @@ rails:
 
 **Confirmation.** Rails are not part of workflow authority, so changing them never fails or supersedes admitted tasks. A publication that widens the effective rails of an existing workflow on a project needs `--yes` and reports `rails/WORKFLOW/PROJECT/FIELD`, for example `rails/fix/backend/paths.deny`. Widening means removing a list entry, setting `inherit_defaults: false` (reported as `inherit_defaults` together with the lists that lose built-in entries), raising or removing a limit or ceiling, changing `approval.policy` from `always` toward `never`, lengthening `approval.timeout`, allowing `push` or `force_push`, setting `network` from `false` to `true` or unset, or adding integration targets or dropping `require_check`. Narrowing publishes without `--yes`. Changing `criteria` needs no confirmation.
 
-**Runtime.** The hub uses `approval.timeout` for each workflow's approvals and `approval.policy`, `paths`, `diff`, and `secrets` at each approval step; see [risk-based approval](#risk-based-approval). The daily budgets apply while tasks run and `paths.deny` also applies at admission; see below. The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules. The hub delivers only to the task branch.
+**Runtime.** The hub uses `approval.timeout` for each workflow's approvals and `approval.policy`, `paths`, `diff`, and `secrets` at each approval step; see [risk-based approval](#risk-based-approval). The daily budgets apply while tasks run and `paths.deny` also applies at admission; see below. `git.protected_branches` and `git.integrate` apply when work is [delivered into a branch](#delivery-into-a-branch). The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules. The hub has no push operation, whatever `git.push` says.
+
+#### Delivery into a branch
+
+A task that succeeds leaves its work on the local branch `goworker/TASK`. A delivery brings that work into another local branch and then deletes the task branch. It starts in one of two ways:
+
+- **By hand**, with `goworker deliver TASK`, `POST /tasks/{id}/deliver`, or the desktop button. The target is `--into`, else the first branch of `git.integrate.into`, else the branch the task's workspace started from. A person may name any branch that is not protected.
+- **Automatically**, when the task succeeds and both its pinned rails and the active ones have `git.integrate`. The target is the first branch that both rules list, and the check runs if either rule requires it. While [autonomy is paused](#autonomy-pause) nothing is delivered automatically, and a delivery that is running its check stops before it moves the branch. The hub does not catch up on resume; deliver those tasks by hand.
+
+A delivery merges first and touches the target last:
+
+1. It builds the merge commit without any checkout. `merge` keeps the task's commit as a parent; `squash` adds the work as one commit. The commit uses the project's Git identity and the task's summary as its subject.
+2. It runs the project check, then `check.lint`, on the merged work in a temporary worktree. With `git.integrate`, `require_check` decides whether it runs; without the rule, it runs when the project has a check. The check counts toward `check.max_parallel`.
+3. It moves the branch only if the branch is still where the merge started. If it moved meanwhile, the delivery merges and checks again, up to three times.
+
+These limits always hold:
+
+- A branch in `git.protected_branches`, pinned or active, is refused with `RAIL_BLOCKED`. No option skips this.
+- If the target is checked out in any worktree, that worktree must be clean, and it is updated with a fast-forward. Changed or untracked files make the delivery fail with the path. Nothing is stashed, reset, or overwritten.
+- Deliveries into one repository run one at a time.
+
+When a delivery fails, for example on a conflict or a failed check, the target and the task branch stay as they were and the task stays `succeeded`. The failure is recorded as `delivery_failed` with its reason and conflicting files, and the inbox lists it with the command to try again. `goworker handle TASK --note "..."` dismisses it. Repeating a finished delivery returns the recorded result. Work that the target already contains counts as delivered.
+
+`--dry-run` only says whether the work merges and the target can move. It does not run the check and records nothing. Deliveries need Git 2.38 or later.
 
 #### Daily budgets
 
@@ -815,7 +839,7 @@ Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest l
 
 Tools: `hub_status`, `inbox`, `next`, `team`, `task_submit`, `task_list`, `task_status`, `task_report`, `task_wait`, `task_resubmit`, `approvals_list`, `approval_show`, `approval_request_changes`, and `usage`. Results are compact JSON text. `task_list` returns the newest tasks first (default 20, at most 100). `task_status` includes per-step usage and the last 10 events. `task_report` returns the [task report](API.md#task-report). `task_wait` polls every 2 seconds until the task's status changes, up to `timeout_seconds` (default 120, at most 300), and returns the current task when the time is up. `task_resubmit` accepts terminal tasks only. `approval_show` returns the approval hash and the step output and report it covers, each cut at 4 KiB. `approval_request_changes` takes feedback of at most 8 KiB and either `task` (its single pending approval, with its current hash) or `id` and `hash`. `inbox` returns what needs the operator with `next_actions` ([API](API.md)), and `next` returns its first item or `null`.
 
-Deciding stays with a person. The server never exposes approve, reject, cancel, config apply, resume or recover, autonomy pause or resume, storage prune, or service control, and a call to one of those names returns an error that says it is human-only. The command exits with status 2 inside an agent step, where `GOWORKER_AGENT_TOKEN_FILE` is set. That check is a guardrail, not a security boundary.
+Deciding stays with a person. The server never exposes approve, reject, deliver, cancel, config apply, resume or recover, autonomy pause or resume, storage prune, or service control, and a call to one of those names returns an error that says it is human-only. The command exits with status 2 inside an agent step, where `GOWORKER_AGENT_TOKEN_FILE` is set. That check is a guardrail, not a security boundary.
 
 ## Approval commands
 

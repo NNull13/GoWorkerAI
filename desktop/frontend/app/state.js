@@ -24,6 +24,9 @@ const statusTones = {
   pending: "amber",
   superseded: "neutral",
   changes_requested: "amber",
+  delivery_started: "blue",
+  delivered: "green",
+  delivery_failed: "red",
 };
 
 const transcriptKinds = new Set([
@@ -35,7 +38,7 @@ const stateKinds = new Set([
   "cancelled", "interrupted", "handled", "step_completed", "approval_approved", "approval_rejected",
   "approval_expired", "approval_cancelled", "approval_superseded", "approval_changes_requested",
   "config_published", "hub_paused", "hub_resumed", "budget_exhausted", "rail_blocked_admission",
-  "autonomy_paused", "autonomy_resumed",
+  "autonomy_paused", "autonomy_resumed", "delivery_started", "delivered", "delivery_failed",
 ]);
 
 let currentSnapshot = null;
@@ -74,6 +77,8 @@ let connectionError = null;
 const taskEvents = new Map();
 const maxTaskEvents = 1500;
 const taskSteps = new Map();
+// taskIntegration holds where each opened task's work stands on its way into a branch.
+const taskIntegration = new Map();
 const openTaskInputs = new Set();
 
 // Pilot cockpit sources besides the snapshot: /providers and the /team roster.

@@ -88,6 +88,8 @@ func stepDigest(cat Catalog, project, workflow, id string, members []string) (st
 		// Only check steps run the project check command.
 		p = Project{Root: p.Root}
 	}
+	// The workspace already exists when a step runs.
+	p.BaseBranch = ""
 	data, _ := json.Marshal(append([]any{projectAuthority(p), grantedTools(cat, profiles)}, authority...))
 	return string(data), true
 }
@@ -204,10 +206,11 @@ type authorityCommand struct {
 func projectAuthority(p Project) any {
 	// JSON tags define the canonical bytes of project authority; changing them changes the workflow authority hash.
 	value := struct {
-		Root  string           `json:"root"`
-		Check authorityCommand `json:"check,omitzero"`
-		Lint  authorityCommand `json:"lint,omitzero"`
-	}{Root: p.Root}
+		Root       string           `json:"root"`
+		BaseBranch string           `json:"base_branch,omitempty"`
+		Check      authorityCommand `json:"check,omitzero"`
+		Lint       authorityCommand `json:"lint,omitzero"`
+	}{Root: p.Root, BaseBranch: p.BaseBranch}
 	if len(p.Check.Argv) > 0 {
 		value.Check = authorityCommand{Argv: p.Check.Argv, Timeout: p.Check.Timeout.String(), Format: p.Check.Format}
 		if p.Check.MaxParallel > 1 {
@@ -292,7 +295,7 @@ func AuthorityChanges(prior, next Catalog) []string {
 	changes := make([]string, 0)
 	for id, p := range next.Projects {
 		old, ok := prior.Projects[id]
-		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || old.Check.Format != p.Check.Format || max(1, old.Check.MaxParallel) != max(1, p.Check.MaxParallel) || !slices.Equal(old.Check.Argv, p.Check.Argv) ||
+		if !ok || old.Root != p.Root || old.BaseBranch != p.BaseBranch || old.Check.Timeout != p.Check.Timeout || old.Check.Format != p.Check.Format || max(1, old.Check.MaxParallel) != max(1, p.Check.MaxParallel) || !slices.Equal(old.Check.Argv, p.Check.Argv) ||
 			old.Lint.Timeout != p.Lint.Timeout || !slices.Equal(old.Lint.Argv, p.Lint.Argv) {
 			changes = append(changes, "project/"+id)
 		}

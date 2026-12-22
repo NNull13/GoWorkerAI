@@ -254,6 +254,17 @@ const (
 	// ApprovalForced records a person approving a change the rails block,
 	// with the blocking facts and the written reason.
 	ApprovalForced EventKind = "approval_forced"
+	// WorkspaceCreated records the branch a task's workspace started from.
+	WorkspaceCreated EventKind = "workspace_created"
+	// DeliveryStarted records that a succeeded task's work is on its way into
+	// a branch, and again with the merged commit just before the branch moves,
+	// so a delivery that stopped halfway can be told apart after a restart.
+	DeliveryStarted EventKind = "delivery_started"
+	// Delivered records that a branch has the task's work.
+	Delivered EventKind = "delivered"
+	// DeliveryFailed records why the work could not go into a branch, which
+	// was left as it was.
+	DeliveryFailed EventKind = "delivery_failed"
 	// BudgetExhausted records that a daily budget of the rails holds work.
 	BudgetExhausted EventKind = "budget_exhausted"
 	// RailBlockedAdmission records a trigger or agent submission the rails refused.

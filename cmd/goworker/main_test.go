@@ -118,7 +118,7 @@ func TestAgentExitStatusUnauthorized(t *testing.T) {
 
 type testWS struct{ workspaces.Workspace }
 
-func (testWS) Ensure(context.Context, string, string) error                     { return nil }
+func (testWS) Ensure(context.Context, string, string, string) (string, error)   { return "", nil }
 func (testWS) Base(context.Context, string, string, bool) (string, error)       { return "base", nil }
 func (testWS) Evidence(context.Context, string, string, string) ([]byte, error) { return nil, nil }
 func (testWS) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
@@ -507,6 +507,7 @@ func TestCLIUsageOutput(t *testing.T) {
 		{"pause", []string{"pause", "extra"}},
 		{"resume", []string{"resume", "extra"}},
 		{"handle", []string{"handle"}},
+		{"deliver", []string{"deliver", "t_0001", "--squash", "--merge"}},
 		{"approvals", []string{"approvals"}},
 		{"approve", []string{"approve"}},
 		{"reject", []string{"reject"}},

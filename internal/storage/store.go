@@ -230,6 +230,10 @@ type Reader interface {
 	Approvals(ctx context.Context) ([]tasks.Approval, error)
 	// Events returns matching audit events in order, or all events when kinds is empty.
 	Events(ctx context.Context, id string, kinds ...tasks.EventKind) ([]tasks.Event, error)
+	// Deliveries returns, by ID, the last event of each succeeded task whose
+	// work was sent to a branch: delivery_started, delivered or
+	// delivery_failed, or handled once a person dismissed a failure.
+	Deliveries(ctx context.Context) (map[string]tasks.Event, error)
 	EventsAfter(ctx context.Context, after int64, limit int, taskID string) ([]FeedEvent, error)
 	HubStatus(ctx context.Context) (HubStatus, error)
 	// UsageSince returns the attempts that started at or after since, oldest first.

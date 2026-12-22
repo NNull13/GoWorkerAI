@@ -72,6 +72,9 @@ type Project struct {
 	ID          string
 	// Root is the absolute path of the project.
 	Root string
+	// BaseBranch is the branch task workspaces start from; empty means the
+	// one checked out in Root.
+	BaseBranch string
 	// Check is the command run by check steps; zero if the project has none.
 	Check Command
 	// Lint is the command run after Check passes; zero if the project has none.

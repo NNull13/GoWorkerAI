@@ -28,6 +28,8 @@ func (h *Hub) Run(ctx context.Context) error {
 	if err := h.db.Recover(ctx); err != nil {
 		return fmt.Errorf("recover task state: %w", err)
 	}
+	defer context.AfterFunc(ctx, h.stop)()
+	h.recoverDeliveries(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	var poller sync.WaitGroup
 	poller.Go(func() { h.runTriggers(ctx) })
@@ -46,7 +48,7 @@ func (h *Hub) schedule(parent context.Context) {
 	tick := time.NewTicker(h.maintenanceEvery)
 	defer tick.Stop()
 	var running sync.WaitGroup
-	defer func() { cancel(); running.Wait() }()
+	defer func() { cancel(); running.Wait(); h.background.Wait() }()
 	finished := make(chan tasks.Task, maxWorkers)
 	workers := make(map[string]string)
 	retire := func(task tasks.Task) {
@@ -82,6 +84,7 @@ func (h *Hub) schedule(parent context.Context) {
 					stop()
 					h.notify.clear(task.ID, task.AttemptID)
 					finished <- task
+					h.autoDeliver(ctx, task.ID)
 				})
 				continue
 			}

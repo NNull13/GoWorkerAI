@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
@@ -59,6 +60,7 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 	operator("GET /tasks/{id}/report", s.handleReport)
 	operator("POST /tasks/{id}/cancel", s.handleCancel)
 	operator("POST /tasks/{id}/handle", s.handleHandle)
+	operator("POST /tasks/{id}/deliver", s.handleDeliver)
 	operator("POST /tasks/{id}/repin", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.hub.Repin(r.Context(), r.PathValue("id"))
 		respond(w, wireTask(value), err)
@@ -153,6 +155,10 @@ func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	task := wireTask(value)
 	task.Steps = wireTaskSteps(steps)
 	task.Children = children
+	if task.Integration, err = s.hub.Integration(r.Context(), value); err != nil {
+		respond(w, nil, err)
+		return
+	}
 	respond(w, task, nil)
 }
 
@@ -252,6 +258,21 @@ func (s *server) handleHandle(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.hub.Handle(r.Context(), r.PathValue("id"), req.Note)
 	respond(w, client.Acceptance{Accepted: err == nil}, err)
+}
+
+func (s *server) handleDeliver(w http.ResponseWriter, r *http.Request) {
+	var req client.DeliverTaskRequest
+	if !decode(w, r, &req, client.MaxDeliverTaskBytes) {
+		return
+	}
+	// The project check may outlast the server's read deadline, which would
+	// cancel the request.
+	if err := http.NewResponseController(w).SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		respond(w, nil, err)
+		return
+	}
+	value, err := s.hub.Deliver(r.Context(), r.PathValue("id"), req)
+	respond(w, value, err)
 }
 
 func (s *server) handleUsage(w http.ResponseWriter, r *http.Request) {
@@ -388,6 +409,8 @@ func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
 		return http.StatusConflict, "REVISION_LIMIT"
 	case hub.RailBlocked:
 		return http.StatusConflict, "RAIL_BLOCKED"
+	case hub.DeliveryFailed:
+		return http.StatusConflict, "DELIVERY_FAILED"
 	default:
 		return 0, ""
 	}

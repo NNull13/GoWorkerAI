@@ -87,20 +87,23 @@ const (
 
 // Task is a queued or executed workflow submission.
 type Task struct {
-	ID           string          `json:"id"`
-	Seq          int64           `json:"seq"`
-	Revision     string          `json:"revision"`
-	Workflow     string          `json:"workflow"`
-	Project      string          `json:"project"`
-	Inputs       json.RawMessage `json:"inputs"`
-	Status       TaskStatus      `json:"status"`
-	Step         int             `json:"step"`
-	AttemptID    string          `json:"attempt_id,omitempty"`
-	Reason       string          `json:"reason,omitempty"`
-	ResumeAt     *time.Time      `json:"resume_at,omitempty"` // paused: when the daemon queues the task again
-	Delivery     *Delivery       `json:"delivery,omitempty"`
-	Steps        []TaskStep      `json:"steps,omitempty"`
-	Deduplicated bool            `json:"deduplicated"`
+	ID        string          `json:"id"`
+	Seq       int64           `json:"seq"`
+	Revision  string          `json:"revision"`
+	Workflow  string          `json:"workflow"`
+	Project   string          `json:"project"`
+	Inputs    json.RawMessage `json:"inputs"`
+	Status    TaskStatus      `json:"status"`
+	Step      int             `json:"step"`
+	AttemptID string          `json:"attempt_id,omitempty"`
+	Reason    string          `json:"reason,omitempty"`
+	ResumeAt  *time.Time      `json:"resume_at,omitempty"` // paused: when the daemon queues the task again
+	Delivery  *Delivery       `json:"delivery,omitempty"`
+	// Integration says where the work of a succeeded task stands on its way
+	// into a branch. Only GET /tasks/{id} sets it.
+	Integration  *Integration `json:"integration,omitempty"`
+	Steps        []TaskStep   `json:"steps,omitempty"`
+	Deduplicated bool         `json:"deduplicated"`
 	// Source is who admitted the task: operator, agent, or recovery.
 	Source string `json:"source,omitempty"`
 	// ParentID is the task that launched this one, if any.
@@ -134,6 +137,49 @@ type TaskStep struct {
 type Delivery struct {
 	Branch string `json:"branch"`
 	Commit string `json:"commit"`
+}
+
+// States of an [Integration].
+const (
+	IntegrationPending   = "pending" // the work is only on its task branch
+	IntegrationRunning   = "running"
+	IntegrationDelivered = "delivered"
+	IntegrationFailed    = "failed" // Into was left as it was; Reason says why
+)
+
+// Integration is the delivery of a task's work into a local branch.
+type Integration struct {
+	State string `json:"state,omitempty"`
+	// Into is the target branch. While pending it is the one a delivery uses
+	// by default, empty if there is none it may use.
+	Into   string `json:"into,omitempty"`
+	Method string `json:"method,omitempty"` // merge or squash
+	// Commit is the commit that brought the work into the branch, or the tip
+	// of a branch that already had it.
+	Commit string `json:"commit,omitempty"`
+	Actor  string `json:"actor,omitempty"` // operator, or auto for rails.git.integrate
+	// KeepBranch says that the task branch was asked to stay.
+	KeepBranch bool   `json:"keep_branch,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	// Conflicts lists the files that conflict with the target branch.
+	Conflicts []string `json:"conflicts,omitempty"`
+	// Log is the state-relative path of the check's log, if the check ran.
+	Log string     `json:"log,omitempty"`
+	At  *time.Time `json:"at,omitempty"`
+}
+
+// MaxDeliverTaskBytes bounds the request body of [Client.DeliverTask].
+const MaxDeliverTaskBytes = 4 << 10
+
+// DeliverTaskRequest is the request body of [Client.DeliverTask]. Empty fields
+// take the values of rails.git.integrate, else the task's base branch and merge.
+type DeliverTaskRequest struct {
+	Into       string `json:"into,omitempty"`
+	Method     string `json:"method,omitempty"` // merge or squash
+	KeepBranch bool   `json:"keep_branch,omitempty"`
+	// DryRun merges without running the check, moving a branch or recording
+	// anything.
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // Event records a daemon action in global sequence order.

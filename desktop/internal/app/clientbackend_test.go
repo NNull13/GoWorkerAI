@@ -111,6 +111,13 @@ func stubMux(rec *recorder) *http.ServeMux {
 	mux.HandleFunc("POST /tasks/{id}/repin", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.Task{ID: "t_2", Status: client.TaskReady})
 	}))
+	mux.HandleFunc("POST /tasks/{id}/deliver", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "t_conflict" {
+			reply(w, 409, client.ErrorResponse{Code: "DELIVERY_FAILED", Message: "the merge conflicts in a.go"})
+			return
+		}
+		reply(w, 200, client.Integration{State: client.IntegrationDelivered, Into: "develop"})
+	}))
 	mux.HandleFunc("POST /pause", wrap(func(w http.ResponseWriter, r *http.Request) {
 		rec.add(r, r.URL.RawQuery)
 		reply(w, 200, client.PauseResult{Paused: true})
@@ -275,6 +282,29 @@ func TestCancelAndResume(t *testing.T) {
 	}
 	if !rec.has("POST /tasks/t_2/cancel") || !rec.has("POST /tasks/t_2/repin") || !rec.has("POST /resume") {
 		t.Fatalf("requests = %v", rec.reqs)
+	}
+}
+
+func TestDeliverRoute(t *testing.T) {
+	b, rec := newStubBackend(t)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, nil)
+	for _, tt := range []struct {
+		id, body string
+		status   int
+		want     string
+	}{
+		{"t_1", `{"into":"develop"}`, http.StatusOK, `"state":"delivered"`},
+		{"t_conflict", `{"into":"develop"}`, http.StatusConflict, "DELIVERY_FAILED"},
+		{"t_1", `{"push":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tasks/"+tt.id+"/deliver", strings.NewReader(tt.body)))
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("deliver %s %s = %d %s, want %d %s", tt.id, tt.body, w.Code, w.Body, tt.status, tt.want)
+		}
+	}
+	if !rec.has("POST /tasks/t_1/deliver") {
+		t.Errorf("requests = %v", rec.reqs)
 	}
 }
 

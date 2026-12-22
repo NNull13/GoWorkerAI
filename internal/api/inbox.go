@@ -4,15 +4,18 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // handleInbox lists what needs the operator: a paused autonomy, pending approvals, then open
-// failures, then paused tasks. A failure that a newer identical task
+// failures, then failed deliveries, then paused tasks. A failure that a newer identical task
 // replaced is not listed. It reads existing state only.
 func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	inbox, err := s.inbox(r)
@@ -66,6 +69,11 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 		wire[i] = wireTask(task)
 	}
 	superseded := client.Superseded(wire)
+	deliveries, err := s.reader.Deliveries(ctx)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	var undelivered []client.InboxItem
 	var paused, spent []tasks.Task
 	for _, task := range list {
 		switch {
@@ -83,8 +91,18 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 			item := inboxItem(client.InboxFailure, task)
 			item.NextActions = failureActions(task)
 			items = append(items, item)
+		case deliveries[task.ID].Kind == tasks.DeliveryFailed:
+			failed, err := hub.ReadIntegration(deliveries[task.ID])
+			if err != nil {
+				return client.Inbox{}, err
+			}
+			item := inboxItem(client.InboxDelivery, task)
+			item.Reason, item.Conflicts = failed.Reason, failed.Conflicts
+			item.NextActions = deliveryActions(task.ID, failed)
+			undelivered = append(undelivered, item)
 		}
 	}
+	items = append(items, undelivered...)
 	// Pauses that wait for the operator have no resume time and come first.
 	slices.SortStableFunc(paused, func(a, b tasks.Task) int { return a.ResumeAt.Compare(b.ResumeAt) })
 	for _, task := range paused {
@@ -143,6 +161,31 @@ func pauseActions(task tasks.Task) []string {
 	default:
 		return []string{"goworker resubmit " + task.ID + " --cancel"}
 	}
+}
+
+// deliveryActions repeats a failed delivery as it was asked for, or dismisses it.
+func deliveryActions(taskID string, failed *client.Integration) []string {
+	deliver := "goworker deliver " + taskID
+	if failed.Into != "" {
+		deliver += " --into " + shellBranch(failed.Into)
+	}
+	if failed.Method != "" {
+		deliver += " --" + failed.Method
+	}
+	if failed.KeepBranch {
+		deliver += " --keep-branch"
+	}
+	return []string{deliver, `goworker handle ` + taskID + ` --note "..."`}
+}
+
+// shellBranch quotes a branch name that a shell would not read as one plain word.
+func shellBranch(name string) string {
+	if !strings.ContainsFunc(name, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._/-", r)
+	}) {
+		return name
+	}
+	return "'" + strings.ReplaceAll(name, "'", `'\''`) + "'"
 }
 
 func failureActions(task tasks.Task) []string {

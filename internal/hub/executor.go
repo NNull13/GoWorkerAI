@@ -69,10 +69,16 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		return tasks.Failed, errors.New("task authority is absent from its revision")
 	}
 	h.gitMu.Lock()
-	err := h.ws.Ensure(ctx, project.Root, workspace)
+	branch, err := h.ws.Ensure(ctx, project.Root, workspace, project.BaseBranch)
 	h.gitMu.Unlock()
 	if err != nil {
 		return executionFailure(err), err
+	}
+	if branch != "" {
+		created := workspaceCreated{Branch: branch}
+		if err := h.recordStepObservation(ctx, task, tasks.WorkspaceCreated, task.Step, created); err != nil {
+			return executionFailure(err), err
+		}
 	}
 	artifacts := filepath.Join(h.artifactsDir, task.ID)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
@@ -1015,6 +1021,11 @@ func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Deliver
 }
 
 func deliveryMessage(task tasks.Task) string {
+	return deliverySubject(task) + "\n\nTask: " + task.ID + "\nWorkflow: " + task.Workflow
+}
+
+// deliverySubject names the work of task in at most 72 characters.
+func deliverySubject(task tasks.Task) string {
 	var inputs map[string]any
 	_ = json.Unmarshal(task.Inputs, &inputs)
 	summary, _ := inputs["summary"].(string)
@@ -1031,7 +1042,7 @@ func deliveryMessage(task tasks.Task) string {
 	if len(runes) > 72 {
 		subject = strings.TrimSpace(string(runes[:72]))
 	}
-	return subject + "\n\nTask: " + task.ID + "\nWorkflow: " + task.Workflow
+	return subject
 }
 
 func (h *Hub) removeWorkspace(ctx context.Context, project, path string) error {

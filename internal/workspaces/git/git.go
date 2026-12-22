@@ -37,19 +37,37 @@ type Workspace struct{}
 // New returns a Git-backed workspace adapter.
 func New() *Workspace { return &Workspace{} }
 
-// Ensure adds a detached worktree at path from the project's HEAD.
-func (*Workspace) Ensure(ctx context.Context, project, path string) error {
+// Ensure adds a detached worktree at path from branch, or from the project's
+// HEAD when branch is empty.
+func (*Workspace) Ensure(ctx context.Context, project, path, branch string) (string, error) {
 	if _, err := os.Stat(path); err == nil {
-		return nil
+		return "", nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	_, err := run(ctx, project, "", "worktree", "add", "--detach", path, "HEAD")
+	if branch == "" {
+		// A detached HEAD has no branch: symbolic-ref then exits with status 1.
+		head, err := run(ctx, project, "", "symbolic-ref", "--quiet", "--short", "HEAD")
+		if err != nil && exitCode(err) != 1 {
+			return "", err
+		}
+		branch = strings.TrimSpace(string(head))
+	}
+	start := "HEAD"
+	if branch != "" {
+		start = branchRef(branch)
+	}
+	return branch, addWorktree(ctx, project, path, start)
+}
+
+// addWorktree adds a detached worktree of the commit start names.
+func addWorktree(ctx context.Context, project, path, start string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	_, err := run(ctx, project, "", "worktree", "add", "--detach", path, start)
 	if err == nil {
 		return nil
 	}
@@ -59,7 +77,7 @@ func (*Workspace) Ensure(ctx context.Context, project, path string) error {
 	if _, pruneErr := run(ctx, project, "", "worktree", "prune"); pruneErr != nil {
 		return fmt.Errorf("prune stale worktrees: %w", errors.Join(pruneErr, err))
 	}
-	_, err = run(ctx, project, "", "worktree", "add", "--detach", path, "HEAD")
+	_, err = run(ctx, project, "", "worktree", "add", "--detach", path, start)
 	return err
 }
 
@@ -203,32 +221,37 @@ func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, b
 	if bytes.Equal(tree, baseTree) {
 		return "", workspaces.ErrNoChanges
 	}
-	// Recovery uses Git's project-root configuration without the service identity.
-	// Only use that path when both identity fields are configured.
-	configured := true
-	for _, key := range []string{"user.name", "user.email"} {
-		value, configErr := run(ctx, project, "", "config", "--get", key)
-		if configErr != nil {
-			var exitErr *exec.ExitError
-			if !errors.As(configErr, &exitErr) || exitErr.ExitCode() != 1 {
-				return "", configErr
-			}
-			configured = false
-		} else if strings.TrimSpace(string(value)) == "" {
-			configured = false
-		}
-	}
-	commit, err := runGit(ctx, project, "", !configured, "commit-tree", strings.TrimSpace(string(tree)), "-p", base,
-		"--no-gpg-sign", "-m", message)
+	id, err := commitTree(ctx, project, strings.TrimSpace(string(tree)), message, base)
 	if err != nil {
 		return "", err
 	}
-	id := strings.TrimSpace(string(commit))
 	// An empty old value makes concurrent branch creation fail without moving the ref.
 	if _, err := run(ctx, project, "", "update-ref", "--no-deref", "refs/heads/"+branch, id, ""); err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+// commitTree commits tree with the project's Git identity, or the service
+// identity when the project configures none.
+func commitTree(ctx context.Context, project, tree, message string, parents ...string) (string, error) {
+	// The project's identity counts only when both fields are configured.
+	configured := true
+	for _, key := range []string{"user.name", "user.email"} {
+		value, err := run(ctx, project, "", "config", "--get", key)
+		if err != nil && exitCode(err) != 1 {
+			return "", err
+		}
+		if strings.TrimSpace(string(value)) == "" {
+			configured = false
+		}
+	}
+	args := []string{"commit-tree", tree, "--no-gpg-sign", "-m", message}
+	for _, parent := range parents {
+		args = append(args, "-p", parent)
+	}
+	commit, err := runGit(ctx, project, "", !configured, args...)
+	return strings.TrimSpace(string(commit)), err
 }
 
 // RecoverCommit records the current workspace tree on a new branch using the
@@ -320,9 +343,10 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 
 // run executes git in dir with the process package's allowlisted environment
 // (so hooks never see the daemon's secrets or ambient GIT_* variables) and an
-// optional independent index, returning bounded stdout. Git leads its own
-// process group: on cancellation or timeout the group gets SIGTERM, then
-// SIGKILL after termGrace, and stragglers are killed once git exits.
+// optional independent index, returning bounded stdout, also on failure. Git
+// leads its own process group: on cancellation or timeout the group gets
+// SIGTERM, then SIGKILL after termGrace, and stragglers are killed once git
+// exits.
 func run(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
 	return runGit(ctx, dir, index, true, args...)
 }
@@ -330,8 +354,8 @@ func run(ctx context.Context, dir, index string, args ...string) ([]byte, error)
 func runGit(ctx context.Context, dir, index string, serviceIdentity bool, args ...string) ([]byte, error) {
 	var stdout, stderr boundedBuffer
 	gitArgs := args
-	if args[0] == "update-ref" {
-		// Ref transactions can trigger repository hooks.
+	if args[0] == "update-ref" || args[0] == "merge" {
+		// Ref transactions and merges can trigger repository hooks.
 		gitArgs = append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "git", gitArgs...)
@@ -357,12 +381,23 @@ func runGit(ctx context.Context, dir, index string, serviceIdentity bool, args .
 	// Sweep group members (for example background hook children) that outlived git.
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.buf.String()))
+		// Some commands report their result with a non-zero exit status.
+		return stdout.buf.Bytes(), fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.buf.String()))
 	}
 	if stdout.exceeded {
 		return nil, errors.New("git evidence exceeds capture limit")
 	}
 	return stdout.buf.Bytes(), nil
+}
+
+// exitCode returns the exit status err reports, or -1 when git did not exit
+// on its own.
+func exitCode(err error) int {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return -1
 }
 
 func writeAtomic(path string, data []byte) error {

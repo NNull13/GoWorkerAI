@@ -1901,6 +1901,42 @@ assert.deepEqual(logic.reportCut(null), {truncated: false, detailOmitted: false,
 	}
 }
 
+func TestDeliveryHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	scriptBody := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const view = (integration) => logic.integrationView({delivery: {branch: "goworker/t_1"}, integration});
+assert.equal(logic.integrationView({integration: {state: "pending", into: "develop"}}), null);
+assert.equal(view(undefined), null);
+assert.deepEqual(view({state: "pending", into: "develop"}), {into: "develop"});
+assert.equal(view({state: "pending"}).into, ""); // no branch to offer, so no button
+assert.equal(view({state: "running", into: "develop"}).into, undefined);
+const failed = view({state: "failed", into: "develop", method: "squash", reason: "the merge has conflicts", conflicts: ["a.go", "b.go"]});
+assert.equal(failed.into, "develop");
+assert.equal(failed.method, "squash");
+assert.equal(failed.params.reason, "the merge has conflicts: a.go, b.go");
+const done = view({state: "delivered", into: "develop", commit: "0123456789"});
+assert.deepEqual(done.params, {branch: "develop", commit: "0123456"});
+assert.equal(done.into, undefined);
+assert.equal(done.branchDeleted, true);
+assert.equal(view({state: "delivered", into: "develop", keep_branch: true}).branchDeleted, false);
+const [alert] = logic.cockpitAlerts({inbox: {items: [{kind: "delivery", task_id: "t_1", status: "succeeded", reason: "check failed",
+  next_actions: ["goworker deliver t_1 --into develop --merge"]}]}});
+assert.equal(alert.kind, "delivery");
+assert.equal(alert.tone, "red");
+assert.equal(alert.reason, "check failed");
+assert.deepEqual(alert.actions.map((a) => [a.kind, a.verb]), [["copy", "deliver"]]);
+`
+	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, "./"+filepath.Join("frontend", "logic.js"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("delivery helpers: %v\n%s", err, out)
+	}
+}
+
 func TestTaskReportIsWired(t *testing.T) {
 	report := readFrontend(t, "app/views/report.js")
 	for _, want := range []string{"/report`)", "GoWorkerLogic.reportCut(", `t("report.truncated")`, "details.open"} {

@@ -20,7 +20,7 @@ function appendEvents(events, reset = false) {
   $("event-count").textContent = tn("events.count", { count: audit.childElementCount });
   if (follow) transcript.scrollTop = transcript.scrollHeight;
   updateSummaryTimes(taskEvents.get(shownTaskId) ?? []);
-  if (!reset && shownTaskId && events.some((e) => e.kind === "agent_usage" || e.kind === "step_completed" || e.kind === "step_continued")) {
+  if (!reset && shownTaskId && events.some((e) => detailKinds.has(e.kind))) {
     const active = currentSnapshot?.tasks?.find((item) => item.id === shownTaskId);
     if (active && !Array.isArray(active.steps)) {
       shownStepsKey = `${active.id}/${active.step}/${active.status}/${active.attempt_id ?? ""}/${usageEventRevision(active.id)}`;
@@ -78,12 +78,15 @@ function updateSummaryTimes(events) {
   if (events.length) appendField(fields, t("task.last_event"), timestamp(events.at(-1).at));
 }
 
+// detailKinds are the events after which the task detail has news that the snapshot lacks.
+const detailKinds = new Set(["agent_usage", "step_completed", "step_continued", "delivery_started", "delivered", "delivery_failed"]);
+
 let stepsRequestSeq = 0;
 
 function usageEventRevision(taskId) {
   let count = 0;
   for (const ev of taskEvents.get(taskId) ?? []) {
-    if (ev.kind === "agent_usage" || ev.kind === "step_completed" || ev.kind === "step_continued") count++;
+    if (detailKinds.has(ev.kind)) count++;
   }
   return count;
 }
@@ -94,8 +97,10 @@ async function loadTaskSteps(taskId) {
     const detail = await request(`./tasks/${encodeURIComponent(taskId)}`);
     const steps = Array.isArray(detail?.steps) ? detail.steps : [];
     taskSteps.set(taskId, steps);
+    if (reqId === stepsRequestSeq) taskIntegration.set(taskId, detail?.integration);
     if (reqId === stepsRequestSeq && selectedTaskId === taskId) {
       renderTaskCost(steps);
+      renderDelivery(detail);
     }
   } catch {
     // Keep cached or snapshot step rows if the detail request fails transiently.
@@ -298,6 +303,55 @@ function renderMissionControl(task) {
   };
 }
 
+// The confirmation stays open while the same task is redrawn.
+let deliverConfirmTask = "";
+
+// renderDelivery shows the branch with a task's work, where the work stands on its way into the
+// target branch, and the button that takes it there once the pilot confirms.
+function renderDelivery(task) {
+  const view = GoWorkerLogic.integrationView(task);
+  const confirm = $("deliver-confirm");
+  $("task-delivery").hidden = !task.delivery;
+  if (deliverConfirmTask !== task.id || !view?.into) deliverConfirmTask = "";
+  confirm.hidden = !deliverConfirmTask;
+  if (!task.delivery) return;
+  $("delivery-branch").textContent = task.delivery.branch;
+  $("delivery-branch").title = task.delivery.commit;
+  const url = `./tasks/${encodeURIComponent(task.id)}`;
+  $("copy-checkout").hidden = view?.branchDeleted === true;
+  $("copy-checkout").onclick = () => sendAction(`${url}/copy-checkout`, undefined, t("task.checkout_copied"));
+
+  const state = $("integration-state");
+  state.hidden = !view?.textKey;
+  state.textContent = view?.textKey ? t(view.textKey, view.params) : "";
+  const open = $("deliver-button");
+  open.hidden = !view?.into;
+  if (!view?.into) return;
+  const into = view.into;
+  open.textContent = t("deliver.button", { branch: into });
+  $("deliver-confirm-title").textContent = t("deliver.confirm_title", { branch: into });
+  open.onclick = () => {
+    deliverConfirmTask = task.id;
+    confirm.hidden = false;
+    $("deliver-confirm-yes").focus();
+  };
+  const close = () => {
+    deliverConfirmTask = "";
+    confirm.hidden = true;
+  };
+  $("deliver-confirm-no").onclick = () => {
+    close();
+    open.focus();
+  };
+  $("deliver-confirm-yes").onclick = async () => {
+    close();
+    open.disabled = true;
+    await sendAction(`${url}/deliver`, { into, method: view.method, keep_branch: view.keepBranch }, t("deliver.done", { id: task.id, branch: into }));
+    open.disabled = false;
+    void loadTaskSteps(task.id);
+  };
+}
+
 function renderTask(task, approval) {
   selectedTaskId = task.id;
   $("task-detail").hidden = false;
@@ -400,15 +454,7 @@ function renderTask(task, approval) {
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
   reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason) }) : "";
-  const delivery = $("task-delivery");
-  delivery.hidden = !task.delivery;
-  if (task.delivery) {
-    $("delivery-branch").textContent = task.delivery.branch;
-    $("delivery-branch").title = task.delivery.commit;
-    $("copy-checkout").onclick = () => sendAction(
-      `./tasks/${encodeURIComponent(task.id)}/copy-checkout`, undefined, t("task.checkout_copied")
-    );
-  }
+  renderDelivery({ ...task, integration: taskIntegration.get(task.id) });
 
   const failedKey = task.status === "failed" ? `${task.id}/${task.step}` : "";
   if (failedKey !== shownFailureKey) {

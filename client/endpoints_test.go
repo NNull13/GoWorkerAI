@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +179,31 @@ func TestInboxDecodesItemsAndNextActions(t *testing.T) {
 	item := inbox.Items[0]
 	if item.Kind != InboxPaused || item.ResumeAt == nil || item.ResumeAt.Hour() != 10 || len(item.NextActions) != 1 {
 		t.Fatalf("item = %+v", item)
+	}
+}
+
+func TestDeliverTaskHasNoTimeoutAndSendsTheToken(t *testing.T) {
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{http: &http.Client{Timeout: time.Second}, tokenPath: token}
+	c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+		data, err := io.ReadAll(r.Body)
+		if _, limited := r.Context().Deadline(); limited || err != nil {
+			t.Errorf("request has a deadline, or %v", err)
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/tasks/t_0001/deliver" || r.Header.Get("Authorization") != "Bearer secret" ||
+			strings.TrimSpace(string(data)) != `{"into":"develop","dry_run":true}` {
+			t.Errorf("request = %s %s %v %s", r.Method, r.URL.Path, r.Header, data)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"state":"pending","into":"develop"}`))}, nil
+	})
+	got, err := c.DeliverTask(t.Context(), "t_0001", DeliverTaskRequest{Into: "develop", DryRun: true})
+	if err != nil || got.State != IntegrationPending || got.Into != "develop" {
+		t.Fatalf("DeliverTask = %+v, %v", got, err)
+	}
+	if c.http.Timeout != time.Second {
+		t.Errorf("client timeout changed to %s", c.http.Timeout)
 	}
 }

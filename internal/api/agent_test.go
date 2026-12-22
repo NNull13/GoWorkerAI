@@ -37,8 +37,8 @@ func (stubRunner) Close(string) {}
 
 type stubWorkspace struct{ workspaces.Workspace }
 
-func (stubWorkspace) Ensure(context.Context, string, string) error               { return nil }
-func (stubWorkspace) Base(context.Context, string, string, bool) (string, error) { return "base", nil }
+func (stubWorkspace) Ensure(context.Context, string, string, string) (string, error) { return "", nil }
+func (stubWorkspace) Base(context.Context, string, string, bool) (string, error)     { return "base", nil }
 func (stubWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
 	return nil, nil
 }

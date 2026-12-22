@@ -177,6 +177,9 @@ func (p Project) validate(errs *Errors, path string) {
 	if filepath.IsAbs(p.Root) && filepath.Dir(p.Root) == p.Root {
 		errs.add(CodeInvalidPath, rootPath, "project root must not be the file system root")
 	}
+	if p.BaseBranch != "" && !validBranch(p.BaseBranch) {
+		errs.add(CodeInvalidValue, joinPath(path, "base_branch"), "invalid branch name %q", p.BaseBranch)
+	}
 	p.Check.validate(errs, joinPath(path, "check"))
 	p.Check.validateLint(errs, joinPath(path, "check"))
 	p.validateCheckParallel(errs, joinPath(path, "check"))

@@ -52,7 +52,7 @@ func recoveryFixture(t *testing.T) (*Hub, tasks.Task, string, string) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(state, "workspaces", task.ID)
-	if err := h.ws.Ensure(ctx, project, path); err != nil {
+	if _, err := h.ws.Ensure(ctx, project, path, ""); err != nil {
 		t.Fatal(err)
 	}
 	artifacts := filepath.Join(state, "artifacts", task.ID)

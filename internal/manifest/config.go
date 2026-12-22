@@ -125,6 +125,10 @@ type Project struct {
 	// Root is the absolute path of the project.
 	Root string `json:"root" yaml:"root"`
 
+	// BaseBranch is the local branch task workspaces start from. Empty means
+	// the branch checked out in root when the task starts.
+	BaseBranch string `json:"base_branch,omitempty" yaml:"base_branch,omitempty"`
+
 	// Check is the fixed command run by check steps. It may be left empty if
 	// no workflow runs a check step on this project.
 	Check Command `json:"check,omitzero" yaml:"check,omitempty"`

@@ -119,6 +119,7 @@ func (h *Hub) endWaiting(ctx context.Context, task tasks.Task, cfg workflows.Cat
 		return err
 	}
 	h.notify.signal()
+	h.autoDeliver(ctx, task.ID)
 	return nil
 }
 

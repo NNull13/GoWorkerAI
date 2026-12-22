@@ -59,6 +59,7 @@ var inboxEvents = map[string]bool{
 	"approval_cancelled": true, "approval_superseded": true, "approval_changes_requested": true,
 	"coordinator_woken": true, "coordinator_budget_spent": true,
 	"autonomy_paused": true, "autonomy_resumed": true,
+	"delivery_started": true, "delivered": true, "delivery_failed": true,
 }
 
 // Notifications turns daemon events into notices and keeps the app badge at

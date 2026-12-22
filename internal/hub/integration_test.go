@@ -555,8 +555,8 @@ func TestApprovalExpiryDispatchesNextTask(t *testing.T) {
 
 type checkFixWorkspace struct{ stubWorkspace }
 
-func (checkFixWorkspace) Ensure(_ context.Context, _, path string) error {
-	return os.MkdirAll(path, 0o700)
+func (checkFixWorkspace) Ensure(_ context.Context, _, path, _ string) (string, error) {
+	return "", os.MkdirAll(path, 0o700)
 }
 
 func (checkFixWorkspace) Evidence(_ context.Context, path, _, _ string) ([]byte, error) {

@@ -264,6 +264,8 @@ func TestApprovalInboxItemShowsTheReviewerVerdict(t *testing.T) {
 		{"blocked change", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Risk: &client.ApprovalRisk{
 			Blocked: true, Reasons: []string{"block secrets: private key in a.go"}}},
 			[]string{"block secrets: private key in a.go", "approving it needs --reason"}, ""},
+		{"delivery conflicts", client.InboxItem{Kind: client.InboxDelivery, TaskID: "t_1", Reason: "the merge into develop has conflicts", Conflicts: []string{"a.go", "b.go"}},
+			[]string{"delivery  t_1", "(the merge into develop has conflicts)\n  conflicts:\n    a.go\n    b.go\n"}, "reviewer"},
 		{"control characters are escaped", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Verdict: "changes\x1b[2J"},
 			[]string{"reviewer verdict: changes"}, "\x1b"},
 	} {
