@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func TestValidateDispatchLimits(t *testing.T) {
@@ -162,4 +164,40 @@ func TestValidateCrossProviderFromFixedProfile(t *testing.T) {
 	data = strings.Replace(data, `"profile":"fake-read","role":"reviewer"`, `"profile":"codex-read","role":"reviewer"`, 1)
 	_, err := Parse([]byte(data), testAdapters)
 	requireManifestProblem(t, err, "workflows.fix.steps[1].cross_provider", CodeInvalidValue, `no cross-provider reviewer for profile "codex-edit"`)
+}
+
+func TestValidateCheckLint(t *testing.T) {
+	lint := func(cmd Command) Command {
+		return Command{Argv: []string{"go", "test", "./..."}, Lint: &cmd}
+	}
+	tests := []struct {
+		name     string
+		check    Command
+		wantPath string
+	}{
+		{"valid", lint(Command{Argv: []string{"golangci-lint", "run"}, Timeout: "5m"}), ""},
+		{"default timeout", lint(Command{Argv: []string{"golangci-lint", "run"}}), ""},
+		{"missing argv", lint(Command{Timeout: "5m"}), "projects.backend.check.lint.argv"},
+		{"bad timeout", lint(Command{Argv: []string{"golangci-lint"}, Timeout: "soon"}), "projects.backend.check.lint.timeout"},
+		{"format", lint(Command{Argv: []string{"golangci-lint"}, Format: workflows.CheckFormatGoTest}), "projects.backend.check.lint"},
+		{"nested lint", lint(Command{Argv: []string{"golangci-lint"}, Lint: &Command{Argv: []string{"vet"}}}), "projects.backend.check.lint"},
+		{"timeout without argv", lint(Command{Timeout: "5m"}), "projects.backend.check.lint.argv"},
+		{"without check argv", Command{Lint: &Command{Argv: []string{"golangci-lint"}}}, "projects.backend.check.lint"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validConfig()
+			p := c.Projects["backend"]
+			p.Check = tt.check
+			c.Projects["backend"] = p
+			err := c.Validate(testAdapters)
+			var e *Error
+			switch {
+			case tt.wantPath == "" && err != nil:
+				t.Fatalf("Validate = %v", err)
+			case tt.wantPath != "" && (!errors.As(err, &e) || e.Path != tt.wantPath):
+				t.Fatalf("Validate = %v, want an error at %s", err, tt.wantPath)
+			}
+		})
+	}
 }

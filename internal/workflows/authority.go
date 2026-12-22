@@ -185,7 +185,7 @@ func stepAuthority(cat Catalog, step Step, members []string) ([]any, bool) {
 	return fields, true
 }
 
-// JSON tags define the canonical bytes of the project check command; changing them changes the workflow authority hash.
+// JSON tags define the canonical bytes of the project check and lint commands; changing them changes the workflow authority hash.
 type authorityCommand struct {
 	Argv    []string `json:"argv,omitempty"`
 	Timeout string   `json:"timeout,omitempty"`
@@ -197,9 +197,13 @@ func projectAuthority(p Project) any {
 	value := struct {
 		Root  string           `json:"root"`
 		Check authorityCommand `json:"check,omitzero"`
+		Lint  authorityCommand `json:"lint,omitzero"`
 	}{Root: p.Root}
 	if len(p.Check.Argv) > 0 {
-		value.Check = authorityCommand{p.Check.Argv, p.Check.Timeout.String(), p.Check.Format}
+		value.Check = authorityCommand{Argv: p.Check.Argv, Timeout: p.Check.Timeout.String(), Format: p.Check.Format}
+	}
+	if len(p.Lint.Argv) > 0 {
+		value.Lint = authorityCommand{Argv: p.Lint.Argv, Timeout: p.Lint.Timeout.String()}
 	}
 	return value
 }
@@ -276,7 +280,8 @@ func AuthorityChanges(prior, next Catalog) []string {
 	changes := make([]string, 0)
 	for id, p := range next.Projects {
 		old, ok := prior.Projects[id]
-		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || old.Check.Format != p.Check.Format || !slices.Equal(old.Check.Argv, p.Check.Argv) {
+		if !ok || old.Root != p.Root || old.Check.Timeout != p.Check.Timeout || old.Check.Format != p.Check.Format || !slices.Equal(old.Check.Argv, p.Check.Argv) ||
+			old.Lint.Timeout != p.Lint.Timeout || !slices.Equal(old.Lint.Argv, p.Lint.Argv) {
 			changes = append(changes, "project/"+id)
 		}
 	}

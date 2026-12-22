@@ -302,6 +302,30 @@ type checkFailure struct {
 	Failures    []workflows.CheckTestFailure `json:"failures,omitempty"`
 	ScopeResult string                       `json:"scope_result"`
 	parsed      bool
+	lint        bool
+}
+
+// runLint runs the project lint command after its check passed. A nonzero exit
+// is returned as a *checkFailure that carries the lint log and output.
+func (h *Hub) runLint(ctx context.Context, stream *stepOutput, lint workflows.Command, stepID, artifacts, workspace string) error {
+	agent, err := h.newAgent(checkAdapter, agents.Options{Argv: lint.Argv})
+	if err != nil {
+		return err
+	}
+	logPath := freshLogPath(artifacts, stepID+".lint")
+	result, err := stream.run(ctx, agent, agents.Step{Workspace: workspace, LogPath: logPath, Timeout: lint.Timeout})
+	if err != nil {
+		return err
+	}
+	if result.ExitCode == 0 {
+		return nil
+	}
+	logRel, err := h.relState(logPath)
+	if err != nil {
+		return err
+	}
+	evidence := workflows.StepEvidence{Step: stepID, Log: logRel, Output: process.Clip(result.Output, process.OutputLimit)}
+	return &checkFailure{StepEvidence: evidence, ExitCode: result.ExitCode, lint: true}
 }
 
 func (e *checkFailure) Error() string {
@@ -559,6 +583,15 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		continuation++
 		agentStep.Prompt, agentStep.Session = continuationPrompt, session
 		agentStep.LogPath = freshLogPath(stepArtifacts, step.ID)
+	}
+	if step.Kind == workflows.StepCheck && len(project.Lint.Argv) > 0 {
+		if err := h.runLint(ctx, stream, project.Lint, step.ID, stepArtifacts, workspace); err != nil {
+			var failed *checkFailure
+			if errors.As(err, &failed) {
+				return workflows.StepEvidence{}, err
+			}
+			return workflows.StepEvidence{}, fmt.Errorf("step %s: lint: %w", step.ID, err)
+		}
 	}
 	if err := h.captureStepEvidence(ctx, workspace, artifacts, base, &data); err != nil {
 		return workflows.StepEvidence{}, err

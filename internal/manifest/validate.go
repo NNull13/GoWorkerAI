@@ -178,6 +178,7 @@ func (p Project) validate(errs *Errors, path string) {
 		errs.add(CodeInvalidPath, rootPath, "project root must not be the file system root")
 	}
 	p.Check.validate(errs, joinPath(path, "check"))
+	p.Check.validateLint(errs, joinPath(path, "check"))
 	p.Rails.validate(errs, joinPath(path, "rails"))
 }
 
@@ -207,6 +208,24 @@ func (cmd Command) validate(errs *Errors, path string) {
 		checkText(errs, indexPath(argvPath, i), arg, MaxArgBytes, false)
 	}
 	checkDuration(errs, timeoutPath, cmd.Timeout, MaxRunTimeout)
+}
+
+// validateLint checks the lint command of a project check. Lint has no format
+// and cannot nest another lint.
+func (cmd Command) validateLint(errs *Errors, path string) {
+	if cmd.Lint == nil {
+		return
+	}
+	lintPath := joinPath(path, "lint")
+	switch {
+	case len(cmd.Argv) == 0:
+		errs.add(CodeInvalidValue, lintPath, "lint requires check argv")
+	case len(cmd.Lint.Argv) == 0:
+		errs.add(CodeInvalidValue, joinPath(lintPath, "argv"), "lint requires argv")
+	case cmd.Lint.Format != "" || cmd.Lint.Lint != nil:
+		errs.add(CodeInvalidValue, lintPath, "lint accepts only argv and timeout")
+	}
+	cmd.Lint.validate(errs, lintPath)
 }
 
 func (p Profile) validate(errs *Errors, path string, adapters Adapters) {

@@ -238,6 +238,31 @@ func TestCanonicalRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCanonicalCheckLint(t *testing.T) {
+	withLint := func(lint Command) configDTO {
+		c := validConfig()
+		p := c.Projects["backend"]
+		p.Check.Lint = &lint
+		c.Projects["backend"] = p
+		return c
+	}
+	explicit := mustCanonical(t, withLint(Command{Argv: []string{"golangci-lint", "run"}, Timeout: "5m"}))
+	if spelled := mustCanonical(t, withLint(Command{Argv: []string{"golangci-lint", "run"}, Timeout: "300s"})); !bytes.Equal(explicit, spelled) {
+		t.Errorf("equivalent lint timeouts differ:\n%s\n%s", explicit, spelled)
+	}
+	defaulted := mustCanonical(t, withLint(Command{Argv: []string{"golangci-lint", "run"}}))
+	if want := `"lint":{"argv":["golangci-lint","run"],"timeout":"10m0s"}`; !bytes.Contains(defaulted, []byte(want)) {
+		t.Errorf("canonical form lacks the defaulted lint timeout %s:\n%s", want, defaulted)
+	}
+	parsed, err := parse(explicit, testAdapters, true)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if again := mustCanonical(t, parsed); !bytes.Equal(again, explicit) {
+		t.Errorf("lint canonical form is not stable:\n%s\n%s", explicit, again)
+	}
+}
+
 func TestCanonicalIgnoresSpelling(t *testing.T) {
 	a := validConfig()
 	b := validConfig()

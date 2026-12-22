@@ -347,3 +347,55 @@ func TestAuthorityCoversAllowEmpty(t *testing.T) {
 		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
 	}
 }
+
+func TestAuthorityChangesOnCheckLint(t *testing.T) {
+	base := Command{Argv: []string{"golangci-lint", "run"}, Timeout: time.Minute}
+	changed := []string{"project/repo", "workflow/flow/repo"}
+	tests := []struct {
+		name        string
+		prior, next Command
+		want        []string
+	}{
+		{"unchanged", Command{}, Command{}, []string{}},
+		{"same lint", base, base, []string{}},
+		{"added", Command{}, base, changed},
+		{"removed", base, Command{}, changed},
+		{"argv", base, Command{Argv: []string{"golangci-lint", "run", "./..."}, Timeout: time.Minute}, changed},
+		{"timeout", base, Command{Argv: base.Argv, Timeout: 2 * time.Minute}, changed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			with := func(lint Command) Catalog {
+				cat := authorityFixture()
+				project := cat.Projects["repo"]
+				project.Check = Command{Argv: []string{"go", "test", "./..."}, Timeout: time.Minute}
+				project.Lint = lint
+				cat.Projects["repo"] = project
+				return cat
+			}
+			if got := AuthorityChanges(with(tt.prior), with(tt.next)); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("AuthorityChanges = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProjectAuthorityLint(t *testing.T) {
+	check := Command{Argv: []string{"go", "test", "./..."}, Timeout: time.Minute}
+	tests := []struct {
+		name string
+		lint Command
+		want string
+	}{
+		{"none keeps the previous bytes", Command{}, `{"root":"/repo","check":{"argv":["go","test","./..."],"timeout":"1m0s"}}`},
+		{"lint", Command{Argv: []string{"golangci-lint", "run"}, Timeout: 5 * time.Minute}, `{"root":"/repo","check":{"argv":["go","test","./..."],"timeout":"1m0s"},"lint":{"argv":["golangci-lint","run"],"timeout":"5m0s"}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := json.Marshal(projectAuthority(Project{Root: "/repo", Check: check, Lint: tt.lint}))
+			if err != nil || string(got) != tt.want {
+				t.Fatalf("projectAuthority = %s, %v, want %s", got, err, tt.want)
+			}
+		})
+	}
+}

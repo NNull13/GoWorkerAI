@@ -199,6 +199,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
 | `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
 | `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
+| `check.lint` | no | Optional second command, `{argv, timeout}`, run in the same check step after `check.argv` passes. Needs `check.argv`, takes no `format`, and `timeout` defaults to `10m`. A nonzero exit fails the check with the lint output and its own log, and the failure is always in scope: it is never classified as out of scope, and retries follow `max_fix_attempts`. Part of project and workflow authority. |
 | `rails` | no | Rails for workflows on this project. See [Rails](#rails). |
 
 ### `profiles`
