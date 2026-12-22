@@ -10,7 +10,7 @@ To add or change interface text, edit the catalogs in `frontend/i18n.js`. Define
 
 ## Daemon connection
 
-The app uses the default state directory: `GOWORKER_STATE_DIR` when set, otherwise `goworker` inside the user configuration directory (`~/Library/Application Support/goworker` on macOS). To use another directory, set `GOWORKER_STATE_DIR` before launching the app.
+The app uses the default state directory: `GOWORKER_STATE_DIR` when set, otherwise `goworker` inside the user configuration directory (`~/Library/Application Support/goworker` on macOS, `~/.config/goworker` on Linux). To use another directory, set `GOWORKER_STATE_DIR` before launching the app.
 
 At launch the app asks the daemon on `<state dir>/hub.sock` for its tasks. If nothing answers within one second, it starts `goworker --state-dir <dir> serve` in the background and waits up to 5 seconds for the socket. It looks for `goworker` next to the app executable first, then on `PATH`. The daemon keeps running when the app quits, and its output goes to `<state dir>/logs/daemon.log`.
 
@@ -43,6 +43,30 @@ export MACOSX_DEPLOYMENT_TARGET=13.0
 export CGO_CFLAGS=-mmacosx-version-min=13.0
 export CGO_LDFLAGS=-mmacosx-version-min=13.0
 ```
+
+## Run on Linux
+
+The app runs on Linux with GTK 4 and WebKitGTK 6.0. Install Go 1.27 or later, a C compiler, and the development packages. On Ubuntu 24.04 or Debian 13:
+
+```sh
+sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+```
+
+On Fedora:
+
+```sh
+sudo dnf install gcc pkgconf-pkg-config gtk4-devel webkitgtk6.0-devel
+```
+
+Then build and run it the same way as on macOS:
+
+```sh
+cd desktop
+go build -tags production -o goworkerai-desktop .
+./goworkerai-desktop
+```
+
+Put the `goworker` binary beside `goworkerai-desktop` or on your `PATH` so the app can start the daemon. The default state directory on Linux is `~/.config/goworker`. The Antigravity adapter requires macOS, so on Linux its provider card reads **Not installed**; Codex, Claude Code, and the simulated agent work as on macOS.
 
 This module pins Wails v3.1.0. Go embeds the browser assets at build time. The build requires no Wails CLI, Node.js, or running daemon. The module depends on the root module through a local `replace` directive.
 
@@ -98,7 +122,7 @@ Wails handles these routes inside its webview asset handler. The backend uses th
 - `GET /approvals/{id}` returns the approval and review detail.
 - `GET /tasks/{id}/check` returns the recorded failure output when available.
 - `GET /tasks/{id}/report` returns the daemon's [task report](../docs/API.md#task-report) unchanged.
-- `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the macOS clipboard.
+- `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the system clipboard.
 - `POST /approvals/{id}` (`{approve, hash, reason?}`)
 - `POST /tasks/{id}/cancel`
 - `POST /resume`
