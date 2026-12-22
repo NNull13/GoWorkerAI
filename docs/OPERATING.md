@@ -40,7 +40,7 @@ Other inbox kinds: `failure` (`failed` or `interrupted`): read `goworker report 
 ## Brakes
 
 - `goworker pause [--reason TEXT]` stops the daemon from starting new work. Running tasks finish. `goworker resume` lifts it. After an unexpected stop, `resume` refuses while a task is `interrupted` and unreconciled: run `goworker recover show TASK`, then `recover discard`, `keep` or `retry`.
-- `goworker autonomy pause` is the kill switch for unattended work: no automatic approvals, coordinator wakes, trigger admissions, or automatic deliveries until `goworker autonomy resume`. Your own commands keep working.
+- `goworker autonomy pause` is the kill switch for unattended work: no automatic approvals, coordinator wakes, trigger admissions, automatic deliveries, or child tasks launched by a running coordinator (`task.submit` is refused with `AUTONOMY_PAUSED`) until `goworker autonomy resume`. Your own commands keep working.
 - `goworker cancel TASK` cancels one task. `goworker cancel TASK --tree` cancels it and every task it launched, and prints their IDs.
 
 ## What needs a person

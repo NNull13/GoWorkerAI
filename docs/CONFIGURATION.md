@@ -688,8 +688,9 @@ A submission is refused with `RAIL_BLOCKED` when an agent step that can edit dec
 - The approval gate takes no automatic decision: every approval waits for a person, and it stays with a person after the resume.
 - Waiting coordinators are not woken or ended. Their events stay in the mailbox.
 - Triggers are not polled and admit nothing, and a manual `triggers fire` is refused with `AUTONOMY_PAUSED` so the caller can send it again. Cursors and pending slots are kept; schedules then follow their `catch_up` setting, as after any time the daemon was off.
+- A running coordinator step cannot launch child tasks: its `task.submit` call is refused with `AUTONOMY_PAUSED` and a message that tells it to stop launching work and return `next: wait` (or finish). The refusal records `rail_blocked_admission` on its task with `reason` `autonomy_paused`. No child is admitted once the pause has returned.
 
-Submissions, approvals, and other actions by a person still work, and tasks that are queued or running continue, including the child tasks a running coordinator launches. Use `goworker pause` to stop dispatch too. `GET /hub` reports `autonomy_paused`, and the inbox lists it first.
+Submissions, approvals, and other actions by a person still work, including resubmit and recover, and tasks that are queued or running continue. Use `goworker pause` to stop dispatch too. `GET /hub` reports `autonomy_paused`, and the inbox lists it first.
 
 
 ## Example: fake smoke

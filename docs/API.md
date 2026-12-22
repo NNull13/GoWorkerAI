@@ -37,7 +37,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries and, when the publication would hold unfinished tasks for a repin, a `stops` array of their IDs. |
 | `TRIGGER_PAUSED` | 409 | 4 | The trigger is paused. |
-| `AUTONOMY_PAUSED` | 409 | 4 | Autonomy is paused, so a manual trigger request is refused. Send it again after the resume. |
+| `AUTONOMY_PAUSED` | 409 | 4 | Autonomy is paused, so a manual trigger request or a task submitted by an agent is refused. Send it again after the resume. |
 | `RAIL_BLOCKED` | 409 | 4 | The rails refuse to admit the task ([admission rails](CONFIGURATION.md#admission-rails)) or protect the target of a delivery that does not [confirm it](#deliver). |
 | `DELIVERY_FAILED` | 409 | 4 | The work could not go into the branch, which was left as it was. The message says why. |
 | `TRIGGER_LIMIT` | 429 | 4 | A trigger admission limit was reached. Retry the same request ID later. |

@@ -333,9 +333,14 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	if err := h.admitRails(ctx, cfg, req); err != nil {
 		return tasks.Task{}, false, err
 	}
-	h.admission.Lock()
-	value, err := h.db.Submit(ctx, active.ID, req)
-	h.admission.Unlock()
+	var value tasks.Task
+	if req.ParentTaskID != "" {
+		value, err = h.admitAgent(ctx, active.ID, req)
+	} else {
+		h.admission.Lock()
+		value, err = h.db.Submit(ctx, active.ID, req)
+		h.admission.Unlock()
+	}
 	if err == nil {
 		h.notify.signal()
 	}
@@ -565,9 +570,9 @@ func (h *Hub) Pause(ctx context.Context, reason string) error {
 }
 
 // PauseAutonomy turns the kill switch on: until ResumeAutonomy the hub takes
-// no automatic approval decision, wakes no coordinator and admits no trigger
-// item. What a person asks for still works. No automatic decision is in
-// progress once it returns.
+// no automatic approval decision, wakes no coordinator, admits no trigger
+// item and takes no task an agent submits. What a person asks for still works.
+// No automatic decision is in progress once it returns.
 func (h *Hub) PauseAutonomy(ctx context.Context, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if len(reason) > MaxPauseReasonBytes {

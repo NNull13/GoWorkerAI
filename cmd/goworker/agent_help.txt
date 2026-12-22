@@ -74,7 +74,8 @@ BRAKES
   goworker resume lifts it. After an unexpected stop, resume refuses while a task is
   interrupted: goworker recover show TASK, then recover discard, keep or retry.
   goworker autonomy pause stops automatic approvals, coordinator wakes, trigger
-  admissions and automatic deliveries until goworker autonomy resume.
+  admissions, automatic deliveries and child tasks launched through task.submit
+  (refused with AUTONOMY_PAUSED: return next: wait) until goworker autonomy resume.
   goworker cancel TASK cancels one task; goworker cancel TASK --tree also cancels
   every task it launched.
 
