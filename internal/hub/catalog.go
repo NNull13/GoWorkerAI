@@ -78,6 +78,9 @@ func (h *Hub) publishCatalog(ctx context.Context, expected string, data []byte, 
 		if trigger.Schedule != nil {
 			limits.Triggers[id] = trigger.Source + "/" + trigger.Timezone + "/" + trigger.Cron
 		}
+		if trigger.GitHub != nil {
+			limits.Triggers[id] = trigger.GitHub.SourceKey()
+		}
 	}
 	revision, err := h.db.Publish(ctx, expected, data, limits)
 	if err == nil {

@@ -34,7 +34,7 @@ This document defines the operator manifest, the task request, and the publish a
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
 | `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. Default: `24h`. |
-| `triggers` | no | Map from trigger ID to a scheduled or manual workflow launch. |
+| `triggers` | no | Map from trigger ID to a scheduled, GitHub-labeled, or manual workflow launch. |
 
 ### Triggers
 
@@ -53,6 +53,15 @@ triggers:
       inputs:
         brief: "Review changes for {{.local_slot}}"
     limits: {max_per_hour: 1, max_per_day: 2, max_open: 1}
+  labeled-issues:
+    source: github
+    project: sandbox
+    repository: octo/widgets
+    label: goworker
+    target:
+      workflow: review
+      inputs:
+        brief: "Issue #{{.number}}: {{.title}}\n{{.body}}"
   review-request:
     source: fire
     project: sandbox
@@ -65,6 +74,7 @@ triggers:
 
 - `schedule` uses five numeric cron fields in minute, hour, day of month, month, and weekday order. The fields support `*`, comma-separated lists, inclusive ranges, and steps such as `*/15`. Sunday is 0 or 7. When both day fields are restricted, either can match. `timezone` defaults to `UTC` and accepts IANA names. Templates can use `.slot` for the UTC timestamp and `.local_slot` for the scheduled time with its local offset. Repeated local times at a daylight-saving transition have distinct UTC keys, and a local time skipped by a daylight-saving gap does not fire that day. Publication rejects a cron with no slot in the next 5 years, such as `0 0 31 2 *`. The timezone database is built in, so IANA names resolve on hosts without one.
 - Schedules start with the next minute after publication. `catch_up: skip` (the default) considers the current minute and discards earlier missed slots. `once` takes the most recent due slot and `all` replays due slots in order. Under `skip` and `once`, one `trigger_skipped` event names the latest slot passed over. A slot already deferred by a limit stays pending in every mode. Changing the cron or timezone restarts the schedule from the next minute and records a skip for a pending slot it drops.
+- `github` polls the label events of `repository` (`OWNER/NAME`) once a minute and starts the workflow when a user with write or admin permission puts `label` on an open issue, which includes opening the issue with that label. The label match ignores case. Events from users without write access, closed issues, pull requests, and other labels are passed over silently. Only events after publication count, and each event starts one task, so removing and adding the label again starts another; use `limits` to bound that. The source only reads: it never comments on, labels, or closes an issue. It reads through the `gh` command line, so run `gh auth login` for the account that runs the daemon; the manifest holds no token, and a failed read keeps the trigger retrying with a backoff and shows in `last_error`. Templates can use `.repository`, `.number`, `.title`, `.body` (cut to 16 KiB), `.url`, `.author` (who opened the issue), and `.actor` (who added the label). `cron`, `timezone`, `catch_up`, and `sample` are not allowed. Changing `repository` or `label` restarts the trigger from the next minute.
 - `fire` takes a manual request with a stable `request_id` and optional JSON object `data`. Templates can access `.request_id` and fields such as `.data.title`. Absent `data` and `"data": null` both give an empty object. Supply `sample` with representative data when templates read payload fields. The sample defaults to an empty object.
 - Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`.
 - `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.

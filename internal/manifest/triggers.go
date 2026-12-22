@@ -13,14 +13,16 @@ import (
 )
 
 type triggerDTO struct {
-	Source   string                  `json:"source" yaml:"source"`
-	Project  string                  `json:"project" yaml:"project"`
-	Cron     string                  `json:"cron,omitempty" yaml:"cron,omitempty"`
-	Timezone string                  `json:"timezone,omitempty" yaml:"timezone,omitempty"`
-	CatchUp  string                  `json:"catch_up,omitempty" yaml:"catch_up,omitempty"`
-	Target   triggerTarget           `json:"target" yaml:"target"`
-	Limits   workflows.TriggerLimits `json:"limits,omitzero" yaml:"limits,omitempty"`
-	Sample   map[string]any          `json:"sample,omitempty" yaml:"sample,omitempty"`
+	Source     string                  `json:"source" yaml:"source"`
+	Project    string                  `json:"project" yaml:"project"`
+	Repository string                  `json:"repository,omitempty" yaml:"repository,omitempty"`
+	Label      string                  `json:"label,omitempty" yaml:"label,omitempty"`
+	Cron       string                  `json:"cron,omitempty" yaml:"cron,omitempty"`
+	Timezone   string                  `json:"timezone,omitempty" yaml:"timezone,omitempty"`
+	CatchUp    string                  `json:"catch_up,omitempty" yaml:"catch_up,omitempty"`
+	Target     triggerTarget           `json:"target" yaml:"target"`
+	Limits     workflows.TriggerLimits `json:"limits,omitzero" yaml:"limits,omitempty"`
+	Sample     map[string]any          `json:"sample,omitempty" yaml:"sample,omitempty"`
 }
 
 type triggerTarget struct {
@@ -64,7 +66,7 @@ func (c configDTO) validateTriggers(errs *Errors) {
 func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 	result := workflows.Trigger{
 		Source: t.Source, Project: t.Project, Workflow: t.Target.Workflow,
-		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp,
+		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp, Repository: t.Repository, Label: t.Label,
 		Inputs: maps.Clone(t.Target.Inputs), Limits: t.Limits,
 	}
 	if t.Limits.MaxPerHour < 0 || t.Limits.MaxPerDay < 0 || t.Limits.MaxOpen < 0 {
@@ -73,6 +75,9 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 	var sample map[string]any
 	switch t.Source {
 	case triggers.ScheduleSource:
+		if t.Repository != "" || t.Label != "" {
+			return result, errors.New("repository and label are only supported for github triggers")
+		}
 		if t.Sample != nil {
 			return result, errors.New("sample is only supported for fire triggers")
 		}
@@ -89,7 +94,20 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 			return result, err
 		}
 		sample = item.Fields
+	case triggers.GitHubSource:
+		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil {
+			return result, errors.New("cron, timezone, catch_up, and sample are not supported for github triggers")
+		}
+		source, err := triggers.NewGitHub(t.Repository, t.Label, nil)
+		if err != nil {
+			return result, err
+		}
+		result.GitHub = source
+		sample = source.Fields()
 	case triggers.FireSource:
+		if t.Repository != "" || t.Label != "" {
+			return result, errors.New("repository and label are only supported for github triggers")
+		}
 		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" {
 			return result, errors.New("cron, timezone, and catch_up are only supported for schedule triggers")
 		}
@@ -105,7 +123,7 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 			return result, fmt.Errorf("sample: %w", err)
 		}
 	default:
-		return result, errors.New("source must be schedule or fire")
+		return result, errors.New("source must be schedule, github, or fire")
 	}
 	fields := make(map[string]triggers.Field, len(w.Inputs))
 	for _, in := range w.Inputs {
