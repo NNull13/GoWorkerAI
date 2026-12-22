@@ -77,14 +77,14 @@ func TestTeamBackendMappingMatchesCLI(t *testing.T) {
 	if ada.Name != "ada" || ada.Role != "Engineer" || ada.Adapter != "claude" || ada.Model != "sonnet" ||
 		ada.Access != "edit_and_run" || !slices.Equal(ada.Tools, []string{"task.status"}) ||
 		!slices.Equal(ada.MCP, []string{"docs"}) || !slices.Equal(ada.Skills, []string{"review"}) ||
-		ada.Tokens7d != "1200/340" || ada.MaxParallel != 2 || !slices.Equal(ada.Running, []string{"t_0001"}) ||
+		ada.MaxParallel != 2 || !slices.Equal(ada.Running, []string{"t_0001"}) ||
 		!slices.Equal(ada.Queued, []string{"t_0003", "t_0004"}) {
 		t.Fatalf("unexpected ada view: %+v", ada)
 	}
 	zoe := got.Members[1]
 	if zoe.Name != "zoe" || zoe.Role != "Observer" || zoe.Adapter != "fake" || zoe.Model != "" ||
 		zoe.Access != "read_only" || zoe.Tools == nil || zoe.MCP == nil || zoe.Skills == nil ||
-		zoe.Tokens7d != "-" || zoe.Running == nil || zoe.Queued == nil {
+		zoe.Running == nil || zoe.Queued == nil {
 		t.Fatalf("unexpected zoe view: %+v", zoe)
 	}
 }

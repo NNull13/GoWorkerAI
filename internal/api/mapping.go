@@ -33,7 +33,7 @@ func wireTaskSteps(steps []storage.StepUsage) []client.TaskStep {
 	out := make([]client.TaskStep, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, client.TaskStep{
-			Step: s.Step, StepID: s.StepID, Profile: s.Profile, Provider: s.Provider,
+			Step: s.Step, StepID: s.StepID, Member: s.Member, Profile: s.Profile, Provider: s.Provider,
 			DurationMS: s.Duration.Milliseconds(),
 			TokensIn:   s.TokensIn, TokensOut: s.TokensOut, TokensCached: s.Cached, CostMicroUSD: s.CostMicroUSD,
 		})
@@ -49,7 +49,7 @@ func wireUsage(report hub.UsageReport) client.UsageReport {
 	}
 	for _, a := range report.Attempts {
 		out.Attempts = append(out.Attempts, client.UsageAttempt{
-			TaskID: a.TaskID, Attempt: a.Attempt, Profile: a.Profile, Provider: a.Provider,
+			TaskID: a.TaskID, Attempt: a.Attempt, Member: a.Member, Profile: a.Profile, Provider: a.Provider,
 			StartedAt: a.StartedAt, DurationMS: a.Duration.Milliseconds(),
 			TokensIn: a.TokensIn, TokensOut: a.TokensOut, Cached: a.Cached, Reasoning: a.Reasoning,
 			CostMicroUSD: a.CostMicroUSD,

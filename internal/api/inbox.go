@@ -11,7 +11,8 @@ import (
 )
 
 // handleInbox lists what needs the operator: pending approvals, then open
-// failures, then tasks paused for quota. It reads existing state only.
+// failures, then tasks paused for quota. A failure that a newer identical
+// task replaced is not listed. It reads existing state only.
 func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	inbox, err := s.inbox(r)
 	respond(w, inbox, err)
@@ -46,6 +47,11 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 	if err != nil {
 		return client.Inbox{}, err
 	}
+	wire := make([]client.Task, len(list))
+	for i, task := range list {
+		wire[i] = wireTask(task)
+	}
+	superseded := client.Superseded(wire)
 	var paused, spent []tasks.Task
 	for _, task := range list {
 		switch {
@@ -59,7 +65,7 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 			if len(events) > 0 {
 				spent = append(spent, task)
 			}
-		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero():
+		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero() && !superseded[task.ID]:
 			item := inboxItem(client.InboxFailure, task)
 			item.NextActions = failureActions(task)
 			items = append(items, item)

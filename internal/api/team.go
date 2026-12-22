@@ -77,10 +77,14 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	usageByProfile := map[string]client.TeamUsage{}
+	usageByMember := map[string]client.TeamUsage{}
 	if s.hub != nil {
 		if report, err := s.hub.Usage(r.Context(), 7); err == nil {
-			usageByProfile = sumTeamUsage(report)
+			profileOf := make(map[string]string, len(cfg.Team))
+			for name, m := range cfg.Team {
+				profileOf[name] = m.Profile
+			}
+			usageByMember = sumTeamUsage(report, profileOf)
 		}
 	}
 
@@ -156,7 +160,7 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 			Tools:         grantedTools,
 			MCP:           grantedMCP,
 			Skills:        skills,
-			Usage7d:       usageByProfile[m.Profile],
+			Usage7d:       usageByMember[name],
 			MaxParallel:   limit,
 			Running:       running,
 			Queued:        queued,
@@ -219,14 +223,36 @@ func splitToolsAndMCP(grants, mcpServers []string) (toolNames, mcpNames []string
 	return toolNames, mcpNames
 }
 
-func sumTeamUsage(report hub.UsageReport) map[string]client.TeamUsage {
+// sumTeamUsage totals the report per team member. An attempt that named a
+// profile directly has no member, so it counts for the profile's only member
+// and is left out when several members share the profile.
+func sumTeamUsage(report hub.UsageReport, profileOf map[string]string) map[string]client.TeamUsage {
+	soleMember := map[string]string{}
+	shared := map[string]bool{}
+	for name, profile := range profileOf {
+		if _, taken := soleMember[profile]; taken {
+			shared[profile] = true
+		}
+		soleMember[profile] = name
+	}
 	out := map[string]client.TeamUsage{}
 	for _, a := range report.Attempts {
-		cur := out[a.Profile]
+		name := a.Member
+		if name == "" {
+			if shared[a.Profile] {
+				continue
+			}
+			name = soleMember[a.Profile]
+		}
+		if name == "" {
+			continue
+		}
+		cur := out[name]
 		cur.TokensIn = addNullable(cur.TokensIn, a.TokensIn)
 		cur.TokensOut = addNullable(cur.TokensOut, a.TokensOut)
+		cur.TokensCached = addNullable(cur.TokensCached, a.Cached)
 		cur.CostMicroUSD = addNullable(cur.CostMicroUSD, a.CostMicroUSD)
-		out[a.Profile] = cur
+		out[name] = cur
 	}
 	return out
 }

@@ -139,6 +139,18 @@ func (b *ClientBackend) Providers(ctx context.Context) (client.ProviderReport, e
 	return report, b.mapError(err)
 }
 
+// TaskEvents returns the full recorded history of one task.
+func (b *ClientBackend) TaskEvents(ctx context.Context, id string) ([]client.Event, error) {
+	events, err := b.api.TaskEvents(ctx, id)
+	return events, b.mapError(err)
+}
+
+// Inbox returns what needs the operator, as the daemon computes it for the CLI.
+func (b *ClientBackend) Inbox(ctx context.Context) (client.Inbox, error) {
+	inbox, err := b.api.Inbox(ctx)
+	return inbox, b.mapError(err)
+}
+
 func (b *ClientBackend) Team(ctx context.Context) (teamView, error) {
 	resp, err := b.api.Team(ctx)
 	if err != nil {

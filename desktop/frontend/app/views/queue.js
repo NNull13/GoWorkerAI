@@ -95,7 +95,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
     button.type = "button";
     button.dataset.task = task.id;
     const top = element("span", "queue-task-top");
-    top.append(element("code", "", task.id), badge(task.status, task.handled === true));
+    top.append(element("code", "", task.id), badge(task.status, GoWorkerLogic.isClosed(task)));
     const project = ages.has(task.id)
       ? t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ages.get(task.id), formatNumber, formatDecimal) })
       : task.project;
@@ -221,11 +221,11 @@ function renderBoard(tasks) {
       card.type = "button";
       card.dataset.task = task.id;
       const top = element("span", "queue-task-top");
-      top.append(element("code", "", task.id), badge(task.status, task.handled === true));
+      top.append(element("code", "", task.id), badge(task.status, GoWorkerLogic.isClosed(task)));
       card.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", task.project));
-      const total = currentSnapshot?.workflows?.[task.workflow]?.steps?.length;
-      if (total && task.step < total && name !== "done") {
-        card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(task.step + 1), total: formatNumber(total) })));
+      const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step);
+      if (position.total && position.n !== null && name !== "done") {
+        card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })));
       }
       card.onclick = () => {
         setWorkView("list", false);

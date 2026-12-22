@@ -41,9 +41,11 @@ func viewApproval(a client.Approval) approval {
 }
 
 func viewTasks(tasks []client.Task) []task {
+	superseded := client.Superseded(tasks)
 	out := make([]task, len(tasks))
 	for i, t := range tasks {
 		out[i] = viewTask(t)
+		out[i].Superseded = superseded[t.ID]
 	}
 	return out
 }

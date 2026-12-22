@@ -68,12 +68,14 @@ let recoveryKey = "";
 let usageLoadedAt = 0;
 let connectionError = null;
 const taskEvents = new Map();
+const maxTaskEvents = 1500;
 const taskSteps = new Map();
 const openTaskInputs = new Set();
 
 // Pilot cockpit sources besides the snapshot: /providers and the /team roster.
 let currentProviders = null;
 let currentMembers = null;
+let currentInbox = null;
 let cockpitLoadedAt = 0;
 let cockpitWindowHours = 6;
 let cockpitTimer = null;

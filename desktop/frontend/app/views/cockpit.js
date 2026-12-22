@@ -13,11 +13,22 @@ async function loadCockpitSources(force = false) {
   const now = Date.now();
   if (!force && now - cockpitLoadedAt < cockpitRefreshMs) return;
   cockpitLoadedAt = now;
-  const [providers, team] = await Promise.allSettled([request("./providers"), request("./team")]);
+  const [providers, team, inbox] = await Promise.allSettled([request("./providers"), request("./team"), request("./inbox")]);
   // Keep the last good value when an endpoint is unavailable; the cockpit never shows invented data.
   if (providers.status === "fulfilled") currentProviders = providers.value;
   if (team.status === "fulfilled") currentMembers = team.value?.members ?? [];
+  if (inbox.status === "fulfilled") currentInbox = inbox.value;
   renderCockpit();
+}
+
+// loadInbox refreshes what needs the operator after the daemon's state changed.
+async function loadInbox() {
+  try {
+    currentInbox = await request("./inbox");
+    renderCockpit();
+  } catch {
+    // Keep the last inbox; the connection banner already reports an unreachable daemon.
+  }
 }
 
 function compactNumber(value) {
@@ -107,7 +118,18 @@ const groupedAlertKeys = {
   interrupted: "cockpit.alert.group.interrupted",
   stuck: "cockpit.alert.group.stuck",
   provider: "cockpit.alert.group.provider",
+  quota: "cockpit.alert.group.quota",
+  coordinator: "cockpit.alert.group.coordinator",
 };
+
+async function copyCommand(command) {
+  try {
+    await navigator.clipboard.writeText(command);
+    setFeedback(t("cockpit.alert.copied", { command }), "green");
+  } catch {
+    setFeedback(command, "amber");
+  }
+}
 
 function renderAlerts(alerts) {
   const list = $("cockpit-alert-list");
@@ -130,7 +152,9 @@ function renderAlerts(alerts) {
     }
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
-    item.append(dot, element("span", "cockpit-alert-text", text));
+    const copy = element("span", "cockpit-alert-text", text);
+    if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", alert.reason));
+    item.append(dot, copy);
     if (alert.grouped) {
       const review = element("button", "action-button", t("cockpit.alert.review"));
       review.type = "button";
@@ -142,6 +166,14 @@ function renderAlerts(alerts) {
       open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: alert.taskId }));
       open.onclick = () => openCockpitTask(alert.taskId);
       item.append(open);
+      for (const action of alert.actions ?? []) {
+        const button = element("button", "action-button", action.verb);
+        button.type = "button";
+        button.title = t("cockpit.alert.copy_title", { command: action.command });
+        button.setAttribute("aria-label", t("cockpit.alert.copy_title", { command: action.command }));
+        button.onclick = () => copyCommand(action.command);
+        item.append(button);
+      }
     }
     list.append(item);
   }
@@ -152,7 +184,7 @@ function renderProviders(gauges) {
   list.replaceChildren();
   $("cockpit-providers-card").hidden = gauges.length === 0;
   for (const gauge of gauges) {
-    const tone = gauge.state === "available" ? "green" : gauge.state === "exhausted" ? "amber" : "neutral";
+    const tone = gauge.state === "exhausted" ? "amber" : "neutral";
     const item = element("li", `cockpit-provider tone-${tone}`);
     const head = element("div", "cockpit-provider-head");
     const dot = element("span", "dot");
@@ -193,7 +225,7 @@ function renderLanes(lanes) {
     const usage = usageByTask[lane.taskId];
     if (usage) parts.push(t("cockpit.lanes.tokens", { tokens: GoWorkerLogic.formatTokenPair(usage, compactNumber) }));
     const head = element("span", "cockpit-lane-head");
-    head.append(element("strong", "", lane.profile ?? t("cockpit.lanes.unassigned")));
+    head.append(element("strong", "", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
     if (lane.overBudget) head.append(element("span", "cockpit-over", t("cockpit.lanes.over")));
     button.append(head, element("span", "cockpit-lane-title", lane.title), element("small", "cockpit-note", parts.join(" · ")));
     item.append(button);
@@ -300,9 +332,9 @@ function renderCockpit() {
   const tasks = currentSnapshot.tasks ?? [];
   const approvals = currentSnapshot.approvals ?? [];
   const workflows = currentSnapshot.workflows ?? {};
-  const lanes = GoWorkerLogic.cockpitLanes({ tasks, eventsByTask: taskEvents, workflows, nowMs: now });
+  const lanes = GoWorkerLogic.cockpitLanes({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now });
   const gauges = GoWorkerLogic.providerGauges({ report: currentProviders, members: currentMembers, nowMs: now });
-  renderAlerts(GoWorkerLogic.cockpitAlerts({ tasks, approvals, gauges, lanes }));
+  renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes }));
   renderKpis(GoWorkerLogic.cockpitKpis({ tasks, approvals, members: currentMembers, workflows, usage: currentUsage, eventsByTask: taskEvents, nowMs: now }));
   renderProviders(gauges);
   renderLanes(lanes);
@@ -312,7 +344,7 @@ function renderCockpit() {
   renderWindowPicker();
   renderLegend();
   const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").map((member) => member.profile);
-  renderTimeline(GoWorkerLogic.buildTimeline({ tasks, eventsByTask: taskEvents, workflows, nowMs: now, windowMs: cockpitWindowHours * 3600000, order }));
+  renderTimeline(GoWorkerLogic.buildTimeline({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now, windowMs: cockpitWindowHours * 3600000, order }));
 }
 
 // Relative times and countdowns move without new events, so redraw on a slow tick while the Cockpit or Work tab is visible.

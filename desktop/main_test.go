@@ -97,11 +97,27 @@ assert.deepEqual(logic.stepProgress(steps, 4, "succeeded"), []);
 assert.deepEqual(logic.stepProgress([
   {id: "implement", type: "agent", check: true},
   {id: "review", type: "approval"},
-], 2, "awaiting_approval"), [
-  {id: "implement", type: "agent", state: "done"},
-  {id: "implement.check", type: "check", state: "done"},
-  {id: "review", type: "approval", state: "current"},
+], 2, "awaiting_approval", {implement: "implementer-claude"}), [
+  {id: "implement", type: "agent", check: true, index: 0, state: "done", member: "implementer-claude"},
+  {id: "review", type: "approval", check: false, index: 2, state: "current"},
 ]);
+const checked = [{id: "implement", type: "agent", check: true}, {id: "review", type: "agent"}, {id: "approve", type: "approval"}];
+assert.deepEqual(logic.stepProgress(checked, 1, "running").map((step) => [step.id, step.state]), [["implement", "current"], ["review", "pending"], ["approve", "pending"]]);
+assert.deepEqual(logic.stepProgress(checked, 1, "failed").map((step) => step.state), ["failed", "pending", "pending"]);
+assert.deepEqual([0, 1, 2, 3, 4].map((index) => logic.stepPosition(checked, index).n), [1, 1, 2, 3, null]);
+assert.equal(logic.stepPosition(checked, 0).total, 3);
+assert.deepEqual(logic.stepOwners({
+  task: {id: "t_1", step: 2, status: "running", steps: [{step_id: "implement", member: "implementer-claude"}]},
+  members: [{name: "reviewer-codex", running: ["t_1"]}], steps: checked,
+}), {implement: "implementer-claude", review: "reviewer-codex"});
+assert.equal(logic.isClosed({handled: true}), true);
+assert.equal(logic.isClosed({superseded: true}), true);
+assert.equal(logic.isClosed({status: "failed"}), false);
+assert.deepEqual(logic.groupTasks([{id: "a", status: "failed", superseded: true}, {id: "b", status: "failed"}]).needsLook.map((task) => task.id), ["b"]);
+assert.deepEqual(logic.mergeEvents([{seq: 3}, {seq: 4}], [{seq: 1}, {seq: 3}, {seq: 2}]).map((event) => event.seq), [1, 2, 3, 4]);
+const pruned = logic.pruneEvents([{seq: 1, kind: "agent_message"}, {seq: 2, kind: "running"}, {seq: 3, kind: "agent_message"}, {seq: 4, kind: "agent_message"}], 3, new Set(["agent_message"]));
+assert.deepEqual(pruned.map((event) => event.seq), [2, 3, 4]);
+assert.equal(logic.pruneEvents([{seq: 1, kind: "running"}], 3, new Set(["agent_message"])).length, 1);
 const patch = ["diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -1 +1 @@", "-old", "+new", " context", "diff --git a/b b/b", "new file mode 100644", "--- /dev/null", "+++ b/b", "+added"].join("\n");
 const parsed = logic.parseDiff(patch);
 assert.deepEqual([parsed.files, parsed.added, parsed.removed], [2, 2, 1]);
@@ -825,7 +841,7 @@ const t7 = {id: "t_7", workflow: "fix", status: "queued", step: 0, inputs: {}};
 const tasks = [{...t1, step: 0}, t5, t6, t7];
 const lanes = logic.cockpitLanes({tasks, eventsByTask, workflows, nowMs: now});
 assert.equal(lanes.length, 1);
-assert.deepEqual([lanes[0].taskId, lanes[0].profile, lanes[0].stepId, lanes[0].stepNumber, lanes[0].stepTotal], ["t_1", "dev", "implement", 1, 4]);
+assert.deepEqual([lanes[0].taskId, lanes[0].profile, lanes[0].stepId, lanes[0].stepNumber, lanes[0].stepTotal], ["t_1", "dev", "implement", 1, 3]); // the check counts inside its agent step
 assert.equal(lanes[0].elapsedMs, 40 * 60000);
 assert.equal(lanes[0].overBudget, true); // 40 min against a 20 min budget
 const members = [{name: "dev-a", profile: "dev", adapter: "codex", role: "implementer"}, {name: "rev", profile: "reviewer", adapter: "claude", role: "reviewer"}, {name: "idle", profile: "other", adapter: "codex"}];
@@ -842,24 +858,54 @@ assert.equal(noRoster.agents.rosterKnown, false);
 assert.equal(noRoster.tokens.available, false);
 assert.equal(logic.cockpitKpis({tasks: [], approvals: [], members, workflows, eventsByTask, nowMs: now}).approvals.oldestMs, null);
 
+// Attribution from the team's running and queued lists (a real daemon payload).
+const teamPayload = {members: [
+  {name: "frontend", role: "implementer", profile: "claude-dev", adapter: "claude", running: [], queued: []},
+  {name: "implementer-claude", role: "implementer", profile: "claude-dev", adapter: "claude", max_parallel: 3, running: ["t_0003", "t_0004", "t_0005"], queued: ["t_0006", "t_0007"]},
+  {name: "reviewer-codex", role: "reviewer", profile: "codex-review", adapter: "codex", running: [], queued: []},
+]};
+const live = ["t_0003", "t_0004", "t_0005"].map((id, i) => ({id, seq: i + 1, workflow: "unknown", status: "running", step: 0, inputs: {}}));
+const attributed = logic.cockpitLanes({tasks: live, eventsByTask: new Map(), workflows: {}, members: teamPayload.members, nowMs: now});
+assert.deepEqual(attributed.map((lane) => [lane.taskId, lane.member, lane.profile]), live.map((task) => [task.id, "implementer-claude", "claude-dev"]));
+const unattributed = logic.cockpitLanes({tasks: live, eventsByTask: new Map(), workflows: {}, members: [], nowMs: now});
+assert.deepEqual(unattributed.map((lane) => [lane.member, lane.profile]), [[null, null], [null, null], [null, null]]);
+// Only implementer-claude works; frontend shares its profile but is free.
+assert.deepEqual(logic.cockpitKpis({tasks: live, approvals: [], members: teamPayload.members, workflows: {}, usage: null, eventsByTask: new Map(), nowMs: now}).agents.counts, {working: 1, idle: 2, waiting: 0, paused: 0});
+assert.deepEqual(logic.memberStates({members: teamPayload.members, tasks: [], workflows: {}}).counts, {working: 1, idle: 2, waiting: 0, paused: 0});
+const lanesTimeline = logic.buildTimeline({tasks: live, eventsByTask: new Map(live.map((task) => [task.id, [ev(1, 5, "running", 0)]])), workflows: {}, members: teamPayload.members, nowMs: now, windowMs: 3600000});
+assert.deepEqual(lanesTimeline.lanes.map((lane) => lane.profile), ["claude-dev"]);
+
 // Providers and alerts.
 const gauges = logic.providerGauges({members, nowMs: now, report: {providers: [
-  {id: "codex", installed: true, auth: "ok", quota: {state: "available"}},
-  {id: "claude", installed: true, auth: "ok", quota: {state: "exhausted", renews_at: new Date(now + 125 * 60000).toISOString()}},
+  {id: "codex", installed: true, auth: "signed_in", quota: {state: "available"}},
+  {id: "claude", installed: true, auth: "signed_in", quota: {state: "exhausted", renews_at: new Date(now + 125 * 60000).toISOString()}},
   {id: "agy", installed: false, auth: "", quota: {state: "available"}},
+  {id: "gem", installed: true, auth: "signed_out", quota: {state: "available"}},
+  {id: "odd", installed: true, auth: "unknown", quota: {state: "available"}},
 ]}});
-assert.deepEqual(gauges.map((g) => [g.id, g.state]), [["codex", "available"], ["claude", "exhausted"], ["agy", "missing"]]);
+// A provider with no recorded quota pause is signed in, never "available".
+assert.deepEqual(gauges.map((g) => [g.id, g.state]), [["codex", "signed_in"], ["claude", "exhausted"], ["agy", "missing"], ["gem", "signed_out"], ["odd", "unknown"]]);
 assert.deepEqual(gauges[0].members, ["dev-a", "idle"]);
 assert.deepEqual(gauges[1].countdown, {key: "task.countdown.hm", params: {hours: 2, minutes: 5}});
 assert.equal(gauges[0].countdown, null);
-const alerts = logic.cockpitAlerts({tasks, approvals, gauges, lanes});
-assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "provider", "stuck"]);
+const inbox = {items: [
+  {kind: "approval", task_id: "t_5", status: "awaiting_approval", next_actions: ["goworker approve t_5", "goworker request-changes t_5 --feedback -", "goworker reject t_5 --reason \"...\""]},
+  {kind: "failure", task_id: "t_6", status: "failed", reason: "check failed\nsecond line", next_actions: ["goworker handle t_6 --note \"...\"", "goworker resubmit t_6"]},
+  {kind: "failure", task_id: "t_8", status: "interrupted", summary: "Gone task", next_actions: []},
+  {kind: "quota", task_id: "t_7", status: "paused_quota", next_actions: ["goworker resubmit t_7 --cancel"]},
+  {kind: "coordinator", task_id: "t_9", status: "waiting", summary: "Plan", next_actions: []},
+]};
+const alerts = logic.cockpitAlerts({inbox, tasks, gauges, lanes});
+assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "interrupted", "quota", "coordinator", "provider", "stuck"]);
 assert.equal(alerts[0].taskId, "t_5");
-assert.deepEqual(logic.cockpitAlerts({tasks: [], approvals: [], gauges: [], lanes: []}), []);
-// A handled failure is neither an open failure nor an alert.
-const handledTasks = [{...t7, status: "failed", handled: true}];
+assert.deepEqual(alerts[0].actions.map((a) => a.verb), ["approve", "request-changes", "reject"]);
+assert.equal(alerts[1].reason, "check failed");
+assert.equal(alerts[2].params.title, "Gone task");
+assert.deepEqual(logic.cockpitAlerts({inbox: {items: []}, tasks: [], gauges: [], lanes: []}), []);
+assert.deepEqual(logic.cockpitAlerts({tasks: [], gauges: [], lanes: []}), []);
+// A handled or resubmitted failure is not an open failure.
+const handledTasks = [{...t7, status: "failed", handled: true}, {...t7, id: "t_10", status: "failed", superseded: true}];
 assert.equal(logic.cockpitKpis({tasks: handledTasks, approvals: [], members, workflows, eventsByTask, nowMs: now}).tasks.failures, 0);
-assert.deepEqual(logic.cockpitAlerts({tasks: handledTasks, approvals: [], gauges: [], lanes: []}), []);
 assert.equal(logic.cockpitKpis({tasks: [{...t7, status: "failed", handled: false}], approvals: [], members, workflows, eventsByTask, nowMs: now}).tasks.failures, 1);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
@@ -889,7 +935,8 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 		"cockpit.kpi.agents_working", "cockpit.kpi.agents_idle", "cockpit.kpi.agents_waiting", "cockpit.kpi.agents_paused",
 		"cockpit.kpi.tasks_running", "cockpit.kpi.tasks_queued", "cockpit.kpi.tasks_awaiting", "cockpit.kpi.tasks_failures",
 		"cockpit.kpi.tokens_label", "cockpit.kpi.approvals_waiting",
-		"cockpit.providers.available", "cockpit.providers.exhausted", "cockpit.providers.missing",
+		"cockpit.providers.signed_in", "cockpit.providers.signed_out", "cockpit.providers.unknown", "cockpit.providers.exhausted", "cockpit.providers.missing",
+		"cockpit.alert.quota", "cockpit.alert.coordinator", "cockpit.alert.copy_title", "cockpit.alert.copied", "team.card.tokens_value",
 		"cockpit.outcome.running", "cockpit.outcome.done", "cockpit.outcome.repair", "cockpit.outcome.paused",
 		"cockpit.outcome.waiting", "cockpit.outcome.failed", "cockpit.outcome.cancelled",
 		"cockpit.mark.handoff", "cockpit.mark.approval", "cockpit.mark.quota",

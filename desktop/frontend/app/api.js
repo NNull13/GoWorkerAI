@@ -49,6 +49,18 @@ async function loadUsage(force = false) {
   }
 }
 
+// loadTaskHistory reads a task's full recorded history when it is selected, so a
+// transcript the in-memory feed already pruned still shows in full.
+async function loadTaskHistory(id) {
+  try {
+    const history = await request(`./tasks/${encodeURIComponent(id)}/events`);
+    taskEvents.set(id, GoWorkerLogic.mergeEvents(taskEvents.get(id), history));
+    if (shownTaskId === id) appendEvents(taskEvents.get(id), true);
+  } catch {
+    // The live feed still shows what it has; the next selection tries again.
+  }
+}
+
 async function loadTeam() {
   const errNode = $("team-error");
   try {
@@ -123,6 +135,7 @@ async function watchFeed() {
       if (refresh) {
         renderSnapshot(await request("./snapshot.json"));
         refresh = false;
+        void loadInbox();
         connectionStatus(null);
       }
       const page = await request(`./api/feed?after=${after}`);
@@ -136,7 +149,9 @@ async function watchFeed() {
         if (event.kind === "config_published") configPublished = true;
         if (!event.task_id) continue;
         if (!taskEvents.has(event.task_id)) taskEvents.set(event.task_id, []);
-        taskEvents.get(event.task_id).push(event);
+        const kept = taskEvents.get(event.task_id);
+        kept.push(event);
+        if (kept.length > maxTaskEvents) taskEvents.set(event.task_id, GoWorkerLogic.pruneEvents(kept, maxTaskEvents, transcriptKinds));
         if (event.task_id === shownTaskId) selected.push(event);
       }
       if (selected.length) appendEvents(selected);
