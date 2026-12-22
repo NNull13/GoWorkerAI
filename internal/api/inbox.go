@@ -11,7 +11,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
-// handleInbox lists what needs the operator: pending approvals, then open
+// handleInbox lists what needs the operator: a paused autonomy, pending approvals, then open
 // failures, then paused tasks. A failure that a newer identical task
 // replaced is not listed. It reads existing state only.
 func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
@@ -22,6 +22,14 @@ func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 	ctx := r.Context()
 	items := []client.InboxItem{}
+	status, err := s.reader.HubStatus(ctx)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	if a := status.AutonomyPaused; a != nil {
+		items = append(items, client.InboxItem{Kind: client.InboxAutonomyPaused, Reason: a.Why,
+			NextActions: []string{"goworker autonomy resume"}})
+	}
 	approvals, err := s.reader.Approvals(ctx)
 	if err != nil {
 		return client.Inbox{}, err
@@ -81,6 +89,10 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 	slices.SortStableFunc(paused, func(a, b tasks.Task) int { return a.ResumeAt.Compare(b.ResumeAt) })
 	for _, task := range paused {
 		item := inboxItem(client.InboxPaused, task)
+		if task.Reason == tasks.PauseBudget {
+			// The kind says why it is paused.
+			item.Kind, item.Reason = client.InboxBudget, ""
+		}
 		item.NextActions = pauseActions(task)
 		items = append(items, item)
 	}
@@ -125,6 +137,9 @@ func pauseActions(task tasks.Task) []string {
 		return []string{"goworker repin " + task.ID, "goworker cancel " + task.ID}
 	case tasks.PauseLoginRequired:
 		return []string{"goworker resume"}
+	case tasks.PauseBudget:
+		// It resumes by itself when the next day starts.
+		return []string{"goworker cancel " + task.ID}
 	default:
 		return []string{"goworker resubmit " + task.ID + " --cancel"}
 	}

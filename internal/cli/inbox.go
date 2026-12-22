@@ -49,6 +49,12 @@ func inboxCommand(ctx context.Context, c *client.Client, args []string, globals 
 func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 	line := fmt.Sprintf("%s  %s  %s", item.Kind, item.TaskID, item.Workflow)
 	switch item.Kind {
+	case client.InboxAutonomyPaused:
+		line = item.Kind
+	case client.InboxBudget:
+		if item.ResumeAt != nil {
+			line += "  resumes " + item.ResumeAt.Local().Format("2006-01-02 15:04")
+		}
 	case client.InboxApproval:
 		line += fmt.Sprintf("  after step %d", item.Step)
 		if item.Member != "" {

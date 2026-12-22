@@ -164,6 +164,22 @@ func (c *Client) Resume(ctx context.Context) (ResumeResult, error) {
 	return call[ResumeResult](ctx, c, http.MethodPost, "/resume", nil, 0)
 }
 
+// PauseAutonomy turns the autonomy kill switch on: no automatic approvals,
+// coordinator wakes or trigger admissions until ResumeAutonomy. reason is
+// optional and at most 200 bytes.
+func (c *Client) PauseAutonomy(ctx context.Context, reason string) (AutonomyResult, error) {
+	path := "/autonomy/pause"
+	if reason != "" {
+		path += "?reason=" + url.QueryEscape(reason)
+	}
+	return call[AutonomyResult](ctx, c, http.MethodPost, path, nil, 0)
+}
+
+// ResumeAutonomy turns the autonomy kill switch off.
+func (c *Client) ResumeAutonomy(ctx context.Context) (AutonomyResult, error) {
+	return call[AutonomyResult](ctx, c, http.MethodPost, "/autonomy/resume", nil, 0)
+}
+
 // Usage reports what attempts consumed over the last days days. Zero uses the
 // daemon default of 7; the daemon allows at most 90.
 func (c *Client) Usage(ctx context.Context, days int) (UsageReport, error) {

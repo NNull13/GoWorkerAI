@@ -72,7 +72,7 @@ func (h *Hub) schedule(parent context.Context) {
 		default:
 		}
 		if len(workers) < maxWorkers && ctx.Err() == nil {
-			task, err := h.db.Claim(ctx, slices.Collect(maps.Keys(workers))...)
+			task, err := h.claim(ctx, slices.Collect(maps.Keys(workers)))
 			if err == nil {
 				workerCtx, stop := context.WithCancel(ctx)
 				workers[task.ID] = task.AttemptID

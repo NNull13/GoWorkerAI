@@ -152,3 +152,27 @@ func TestStricterRails(t *testing.T) {
 		t.Fatalf("StricterRails = %+v, want %+v", got, want)
 	}
 }
+
+func TestDecideRiskGivesACodePerReason(t *testing.T) {
+	t.Parallel()
+	block := RiskFact{Level: RiskBlock, Rule: "secrets"}
+	for _, tt := range []struct {
+		name string
+		in   RiskInput
+		want []string
+	}{
+		{"block", RiskInput{Facts: []RiskFact{block, block}}, []string{RailBlocked, RailBlocked}},
+		{"required", RiskInput{Facts: []RiskFact{{Level: RiskRequire}}}, []string{CodeRailsRequire}},
+		{"judge asks", RiskInput{Judge: &Judgement{NeedsHuman: true}}, []string{CodeJudgeNeedsHuman}},
+		{"judge verdict", RiskInput{Judge: &Judgement{}}, []string{CodeJudgeVerdict}},
+		{"always", RiskInput{Policy: ApprovalAlways}, []string{CodePolicyAlways}},
+		{"by risk", RiskInput{Policy: ApprovalByRisk, Facts: []RiskFact{{Level: RiskElevated}}}, []string{CodeElevatedRisk, CodeCheckNotPassed, CodeUnconfined}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := DecideRisk(tt.in); !slices.Equal(got.Codes, tt.want) || len(got.Why) != len(got.Codes) {
+				t.Errorf("DecideRisk = %+v, want codes %q", got, tt.want)
+			}
+		})
+	}
+}

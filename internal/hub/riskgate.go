@@ -83,6 +83,10 @@ func (h *Hub) assessRisk(ctx context.Context, task tasks.Task, cfg workflows.Cat
 	_, revisable := workflow.RevisedStep(index)
 	in.CanRevise = revisable && revisions < gate.RevisionLimit()
 	report.RiskDecision = workflows.DecideRisk(in)
+	if report.Outcome != workflows.GateHuman && h.autonomyPaused(ctx) {
+		report.Outcome = workflows.GateHuman
+		report.Because(workflows.CodeAutonomyPaused, "autonomy is paused")
+	}
 	return report
 }
 
@@ -116,6 +120,11 @@ func (h *Hub) strictestGate(ctx context.Context, task tasks.Task, pinned workflo
 // task. A decision that fails leaves the approval to a person.
 func (h *Hub) decideGate(ctx context.Context, task tasks.Task, report riskReport) {
 	if report.Outcome == workflows.GateHuman {
+		return
+	}
+	h.autonomy.RLock()
+	defer h.autonomy.RUnlock()
+	if h.autonomyPaused(ctx) {
 		return
 	}
 	approval, err := h.pendingApprovalOf(ctx, task.ID)
@@ -406,15 +415,7 @@ func confined(cfg workflows.Catalog, steps []workflows.Step, inputs json.RawMess
 		if step.Kind != workflows.StepAgent {
 			continue
 		}
-		profiles := []string{step.Profile}
-		if step.Role != "" {
-			profiles = profiles[:0]
-			for _, member := range cfg.Team {
-				if member.Role == step.Role {
-					profiles = append(profiles, member.Profile)
-				}
-			}
-		}
+		profiles := stepProfiles(cfg, step)
 		editor := false
 		for _, name := range profiles {
 			profile := cfg.Profiles[name]

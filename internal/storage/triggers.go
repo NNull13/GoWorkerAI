@@ -38,10 +38,13 @@ type TriggerState struct {
 	Failures                                 int
 }
 
-// TriggerEvent is a hub audit event about a source item.
+// TriggerEvent is a hub audit event about a source item. A refused admission
+// has a stable Reason code with its Detail and rail Facts.
 type TriggerEvent struct {
 	Kind   tasks.EventKind
 	ID     string
 	Item   string
 	Reason string
+	Detail string
+	Facts  []string
 }

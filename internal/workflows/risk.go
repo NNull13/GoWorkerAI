@@ -26,6 +26,18 @@ const (
 // only a person, with a written reason, can approve it.
 const RailBlocked = "rail_blocked"
 
+// Codes of the reasons a RiskDecision gives.
+const (
+	CodeRailsRequire    = "rails_require"
+	CodeJudgeNeedsHuman = "judge_needs_human"
+	CodeJudgeVerdict    = "judge_verdict"
+	CodePolicyAlways    = "policy_always"
+	CodeElevatedRisk    = "elevated_risk"
+	CodeCheckNotPassed  = "check_not_passed"
+	CodeUnconfined      = "unconfined"
+	CodeAutonomyPaused  = "autonomy_paused"
+)
+
 // Judge verdicts and handoff fields the gate reads.
 const (
 	VerdictApprove   = "approve"
@@ -88,6 +100,22 @@ type RiskInput struct {
 type RiskDecision struct {
 	Outcome string   `json:"outcome"`
 	Why     []string `json:"why,omitempty"`
+	// Codes holds the stable code of each Why entry, in the same order.
+	Codes []string `json:"codes,omitempty"`
+}
+
+// Because adds a reason with its code.
+func (d *RiskDecision) Because(code, why string) {
+	d.Codes, d.Why = append(d.Codes, code), append(d.Why, why)
+}
+
+// decision builds an outcome whose reasons share one code.
+func decision(outcome, code string, why ...string) RiskDecision {
+	d := RiskDecision{Outcome: outcome}
+	for _, w := range why {
+		d.Because(code, w)
+	}
+	return d
 }
 
 // DecideRisk applies the gate precedence: a rails block is never approved
@@ -100,12 +128,12 @@ type RiskDecision struct {
 func DecideRisk(in RiskInput) RiskDecision {
 	if blocks := factsAt(in.Facts, RiskBlock); len(blocks) > 0 {
 		if in.CanRevise {
-			return RiskDecision{GateRequestChanges, blocks}
+			return decision(GateRequestChanges, RailBlocked, blocks...)
 		}
-		return RiskDecision{GateHuman, blocks}
+		return decision(GateHuman, RailBlocked, blocks...)
 	}
 	if required := factsAt(in.Facts, RiskRequire); len(required) > 0 {
-		return RiskDecision{GateHuman, required}
+		return decision(GateHuman, CodeRailsRequire, required...)
 	}
 	if j := in.Judge; j != nil {
 		if j.NeedsHuman {
@@ -113,10 +141,10 @@ func DecideRisk(in RiskInput) RiskDecision {
 			if reasons := strings.TrimSpace(j.RiskReasons); reasons != "" {
 				why += ": " + reasons
 			}
-			return RiskDecision{GateHuman, []string{why}}
+			return decision(GateHuman, CodeJudgeNeedsHuman, why)
 		}
 		if j.Verdict != VerdictApprove {
-			return RiskDecision{GateHuman, []string{"the judge verdict is " + quoteVerdict(j.Verdict)}}
+			return decision(GateHuman, CodeJudgeVerdict, "the judge verdict is "+quoteVerdict(j.Verdict))
 		}
 	}
 	switch in.Policy {
@@ -124,19 +152,19 @@ func DecideRisk(in RiskInput) RiskDecision {
 		return RiskDecision{Outcome: GateApprove}
 	case ApprovalByRisk:
 	default:
-		return RiskDecision{GateHuman, []string{"the approval policy is " + ApprovalAlways}}
+		return decision(GateHuman, CodePolicyAlways, "the approval policy is "+ApprovalAlways)
 	}
-	why := factsAt(in.Facts, RiskElevated)
+	d := decision(GateHuman, CodeElevatedRisk, factsAt(in.Facts, RiskElevated)...)
 	if !in.CheckPassed {
-		why = append(why, "no check passed on the reviewed workspace")
+		d.Because(CodeCheckNotPassed, "no check passed on the reviewed workspace")
 	}
 	if in.Judge == nil && !in.Confined {
-		why = append(why, "no judge, and the run was not confined")
+		d.Because(CodeUnconfined, "no judge, and the run was not confined")
 	}
-	if len(why) > 0 {
-		return RiskDecision{GateHuman, why}
+	if len(d.Why) == 0 {
+		d.Outcome = GateApprove
 	}
-	return RiskDecision{Outcome: GateApprove}
+	return d
 }
 
 func factsAt(facts []RiskFact, level string) []string {

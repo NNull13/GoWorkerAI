@@ -55,6 +55,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return doctor(ctx, deps, c, args[1:])
 	case "list", "status", "cancel", "repin", "pause", "resume", "approvals":
 		return control(ctx, deps.Adapters, c, args, globals)
+	case "autonomy":
+		return autonomyCommand(ctx, c, args[1:])
 	case "diff":
 		return diffCommand(ctx, c, deps.StateDir, args[1:])
 	case "handle":

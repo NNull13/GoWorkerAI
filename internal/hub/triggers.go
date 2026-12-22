@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,6 +116,10 @@ func (h *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 	if state.Paused {
 		return tasks.Task{}, false, storage.ErrTriggerPaused
 	}
+	// Refused before anything is recorded, so the caller can send it again.
+	if h.autonomyPaused(ctx) {
+		return tasks.Task{}, false, storage.ErrAutonomyPaused
+	}
 	item := triggers.Item{Key: requestID}
 	if err := h.db.SaveTrigger(ctx, nil, triggerEvent(id, item.Key, tasks.TriggerFired, "")); err != nil {
 		return tasks.Task{}, false, err
@@ -166,7 +171,7 @@ const (
 	rejected
 	// failed items hit a transient error and are retried with backoff.
 	failed
-	// held items wait for the trigger to be resumed.
+	// held items wait for the trigger or autonomy to be resumed.
 	held
 )
 
@@ -176,6 +181,7 @@ const (
 func triggerOutcome(id, item string, duplicate bool, err error) (admission, storage.TriggerEvent) {
 	var failure *Error
 	var limit *storage.TriggerLimitError
+	var refusal *railRefusal
 	switch {
 	case duplicate, errors.As(err, &failure) && failure.Kind == IdempotencyConflict:
 		return admitted, triggerEvent(id, item, tasks.TriggerSkipped, "duplicate")
@@ -183,8 +189,12 @@ func triggerOutcome(id, item string, duplicate bool, err error) (admission, stor
 		return admitted, storage.TriggerEvent{}
 	case errors.As(err, &limit):
 		return deferred, triggerEvent(id, item, tasks.TriggerSkipped, limit.Limit)
-	case errors.Is(err, storage.ErrTriggerPaused):
+	case errors.Is(err, storage.ErrTriggerPaused), errors.Is(err, storage.ErrAutonomyPaused):
 		return held, storage.TriggerEvent{}
+	case errors.As(err, &refusal):
+		event := triggerEvent(id, item, tasks.RailBlockedAdmission, refusal.code)
+		event.Detail, event.Facts = refusal.detail, refusal.facts
+		return rejected, event
 	case errors.As(err, &failure) && failure.Kind == InputInvalid:
 		return rejected, triggerEvent(id, item, tasks.TriggerError, triggerDiagnostic("invalid trigger inputs", err))
 	default:
@@ -223,6 +233,10 @@ func (h *Hub) runTriggers(ctx context.Context) {
 // pollTriggers handles at most one slot per trigger per pass, allowing every
 // schedule to make progress while a catch-up backlog is being replayed.
 func (h *Hub) pollTriggers(ctx context.Context) error {
+	// Cursors and pending slots stay put, so nothing is lost until resume.
+	if h.autonomyPaused(ctx) {
+		return nil
+	}
 	h.policy.Lock()
 	defer h.policy.Unlock()
 	cat, err := h.activeCatalog(ctx)
@@ -311,7 +325,7 @@ func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 	case rejected:
 		events = append(events, event)
 		state.Cursor, state.Pending, state.Deferred, state.NextPollAt = item.Key, "", "", nil
-		state.LastError, state.Failures = event.Reason, 0
+		state.LastError, state.Failures = cmp.Or(event.Detail, event.Reason), 0
 	default:
 		if event.Kind != "" {
 			events = append(events, event)

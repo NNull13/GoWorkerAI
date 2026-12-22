@@ -81,6 +81,7 @@ const (
 	PauseProviderLimit = "provider_limit" // resumes at ResumeAt
 	PauseRetryWindow   = "retry_window"   // resumes at ResumeAt
 	PauseLoginRequired = "login_required" // log in to the provider, then resume
+	PauseBudget        = "budget"         // a daily budget is spent; resumes at ResumeAt
 	PauseConfigChanged = "config_changed" // repin the task to continue
 )
 
@@ -169,6 +170,19 @@ type HubStatus struct {
 	MaxSlots    int      `json:"max_slots"`
 	Queued      int      `json:"queued"`
 	Revision    *string  `json:"revision"`
+	// AutonomyPaused is set while the autonomy kill switch is on.
+	AutonomyPaused *Autonomy `json:"autonomy_paused,omitempty"`
+}
+
+// Autonomy says who paused autonomy and why.
+type Autonomy struct {
+	By  string `json:"by"`
+	Why string `json:"why"`
+}
+
+// AutonomyResult reports whether autonomy is paused after the request.
+type AutonomyResult struct {
+	Paused bool `json:"paused"`
 }
 
 // ApprovalState identifies the state of an approval request.
@@ -217,6 +231,11 @@ type ApprovalRisk struct {
 	Blocked bool   `json:"blocked,omitempty"` // A rail blocks the change: approving it needs a reason.
 	// Reasons are the facts and rules that need a person, most severe first.
 	Reasons []string `json:"reasons,omitempty"`
+	// Codes holds the stable code of each reason, in the same order:
+	// rail_blocked, rails_require, judge_needs_human, judge_verdict,
+	// policy_always, elevated_risk, check_not_passed, unconfined or
+	// autonomy_paused.
+	Codes []string `json:"codes,omitempty"`
 }
 
 // MaxHandleTaskBytes bounds the request body of [Client.HandleTask].

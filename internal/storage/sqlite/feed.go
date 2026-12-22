@@ -58,6 +58,8 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
 	var activeTask sql.NullInt64
 	var holders, pause string
+	var autonomy bool
+	var by, reason string
 	err := s.readDB.QueryRowContext(ctx, `SELECT paused,
 		COALESCE(
 			(SELECT task_id FROM slots ORDER BY slot_id LIMIT 1),
@@ -66,10 +68,15 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		(SELECT COALESCE(json_group_array(task_id), '[]') FROM (SELECT task_id FROM slots ORDER BY slot_id)),
 		max_slots,
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), active_revision_id,
-		CASE WHEN paused THEN COALESCE((SELECT data FROM events WHERE kind = 'hub_paused' ORDER BY seq DESC LIMIT 1), '{}') ELSE '{}' END
-		FROM hub_state`).Scan(&status.Paused, &activeTask, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause)
+		CASE WHEN paused THEN COALESCE((SELECT data FROM events WHERE kind = 'hub_paused' ORDER BY seq DESC LIMIT 1), '{}') ELSE '{}' END,
+		autonomy_paused, autonomy_by, autonomy_why
+		FROM hub_state`).Scan(&status.Paused, &activeTask, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
+		&autonomy, &by, &reason)
 	if err != nil {
 		return status, err
+	}
+	if autonomy {
+		status.AutonomyPaused = &storage.Autonomy{By: by, Why: reason}
 	}
 	var why struct{ Source, Reason string }
 	if err := json.Unmarshal([]byte(pause), &why); err != nil {
@@ -146,7 +153,8 @@ func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Even
 			return false, err
 		}
 		switch event.Kind {
-		case tasks.ArtifactPruned, tasks.PartialWorkSaved, tasks.ApprovalAuto, tasks.ApprovalForced:
+		case tasks.ArtifactPruned, tasks.PartialWorkSaved, tasks.ApprovalAuto, tasks.ApprovalForced,
+			tasks.BudgetExhausted, tasks.RailBlockedAdmission:
 		default:
 			return false, fmt.Errorf("invalid task event kind %q", event.Kind)
 		}

@@ -34,6 +34,9 @@ var (
 	// ErrWakeDeferred reports that a due wake must wait because the
 	// coordinator's project has no free reservation. The task keeps waiting.
 	ErrWakeDeferred = fmt.Errorf("%w: project reservations are full", ErrConflict)
+	// ErrAutonomyPaused reports that the autonomy kill switch refuses an action
+	// no person asked for.
+	ErrAutonomyPaused = errors.New("autonomy is paused")
 	// ErrCancelRequested reports that an active attempt was interrupted by cancellation.
 	ErrCancelRequested = errors.New("cancellation requested")
 )
@@ -109,6 +112,20 @@ type HubStatus struct {
 	MaxSlots    int
 	Queued      int
 	Revision    *string
+	// AutonomyPaused is set while the autonomy kill switch is on.
+	AutonomyPaused *Autonomy
+}
+
+// Autonomy says who paused autonomy and why.
+type Autonomy struct{ By, Why string }
+
+// DayUsage is the work counted against a daily budget.
+type DayUsage struct {
+	// Tokens sums the input and output tokens of the recorded agent steps.
+	// Unknown counts add nothing.
+	Tokens int64
+	// Started counts the tasks whose first attempt opened.
+	Started int64
 }
 
 // Continuation identifies the unfinished invocation that a further one follows.
@@ -349,6 +366,17 @@ type Store interface {
 	// EndWaiting ends a waiting task with a final status. It refuses to end
 	// it as succeeded while children are open or mailbox entries are unread.
 	EndWaiting(ctx context.Context, id string, status tasks.Status, reason string, delivery tasks.Delivery) error
+	// Queued returns the tasks that have not started yet, oldest first.
+	Queued(ctx context.Context) ([]tasks.Task, error)
+	// DayUsage counts the work since a time; an empty project or workflow
+	// counts any.
+	DayUsage(ctx context.Context, since time.Time, project, workflow string) (DayUsage, error)
+	// SetAutonomy turns the autonomy kill switch on or off for who and records
+	// an autonomy_paused or autonomy_resumed event. Repeating the current
+	// setting records nothing and keeps the original reason.
+	SetAutonomy(ctx context.Context, paused bool, who Autonomy) error
+	// RecordHubEvent appends an audit event that belongs to no task.
+	RecordHubEvent(ctx context.Context, kind tasks.EventKind, data json.RawMessage) error
 	// SetCommitNotifier installs the hub's wake function for successful commits.
 	SetCommitNotifier(notify func())
 	// RecordAgentEvents appends observations under the owning attempt without changing task state.

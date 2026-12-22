@@ -278,8 +278,11 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 			return fmt.Errorf("%w: task %s is %s (%s), not paused for a limit or login", storage.ErrConflict, id, task.Status, task.Reason)
 		}
 		readyReason := "quota_elapsed"
-		if task.Reason == tasks.PauseLoginRequired {
+		switch task.Reason {
+		case tasks.PauseLoginRequired:
 			readyReason = "login_resumed"
+		case tasks.PauseBudget:
+			readyReason = "budget_reset"
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
 			return err
@@ -329,7 +332,7 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
  JOIN events e ON e.seq = (SELECT seq FROM events WHERE attempt_id=a.id AND kind='paused' AND ephemeral=0 ORDER BY seq DESC LIMIT 1)
  LEFT JOIN step_usage u ON u.attempt_id=a.id AND u.seq=(SELECT MAX(seq) FROM step_usage WHERE attempt_id=a.id)
  AND u.step = COALESCE((SELECT f.step FROM events f WHERE f.attempt_id=a.id AND f.kind='fix_attempt_started' AND f.seq < e.seq AND NOT EXISTS (SELECT 1 FROM events c WHERE c.attempt_id=a.id AND c.kind='fix_attempt_completed' AND c.seq > f.seq AND c.seq < e.seq) ORDER BY f.seq DESC LIMIT 1), e.step)
- WHERE t.status='paused' AND t.resume_at > ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli())
+ WHERE t.status='paused' AND t.reason <> 'budget' AND t.resume_at > ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
