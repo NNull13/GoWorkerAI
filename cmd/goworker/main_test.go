@@ -474,7 +474,7 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"doctor", []string{"doctor", doctorManifest, "extra"}, "usage: goworker doctor [FILE]"},
 		{"approvals_list", []string{"approvals", "list", "extra"}, "invalid arguments for approvals"},
 		{"approvals_show", []string{"approvals", "show"}, "invalid arguments for approvals"},
-		{"approve", []string{"approve", "a_0001"}, "--hash HASH"},
+		{"approve", []string{"approve", "a_0001"}, "approve needs --hash"},
 		{"reject", []string{"reject", "a_0001"}, "--reason REASON"},
 		{"global_flag", []string{"--bogus", "list"}, "flag provided but not defined"},
 		{"unknown_command", []string{"unknown"}, "unknown command: unknown"},
@@ -588,7 +588,11 @@ func TestCLIContractSmoke(t *testing.T) {
 	if unauthenticated.StatusCode != http.StatusUnauthorized || !strings.Contains(string(refusal), `"code":"OPERATOR_TOKEN_REQUIRED"`) {
 		t.Fatalf("approval without operator token = %d %s", unauthenticated.StatusCode, refusal)
 	}
-	if !cliJSON[client.Acceptance](t, append(state, "approve", approval.ID, "--hash", approval.Hash)...).Accepted {
+	inboxOut, _ := cliSuccess(t, append(state, "next", "--json")...)
+	if next := decodeCLIJSON[client.InboxItem](t, inboxOut); next.Kind != client.InboxApproval || next.TaskID != task.ID || next.ApprovalID != approval.ID || next.Hash != approval.Hash {
+		t.Fatalf("next output = %s", inboxOut)
+	}
+	if !cliJSON[client.Acceptance](t, append(state, "approve", task.ID, "--hash", approval.Hash[:12])...).Accepted {
 		t.Fatal("approve did not report acceptance")
 	}
 
@@ -1738,6 +1742,62 @@ func TestRecoveryCLI(t *testing.T) {
 	}
 }
 
+func TestPauseAndTreeCancelCLI(t *testing.T) {
+	state, err := os.MkdirTemp("", "gwp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(state) })
+	listener, err := net.Listen("unix", filepath.Join(state, "hub.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan string, 10)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/pause" {
+			_ = json.NewEncoder(w).Encode(client.PauseResult{Paused: true})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(client.Acceptance{Accepted: true, Cancelled: []string{"t_0001", "t_0002"}})
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"pause", []string{"pause"}, "POST /pause"},
+		{"pause with reason", []string{"pause", "--reason", "lunch & more"}, "POST /pause?reason=lunch+%26+more"},
+		{"cancel", []string{"cancel", "t_0001"}, "POST /tasks/t_0001/cancel"},
+		{"cancel tree", []string{"cancel", "t_0001", "--tree"}, "POST /tasks/t_0001/cancel?tree=true"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, _ := cliProcess(t, 0, append([]string{"--state-dir", state}, tt.args...)...)
+			if !json.Valid([]byte(stdout)) {
+				t.Fatalf("invalid JSON: %q", stdout)
+			}
+			if got := <-seen; got != tt.want {
+				t.Fatalf("request = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	stdout, _ := cliProcess(t, 0, "--state-dir", state, "cancel", "t_0001", "--tree")
+	<-seen
+	var result client.Acceptance
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil || !slices.Equal(result.Cancelled, []string{"t_0001", "t_0002"}) {
+		t.Fatalf("tree cancel output = %q, %v", stdout, err)
+	}
+	for _, args := range [][]string{{"pause", "--reason"}, {"pause", "now"}, {"cancel", "t_0001", "--all"}} {
+		_, stderr := cliProcess(t, 2, append([]string{"--state-dir", state}, args...)...)
+		if !strings.Contains(stderr, "invalid arguments") {
+			t.Fatalf("%v: stderr = %q", args, stderr)
+		}
+	}
+}
+
 func TestRequestChangesUsageErrors(t *testing.T) {
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.txt")
@@ -1748,14 +1808,13 @@ func TestRequestChangesUsageErrors(t *testing.T) {
 	if err := os.WriteFile(large, []byte(strings.Repeat("x", tasks.MaxFeedbackBytes+1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	const hint = "usage: goworker request-changes ID --hash HASH"
+	const hint = "usage: goworker request-changes TASK|APPROVAL"
 	for _, tt := range []struct {
 		name string
 		args []string
 		hint string
 	}{
 		{"no id", []string{"request-changes"}, hint},
-		{"no hash", []string{"request-changes", "ap_0001", "--feedback", "x"}, hint},
 		{"no feedback", []string{"request-changes", "ap_0001", "--hash", "h"}, hint},
 		{"both feedback sources", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback", "x", "--feedback-file", empty}, hint},
 		{"extra argument", []string{"request-changes", "ap_0001", "--hash", "h", "--feedback", "x", "more"}, hint},
@@ -1820,7 +1879,7 @@ func TestCLIRequestChangesFlow(t *testing.T) {
 	requireCLIHints(t, stderr,
 		"revisions: 0 of 2 requested",
 		"changes: goworker --state-dir "+cli.ShellQuote(d.state)+" request-changes "+first.ID+" --hash "+first.Hash+" --feedback \"...\"")
-	requireCLIFailure(t, 4, "EVIDENCE_CHANGED", append(state, "request-changes", first.ID, "--hash", "stale", "--feedback", "x")...)
+	requireCLIFailure(t, 4, "hash does not match", append(state, "request-changes", first.ID, "--hash", "stale", "--feedback", "x")...)
 	if !cliJSON[client.Acceptance](t, append(state, "request-changes", first.ID, "--hash", first.Hash, "--feedback", "Rename the helper")...).Accepted {
 		t.Fatal("request-changes did not report acceptance")
 	}

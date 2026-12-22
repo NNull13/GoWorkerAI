@@ -1361,3 +1361,12 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+.cockpit-hub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px; }
+.cockpit-hub.is-paused { border-color: #635337; background: #31291b; }
+.cockpit-hub-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cockpit-hub-actions label { display: flex; align-items: center; gap: 6px; }
+.cockpit-hub-actions input { min-width: 14ch; }
+.mission-confirm { margin-top: 10px; padding: 10px 12px; border: 1px solid #6b3a3a; border-radius: 8px; }
+.mission-confirm-list { margin: 6px 0; padding-left: 18px; }
+.mission-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -109,7 +109,7 @@ func TestDaemonCancelKillsStubbornStepAndRunsNext(t *testing.T) {
 	}
 }
 
-func TestDaemonCleanupFailureInterruptsAndPauses(t *testing.T) {
+func TestDaemonCaptureFailureInterruptsAndPauses(t *testing.T) {
 	d := startDaemonTest(t)
 	// Replacing the worktree's .git file breaks evidence capture and worktree removal.
 	d.check = []string{"/bin/sh", "-c", "rm -f .git && mkdir .git"}
@@ -118,7 +118,7 @@ func TestDaemonCleanupFailureInterruptsAndPauses(t *testing.T) {
 	second := d.submit(t, "blocked", "must not run")
 
 	first = d.awaitTask(t, first.ID, client.TaskInterrupted)
-	if !strings.Contains(first.Reason, "cleanup workspace") {
+	if !strings.Contains(first.Reason, "preserve failed workspace") {
 		t.Fatalf("interrupted reason = %q", first.Reason)
 	}
 	time.Sleep(1500 * time.Millisecond)
@@ -323,9 +323,9 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 	}
 }
 
-// A step whose workspace diff exceeds the evidence capture limit must fail the
+// A step whose workspace diff exceeds the evidence capture limit must stop the
 // task instead of storing or approving truncated evidence.
-func TestDaemonFailsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
+func TestDaemonInterruptsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 	d := startDaemonTest(t)
 
 	// The check writes a 5 MB file, larger than the 4 MiB capture limit once diffed.
@@ -333,14 +333,20 @@ func TestDaemonFailsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 	d.publish(t, "none", "demo", "Implement the request.")
 	task := d.submit(t, "oversize", "produces oversized evidence")
 
-	failed := d.awaitTask(t, task.ID, client.TaskFailed)
-	for _, want := range []string{"capture workspace", "capture limit"} {
+	failed := d.awaitTask(t, task.ID, client.TaskInterrupted)
+	if _, err := os.Stat(filepath.Join(d.state, "workspaces", task.ID)); err != nil {
+		t.Fatalf("workspace not retained: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(d.state, "artifacts", task.ID, "partial-work.diff")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected partial patch: %v", err)
+	}
+	for _, want := range []string{"capture workspace", "capture limit", "preserve failed workspace"} {
 		if !strings.Contains(failed.Reason, want) {
 			t.Errorf("failure reason %q lacks %q", failed.Reason, want)
 		}
 	}
 	for _, ev := range d.events(t, task.ID) {
-		if strings.Contains(ev.Kind, "complete") && ev.Step > 0 {
+		if (strings.Contains(ev.Kind, "complete") || strings.Contains(ev.Kind, "approved")) && ev.Step > 0 {
 			t.Errorf("oversized step recorded as completed: %+v", ev)
 		}
 	}

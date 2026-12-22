@@ -32,14 +32,16 @@
 
   // boardColumns sorts tasks into the Work board's five columns. They match the
   // Cockpit counts: queued and ready wait to start; running, cancelling and paused
-  // by quota are in progress; an approval waits for you; done holds successes and
-  // handled tasks; anything else that ended needs a look.
+  // by quota are in progress, and so is a coordinator waiting for its subtasks; an
+  // approval waits for you, and so does a coordinator that spent its wakes; done
+  // holds successes and handled tasks; anything else that ended needs a look.
   function boardColumns(tasks) {
     const columns = { queued: [], working: [], waiting: [], done: [], problems: [] };
     for (const task of tasks ?? []) {
+      const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
       const column = ["queued", "ready"].includes(task.status) ? "queued"
-        : ["running", "cancelling", "paused_quota"].includes(task.status) ? "working"
-        : task.status === "awaiting_approval" ? "waiting"
+        : ["running", "cancelling", "paused_quota", "waiting"].includes(task.status) && !budgetSpent ? "working"
+        : task.status === "awaiting_approval" || budgetSpent ? "waiting"
         : task.status === "succeeded" || task.handled === true ? "done" : "problems";
       columns[column].push(task);
     }
@@ -131,8 +133,9 @@
   function groupTasks(tasks) {
     const groups = { attention: [], active: [], needsLook: [], done: [] };
     for (const task of tasks ?? []) {
-      const group = task.status === "awaiting_approval" ? "attention"
-        : ["queued", "running", "cancelling", "ready", "paused_quota"].includes(task.status) ? "active"
+      const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
+      const group = task.status === "awaiting_approval" || budgetSpent ? "attention"
+        : ["queued", "running", "cancelling", "ready", "paused_quota", "waiting"].includes(task.status) ? "active"
         : task.status === "succeeded" || task.handled === true ? "done" : "needsLook";
       groups[group].push(task);
     }
@@ -201,6 +204,24 @@
     const children = list.filter((item) => item.parent_id && item.parent_id === id)
       .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
     return { parent, children };
+  }
+
+  // missionTasks lists a task and every task below it whose status is in cancellable,
+  // parents first, so the pilot sees exactly what cancelling the mission would stop.
+  function missionTasks(tasks, rootId, cancellable) {
+    const list = tasks ?? [];
+    const found = [];
+    const seen = new Set([rootId]);
+    for (let queue = [rootId]; queue.length;) {
+      const id = queue.shift();
+      const task = list.find((item) => item.id === id);
+      if (task && cancellable.has(task.status)) found.push(task);
+      for (const child of list.filter((item) => item.parent_id === id && !seen.has(item.id))) {
+        seen.add(child.id);
+        queue.push(child.id);
+      }
+    }
+    return found;
   }
 
   // childProgress counts launched tasks that finished successfully.
@@ -1856,7 +1877,7 @@
       const profile = profileAt(task, task.step, workflows);
       if (task.status === "running" || task.status === "cancelling") note(profile, "working");
       else if (task.status === "paused_quota") note(profile, "paused");
-      else if (task.status === "awaiting_approval") note(profile, "waiting");
+      else if (task.status === "awaiting_approval" || (task.status === "waiting" && task.reason === "coordinator_budget_spent")) note(profile, "waiting");
     }
     const counts = { working: 0, idle: 0, waiting: 0, paused: 0 };
     const known = Array.isArray(members);
@@ -1873,12 +1894,13 @@
   // holds the task, the member a member_assigned event named for that step (for a
   // task waiting for review, the latest earlier assignment), or the only member on
   // the step's profile. A member shows its most urgent task:
-  // working, then waiting for review, then paused by quota; with none it is queued
-  // when tasks wait for it, else idle.
+  // working, then waiting for review, then paused by quota, then coordinating (a
+  // waiting coordinator holds no slot; one that spent its wakes waits for review);
+  // with none it is queued when tasks wait for it, else idle.
   function memberActivity({ members, tasks, workflows, eventsByTask, nowMs }) {
     const roster = members ?? [];
-    const rank = { working: 3, waiting: 2, paused: 1 };
-    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused_quota: "paused" };
+    const rank = { working: 4, waiting: 3, paused: 2, coordinating: 1 };
+    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused_quota: "paused", waiting: "coordinating" };
     const byName = new Map(roster.map((member) => [member.name, []]));
     const byProfile = new Map();
     for (const member of roster) {
@@ -1887,7 +1909,7 @@
     }
     const eventsOf = (id) => (eventsByTask?.get ? eventsByTask.get(id) : eventsByTask?.[id]) ?? [];
     for (const task of tasks ?? []) {
-      const state = stateOf[task.status];
+      const state = task.reason === "coordinator_budget_spent" && task.status === "waiting" ? "waiting" : stateOf[task.status];
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
       if (!owner) {
@@ -2161,6 +2183,7 @@
     boardColumns,
     firstInputLine,
     taskFamily,
+    missionTasks,
     taskOrigin,
     workflowTriggers,
     triggerLastEvent,

@@ -124,7 +124,8 @@ Wails handles these routes inside its webview asset handler. The backend uses th
 - `GET /tasks/{id}/report` returns the daemon's [task report](../docs/API.md#task-report) unchanged.
 - `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the system clipboard.
 - `POST /approvals/{id}` (`{approve, hash, reason?}`)
-- `POST /tasks/{id}/cancel`
+- `POST /tasks/{id}/cancel` (`?tree=true` cancels the tasks it launched too)
+- `POST /pause` (`?reason=`)
 - `POST /resume`
 - `GET /triggers` lists the configured triggers with their state and recent events.
 - `POST /triggers/{id}/pause` and `POST /triggers/{id}/resume` pause or resume a trigger.

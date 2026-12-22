@@ -30,6 +30,9 @@
       <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
       <div class="masthead-tools">
         <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span><span data-i18n="header.live">Live</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
+        <button type="button" id="hub-toggle-button" class="action-button" aria-pressed="false">
+          <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
+        </button>
         <button id="new-task-button" type="button" class="action-button action-primary" data-i18n="new.button">+ New task</button>
         <button type="button" id="settings-button" class="icon-button" data-i18n-aria-label="settings.open" data-i18n-title="settings.open"><span aria-hidden="true">⚙</span></button>
       </div>
@@ -153,6 +156,17 @@
             <h2 id="cockpit-heading" data-i18n="cockpit.heading">Cockpit</h2>
             <p class="cockpit-subtitle" data-i18n="cockpit.subtitle">What your agents do, what waits on you and what it costs.</p>
           </header>
+          <section id="cockpit-hub" class="panel cockpit-hub" aria-labelledby="cockpit-hub-heading">
+            <div class="cockpit-hub-text">
+              <h3 id="cockpit-hub-heading" class="cockpit-label" data-i18n="hub.heading">Dispatch</h3>
+              <p id="cockpit-hub-state" role="status"></p>
+              <small id="cockpit-hub-note" class="cockpit-note" data-i18n="hub.pause_note">Pausing stops new work from starting. Tasks already running finish.</small>
+            </div>
+            <div class="cockpit-hub-actions">
+              <label id="cockpit-hub-reason-label"><span data-i18n="hub.reason_label">Reason (optional)</span> <input type="text" id="cockpit-hub-reason" maxlength="200" autocomplete="off"></label>
+              <button type="button" id="cockpit-hub-button" class="action-button"></button>
+            </div>
+          </section>
           <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
             <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
             <ul id="cockpit-alert-list" class="cockpit-alert-list"></ul>
@@ -204,7 +218,15 @@
             <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
-              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="cancel-mission-button" class="action-button action-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div>
+              <div id="mission-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="mission-confirm-title" hidden>
+                <p id="mission-confirm-title" data-i18n="mission.confirm_title">These tasks will be cancelled:</p>
+                <ul id="mission-confirm-list" class="mission-confirm-list"></ul>
+                <div class="mission-confirm-actions">
+                  <button type="button" id="mission-confirm-yes" class="action-button action-danger" data-i18n="mission.confirm">Cancel them all</button>
+                  <button type="button" id="mission-confirm-no" class="action-button" data-i18n="mission.keep">Keep running</button>
+                </div>
+              </div>
               <section id="task-summary" class="summary-card"></section>
               <ol id="task-steps" class="step-progress"></ol>
               <div id="task-cost" class="task-cost" hidden></div>

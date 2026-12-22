@@ -712,7 +712,7 @@ func TestBootstrapPragmasFileModeAndUnsupportedVersion(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
 		t.Fatal(err)
 	}
-	if appID != 1196900681 || version != 7 || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
+	if appID != 1196900681 || version != 8 || autoVacuum != 2 || journalMode != "wal" || synchronous != 1 {
 		t.Fatalf("pragmas: appID=%d version=%d auto_vacuum=%d journal_mode=%q synchronous=%d",
 			appID, version, autoVacuum, journalMode, synchronous)
 	}
@@ -759,6 +759,11 @@ func TestExplainQueryPlansUseADRIndexes(t *testing.T) {
 			query: "SELECT " + taskColumns + " FROM tasks t INDEXED BY tasks_due_paused LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused_quota' AND t.resume_at <= ? ORDER BY t.resume_at, t.id",
 			index: "tasks_due_paused",
 			args:  []any{int64(1000)},
+		},
+		{
+			name:  "DueWakes",
+			query: "SELECT " + taskColumns + " FROM tasks t INDEXED BY tasks_waiting LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'waiting' ORDER BY t.id",
+			index: "tasks_waiting",
 		},
 		{
 			name:  "Expire",

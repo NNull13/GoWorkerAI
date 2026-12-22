@@ -70,6 +70,8 @@ const (
 	// TaskRejected marks a task whose approval the operator rejected.
 	TaskRejected    TaskStatus = "rejected"
 	TaskPausedQuota TaskStatus = "paused_quota"
+	// TaskWaiting is a coordinator parked until its child tasks report.
+	TaskWaiting TaskStatus = "waiting"
 )
 
 // Task is a queued or executed workflow submission.
@@ -149,6 +151,8 @@ type EventsPage struct {
 // HubStatus reports dispatch state and the active configuration revision.
 type HubStatus struct {
 	Paused      bool     `json:"paused"`
+	PausedBy    string   `json:"paused_by,omitempty"`  // "operator" or "recovery"
+	PausedWhy   string   `json:"paused_why,omitempty"` // reason given with the pause
 	ActiveTask  *string  `json:"active_task"`
 	ActiveTasks []string `json:"active_tasks"`
 	MaxSlots    int      `json:"max_slots"`
@@ -202,7 +206,13 @@ type HandleTaskRequest struct {
 
 // Acceptance reports whether the daemon accepted a cancellation or decision.
 type Acceptance struct {
-	Accepted bool `json:"accepted"`
+	Accepted  bool     `json:"accepted"`
+	Cancelled []string `json:"cancelled,omitempty"` // tasks a tree cancellation asked to stop, root first
+}
+
+// PauseResult reports whether the daemon paused dispatch.
+type PauseResult struct {
+	Paused bool `json:"paused"`
 }
 
 // ResumeResult reports whether the daemon resumed.

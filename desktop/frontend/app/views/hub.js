@@ -19,6 +19,7 @@ function renderHub(snapshot) {
   $("settings-paused").hidden = !paused;
   $("settings-button").classList.toggle("has-alert", paused);
   $("resume-button").onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
+  renderHubControls(snapshot.hub);
   const revision = snapshot.hub.revision || "";
   $("settings-revision").textContent = revision ? revision.slice(0, 12) : t("settings.none");
   $("settings-revision").title = revision;
@@ -32,6 +33,39 @@ function renderHub(snapshot) {
     }
   };
   $("snapshot-time").replaceChildren(timestamp(snapshot.at));
+}
+
+// Pause all and Resume live in the header and the cockpit. The state is always spelled out in words,
+// never only by colour; resuming a hub paused by an interruption still goes through recovery.
+function renderHubControls(hub) {
+  const paused = Boolean(hub.paused);
+  const toggle = $("hub-toggle-button");
+  toggle.setAttribute("aria-pressed", String(paused));
+  toggle.classList.toggle("action-primary", paused);
+  $("hub-toggle-icon").textContent = paused ? "▶" : "⏸";
+  $("hub-toggle-label").textContent = t(paused ? "hub.resume_all" : "hub.pause_all");
+  const why = hub.paused_why || "";
+  const stateKey = !paused ? "hub.state_running"
+    : hub.paused_by === "recovery" ? (why ? "hub.state_paused_recovery" : "hub.state_paused_recovery_plain")
+    : (why ? "hub.state_paused_operator" : "hub.state_paused_operator_plain");
+  $("cockpit-hub-state").textContent = t(stateKey, { why });
+  $("cockpit-hub").classList.toggle("is-paused", paused);
+  $("cockpit-hub-reason-label").hidden = paused;
+  $("cockpit-hub-note").hidden = paused;
+  const button = $("cockpit-hub-button");
+  button.textContent = t(paused ? "hub.resume_all" : "hub.pause_all");
+  button.classList.toggle("action-primary", paused);
+  const act = () => {
+    if (paused) return sendAction("./resume", undefined, t("hub.resumed"));
+    const reason = $("cockpit-hub-reason").value.trim();
+    $("cockpit-hub-reason").value = "";
+    return sendAction(`./pause${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`, undefined, t("hub.pause_done"));
+  };
+  button.onclick = act;
+  toggle.onclick = () => {
+    $("cockpit-hub-reason").value = "";
+    return act();
+  };
 }
 
 function openSettings() {

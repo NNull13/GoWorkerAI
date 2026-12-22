@@ -69,10 +69,10 @@ assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3,
     {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
 });
 assert.deepEqual(logic.groupTasks(null), {attention: [], active: [], needsLook: [], done: []});
-const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused_quota", "succeeded", "failed", "cancelled", "unknown"];
-const grouped = logic.groupTasks(statuses.map((status) => ({status})));
-assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval"]);
-assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota"]);
+const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused_quota", "waiting", "succeeded", "failed", "cancelled", "unknown"];
+const grouped = logic.groupTasks([...statuses.map((status) => ({status})), {status: "waiting", reason: "coordinator_budget_spent"}]);
+assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval", "waiting"]);
+assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota", "waiting"]);
 assert.deepEqual(grouped.needsLook.map((task) => task.status), ["interrupted", "failed", "cancelled", "unknown"]);
 assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded"]);
 // A handled failure leaves "Needs a look"; the cockpit failure total agrees.
@@ -1011,6 +1011,23 @@ func keys(m map[string]string) []string {
 	return out
 }
 
+func TestWaitingCoordinatorIsCancellableAndExplained(t *testing.T) {
+	state := readFrontend(t, "app/state.js")
+	cancellable := regexp.MustCompile(`const cancellableStatuses = new Set\(\[([^\]]*)\]\)`).FindStringSubmatch(state)
+	if len(cancellable) < 2 || !strings.Contains(cancellable[1], `"waiting"`) {
+		t.Fatalf("waiting is not cancellable: %v", cancellable)
+	}
+	if !strings.Contains(state, `  waiting: "blue",`) {
+		t.Error("waiting has no status tone")
+	}
+	c := catalogs(t)
+	for _, key := range []string{"status.waiting", "team.activity.coordinating", "task.reason_code.coordinator_budget_spent", "task.reason_code.coordinator_wake_due"} {
+		if c["en"][key] == "" || c["es"][key] == "" || c["en"][key] == c["es"][key] {
+			t.Errorf("%s: en %q, es %q", key, c["en"][key], c["es"][key])
+		}
+	}
+}
+
 func TestCatalogsDefineSameKeys(t *testing.T) {
 	c := catalogs(t)
 	if len(c["en"]) < 100 || len(c["es"]) < 100 {
@@ -1358,6 +1375,14 @@ assert.equal(logic.taskFamily(tasks, "t_4").parent.id, "t_3");
 assert.equal(logic.taskFamily(tasks, "t_5").parent, null, "missing parent");
 assert.deepEqual(logic.taskFamily(tasks, "gone"), {parent: null, children: []});
 
+// A mission is the task and its descendants that can still be cancelled, parents first.
+const cancellable = new Set(["queued", "running", "awaiting_approval", "ready", "paused_quota"]);
+assert.deepEqual(logic.missionTasks(tasks, "t_1", cancellable).map((task) => task.id), ["t_1", "t_3", "t_4"]);
+assert.deepEqual(logic.missionTasks(tasks, "t_3", cancellable).map((task) => task.id), ["t_3", "t_4"]);
+assert.deepEqual(logic.missionTasks(tasks, "t_2", cancellable), [], "a finished task with no live children");
+assert.deepEqual(logic.missionTasks([{id: "a", status: "running", parent_id: "b"}, {id: "b", status: "running", parent_id: "a"}], "a", cancellable).map((task) => task.id), ["a", "b"], "cycles end");
+assert.deepEqual(logic.missionTasks(undefined, "x", cancellable), []);
+
 assert.deepEqual(logic.childProgress(family.children), {done: 1, total: 2});
 assert.deepEqual(logic.childProgress([]), {done: 0, total: 0});
 assert.deepEqual(logic.childProgress(undefined), {done: 0, total: 0});
@@ -1389,6 +1414,39 @@ func TestSubtaskHierarchyIsWired(t *testing.T) {
 	for _, id := range []string{`id="task-children"`, `id="task-children-list"`, `id="task-children-progress"`} {
 		if !strings.Contains(index, id) {
 			t.Errorf("index.html lacks %s", id)
+		}
+	}
+}
+
+func TestHandBrakeIsWiredAndBilingual(t *testing.T) {
+	html := readFrontend(t, "index.html")
+	for _, id := range []string{"hub-toggle-button", "cockpit-hub", "cockpit-hub-button", "cockpit-hub-state", "cancel-mission-button", "mission-confirm", "mission-confirm-list", "mission-confirm-yes", "mission-confirm-no"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html has no #%s", id)
+		}
+	}
+	hub := readFrontend(t, "app/views/hub.js")
+	for _, want := range []string{"./pause", "./resume", "paused_by", "paused_why", "aria-pressed"} {
+		if !strings.Contains(hub, want) {
+			t.Errorf("hub.js lacks %s", want)
+		}
+	}
+	task := readFrontend(t, "app/views/task.js")
+	for _, want := range []string{"GoWorkerLogic.missionTasks(", "/cancel?tree=true"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("task.js lacks %s", want)
+		}
+	}
+	c := catalogs(t)
+	for _, key := range []string{
+		"hub.pause_all", "hub.resume_all", "hub.pause_done", "hub.heading", "hub.pause_note", "hub.reason_label", "hub.state_running",
+		"hub.state_paused_operator", "hub.state_paused_operator_plain", "hub.state_paused_recovery", "hub.state_paused_recovery_plain",
+		"mission.cancel", "mission.confirm_title", "mission.confirm", "mission.keep", "mission.requested",
+	} {
+		for _, lang := range []string{"en", "es"} {
+			if c[lang][key] == "" {
+				t.Errorf("%s catalog lacks %q", lang, key)
+			}
 		}
 	}
 }
@@ -1453,6 +1511,13 @@ const shared = logic.memberActivity({members: [{name: "a", profile: "p"}, {name:
 assert.equal(shared.get("a").state, "idle");
 assert.equal(shared.get("b").state, "idle");
 assert.equal(logic.memberActivity({nowMs: now}).size, 0);
+// A waiting coordinator holds no slot: it shows only when nothing else does, and
+// one that spent its wakes waits for review.
+const coordinating = (...list) => logic.memberActivity({members: [{name: "ops", profile: "ops"}], workflows, nowMs: now, tasks: list}).get("ops");
+assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0}).state, "coordinating");
+assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0},
+  {id: "t_11", seq: 11, workflow: "solo", status: "paused_quota", step: 0}).taskId, "t_11");
+assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0, reason: "coordinator_budget_spent"}).state, "waiting");
 // A review step has no member: the task waits on the member who worked it last,
 // even when two members share the profile.
 const review = logic.memberActivity({nowMs: now, workflows,
@@ -1533,6 +1598,9 @@ assert.deepEqual(ids(columns.waiting), ["a"]);
 assert.deepEqual(ids(columns.done), ["s2", "h", "s1"], "done newest first");
 assert.deepEqual(ids(columns.problems), ["x", "i", "f"]);
 assert.equal(Object.values(columns).flat().length, tasks.length, "every task lands in one column");
+const coordinators = logic.boardColumns([{id: "w1", seq: 1, status: "waiting"}, {id: "w2", seq: 2, status: "waiting", reason: "coordinator_budget_spent"}]);
+assert.deepEqual(ids(coordinators.working), ["w1"], "a waiting coordinator is in progress");
+assert.deepEqual(ids(coordinators.waiting), ["w2"], "a coordinator out of wakes waits for you");
 assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waiting: [], done: [], problems: []});
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))

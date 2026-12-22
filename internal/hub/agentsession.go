@@ -339,6 +339,11 @@ func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 	if !ok || !slices.Contains(grant.Workflows, workflow) {
 		return tasks.Task{}, fmt.Errorf("%w: %s may not submit workflow %q", tools.ErrNotGranted, workflows.TaskSubmitTool, workflow)
 	}
+	parent, err := h.db.Get(ctx, session.TaskID)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	steps := active.catalog.Workflows[parent.Workflow].Steps
 	task, _, err := h.Submit(ctx, storage.Request{
 		Workflow:      workflow,
 		Project:       session.Project,
@@ -346,6 +351,8 @@ func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 		Source:        "agent",
 		ParentTaskID:  session.TaskID,
 		FollowUpLimit: grant.ChildLimit(),
+		// Only a wake step reads its children's mailbox entries.
+		Mailbox: parent.Step < len(steps) && steps[parent.Step].Wake != nil,
 	})
 	if err != nil {
 		return tasks.Task{}, err

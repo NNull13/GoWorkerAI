@@ -1,0 +1,109 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+
+	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+)
+
+// handleInbox lists what needs the operator: pending approvals, then open
+// failures, then tasks paused for quota. It reads existing state only.
+func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
+	inbox, err := s.inbox(r)
+	respond(w, inbox, err)
+}
+
+func (s *server) inbox(r *http.Request) (client.Inbox, error) {
+	ctx := r.Context()
+	items := []client.InboxItem{}
+	approvals, err := s.reader.Approvals(ctx)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	for _, approval := range approvals {
+		task, err := s.reader.Get(ctx, approval.TaskID)
+		if err != nil {
+			return client.Inbox{}, err
+		}
+		steps, err := s.reader.TaskSteps(ctx, task.ID)
+		if err != nil {
+			return client.Inbox{}, err
+		}
+		item := inboxItem(client.InboxApproval, task)
+		item.ApprovalID, item.Hash, item.Step = approval.ID, approval.Hash, approval.Step
+		item.Revisions, item.MaxRevisions = approval.Revisions, approval.MaxRevisions
+		if i := slices.IndexFunc(steps, func(u storage.StepUsage) bool { return u.Step == approval.Step }); i >= 0 {
+			item.StepID, item.Member = steps[i].StepID, steps[i].Member
+		}
+		item.NextActions = approvalActions(task.ID, approval)
+		items = append(items, item)
+	}
+	list, err := s.reader.List(ctx)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	var paused, spent []tasks.Task
+	for _, task := range list {
+		switch {
+		case task.Status == tasks.PausedQuota:
+			paused = append(paused, task)
+		case task.Status == tasks.Waiting:
+			events, err := s.reader.Events(ctx, task.ID, tasks.CoordinatorBudgetSpent)
+			if err != nil {
+				return client.Inbox{}, err
+			}
+			if len(events) > 0 {
+				spent = append(spent, task)
+			}
+		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero():
+			item := inboxItem(client.InboxFailure, task)
+			item.NextActions = failureActions(task)
+			items = append(items, item)
+		}
+	}
+	slices.SortStableFunc(paused, func(a, b tasks.Task) int { return a.ResumeAt.Compare(b.ResumeAt) })
+	for _, task := range paused {
+		item := inboxItem(client.InboxQuota, task)
+		item.NextActions = []string{"goworker resubmit " + task.ID + " --cancel"}
+		items = append(items, item)
+	}
+	for _, task := range spent {
+		item := inboxItem(client.InboxCoordinator, task)
+		item.Reason = "used every wake; waiting for you"
+		item.NextActions = []string{"goworker status " + task.ID, "goworker cancel " + task.ID + " --tree"}
+		items = append(items, item)
+	}
+	return client.Inbox{Items: items}, nil
+}
+
+func inboxItem(kind string, task tasks.Task) client.InboxItem {
+	var in struct {
+		Summary string `json:"summary"`
+	}
+	_ = json.Unmarshal(task.Inputs, &in)
+	wire := wireTask(task)
+	return client.InboxItem{
+		Kind: kind, TaskID: task.ID, Workflow: task.Workflow, Project: task.Project,
+		Summary: in.Summary, Status: wire.Status, Reason: task.Reason, ResumeAt: wire.ResumeAt,
+	}
+}
+
+func approvalActions(taskID string, approval tasks.Approval) []string {
+	actions := []string{"goworker approve " + taskID}
+	if approval.Revisions < approval.MaxRevisions {
+		actions = append(actions, "goworker request-changes "+taskID+" --feedback -")
+	}
+	return append(actions, `goworker reject `+taskID+` --reason "..."`)
+}
+
+func failureActions(task tasks.Task) []string {
+	actions := []string{`goworker handle ` + task.ID + ` --note "..."`, "goworker resubmit " + task.ID}
+	if task.Status == tasks.Interrupted {
+		actions = append(actions, "goworker recover show "+task.ID)
+	}
+	return actions
+}

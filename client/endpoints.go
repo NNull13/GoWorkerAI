@@ -87,6 +87,15 @@ func (c *Client) CancelTask(ctx context.Context, id string) (Acceptance, error) 
 	return call[Acceptance](ctx, c, http.MethodPost, path+"/cancel", nil, 0)
 }
 
+// CancelTaskTree requests cancellation of a task and its non-terminal descendants.
+func (c *Client) CancelTaskTree(ctx context.Context, id string) (Acceptance, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path+"/cancel?tree=true", nil, 0)
+}
+
 // HandleTask marks a failed, interrupted, or cancelled task handled
 // with a required note of up to [MaxHandledNoteBytes] bytes.
 func (c *Client) HandleTask(ctx context.Context, id, note string) (Acceptance, error) {
@@ -128,6 +137,16 @@ func (c *Client) Decide(ctx context.Context, id string, req DecisionRequest) (Ac
 		return Acceptance{}, err
 	}
 	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
+}
+
+// Pause stops the daemon from dispatching new work until Resume. Tasks
+// already running finish. reason is optional and at most 200 bytes.
+func (c *Client) Pause(ctx context.Context, reason string) (PauseResult, error) {
+	path := "/pause"
+	if reason != "" {
+		path += "?reason=" + url.QueryEscape(reason)
+	}
+	return call[PauseResult](ctx, c, http.MethodPost, path, nil, 0)
 }
 
 // Resume unpauses the daemon after recovery.

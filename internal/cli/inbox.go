@@ -1,0 +1,73 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/NNull13/GoWorkerAI/client"
+)
+
+// inboxCommand prints what needs the operator (inbox) or its first item
+// (next), as text by default and as JSON with --json.
+func inboxCommand(ctx context.Context, c *client.Client, args []string, globals string) error {
+	hint := "usage: goworker " + args[0] + " [--json]"
+	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	asJSON := flags.Bool("json", false, "print JSON")
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+		return usage(hint)
+	}
+	inbox, err := c.Inbox(ctx)
+	if err != nil {
+		return err
+	}
+	items := inbox.Items
+	if args[0] == "next" {
+		items = items[:min(len(items), 1)]
+		if *asJSON {
+			if len(items) == 0 {
+				return printJSON(nil)
+			}
+			return printJSON(items[0])
+		}
+	} else if *asJSON {
+		return printJSON(inbox)
+	}
+	if len(items) == 0 {
+		fmt.Println("Nothing needs you.")
+		return nil
+	}
+	for _, item := range items {
+		printInboxItem(os.Stdout, item, globals)
+	}
+	return nil
+}
+
+func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
+	line := fmt.Sprintf("%s  %s  %s", item.Kind, item.TaskID, item.Workflow)
+	switch item.Kind {
+	case client.InboxApproval:
+		line += fmt.Sprintf("  after step %d", item.Step)
+		if item.Member != "" {
+			line += " by " + item.Member
+		}
+	case client.InboxQuota:
+		if item.ResumeAt != nil {
+			line += "  resumes " + item.ResumeAt.Local().Format("2006-01-02 15:04")
+		}
+	}
+	if item.Summary != "" {
+		line += "  " + item.Summary
+	}
+	if item.Reason != "" {
+		line += "  (" + item.Reason + ")"
+	}
+	_, _ = fmt.Fprintln(w, line)
+	for _, action := range item.NextActions {
+		_, _ = fmt.Fprintln(w, "  "+strings.Replace(action, "goworker ", "goworker "+globals, 1))
+	}
+}

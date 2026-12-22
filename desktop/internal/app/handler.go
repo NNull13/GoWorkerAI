@@ -101,6 +101,8 @@ type backend interface {
 	DecideApproval(context.Context, approvalDecision) error
 	RequestChanges(context.Context, string, string, string) error
 	CancelTask(context.Context, string) error
+	CancelTree(context.Context, string) ([]string, error)
+	PauseHub(context.Context, string) error
 	ResumeHub(context.Context) error
 	ResumeForce(context.Context) error
 	Recovery(context.Context, string) (client.Recovery, error)
@@ -272,8 +274,17 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		writeResult(w, t, err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("tree") == "true" {
+			cancelled, err := data.CancelTree(r.Context(), r.PathValue("id"))
+			writeResult(w, map[string]any{"accepted": err == nil, "cancelled": cancelled}, err)
+			return
+		}
 		err := data.CancelTask(r.Context(), r.PathValue("id"))
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /pause", func(w http.ResponseWriter, r *http.Request) {
+		err := data.PauseHub(r.Context(), r.URL.Query().Get("reason"))
+		writeResult(w, map[string]bool{"paused": err == nil}, err)
 	})
 	mux.HandleFunc("POST /resume", func(w http.ResponseWriter, r *http.Request) {
 		var err error

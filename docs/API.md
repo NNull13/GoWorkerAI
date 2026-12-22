@@ -63,7 +63,7 @@ Event     {seq, task_id, kind, step, data, at}
 ```
 
 
-Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `rejected`, `cancelled`, `interrupted`, `paused_quota`. `rejected` is terminal and means the operator rejected the task's approval; an expired approval still ends the task as `failed`. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval, `max_revisions` is the gate's limit, and `feedback` holds the reviewer's request once the state is `changes_requested`. `revisions` is omitted when zero.
+Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `rejected`, `cancelled`, `interrupted`, `paused_quota`, `waiting`. `rejected` is terminal and means the operator rejected the task's approval; an expired approval still ends the task as `failed`. A `waiting` task is a coordinator parked until its child tasks report; it holds no slot and no project reservation. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval, `max_revisions` is the gate's limit, and `feedback` holds the reviewer's request once the state is `changes_requested`. `revisions` is omitted when zero.
 
 The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
 
@@ -100,10 +100,11 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded and the tasks it launched in `children`. | None | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | None | Implemented |
 | `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | None | Implemented |
-| `POST /tasks/{id}/cancel` | Request cancellation. | Required | Implemented |
+| `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). | Required | Implemented |
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled. | Required | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | None | Implemented |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required | Implemented |
+| `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, then `paused_quota` tasks by `resume_at`. Each item has `kind` (`approval`, `failure`, `quota`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`; a quota item adds `resume_at`. | None | Implemented |
 | `GET /approvals` | Pending approvals. | None | Implemented |
 | `GET /approvals/{id}` | One approval with its subject. | None | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Required | Implemented |
@@ -112,6 +113,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | None | Implemented |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | None | Implemented |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required | Implemented |
+| `POST /pause` | Stop dispatching new work until resume; optional `?reason=` (at most 200 bytes). Answers `{"paused":true}`. See [Pause and cancel mission](#pause-and-cancel-mission). | Required | Implemented |
 | `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Required | Implemented |
 | `GET /agent/v1/help` | Agent profile, granted tools summary, and available commands. Requires `Authorization: Bearer`. | Agent token | Implemented |
 | `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Agent token | Implemented |
@@ -166,7 +168,7 @@ quota exhaustion records `model_fallback` with `member`, `profile`, `from`,
 exhausted, the `paused_quota` event includes `exhausted` (model names), the
 chosen `model` when one exists, and the earliest `resume_at`.
 
-Hub events include `config_published`, with `data.revision`, and `hub_paused` and `hub_resumed`, each with `data: {}`.
+Hub events include `config_published`, with `data.revision`, `hub_paused`, with `data.source` (`operator` or `recovery`) and `data.reason`, and `hub_resumed`, with `data: {}`.
 
 Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `agent_file_change`, `agent_usage`, `agent_error`, `agent_session`, `agent_note`, and `agent_followup`. Their `data` contains `attempt_id` and `step_id` plus fields for the observation.
 
@@ -236,7 +238,7 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 {"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
 ```
 
-`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, `rejected`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, `rejected`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `waiting`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
 
 ```json
 {"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"events_deleted":0,"remaining_bytes":3072}
@@ -253,6 +255,14 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 ```
 
 `paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. `active_task` is kept for older clients: the first entry of `active_tasks`, otherwise the oldest awaiting-approval or ready task, otherwise `null`. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
+
+`paused_by` and `paused_why` appear while `paused` is true: `operator` with the reason given to `POST /pause` (possibly empty), or `recovery` with the interrupted task.
+
+### Pause and cancel mission
+
+`POST /pause` is the operator's hand brake. It uses the same durable pause as an interruption: nothing new starts. A task that already runs keeps running and finishes, and tasks that wait for an approval or a quota reset keep their state; when one becomes ready it waits for resume. Submissions and trigger firings are still accepted and queue durably, so nothing is lost. The pause records a `hub_paused` event whose `data` holds `source` (`operator` or `recovery`) and `reason`. Pausing a paused hub changes nothing and keeps the first reason. `POST /resume` lifts it and records `hub_resumed`; it still refuses while interruptions are unreconciled.
+
+`POST /tasks/{id}/cancel?tree=true` cancels the task and all its non-terminal descendants in one call, parents first, so a coordinator stops before the tasks it launched. Tasks that finished or are already cancelling are left alone and not listed. Each cancellation is audited like a single cancel. A finished root with live descendants still cancels the descendants.
 
 ## Triggers
 

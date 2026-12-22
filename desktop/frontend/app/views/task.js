@@ -175,11 +175,11 @@ function renderStopBanner(task) {
   const dot = element("span", "dot");
   dot.setAttribute("aria-hidden", "true");
   head.append(dot, element("strong", "stop-banner-title", label(banner.kind)));
-  const reasonText = banner.reason || t(`task.banner.no_reason.${banner.kind}`);
-  stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(reasonText)));
-  if (reasonText.trim() !== GoWorkerLogic.firstLine(reasonText)) {
+  const bannerReason = banner.reason ? reasonText(banner.reason) : t(`task.banner.no_reason.${banner.kind}`);
+  stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
+  if (bannerReason.trim() !== GoWorkerLogic.firstLine(bannerReason)) {
     const more = element("details", "failure-log");
-    more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", reasonText));
+    more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", bannerReason));
     stack.append(more);
   }
   node.append(stack);
@@ -250,6 +250,36 @@ function renderTaskCost(steps) {
   container.append(table);
 }
 
+// Cancel mission: a task that launched others can stop them all. The tasks that would be cancelled
+// are listed first and nothing happens until the pilot confirms.
+function renderMissionControl(task) {
+  const affected = GoWorkerLogic.missionTasks(currentSnapshot.tasks, task.id, cancellableStatuses);
+  const launched = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id).children.length > 0;
+  const open = $("cancel-mission-button");
+  const confirm = $("mission-confirm");
+  confirm.hidden = true;
+  open.hidden = !launched || affected.length === 0;
+  open.onclick = () => {
+    const list = $("mission-confirm-list");
+    list.replaceChildren();
+    for (const item of affected) {
+      const row = element("li", "");
+      row.append(element("code", "", item.id), ` ${taskTitle(item)} · `, badge(item.status, item.handled === true));
+      list.append(row);
+    }
+    confirm.hidden = false;
+    $("mission-confirm-yes").focus();
+  };
+  $("mission-confirm-no").onclick = () => {
+    confirm.hidden = true;
+    open.focus();
+  };
+  $("mission-confirm-yes").onclick = async () => {
+    confirm.hidden = true;
+    await sendAction(`./tasks/${encodeURIComponent(task.id)}/cancel?tree=true`, undefined, t("mission.requested", { id: task.id }));
+  };
+}
+
 function renderTask(task, approval) {
   selectedTaskId = task.id;
   $("task-detail").hidden = false;
@@ -266,6 +296,8 @@ function renderTask(task, approval) {
     undefined,
     t("task.cancel_requested", { id: task.id })
   );
+
+  renderMissionControl(task);
 
   const meta = $("task-meta");
   meta.replaceChildren();
@@ -347,7 +379,7 @@ function renderTask(task, approval) {
   const showInlineReason = Boolean(task.reason) && !["failed", "interrupted", "cancelled", "paused_quota"].includes(task.status);
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
-  reason.textContent = showInlineReason ? t("task.reason", { reason: task.reason }) : "";
+  reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason) }) : "";
   const delivery = $("task-delivery");
   delivery.hidden = !task.delivery;
   if (task.delivery) {
@@ -401,6 +433,11 @@ function renderTaskChildren(children) {
     item.append(badge(child.status, child.handled === true), taskLinkButton(child), element("code", "", child.id));
     list.append(item);
   }
+}
+
+// reasonText explains a known task reason code for people and keeps any other reason as recorded.
+function reasonText(reason) {
+  return has(`task.reason_code.${reason}`) ? t(`task.reason_code.${reason}`) : reason;
 }
 
 // inputLabelText names a workflow input for people: the catalog knows the usual keys, the rest is made readable.

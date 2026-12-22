@@ -43,6 +43,7 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 	operator("POST /config", s.handlePublish)
 	operator("GET /events", s.handleEvents)
 	operator("GET /hub", s.handleHub)
+	operator("GET /inbox", s.handleInbox)
 	operator("GET /providers", s.handleProviders)
 	operator("GET /tasks", func(w http.ResponseWriter, r *http.Request) {
 		value, err := s.reader.List(r.Context())
@@ -73,6 +74,7 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 	operator("GET /team", s.handleTeam)
 	operator("GET /storage", s.handleStorageStats)
 	operator("POST /storage/prune", s.handleStoragePrune)
+	operator("POST /pause", s.handlePause)
 	operator("POST /resume", s.handleResume)
 	operator("GET /triggers", s.handleTriggers)
 	operator("POST /triggers/{id}/fire", s.handleTriggerFire)
@@ -223,6 +225,16 @@ func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	tree := r.URL.Query().Get("tree")
+	if tree != "" && tree != "true" {
+		problem(w, http.StatusBadRequest, "INVALID_REQUEST", errors.New("tree must be true"))
+		return
+	}
+	if tree == "true" {
+		cancelled, err := s.hub.CancelTree(r.Context(), r.PathValue("id"))
+		respond(w, client.Acceptance{Accepted: err == nil, Cancelled: cancelled}, err)
+		return
+	}
 	err := s.hub.Cancel(r.Context(), r.PathValue("id"))
 	respond(w, client.Acceptance{Accepted: err == nil}, err)
 }
@@ -265,6 +277,11 @@ func usageDays(query url.Values) (int, error) {
 		return 0, errors.New("days must be a positive integer")
 	}
 	return days, nil
+}
+
+func (s *server) handlePause(w http.ResponseWriter, r *http.Request) {
+	err := s.hub.Pause(r.Context(), r.URL.Query().Get("reason"))
+	respond(w, client.PauseResult{Paused: err == nil}, err)
 }
 
 func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {

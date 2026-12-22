@@ -72,7 +72,7 @@ func TestUsageDaysQuery(t *testing.T) {
 var operatorMutations = []struct{ method, path string }{
 	{"POST", "/config"}, {"POST", "/tasks"}, {"POST", "/tasks/id/cancel"}, {"POST", "/tasks/id/handle"},
 	{"POST", "/tasks/id/recovery/retry"}, {"POST", "/approvals/id"},
-	{"POST", "/storage/prune"}, {"POST", "/resume"},
+	{"POST", "/storage/prune"}, {"POST", "/pause"}, {"POST", "/resume"},
 	{"POST", "/triggers/id/fire"}, {"POST", "/triggers/id/pause"}, {"POST", "/triggers/id/resume"},
 }
 
