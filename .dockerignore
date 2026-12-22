@@ -1,0 +1,9 @@
+# Only go.mod, go.sum, client, cmd and internal reach the build.
+*
+!go.mod
+!go.sum
+!client/
+!cmd/
+!internal/
+**/*_test.go
+**/testdata/

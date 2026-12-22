@@ -36,3 +36,4 @@ go.work.sum
 # IDE and OS files
 .idea/
 .DS_Store
+.goworker-state/

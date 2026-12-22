@@ -16,10 +16,12 @@
     <script defer src="./app/views/recovery.js"></script>
     <script defer src="./app/views/approval.js"></script>
     <script defer src="./app/views/task.js"></script>
+    <script defer src="./app/views/report.js"></script>
     <script defer src="./app/views/queue.js"></script>
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/workflows.js"></script>
+    <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/main.js"></script>
   </head>
@@ -193,6 +195,8 @@
         </section>
         </div>
         <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
+        <div class="work-view-switch" role="group" data-i18n-aria-label="work.view.label"><button type="button" id="work-view-list" aria-pressed="true" data-i18n="work.view.list">List</button><button type="button" id="work-view-board" aria-pressed="false" data-i18n="work.view.board">Board</button></div>
+        <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
         <div class="workspace-grid">
           <aside class="work-lists">
           <nav class="queue panel" aria-labelledby="queue-heading">
@@ -245,6 +249,7 @@
                 <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Review</h3><span id="approval-status"></span></div>
                 <div id="approval-detail"></div>
               </section>
+              <details id="task-report" class="technical task-report"><summary data-i18n="report.summary">Audit report</summary><div id="task-report-body" class="task-report-body"></div></details>
               <details id="task-technical" class="technical"><summary data-i18n="task.technical">Technical details</summary><dl id="task-technical-fields"></dl><div id="approval-subject"></div>
                 <details class="audit">
                   <summary><span data-i18n="events.summary">Event timeline</span> <span id="event-count"></span></summary>
