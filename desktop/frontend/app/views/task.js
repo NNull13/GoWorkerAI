@@ -369,6 +369,7 @@ function renderTask(task, approval) {
       void loadFailedStep(task.id, output);
     }
   }
+  syncTaskReport(task);
   if (shownTaskId !== task.id) {
     shownTaskId = task.id;
     appendEvents(taskEvents.get(task.id) ?? [], true);

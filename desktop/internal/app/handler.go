@@ -111,6 +111,7 @@ type backend interface {
 	Triggers(context.Context) ([]triggerView, error)
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	FireTrigger(ctx context.Context, id string) (task, error)
+	TaskReport(context.Context, string) (client.TaskReport, error)
 }
 
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
@@ -192,6 +193,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		detail, err := data.Approval(r.Context(), r.PathValue("id"))
 		writeResult(w, detail, err)
+	})
+	mux.HandleFunc("GET /tasks/{id}/report", func(w http.ResponseWriter, r *http.Request) {
+		report, err := data.TaskReport(r.Context(), r.PathValue("id"))
+		writeResult(w, report, err)
 	})
 	mux.HandleFunc("GET /tasks/{id}/check", func(w http.ResponseWriter, r *http.Request) {
 		check, err := data.TaskCheck(r.Context(), r.PathValue("id"))

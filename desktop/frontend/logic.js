@@ -165,6 +165,33 @@
     return latest;
   }
 
+  // reportFacts lists the figures of an audit report's totals that the task
+  // detail shows, in order. A null token count is unknown and is left out.
+  function reportFacts(totals) {
+    if (!totals) return [];
+    const facts = [
+      { key: "report.fact.steps", value: totals.steps, kind: "count" },
+      { key: "report.fact.duration", value: totals.duration_ms, kind: "duration" },
+      { key: "report.fact.waited", value: totals.waited_ms, kind: "duration" },
+      { key: "report.fact.tokens_in", value: totals.tokens_in, kind: "count" },
+      { key: "report.fact.tokens_out", value: totals.tokens_out, kind: "count" },
+      { key: "report.fact.failed_checks", value: totals.failed_checks, kind: "count" },
+      { key: "report.fact.repairs", value: totals.repairs, kind: "count" },
+      { key: "report.fact.revisions", value: totals.revisions, kind: "count" },
+    ];
+    return facts.filter((fact) => fact.value !== null && fact.value !== undefined && !(fact.kind === "duration" && fact.key === "report.fact.waited" && fact.value === 0));
+  }
+
+  // reportCut says what an audit report left out, so the view can say so.
+  function reportCut(report) {
+    return {
+      truncated: report?.truncated === true,
+      detailOmitted: report?.detail_omitted === true,
+      omittedTasks: report?.omitted_tasks ?? 0,
+      omittedChoices: report?.omitted_choices ?? 0,
+    };
+  }
+
   // taskFamily returns the task that launched this one, when the list holds it,
   // and the tasks this one launched, oldest first.
   function taskFamily(tasks, id) {
@@ -2137,6 +2164,8 @@
     taskOrigin,
     workflowTriggers,
     triggerLastEvent,
+    reportFacts,
+    reportCut,
     childProgress,
     nestTasks,
     showFilters,

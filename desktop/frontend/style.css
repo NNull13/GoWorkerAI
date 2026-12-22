@@ -538,6 +538,23 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .task-meta > div { display: flex; gap: 6px; align-items: baseline; }
 .task-meta dt { color: var(--muted); font-size: 12px; }
 .task-meta dd { color: #d1d9e4; overflow-wrap: anywhere; }
+.task-report-body { display: grid; gap: 12px; padding: 10px 2px 2px; }
+.task-report-body h4 { font-size: 12.5px; }
+.report-facts { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.report-facts > div { display: flex; gap: 6px; align-items: baseline; }
+.report-facts dt { color: var(--muted); font-size: 12px; }
+.report-section { display: grid; gap: 6px; }
+.report-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.report-list > li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.report-list > li > div { flex: 1 1 100%; min-width: 0; }
+.report-failed > span { color: var(--red); }
+.report-passed > span { color: var(--green); }
+.report-failure { color: var(--muted); font-size: 12px; }
+.report-quote { color: #d1d9e4; overflow-wrap: anywhere; }
+.report-excerpt { max-height: 160px; margin: 0; padding: 6px 8px; overflow: auto; font-size: 12px; white-space: pre-wrap; background: var(--inset); border: 1px solid var(--line); border-radius: 6px; }
+.report-excerpt:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.report-note, .report-cut { color: var(--amber); font-size: 12px; }
+.task-report-error { color: var(--red); font-size: 12.5px; }
 .task-reason { margin-top: 10px; color: var(--red); font-size: 12px; }
 
 .task-body { display: grid; grid-template-columns: minmax(0, 1.13fr) minmax(0, 1fr); }

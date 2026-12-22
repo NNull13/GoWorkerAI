@@ -1611,3 +1611,47 @@ func TestTriggersAreWired(t *testing.T) {
 		t.Error("index.html does not load triggers.js")
 	}
 }
+
+func TestTaskReportHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const keys = (facts) => facts.map((fact) => fact.key);
+
+assert.deepEqual(keys(logic.reportFacts({steps: 2, duration_ms: 3000, waited_ms: 0, tokens_in: null, tokens_out: 20, failed_checks: 1, repairs: 0, revisions: 1})), [
+  "report.fact.steps", "report.fact.duration", "report.fact.tokens_out", "report.fact.failed_checks", "report.fact.repairs", "report.fact.revisions",
+], "unknown tokens and no wait are left out");
+assert.ok(keys(logic.reportFacts({steps: 1, duration_ms: 1, waited_ms: 250})).includes("report.fact.waited"));
+assert.deepEqual(logic.reportFacts(undefined), []);
+assert.deepEqual(logic.reportCut({truncated: true, omitted_tasks: 3}), {truncated: true, detailOmitted: false, omittedTasks: 3, omittedChoices: 0});
+assert.deepEqual(logic.reportCut(null), {truncated: false, detailOmitted: false, omittedTasks: 0, omittedChoices: 0});
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("logic.js test failed: %v\n%s", err, out)
+	}
+}
+
+func TestTaskReportIsWired(t *testing.T) {
+	report := readFrontend(t, "app/views/report.js")
+	for _, want := range []string{"/report`)", "GoWorkerLogic.reportCut(", `t("report.truncated")`, "details.open"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report.js lacks %s", want)
+		}
+	}
+	if !strings.Contains(readFrontend(t, "app/views/task.js"), "syncTaskReport(task)") {
+		t.Error("task detail does not keep the report in step")
+	}
+	index := readFrontend(t, "index.html")
+	if !strings.Contains(index, `id="task-report"`) || !strings.Contains(index, `src="./app/views/report.js"`) {
+		t.Error("index.html lacks the report section or its script")
+	}
+}
