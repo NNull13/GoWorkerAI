@@ -189,6 +189,8 @@ function renderAlerts(alerts) {
       text = t("cockpit.alert.provider", { id: alert.params.id, time });
     } else if (alert.kind === "stuck") {
       text = t("cockpit.alert.stuck", { ...alert.params, elapsed: spanText(alert.elapsedMs), budget: spanText(alert.budgetMs) });
+    } else if (alert.kind === "budget" && alert.resumeAt) {
+      text = t("cockpit.alert.budget_until", { ...alert.params, time: formatDate(alert.resumeAt) });
     } else {
       text = t(`cockpit.alert.${alert.kind}`, alert.params);
     }
@@ -209,6 +211,8 @@ function renderAlerts(alerts) {
       open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: alert.taskId }));
       open.onclick = () => openCockpitTask(alert.taskId);
       item.append(open);
+    }
+    if (!alert.grouped) {
       for (const action of alert.actions ?? []) item.append(alertActionButton(alert, action));
     }
     list.append(item);
@@ -394,7 +398,7 @@ function renderAutonomyLog(tasks) {
     const item = element("li", `cockpit-log-row tone-${entry.tone}`);
     const body = element("div", "cockpit-log-body");
     body.append(timestamp(entry.at), element("strong", "", GoWorkerLogic.autonomyText(entry, t)));
-    for (const fact of entry.facts) body.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t)));
+    for (const fact of entry.facts) body.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t, formatDate)));
     item.append(body);
     if (known.has(entry.taskId)) {
       const open = element("button", "action-button", entry.taskId);
@@ -431,7 +435,7 @@ function renderCockpit() {
   const workflows = currentSnapshot.workflows ?? {};
   const lanes = GoWorkerLogic.cockpitLanes({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now });
   const gauges = GoWorkerLogic.providerGauges({ report: currentProviders, members: currentMembers, profiles: currentConfig?.profiles, nowMs: now });
-  const autonomy = GoWorkerLogic.autonomyPause(currentSnapshot.hub, autonomyPauseEvent);
+  const autonomy = currentSnapshot.hub.autonomy_paused;
   renderAutonomyChip(autonomy);
   renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes, autonomy }));
   renderIntake(GoWorkerLogic.intake({ tasks, eventsByTask: taskEvents, nowMs: now, windowMs: cockpitWindowHours * 3600000 }));

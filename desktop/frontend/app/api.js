@@ -171,7 +171,6 @@ async function watchFeed() {
         after = event.seq;
         if (stateKinds.has(event.kind)) refresh = true;
         if (event.kind === "config_published") configPublished = true;
-        if (event.kind === "autonomy_paused" || event.kind === "autonomy_resumed") autonomyPauseEvent = event;
         if (GoWorkerLogic.isAutonomyEvent(event.kind)) {
           autonomyEvents.push(event);
           if (autonomyEvents.length > maxAutonomyEvents) autonomyEvents.shift();

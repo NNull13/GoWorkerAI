@@ -58,6 +58,7 @@ var inboxEvents = map[string]bool{
 	"approval_approved": true, "approval_rejected": true, "approval_expired": true,
 	"approval_cancelled": true, "approval_superseded": true, "approval_changes_requested": true,
 	"coordinator_woken": true, "coordinator_budget_spent": true,
+	"autonomy_paused": true, "autonomy_resumed": true,
 }
 
 // Notifications turns daemon events into notices and keeps the app badge at
@@ -123,6 +124,7 @@ func (n *Notifications) Observe(ctx context.Context, events []client.Event) {
 	refresh := n.badge < 0
 	for _, event := range events {
 		if event.TaskID == nil {
+			refresh = refresh || (inboxEvents[event.Kind] && !event.At.Before(n.start))
 			continue
 		}
 		if event.Kind == "running" {
@@ -210,7 +212,7 @@ var noticeText = map[string]map[string]string{
 		"pause.retry_window":   "the provider is busy and the task will retry later",
 		"pause.login_required": "log in to the provider, then resume",
 		"pause.config_changed": "its permissions changed, so continue or cancel it",
-		"pause.budget":         "the autonomy budget is spent",
+		"pause.budget":         "a daily budget is spent and it resumes on its own",
 		"pause.other":          "paused",
 	},
 	"es": {
@@ -227,7 +229,7 @@ var noticeText = map[string]map[string]string{
 		"pause.retry_window":   "el proveedor está ocupado y la tarea reintentará más tarde",
 		"pause.login_required": "inicia sesión en el proveedor y luego reanuda",
 		"pause.config_changed": "cambiaron sus permisos, así que continúala o cancélala",
-		"pause.budget":         "se agotó el presupuesto de autonomía",
+		"pause.budget":         "se agotó un presupuesto diario y se reanuda sola",
 		"pause.other":          "en pausa",
 	},
 }

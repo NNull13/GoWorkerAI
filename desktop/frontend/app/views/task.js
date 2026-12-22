@@ -153,13 +153,14 @@ function renderStopBanner(task) {
   node.hidden = false;
   node.className = `task-stop-banner tone-${banner.tone}`;
 
-  if (banner.kind === "paused") {
+  if (banner.kind === "paused" || banner.kind === "paused_budget") {
+    const budget = banner.kind === "paused_budget";
     const main = element("div", "stop-banner-main");
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "stop-banner-copy");
     if (banner.resumeAt) {
-      const [before, after] = t("task.banner.paused", { time: "\0" }).split("\0");
+      const [before, after] = t(budget ? "task.banner.paused_budget" : "task.banner.paused", { time: "\0" }).split("\0");
       copy.append(before ?? "", timestamp(banner.resumeAt), after ?? "");
       const countdown = element("span", "stop-banner-countdown numeric", formatCountdownText(banner.countdown));
       countdown.id = "task-quota-countdown";
@@ -167,7 +168,7 @@ function renderStopBanner(task) {
       startQuotaCountdown(banner.resumeAt);
     } else {
       stopQuotaCountdown();
-      copy.textContent = t("task.banner.paused_unknown");
+      copy.textContent = t(budget ? "task.banner.paused_budget_unknown" : "task.banner.paused_unknown");
     }
     main.append(dot, copy);
     node.append(main);

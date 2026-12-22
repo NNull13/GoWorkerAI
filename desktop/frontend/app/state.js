@@ -80,10 +80,9 @@ const openTaskInputs = new Set();
 let currentProviders = null;
 let currentMembers = null;
 let currentInbox = null;
-// The automatic decisions the feed has shown, oldest first, and the latest autonomy pause or resume.
+// The automatic decisions the feed has shown, oldest first.
 const autonomyEvents = [];
 const maxAutonomyEvents = 100;
-let autonomyPauseEvent = null;
 let cockpitLoadedAt = 0;
 let cockpitWindowHours = 6;
 let cockpitTimer = null;

@@ -1913,7 +1913,7 @@ const catalog = vm.createContext({document: {addEventListener() {}}});
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), catalog);
 const words = (lang, entry) => {
   vm.runInContext("language = " + JSON.stringify(lang), catalog);
-  return logic.autonomyText(entry, vm.runInContext("t", catalog));
+  return logic.autonomyText(entry, vm.runInContext("t", catalog), (iso) => "on " + iso.slice(0, 10));
 };
 const row = (lang, kind, data, task_id = "t_1") => {
   const entry = logic.autonomyEntry({seq: 1, at: "2026-12-22T10:00:00Z", kind, task_id, data});
@@ -1942,10 +1942,15 @@ const cases = [
     ["El disparador nightly no inició una tarea", "Tiene demasiadas tareas abiertas; queda en espera."]],
   ["trigger_error", {trigger_id: "nightly", reason: "source polling failed"},
     ["Trigger nightly failed", "source polling failed"], ["El disparador nightly falló", "source polling failed"]],
-  ["budget_exhausted", {scope: "tasks_per_day", limit: 40, used: 40},
-    ["Budget spent: daily tasks", "40 of 40 used"], ["Presupuesto agotado: tareas diarias", "40 de 40 usados"]],
-  ["rail_blocked_admission", {reason: "project is frozen"},
-    ["The rails blocked new work", "project is frozen"], ["Las reglas bloquearon un trabajo nuevo", "project is frozen"]],
+  ["budget_exhausted", {scope: "tasks_per_day", level: "project/repo", limit: 40, used: 40, resume_at: "2026-12-23T00:00:00Z"},
+    ["Budget spent: daily tasks", "40 of 40 used", "Limit of project repo", "Resumes on 2026-12-23"],
+    ["Presupuesto agotado: tareas diarias", "40 de 40 usados", "Límite del proyecto repo", "Se reanuda el on 2026-12-23"]],
+  ["rail_blocked_admission", {reason: "paths_deny", detail: "rails block it", facts: ["block paths.deny: .env matches .env"], trigger_id: "issues", item: "42"},
+    ["The rails blocked new work", "Trigger issues, item 42", "It declares a forbidden path.", "Blocked · forbidden path: .env matches .env"],
+    ["Las reglas bloquearon un trabajo nuevo", "Disparador issues, elemento 42", "Declara una ruta prohibida.", "Bloquea · ruta prohibida: .env coincide con .env"]],
+  ["rail_blocked_admission", {reason: "frozen", detail: "project is frozen", workflow: "fix", project: "repo"},
+    ["The rails blocked new work", "fix on repo", "frozen", "project is frozen"],
+    ["Las reglas bloquearon un trabajo nuevo", "fix en repo", "frozen", "project is frozen"]],
   ["autonomy_paused", {by: "operator", why: "release"}, ["Autonomy paused by you", "release"], ["Autonomía pausada por ti", "release"]],
   ["autonomy_resumed", {}, ["Autonomy resumed by you"], ["Autonomía reanudada por ti"]],
 ];
@@ -1962,10 +1967,32 @@ assert.equal(logic.autonomyEntry({kind: "trigger_fired", data: {}}), null);
 const fact = (text) => words("es", logic.factEntry(text));
 assert.equal(fact("require paths.require_approval: ci/a.yml matches ci/**"), "Requiere una persona · ruta protegida: ci/a.yml coincide con ci/**");
 assert.equal(fact("elevated dependencies: go.mod"), "Más riesgo · cambian las dependencias: go.mod");
-assert.equal(fact('the judge verdict is "changes"'), "El veredicto del juez es changes, no aprobar.");
-assert.equal(fact("the judge asks for a person: touches auth"), "El juez pide una persona: touches auth");
-assert.equal(fact("no check passed on the reviewed workspace"), "Ninguna comprobación pasó sobre el trabajo revisado.");
-assert.equal(fact("something new"), "something new");
+
+// Reasons are worded by their code; without a known one the daemon's text stays.
+const why = (lang, reason, code) => words(lang, logic.riskEntries({reasons: [reason], codes: code ? [code] : undefined})[0]);
+const reasons = [
+  ["rail_blocked", "block secrets: private key in a.go", "Bloquea · secreto en el cambio: private key en a.go"],
+  ["rails_require", "require paths.require_approval: ci/a.yml matches ci/**", "Requiere una persona · ruta protegida: ci/a.yml coincide con ci/**"],
+  ["elevated_risk", "elevated dependencies: go.mod", "Más riesgo · cambian las dependencias: go.mod"],
+  ["judge_needs_human", "any sentence", "El juez pide una persona."],
+  ["judge_needs_human", "any sentence: touches auth", "El juez pide una persona: touches auth"],
+  ["judge_verdict", 'any sentence "changes"', "El veredicto del juez es changes, no aprobar."],
+  ["judge_verdict", "any sentence", "El juez no dio veredicto."],
+  ["policy_always", "any", "La política siempre pide una persona."],
+  ["check_not_passed", "any", "Ninguna comprobación pasó sobre el trabajo revisado."],
+  ["unconfined", "any", "No hay juez y la ejecución no estaba confinada."],
+  ["autonomy_paused", "any", "La autonomía está en pausa, así que decide una persona."],
+  ["new_code", "the daemon says so", "the daemon says so"],
+  [undefined, "the judge asks for a person", "the judge asks for a person"],
+];
+for (const [code, reason, es] of reasons) assert.equal(why("es", reason, code), es, code);
+
+// A budget pause resumes by itself: it is not waiting for the operator.
+const paused = {status: "paused", reason: "budget", resume_at: "2026-12-23T00:00:00Z"};
+assert.equal(logic.taskStatus(paused), "paused_budget");
+assert.equal(logic.taskStopBanner(paused, 0).kind, "paused_budget");
+assert.equal(logic.taskStopBanner(paused, 0).resumeAt, "2026-12-23T00:00:00Z");
+assert.equal(logic.groupTasks([paused]).attention.length, 0);
 
 const now = Date.parse("2026-12-22T12:00:00Z");
 const task = (id, extra) => ({id, inputs: {summary: "Work " + id}, ...extra});
@@ -1982,26 +2009,23 @@ assert.deepEqual(taken.groups.map((g) => [g.kind, g.name, g.count, g.latest.map(
 ]);
 assert.equal(taken.groups[0].latest[0].title, "Work t_1");
 
-const approval = (reason, reasons) => ({kind: "approval", task_id: "t_1", reason, risk: {reasons}, next_actions: []});
+const approval = (reason, code, text) => ({kind: "approval", task_id: "t_1", reason, risk: {reasons: [text], codes: [code]}, next_actions: []});
 const inbox = {items: [
-  approval("rail_blocked", ["block paths.deny: .env matches .env"]),
-  approval("", ["the judge asks for a person"]),
-  approval("", ["the approval policy is always"]),
-  {kind: "paused", task_id: "t_2", reason: "budget", next_actions: []},
+  approval("rail_blocked", "rail_blocked", "block paths.deny: .env matches .env"),
+  approval("", "judge_needs_human", "any sentence"),
+  approval("", "policy_always", "any"),
+  {kind: "budget", task_id: "t_2", reason: "", resume_at: "2026-12-23T00:00:00Z", next_actions: ["goworker cancel t_2"]},
   {kind: "mystery", task_id: "t_3", next_actions: []},
 ]};
 const alerts = logic.cockpitAlerts({inbox, tasks: [], autonomy: {by: "operator", why: "release"}});
 assert.deepEqual(alerts.map((a) => a.kind), ["autonomy_paused", "rail_blocked", "needs_human", "approval", "budget", "other"]);
 assert.equal(alerts[0].reason, "release");
 assert.equal(alerts[1].reason, "");
+assert.deepEqual([alerts[4].resumeAt, alerts[4].actions.map((x) => x.kind)], ["2026-12-23T00:00:00Z", ["cancel"]]);
 assert.equal(words("en", alerts[1].facts[0]), "Blocked · forbidden path: .env matches .env");
-// The daemon's own item is not repeated.
-assert.deepEqual(logic.cockpitAlerts({inbox: {items: [{kind: "autonomy_paused", next_actions: []}]}, autonomy: {}}).map((a) => a.kind), ["autonomy_paused"]);
-
-assert.equal(logic.autonomyPause({}, null), null);
-assert.deepEqual(logic.autonomyPause({autonomy_paused: {by: "operator"}}, null), {by: "operator"});
-assert.deepEqual(logic.autonomyPause({}, {kind: "autonomy_paused", data: {by: "operator", why: "x"}}), {by: "operator", why: "x"});
-assert.equal(logic.autonomyPause({}, {kind: "autonomy_resumed"}), null);
+// The daemon's own item has no task, is not repeated, and offers its command.
+const own = logic.cockpitAlerts({inbox: {items: [{kind: "autonomy_paused", task_id: "", reason: "release", next_actions: ["goworker autonomy resume"]}]}, autonomy: {by: "operator"}});
+assert.deepEqual(own.map((x) => [x.kind, x.taskId, x.reason, x.actions.map((y) => y.kind)]), [["autonomy_paused", "", "release", ["copy"]]]);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

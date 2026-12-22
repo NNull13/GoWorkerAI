@@ -167,6 +167,17 @@ func TestBadgeFollowsInbox(t *testing.T) {
 	}
 }
 
+func TestAutonomyPauseUpdatesBadge(t *testing.T) {
+	t.Parallel()
+	notes, api, out := newTestNotifications()
+	notes.Observe(t.Context(), nil)
+	api.inbox = 1
+	notes.Observe(t.Context(), []client.Event{{Kind: "autonomy_paused", At: noticeStart.Add(time.Second)}})
+	if got := out.badges[len(out.badges)-1]; got != 1 {
+		t.Fatalf("badges = %v", out.badges)
+	}
+}
+
 func TestNotifySettingsRoute(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

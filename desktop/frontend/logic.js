@@ -431,12 +431,13 @@
 
   // taskStatus is the status to show. A paused task that waits for the
   // operator (a login or a repin) shows that instead of a usage limit.
-  const operatorPauses = new Set(["login_required", "config_changed", "budget"]);
+  const operatorPauses = new Set(["login_required", "config_changed"]);
   function waitsForOperator(task) {
     return task?.status === "paused" && operatorPauses.has(task.reason);
   }
   function taskStatus(task) {
-    return waitsForOperator(task) ? `paused_${task.reason}` : task?.status;
+    const budget = task?.status === "paused" && task.reason === "budget";
+    return waitsForOperator(task) || budget ? `paused_${task.reason}` : task?.status;
   }
 
   function taskStopBanner(task, nowMs = Date.now()) {
@@ -446,11 +447,10 @@
       case "paused_login_required":
         return { kind: taskStatus(task), tone: "amber" };
       case "paused_budget":
-        return { kind: taskStatus(task), tone: "amber", reason: "budget" };
       case "paused": {
         const validResume = Boolean(task.resume_at) && Number.isFinite(new Date(task.resume_at).getTime());
         return {
-          kind: "paused",
+          kind: taskStatus(task),
           tone: "amber",
           resumeAt: validResume ? String(task.resume_at) : null,
           countdown: validResume ? quotaCountdown(task.resume_at, nowMs) : null,
@@ -1700,14 +1700,14 @@
 
   // An entry is {key, params} naming a catalog text, or {text} shown as written. A param
   // may itself be an entry, so words inside a sentence are translated too.
-  function autonomyText(entry, translate) {
+  function autonomyText(entry, translate, formatDate = String) {
     if (entry.text !== undefined) return entry.text;
+    if (entry.date !== undefined) return formatDate(entry.date);
     const params = Object.fromEntries(Object.entries(entry.params ?? {})
-      .map(([name, value]) => [name, typeof value === "object" && value !== null ? autonomyText(value, translate) : value]));
+      .map(([name, value]) => [name, typeof value === "object" && value !== null ? autonomyText(value, translate, formatDate) : value]));
     return translate(entry.key, params);
   }
 
-  const JUDGE_ASKS = "the judge asks for a person";
   const RISK_LEVELS = { block: "autonomy.level.block", require: "autonomy.level.require", elevated: "autonomy.level.elevated" };
   const RISK_RULES = {
     "paths.deny": "autonomy.rule.paths_deny",
@@ -1727,12 +1727,6 @@
     [/^(.+) matches (.+)$/, "autonomy.detail.matches", ["path", "pattern"]],
     [/^(.+) in (.+)$/, "autonomy.detail.in", ["what", "path"]],
   ];
-  const GATE_REASONS = {
-    "the approval policy is always": "autonomy.why.always",
-    "no check passed on the reviewed workspace": "autonomy.why.no_check",
-    "no judge, and the run was not confined": "autonomy.why.unconfined",
-  };
-
   function riskDetail(text) {
     for (const [pattern, key, names] of RISK_DETAILS) {
       const found = pattern.exec(text);
@@ -1741,18 +1735,42 @@
     return { text };
   }
 
-  // factEntry puts one of the risk gate's facts or reasons into words; an unknown one is shown as written.
+  // factEntry puts one rail fact ("block secrets: …") into words; anything else is shown as written.
   function factEntry(fact) {
     const text = String(fact ?? "");
-    if (Object.hasOwn(GATE_REASONS, text)) return { key: GATE_REASONS[text] };
-    if (text === JUDGE_ASKS) return { key: "autonomy.why.judge_asks" };
-    if (text.startsWith(`${JUDGE_ASKS}: `)) return { key: "autonomy.why.judge_asks_because", params: { reasons: text.slice(JUDGE_ASKS.length + 2) } };
-    const verdict = /^the judge verdict is (.+)$/.exec(text);
-    if (verdict) return { key: "autonomy.why.verdict", params: { verdict: verdict[1].replace(/^"|"$/g, "") } };
     const [, level, rule, detail] = /^(block|require|elevated) ([a-z_.]+)(?:: (.*))?$/s.exec(text) ?? [];
     if (!level || !Object.hasOwn(RISK_RULES, rule)) return { text };
     const params = { level: { key: RISK_LEVELS[level] }, rule: { key: RISK_RULES[rule] } };
     return detail ? { key: "autonomy.fact", params: { ...params, detail: riskDetail(detail) } } : { key: "autonomy.fact_short", params };
+  }
+
+  // One wording per reason code of the risk gate. The daemon's text supplies the
+  // details: the rail fact, the judge's own words after the colon, or the quoted verdict.
+  const REASON_CODES = {
+    rail_blocked: factEntry,
+    rails_require: factEntry,
+    elevated_risk: factEntry,
+    judge_needs_human: (text) => {
+      const colon = text.indexOf(": ");
+      return colon < 0 ? { key: "autonomy.why.judge_asks" } : { key: "autonomy.why.judge_asks_because", params: { reasons: text.slice(colon + 2) } };
+    },
+    judge_verdict: (text) => {
+      const verdict = /"(.*)"/s.exec(text);
+      return verdict ? { key: "autonomy.why.verdict", params: { verdict: verdict[1] } } : { key: "autonomy.why.no_verdict" };
+    },
+    policy_always: () => ({ key: "autonomy.why.always" }),
+    check_not_passed: () => ({ key: "autonomy.why.no_check" }),
+    unconfined: () => ({ key: "autonomy.why.unconfined" }),
+    autonomy_paused: () => ({ key: "autonomy.why.paused" }),
+  };
+
+  // riskEntries words why an approval needs a person. A reason without a known code
+  // is shown as the daemon wrote it.
+  function riskEntries(risk) {
+    return (risk?.reasons ?? []).map((reason, i) => {
+      const code = risk.codes?.[i];
+      return Object.hasOwn(REASON_CODES, code) ? REASON_CODES[code](String(reason)) : { text: String(reason) };
+    });
   }
 
   const BUDGET_SCOPES = {
@@ -1770,6 +1788,12 @@
     "catch_up: once": "autonomy.skip.catch_up",
     "schedule changed": "autonomy.skip.schedule_changed",
   };
+
+  function budgetLevel(level) {
+    const [, kind, id] = /^(project|workflow)\/(.+)$/.exec(level) ?? [];
+    if (kind) return { key: kind === "project" ? "autonomy.level_of.project" : "autonomy.level_of.workflow", params: { id } };
+    return level === "all" ? { key: "autonomy.level_of.all" } : { text: level };
+  }
 
   // who names an actor; the daemon calls the person at the desktop "operator".
   function who(actor) {
@@ -1819,12 +1843,23 @@
     budget_exhausted: (d) => ({
       key: "autonomy.log.budget", tone: "amber",
       params: { scope: Object.hasOwn(BUDGET_SCOPES, d.scope) ? { key: BUDGET_SCOPES[d.scope] } : d.scope ?? "—" },
-      facts: [{ key: "autonomy.used", params: { used: d.used ?? "—", limit: d.limit ?? "—" } }],
+      facts: [
+        { key: "autonomy.used", params: { used: d.used ?? "—", limit: d.limit ?? "—" } },
+        ...(d.level ? [budgetLevel(d.level)] : []),
+        ...(d.resume_at ? [{ key: "autonomy.resumes", params: { time: { date: d.resume_at } } }] : []),
+      ],
     }),
-    rail_blocked_admission: (d) => ({
-      key: "autonomy.log.admission_blocked", tone: "red",
-      facts: [...textFacts(d.reason, d.detail), ...(d.facts ?? []).map(factEntry)],
-    }),
+    rail_blocked_admission: (d) => {
+      const known = d.reason === "paths_deny";
+      const source = d.trigger_id ? { key: "autonomy.admission.trigger", params: { name: d.trigger_id, item: d.item ?? "—" } }
+        : d.workflow ? { key: "autonomy.admission.workflow", params: { workflow: d.workflow, project: d.project ?? "—" } } : null;
+      // The detail sentence repeats the facts, so it only stands in when there are none.
+      const facts = d.facts?.length ? d.facts.map(factEntry) : textFacts(d.detail);
+      return {
+        key: "autonomy.log.admission_blocked", tone: "red",
+        facts: [...(source ? [source] : []), ...(known ? [{ key: "autonomy.admission.paths_deny" }] : textFacts(d.reason)), ...facts],
+      };
+    },
     autonomy_paused: (d) => ({ key: "autonomy.log.paused", params: { who: who(d.by) }, tone: "amber", facts: textFacts(d.why) }),
     autonomy_resumed: (d) => ({ key: "autonomy.log.resumed", params: { who: who(d.by) }, facts: [] }),
   };
@@ -1839,13 +1874,6 @@
     if (!isAutonomyEvent(event.kind)) return null;
     const data = event.data ?? {};
     return { tone: "neutral", params: {}, ...AUTONOMY_KINDS[event.kind](data), seq: event.seq, at: event.at, taskId: event.task_id ?? data.task_id ?? null };
-  }
-
-  // autonomyPause is who paused autonomy and why, or null. The hub status says so; a daemon
-  // that does not report it there still records the pause and resume events.
-  function autonomyPause(hub, lastEvent) {
-    if (hub?.autonomy_paused) return hub.autonomy_paused;
-    return lastEvent?.kind === "autonomy_paused" ? { by: lastEvent.data?.by, why: lastEvent.data?.why } : null;
   }
 
   // intake says what started work inside the window: you, each trigger, each coordinator
@@ -2353,7 +2381,7 @@
   // for one, or the plain review the policy calls for.
   function approvalKind(item) {
     if (item.reason === "rail_blocked") return "rail_blocked";
-    if (item.risk?.reasons?.some((reason) => reason.startsWith(JUDGE_ASKS))) return "needs_human";
+    if (item.risk?.codes?.includes("judge_needs_human")) return "needs_human";
     return "approval";
   }
 
@@ -2385,7 +2413,7 @@
       alerts.push({
         kind, tone: kind === "failed" || kind === "interrupted" || kind === "rail_blocked" ? "red" : "amber", taskId: item.task_id,
         params: { id: item.task_id, title }, reason: item.reason && !coded ? firstLine(item.reason, 160) : "",
-        facts: (item.risk?.reasons ?? []).map(factEntry),
+        facts: riskEntries(item.risk), resumeAt: item.resume_at,
         actions: alertActions(item),
       });
     }
@@ -2574,9 +2602,9 @@
     cockpitAlerts,
     autonomyText,
     factEntry,
+    riskEntries,
     isAutonomyEvent,
     autonomyEntry,
-    autonomyPause,
     intake,
     authorityChangeItems,
     taskTitle,
