@@ -42,6 +42,8 @@ func TestProbeFixtures(t *testing.T) {
 		{"codex", `case "$*" in --version) echo 'codex-cli 1.2.3';; 'login status') exit 0;; *) exit 9;; esac`, AuthSignedIn, true},
 		{"codex", `case "$*" in --version) echo 'codex-cli 1.2.3';; 'login status') exit 1;; *) exit 9;; esac`, AuthSignedOut, true},
 		{"codex", `exit 3`, AuthUnknown, false},
+		// A sign-in check that dies keeps the version that was already read.
+		{"codex", `case "$*" in --version) echo 'codex-cli 1.2.3';; *) kill -KILL $$;; esac`, AuthUnknown, true},
 		{"claude", `case "$*" in --version) echo '1.2.3 (Claude Code)';; 'auth status --json') echo '{"loggedIn":true,"email":"person@example.com","token":"secret-token-value"}';; *) exit 9;; esac`, AuthSignedIn, true},
 		{"claude", `echo '{"loggedIn":false}'; exit 1`, AuthSignedOut, false},
 		{"claude", `echo '{"loggedIn":null}'`, AuthUnknown, false},
@@ -85,12 +87,18 @@ func TestProbeTimeout(t *testing.T) {
 
 func TestProbeProcessTimeout(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cli")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 1.2.3'; else sleep 30; fi\n"), 0700); err != nil {
+	// Every invocation blocks until the probe kills it, so the outcome does not
+	// depend on how fast the machine starts the process.
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	got := (probeRunner{timeout: 5 * time.Second}).probe(context.Background(), path, "codex")
-	if got.Auth != AuthUnknown || got.Version == nil || *got.Version != "1.2.3" {
-		t.Fatalf("got %+v", got)
+	for _, provider := range []string{"codex", "claude", "antigravity"} {
+		t.Run(provider, func(t *testing.T) {
+			got := (probeRunner{timeout: 50 * time.Millisecond}).probe(context.Background(), path, provider)
+			if !got.Installed || got.Auth != AuthUnknown || got.Version != nil {
+				t.Fatalf("got %+v", got)
+			}
+		})
 	}
 }
 
