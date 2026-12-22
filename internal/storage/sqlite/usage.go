@@ -64,10 +64,10 @@ func insertStepUsage(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64,
 	return err
 }
 
-// UsageSince returns usage aggregated per (task, attempt_no, profile, provider)
+// UsageSince returns usage aggregated per (task, attempt_no, member, profile, provider)
 // for rows that started at or after since, oldest first. Unknown counts stay nil.
 func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.AttemptUsage, error) {
-	rows, err := s.readDB.QueryContext(ctx, `SELECT u.task_id, a.attempt_no, u.profile, u.provider,
+	rows, err := s.readDB.QueryContext(ctx, `SELECT u.task_id, a.attempt_no, u.member, u.profile, u.provider,
 		MIN(u.started_at) AS started_at,
 		SUM(u.duration_ms) AS duration_ms,
 		CASE WHEN COUNT(u.tokens_in) > 0 THEN SUM(u.tokens_in) ELSE NULL END,
@@ -78,8 +78,8 @@ func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.Atte
 		FROM step_usage u
 		JOIN attempts a ON a.id = u.attempt_id
 		WHERE u.started_at >= ?
-		GROUP BY u.task_id, a.attempt_no, u.profile, u.provider
-		ORDER BY started_at, u.task_id, a.attempt_no, u.profile, u.provider`, since.UTC().UnixMilli())
+		GROUP BY u.task_id, a.attempt_no, u.member, u.profile, u.provider
+		ORDER BY started_at, u.task_id, a.attempt_no, u.member, u.profile, u.provider`, since.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (s *Store) UsageSince(ctx context.Context, since time.Time) ([]storage.Atte
 		var taskNum int64
 		var started, duration int64
 		var in, outTokens, cached, reasoning, cost sql.NullInt64
-		if err := rows.Scan(&taskNum, &u.Attempt, &u.Profile, &u.Provider, &started, &duration,
+		if err := rows.Scan(&taskNum, &u.Attempt, &u.Member, &u.Profile, &u.Provider, &started, &duration,
 			&in, &outTokens, &cached, &reasoning, &cost); err != nil {
 			return nil, err
 		}

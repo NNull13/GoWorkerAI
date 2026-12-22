@@ -743,3 +743,53 @@ func TestTaskDetailCarriesStepsAndResumeAt(t *testing.T) {
 		t.Fatalf("missing task = %d %s", w.Code, w.Body)
 	}
 }
+
+func TestTaskEventsAndInboxRoutes(t *testing.T) {
+	mux := stubMux(&recorder{})
+	mux.HandleFunc("GET /inbox", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, client.Inbox{Items: []client.InboxItem{
+			{Kind: client.InboxFailure, TaskID: "t_3", Status: client.TaskFailed, Reason: "boom", NextActions: []string{"goworker resubmit t_3"}},
+		}})
+	})
+	dir := stubDaemon(t, mux)
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	h := newTestHandler(t, NewClientBackend(daemonClient, dir, ""))
+	tests := []struct {
+		name, path, want string
+	}{
+		{"task events", "/tasks/t_7/events", `"for":"t_7"`},
+		{"inbox", "/inbox", `"next_actions":["goworker resubmit t_3"]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.path, http.NoBody))
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tt.want) {
+				t.Fatalf("GET %s = %d %s, want %s", tt.path, w.Code, w.Body, tt.want)
+			}
+		})
+	}
+}
+
+func TestSnapshotMarksResubmittedFailuresSuperseded(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, []client.Task{
+			{ID: "t_1", Seq: 1, Status: client.TaskFailed, Workflow: "w", Project: "p", Inputs: json.RawMessage(`{"a":1}`)},
+			{ID: "t_2", Seq: 2, Status: client.TaskQueued, Workflow: "w", Project: "p", Inputs: json.RawMessage(`{"a": 1}`)},
+		})
+	})
+	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, []client.Approval{}) })
+	mux.HandleFunc("GET /hub", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, client.HubStatus{}) })
+	dir := stubDaemon(t, mux)
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	snap, err := NewClientBackend(daemonClient, dir, "").Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Tasks[0].Superseded || snap.Tasks[1].Superseded {
+		t.Fatalf("superseded flags = %v %v, want true false", snap.Tasks[0].Superseded, snap.Tasks[1].Superseded)
+	}
+}

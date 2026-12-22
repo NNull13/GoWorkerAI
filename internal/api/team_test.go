@@ -262,3 +262,39 @@ workflows:
 		t.Fatalf("agent team order = %v", raw.Members)
 	}
 }
+
+func TestSumTeamUsagePerMember(t *testing.T) {
+	t.Parallel()
+	n := func(v int64) *int64 { return &v }
+	report := hub.UsageReport{Attempts: []storage.AttemptUsage{
+		{Member: "implementer-claude", Profile: "claude", TokensIn: n(100), TokensOut: n(10)},
+		{Member: "frontend", Profile: "claude", TokensIn: n(5), TokensOut: n(1)},
+		{Member: "implementer-claude", Profile: "claude", TokensIn: n(50)},
+		{Profile: "claude", TokensIn: n(999)},
+		{Profile: "solo", TokensIn: n(7)},
+		{Profile: "none", TokensIn: n(3)},
+	}}
+	profileOf := map[string]string{"implementer-claude": "claude", "frontend": "claude", "reviewer": "solo"}
+	got := sumTeamUsage(report, profileOf)
+	tests := []struct {
+		member  string
+		wantIn  int64
+		wantOut int64
+	}{
+		{"implementer-claude", 150, 10},
+		{"frontend", 5, 1},
+		{"reviewer", 7, 0},
+	}
+	for _, tt := range tests {
+		usage := got[tt.member]
+		if usage.TokensIn == nil || *usage.TokensIn != tt.wantIn {
+			t.Errorf("%s tokens in = %v, want %d", tt.member, usage.TokensIn, tt.wantIn)
+		}
+		if tt.wantOut == 0 && usage.TokensOut != nil || tt.wantOut != 0 && (usage.TokensOut == nil || *usage.TokensOut != tt.wantOut) {
+			t.Errorf("%s tokens out = %v, want %d", tt.member, usage.TokensOut, tt.wantOut)
+		}
+	}
+	if len(got) != 3 {
+		t.Errorf("members with usage = %d, want 3", len(got))
+	}
+}

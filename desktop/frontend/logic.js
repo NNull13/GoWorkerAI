@@ -30,6 +30,33 @@
     return null;
   }
 
+  // isClosed is true for a failure the operator marked handled or that a newer
+  // identical task replaced; it no longer needs attention.
+  function isClosed(task) {
+    return task?.handled === true || task?.superseded === true;
+  }
+
+  // mergeEvents joins two lists of one task's events by sequence number, oldest first.
+  function mergeEvents(current, loaded) {
+    const bySeq = new Map();
+    for (const event of [...(loaded ?? []), ...(current ?? [])]) bySeq.set(event.seq, event);
+    return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  }
+
+  // pruneEvents bounds the events kept in memory for one task. It drops the oldest
+  // droppable events (transcript lines) first, so state changes the cockpit reads stay.
+  function pruneEvents(events, limit, droppable) {
+    let extra = events.length - limit;
+    if (extra <= 0) return events;
+    return events.filter((event) => {
+      if (extra > 0 && droppable.has(event.kind)) {
+        extra--;
+        return false;
+      }
+      return true;
+    });
+  }
+
   // boardColumns sorts tasks into the Work board's five columns. They match the
   // Cockpit counts: queued and ready wait to start; running, cancelling and paused
   // by quota are in progress, and so is a coordinator waiting for its subtasks; an
@@ -42,7 +69,7 @@
       const column = ["queued", "ready"].includes(task.status) ? "queued"
         : ["running", "cancelling", "paused_quota", "waiting"].includes(task.status) && !budgetSpent ? "working"
         : task.status === "awaiting_approval" || budgetSpent ? "waiting"
-        : task.status === "succeeded" || task.handled === true ? "done" : "problems";
+        : task.status === "succeeded" || isClosed(task) ? "done" : "problems";
       columns[column].push(task);
     }
     const oldest = (a, b) => (a.seq ?? 0) - (b.seq ?? 0);
@@ -55,18 +82,56 @@
     return columns;
   }
 
-  function stepProgress(steps, stepIndex, status) {
+  // stepProgress lists the steps of a workflow for the task strip. An agent step
+  // with a check is one entry, since the check belongs to it; index is the entry's
+  // first position in the daemon's step counter, which counts the check on its own.
+  // owners maps a step id to the member who worked it, when known.
+  function stepProgress(steps, stepIndex, status, owners = {}) {
     if (!Array.isArray(steps) || !Number.isInteger(stepIndex) || stepIndex < 0) return [];
-    steps = steps.flatMap((step) => step.type === "agent" && step.check === true
-      ? [step, {id: `${step.id}.check`, type: "check"}] : [step]);
+    const expanded = steps.reduce((total, step) => total + (step.type === "agent" && step.check === true ? 2 : 1), 0);
     // A finished task points one past its last step.
-    if (stepIndex >= steps.length && !(status === "succeeded" && stepIndex === steps.length)) return [];
-    return steps.map((step, index) => ({
-      id: step.id, type: step.type,
-      state: status === "succeeded" || index < stepIndex ? "done"
-        : index === stepIndex && ["failed", "interrupted"].includes(status) ? "failed"
-        : index === stepIndex && !["cancelled"].includes(status) ? "current" : "pending",
-    }));
+    if (stepIndex >= expanded && !(status === "succeeded" && stepIndex === expanded)) return [];
+    const stateAt = (position) => status === "succeeded" || position < stepIndex ? "done"
+      : position === stepIndex && ["failed", "interrupted"].includes(status) ? "failed"
+      : position === stepIndex && status !== "cancelled" ? "current" : "pending";
+    let position = 0;
+    return steps.map((step) => {
+      const check = step.type === "agent" && step.check === true;
+      const states = [stateAt(position), ...(check ? [stateAt(position + 1)] : [])];
+      const entry = {
+        id: step.id, type: step.type, check, index: position,
+        state: states.includes("failed") ? "failed" : states.includes("current") ? "current"
+          : states.every((state) => state === "done") ? "done" : "pending",
+      };
+      if (step.type === "agent" && owners[step.id]) entry.member = owners[step.id];
+      position += check ? 2 : 1;
+      return entry;
+    });
+  }
+
+  // stepPosition says which entry of the task strip a step counter value falls in,
+  // counting an agent step and its check as one. n is null when the task is past its last step.
+  function stepPosition(steps, stepIndex) {
+    const list = Array.isArray(steps) ? steps : [];
+    let position = 0;
+    for (const [i, step] of list.entries()) {
+      position += step.type === "agent" && step.check === true ? 2 : 1;
+      if (stepIndex < position) return { n: i + 1, total: list.length };
+    }
+    return { n: null, total: list.length };
+  }
+
+  // stepOwners maps each step id to the member who worked it: the recorded usage
+  // rows first, then the roster member running the task for its current step.
+  function stepOwners({ task, members, steps }) {
+    const owners = {};
+    for (const row of task?.steps ?? []) {
+      if (row.member) owners[row.step_id] = row.member;
+    }
+    const running = (members ?? []).find((member) => (member.running ?? []).includes(task?.id));
+    const current = stepProgress(steps, task?.step, task?.status).find((entry) => entry.state === "current" && entry.type === "agent");
+    if (running && current && !owners[current.id]) owners[current.id] = running.name;
+    return owners;
   }
 
   function parseDiff(patch) {
@@ -136,7 +201,7 @@
       const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
       const group = task.status === "awaiting_approval" || budgetSpent ? "attention"
         : ["queued", "running", "cancelling", "ready", "paused_quota", "waiting"].includes(task.status) ? "active"
-        : task.status === "succeeded" || task.handled === true ? "done" : "needsLook";
+        : task.status === "succeeded" || isClosed(task) ? "done" : "needsLook";
       groups[group].push(task);
     }
     return groups;
@@ -1644,9 +1709,18 @@
       ? [step, { id: `${step.id}.check`, type: "check", profile: step.profile, parent: step }] : [step]);
   }
 
+  // memberOfTask finds the roster member whose running list holds the task.
+  function memberOfTask(task, members) {
+    return (members ?? []).find((member) => (member.running ?? []).includes(task?.id)) ?? null;
+  }
+
   // profileAt names the agent profile that owns a step of a task: the recorded step first,
   // then the workflow definition, scanning back so approvals and checks inherit the previous agent.
-  function profileAt(task, index, workflows) {
+  function profileAt(task, index, workflows, members) {
+    if (index === task?.step) {
+      const member = memberOfTask(task, members);
+      if (member) return member.profile;
+    }
     const done = (task?.steps ?? []).find((step) => step.step === index && step.profile);
     if (done) return done.profile;
     const steps = expandSteps(workflows?.[task?.workflow]?.steps);
@@ -1754,7 +1828,7 @@
 
   // buildTimeline groups the bars of every task into one lane per profile over the last windowMs.
   // order lists profile names that go first (for example the coordinator).
-  function buildTimeline({ tasks, eventsByTask, workflows, nowMs, windowMs, order = [] }) {
+  function buildTimeline({ tasks, eventsByTask, workflows, members, nowMs, windowMs, order = [] }) {
     const start = nowMs - windowMs;
     const lanes = new Map();
     const lane = (profile) => {
@@ -1769,12 +1843,12 @@
       const stepsList = expandSteps(workflows?.[task.workflow]?.steps);
       for (const bar of bars) {
         if (bar.end < start) continue;
-        const owner = lane(profileAt(task, bar.step, workflows));
+        const owner = lane(profileAt(task, bar.step, workflows, members));
         owner.bars.push({ ...bar, start: Math.max(bar.start, start), stepId: stepsList[bar.step]?.id ?? null, title: taskTitle(task) });
       }
       for (const m of marks) {
         if (m.time < start) continue;
-        lane(profileAt(task, m.step, workflows)).marks.push({ ...m, title: taskTitle(task) });
+        lane(profileAt(task, m.step, workflows, members)).marks.push({ ...m, title: taskTitle(task) });
       }
     }
     const rank = (name) => { const i = order.indexOf(name); return i < 0 ? order.length : i; };
@@ -1843,7 +1917,7 @@
 
   // cockpitLanes derives one lane per running task from its step profile. Real member
   // queues arrive with the team load endpoint; until then this is what the data supports.
-  function cockpitLanes({ tasks, eventsByTask, workflows, nowMs }) {
+  function cockpitLanes({ tasks, eventsByTask, workflows, members, nowMs }) {
     const lanes = [];
     for (const task of tasks ?? []) {
       if (task.status !== "running" && task.status !== "cancelling") continue;
@@ -1851,12 +1925,13 @@
       const steps = expandSteps(workflows?.[task.workflow]?.steps);
       const since = taskStepStart(events);
       const budget = stepBudgetMs(task, task.step, workflows);
+      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step);
       const elapsed = since === null ? null : Math.max(0, nowMs - since);
       lanes.push({
         taskId: task.id, title: taskTitle(task), project: task.project,
-        profile: profileAt(task, task.step, workflows),
+        profile: profileAt(task, task.step, workflows, members), member: memberOfTask(task, members)?.name ?? null,
         stepId: steps[task.step]?.id ?? null, stepType: steps[task.step]?.type ?? null,
-        stepNumber: task.step + 1, stepTotal: steps.length || null,
+        stepNumber: position.n ?? task.step + 1, stepTotal: position.total || null,
         elapsedMs: elapsed, budgetMs: budget,
         overBudget: elapsed !== null && budget !== null && elapsed > budget,
       });
@@ -1868,12 +1943,20 @@
   // Priority: working, paused by quota, waiting for the human, idle.
   function memberStates({ members, tasks, workflows }) {
     const byProfile = new Map();
+    const byMember = new Map();
     const rank = { working: 3, paused: 2, waiting: 1 };
     const note = (profile, state) => {
       if (!profile) return;
       if ((rank[state] ?? 0) > (rank[byProfile.get(profile)] ?? 0)) byProfile.set(profile, state);
     };
+    for (const member of members ?? []) {
+      if ((member.running ?? []).length > 0) byMember.set(member.name, "working");
+    }
     for (const task of tasks ?? []) {
+      // A member's own running list says who works the task; only tasks nobody
+      // claims fall back to the profile of the step.
+      const owner = memberOfTask(task, members);
+      if (owner && (task.status === "running" || task.status === "cancelling")) continue;
       const profile = profileAt(task, task.step, workflows);
       if (task.status === "running" || task.status === "cancelling") note(profile, "working");
       else if (task.status === "paused_quota") note(profile, "paused");
@@ -1881,7 +1964,7 @@
     }
     const counts = { working: 0, idle: 0, waiting: 0, paused: 0 };
     const known = Array.isArray(members);
-    for (const member of members ?? []) counts[byProfile.get(member.profile) ?? "idle"]++;
+    for (const member of members ?? []) counts[byMember.get(member.name) ?? byProfile.get(member.profile) ?? "idle"]++;
     // Without a roster the busy profiles still count; idle is unknown.
     if (!known) {
       for (const state of byProfile.values()) counts[state]++;
@@ -1947,7 +2030,8 @@
       const since = top.state === "working" ? taskStepStart(eventsOf(task.id)) : null;
       result.set(member.name, {
         state: top.state, taskId: task.id, title: taskTitle(task),
-        stepNumber: task.step + 1, stepTotal: steps.length > task.step ? steps.length : null,
+        stepNumber: stepPosition(workflows?.[task.workflow]?.steps, task.step).n ?? task.step + 1,
+        stepTotal: steps.length > task.step ? workflows[task.workflow].steps.length : null,
         elapsedMs: since === null ? null : Math.max(0, nowMs - since),
         resumeAt: top.state === "paused" ? task.resume_at ?? null : null,
         queued, others: items.length - 1,
@@ -1970,10 +2054,19 @@
     }
     return {
       agents: memberStates({ members, tasks: list, workflows }),
-      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused_quota"), failures: list.filter((task) => (task.status === "failed" || task.status === "interrupted") && !task.handled).length },
+      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused_quota"), failures: list.filter((task) => (task.status === "failed" || task.status === "interrupted") && !isClosed(task)).length },
       tokens: usageWindows(usage, nowMs),
       approvals: { waiting: pending.length, oldestMs: oldest === null ? null : Math.max(0, nowMs - oldest) },
     };
+  }
+
+  // gaugeState reports what the daemon actually knows. It learns that a provider is out of
+  // quota only when a task hits the limit, so a provider with no such record is not "available":
+  // it is only signed in or not.
+  function gaugeState(provider, exhausted) {
+    if (!provider.installed) return "missing";
+    if (exhausted) return "exhausted";
+    return { signed_in: "signed_in", signed_out: "signed_out" }[provider.auth] ?? "unknown";
   }
 
   // providerGauges merges /providers with the roster so each gauge names who depends on it.
@@ -1986,7 +2079,7 @@
         installed: provider.installed !== false,
         auth: provider.auth ?? "",
         exhausted,
-        state: !provider.installed ? "missing" : exhausted ? "exhausted" : "available",
+        state: gaugeState(provider, exhausted),
         renewsAt: renews,
         countdown: exhausted ? quotaCountdown(renews, nowMs) : null,
         reason: provider.quota?.reason ?? "",
@@ -1995,18 +2088,20 @@
     });
   }
 
-  // cockpitAlerts lists only what the pilot can act on, most urgent first.
-  function cockpitAlerts({ tasks, approvals, gauges, lanes }) {
+  // cockpitAlerts lists only what the pilot can act on, most urgent first. What needs the
+  // operator (approvals, open failures, quota pauses, coordinators out of wakes) comes from the
+  // daemon's inbox, so the desktop and the CLI agree; the cockpit adds what only it can see.
+  function cockpitAlerts({ inbox, tasks, gauges, lanes }) {
     const alerts = [];
     const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
-    for (const item of approvals ?? []) {
-      if (item.state !== "pending") continue;
-      alerts.push({ kind: "approval", tone: "amber", taskId: item.task_id, params: { id: item.task_id, title: byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.task_id } });
-    }
-    for (const task of tasks ?? []) {
-      if ((task.status === "failed" || task.status === "interrupted") && !task.handled) {
-        alerts.push({ kind: task.status === "failed" ? "failed" : "interrupted", tone: "red", taskId: task.id, params: { id: task.id, title: taskTitle(task) } });
-      }
+    for (const item of inbox?.items ?? []) {
+      const kind = item.kind === "failure" ? (item.status === "interrupted" ? "interrupted" : "failed") : item.kind;
+      const title = byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.summary || item.workflow || item.task_id;
+      alerts.push({
+        kind, tone: kind === "failed" || kind === "interrupted" ? "red" : "amber", taskId: item.task_id,
+        params: { id: item.task_id, title }, reason: item.reason ? firstLine(item.reason, 160) : "",
+        actions: (item.next_actions ?? []).map((command) => ({ verb: command.split(" ")[1] ?? command, command })),
+      });
     }
     for (const gauge of gauges ?? []) {
       if (gauge.exhausted) alerts.push({ kind: "provider", tone: "amber", params: { id: gauge.id }, countdown: gauge.countdown });
@@ -2175,6 +2270,12 @@
     authorityChangeItems,
     taskTitle,
     stepProgress,
+    stepPosition,
+    stepOwners,
+    memberOfTask,
+    isClosed,
+    mergeEvents,
+    pruneEvents,
     parseDiff,
     statusSummary,
     activeSlots,

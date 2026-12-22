@@ -39,6 +39,8 @@ type task struct {
 	Steps        []client.TaskStep `json:"steps,omitempty"`
 	Deduplicated bool              `json:"deduplicated"`
 	Handled      bool              `json:"handled"`
+	// Superseded is true for a failure that a newer identical task replaced.
+	Superseded bool `json:"superseded,omitempty"`
 	// Source is who admitted the task (operator, agent, or recovery) and
 	// ParentID the task that launched it, so the app can nest subtasks.
 	Source   string `json:"source,omitempty"`
@@ -114,6 +116,8 @@ type backend interface {
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
+	TaskEvents(context.Context, string) ([]client.Event, error)
+	Inbox(context.Context) (client.Inbox, error)
 }
 
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
@@ -199,6 +203,14 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	mux.HandleFunc("GET /tasks/{id}/report", func(w http.ResponseWriter, r *http.Request) {
 		report, err := data.TaskReport(r.Context(), r.PathValue("id"))
 		writeResult(w, report, err)
+	})
+	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
+		events, err := data.TaskEvents(r.Context(), r.PathValue("id"))
+		writeResult(w, events, err)
+	})
+	mux.HandleFunc("GET /inbox", func(w http.ResponseWriter, r *http.Request) {
+		inbox, err := data.Inbox(r.Context())
+		writeResult(w, inbox, err)
 	})
 	mux.HandleFunc("GET /tasks/{id}/check", func(w http.ResponseWriter, r *http.Request) {
 		check, err := data.TaskCheck(r.Context(), r.PathValue("id"))

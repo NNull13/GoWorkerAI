@@ -2,7 +2,6 @@ package app
 
 import (
 	"slices"
-	"strconv"
 
 	"github.com/NNull13/GoWorkerAI/client"
 )
@@ -19,7 +18,6 @@ type teamMemberView struct {
 	Tools       []string         `json:"tools"`
 	MCP         []string         `json:"mcp"`
 	Skills      []string         `json:"skills"`
-	Tokens7d    string           `json:"tokens_7d"`
 	Usage7d     client.TeamUsage `json:"usage_7d"`
 	// MaxParallel, Running and Queued are the member's role-step load, so a
 	// card can say what the member works on and what waits for it.
@@ -67,7 +65,6 @@ func viewTeam(resp client.TeamResponse) teamView {
 			Tools:       tools,
 			MCP:         mcp,
 			Skills:      skills,
-			Tokens7d:    formatTeamTokens(m.Usage7d),
 			Usage7d:     m.Usage7d,
 			MaxParallel: m.MaxParallel,
 			Running:     running,
@@ -75,19 +72,4 @@ func viewTeam(resp client.TeamResponse) teamView {
 		})
 	}
 	return teamView{Members: members}
-}
-
-func formatTeamTokens(u client.TeamUsage) string {
-	if u.TokensIn == nil && u.TokensOut == nil {
-		return "-"
-	}
-	in := "-"
-	if u.TokensIn != nil {
-		in = strconv.FormatInt(*u.TokensIn, 10)
-	}
-	out := "-"
-	if u.TokensOut != nil {
-		out = strconv.FormatInt(*u.TokensOut, 10)
-	}
-	return in + "/" + out
 }

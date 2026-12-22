@@ -108,6 +108,7 @@ type Task struct {
 type TaskStep struct {
 	Step       int    `json:"step"`
 	StepID     string `json:"step_id"`
+	Member     string `json:"member,omitempty"`
 	Profile    string `json:"profile"`
 	Provider   string `json:"provider"`
 	DurationMS int64  `json:"duration_ms"`
@@ -232,6 +233,7 @@ type ErrorResponse struct {
 type UsageAttempt struct {
 	TaskID       string    `json:"task_id"`
 	Attempt      int       `json:"attempt"`
+	Member       string    `json:"member,omitempty"`
 	Profile      string    `json:"profile"`
 	Provider     string    `json:"provider"`
 	StartedAt    time.Time `json:"started_at"`

@@ -122,11 +122,12 @@ type StepUsage struct {
 	CostMicroUSD *int64
 }
 
-// AttemptUsage is what one attempt consumed per (task, attempt, profile, provider).
+// AttemptUsage is what one attempt consumed per (task, attempt, member, profile, provider).
 // A nil count or cost is unknown, which is not the same as zero.
 type AttemptUsage struct {
 	TaskID       string
-	Attempt      int // 1-based position of the attempt among the task's attempts
+	Attempt      int    // 1-based position of the attempt among the task's attempts
+	Member       string // empty for a step that named a profile directly
 	Profile      string
 	Provider     string
 	StartedAt    time.Time

@@ -51,13 +51,10 @@ function providerBadgeNode(adapter) {
 }
 
 function formatMemberTokens(member) {
-  if (member?.usage_7d && (member.usage_7d.tokens_in != null || member.usage_7d.tokens_out != null)) {
-    return GoWorkerLogic.formatTokenPair(member.usage_7d, formatNumber);
-  }
-  if (member?.tokens_7d && member.tokens_7d !== "-") {
-    return member.tokens_7d;
-  }
-  return "—";
+  const usage = member?.usage_7d;
+  if (usage?.tokens_in == null && usage?.tokens_out == null) return "—";
+  const count = (value) => (value == null ? "—" : compactNumber(value));
+  return t("team.card.tokens_value", { in: count(usage.tokens_in), out: count(usage.tokens_out) });
 }
 
 function mergedTeamMembers() {
@@ -68,7 +65,7 @@ function mergedTeamMembers() {
   if (currentConfig?.team && typeof currentConfig.team === "object") {
     const profiles = currentConfig.profiles ?? {};
     for (const [name, entry] of Object.entries(currentConfig.team)) {
-      const prev = byName.get(name) ?? { name, tokens_7d: "-", usage_7d: null };
+      const prev = byName.get(name) ?? { name, usage_7d: null };
       const prof = profiles[entry?.profile] ?? {};
       byName.set(name, {
         ...prev,

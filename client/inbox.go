@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 )
@@ -48,4 +50,32 @@ type Inbox struct {
 // Inbox returns what needs the operator, ordered by need.
 func (c *Client) Inbox(ctx context.Context) (Inbox, error) {
 	return call[Inbox](ctx, c, http.MethodGet, "/inbox", nil, 0)
+}
+
+// Superseded returns the IDs of failed or interrupted tasks that a newer task
+// replaced: same workflow, project, parent and inputs, as a resubmission
+// leaves them. Such a failure no longer needs the operator.
+func Superseded(list []Task) map[string]bool {
+	replaced := map[string]bool{}
+	for _, old := range list {
+		if old.Status != TaskFailed && old.Status != TaskInterrupted {
+			continue
+		}
+		for _, next := range list {
+			if next.Seq > old.Seq && next.Workflow == old.Workflow && next.Project == old.Project &&
+				next.ParentID == old.ParentID && sameJSON(next.Inputs, old.Inputs) {
+				replaced[old.ID] = true
+				break
+			}
+		}
+	}
+	return replaced
+}
+
+func sameJSON(a, b json.RawMessage) bool {
+	var left, right bytes.Buffer
+	if json.Compact(&left, a) != nil || json.Compact(&right, b) != nil {
+		return bytes.Equal(a, b)
+	}
+	return bytes.Equal(left.Bytes(), right.Bytes())
 }

@@ -287,7 +287,7 @@ function renderTask(task, approval) {
   $("task-id").textContent = task.id;
   $("task-project").textContent = task.project;
   $("task-title").textContent = taskTitle(task);
-  $("task-status").replaceChildren(badge(task.status, task.handled === true));
+  $("task-status").replaceChildren(badge(task.status, GoWorkerLogic.isClosed(task)));
 
   const cancelButton = $("cancel-task-button");
   cancelButton.hidden = !cancellableStatuses.has(task.status);
@@ -303,18 +303,20 @@ function renderTask(task, approval) {
   meta.replaceChildren();
   appendField(meta, t("task.workflow"), task.workflow, "mono");
   const steps = currentSnapshot.workflows?.[task.workflow]?.steps;
-  const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status);
+  const owners = GoWorkerLogic.stepOwners({ task: { ...task, steps: taskSteps.get(task.id) ?? task.steps }, members: currentMembers, steps });
+  const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status, owners);
   const list = $("task-steps");
   list.replaceChildren();
   for (const [index, step] of progress.entries()) {
     const marker = {done: "✓ ", current: "● ", failed: "✕ ", pending: ""}[step.state];
     const item = element("li", `step-${step.state}`, `${marker}${index + 1}. ${taskStepLabel(step)}`);
-    item.title = step.id;
+    item.title = step.member ? `${step.id} · ${step.member}` : step.id;
     list.append(item);
   }
+  const position = GoWorkerLogic.stepPosition(steps, task.step);
   const stepText = !progress.length ? t("task.progress_short", { n: task.step + 1 })
-    : task.step >= progress.length ? t("task.progress_done", { total: progress.length })
-    : t("task.progress", { n: task.step + 1, total: progress.length, kind: taskStepLabel(progress[task.step]) });
+    : position.n === null ? t("task.progress_done", { total: progress.length })
+    : t("task.progress", { n: position.n, total: progress.length, kind: taskStepLabel(progress[position.n - 1]) });
   appendField(meta, t("task.step"), stepText);
   appendField(meta, t("task.started_by"), taskOriginNode(task));
   const family = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id);
@@ -405,6 +407,7 @@ function renderTask(task, approval) {
   if (shownTaskId !== task.id) {
     shownTaskId = task.id;
     appendEvents(taskEvents.get(task.id) ?? [], true);
+    void loadTaskHistory(task.id);
     $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
   renderApproval(approval, task);
@@ -445,11 +448,12 @@ function inputLabelText(key) {
   return has(`input.label.${key}`) ? t(`input.label.${key}`) : GoWorkerLogic.inputLabel(key);
 }
 
+// taskStepLabel names a step as the Flows tab does: an agent step by its id, with
+// "· check" when it has a check and the member when known; an approval as the review.
 function taskStepLabel(step) {
-  const suffix = ".check";
-  return step.type === "check" && step.id?.endsWith(suffix)
-    ? t("task.kind.agent_check", {id: step.id.slice(0, -suffix.length)})
-    : t(`task.kind.${step.type}`);
+  if (step.type !== "agent") return t(`task.kind.${step.type}`);
+  const name = step.check ? t("task.kind.agent_check", { id: step.id }) : step.id;
+  return step.member ? `${name} (${step.member})` : name;
 }
 
 function selectTask(id, clearFeedback = true) {
