@@ -139,6 +139,9 @@ type Command struct {
 	Timeout string   `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	Format  string   `json:"format,omitempty" yaml:"format,omitempty"`
 
+	// MaxParallel limits how many tasks of the project run this check at once.
+	// Omitted means 1. It is only valid on a project check.
+	MaxParallel *int `json:"max_parallel,omitempty" yaml:"max_parallel,omitempty"`
 	// Lint is an optional second command run after the main command passes.
 	// Its failures are always in scope. It is only valid on a project check.
 	Lint *Command `json:"lint,omitempty" yaml:"lint,omitempty"`
@@ -461,6 +464,9 @@ func (p Project) normalized() Project {
 
 func (cmd Command) normalized() Command {
 	n := Command{Argv: cloneStrings(cmd.Argv), Timeout: cmd.Timeout, Format: cmd.Format}
+	if cmd.MaxParallel != nil {
+		n.MaxParallel = new(*cmd.MaxParallel)
+	}
 	if len(n.Argv) > 0 {
 		n.Timeout = normalizeDuration(cmd.Timeout, DefaultCheckTimeout)
 	}

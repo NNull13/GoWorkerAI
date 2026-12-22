@@ -164,7 +164,11 @@ func (cmd Command) domain(path string) (workflows.Command, error) {
 	if err != nil {
 		return workflows.Command{}, err
 	}
-	return workflows.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout, Format: cmd.Format}, nil
+	out := workflows.Command{Argv: cloneStrings(cmd.Argv), Timeout: timeout, Format: cmd.Format}
+	if cmd.MaxParallel != nil {
+		out.MaxParallel = *cmd.MaxParallel
+	}
+	return out, nil
 }
 
 func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workflows.Workflow {

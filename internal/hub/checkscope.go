@@ -329,8 +329,12 @@ func scopeProcessError(ctx context.Context, err error) error {
 	return context.Cause(ctx)
 }
 
+// unsafeChangedPath reports a path whose effect on a Go package cannot be told
+// from its name: an unusual path, or a file that configures the whole module.
+// Other non-Go files only matter inside a failing package's directory, which
+// the package comparison covers.
 func unsafeChangedPath(name string) bool {
-	return unsafeScopePath(name) || path.Ext(name) != ".go"
+	return unsafeScopePath(name) || slices.Contains([]string{"go.mod", "go.sum", "go.work", "go.work.sum"}, path.Base(name))
 }
 
 func unsafeScopePath(name string) bool {

@@ -481,6 +481,13 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	default:
 		return workflows.StepEvidence{}, fmt.Errorf("unsupported step type %q", step.Kind)
 	}
+	if step.Kind == workflows.StepCheck {
+		release, err := h.holdCheckSlot(ctx, task, project, step, stream.index)
+		if err != nil {
+			return workflows.StepEvidence{}, err
+		}
+		defer release()
+	}
 	agent, err := h.newAgent(name, opts)
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
