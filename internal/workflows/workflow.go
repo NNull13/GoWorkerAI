@@ -71,6 +71,8 @@ type Project struct {
 	Root string
 	// Check is the command run by check steps; zero if the project has none.
 	Check Command
+	// Lint is the command run after Check passes; zero if the project has none.
+	Lint Command
 	// Rails are the project level of the rails; see EffectiveRails.
 	Rails Rails
 }

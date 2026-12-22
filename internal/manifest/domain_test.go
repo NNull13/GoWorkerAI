@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
@@ -359,5 +360,32 @@ func TestKeepAwakeYAML(t *testing.T) {
 	cat, err := cfg.Catalog()
 	if err != nil || cat.KeepAwake {
 		t.Fatalf("KeepAwake = %t, err = %v", cat.KeepAwake, err)
+	}
+}
+
+func TestCatalogMapsCheckLint(t *testing.T) {
+	tests := []struct {
+		name string
+		lint *Command
+		want workflows.Command
+	}{
+		{"none", nil, workflows.Command{}},
+		{"explicit", &Command{Argv: []string{"golangci-lint", "run"}, Timeout: "5m"}, workflows.Command{Argv: []string{"golangci-lint", "run"}, Timeout: 5 * time.Minute}},
+		{"default timeout", &Command{Argv: []string{"golangci-lint", "run"}}, workflows.Command{Argv: []string{"golangci-lint", "run"}, Timeout: 10 * time.Minute}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validConfig()
+			p := c.Projects["backend"]
+			p.Check.Lint = tt.lint
+			c.Projects["backend"] = p
+			cat, err := c.Catalog()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cat.Projects["backend"].Lint; !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Lint = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }

@@ -247,6 +247,11 @@ func (h *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
+	if failed.lint {
+		// Lint output is not go test output: every lint failure is in scope.
+		failed.ScopeResult = scopeIn
+		return nil
+	}
 	argv := check.Argv
 	if len(argv) == 0 {
 		return nil
