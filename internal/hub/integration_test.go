@@ -517,7 +517,8 @@ func TestApprovalConcurrentCancel(t *testing.T) {
 				}
 			case tasks.Approved:
 				deliveredSuccess := result.Status == tasks.Succeeded && delivered && result.Delivery != nil
-				cancelledUndelivered := result.Status == tasks.Cancelled && !delivered && result.Delivery == nil
+				// A cancel that arrives while the branch is created leaves the branch, not a delivery.
+				cancelledUndelivered := result.Status == tasks.Cancelled && result.Delivery == nil
 				if approveErr != nil || events[0].Kind != tasks.ApprovalApproved || !deliveredSuccess && !cancelledUndelivered {
 					t.Fatalf("approval = %+v, task = %+v, delivered = %v, approve = %v, cancel = %v, events = %+v", stored, result, delivered, approveErr, cancelErr, events)
 				}

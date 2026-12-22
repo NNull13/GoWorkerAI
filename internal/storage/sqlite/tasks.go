@@ -407,7 +407,8 @@ func (s *Store) Finish(ctx context.Context, id, attempt string, status tasks.Sta
 			return err
 		}
 		if task.Status == tasks.Cancelling && status != tasks.Interrupted && status != tasks.Cancelled {
-			status, reason = tasks.Cancelled, "cancel_requested"
+			// A cancelled task delivers nothing, even if its branch was just created.
+			status, reason, delivery = tasks.Cancelled, "cancel_requested", tasks.Delivery{}
 		}
 		for _, u := range usage {
 			if err := insertStepUsage(ctx, tx, taskNum, attemptNum, u); err != nil {
