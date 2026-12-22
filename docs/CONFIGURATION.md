@@ -335,7 +335,7 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, and `rework` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
+| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, and `rework` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
 
@@ -475,7 +475,7 @@ The gate uses the stricter of the policy in the task's pinned configuration and 
 | `when.equals` | required | The `enum` value that asks for another round. |
 | `max_rounds` | `2` | Rounds allowed for the step in the task, from 1 to 5. |
 
-When the step completes with `when.field` equal to `when.equals` and rounds remain, the task goes back to `step`. That step runs again with the handoff's `findings` field (or `summary` when `findings` is empty, or else the whole handoff) as reviewer feedback, the same "Reviewer feedback" section that a person's change request adds, and every following step runs again in order, including checks and their repairs. When `step` is the `revise` target of the next approval, the round resumes the saved provider session like a change request at that approval. The next approval lists only the last round's attempts. Any other value, or a handoff that leaves the field out, moves on as usual.
+When the step completes with `when.field` equal to `when.equals` and rounds remain, the task goes back to `step`. That step runs again with the handoff's `findings` field (or `summary` when `findings` is empty, or else the whole handoff) as reviewer feedback, the same "Reviewer feedback" section that a person's change request adds, and every following step runs again in order, including checks and their repairs. The reviewing step then also receives its own earlier findings, to check those first. When `step` is the `revise` target of the next approval, the round resumes the saved provider session like a change request at that approval. The next approval lists only the last round's attempts. Any other value, or a handoff that leaves the field out, moves on as usual.
 
 The rounds used are counted for the task and step, across attempts, pauses, restarts, and change requests at the approval. When they are spent, the task moves on to the next step even if the verdict still asks for changes. An approval then shows that verdict and the findings, so a person sees that the reviewer still asks for changes. `rework` is valid only on an agent step without `wake`. The field is part of the workflow authority.
 

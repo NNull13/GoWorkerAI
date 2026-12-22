@@ -120,6 +120,14 @@ func TestReviewVerdictSendsTheWorkBack(t *testing.T) {
 					t.Fatalf("revised implement prompt = %q", prompt)
 				}
 			}
+			for i, call := range calls {
+				if i%2 == 1 && !strings.Contains(call.Prompt, `"step":"implement","snapshot"`) {
+					t.Errorf("review prompt %d lacks the implementer's report: %q", i, call.Prompt)
+				}
+				if got, want := strings.Contains(call.Prompt, "Your earlier findings (JSON string):\n\"Add a test for the parser.\""), i == 3; got != want {
+					t.Errorf("invocation %d carries the earlier findings = %t, want %t", i, got, want)
+				}
+			}
 			if strings.Contains(calls[0].Prompt, "Reviewer feedback") {
 				t.Fatalf("first implement prompt carries feedback: %q", calls[0].Prompt)
 			}
