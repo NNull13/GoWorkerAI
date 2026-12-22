@@ -173,6 +173,7 @@ function renderWorkflows() {
     );
     metaRow.append(projectChips, inputsNote);
     card.append(metaRow);
+    card.append(workflowTriggersNode(name));
 
     if (steps.length > 0) {
       const flow = element("ol", "workflow-mini-steps");

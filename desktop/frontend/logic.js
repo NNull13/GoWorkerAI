@@ -139,6 +139,32 @@
     return groups;
   }
 
+  // taskOrigin reads a task's source: who admitted it, and the trigger ID for a
+  // trigger admission. Unknown or missing sources count as the operator's.
+  function taskOrigin(source) {
+    if (typeof source === "string" && source.startsWith("trigger/") && source.length > "trigger/".length) {
+      return { kind: "trigger", trigger: source.slice("trigger/".length) };
+    }
+    if (source === "agent" || (typeof source === "string" && source.startsWith("agent/"))) return { kind: "agent" };
+    if (source === "recovery") return { kind: "recovery" };
+    return { kind: "operator" };
+  }
+
+  // workflowTriggers lists the triggers that start a workflow, sorted by ID.
+  function workflowTriggers(triggers, workflow) {
+    return (triggers ?? []).filter((trigger) => trigger.workflow === workflow)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  }
+
+  // triggerLastEvent is a trigger's newest audit event, if any.
+  function triggerLastEvent(trigger) {
+    let latest = null;
+    for (const event of trigger?.events ?? []) {
+      if (!latest || event.seq > latest.seq) latest = event;
+    }
+    return latest;
+  }
+
   // taskFamily returns the task that launched this one, when the list holds it,
   // and the tasks this one launched, oldest first.
   function taskFamily(tasks, id) {
@@ -2108,6 +2134,9 @@
     boardColumns,
     firstInputLine,
     taskFamily,
+    taskOrigin,
+    workflowTriggers,
+    triggerLastEvent,
     childProgress,
     nestTasks,
     showFilters,

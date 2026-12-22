@@ -105,6 +105,10 @@ function renderTaskList(list, tasks, ages = new Map()) {
       const progress = GoWorkerLogic.childProgress(family.children);
       button.append(element("span", "queue-subtasks", tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) })));
     }
+    // Work that an agent, a retry, or a trigger started says so; the operator's own needs no label.
+    if (GoWorkerLogic.taskOrigin(task.source).kind !== "operator" && !(task.parent_id && family.parent)) {
+      button.append(taskOriginNode(task));
+    }
     // A subtask shown away from its parent says where it came from.
     if (task.parent_id && into === list && family.parent) {
       button.append(element("span", "queue-parent", t("queue.launched_by", { title: taskTitle(family.parent) })));

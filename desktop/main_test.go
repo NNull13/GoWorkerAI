@@ -1559,3 +1559,55 @@ func TestWorkBoardIsWired(t *testing.T) {
 		}
 	}
 }
+
+func TestTriggerHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+
+assert.deepEqual(logic.taskOrigin("trigger/nightly"), {kind: "trigger", trigger: "nightly"});
+assert.deepEqual(logic.taskOrigin("agent"), {kind: "agent"});
+assert.deepEqual(logic.taskOrigin("agent/t_0001"), {kind: "agent"});
+assert.deepEqual(logic.taskOrigin("recovery"), {kind: "recovery"});
+assert.deepEqual(logic.taskOrigin("operator"), {kind: "operator"});
+assert.deepEqual(logic.taskOrigin(undefined), {kind: "operator"}, "older daemons send no source");
+assert.deepEqual(logic.taskOrigin("trigger/"), {kind: "operator"});
+
+const triggers = [{id: "b", workflow: "fix"}, {id: "a", workflow: "fix"}, {id: "c", workflow: "ship"}];
+assert.deepEqual(logic.workflowTriggers(triggers, "fix").map((item) => item.id), ["a", "b"]);
+assert.deepEqual(logic.workflowTriggers(null, "fix"), []);
+assert.equal(logic.triggerLastEvent({events: [{seq: 3, kind: "trigger_fired"}, {seq: 9, kind: "trigger_admitted"}, {seq: 5}]}).seq, 9);
+assert.equal(logic.triggerLastEvent({events: []}), null);
+assert.equal(logic.triggerLastEvent(undefined), null);
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("logic.js test failed: %v\n%s", err, out)
+	}
+}
+
+func TestTriggersAreWired(t *testing.T) {
+	triggers := readFrontend(t, "app/views/triggers.js")
+	for _, want := range []string{`request("./triggers")`, "/${action}`, post())", "GoWorkerLogic.workflowTriggers(", "GoWorkerLogic.taskOrigin("} {
+		if !strings.Contains(triggers, want) {
+			t.Errorf("triggers.js lacks %s", want)
+		}
+	}
+	if !strings.Contains(readFrontend(t, "app/views/workflows.js"), "workflowTriggersNode(name)") {
+		t.Error("workflow cards do not show how they start")
+	}
+	if !strings.Contains(readFrontend(t, "app/views/task.js"), "taskOriginNode(task)") {
+		t.Error("task detail does not show the task's origin")
+	}
+	if !strings.Contains(readFrontend(t, "index.html"), `src="./app/views/triggers.js"`) {
+		t.Error("index.html does not load triggers.js")
+	}
+}
