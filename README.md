@@ -209,6 +209,8 @@ Install starts the service and enables it for future user sessions. macOS uses a
 
 To use a custom state directory, pass `--state-dir DIR` before `service install` and use the same directory for status and other daemon commands. Standard output and errors go to `logs/daemon.log` inside that directory. Run `service uninstall` to stop the daemon and remove the service definition. The state directory and logs are kept.
 
+While tasks run, the daemon keeps a Mac awake (see `keep_awake` in [Configuration](docs/CONFIGURATION.md#top-level-keys)); other systems are unaffected.
+
 ## Documentation
 
 - [AGENTS.md](AGENTS.md): rules for agents and contributors.

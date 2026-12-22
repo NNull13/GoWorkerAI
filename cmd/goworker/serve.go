@@ -107,6 +107,8 @@ func serve(ctx context.Context, deps serveDeps) error {
 	case err := <-workerDone:
 		return err
 	}
+	stopKeepAwake := startKeepAwake(workerCtx, app.KeepAwakeNeeded)
+	defer stopKeepAwake()
 	httpDone := make(chan error, 1)
 	go func() { httpDone <- httpServer.Serve(listener) }()
 	select {

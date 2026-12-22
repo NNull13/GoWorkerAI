@@ -17,6 +17,7 @@ import (
 func (c configDTO) Catalog() (workflows.Catalog, error) {
 	cat := workflows.Catalog{
 		MaxSlots:    dispatchLimit(c.MaxSlots),
+		KeepAwake:   c.KeepAwake == nil || *c.KeepAwake,
 		Language:    c.Language,
 		Tools:       make([]workflows.Tool, 0, len(c.Tools)),
 		Executables: maps.Clone(c.Executables),
