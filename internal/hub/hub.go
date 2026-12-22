@@ -177,7 +177,10 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		return tasks.Revision{}, err
 	}
 	if !confirm {
+		// Rails stay out of workflow authority, so narrowing them never fails
+		// admitted tasks; only widenings need confirmation.
 		changed = append(changed, dispatchIncreases(prior, next)...)
+		changed = append(changed, workflows.RailsWidened(prior, next)...)
 		if len(changed) > 0 {
 			slices.Sort(changed)
 			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")), Changes: changed}

@@ -34,8 +34,13 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		cat.Tools = append(cat.Tools, d)
 	}
 	var err error
-	if cat.ApprovalTimeout, err = parseDuration("approvals.timeout", c.Approvals.Timeout, DefaultApprovalTimeout); err != nil {
+	if cat.Rails, err = c.Rails.catalog("rails"); err != nil {
 		return workflows.Catalog{}, err
+	}
+	if c.Approvals.Timeout != "" && cat.Rails.Approval.Timeout == 0 {
+		if cat.Rails.Approval.Timeout, err = parseDuration("approvals.timeout", c.Approvals.Timeout, 0); err != nil {
+			return workflows.Catalog{}, err
+		}
 	}
 
 	for _, id := range sortedKeys(c.Projects) {
@@ -44,7 +49,11 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		if err != nil {
 			return workflows.Catalog{}, err
 		}
-		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, Check: check, MaxParallel: dispatchLimit(p.MaxParallel)}
+		rails, err := p.Rails.catalog(joinPath(joinPath("projects", id), "rails"))
+		if err != nil {
+			return workflows.Catalog{}, err
+		}
+		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, Check: check, MaxParallel: dispatchLimit(p.MaxParallel), Rails: rails}
 	}
 
 	for _, id := range sortedKeys(c.Profiles) {
@@ -111,7 +120,11 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 	}
 
 	for _, id := range sortedKeys(c.Workflows) {
-		cat.Workflows[id] = c.Workflows[id].domain(id, cat.Profiles)
+		w := c.Workflows[id].domain(id, cat.Profiles)
+		if w.Rails, err = c.Workflows[id].Rails.catalog(joinPath(joinPath("workflows", id), "rails")); err != nil {
+			return workflows.Catalog{}, err
+		}
+		cat.Workflows[id] = w
 	}
 	if len(c.Triggers) > 0 {
 		cat.Triggers = make(map[string]workflows.Trigger, len(c.Triggers))

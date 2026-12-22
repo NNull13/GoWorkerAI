@@ -2154,7 +2154,7 @@ func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
 	for name, tc := range map[string]struct{ got, want time.Duration }{
 		"profile":  {cfg.Profiles["a"].Timeout, manifest.DefaultProfileTimeout},
 		"check":    {cfg.Projects["p"].Check.Timeout, manifest.DefaultCheckTimeout},
-		"approval": {cfg.ApprovalTimeout, manifest.DefaultApprovalTimeout},
+		"approval": {workflows.EffectiveRails(cfg, "p", "w").Approval.Timeout, manifest.DefaultApprovalTimeout},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s timeout = %s, want %s", name, tc.got, tc.want)

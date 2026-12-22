@@ -194,7 +194,7 @@ func (s *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		}
 		if step.Kind == workflows.StepApproval {
 			output.flushUsage(ctx)
-			err := s.gate(ctx, task, step, cfg.ApprovalTimeout, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
+			err := s.gate(ctx, task, step, workflows.EffectiveRails(cfg, task.Project, task.Workflow).Approval.Timeout, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
 			if err != nil {
 				return executionFailure(err), err
 			}

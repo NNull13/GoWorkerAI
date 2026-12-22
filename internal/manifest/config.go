@@ -65,7 +65,7 @@ const (
 	MaxApprovalTimeout     = 30 * 24 * time.Hour
 	DefaultProfileTimeout  = 30 * time.Minute
 	DefaultCheckTimeout    = 10 * time.Minute
-	DefaultApprovalTimeout = 24 * time.Hour
+	DefaultApprovalTimeout = workflows.DefaultApprovalTimeout
 )
 
 // configDTO is an operator manifest. Projects, profiles and workflows are keyed
@@ -89,7 +89,11 @@ type configDTO struct {
 	Team      map[string]TeamMember `json:"team,omitempty" yaml:"team,omitempty"`
 	Workflows map[string]Workflow   `json:"workflows,omitempty" yaml:"workflows,omitempty"`
 	Triggers  map[string]triggerDTO `json:"triggers,omitempty" yaml:"triggers,omitempty"`
-	Approvals Approvals             `json:"approvals,omitzero" yaml:"approvals,omitempty"`
+	Rails     *Rails                `json:"rails,omitempty" yaml:"rails,omitempty"`
+
+	// Approvals.Timeout is an alias of rails.approval.timeout. Normalization
+	// moves it there.
+	Approvals Approvals `json:"approvals,omitzero" yaml:"approvals,omitempty"`
 }
 
 // TeamMember describes a named member of the team roster mapped to a profile.
@@ -123,6 +127,9 @@ type Project struct {
 	// Check is the fixed command run by check steps. It may be left empty if
 	// no workflow runs a check step on this project.
 	Check Command `json:"check,omitzero" yaml:"check,omitempty"`
+
+	// Rails add to the top-level rails for workflows on this project.
+	Rails *Rails `json:"rails,omitempty" yaml:"rails,omitempty"`
 }
 
 // Command is a fixed argv executed without a shell.
@@ -182,6 +189,9 @@ type Workflow struct {
 	Projects     []string         `json:"projects,omitempty" yaml:"projects,omitempty"`
 	Inputs       map[string]Input `json:"inputs,omitempty" yaml:"inputs,omitempty"`
 	Steps        []Step           `json:"steps,omitempty" yaml:"steps,omitempty"`
+
+	// Rails add to the top-level and project rails for this workflow.
+	Rails *Rails `json:"rails,omitempty" yaml:"rails,omitempty"`
 }
 
 // Input declares a primitive field of a task's input payload.
@@ -260,7 +270,8 @@ func (f OutputField) input() Input {
 
 // Approvals holds global approval settings.
 type Approvals struct {
-	// Timeout expires pending approvals; expiry counts as a rejection.
+	// Timeout expires pending approvals; expiry counts as a rejection. It is
+	// an alias of rails.approval.timeout.
 	Timeout string `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 }
 
@@ -355,7 +366,26 @@ func (c configDTO) normalized() configDTO {
 		APIVersion: c.APIVersion,
 		Tools:      append([]Tool(nil), c.Tools...),
 		Language:   c.Language,
-		Approvals:  Approvals{Timeout: normalizeDuration(c.Approvals.Timeout, DefaultApprovalTimeout)},
+		Rails:      c.Rails.normalized(),
+	}
+	if c.Approvals.Timeout != "" {
+		timeout := normalizeDuration(c.Approvals.Timeout, 0)
+		var invalid Errors
+		checkDuration(&invalid, "", timeout, MaxApprovalTimeout)
+		switch {
+		case len(invalid) > 0:
+			// Kept as written so that validation reports it at approvals.timeout.
+			n.Approvals.Timeout = timeout
+		case n.Rails == nil:
+			n.Rails = &Rails{Approval: &RailsApproval{Timeout: timeout}}
+		case n.Rails.Approval == nil:
+			n.Rails.Approval = &RailsApproval{Timeout: timeout}
+		case n.Rails.Approval.Timeout == "":
+			n.Rails.Approval.Timeout = timeout
+		default:
+			// Both are set; validation reports the conflict.
+			n.Approvals.Timeout = timeout
+		}
 	}
 	if c.MaxSlots != nil {
 		n.MaxSlots = new(*c.MaxSlots)
@@ -408,6 +438,7 @@ func (c configDTO) normalized() configDTO {
 func (p Project) normalized() Project {
 	p.Root = cleanPath(p.Root)
 	p.Check = p.Check.normalized()
+	p.Rails = p.Rails.normalized()
 	if p.MaxParallel != nil {
 		p.MaxParallel = new(*p.MaxParallel)
 	}
@@ -452,7 +483,7 @@ func (p Profile) normalized() Profile {
 }
 
 func (w Workflow) normalized() Workflow {
-	n := Workflow{Projects: cloneStrings(w.Projects), FreshSession: w.FreshSession}
+	n := Workflow{Projects: cloneStrings(w.Projects), FreshSession: w.FreshSession, Rails: w.Rails.normalized()}
 	if len(w.Inputs) > 0 {
 		n.Inputs = make(map[string]Input, len(w.Inputs))
 		for name, in := range w.Inputs {

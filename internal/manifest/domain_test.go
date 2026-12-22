@@ -19,8 +19,8 @@ func TestCatalogMapsConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Catalog: %v", err)
 	}
-	if cat.ApprovalTimeout != DefaultApprovalTimeout {
-		t.Errorf("ApprovalTimeout = %s", cat.ApprovalTimeout)
+	if got := workflows.EffectiveRails(cat, "backend", "fix").Approval.Timeout; got != DefaultApprovalTimeout {
+		t.Errorf("approval timeout = %s", got)
 	}
 
 	if cat.MaxSlots != 1 || cat.Projects["backend"].MaxParallel != 1 {
@@ -256,7 +256,8 @@ func TestLegacyManifestAuthorityDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "f6647cae27e53c04901bec76b6b79d2b22e97364b595b2b8a3bf5afa2c2889db"
+	// The approval timeout left this digest when it moved to rails.
+	const want = "fbcf9f5930ca063a38e822f71598263c1522c8e48847bb731b4bfe923c847c19"
 	if got, ok := workflows.Authority(cat, "backend", "fix"); !ok || got != want {
 		t.Fatalf("authority = %q, %t, want %q", got, ok, want)
 	}

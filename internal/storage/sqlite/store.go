@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 6
+	schemaVersion = 7
 
 	taskPrefix     = "t"
 	approvalPrefix = "ap"

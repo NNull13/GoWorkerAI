@@ -30,6 +30,7 @@ const (
 	CodeUnknownStep        = "UNKNOWN_STEP"
 	CodeDuplicateStep      = "DUPLICATE_STEP"
 	CodeForwardRef         = "FORWARD_REF"
+	CodeRailCeiling        = "RAIL_CEILING"
 )
 
 // Error describes a single problem in a manifest or snapshot.
