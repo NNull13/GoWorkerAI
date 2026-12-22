@@ -112,8 +112,8 @@ func TestDaemonCancelKillsStubbornStepAndRunsNext(t *testing.T) {
 
 func TestDaemonCaptureFailureInterruptsAndPauses(t *testing.T) {
 	d := startDaemonTest(t)
-	// Replacing the worktree's .git file breaks evidence capture and worktree removal.
-	d.check = []string{"/bin/sh", "-c", "rm -f .git && mkdir .git"}
+	// A file that nobody may read breaks evidence capture.
+	d.check = []string{"/bin/sh", "-c", "echo secret > unreadable && chmod 000 unreadable"}
 	d.publish(t, "none", "demo", "Implement the request.")
 	first := d.submit(t, "broken", "breaks its own workspace")
 	second := d.submit(t, "blocked", "must not run")
@@ -281,26 +281,19 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			d.call(t, http.MethodPost, "/approvals/"+approval.ID,
 				client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
 			workspace := filepath.Join(d.state, "workspaces", task.ID)
+			finished := d.awaitTask(t, task.ID, client.TaskSucceeded)
 			if collision {
-				finished := d.awaitTask(t, task.ID, client.TaskInterrupted)
-				if finished.Delivery != nil || !strings.Contains(finished.Reason, "deliver: git update-ref") {
-					t.Fatalf("interrupted task = %+v", finished)
-				}
 				if !bytes.Equal(runGit("rev-parse", branch), runGit("rev-parse", "HEAD")) {
 					t.Fatal("delivery moved the existing branch")
 				}
-				if got, err := os.ReadFile(filepath.Join(workspace, "approved.txt")); err != nil || string(got) != "approved\n" {
-					t.Fatalf("retained worktree file = %q, %v", got, err)
-				}
-				return
+				branch += "-2"
 			}
-			finished := d.awaitTask(t, task.ID, client.TaskSucceeded)
 			if finished.Delivery == nil || finished.Delivery.Branch != branch ||
 				finished.Delivery.Commit != strings.TrimSpace(string(runGit("rev-parse", branch))) {
 				t.Fatalf("successful task delivery = %+v", finished.Delivery)
 			}
 			if _, err := os.Stat(workspace); !os.IsNotExist(err) {
-				t.Fatalf("delivered worktree still exists: %v", err)
+				t.Fatalf("delivered workspace still exists: %v", err)
 			}
 			var subject tasks.Subject[workflows.StepEvidence]
 			if err := json.Unmarshal(approval.Subject, &subject); err != nil {

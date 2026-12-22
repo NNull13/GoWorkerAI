@@ -12,8 +12,8 @@ import (
 )
 
 type recoveryWorkspace interface {
-	HasChanges(context.Context, string) (bool, error)
-	RecoverCommit(context.Context, string, string, string, string) (string, error)
+	HasChanges(ctx context.Context, project, path, artifacts string) (bool, error)
+	RecoverCommit(ctx context.Context, project, path, artifacts, branch string) (name, commit string, err error)
 }
 
 // Recovery describes the retained state and choices for an interrupted task.
@@ -48,7 +48,7 @@ func (h *Hub) recoveryTask(ctx context.Context, id string) (tasks.Task, []tasks.
 	return task, events, reconciled, nil
 }
 
-// Recovery reports the retained worktree and recent audit history.
+// Recovery reports the retained workspace and recent audit history.
 func (h *Hub) Recovery(ctx context.Context, id string) (Recovery, error) {
 	h.recovery.Lock()
 	defer h.recovery.Unlock()
@@ -78,7 +78,11 @@ func (h *Hub) Recovery(ctx context.Context, id string) (Recovery, error) {
 		return Recovery{}, errors.New("workspace does not support recovery inspection")
 	}
 	out.Workspace = path
-	changed, err := ws.HasChanges(ctx, path)
+	var changed bool
+	root, err := h.projectRoot(ctx, task)
+	if err == nil {
+		changed, err = ws.HasChanges(ctx, root, path, filepath.Join(h.artifactsDir, task.ID))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return Recovery{}, ctx.Err()
@@ -113,17 +117,9 @@ func (h *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 	}
 	fields := map[string]string{}
 	if action != "retry" {
-		rev, err := h.db.Revision(ctx, task.Revision)
+		root, err := h.projectRoot(ctx, task)
 		if err != nil {
 			return RecoveryActionResult{}, err
-		}
-		cfg, err := h.catalog(rev)
-		if err != nil {
-			return RecoveryActionResult{}, err
-		}
-		project, ok := cfg.Projects[task.Project]
-		if !ok {
-			return RecoveryActionResult{}, errors.New("project absent from task revision")
 		}
 		path := filepath.Join(h.stateDir, "workspaces", task.ID)
 		if info, statErr := os.Lstat(path); statErr == nil && !info.IsDir() {
@@ -131,7 +127,7 @@ func (h *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 			return RecoveryActionResult{}, statErr
 		}
-		if err := h.reconcileWorkspace(ctx, task.ID, project.Root, path, action, fields); err != nil {
+		if err := h.reconcileWorkspace(ctx, task.ID, root, path, action, fields); err != nil {
 			return RecoveryActionResult{}, err
 		}
 	}
@@ -151,14 +147,13 @@ func (h *Hub) reconcileWorkspace(ctx context.Context, id, root, path, action str
 	if !ok {
 		return errors.New("workspace does not support recovery commits")
 	}
-	branch := "goworker/" + id + "-recovered"
 	artifacts := filepath.Join(h.artifactsDir, id)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return err
 	}
 	h.gitMu.Lock()
 	defer h.gitMu.Unlock()
-	commit, err := ws.RecoverCommit(ctx, root, path, artifacts, branch)
+	branch, commit, err := ws.RecoverCommit(ctx, root, path, artifacts, "goworker/"+id+"-recovered")
 	if err != nil {
 		return err
 	}

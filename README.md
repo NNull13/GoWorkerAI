@@ -1,6 +1,6 @@
 # GoWorkerAI
 
-GoWorkerAI is a local hub that runs coding agents (`Codex`, `Claude Code`, `Antigravity`, and a credential-free `fake` one) on tasks in your Git repositories, one isolated worktree per task. It is for a developer who wants to hand work to agents and still decide what lands: an agent writes, another reviews, your tests run, and anything risky or disputed waits for your approval with its diff. Low-risk work can approve itself, unless you ask to see everything (`policy: always`), and every decision is recorded. Model inference happens inside each provider's own CLI; GoWorkerAI does not call inference APIs itself.
+GoWorkerAI is a local hub that runs coding agents (`Codex`, `Claude Code`, `Antigravity`, and a credential-free `fake` one) on tasks in your Git repositories, each task in its own copy of the repository. It is for a developer who wants to hand work to agents and still decide what lands: an agent writes, another reviews, your tests run, and anything risky or disputed waits for your approval with its diff. Low-risk work can approve itself, unless you ask to see everything (`policy: always`), and every decision is recorded. Model inference happens inside each provider's own CLI; GoWorkerAI does not call inference APIs itself.
 
 ## What it looks like
 
@@ -40,7 +40,7 @@ The Codex and Claude Code adapters need those CLIs installed and signed in; `gow
 
 ## Your first task
 
-You need a Git repository with at least one commit. The daemon creates a detached worktree of it for each task.
+You need a Git repository with at least one commit. The daemon gives each task its own Git repository with the files of that commit.
 
 ### With the desktop app
 
@@ -104,6 +104,7 @@ The same with the CLI, with no credentials and no agent CLI. Use a new state dir
 - **Local and private.** The daemon listens on a Unix socket (mode 0600) in a private state directory (mode 0700), so only your OS user can connect. Agents run as child processes of that same user.
 - **Operator token.** Every request that changes state needs the token the daemon writes at each start. Agents never receive it, only their own token for the `/agent/v1/` routes, revoked when the attempt ends.
 - **Scoped tokens.** An external agent can get a token that submits and follows work but cannot approve, reject, deliver, or change the daemon.
+- **Own repository per task.** An agent works in a separate Git repository without a remote. Nothing it does with Git there reaches yours; the daemon brings over only the files of a finished task, as one commit on a `goworker/` branch.
 - **Git writes.** The daemon never pushes. It creates `goworker/` branches and moves another branch only when you deliver a task or a rule you wrote (`rails.git.integrate`) does. A protected branch needs its name repeated, and a delivery runs the project check first.
 - **Limits.** None of this is a boundary against a hostile process of your own OS user: it can read the token. `isolation` supports only `none`, so keep profiles that run arbitrary commands to trusted, supervised work. See [Security](docs/SECURITY.md#residual-risk).
 

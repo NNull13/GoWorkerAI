@@ -26,11 +26,11 @@ func branchRef(branch string) string { return "refs/heads/" + branch }
 func (*Workspace) BranchTip(ctx context.Context, project, branch string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	name, err := run(ctx, project, "", "check-ref-format", "--branch", branch)
+	name, err := run(ctx, project, nil, "check-ref-format", "--branch", branch)
 	if err != nil || strings.TrimSuffix(string(name), "\n") != branch {
 		return "", fmt.Errorf("invalid branch name %q", branch)
 	}
-	out, err := run(ctx, project, "", "for-each-ref", "--format=%(refname) %(objectname) %(symref)", branchRef(branch))
+	out, err := run(ctx, project, nil, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", branchRef(branch))
 	if err != nil {
 		return "", err
 	}
@@ -59,7 +59,7 @@ func (w *Workspace) Contains(ctx context.Context, project, branch, commit string
 func isAncestor(ctx context.Context, project, commit, tip string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	_, err := run(ctx, project, "", "merge-base", "--is-ancestor", commit, tip)
+	_, err := run(ctx, project, nil, "merge-base", "--is-ancestor", commit, tip)
 	if exitCode(err) == 1 {
 		return false, nil
 	}
@@ -80,7 +80,7 @@ func (w *Workspace) Merge(ctx context.Context, project, branch, commit, message 
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	out, err := run(ctx, project, "", "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", tip, commit)
+	out, err := run(ctx, project, nil, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", tip, commit)
 	fields := strings.Split(strings.TrimRight(string(out), "\x00"), "\x00")
 	if exitCode(err) == 1 && len(fields) > 1 {
 		return "", "", &workspaces.ConflictError{Files: fields[1:]}
@@ -88,7 +88,7 @@ func (w *Workspace) Merge(ctx context.Context, project, branch, commit, message 
 	if err != nil {
 		return "", "", err
 	}
-	tree, err := run(ctx, project, "", "rev-parse", tip+"^{tree}")
+	tree, err := run(ctx, project, nil, "rev-parse", tip+"^{tree}")
 	if err != nil {
 		return "", "", err
 	}
@@ -103,20 +103,20 @@ func (w *Workspace) Merge(ctx context.Context, project, branch, commit, message 
 	return tip, merged, err
 }
 
-// Checkout replaces path with a detached worktree at commit.
-func (w *Workspace) Checkout(ctx context.Context, project, path, commit string) error {
+// Checkout replaces path with a new workspace at commit that knows branch.
+func (w *Workspace) Checkout(ctx context.Context, project, path, commit, branch string) error {
 	if err := w.Remove(ctx, project, path); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	return addWorktree(ctx, project, path, commit)
+	return create(ctx, project, path, commit, branch)
 }
 
 // CheckTarget returns the path of the checkout that has branch checked out,
 // or "" if none has. It fails when moving the branch would disturb that
 // checkout: it has uncommitted changes, or a rebase of the branch is going on.
-func (w *Workspace) CheckTarget(ctx context.Context, project, branch string) (string, error) {
+func (*Workspace) CheckTarget(ctx context.Context, project, branch string) (string, error) {
 	paths, err := checkouts(ctx, project, branch)
 	if err != nil {
 		return "", err
@@ -131,11 +131,13 @@ func (w *Workspace) CheckTarget(ctx context.Context, project, branch string) (st
 	default:
 		return "", fmt.Errorf("branch %s is checked out in several places: %s", branch, strings.Join(paths, ", "))
 	}
-	dirty, err := w.HasChanges(ctx, paths[0])
+	statusCtx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	status, err := run(statusCtx, paths[0], nil, "status", "--porcelain=v1", "--untracked-files=normal")
 	if err != nil {
 		return "", fmt.Errorf("branch %s is checked out in %s: %w", branch, paths[0], err)
 	}
-	if dirty {
+	if len(status) != 0 {
 		return "", fmt.Errorf("branch %s is checked out in %s with uncommitted changes; commit or remove them first", branch, paths[0])
 	}
 	return paths[0], nil
@@ -145,7 +147,7 @@ func (w *Workspace) CheckTarget(ctx context.Context, project, branch string) (st
 func checkouts(ctx context.Context, project, branch string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	out, err := run(ctx, project, "", "worktree", "list", "--porcelain", "-z")
+	out, err := run(ctx, project, nil, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +168,7 @@ func checkouts(ctx context.Context, project, branch string) ([]string, error) {
 func checkRebase(ctx context.Context, project, branch string) error {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	out, err := run(ctx, project, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	out, err := run(ctx, project, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return err
 	}
@@ -206,11 +208,11 @@ func (w *Workspace) Land(ctx context.Context, project, branch, tip, commit strin
 	moveCtx, cancel := context.WithTimeout(ctx, landTimeout)
 	defer cancel()
 	if path == "" {
-		_, err = run(moveCtx, project, "", "update-ref", "--no-deref", branchRef(branch), commit, tip)
+		_, err = run(moveCtx, project, nil, "update-ref", "--no-deref", branchRef(branch), commit, tip)
 	} else {
 		// These flags override configuration that would stash, squash or
 		// replace ignored files.
-		_, err = run(moveCtx, path, "", "merge", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit)
+		_, err = run(moveCtx, path, nil, "merge", "--ff-only", "--no-squash", "--no-autostash", "--no-overwrite-ignore", "--quiet", commit)
 	}
 	current, tipErr := w.BranchTip(ctx, project, branch)
 	if tipErr != nil {
@@ -243,10 +245,10 @@ func (*Workspace) DeleteBranch(ctx context.Context, project, branch, commit stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	refs, err := run(ctx, project, "", "for-each-ref", "--format=%(refname)", branchRef(branch))
+	refs, err := run(ctx, project, nil, "for-each-ref", "--format=%(refname)", branchRef(branch))
 	if err != nil || !slices.Contains(strings.Fields(string(refs)), branchRef(branch)) {
 		return err
 	}
-	_, err = run(ctx, project, "", "update-ref", "--no-deref", "-d", branchRef(branch), commit)
+	_, err = run(ctx, project, nil, "update-ref", "--no-deref", "-d", branchRef(branch), commit)
 	return err
 }

@@ -15,26 +15,26 @@ import (
 const partialWorkFile = "partial-work.diff"
 
 // preserveFailedWork keeps the workspace whenever its patch cannot be safely saved.
-func (h *Hub) preserveFailedWork(ctx context.Context, task tasks.Task, workspace string) error {
-	err := h.saveFailedWork(ctx, task, workspace)
+func (h *Hub) preserveFailedWork(ctx context.Context, task tasks.Task, project, workspace string) error {
+	err := h.saveFailedWork(ctx, task, project, workspace)
 	if err != nil {
 		return errors.New("preserve failed workspace: unable to save partial work")
 	}
 	return nil
 }
 
-func (h *Hub) saveFailedWork(ctx context.Context, task tasks.Task, workspace string) error {
+func (h *Hub) saveFailedWork(ctx context.Context, task tasks.Task, project, workspace string) error {
 	if _, err := os.Stat(workspace); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
 	artifacts := filepath.Join(h.artifactsDir, task.ID)
-	base, err := h.ws.Base(ctx, workspace, artifacts, false)
+	base, err := h.ws.Base(ctx, project, workspace, artifacts)
 	if err != nil {
 		return err
 	}
-	diff, err := h.ws.Evidence(ctx, workspace, artifacts, base)
+	diff, err := h.ws.Evidence(ctx, project, workspace, artifacts, base)
 	if err != nil {
 		return err
 	}

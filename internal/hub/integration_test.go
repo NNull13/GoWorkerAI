@@ -47,11 +47,11 @@ const runConfig = `{
 
 type deliveryWorkspace struct{ stubWorkspace }
 
-func (deliveryWorkspace) Deliver(_ context.Context, _, _, _, base, branch, _ string) (string, error) {
+func (deliveryWorkspace) Deliver(_ context.Context, _, _, _, base, branch, _ string) (name, commit string, err error) {
 	if base != "0123abc" || !strings.HasPrefix(branch, "goworker/") {
-		return "", fmt.Errorf("unexpected delivery base %q or branch %q", base, branch)
+		return "", "", fmt.Errorf("unexpected delivery base %q or branch %q", base, branch)
 	}
-	return "delivered-commit", nil
+	return branch, "delivered-commit", nil
 }
 
 func TestHubRunsThroughApprovalAndRecordsDelivery(t *testing.T) {
@@ -144,7 +144,7 @@ type blockedEvidenceWorkspace struct {
 	release chan struct{}
 }
 
-func (w blockedEvidenceWorkspace) Evidence(ctx context.Context, _, _, _ string) ([]byte, error) {
+func (w blockedEvidenceWorkspace) Evidence(ctx context.Context, _, _, _, _ string) ([]byte, error) {
 	close(w.entered)
 	select {
 	case <-ctx.Done():
@@ -342,23 +342,23 @@ type acceptanceWorkspace struct {
 	delivered map[string]bool
 }
 
-func (w *acceptanceWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
+func (w *acceptanceWorkspace) Evidence(context.Context, string, string, string, string) ([]byte, error) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return append([]byte(nil), w.diff...), nil
 }
 
-func (w *acceptanceWorkspace) Deliver(ctx context.Context, root, workspace, artifacts, base, branch, message string) (string, error) {
-	commit, err := w.deliveryWorkspace.Deliver(ctx, root, workspace, artifacts, base, branch, message)
+func (w *acceptanceWorkspace) Deliver(ctx context.Context, root, workspace, artifacts, base, branch, message string) (name, commit string, err error) {
+	name, commit, err = w.deliveryWorkspace.Deliver(ctx, root, workspace, artifacts, base, branch, message)
 	if err == nil {
 		w.mu.Lock()
 		if w.delivered == nil {
 			w.delivered = make(map[string]bool)
 		}
-		w.delivered[branch] = true
+		w.delivered[name] = true
 		w.mu.Unlock()
 	}
-	return commit, err
+	return name, commit, err
 }
 
 func acceptanceHub(t *testing.T, db storage.Store, dir string, ws *acceptanceWorkspace, now func() time.Time) *Hub {
@@ -560,7 +560,7 @@ func (checkFixWorkspace) Ensure(_ context.Context, _, path, _ string) (string, e
 	return "", os.MkdirAll(path, 0o700)
 }
 
-func (checkFixWorkspace) Evidence(_ context.Context, path, _, _ string) ([]byte, error) {
+func (checkFixWorkspace) Evidence(_ context.Context, _, path, _, _ string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(path, "result"))
 }
 
@@ -1879,7 +1879,7 @@ func (w removalFailureWorkspace) Remove(context.Context, string, string) error {
 	return errors.New("test removal failure")
 }
 
-func TestParallelDeliveryRetainsWorktreeOnCollisionOrCleanupFailure(t *testing.T) {
+func TestParallelDeliveryOnCollisionOrCleanupFailure(t *testing.T) {
 	for _, scenario := range []string{"collision", "cleanup"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, root, state := openTestStore(t), parallelRepo(t), t.TempDir()
@@ -1905,15 +1905,19 @@ func TestParallelDeliveryRetainsWorktreeOnCollisionOrCleanupFailure(t *testing.T
 				recoveryGit(t, root, "branch", branch, head)
 			}
 			startHub(t, h)
+			if scenario == "collision" {
+				done := waitForStatus(t, db, task.ID, tasks.Succeeded)
+				if done.Delivery == nil || done.Delivery.Branch != branch+"-2" || recoveryGit(t, root, "show", branch+"-2:result") != "new" ||
+					recoveryGit(t, root, "rev-parse", branch) != head {
+					t.Fatalf("collision = %+v", done)
+				}
+				return
+			}
 			done := waitForStatus(t, db, task.ID, tasks.Interrupted)
 			if _, err := os.Stat(filepath.Join(state, "workspaces", task.ID, "result")); err != nil {
 				t.Fatal(err)
 			}
-			if scenario == "collision" {
-				if !strings.Contains(done.Reason, "deliver:") || done.Delivery != nil || recoveryGit(t, root, "rev-parse", branch) != head {
-					t.Fatalf("collision = %+v", done)
-				}
-			} else if !strings.Contains(done.Reason, "test removal failure") || done.Delivery == nil || recoveryGit(t, root, "show", branch+":result") != "new" {
+			if !strings.Contains(done.Reason, "test removal failure") || done.Delivery == nil || recoveryGit(t, root, "show", branch+":result") != "new" {
 				t.Fatalf("cleanup = %+v", done)
 			}
 		})

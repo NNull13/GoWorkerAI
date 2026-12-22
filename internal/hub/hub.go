@@ -456,8 +456,12 @@ func (h *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 
 	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
 	artifacts := filepath.Join(h.artifactsDir, task.ID)
-	base, baseErr := h.ws.Base(ctx, workspace, artifacts, false)
-	snapshotMatches := baseErr == nil && h.checkSnapshot(ctx, workspace, artifacts, base, subject.Snapshot)
+	root, err := h.projectRoot(ctx, task)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	base, baseErr := h.ws.Base(ctx, root, workspace, artifacts)
+	snapshotMatches := baseErr == nil && h.checkSnapshot(ctx, root, workspace, artifacts, base, subject.Snapshot)
 
 	// Keep publication out of the policy check and decision transaction.
 	// Workspace I/O finishes first, but a changed policy still takes precedence.

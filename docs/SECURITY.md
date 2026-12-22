@@ -42,7 +42,24 @@ Each agent attempt gets its own bearer token, accepted only on the `/agent/v1/` 
 
 ## Git writes
 
-The daemon writes only to local repositories and has no push operation. It creates `goworker/` branches, and it moves another branch only to [deliver work](CONFIGURATION.md#delivery-into-a-branch), and a protected one only when the request repeats its name, which the hub never does on its own. A delivery runs the project check on the merged work with your user's permissions, as every check step does. Git hooks of the project do not run when the daemon moves a branch or fast-forwards your checkout. A `post-checkout` hook still runs when it creates a worktree, with the same allowlisted environment as agents.
+The daemon writes only to local repositories and has no push operation. It creates `goworker/` branches, and it moves another branch only to [deliver work](CONFIGURATION.md#delivery-into-a-branch), and a protected one only when the request repeats its name, which the hub never does on its own. A delivery runs the project check on the merged work with your user's permissions, as every check step does. The daemon runs no Git hooks at all.
+
+## Task workspaces
+
+Each task works in its own Git repository inside `STATE_DIR/workspaces/TASK`, and so does the check of a delivery in `STATE_DIR/deliveries/TASK`.
+
+What is isolated:
+
+- **Your branches, tags, stash, configuration, index, and checkout.** Nothing an agent does with Git in its workspace reaches them: a commit, a new or deleted branch, `git gc`, or `git config` stays there. The workspace has no remote.
+- **What you review and what is delivered.** The daemon computes the diff and the delivered commit from the files in the workspace, against the starting commit it recorded, through your project's repository. It never opens the workspace's `.git`, so refs, configuration, hooks, attributes, excludes, alternates, or replace refs that an agent puts there have no effect, and no command named there runs. It does not enter repositories nested in the workspace either: they count as the commit they have checked out. The agent's own commits do not arrive.
+
+What is not isolated:
+
+- **Your files, from an agent without a command sandbox.** The workspace is a directory, not a jail. An agent that can run commands outside its provider's sandbox can reach any path you can, including your project and its `.git`. The [access table](CONFIGURATION.md#access-and-network) says what confines each provider.
+- **Reading.** The workspace names your project's object directory, where every commit of the project can be read, also of other branches.
+- **Tracked `.gitignore` and `.gitattributes` files.** They are part of the work, so they apply: an ignored file is missing from the diff, and a file marked as binary is shown as a binary patch. The change to these files is in the diff.
+- **Programs that you configured.** Git filters from your own or the project's configuration, such as Git LFS, run on the workspace files with your permissions, as the project check does. If such a command names a script by a path relative to the checkout, it runs the version in the workspace, which an agent may have changed.
+- **Workspaces from earlier versions.** A task that started before an upgrade from linked worktrees finishes in its worktree, which shares your repository until the task ends.
 
 ## Residual risk
 

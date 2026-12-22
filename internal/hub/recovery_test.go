@@ -56,7 +56,7 @@ func recoveryFixture(t *testing.T) (*Hub, tasks.Task, string, string) {
 		t.Fatal(err)
 	}
 	artifacts := filepath.Join(state, "artifacts", task.ID)
-	if _, err := h.ws.Base(ctx, path, artifacts, true); err != nil {
+	if _, err := h.ws.Base(ctx, project, path, artifacts); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(path, "changed"), []byte("retained"), 0600); err != nil {
@@ -172,8 +172,15 @@ func TestRecoveryForceAndRefusal(t *testing.T) {
 }
 
 func TestRecoveryShowsDamagedWorkspace(t *testing.T) {
-	h, task, _, path := recoveryFixture(t)
-	if err := os.Remove(filepath.Join(path, ".git")); err != nil {
+	h, task, project, path := recoveryFixture(t)
+	// The files count, not the repository that the agent could reach.
+	if err := os.RemoveAll(filepath.Join(path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if view, err := h.Recovery(t.Context(), task.ID); err != nil || view.HasChanges == nil || !*view.HasChanges {
+		t.Fatalf("workspace without a repository = %+v, %v", view, err)
+	}
+	if err := os.Rename(filepath.Join(project, ".git"), filepath.Join(project, "moved")); err != nil {
 		t.Fatal(err)
 	}
 	view, err := h.Recovery(t.Context(), task.ID)

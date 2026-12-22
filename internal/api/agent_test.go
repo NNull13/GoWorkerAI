@@ -38,13 +38,15 @@ func (stubRunner) Close(string) {}
 type stubWorkspace struct{ workspaces.Workspace }
 
 func (stubWorkspace) Ensure(context.Context, string, string, string) (string, error) { return "", nil }
-func (stubWorkspace) Base(context.Context, string, string, bool) (string, error)     { return "base", nil }
-func (stubWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
+func (stubWorkspace) Base(context.Context, string, string, string) (string, error) {
+	return "base", nil
+}
+func (stubWorkspace) Evidence(context.Context, string, string, string, string) ([]byte, error) {
 	return nil, nil
 }
 
-func (stubWorkspace) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
-	return "", workspaces.ErrNoChanges
+func (stubWorkspace) Deliver(context.Context, string, string, string, string, string, string) (name, commit string, err error) {
+	return "", "", workspaces.ErrNoChanges
 }
 
 func (stubWorkspace) Remove(context.Context, string, string) error { return nil }

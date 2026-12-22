@@ -88,7 +88,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return tasks.Failed, err
 	}
-	base, err := h.ws.Base(ctx, workspace, artifacts, task.Step == 0)
+	base, err := h.ws.Base(ctx, project.Root, workspace, artifacts)
 	if err != nil {
 		return executionFailure(err), err
 	}
@@ -97,7 +97,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		return executionFailure(err), err
 	}
 	if approved != nil {
-		if !h.checkSnapshot(ctx, workspace, artifacts, base, approved.Snapshot) || approved.Policy != policy {
+		if !h.checkSnapshot(ctx, project.Root, workspace, artifacts, base, approved.Snapshot) || approved.Policy != policy {
 			return tasks.Failed, errors.New("approved workspace or authority changed")
 		}
 	}
@@ -212,7 +212,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		}
 		if step.Kind == workflows.StepApproval {
 			output.flushUsage(ctx)
-			report, err := h.gate(ctx, task, cfg, index, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
+			report, err := h.gate(ctx, task, cfg, index, project.Root, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
 			if err != nil {
 				return executionFailure(err), err
 			}
@@ -233,11 +233,11 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			retry := attempt <= fixStep.MaxFixAttempts
 			if retry {
 				// Keep the failed check's snapshot before the agent can change it.
-				if err := h.captureStepEvidence(ctx, workspace, artifacts, base, &failed.StepEvidence); err != nil {
+				if err := h.captureStepEvidence(ctx, project.Root, workspace, artifacts, base, &failed.StepEvidence); err != nil {
 					return executionFailure(err), err
 				}
 			}
-			if err := h.classifyCheck(ctx, failed, project.Check, fixStep.Context.ResolveTouches(task.Inputs), workspace, artifacts, base, retry); err != nil {
+			if err := h.classifyCheck(ctx, failed, project, fixStep.Context.ResolveTouches(task.Inputs), workspace, artifacts, base, retry); err != nil {
 				return executionFailure(err), err
 			}
 			if err := h.recordStepObservation(ctx, task, tasks.CheckFailed, index, failed); err != nil {
@@ -659,7 +659,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			return workflows.StepEvidence{}, fmt.Errorf("step %s: lint: %w", step.ID, lintErr)
 		}
 	}
-	if err := h.captureStepEvidence(ctx, workspace, artifacts, base, &data); err != nil {
+	if err := h.captureStepEvidence(ctx, project.Root, workspace, artifacts, base, &data); err != nil {
 		return workflows.StepEvidence{}, err
 	}
 	if mustChange(step, agentStep.Access) {
@@ -758,8 +758,8 @@ func (h *Hub) withChangedFiles(step workflows.Step, prior map[string]workflows.S
 	return prior
 }
 
-func (h *Hub) captureStepEvidence(ctx context.Context, workspace, artifacts, base string, data *workflows.StepEvidence) error {
-	snapshot, report, err := workspaceEvidence(ctx, h.ws, workspace, artifacts, base)
+func (h *Hub) captureStepEvidence(ctx context.Context, project, workspace, artifacts, base string, data *workflows.StepEvidence) error {
+	snapshot, report, err := workspaceEvidence(ctx, h.ws, project, workspace, artifacts, base)
 	if err != nil {
 		return fmt.Errorf("capture workspace: %w", err)
 	}
@@ -825,9 +825,9 @@ func (e *executionEvidence) forApproval(workflow workflows.Workflow, selected []
 
 // gate opens the approval at position index with its risk report and returns
 // the report.
-func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, index int, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) (riskReport, error) {
+func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, index int, project, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) (riskReport, error) {
 	step := workflow.Steps[index]
-	snapshot, diff, err := workspaceEvidence(ctx, h.ws, workspace, artifacts, base)
+	snapshot, diff, err := workspaceEvidence(ctx, h.ws, project, workspace, artifacts, base)
 	if err != nil {
 		return riskReport{}, err
 	}
@@ -1057,7 +1057,7 @@ func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause
 		}
 	}
 	if status == tasks.Failed {
-		if err := h.preserveFailedWork(context.Background(), task, workspace); err != nil {
+		if err := h.preserveFailedWork(context.Background(), task, project, workspace); err != nil {
 			status = tasks.Interrupted
 			cause = errors.Join(cause, err)
 		}
@@ -1077,11 +1077,10 @@ func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause
 
 func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {
 	artifacts := filepath.Join(h.artifactsDir, task.ID)
-	base, err := h.ws.Base(context.Background(), workspace, artifacts, false)
+	base, err := h.ws.Base(context.Background(), project, workspace, artifacts)
 	if err != nil {
 		return tasks.Delivery{}, err
 	}
-	branch := "goworker/" + task.ID
 	h.gitMu.Lock()
 	defer h.gitMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -1089,7 +1088,7 @@ func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Deliver
 	if err := h.checkCancellation(ctx, task.ID); err != nil {
 		return tasks.Delivery{}, err
 	}
-	commit, err := h.ws.Deliver(ctx, project, workspace, artifacts, base, branch, deliverySubject(task))
+	branch, commit, err := h.ws.Deliver(ctx, project, workspace, artifacts, base, "goworker/"+task.ID, deliverySubject(task))
 	if err != nil {
 		return tasks.Delivery{}, err
 	}
@@ -1113,6 +1112,23 @@ func deliverySubject(task tasks.Task) string {
 		subject = strings.TrimSpace(string(runes[:72]))
 	}
 	return subject
+}
+
+// projectRoot returns the directory of the task's project in its own revision.
+func (h *Hub) projectRoot(ctx context.Context, task tasks.Task) (string, error) {
+	revision, err := h.db.Revision(ctx, task.Revision)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := h.catalog(revision)
+	if err != nil {
+		return "", err
+	}
+	project, ok := cfg.Projects[task.Project]
+	if !ok {
+		return "", errors.New("project absent from task revision")
+	}
+	return project.Root, nil
 }
 
 func (h *Hub) removeWorkspace(ctx context.Context, project, path string) error {
@@ -1145,21 +1161,17 @@ func (h *Hub) cleanupTerminal(ctx context.Context, workers map[string]string) er
 			return err
 		}
 		if task.Status.Terminal() && task.Status != tasks.Interrupted {
+			root, err := h.projectRoot(ctx, task)
+			if err != nil {
+				return err
+			}
 			if task.Status == tasks.Failed {
-				if err := h.preserveFailedWork(ctx, task, filepath.Join(dir, task.ID)); err != nil {
+				if err := h.preserveFailedWork(ctx, task, root, filepath.Join(dir, task.ID)); err != nil {
 					removeErr = errors.Join(removeErr, fmt.Errorf("task %s: %w", task.ID, err))
 					continue
 				}
 			}
-			rev, err := h.db.Revision(ctx, task.Revision)
-			if err != nil {
-				return err
-			}
-			cfg, err := h.catalog(rev)
-			if err != nil {
-				return err
-			}
-			if err := h.removeWorkspace(ctx, cfg.Projects[task.Project].Root, filepath.Join(dir, task.ID)); err != nil {
+			if err := h.removeWorkspace(ctx, root, filepath.Join(dir, task.ID)); err != nil {
 				removeErr = errors.Join(removeErr, fmt.Errorf("task %s: %w", task.ID, err))
 			}
 		}
@@ -1242,16 +1254,16 @@ func executionFailure(err error) tasks.Status {
 }
 
 // workspaceEvidence returns the snapshot hash and the diff of the workspace against base.
-func workspaceEvidence(ctx context.Context, ws workspaces.Workspace, workspace, artifacts, base string) (string, []byte, error) {
-	diff, err := ws.Evidence(ctx, workspace, artifacts, base)
+func workspaceEvidence(ctx context.Context, ws workspaces.Workspace, project, workspace, artifacts, base string) (string, []byte, error) {
+	diff, err := ws.Evidence(ctx, project, workspace, artifacts, base)
 	if err != nil {
 		return "", nil, err
 	}
 	return hashJSON([]string{base, string(diff)}), diff, nil
 }
 
-func (h *Hub) checkSnapshot(ctx context.Context, workspace, artifacts, base, expected string) bool {
-	snapshot, _, err := workspaceEvidence(ctx, h.ws, workspace, artifacts, base)
+func (h *Hub) checkSnapshot(ctx context.Context, project, workspace, artifacts, base, expected string) bool {
+	snapshot, _, err := workspaceEvidence(ctx, h.ws, project, workspace, artifacts, base)
 	return err == nil && snapshot == expected
 }
 

@@ -177,9 +177,8 @@ The CLI copies the files into the revision when applying the manifest. Later
 edits take effect only after the next apply and change workflow authority for
 profiles that use the skill. Claude Code receives a temporary plugin outside
 the workspace; Codex receives temporary files under `.agents/skills` in the
-worktree. These files are removed after the step and omitted from Git evidence.
-For Codex, Git's `extensions.worktreeConfig` is enabled when needed, and the
-step uses a temporary per-worktree excludes file. An existing worktree skill
+workspace. These files are removed after the step and omitted from Git evidence,
+and workspaces ignore that directory. An existing skill in the workspace
 with the same name causes the step to fail rather than being overwritten. Skills are not delivered to
 antigravity, command, or fake providers.
 
@@ -241,7 +240,7 @@ continuations, review revisions, and quota resumes. On a usage-limit refusal,
 the hub marks that model exhausted until the reported reset, or for 15 minutes
 if the deadline is unknown. A provider-scoped refusal exhausts every model on
 that adapter. The hub chooses an available replacement using the profile's
-strategy and starts a new session in the same worktree with the original step
+strategy and starts a new session in the same workspace with the original step
 prompt and a short instruction to continue from the partial changes. If every
 model is exhausted, the task waits until the earliest reset. Model choices
 survive a daemon restart. The hub relearns quota exhaustion from subsequent
@@ -638,7 +637,7 @@ rails:
 
 #### Delivery into a branch
 
-A task that succeeds leaves its work on the local branch `goworker/TASK`. A delivery brings that work into another local branch and then deletes the task branch. It starts in one of two ways:
+A task that succeeds leaves its work on the local branch `goworker/TASK`, or `goworker/TASK-2` and so on when the project already has a branch of that name. A delivery brings that work into another local branch and then deletes the task branch. It starts in one of two ways:
 
 - **By hand**, with `goworker deliver TASK`, `POST /tasks/{id}/deliver`, or the desktop button. The target is `--into`, else the first branch of `git.integrate.into`, else the branch the task's workspace started from. A person may name any branch; a [protected one](#protected-branches) must be confirmed by name.
 - **Automatically**, when the task succeeds and both its pinned rails and the active ones have `git.integrate`. The target is the first branch that both rules list, and the check runs if either rule requires it. While [autonomy is paused](#autonomy-pause) nothing is delivered automatically, and a delivery that is running its check stops before it moves the branch. The hub does not catch up on resume; deliver those tasks by hand.
@@ -646,7 +645,7 @@ A task that succeeds leaves its work on the local branch `goworker/TASK`. A deli
 A delivery merges first and touches the target last:
 
 1. It builds the merge commit without any checkout. `merge` keeps the task's commit as a parent; `squash` adds the work as one commit. The commit uses the project's Git identity. See [Commit messages](#commit-messages).
-2. It runs the project check, then `check.lint`, on the merged work in a temporary worktree. With `git.integrate`, `require_check` decides whether it runs; without the rule, or into a protected branch, it runs when the project has a check. The check counts toward `check.max_parallel`.
+2. It runs the project check, then `check.lint`, on the merged work in a temporary workspace. With `git.integrate`, `require_check` decides whether it runs; without the rule, or into a protected branch, it runs when the project has a check. The check counts toward `check.max_parallel`.
 3. It moves the branch only if the branch is still where the merge started. If it moved meanwhile, the delivery merges and checks again, up to three times.
 
 These limits always hold:
@@ -942,7 +941,7 @@ Keep credentials out of manifests and task inputs. The daemon stores normalized 
 
 Codex disables memories and external agent memory import. Claude Code disables auto memory. Codex uses `--ephemeral` and Claude Code uses `--no-session-persistence` by default. [Step continuation](#step-continuation) explains when profiles can opt into provider-managed session persistence.
 
-A task starts a new provider conversation. Within a task, after a usage-limit pause or requested change, the daemon continues a conversation only for the profile that produced it. Set `fresh_session: true` on a workflow or an agent step to turn off continuation for that step. It then relies on worktree files, handoffs, and reviewer feedback.
+A task starts a new provider conversation. Within a task, after a usage-limit pause or requested change, the daemon continues a conversation only for the profile that produced it. Set `fresh_session: true` on a workflow or an agent step to turn off continuation for that step. It then relies on workspace files, handoffs, and reviewer feedback.
 
 ### Empty and unfinished edits
 

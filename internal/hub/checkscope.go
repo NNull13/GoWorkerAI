@@ -30,7 +30,7 @@ const (
 )
 
 type changedPathWorkspace interface {
-	ChangedPaths(ctx context.Context, workspace, artifacts, base string) ([]string, error)
+	ChangedPaths(ctx context.Context, project, workspace, artifacts, base string) ([]string, error)
 }
 
 var (
@@ -243,7 +243,7 @@ func (h *Hub) checkOutput(failed *checkFailure, executable string, argv []string
 	return body, complete
 }
 
-func (h *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check workflows.Command, touches []string, workspace, artifacts, base string, retry bool) error {
+func (h *Hub) classifyCheck(ctx context.Context, failed *checkFailure, project workflows.Project, touches []string, workspace, artifacts, base string, retry bool) error {
 	failed.ScopeResult = scopeUnknown
 	if err := context.Cause(ctx); err != nil {
 		return err
@@ -253,12 +253,12 @@ func (h *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 		failed.ScopeResult = scopeIn
 		return nil
 	}
-	argv := check.Argv
+	argv := project.Check.Argv
 	if len(argv) == 0 {
 		return nil
 	}
 	selectors, jsonOutput, race, supported := goCheck(argv)
-	if !supported && check.Format != workflows.CheckFormatGoTest {
+	if !supported && project.Check.Format != workflows.CheckFormatGoTest {
 		return nil
 	}
 	executable, err := exec.LookPath(argv[0])
@@ -284,7 +284,7 @@ func (h *Hub) classifyCheck(ctx context.Context, failed *checkFailure, check wor
 	if !ok {
 		return nil
 	}
-	paths, err := ws.ChangedPaths(ctx, workspace, artifacts, base)
+	paths, err := ws.ChangedPaths(ctx, project.Root, workspace, artifacts, base)
 	if fatal := scopeProcessError(ctx, err); fatal != nil {
 		return fatal
 	}

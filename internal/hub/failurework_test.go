@@ -42,7 +42,7 @@ func TestFailedWorkPreservedBeforeRemoval(t *testing.T) {
 	if _, err := h.ws.Ensure(ctx, project, workspace, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.ws.Base(ctx, workspace, artifacts, true); err != nil {
+	if _, err := h.ws.Base(ctx, project, workspace, artifacts); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{"tracked": "after\n", "new": "new work\n"} {
@@ -107,13 +107,13 @@ func TestFailedWorkMissingAndEmpty(t *testing.T) {
 	h.artifactsDir = filepath.Join(h.stateDir, "artifacts")
 	h.ws = stubWorkspace{}
 	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
-	if err := h.preserveFailedWork(ctx, task, workspace); err != nil {
+	if err := h.preserveFailedWork(ctx, task, "project", workspace); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.preserveFailedWork(ctx, task, workspace); err != nil {
+	if err := h.preserveFailedWork(ctx, task, "project", workspace); err != nil {
 		t.Fatal(err)
 	}
 	events, err := db.Events(ctx, task.ID, tasks.PartialWorkSaved)
@@ -152,7 +152,7 @@ func TestFailedWorkRetryDoesNotDuplicateEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := h.preserveFailedWork(ctx, task, workspace); err != nil {
+		if err := h.preserveFailedWork(ctx, task, "project", workspace); err != nil {
 			t.Fatal(err)
 		}
 	}

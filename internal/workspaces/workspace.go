@@ -21,8 +21,10 @@ func (e *ConflictError) Error() string {
 
 // Workspace isolates the files a task changes and captures evidence of those changes.
 //
-// Implementations must be safe for concurrent use and must not alter the
-// project checkout or stage changes inside a task workspace.
+// A workspace has its own repository, which its task may change at will: what
+// is in it can affect neither the project nor the evidence. Implementations
+// must be safe for concurrent use and must not alter the project checkout or
+// stage changes inside a task workspace.
 type Workspace interface {
 	// Ensure creates the workspace at path from the tip of branch, or from the
 	// project's current revision when branch is empty. It returns the branch
@@ -32,16 +34,16 @@ type Workspace interface {
 	// Remove deletes the workspace at path, including uncommitted changes.
 	// It is a no-op when path does not exist.
 	Remove(ctx context.Context, project, path string) error
-	// Base returns the revision that evidence is measured against. When first
-	// is true and no base is recorded under artifacts, it records the current
-	// revision; otherwise a missing or invalid record is an error.
-	Base(ctx context.Context, path, artifacts string, first bool) (string, error)
+	// Base returns the revision that evidence is measured against: the one the
+	// workspace was created from. It is recorded under artifacts.
+	Base(ctx context.Context, project, path, artifacts string) (string, error)
 	// Evidence returns the binary-safe patch from base to the current
 	// workspace content, including untracked files. It is deterministic for
 	// identical content and bounded in size.
-	Evidence(ctx context.Context, path, artifacts, base string) ([]byte, error)
+	Evidence(ctx context.Context, project, path, artifacts, base string) ([]byte, error)
 	// Deliver commits workspace content measured against base to a new local
-	// branch and returns its commit. It fails if the branch exists and leaves
-	// the project checkout, index, and HEAD untouched.
-	Deliver(ctx context.Context, project, path, artifacts, base, branch, message string) (commit string, err error)
+	// branch and returns the branch and its commit. If the project already has
+	// a branch of that name with other content, the new one gets the next free
+	// name. It leaves the project checkout, index, and HEAD untouched.
+	Deliver(ctx context.Context, project, path, artifacts, base, branch, message string) (name, commit string, err error)
 }

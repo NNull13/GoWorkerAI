@@ -77,14 +77,14 @@ func TestLifecycleAndEvidence(t *testing.T) {
 	if _, err := w.Ensure(ctx, project, path, ""); err != nil {
 		t.Fatalf("second Ensure: %v", err)
 	}
-	base, err := w.Base(ctx, path, artifacts, true)
+	base, err := w.Base(ctx, project, path, artifacts)
 	if err != nil || base != gitIn(t, project, "rev-parse", "HEAD") {
 		t.Fatalf("Base = %q, %v", base, err)
 	}
-	if again, err := w.Base(ctx, path, artifacts, false); err != nil || again != base {
+	if again, err := w.Base(ctx, project, path, artifacts); err != nil || again != base {
 		t.Fatalf("recorded Base = %q, %v", again, err)
 	}
-	empty, err := w.Evidence(ctx, path, artifacts, base)
+	empty, err := w.Evidence(ctx, project, path, artifacts, base)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("clean evidence = %q, %v", empty, err)
 	}
@@ -94,7 +94,7 @@ func TestLifecycleAndEvidence(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(path, "new.txt"), []byte("fresh\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	diff, err := w.Evidence(ctx, path, artifacts, base)
+	diff, err := w.Evidence(ctx, project, path, artifacts, base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,18 +130,18 @@ func TestRecoverCommit(t *testing.T) {
 	if _, err := w.Ensure(ctx, project, path, ""); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := w.HasChanges(ctx, path); err != nil || changed {
+	if changed, err := w.HasChanges(ctx, project, path, artifacts); err != nil || changed {
 		t.Fatalf("clean workspace: changed=%v, err=%v", changed, err)
 	}
 	if err := os.WriteFile(filepath.Join(path, "new.txt"), []byte("recovered\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := w.HasChanges(ctx, path); err != nil || !changed {
+	if changed, err := w.HasChanges(ctx, project, path, artifacts); err != nil || !changed {
 		t.Fatalf("dirty workspace: changed=%v, err=%v", changed, err)
 	}
 	const branch = "goworker/t_0001-recovered"
-	commit, err := w.RecoverCommit(ctx, project, path, artifacts, branch)
-	if err != nil {
+	name, commit, err := w.RecoverCommit(ctx, project, path, artifacts, branch)
+	if err != nil || name != branch {
 		t.Fatal(err)
 	}
 	if got := gitIn(t, project, "show", branch+":new.txt"); got != "recovered" {
@@ -153,18 +153,18 @@ func TestRecoverCommit(t *testing.T) {
 	if got := gitIn(t, path, "diff", "--cached", "--name-only"); got != "" {
 		t.Fatalf("workspace index changed: %q", got)
 	}
-	if _, err := w.RecoverCommit(ctx, project, path, artifacts, branch); err == nil {
-		t.Fatal("existing branch was overwritten")
+	if name, again, err := w.RecoverCommit(ctx, project, path, artifacts, branch); err != nil || name != branch || again != commit {
+		t.Fatalf("repeated recovery = %q, %q, %v; want the same branch and commit", name, again, err)
 	}
 	if err := os.Remove(filepath.Join(path, "new.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.RecoverCommit(ctx, project, path, artifacts, "goworker/clean-recovered"); err != nil {
+	if _, _, err := w.RecoverCommit(ctx, project, path, artifacts, "goworker/clean-recovered"); err != nil {
 		t.Fatalf("clean recovery: %v", err)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := w.RecoverCommit(cancelled, project, path, artifacts, "goworker/cancelled"); err == nil {
+	if _, _, err := w.RecoverCommit(cancelled, project, path, artifacts, "goworker/cancelled"); err == nil {
 		t.Fatal("cancelled recovery succeeded")
 	}
 }
@@ -195,13 +195,13 @@ func TestDeliverMatchesEvidence(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	evidence, err := w.Evidence(ctx, path, artifacts, base)
+	evidence, err := w.Evidence(ctx, project, path, artifacts, base)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const branch = "goworker/t_0001"
-	commit, err := w.Deliver(ctx, project, path, artifacts, base, branch, "test message")
-	if err != nil {
+	name, commit, err := w.Deliver(ctx, project, path, artifacts, base, branch, "test message")
+	if err != nil || name != branch {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("git", "diff", base, branch, "--binary")
@@ -232,8 +232,8 @@ func TestDeliverMatchesEvidence(t *testing.T) {
 	if err := os.Remove(filepath.Join(path, "new.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Deliver(ctx, project, path, artifacts, base, branch, "test message"); err == nil {
-		t.Fatal("delivery replaced an existing branch")
+	if name, _, err := w.Deliver(ctx, project, path, artifacts, base, branch, "test message"); err != nil || name != branch+"-2" {
+		t.Fatalf("delivery beside an existing branch = %q, %v", name, err)
 	}
 	if got := gitIn(t, project, "rev-parse", branch); got != commit {
 		t.Errorf("existing branch = %q, want %q", got, commit)
@@ -248,18 +248,19 @@ func TestDeliverRejectsEmptyAndInvalidBranches(t *testing.T) {
 	project, artifacts := repo(t), t.TempDir()
 	base := gitIn(t, project, "rev-parse", "HEAD")
 	w := New()
-	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/empty", "test message"); !errors.Is(err, workspaces.ErrNoChanges) {
+	if _, _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/empty", "test message"); !errors.Is(err, workspaces.ErrNoChanges) {
 		t.Fatalf("empty delivery = %v", err)
 	}
 	if got := gitIn(t, project, "branch", "--list", "goworker/*"); got != "" {
 		t.Errorf("empty delivery created %q", got)
 	}
-	if _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/..", "test message"); err == nil || errors.Is(err, workspaces.ErrNoChanges) {
+	write(t, project, "a.txt", "changed\n")
+	if _, _, err := w.Deliver(ctx, project, project, artifacts, base, "goworker/..", "test message"); err == nil || errors.Is(err, workspaces.ErrNoChanges) {
 		t.Fatalf("invalid branch = %v", err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := w.Deliver(canceled, project, project, artifacts, base, "goworker/cancelled", "test message"); err == nil {
+	if _, _, err := w.Deliver(canceled, project, project, artifacts, base, "goworker/cancelled", "test message"); err == nil {
 		t.Fatal("delivery ignored cancellation")
 	}
 }
@@ -273,19 +274,16 @@ func TestFailures(t *testing.T) {
 		t.Errorf("Ensure outside repo = %v", err)
 	}
 	artifacts := t.TempDir()
-	if _, err := w.Base(ctx, notRepo, artifacts, false); err == nil {
-		t.Error("Base without record succeeded")
-	}
-	if _, err := w.Base(ctx, notRepo, artifacts, true); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
+	if _, err := w.Base(ctx, notRepo, notRepo, artifacts); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
 		t.Errorf("Base outside repo = %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(artifacts, "base"), []byte("zz\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Base(ctx, notRepo, artifacts, false); err == nil || !strings.Contains(err.Error(), "invalid workspace base") {
+	if _, err := w.Base(ctx, notRepo, notRepo, artifacts); err == nil || !strings.Contains(err.Error(), "invalid workspace base") {
 		t.Errorf("invalid base = %v", err)
 	}
-	if _, err := w.Evidence(ctx, notRepo, artifacts, "abc"); err == nil || !strings.Contains(err.Error(), "git read-tree") {
+	if _, err := w.Evidence(ctx, notRepo, notRepo, artifacts, "abc"); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
 		t.Errorf("Evidence outside repo = %v", err)
 	}
 	project := repo(t)
@@ -301,76 +299,76 @@ func TestEvidenceLimit(t *testing.T) {
 	project := repo(t)
 	artifacts := t.TempDir()
 	w := New()
-	base, err := w.Base(ctx, project, artifacts, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := gitIn(t, project, "rev-parse", "HEAD")
 	if err := os.WriteFile(filepath.Join(project, "big.txt"), bytes.Repeat([]byte("x\n"), maxEvidence), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = w.Evidence(ctx, project, artifacts, base)
+	_, err := w.Evidence(ctx, project, project, artifacts, base)
 	if err == nil || !strings.Contains(err.Error(), "capture limit") {
 		t.Errorf("oversized evidence = %v", err)
 	}
 }
 
-// hookRepo returns a project whose post-checkout hook writes its environment to out.
-func hookRepo(t *testing.T, out string) string {
+// filterRepo returns a project whose own configuration runs script on every
+// file that git writes to a checkout.
+func filterRepo(t *testing.T, script string) string {
 	t.Helper()
 	project := repo(t)
-	hook := "#!/bin/sh\nenv > '" + out + "'\n"
-	if err := os.WriteFile(filepath.Join(project, ".git", "hooks", "post-checkout"), []byte(hook), 0o700); err != nil {
+	path := filepath.Join(t.TempDir(), "filter")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	gitIn(t, project, "config", "filter.test.smudge", path)
+	write(t, filepath.Join(project, ".git", "info"), "attributes", "* filter=test\n")
 	return project
 }
 
-func TestHooksDoNotSeeNonAllowlistedEnvironment(t *testing.T) {
+func TestProgramsDoNotSeeNonAllowlistedEnvironment(t *testing.T) {
 	t.Setenv("GOWORKER_TEST_SECRET", "hunter2")
 	t.Setenv("GIT_AUTHOR_NAME", "ambient")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	out := filepath.Join(t.TempDir(), "env")
-	project := hookRepo(t, out)
+	project := filterRepo(t, "env > '"+out+"'\ncat\n")
 	if _, err := New().Ensure(context.Background(), project, filepath.Join(t.TempDir(), "ws"), ""); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(out)
 	if err != nil {
-		t.Fatalf("post-checkout hook did not run: %v", err)
+		t.Fatalf("the project's filter did not run: %v", err)
 	}
 	env := string(data)
 	if !strings.Contains(env, "PATH=") {
-		t.Errorf("hook lost allowlisted PATH:\n%s", env)
+		t.Errorf("filter lost allowlisted PATH:\n%s", env)
 	}
 	for _, leaked := range []string{"GOWORKER_TEST_SECRET", "hunter2", "GIT_AUTHOR_NAME=ambient"} {
 		if strings.Contains(env, leaked) {
-			t.Errorf("hook environment contains %q:\n%s", leaked, env)
+			t.Errorf("filter environment contains %q:\n%s", leaked, env)
 		}
 	}
 }
 
 func TestRunKillsProcessGroupOnCancel(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	// The hook leaves a background child in git's process group that ignores SIGTERM.
-	project := repo(t)
-	hook := "#!/bin/sh\ntrap '' TERM\n(trap '' TERM; echo $$ > '" + pidFile + "'; sleep 60) &\nsleep 60\n"
-	if err := os.WriteFile(filepath.Join(project, ".git", "hooks", "post-checkout"), []byte(hook), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	// The filter leaves a background child in git's process group that ignores SIGTERM.
+	project := filterRepo(t, "trap '' TERM\n(trap '' TERM; echo $$ > '"+pidFile+"'; sleep 60) &\nsleep 60\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := New().Ensure(ctx, project, filepath.Join(t.TempDir(), "ws"), "")
+	path := filepath.Join(t.TempDir(), "ws")
+	_, err := New().Ensure(ctx, project, path, "")
 	if err == nil {
-		t.Fatal("Ensure succeeded despite the hanging hook")
+		t.Fatal("Ensure succeeded despite the hanging filter")
 	}
 	if elapsed := time.Since(start); elapsed > 20*time.Second {
 		t.Errorf("Ensure took %s to stop", elapsed)
 	}
+	if !missing(path) {
+		t.Error("an incomplete workspace looks ready")
+	}
 	data, readErr := os.ReadFile(pidFile)
 	if readErr != nil {
-		t.Skipf("hook child did not start: %v", readErr)
+		t.Skipf("filter child did not start: %v", readErr)
 	}
 	var pid int
 	if _, err := fmt.Sscan(strings.TrimSpace(string(data)), &pid); err != nil {
@@ -383,7 +381,7 @@ func TestRunKillsProcessGroupOnCancel(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Errorf("background hook process %d survived cancellation", pid)
+	t.Errorf("background filter process %d survived cancellation", pid)
 }
 
 func TestEvidencePreservesFileKinds(t *testing.T) {
@@ -401,10 +399,7 @@ func TestEvidencePreservesFileKinds(t *testing.T) {
 	gitIn(t, project, "commit", "-q", "-m", "more")
 	artifacts := t.TempDir()
 	w := New()
-	base, err := w.Base(ctx, project, artifacts, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	base := gitIn(t, project, "rev-parse", "HEAD")
 	if err := os.Remove(filepath.Join(project, "gone.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +412,7 @@ func TestEvidencePreservesFileKinds(t *testing.T) {
 	if err := os.Symlink("a.txt", filepath.Join(project, "link")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.Evidence(ctx, project, artifacts, base)
+	got, err := w.Evidence(ctx, project, project, artifacts, base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +434,7 @@ func TestDeliverProjectIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := "Subject\n\nTask: t_0001\nWorkflow: demo"
-	commit, err := New().Deliver(ctx, project, project, artifacts, base, "goworker/t_0001", message)
+	_, commit, err := New().Deliver(ctx, project, project, artifacts, base, "goworker/t_0001", message)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +469,7 @@ func TestChangedPaths(t *testing.T) {
 	write("untracked.go")
 	artifacts := t.TempDir()
 	before := gitIn(t, path, "status", "--porcelain")
-	paths, err := New().ChangedPaths(t.Context(), path, artifacts, base)
+	paths, err := New().ChangedPaths(t.Context(), path, path, artifacts, base)
 	if err != nil || strings.Join(paths, ",") != "deleted.go,edited.go,new.go,old.go,untracked.go" {
 		t.Fatalf("paths = %v, %v", paths, err)
 	}
@@ -486,7 +481,7 @@ func TestChangedPaths(t *testing.T) {
 	}
 	for _, name := range []string{"go.work", "generated.go"} {
 		write(name)
-		if _, err := New().ChangedPaths(t.Context(), path, artifacts, base); err == nil || !strings.Contains(err.Error(), "ignored files") {
+		if _, err := New().ChangedPaths(t.Context(), path, path, artifacts, base); err == nil || !strings.Contains(err.Error(), "ignored files") {
 			t.Fatalf("ignored %s did not prevent an incomplete inventory: %v", name, err)
 		}
 		if err := os.Remove(filepath.Join(path, name)); err != nil {
@@ -496,60 +491,7 @@ func TestChangedPaths(t *testing.T) {
 	if err := os.Symlink("edited.go", filepath.Join(path, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New().ChangedPaths(t.Context(), path, artifacts, base); err == nil {
+	if _, err := New().ChangedPaths(t.Context(), path, path, artifacts, base); err == nil {
 		t.Fatal("accepted a symlink named like a Go source file")
-	}
-}
-
-func TestEnsureStaleRegistration(t *testing.T) {
-	tests := []struct {
-		name     string
-		prepare  func(t *testing.T, project, path string)
-		wantErr  bool
-		wantFile string // a file that must exist in the worktree afterwards, empty when none
-	}{
-		{name: "normal add", prepare: func(*testing.T, string, string) {}, wantFile: "a.txt"},
-		{name: "stale missing registration is recovered", prepare: func(t *testing.T, project, path string) {
-			t.Helper()
-			gitIn(t, project, "worktree", "add", "--detach", path, "HEAD")
-			if err := os.RemoveAll(path); err != nil {
-				t.Fatal(err)
-			}
-		}, wantFile: "a.txt"},
-		{name: "locked missing registration still errors", prepare: func(t *testing.T, project, path string) {
-			t.Helper()
-			gitIn(t, project, "worktree", "add", "--detach", path, "HEAD")
-			gitIn(t, project, "worktree", "lock", path)
-			if err := os.RemoveAll(path); err != nil {
-				t.Fatal(err)
-			}
-		}, wantErr: true},
-		{name: "existing worktree is kept", prepare: func(t *testing.T, project, path string) {
-			t.Helper()
-			gitIn(t, project, "worktree", "add", "--detach", path, "HEAD")
-			if err := os.WriteFile(filepath.Join(path, "keep.txt"), []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}, wantFile: "keep.txt"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			project := repo(t)
-			path := filepath.Join(t.TempDir(), "workspaces", "t_0001")
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			tt.prepare(t, project, path)
-			_, err := New().Ensure(context.Background(), project, path, "")
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("Ensure error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if tt.wantFile == "" {
-				return
-			}
-			if _, err := os.Stat(filepath.Join(path, tt.wantFile)); err != nil {
-				t.Fatalf("worktree lost %s: %v", tt.wantFile, err)
-			}
-		})
 	}
 }

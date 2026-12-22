@@ -230,21 +230,21 @@ type stubWorkspace struct{ diff []byte }
 
 func (stubWorkspace) Ensure(context.Context, string, string, string) (string, error) { return "", nil }
 func (stubWorkspace) Remove(context.Context, string, string) error                   { return nil }
-func (stubWorkspace) Base(context.Context, string, string, bool) (string, error) {
+func (stubWorkspace) Base(context.Context, string, string, string) (string, error) {
 	return "0123abc", nil
 }
 
-func (w stubWorkspace) Evidence(context.Context, string, string, string) ([]byte, error) {
+func (w stubWorkspace) Evidence(context.Context, string, string, string, string) ([]byte, error) {
 	return w.diff, nil
 }
 
-func (stubWorkspace) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
+func (stubWorkspace) Deliver(context.Context, string, string, string, string, string, string) (name, commit string, err error) {
 	panic("unexpected delivery in snapshot test")
 }
 
 func TestGoldenSnapshotHash(t *testing.T) {
 	ws := stubWorkspace{diff: []byte("diff --git a/README.md b/README.md\n+changed\n")}
-	snapshot, diff, err := workspaceEvidence(context.Background(), ws, "/ws", "/art", "0123abc")
+	snapshot, diff, err := workspaceEvidence(context.Background(), ws, "/repo", "/ws", "/art", "0123abc")
 	if err != nil {
 		t.Fatal(err)
 	}

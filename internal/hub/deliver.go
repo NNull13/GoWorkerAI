@@ -37,7 +37,7 @@ type integrator interface {
 	Contains(ctx context.Context, project, branch, commit string) (bool, error)
 	Merge(ctx context.Context, project, branch, commit, message string, squash bool) (tip, merged string, err error)
 	CheckTarget(ctx context.Context, project, branch string) (string, error)
-	Checkout(ctx context.Context, project, path, commit string) error
+	Checkout(ctx context.Context, project, path, commit, branch string) error
 	Land(ctx context.Context, project, branch, tip, commit string) error
 	DeleteBranch(ctx context.Context, project, branch, commit string) error
 }
@@ -426,7 +426,7 @@ func (h *Hub) mergeTask(ctx context.Context, d delivery) (tip, merged string, er
 }
 
 // checkMerged runs the project check and lint on the merged commit in a
-// temporary worktree.
+// temporary workspace.
 func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error {
 	release, err := h.checkSlots.acquire(ctx, d.task.Project, d.project.Check.MaxParallel, func() error { return nil })
 	if err != nil {
@@ -435,11 +435,11 @@ func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error
 	defer release()
 	path := h.deliveryPath(d.task.ID)
 	h.gitMu.Lock()
-	err = d.git.Checkout(ctx, d.project.Root, path, commit)
+	err = d.git.Checkout(ctx, d.project.Root, path, commit, d.Into)
 	h.gitMu.Unlock()
 	defer func() {
 		if err := h.removeWorkspace(context.WithoutCancel(ctx), d.project.Root, path); err != nil {
-			log.Printf("task %s: remove the delivery worktree: %v", d.task.ID, err)
+			log.Printf("task %s: remove the delivery workspace: %v", d.task.ID, err)
 		}
 	}()
 	if err != nil {

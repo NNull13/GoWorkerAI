@@ -76,7 +76,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		return res, err
 	}
 	if len(step.Skills) > 0 {
-		cleanup, installErr := installSkills(ctx, step)
+		cleanup, installErr := installSkills(step)
 		if installErr != nil {
 			return res, fmt.Errorf("codex: install skills: %w", installErr)
 		}

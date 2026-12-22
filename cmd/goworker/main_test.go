@@ -124,11 +124,14 @@ func TestAgentExitStatusUnauthorized(t *testing.T) {
 
 type testWS struct{ workspaces.Workspace }
 
-func (testWS) Ensure(context.Context, string, string, string) (string, error)   { return "", nil }
-func (testWS) Base(context.Context, string, string, bool) (string, error)       { return "base", nil }
-func (testWS) Evidence(context.Context, string, string, string) ([]byte, error) { return nil, nil }
-func (testWS) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
-	return "", workspaces.ErrNoChanges
+func (testWS) Ensure(context.Context, string, string, string) (string, error) { return "", nil }
+func (testWS) Base(context.Context, string, string, string) (string, error)   { return "base", nil }
+func (testWS) Evidence(context.Context, string, string, string, string) ([]byte, error) {
+	return nil, nil
+}
+
+func (testWS) Deliver(context.Context, string, string, string, string, string, string) (name, commit string, err error) {
+	return "", "", workspaces.ErrNoChanges
 }
 
 func (testWS) Remove(context.Context, string, string) error { return nil }
@@ -809,11 +812,12 @@ func TestCLIWatchErrorExits(t *testing.T) {
 	}
 
 	t.Run("interrupted", func(t *testing.T) {
-		task := d.submit(t, "interrupt", "Try to deliver to an existing branch")
+		task := d.submit(t, "interrupt", "Try to deliver while the branch is locked")
 		d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 		approval := d.pendingApproval(t, task.ID)
-		if out, err := exec.Command("git", "-C", d.repo, "branch", "goworker/"+task.ID).CombinedOutput(); err != nil {
-			t.Fatalf("create conflicting branch: %v: %s", err, out)
+		lock := filepath.Join(d.repo, ".git", "refs", "heads", "goworker", task.ID+".lock")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(lock), 0o700), os.WriteFile(lock, nil, 0o600)); err != nil {
+			t.Fatal(err)
 		}
 		d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecideApprovalRequest{
 			Approve: true, Hash: approval.Hash,
@@ -821,8 +825,7 @@ func TestCLIWatchErrorExits(t *testing.T) {
 		task = d.awaitTask(t, task.ID, client.TaskInterrupted)
 		stdout, stderr := cliProcess(t, 12, append(state, "watch", task.ID)...)
 		requireCLIWatch(t, stdout, task.ID, client.TaskInterrupted)
-		requireCLIHints(t, stderr, task.Reason)
-		if !strings.Contains(stderr, "deliver: git update-ref") {
+		if !strings.Contains(stderr, strings.TrimSpace(task.Reason)) || !strings.Contains(stderr, "deliver: git update-ref") {
 			t.Fatalf("watch did not explain interruption: %q", stderr)
 		}
 

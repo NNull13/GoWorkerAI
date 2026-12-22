@@ -550,7 +550,7 @@ func TestDeliveryRecoversAfterARestart(t *testing.T) {
 			if err := f.recordDelivery(t.Context(), d, tasks.DeliveryStarted); err != nil {
 				t.Fatal(err)
 			}
-			if err := d.git.Checkout(t.Context(), f.root, f.deliveryPath(task.ID), merged); err != nil {
+			if err := d.git.Checkout(t.Context(), f.root, f.deliveryPath(task.ID), merged, "develop"); err != nil {
 				t.Fatal(err)
 			}
 			if tt.moved {

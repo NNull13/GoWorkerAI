@@ -26,7 +26,7 @@ docker run -d --name goworker \
   goworker:local
 ```
 
-`/path/to/repos` is the folder that holds your Git repositories. Every project path in the manifest must be the path inside the container, such as `/work/my-app`. The daemon creates task worktrees and delivery branches in those repositories, so the container user must own them; otherwise Git refuses to work in them ("dubious ownership"). Either give the folder to UID 10001, or run the container as your own user with `--user "$(id -u):$(id -g)"` and a state directory that user owns.
+`/path/to/repos` is the folder that holds your Git repositories. Every project path in the manifest must be the path inside the container, such as `/work/my-app`. The daemon writes delivery branches to those repositories and task workspaces read their objects, so the container user must own them; otherwise Git refuses to work in them ("dubious ownership"). Either give the folder to UID 10001, or run the container as your own user with `--user "$(id -u):$(id -g)"` and a state directory that user owns.
 
 Run the CLI inside the container:
 

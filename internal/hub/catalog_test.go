@@ -16,8 +16,8 @@ import (
 
 type memoWorkspace struct{ stubWorkspace }
 
-func (memoWorkspace) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
-	return "", workspaces.ErrNoChanges
+func (memoWorkspace) Deliver(context.Context, string, string, string, string, string, string) (name, commit string, err error) {
+	return "", "", workspaces.ErrNoChanges
 }
 
 func TestCatalogParsesOnceAcrossStepsAndDecisions(t *testing.T) {

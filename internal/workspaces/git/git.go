@@ -1,6 +1,6 @@
 //go:build unix
 
-// Package git implements workspaces.Workspace with Git worktrees.
+// Package git implements workspaces.Workspace with one Git repository per task.
 package git
 
 import (
@@ -9,10 +9,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -31,14 +31,17 @@ const (
 	termGrace = 5 * time.Second
 )
 
-// Workspace manages detached Git worktrees and captures diff evidence.
+// Workspace gives each task a Git repository of its own and captures diff
+// evidence. The files of a workspace belong to its task, and so does its .git:
+// an agent can rewrite both, so no method here opens that .git once the
+// workspace exists. See view.
 type Workspace struct{}
 
 // New returns a Git-backed workspace adapter.
 func New() *Workspace { return &Workspace{} }
 
-// Ensure adds a detached worktree at path from branch, or from the project's
-// HEAD when branch is empty.
+// Ensure creates the workspace at path from the tip of branch, or from the
+// project's HEAD when branch is empty.
 func (*Workspace) Ensure(ctx context.Context, project, path, branch string) (string, error) {
 	if _, err := os.Stat(path); err == nil {
 		return "", nil
@@ -49,7 +52,7 @@ func (*Workspace) Ensure(ctx context.Context, project, path, branch string) (str
 	defer cancel()
 	if branch == "" {
 		// A detached HEAD has no branch: symbolic-ref then exits with status 1.
-		head, err := run(ctx, project, "", "symbolic-ref", "--quiet", "--short", "HEAD")
+		head, err := run(ctx, project, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
 		if err != nil && exitCode(err) != 1 {
 			return "", err
 		}
@@ -59,56 +62,54 @@ func (*Workspace) Ensure(ctx context.Context, project, path, branch string) (str
 	if branch != "" {
 		start = branchRef(branch)
 	}
-	return branch, addWorktree(ctx, project, path, start)
+	return branch, create(ctx, project, path, start, branch)
 }
 
-// addWorktree adds a detached worktree of the commit start names.
-func addWorktree(ctx context.Context, project, path, start string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	_, err := run(ctx, project, "", "worktree", "add", "--detach", path, start)
-	if err == nil {
-		return nil
-	}
-	// An archived state directory leaves a registration whose path is gone.
-	// Prune drops only missing, unlocked registrations, never an existing
-	// worktree, and the add is retried once whatever git reported.
-	if _, pruneErr := run(ctx, project, "", "worktree", "prune"); pruneErr != nil {
-		return fmt.Errorf("prune stale worktrees: %w", errors.Join(pruneErr, err))
-	}
-	_, err = run(ctx, project, "", "worktree", "add", "--detach", path, start)
-	return err
-}
-
-// Remove force-removes the worktree at path.
+// Remove deletes the workspace at path and the project ref that kept its
+// starting commit.
 func (*Workspace) Remove(ctx context.Context, project, path string) error {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+	if missing(path) && missing(partial(path)) {
 		return nil
-	} else if err != nil {
-		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	_, err := run(ctx, project, "", "worktree", "remove", "--force", path)
-	return err
+	// The ref goes first: while it exists, so do files that lead back here.
+	if _, err := run(ctx, project, nil, "update-ref", "--no-deref", "-d", pinRef(path)); err != nil {
+		return err
+	}
+	linked, err := linkedWorktree(ctx, project, path)
+	if err != nil {
+		return err
+	}
+	if linked {
+		if _, err := run(ctx, project, nil, "worktree", "remove", "--force", path); err != nil {
+			return err
+		}
+	}
+	return errors.Join(os.RemoveAll(path), os.RemoveAll(partial(path)))
 }
 
-// Base returns the recorded base commit, recording HEAD first when first is true.
-func (*Workspace) Base(ctx context.Context, path, artifacts string, first bool) (string, error) {
+func missing(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// Base returns the recorded base commit. The first call records the commit
+// that the workspace was created from.
+func (*Workspace) Base(ctx context.Context, project, path, artifacts string) (string, error) {
 	file := filepath.Join(artifacts, "base")
 	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) && first {
+	if errors.Is(err, os.ErrNotExist) {
 		ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 		defer cancel()
-		if data, err = run(ctx, path, "", "rev-parse", "HEAD"); err == nil {
+		if data, err = run(ctx, project, nil, "rev-parse", "--verify", pinRef(path)); err == nil {
 			if err = os.MkdirAll(artifacts, 0o700); err == nil {
 				err = writeAtomic(file, data)
 			}
 		}
 	}
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read workspace base commit: %w", err)
 	}
 	base := strings.TrimSpace(string(data))
 	if raw, err := hex.DecodeString(base); err != nil || (len(raw) != 20 && len(raw) != 32) {
@@ -118,60 +119,44 @@ func (*Workspace) Base(ctx context.Context, path, artifacts string, first bool) 
 }
 
 // Evidence returns the patch from base to the workspace, untracked files included.
-func (*Workspace) Evidence(ctx context.Context, path, artifacts, base string) ([]byte, error) {
+func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
+	v, cleanup, err := stage(ctx, project, path, artifacts, base)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	return run(ctx, path, index, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
+	return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
 }
 
 // ChangedPaths lists paths that differ from base using the evidence index.
 // It returns an error if ignored files could make the inventory incomplete.
-func (*Workspace) ChangedPaths(ctx context.Context, path, artifacts, base string) ([]string, error) {
+func (*Workspace) ChangedPaths(ctx context.Context, project, path, artifacts, base string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	v, cleanup, err := stage(ctx, project, path, artifacts, base)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
 	// Tests can read ignored files such as go.work, generated sources, or
 	// fixtures. Keeping them out of the evidence index must not hide them here.
-	ignored, err := run(ctx, path, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	ignored, err := v.run(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
 	if err != nil {
 		return nil, err
 	}
 	if len(ignored) != 0 {
 		return nil, errors.New("workspace contains ignored files")
 	}
-	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup()
-	paths, err := changedPaths(ctx, path, index, base)
-	if err != nil {
-		return nil, err
-	}
-	// The evidence index reflects files on disk. Also consider staged changes
-	// whose working copies have since been edited back to their base versions.
-	staged, err := changedPaths(ctx, path, "", base)
-	if err != nil {
-		return nil, err
-	}
-	paths = append(paths, staged...)
-	slices.Sort(paths)
-	return slices.Compact(paths), nil
-}
-
-func changedPaths(ctx context.Context, path, index, base string) ([]string, error) {
 	args := []string{"-z", "--no-renames", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**"}
-	names, err := run(ctx, path, index, append([]string{"diff", "--cached", "--name-only"}, args...)...)
+	names, err := v.run(ctx, append([]string{"diff", "--cached", "--name-only"}, args...)...)
 	if err != nil || len(names) == 0 {
 		return nil, err
 	}
 	// Check both sides so a deleted symlink or a file that replaced one
 	// cannot be mistaken for an ordinary Go source change.
-	modes, err := run(ctx, path, index, append([]string{"diff", "--cached", "--raw"}, args...)...)
+	modes, err := v.run(ctx, append([]string{"diff", "--cached", "--raw"}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -194,135 +179,160 @@ func regularGitMode(mode string) bool {
 	return mode == "000000" || mode == "100644" || mode == "100755"
 }
 
-// Deliver commits the same content staged for evidence and creates a local branch.
-func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, branch, message string) (string, error) {
+// Deliver commits the same content staged for evidence and creates a local
+// branch for it. Commits that an agent made in the workspace stay there.
+func (*Workspace) Deliver(ctx context.Context, project, path, artifacts, base, branch, message string) (name, commit string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	name, err := run(ctx, project, "", "check-ref-format", "--branch", branch)
+	tree, changed, err := writeTree(ctx, project, path, artifacts, base)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if strings.TrimSuffix(string(name), "\n") != branch {
-		return "", fmt.Errorf("expected a literal branch name: %q", branch)
+	if !changed {
+		return "", "", workspaces.ErrNoChanges
 	}
-	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
+	return publish(ctx, project, tree, base, branch, message)
+}
+
+// RecoverCommit records the current workspace content on a new branch, also
+// when nothing changed.
+func (w *Workspace) RecoverCommit(ctx context.Context, project, path, artifacts, branch string) (name, commit string, err error) {
+	base, err := w.Base(ctx, project, path, artifacts)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	tree, _, err := writeTree(ctx, project, path, artifacts, base)
+	if err != nil {
+		return "", "", err
+	}
+	return publish(ctx, project, tree, base, branch, "goworker: recover "+strings.TrimPrefix(branch, "goworker/"))
+}
+
+// HasChanges reports whether the workspace content differs from its base,
+// untracked files included.
+func (w *Workspace) HasChanges(ctx context.Context, project, path, artifacts string) (bool, error) {
+	base, err := w.Base(ctx, project, path, artifacts)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	_, changed, err := writeTree(ctx, project, path, artifacts, base)
+	return changed, err
+}
+
+// writeTree stores the workspace content in the project as a tree and reports
+// whether it differs from base.
+func writeTree(ctx context.Context, project, path, artifacts, base string) (tree string, changed bool, err error) {
+	v, cleanup, err := stage(ctx, project, path, artifacts, base)
+	if err != nil {
+		return "", false, err
 	}
 	defer cleanup()
-	tree, err := run(ctx, path, index, "write-tree")
+	out, err := v.run(ctx, "write-tree")
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	baseTree, err := run(ctx, path, index, "rev-parse", base+"^{tree}")
+	baseTree, err := v.run(ctx, "rev-parse", base+"^{tree}")
+	return strings.TrimSpace(string(out)), !bytes.Equal(out, baseTree), err
+}
+
+// publish commits tree on top of base and creates branch for it. When the
+// project already has a branch of that name with other content, it takes the
+// next free name: branch-2, branch-3, and so on. It never moves a branch.
+func publish(ctx context.Context, project, tree, base, branch, message string) (name, commit string, err error) {
+	checked, err := run(ctx, project, nil, "check-ref-format", "--branch", branch)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if bytes.Equal(tree, baseTree) {
-		return "", workspaces.ErrNoChanges
+	if strings.TrimSuffix(string(checked), "\n") != branch {
+		return "", "", fmt.Errorf("expected a literal branch name: %q", branch)
 	}
-	id, err := commitTree(ctx, project, strings.TrimSpace(string(tree)), message, base)
-	if err != nil {
-		return "", err
+	if commit, err = commitTree(ctx, project, tree, message, base); err != nil {
+		return "", "", err
 	}
-	// An empty old value makes concurrent branch creation fail without moving the ref.
-	if _, err := run(ctx, project, "", "update-ref", "--no-deref", "refs/heads/"+branch, id, ""); err != nil {
-		return "", err
+	name = branch
+	for n := 2; ; n++ {
+		// An empty old value makes concurrent branch creation fail without moving the ref.
+		_, err := run(ctx, project, nil, "update-ref", "--no-deref", branchRef(name), commit, "")
+		if err == nil {
+			return name, commit, nil
+		}
+		// A name is taken by its branch, or by a branch below it.
+		taken, listErr := run(ctx, project, nil, "for-each-ref", "--count=1",
+			"--format=%(refname)%00%(objectname)%00%(tree)%00%(parent)%00%(contents)", branchRef(name))
+		if listErr != nil || len(taken) == 0 {
+			return "", "", errors.Join(err, listErr)
+		}
+		// An earlier try of this same delivery may have stopped after this point.
+		fields := strings.SplitN(string(taken), "\x00", 5)
+		if len(fields) == 5 && fields[0] == branchRef(name) && fields[2] == tree && fields[3] == base &&
+			strings.TrimSpace(fields[4]) == strings.TrimSpace(message) {
+			return name, fields[1], nil
+		}
+		name = fmt.Sprintf("%s-%d", branch, n)
 	}
-	return id, nil
 }
 
 // commitTree commits tree with the project's Git identity, or the service
 // identity when the project configures none.
 func commitTree(ctx context.Context, project, tree, message string, parents ...string) (string, error) {
 	// The project's identity counts only when both fields are configured.
-	configured := true
+	var identity []string
 	for _, key := range []string{"user.name", "user.email"} {
-		value, err := run(ctx, project, "", "config", "--get", key)
+		value, err := run(ctx, project, nil, "config", "--get", key)
 		if err != nil && exitCode(err) != 1 {
 			return "", err
 		}
 		if strings.TrimSpace(string(value)) == "" {
-			configured = false
+			identity = []string{"GIT_AUTHOR_NAME=goworker", "GIT_AUTHOR_EMAIL=goworker@localhost",
+				"GIT_COMMITTER_NAME=goworker", "GIT_COMMITTER_EMAIL=goworker@localhost"}
 		}
 	}
 	args := []string{"commit-tree", tree, "--no-gpg-sign", "-m", message}
 	for _, parent := range parents {
 		args = append(args, "-p", parent)
 	}
-	commit, err := runGit(ctx, project, "", !configured, args...)
+	commit, err := run(ctx, project, identity, args...)
 	return strings.TrimSpace(string(commit)), err
 }
 
-// RecoverCommit records the current workspace tree on a new branch using the
-// project's configured Git identity, without changing either checkout's index.
-func (*Workspace) RecoverCommit(ctx context.Context, project, path, artifacts, branch string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
-	name, err := run(ctx, project, "", "check-ref-format", "--branch", branch)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSuffix(string(name), "\n") != branch {
-		return "", fmt.Errorf("expected a literal branch name: %q", branch)
-	}
-	head, err := run(ctx, path, "", "rev-parse", "HEAD")
-	if err != nil {
-		return "", err
-	}
-	base := strings.TrimSpace(string(head))
-	index, cleanup, err := workspaceIndex(ctx, path, artifacts, base)
-	if err != nil {
-		return "", err
-	}
-	defer cleanup()
-	tree, err := run(ctx, path, index, "write-tree")
-	if err != nil {
-		return "", err
-	}
-	commit, err := runGit(ctx, project, "", false, "commit-tree", strings.TrimSpace(string(tree)), "-p", base,
-		"--no-gpg-sign", "-m", "goworker: recover "+strings.TrimPrefix(branch, "goworker/"))
-	if err != nil {
-		return "", err
-	}
-	id := strings.TrimSpace(string(commit))
-	if _, err := run(ctx, project, "", "update-ref", "--no-deref", "refs/heads/"+branch, id, ""); err != nil {
-		return "", err
-	}
-	return id, nil
-}
-
-// HasChanges reports tracked and untracked changes in the workspace.
-func (*Workspace) HasChanges(ctx context.Context, path string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
-	status, err := run(ctx, path, "", "status", "--porcelain=v1", "--untracked-files=normal")
-	return len(status) != 0, err
-}
-
-func workspaceIndex(ctx context.Context, path, artifacts, base string) (string, func(), error) {
+// stage returns a view of the workspace whose temporary index holds its
+// content, and a function that deletes that index.
+func stage(ctx context.Context, project, path, artifacts, base string) (view, func(), error) {
 	dir, err := os.MkdirTemp(artifacts, ".git-index-")
 	if err != nil {
-		return "", nil, err
+		return view{}, nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	index := filepath.Join(dir, "index")
-	// A shared staging path keeps the evidence and delivery Git trees consistent.
-	if _, err := run(ctx, path, index, "read-tree", base); err != nil {
-		cleanup()
-		return "", nil, err
+	v, err := newView(ctx, project, path, filepath.Join(dir, "index"))
+	if err == nil {
+		err = v.addContent(ctx, base)
 	}
-	if _, err := run(ctx, path, index, "add", "--all", "--", "."); err != nil {
+	if err != nil {
 		cleanup()
-		return "", nil, err
+		return view{}, nil, err
 	}
-	// Restore the skill path in the temporary index even if it was tracked or
-	// the worktree exclude configuration changed during the agent run.
-	if _, err := run(ctx, path, index, "reset", "-q", base, "--", ".agents/skills"); err != nil {
-		cleanup()
-		return "", nil, err
+	return v, cleanup, nil
+}
+
+// addContent fills the index with the content of the workspace. Evidence and
+// delivery share it, so their trees agree.
+func (v view) addContent(ctx context.Context, base string) error {
+	if _, err := v.run(ctx, "read-tree", base); err != nil {
+		return err
 	}
-	return index, cleanup, nil
+	if err := v.forgetSubmodules(ctx); err != nil {
+		return err
+	}
+	if _, err := v.run(ctx, "add", "--all", "--", "."); err != nil {
+		return err
+	}
+	// Restore the skill path in the temporary index even if it was tracked.
+	_, err := v.run(ctx, "reset", "-q", base, "--", ".agents/skills")
+	return err
 }
 
 // boundedBuffer keeps at most maxEvidence bytes. It wraps the buffer in a
@@ -342,52 +352,43 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 // run executes git in dir with the process package's allowlisted environment
-// (so hooks never see the daemon's secrets or ambient GIT_* variables) and an
-// optional independent index, returning bounded stdout, also on failure. Git
-// leads its own process group: on cancellation or timeout the group gets
-// SIGTERM, then SIGKILL after termGrace, and stragglers are killed once git
-// exits.
-func run(ctx context.Context, dir, index string, args ...string) ([]byte, error) {
-	return runGit(ctx, dir, index, true, args...)
+// plus env (so no command sees the daemon's secrets or ambient GIT_* variables)
+// and returns bounded stdout, also on failure: some commands report their
+// result with a non-zero exit status. No Git hook runs. Git leads its
+// own process group: on cancellation or timeout the group gets SIGTERM, then
+// SIGKILL after termGrace, and stragglers are killed once git exits.
+func run(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	var stdout boundedBuffer
+	err := runTo(ctx, &stdout, dir, env, args...)
+	if err == nil && stdout.exceeded {
+		return nil, errors.New("git evidence exceeds capture limit")
+	}
+	return stdout.buf.Bytes(), err
 }
 
-func runGit(ctx context.Context, dir, index string, serviceIdentity bool, args ...string) ([]byte, error) {
-	var stdout, stderr boundedBuffer
-	gitArgs := args
-	if args[0] == "update-ref" || args[0] == "merge" {
-		// Ref transactions and merges can trigger repository hooks.
-		gitArgs = append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)
-	}
-	cmd := exec.CommandContext(ctx, "git", gitArgs...)
+// runTo is run with another destination for stdout.
+func runTo(ctx context.Context, stdout io.Writer, dir string, env []string, args ...string) error {
+	var stderr boundedBuffer
+	// A relative core.hooksPath of the project would name files of the workspace.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = process.Environ()
-	if index != "" {
-		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
-	}
-	if args[0] == "commit-tree" && serviceIdentity {
-		cmd.Env = append(cmd.Env, "GIT_AUTHOR_NAME=goworker", "GIT_AUTHOR_EMAIL=goworker@localhost",
-			"GIT_COMMITTER_NAME=goworker", "GIT_COMMITTER_EMAIL=goworker@localhost")
-	}
-	cmd.Stdout = &stdout
+	cmd.Env = append(process.Environ(), env...)
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = termGrace
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("git %s: %w", args[0], err)
+		return fmt.Errorf("git %s: %w", args[0], err)
 	}
 	pgid := cmd.Process.Pid
 	err := cmd.Wait()
-	// Sweep group members (for example background hook children) that outlived git.
+	// Sweep group members (for example background filter children) that outlived git.
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	if err != nil {
-		// Some commands report their result with a non-zero exit status.
-		return stdout.buf.Bytes(), fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.buf.String()))
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.buf.String()))
 	}
-	if stdout.exceeded {
-		return nil, errors.New("git evidence exceeds capture limit")
-	}
-	return stdout.buf.Bytes(), nil
+	return nil
 }
 
 // exitCode returns the exit status err reports, or -1 when git did not exit

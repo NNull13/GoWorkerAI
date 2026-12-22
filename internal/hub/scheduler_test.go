@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,10 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 3, MaxParallel: map[string]int{"repo": 2}})
+	roots := map[string]string{"repo": parallelRepo(t), "other": parallelRepo(t)}
+	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q},"other":{"root":%q}},"profiles":{"agent":{"adapter":"fake"}},
+		"workflows":{"demo":{"projects":["repo","other"],"steps":[{"id":"write","type":"agent","profile":"agent"}]}}}`, roots["repo"], roots["other"])
+	rev, err := db.Publish(ctx, "none", []byte(config), storage.DispatchLimits{MaxSlots: 3, MaxParallel: map[string]int{"repo": 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +92,6 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := gitws.New()
-	roots := map[string]string{"repo": parallelRepo(t), "other": parallelRepo(t)}
 	for _, orphan := range orphans {
 		worktree := filepath.Join(dir, "workspaces", orphan.ID)
 		if _, err := workspace.Ensure(ctx, roots[orphan.Project], worktree, ""); err != nil {
@@ -106,7 +109,7 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	h := New(Deps{Store: reopened, StateDir: dir, Workspace: workspace})
+	h := New(Deps{Store: reopened, StateDir: dir, Workspace: workspace, Specs: testAdapters()})
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan error, 1)

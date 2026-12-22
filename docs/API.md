@@ -162,7 +162,7 @@ In the **Token** column, `Required` is the operator token and `operate` also acc
 
 ### Recovery
 
-`GET /tasks/{id}/recovery` returns `workspace` when the retained worktree exists, `has_changes` (null if there is no worktree or Git cannot inspect it), optional `changes_error`, `process_group`, the last 20 `events`, available `actions`, and `reconciled`. The process-group state is `unknown`: the store does not record proof that a process group is gone. Inspect possible orphan processes before acting.
+`GET /tasks/{id}/recovery` returns `workspace` when the retained workspace exists, `has_changes` (whether its files differ from the commit it started from; null if there is no workspace or Git cannot inspect it), optional `changes_error`, `process_group`, the last 20 `events`, available `actions`, and `reconciled`. The process-group state is `unknown`: the store does not record proof that a process group is gone. Inspect possible orphan processes before acting.
 
 ### Repin
 
@@ -172,7 +172,7 @@ Before each step, and before each continuation, fix attempt, and model fallback 
 
 `POST /tasks/{id}/handle` takes `{"note":"..."}` and answers `{"accepted":true}`. It records a `handled` event whose `data` holds `note`. For a succeeded task whose last delivery failed, it only takes the failure out of the inbox. It fails with `409 CONFLICT` for any other task. Handling a handled task again replaces the note and records another event. Agent tokens get `403 FORBIDDEN_AGENT`. Handling changes no task status and does not release a dispatch pause.
 
-`POST /tasks/{id}/recovery/discard` removes the worktree. `keep` creates `goworker/<task_id>-recovered` at a new commit of its current contents using the project Git identity, then removes the worktree. `retry` queues a new task with the original workflow, project, inputs, and revision, and records `source: recovery/<task_id>` on its queued event. The response is `{"accepted":true}` with `task_id` for a retry and `branch` and `commit` for keep. Each action is available only once, on an interrupted task, and records `recovery_discarded`, `recovery_kept` (with `branch` and `commit`), or `recovery_retried` (with `task_id`), followed by `reconciled`.
+`POST /tasks/{id}/recovery/discard` removes the workspace. `keep` creates `goworker/<task_id>-recovered`, or the next free name, at a new commit of its current contents using the project Git identity, then removes the workspace. `retry` queues a new task with the original workflow, project, inputs, and revision, and records `source: recovery/<task_id>` on its queued event. The response is `{"accepted":true}` with `task_id` for a retry and `branch` and `commit` for keep. Each action is available only once, on an interrupted task, and records `recovery_discarded`, `recovery_kept` (with `branch` and `commit`), or `recovery_retried` (with `task_id`), followed by `reconciled`.
 
 `POST /resume` returns a conflict naming the unresolved task and commands until all interruptions are reconciled. `POST /resume?force=true` overrides that check and records `resume_forced`.
 
@@ -306,7 +306,7 @@ Text is returned as stored. The log of an agent step is the raw output of its pr
 {"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
 ```
 
-`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, `rejected`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused`, `waiting`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, `rejected`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused`, `waiting`, `interrupted`), unknown task directories, milestone events, the socket, lock, and workspaces are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
 
 ```json
 {"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"events_deleted":0,"remaining_bytes":3072}
