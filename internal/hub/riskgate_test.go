@@ -171,7 +171,7 @@ type gateEvent struct {
 	Facts      []string             `json:"facts"`
 	Judge      *workflows.Judgement `json:"judge"`
 	Reason     string               `json:"reason"`
-	Actor      string               `json:"actor"`
+	Actor      tasks.Actor          `json:"actor"`
 }
 
 func gateEvents(t *testing.T, db storage.Reader, id string, kind tasks.EventKind) []gateEvent {
@@ -225,7 +225,7 @@ func TestRiskGateApprovesWithoutAPerson(t *testing.T) {
 				t.Fatalf("delivery = %+v, want branch goworker/%s", done.Delivery, task.ID)
 			}
 			auto := gateEvents(t, c.db, task.ID, tasks.ApprovalAuto)
-			if len(auto) != 1 || auto[0].Outcome != workflows.GateApprove || auto[0].Policy != tt.wantPolicy || auto[0].ApprovalID == "" || len(auto[0].Facts) != 0 {
+			if len(auto) != 1 || auto[0].Outcome != workflows.GateApprove || auto[0].Policy != tt.wantPolicy || auto[0].ApprovalID == "" || auto[0].Actor.Kind != tasks.ActorAuto || len(auto[0].Facts) != 0 {
 				t.Fatalf("approval_auto = %+v", auto)
 			}
 			if (auto[0].Judge != nil) != tt.wantJudge || (tt.wantJudge && auto[0].Judge.Verdict != "approve") {
@@ -327,11 +327,12 @@ func TestRiskGateSendsABlockedChangeBackThenWaitsForAForcedApproval(t *testing.T
 		t.Fatalf("risk = %+v", report)
 	}
 	auto := gateEvents(t, c.db, task.ID, tasks.ApprovalAuto)
-	if len(auto) != 1 || auto[0].Outcome != workflows.GateRequestChanges || auto[0].ApprovalID == "" || len(auto[0].Facts) != 1 {
+	if len(auto) != 1 || auto[0].Outcome != workflows.GateRequestChanges || auto[0].ApprovalID == "" || auto[0].Actor.Kind != tasks.ActorAuto || len(auto[0].Facts) != 1 {
 		t.Fatalf("approval_auto = %+v, want only the automatic revision", auto)
 	}
 
-	_, err := c.Decide(t.Context(), approval.ID, approval.Hash, tasks.Approve, "  ")
+	ctx := tasks.WithActor(t.Context(), tasks.Actor{Kind: tasks.ActorOperator})
+	_, err := c.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, "  ")
 	var hubErr *Error
 	if !errors.As(err, &hubErr) || hubErr.Kind != ReasonRequired {
 		t.Fatalf("approve without a reason = %v, want %v", err, ReasonRequired)
@@ -339,12 +340,12 @@ func TestRiskGateSendsABlockedChangeBackThenWaitsForAForcedApproval(t *testing.T
 	if forced := gateEvents(t, c.db, task.ID, tasks.ApprovalForced); len(forced) != 0 {
 		t.Fatalf("approval_forced before the decision = %+v", forced)
 	}
-	if _, err := c.Decide(t.Context(), approval.ID, approval.Hash, tasks.Approve, "test fixture key"); err != nil {
+	if _, err := c.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, "test fixture key"); err != nil {
 		t.Fatal(err)
 	}
 	waitForStatus(t, c.db, task.ID, tasks.Succeeded)
 	forced := gateEvents(t, c.db, task.ID, tasks.ApprovalForced)
-	if len(forced) != 1 || forced[0].ApprovalID != approval.ID || forced[0].Reason != "test fixture key" || forced[0].Actor != "operator" ||
+	if len(forced) != 1 || forced[0].ApprovalID != approval.ID || forced[0].Reason != "test fixture key" || forced[0].Actor.Kind != tasks.ActorOperator ||
 		!slices.Equal(forced[0].Facts, []string{"block secrets: AWS access key in internal/app/app.go"}) {
 		t.Fatalf("approval_forced = %+v", forced)
 	}

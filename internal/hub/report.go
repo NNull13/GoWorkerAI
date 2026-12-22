@@ -546,15 +546,21 @@ func clipExcerpt(text string) (string, bool) {
 
 // readApprovals lists each approval gate the task reached with its outcome.
 func readApprovals(report *client.TaskReport, audit storage.TaskAudit) {
-	reasons := map[string]string{}
+	reasons, deciders := map[string]string{}, map[string]*client.Actor{}
 	for _, event := range audit.Events {
 		var data struct {
-			ApprovalID string `json:"approval_id"`
-			Reason     string `json:"reason"`
+			ApprovalID string        `json:"approval_id"`
+			Reason     string        `json:"reason"`
+			Actor      *client.Actor `json:"actor"`
 		}
-		if (event.Kind == tasks.EventKind(tasks.AwaitingApproval) || strings.HasPrefix(string(event.Kind), "approval_")) &&
-			json.Unmarshal(event.Data, &data) == nil && data.ApprovalID != "" && data.Reason != "" {
+		if event.Kind != tasks.EventKind(tasks.AwaitingApproval) && !strings.HasPrefix(string(event.Kind), "approval_") || json.Unmarshal(event.Data, &data) != nil {
+			continue
+		}
+		if data.Reason != "" {
 			reasons[data.ApprovalID] = data.Reason
+		}
+		if data.Actor != nil {
+			deciders[data.ApprovalID] = data.Actor
 		}
 	}
 	for _, approval := range audit.Approvals {
@@ -562,6 +568,7 @@ func readApprovals(report *client.TaskReport, audit storage.TaskAudit) {
 			ID: approval.ID, Step: approval.Step, State: client.ApprovalState(approval.State),
 			Revisions: approval.Revisions, MaxRevisions: approval.MaxRevisions,
 			Feedback: clipText(approval.Feedback), Reason: clipText(reasons[approval.ID]),
+			DecidedBy: deciders[approval.ID],
 		})
 	}
 }

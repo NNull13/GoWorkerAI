@@ -22,8 +22,8 @@ import (
 
 // Actors of a delivery.
 const (
-	deliveredByOperator = "operator"
-	deliveredAuto       = "auto"
+	deliveredByOperator = tasks.ActorOperator
+	deliveredAuto       = tasks.ActorAuto
 )
 
 // deliveryAttempts is how often a delivery merges again because its target
@@ -312,7 +312,7 @@ func checkConfirmed(d delivery, req client.DeliverTaskRequest) error {
 		return nil
 	case !d.Protected:
 		return &Error{Kind: InputInvalid, Err: fmt.Errorf("confirm_protected names %s, but the target is %s", req.ConfirmProtected, d.Into)}
-	case d.Actor != deliveredByOperator:
+	case d.Actor.Kind != deliveredByOperator:
 		return &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s is protected by rails.git.protected_branches", d.Into)}
 	case confirmed || req.DryRun:
 		return nil
@@ -328,7 +328,7 @@ func checkConfirmed(d delivery, req client.DeliverTaskRequest) error {
 // nothing. With an error, the returned delivery holds what was already resolved.
 func (h *Hub) planDelivery(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest, actor string) (delivery, error) {
 	d := delivery{task: task}
-	d.Actor = actor
+	d.Actor.Kind = actor
 	d.Into, d.Method, d.KeepBranch = req.Into, req.Method, req.KeepBranch
 	git, ok := h.ws.(integrator)
 	if !ok {
@@ -477,7 +477,7 @@ func (h *Hub) deliveryPath(id string) string { return filepath.Join(h.stateDir, 
 // land moves the target branch from tip to the merged commit. The commit is
 // recorded first, so a restart can tell whether the branch moved.
 func (h *Hub) land(ctx context.Context, d delivery, tip string) error {
-	if d.Actor == deliveredAuto {
+	if d.Actor.Kind == deliveredAuto {
 		// No automatic delivery moves a branch once PauseAutonomy returned.
 		h.autonomy.RLock()
 		defer h.autonomy.RUnlock()
@@ -510,7 +510,7 @@ func (h *Hub) stillAllowed(ctx context.Context, d delivery) error {
 	switch {
 	case !d.Protected && protectedBranch(rails, d.Into):
 		return &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s became protected during the delivery", d.Into)}
-	case d.Actor == deliveredAuto && rails.Git.Integrate == nil:
+	case d.Actor.Kind == deliveredAuto && rails.Git.Integrate == nil:
 		return &Error{Kind: RailBlocked, Err: errors.New("rails.git.integrate was removed during the delivery")}
 	}
 	return nil

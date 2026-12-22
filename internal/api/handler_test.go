@@ -69,12 +69,15 @@ func TestUsageDaysQuery(t *testing.T) {
 }
 
 // operatorMutations lists every operator route that changes state.
-var operatorMutations = []struct{ method, path string }{
-	{"POST", "/config"}, {"POST", "/tasks"}, {"POST", "/tasks/id/cancel"}, {"POST", "/tasks/id/handle"},
-	{"POST", "/tasks/id/recovery/retry"}, {"POST", "/approvals/id"},
-	{"POST", "/storage/prune"}, {"POST", "/pause"}, {"POST", "/resume"},
-	{"POST", "/triggers/id/fire"}, {"POST", "/triggers/id/pause"}, {"POST", "/triggers/id/resume"},
-}
+var operatorMutations = func() (routes []struct{ method, path string }) {
+	fill := strings.NewReplacer("{id}", "id", "{name}", "id", "{action}", "retry")
+	for _, route := range (&server{}).operatorRoutes() {
+		if method, path, _ := strings.Cut(route.pattern, " "); method != http.MethodGet {
+			routes = append(routes, struct{ method, path string }{method, fill.Replace(path)})
+		}
+	}
+	return routes
+}()
 
 func TestOperatorMutationsRequireOperatorToken(t *testing.T) {
 	db, err := sqlite.Open(":memory:")

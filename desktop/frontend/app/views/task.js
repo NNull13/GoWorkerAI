@@ -43,6 +43,11 @@ function appendTranscript(list, event) {
   list.append(row);
 }
 
+// actorText names who did something, in the person's language.
+function actorText(actor) {
+  return GoWorkerLogic.autonomyText(GoWorkerLogic.who(actor), t);
+}
+
 function appendAuditEvent(list, event) {
   const tone = statusTones[event.kind] ?? (event.kind === "step_completed" ? "green" : "neutral");
   const row = element("li", `event tone-${tone}`);
@@ -53,6 +58,7 @@ function appendAuditEvent(list, event) {
   row.append(header);
   const subject = event.data?.step ?? event.data?.approval_id ?? event.data?.reason;
   if (subject) row.append(element("code", "event-subject", subject));
+  if (event.data?.actor) row.append(element("p", "event-index", t("events.by", { who: actorText(event.data.actor) })));
   if ((event.kind === "approval_auto" || event.kind === "approval_forced") && event.data?.facts?.length) {
     const facts = element("ul", "event-facts");
     for (const fact of event.data.facts) facts.append(element("li", "", fact));

@@ -161,9 +161,13 @@ func writeReport(b *strings.Builder, r client.TaskReport) {
 	if len(r.Approvals) > 0 {
 		b.WriteString("\nAPPROVALS\n")
 		w := newTable(b)
-		_, _ = fmt.Fprintln(w, "APPROVAL\tSTEP\tSTATE\tREVISIONS")
+		_, _ = fmt.Fprintln(w, "APPROVAL\tSTEP\tSTATE\tBY\tREVISIONS")
 		for _, a := range r.Approvals {
-			_, _ = fmt.Fprintf(w, "%s\t%d\t%s\t%d/%d\n", cell(a.ID), a.Step, cell(string(a.State)), a.Revisions, a.MaxRevisions)
+			by := "-"
+			if a.DecidedBy != nil {
+				by = cell(a.DecidedBy.String())
+			}
+			_, _ = fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%d/%d\n", cell(a.ID), a.Step, cell(string(a.State)), by, a.Revisions, a.MaxRevisions)
 		}
 		_ = w.Flush()
 		for _, a := range r.Approvals {

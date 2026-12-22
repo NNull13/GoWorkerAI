@@ -9,6 +9,10 @@ import (
 // StateDirEnv names the environment variable that overrides the default state directory.
 const StateDirEnv = "GOWORKER_STATE_DIR"
 
+// OperatorTokenFileEnv names the environment variable with the path of the
+// token file that the goworker command uses instead of operator.token.
+const OperatorTokenFileEnv = "GOWORKER_OPERATOR_TOKEN_FILE"
+
 // DefaultStateDir returns the absolute daemon state directory. It honors
 // GOWORKER_STATE_DIR and otherwise uses the user configuration directory.
 func DefaultStateDir() (string, error) {

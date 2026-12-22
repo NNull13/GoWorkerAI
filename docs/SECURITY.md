@@ -12,12 +12,33 @@ At every start the daemon writes a new random 256-bit token to `STATE_DIR/operat
 
 - Every operator request that changes state must send `Authorization: Bearer <token>`. This covers approving, rejecting, requesting changes, delivering, cancelling, applying configuration, recovery actions, resuming the hub, pruning storage, and submitting tasks.
 - Reads (`GET`) need no token.
-- A request that sends any credential other than the current operator token is refused on every operator route, reads included: `401 OPERATOR_TOKEN_INVALID` for an unknown or stale token, `403 FORBIDDEN_AGENT` for a live agent token. A request that changes state without credentials gets `401 OPERATOR_TOKEN_REQUIRED`.
+- A request that sends any credential other than the current operator token or a live [scoped token](#scoped-tokens) is refused on every operator route, reads included: `401 OPERATOR_TOKEN_INVALID` for an unknown or stale token, `403 FORBIDDEN_AGENT` for a live agent token. A request that changes state without credentials gets `401 OPERATOR_TOKEN_REQUIRED`.
 - The CLI, the desktop app, the operator MCP server (`goworker mcp`), and the [Go client](../client/README.md) read the token from the state directory on each request that changes state, so they keep working after the daemon restarts. Reads are sent without it.
+
+## Scoped tokens
+
+`operator.token` allows everything. An external agent that submits and follows work, such as a coordinator in another tool, can get a token that cannot decide for you. You never need one for your own use.
+
+```sh
+goworker token create reviewer-bot --expires 72h   # prints the path of the new file, never the secret
+GOWORKER_OPERATOR_TOKEN_FILE=/path/printed/above goworker whoami
+goworker token list
+goworker token revoke reviewer-bot
+```
+
+- With `GOWORKER_OPERATOR_TOKEN_FILE` set, the CLI and `goworker mcp` use that file and never fall back to `operator.token`. The desktop app ignores the variable.
+- There is one scope, `operate`: submit, resubmit, and repin tasks, mark them handled, fire triggers, request changes at an approval, and cancel the tasks that this same token submitted (without `--tree`). Reads need no token, so there is no read-only one.
+- Everything else needs `operator.token` and is answered with `403 PERSON_REQUIRED` (CLI exit 6): approve, reject, deliver, apply configuration, resume, pause, recover, prune, autonomy, pausing or resuming triggers, and managing tokens. The [endpoint table](API.md#endpoints) lists each route.
+- A token expires after 30 days unless `--expires` says otherwise. An expired or revoked token is refused from the next request on. A name is 1 to 32 lowercase letters, digits, hyphens, or underscores, and is never reused, so a name in the audit log always means the same token.
+- The secret is written once to `STATE_DIR/tokens/NAME.token` (mode 0600, never over an existing file). The store keeps its SHA-256, never the secret, and neither appears in output, events, or logs. Revoking deletes the file.
+
+Audit events name their actor: `operator` (whoever holds `operator.token`), `token` with its name, `agent` with the task it works for, or `auto` (the daemon, by your rules). See [Actors](API.md#actors).
+
+This protects against a well-behaved or confused agent that calls the wrong command, and it shows afterwards who did what. It does not contain a hostile process of your own OS user, which can read `operator.token` instead; see [Residual risk](#residual-risk).
 
 ## What agents receive
 
-Each agent attempt gets its own bearer token, accepted only on the `/agent/v1/` routes and revoked when the attempt ends; see [Agent CLI](AGENT_CLI.md). The daemon passes an agent only `GOWORKER_SOCKET` and `GOWORKER_AGENT_TOKEN_FILE` beyond the adapter's environment allowlist. The operator token is never passed, and `GOWORKER_STATE_DIR` is withheld from every agent, script, and MCP server process even when an adapter asks for it. Tool definitions that name it in `env`, as a variable or as an `env:` source, fail validation when the configuration is published. A revision stored before that rule still loads, so the operator can publish a corrected one over it, and the daemon withholds those entries when it starts the script or MCP server, brokered or direct, and logs the withheld names. The hub that launches agents never holds the operator token.
+Each agent attempt gets its own bearer token, accepted only on the `/agent/v1/` routes and revoked when the attempt ends; see [Agent CLI](AGENT_CLI.md). The daemon passes an agent only `GOWORKER_SOCKET` and `GOWORKER_AGENT_TOKEN_FILE` beyond the adapter's environment allowlist. The operator token is never passed, and `GOWORKER_STATE_DIR` and `GOWORKER_OPERATOR_TOKEN_FILE` are withheld from every agent, script, and MCP server process even when an adapter asks for them. Tool definitions that name either in `env`, as a variable or as an `env:` source, fail validation when the configuration is published. A revision stored before that rule still loads, so the operator can publish a corrected one over it, and the daemon withholds those entries when it starts the script or MCP server, brokered or direct, and logs the withheld names. The hub that launches agents never holds the operator token.
 
 ## Git writes
 
@@ -29,7 +50,8 @@ The operator token stops a process from performing operator actions just because
 
 - The socket and token file live in the state directory, and `GOWORKER_SOCKET` reveals its location. A process of the same user that can read files there, such as an agent with a shell on a profile with `isolation: none` and unrestricted file access, can read `operator.token` and act as the operator.
 - Withholding `GOWORKER_STATE_DIR` does not hide the default location. When the daemon uses the default state directory, an agent with a shell and `isolation: none` can run the ordinary CLI, such as `goworker approve`, and the CLI loads the token from that directory on its own, exactly as it does for the operator. The same holds for the confirmation of a protected branch: the daemon checks that the request names the branch, not that a person typed it.
-- The audit records task transitions and gate decisions, not an authenticated identity for each decision.
+- The same process can read any file in `STATE_DIR/tokens` and act under that name. The audit names the token that was used, not who used it: `operator` means someone who could read `operator.token`, not proof of a person.
+- A scoped token still spends your quota: it can submit work and fire triggers up to the [rails](CONFIGURATION.md#admission-rails) and budgets you set, and automatic approval and delivery treat that work like any other.
 
 Real isolation needs a sandbox that denies agents access to the state directory, or agents that run as a different OS user. The daemon does not provide either today: `isolation` supports only `none`. Keep profiles that can run arbitrary commands to trusted, supervised work, and keep coordinator profiles at `access: read_only`.
 

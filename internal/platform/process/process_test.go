@@ -110,7 +110,7 @@ func TestStreamingInputAndExplicitEnv(t *testing.T) {
 	if err != nil || r.out != secret || strings.Contains(r.o.Status(), secret) || r.o.Err() != nil {
 		t.Fatalf("explicit environment failed: %v, %s", err, r.o.Status())
 	}
-	for _, entry := range []string{"PATH=" + secret, "LC_ALL=" + secret, "GOWORKER_STATE_DIR=" + secret, "HOME=" + secret, "bad-name=" + secret, "NO_EQUALS"} {
+	for _, entry := range []string{"PATH=" + secret, "LC_ALL=" + secret, "GOWORKER_STATE_DIR=" + secret, "GOWORKER_OPERATOR_TOKEN_FILE=" + secret, "HOME=" + secret, "bad-name=" + secret, "NO_EQUALS"} {
 		s.Env = []string{entry}
 		o, err := Run(context.Background(), s)
 		if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(o.Status(), secret) {
@@ -230,8 +230,9 @@ func TestEnvAllowlist(t *testing.T) {
 	t.Setenv("LC_ALL", "C")
 	t.Setenv("ADAPTER_HOME", t.TempDir())
 	t.Setenv("GOWORKER_STATE_DIR", t.TempDir())
+	t.Setenv("GOWORKER_OPERATOR_TOKEN_FILE", "/private/token")
 	sp := spec(t, "env")
-	sp.EnvKeys = []string{"ADAPTER_HOME", "GOWORKER_STATE_DIR"}
+	sp.EnvKeys = []string{"ADAPTER_HOME", "GOWORKER_STATE_DIR", "GOWORKER_OPERATOR_TOKEN_FILE"}
 	r, err := run(context.Background(), t, sp)
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +246,7 @@ func TestEnvAllowlist(t *testing.T) {
 			t.Errorf("missing %s in child env:\n%s", k, r.out)
 		}
 	}
-	for _, k := range []string{"OPENAI_API_KEY", "GH_TOKEN", "CODEX_HOME", "GOWORKER_STATE_DIR"} {
+	for _, k := range []string{"OPENAI_API_KEY", "GH_TOKEN", "CODEX_HOME", "GOWORKER_STATE_DIR", "GOWORKER_OPERATOR_TOKEN_FILE"} {
 		if keys[k] {
 			t.Errorf("leaked %s to child", k)
 		}
@@ -264,19 +265,23 @@ func TestEnvAllowlist(t *testing.T) {
 	}
 }
 
-func TestResolveEnvWithholdsStateDir(t *testing.T) {
+func TestResolveEnvWithholdsReservedNames(t *testing.T) {
 	t.Setenv(StateDirKey, "/private/state")
+	t.Setenv(OperatorTokenFileKey, "/private/token")
 	t.Setenv("GOWORKER_TEST_SOURCE", "value")
 	env, withheld, err := ResolveEnv(map[string]string{
 		"B":         "env:GOWORKER_TEST_SOURCE",
 		"A":         "env:GOWORKER_TEST_SOURCE",
 		"TOKEN":     "env:" + StateDirKey,
 		StateDirKey: "env:GOWORKER_TEST_SOURCE",
+		"FILE":      "env:" + OperatorTokenFileKey,
+
+		OperatorTokenFileKey: "env:GOWORKER_TEST_SOURCE",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(env, ",") != "A=value,B=value" || strings.Join(withheld, ",") != StateDirKey+",TOKEN" {
+	if strings.Join(env, ",") != "A=value,B=value" || strings.Join(withheld, ",") != "FILE,"+OperatorTokenFileKey+","+StateDirKey+",TOKEN" {
 		t.Fatalf("env = %q, withheld = %q", env, withheld)
 	}
 	if env, withheld, err := ResolveEnv(nil); err != nil || env != nil || withheld != nil {

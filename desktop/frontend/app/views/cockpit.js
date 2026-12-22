@@ -373,6 +373,7 @@ function renderIntake(intake) {
       you: () => t("cockpit.intake.you"),
       agent: () => t("cockpit.intake.agent"),
       trigger: () => t("cockpit.intake.trigger", { name: group.name }),
+      token: () => t("cockpit.intake.token", { name: group.name }),
       coordinator: () => t("cockpit.intake.coordinator", { id: group.name }),
     }[group.kind]();
     const head = element("div", "cockpit-intake-head");
@@ -417,7 +418,7 @@ function renderAutonomyChip(pause) {
   const chip = $("autonomy-chip");
   chip.hidden = !pause;
   if (!pause) return;
-  const by = GoWorkerLogic.autonomyText(!pause.by || pause.by === "operator" ? { key: "autonomy.you" } : { text: pause.by }, t);
+  const by = actorText(pause.by);
   const detail = t(pause.why ? "autonomy.chip_title" : "autonomy.chip_title_plain", { who: by, why: pause.why });
   chip.title = detail;
   chip.setAttribute("aria-label", `${t("autonomy.chip")}. ${detail}`);

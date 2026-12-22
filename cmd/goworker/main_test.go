@@ -2346,3 +2346,76 @@ func TestWatchPrintsContinuationEvents(t *testing.T) {
 		t.Fatalf("first watch line = %q (%v)", first, err)
 	}
 }
+
+func TestScopedTokenThroughTheCLIAndTheOperatorMCP(t *testing.T) {
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
+	d := startDaemonTest(t)
+	state := []string{"--state-dir", d.state}
+	d.publish(t, "none", "demo", "Implement the request.")
+	if got := cliJSON[client.Identity](t, append(state, "whoami")...); got.Actor.Kind != "operator" || got.Scope != client.ScopeAll {
+		t.Fatalf("whoami with the operator token = %+v", got)
+	}
+	stdout, stderr := cliSuccess(t, append(state, "token", "create", "bot", "--expires", "1h")...)
+	path := strings.TrimSpace(stdout)
+	if path != filepath.Join(d.state, "tokens", "bot.token") || stderr != "" {
+		t.Fatalf("token create printed %q, %q; want only the path", stdout, stderr)
+	}
+	secret, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := filepath.Join(d.repo, "inputs.json")
+	writeCLIFixture(t, inputs, []byte(`{"issue":"From the CLI"}`))
+	requireCLIFailure(t, 4, "already", append(state, "token", "create", "bot")...)
+	requireCLIFailure(t, 2, "token name", append(state, "token", "create", "../bot")...)
+
+	t.Setenv(client.OperatorTokenFileEnv, path)
+	if got := cliJSON[client.Identity](t, append(state, "whoami")...); got.Actor != (client.Actor{Kind: "token", Name: "bot"}) || got.Scope != client.ScopeOperate {
+		t.Fatalf("whoami with the token = %+v", got)
+	}
+	task := cliJSON[client.Task](t, append(state, "submit", "demo", "--project", "sandbox", "--input", inputs)...)
+	if task.Source != "token/bot" {
+		t.Fatalf("submitted task = %+v", task)
+	}
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	approval := d.pendingApproval(t, task.ID)
+	for _, args := range [][]string{
+		{"approve", approval.ID, "--hash", approval.Hash},
+		{"reject", approval.ID, "--hash", approval.Hash, "--reason", "no"},
+		{"resume"}, {"pause"}, {"token", "create", "other"}, {"token", "revoke", "bot"},
+	} {
+		requireCLIFailure(t, 6, "a person must do this", append(state, args...)...)
+	}
+
+	feedStdin(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"task_submit","arguments":{"workflow":"demo","project":"sandbox","inputs":{"issue":"From the MCP"}}}}`+"\n")
+	reply, _ := cliSuccess(t, append(state, "mcp")...)
+	if !strings.Contains(reply, `token/bot`) {
+		t.Fatalf("task_submit = %s", reply)
+	}
+
+	t.Setenv(client.OperatorTokenFileEnv, "")
+	if !cliJSON[client.Acceptance](t, append(state, "approve", approval.ID, "--hash", approval.Hash)...).Accepted {
+		t.Fatal("the operator could not approve")
+	}
+	d.awaitTask(t, task.ID, client.TaskSucceeded)
+	report := cliJSON[client.TaskReport](t, append(state, "report", task.ID, "--json")...)
+	if len(report.Approvals) != 1 || report.Approvals[0].DecidedBy == nil || report.Approvals[0].DecidedBy.Kind != "operator" {
+		t.Fatalf("report approvals = %+v", report.Approvals)
+	}
+
+	cliSuccess(t, append(state, "token", "revoke", "bot")...)
+	listed, _ := cliSuccess(t, append(state, "token", "list")...)
+	if tokens := decodeCLIJSON[[]client.Token](t, listed); len(tokens) != 1 || tokens[0].State != "revoked" {
+		t.Fatalf("token list = %s", listed)
+	}
+	if strings.Contains(listed, strings.TrimSpace(string(secret))) {
+		t.Fatal("token list prints the secret")
+	}
+	kept := filepath.Join(d.repo, "kept.token")
+	writeCLIFixture(t, kept, secret)
+	t.Setenv(client.OperatorTokenFileEnv, kept)
+	requireCLIFailure(t, 6, "bot is revoked", append(state, "whoami")...)
+	// The revoked token's file is gone, and nothing falls back to operator.token.
+	t.Setenv(client.OperatorTokenFileEnv, path)
+	requireCLIFailure(t, 6, "OPERATOR_TOKEN_REQUIRED", append(state, "resume")...)
+}

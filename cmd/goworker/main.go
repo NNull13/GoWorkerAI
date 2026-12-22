@@ -85,6 +85,9 @@ func run(ctx context.Context, args []string) error {
 		return serve(ctx, daemonDeps(stateDir))
 	}
 	connection := client.New(client.SocketPath(stateDir))
+	if path := os.Getenv(client.OperatorTokenFileEnv); path != "" {
+		connection = client.NewWithTokenFile(client.SocketPath(stateDir), path)
+	}
 	defer connection.CloseIdleConnections()
 	if args[0] == "eval" {
 		return eval.Run(ctx, connection, stateDir, manifestAdapters(), args[1:], os.Stdout)

@@ -66,7 +66,8 @@ type Task struct {
 	Reason       string
 	Delivery     *Delivery
 	Deduplicated bool
-	// Source is who admitted the task: operator, agent, or recovery.
+	// Source is who admitted the task: operator, token/NAME, agent,
+	// trigger/ID, or recovery.
 	Source string
 	// ParentID is the task that launched this one, if any.
 	ParentID string
@@ -282,6 +283,9 @@ const (
 	TriggerPaused   EventKind = "trigger_paused"
 	TriggerResumed  EventKind = "trigger_resumed"
 	ConfigPublished EventKind = "config_published"
+	// TokenCreated and TokenRevoked record the scoped operator tokens by name.
+	TokenCreated    EventKind = "token_created"
+	TokenRevoked    EventKind = "token_revoked"
 	HubPaused       EventKind = "hub_paused"
 	HubResumed      EventKind = "hub_resumed"
 	BrokerCall      EventKind = "broker_call"

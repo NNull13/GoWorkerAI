@@ -87,10 +87,11 @@ func (t Tool) domain() (workflows.Tool, error) {
 var toolName = regexp.MustCompile(`^[a-z0-9_.-]{1,64}$`)
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// stateDirEnv names the daemon state directory, which holds the operator
-// token. New publications may neither set it in a tool environment nor copy
-// its value; it matches process.StateDirKey.
-const stateDirEnv = "GOWORKER_STATE_DIR"
+// reservedEnv names the variables that lead to an operator token: the daemon
+// state directory and the token file. New publications may neither set them in
+// a tool environment nor copy their values; they match process.StateDirKey and
+// process.OperatorTokenFileKey.
+var reservedEnv = []string{"GOWORKER_STATE_DIR", "GOWORKER_OPERATOR_TOKEN_FILE"}
 
 func (c configDTO) hasGrant(grant string) bool {
 	for _, t := range c.Tools {
@@ -173,8 +174,12 @@ func (c configDTO) validateTools(errs *Errors, publishing bool) {
 		for k, v := range t.Env {
 			if !envName.MatchString(k) || !strings.HasPrefix(v, "env:") || !envName.MatchString(strings.TrimPrefix(v, "env:")) {
 				errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "expected an env:VAR reference")
-			} else if publishing && (k == stateDirEnv || strings.TrimPrefix(v, "env:") == stateDirEnv) {
-				errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "%s is reserved: tools are not told where the daemon keeps its operator token", stateDirEnv)
+				continue
+			}
+			for _, reserved := range reservedEnv {
+				if publishing && (k == reserved || v == "env:"+reserved) {
+					errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "%s is reserved: tools are not told where an operator token is", reserved)
+				}
 			}
 		}
 	}

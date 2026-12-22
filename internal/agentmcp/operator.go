@@ -34,7 +34,7 @@ var operatorPollInterval = 2 * time.Second
 
 // operatorHumanOnly lists the actions an external coordinator never gets.
 var operatorHumanOnly = []string{
-	"approve", "reject", "deliver", "task_deliver", "cancel", "config_apply", "pause", "resume", "autonomy_pause", "autonomy_resume", "recover", "storage_prune", "service",
+	"approve", "reject", "deliver", "task_deliver", "cancel", "config_apply", "pause", "resume", "autonomy_pause", "autonomy_resume", "recover", "storage_prune", "service", "token_create", "token_revoke",
 }
 
 type operatorTool struct {

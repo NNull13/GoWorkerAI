@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 9
+	schemaVersion = 10
 	// baselineVersion is the oldest schema that migrations upgrade. Older
 	// databases come from development builds and are refused.
 	baselineVersion = 8
@@ -62,6 +62,17 @@ const (
 var migrations = []string{
 	// 9: a task page finds newer tasks of the same workflow and project.
 	"CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id)",
+	// 10: scoped operator tokens, and one shape for the actor of an event.
+	`CREATE TABLE tokens (
+	name       TEXT    PRIMARY KEY CHECK (name <> ''),
+	hash       TEXT    NOT NULL UNIQUE CHECK (length(hash) = 64),
+	scope      TEXT    NOT NULL CHECK (scope <> ''),
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	revoked_at INTEGER
+) STRICT;
+UPDATE events SET data = json_set(data, '$.actor', json_object('kind', json_extract(data, '$.actor')))
+	WHERE kind IN ('approval_forced', 'delivery_started', 'delivered', 'delivery_failed') AND json_type(data, '$.actor') = 'text';`,
 }
 
 // Store implements storage.Store on top of SQLite.
@@ -93,6 +104,16 @@ CREATE TABLE hub_state (
 	autonomy_by        TEXT    NOT NULL DEFAULT '',
 	autonomy_why       TEXT    NOT NULL DEFAULT '',
 	updated_at         INTEGER NOT NULL
+) STRICT;
+
+-- Scoped operator tokens. The secret itself is only in the token's file.
+CREATE TABLE tokens (
+	name       TEXT    PRIMARY KEY CHECK (name <> ''),
+	hash       TEXT    NOT NULL UNIQUE CHECK (length(hash) = 64),
+	scope      TEXT    NOT NULL CHECK (scope <> ''),
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	revoked_at INTEGER
 ) STRICT;
 
 CREATE TABLE trigger_state (
@@ -702,9 +723,17 @@ func findError(err error) error {
 	return err
 }
 
+// record writes one audit event and names the actor of ctx in its data.
 func record(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64, step int, kind tasks.EventKind, data json.RawMessage, createdAt int64) error {
 	if len(data) == 0 {
 		data = json.RawMessage("{}")
+	}
+	// A mailbox entry goes to a coordinator agent as it is.
+	if actor := tasks.ActorFrom(ctx); actor.Kind != "" && kind != tasks.Mailbox {
+		var err error
+		if data, err = withActor(data, actor); err != nil {
+			return err
+		}
 	}
 	if len(data) > maxEventDataBytes {
 		return fmt.Errorf("event data exceeds %d bytes", maxEventDataBytes)
@@ -719,6 +748,26 @@ func record(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64, step int
 	_, err := tx.ExecContext(ctx, `INSERT INTO events (task_id, attempt_id, step, kind, ephemeral, data, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, taskID, attemptID, step, kind, isEphemeral(kind), string(data), createdAt)
 	return err
+}
+
+// withActor adds actor to the JSON object data unless it names one already.
+func withActor(data json.RawMessage, actor tasks.Actor) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return nil, fmt.Errorf("event data: %w", err)
+	}
+	if _, ok := fields["actor"]; ok {
+		return data, nil
+	}
+	value, err := json.Marshal(actor)
+	if err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	fields["actor"] = value
+	return json.Marshal(fields)
 }
 
 func recordFields(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64, step int, kind tasks.EventKind, fields map[string]string, createdAt int64) error {

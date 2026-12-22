@@ -45,26 +45,28 @@ func TestToolManifestValidation(t *testing.T) {
 }
 
 // TestReservedToolEnvironment checks that only new publications reject
-// GOWORKER_STATE_DIR in a tool environment. Stored revisions published before
+// the reserved variables in a tool environment. Stored revisions published before
 // the rule stay readable; the runtime withholds those entries.
 func TestReservedToolEnvironment(t *testing.T) {
 	base := `{"name":"run","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false,"env":{"TOKEN":"env:SOURCE"}}`
-	for name, tool := range map[string]string{
-		"name":       strings.Replace(base, `"TOKEN"`, `"GOWORKER_STATE_DIR"`, 1),
-		"source":     strings.Replace(base, `env:SOURCE`, `env:GOWORKER_STATE_DIR`, 1),
-		"mcp name":   `{"name":"s","kind":"mcp","command":"/bin/x","protocol_version":"v","mode":"brokered","expose":["x"],"effect":false,"env":{"GOWORKER_STATE_DIR":"env:HOME"}}`,
-		"mcp source": `{"name":"s","kind":"mcp","command":"/bin/x","protocol_version":"v","mode":"direct","expose":["x"],"effect":false,"env":{"TOKEN":"env:GOWORKER_STATE_DIR"}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			data := []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[` + tool + `]}`)
-			var errs Errors
-			if _, _, err := ParseSnapshot(data, testAdapters); !errors.As(err, &errs) || !strings.Contains(err.Error(), "GOWORKER_STATE_DIR is reserved") {
-				t.Fatalf("publication: %v", err)
-			}
-			if _, err := Parse(data, testAdapters); err != nil {
-				t.Fatalf("stored revision: %v", err)
-			}
-		})
+	for _, reserved := range reservedEnv {
+		for name, tool := range map[string]string{
+			"name":       strings.Replace(base, `"TOKEN"`, `"`+reserved+`"`, 1),
+			"source":     strings.Replace(base, `env:SOURCE`, `env:`+reserved, 1),
+			"mcp name":   `{"name":"s","kind":"mcp","command":"/bin/x","protocol_version":"v","mode":"brokered","expose":["x"],"effect":false,"env":{"` + reserved + `":"env:HOME"}}`,
+			"mcp source": `{"name":"s","kind":"mcp","command":"/bin/x","protocol_version":"v","mode":"direct","expose":["x"],"effect":false,"env":{"TOKEN":"env:` + reserved + `"}}`,
+		} {
+			t.Run(reserved+" "+name, func(t *testing.T) {
+				data := []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[` + tool + `]}`)
+				var errs Errors
+				if _, _, err := ParseSnapshot(data, testAdapters); !errors.As(err, &errs) || !strings.Contains(err.Error(), reserved+" is reserved") {
+					t.Fatalf("publication: %v", err)
+				}
+				if _, err := Parse(data, testAdapters); err != nil {
+					t.Fatalf("stored revision: %v", err)
+				}
+			})
+		}
 	}
 }
 

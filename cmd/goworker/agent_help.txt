@@ -16,6 +16,9 @@ DAEMON
   directory (mode 0600). The CLI and the MCP server read it on every request that
   changes state; reads need none. Missing or stale token: exit 6. Never copy it into
   a prompt, a log, or an agent's environment.
+  An external agent gets its own token instead. A person runs goworker token create
+  NAME and sets GOWORKER_OPERATOR_TOKEN_FILE to the path it prints. Check yours with:
+    goworker whoami
 
 LOOP
   1. Publish the manifest once (goworker init writes a first one):
@@ -82,16 +85,19 @@ BRAKES
 WHAT NEEDS A PERSON
   The operator MCP server refuses these tools by name, with an error that says
   human-only: approve, reject, deliver, task_deliver, cancel, config_apply, pause,
-  resume, autonomy_pause, autonomy_resume, recover, storage_prune, service.
+  resume, autonomy_pause, autonomy_resume, recover, storage_prune, service, token_create,
+  token_revoke.
   It offers task_submit, task_resubmit, task_repin, trigger_run,
   approval_request_changes and read-only tools. The MCP server exits 2 inside an
   agent step.
-  The CLI has no such list. approve, reject, deliver, config apply, resume and
-  recover work for any process that can read operator.token. Only approve
+  A token of scope "operate" may submit, resubmit, repin, handle, fire triggers,
+  request changes, and cancel what it submitted. The daemon refuses the rest with
+  PERSON_REQUIRED (exit 6): stop and ask the person.
+  With operator.token the CLI has no such list. approve, reject, deliver, config
+  apply, resume and recover work for any process that can read it. Only approve
   without --hash and deliver into a protected branch ask on a terminal. The daemon
   checks the token, not who holds it, so a process of the same OS user can decide.
-  Leave those six decisions to a person and do not look for a way around the MCP
-  refusal.
+  Leave those six decisions to a person and do not look for a way around a refusal.
 
 EXIT CODES
   0 accepted or succeeded, 1 internal, 2 usage, 3 not found, 4 conflict or stale

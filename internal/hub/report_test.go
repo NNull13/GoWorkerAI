@@ -74,7 +74,7 @@ func reportFixture(t *testing.T) (*Hub, tasks.Task, tasks.Task) {
 	}
 	first := testHash("first")
 	gate(first)
-	if _, err := db.RequestChanges(ctx, soleApproval(t, db).ID, first, "rename the helper", 0); err != nil {
+	if _, err := db.RequestChanges(tasks.WithActor(ctx, tasks.Actor{Kind: tasks.ActorToken, Name: "bot"}), soleApproval(t, db).ID, first, "rename the helper", 0); err != nil {
 		t.Fatal(err)
 	}
 	child, err := db.Submit(ctx, revision.ID, storage.Request{Workflow: "implement", Project: "beta", Signature: testSignature[:63] + "1",
@@ -91,7 +91,7 @@ func reportFixture(t *testing.T) (*Hub, tasks.Task, tasks.Task) {
 	step(review, `{"step":"review"}`)
 	second := testHash("second")
 	gate(second)
-	if _, err := db.Decide(ctx, soleApproval(t, db).ID, second, tasks.Approve, ""); err != nil {
+	if _, err := db.Decide(tasks.WithActor(ctx, tasks.Actor{Kind: tasks.ActorOperator}), soleApproval(t, db).ID, second, tasks.Approve, ""); err != nil {
 		t.Fatal(err)
 	}
 	if claimed, err = db.Claim(ctx); err != nil || claimed.ID != parent.ID {

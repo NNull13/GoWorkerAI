@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -42,3 +43,22 @@ func startDaemon(t *testing.T) (context.Context, *client.Client) {
 
 // testSignature is a well-formed request signature for tests that call the store directly.
 const testSignature = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// feedStdin makes text the standard input until the test ends.
+func feedStdin(t *testing.T, text string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdin
+	os.Stdin = stdin
+	t.Cleanup(func() {
+		os.Stdin = previous
+		_ = stdin.Close()
+	})
+}

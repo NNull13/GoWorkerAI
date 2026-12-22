@@ -430,7 +430,7 @@ func (h *Hub) approveByPerson(ctx context.Context, id, hash, reason string) (tas
 		}
 		// The audit event precedes the decision it explains.
 		forced := riskReport{Policy: report.Policy, RiskDecision: workflows.RiskDecision{Outcome: workflows.GateApprove}, Facts: report.Facts, Judge: report.Judge}
-		if err := h.recordGateEvent(ctx, tasks.Task{ID: item.TaskID, Step: item.Step}, tasks.ApprovalForced, id, forced, reason, "operator"); err != nil {
+		if err := h.recordGateEvent(ctx, tasks.Task{ID: item.TaskID, Step: item.Step}, tasks.ApprovalForced, id, forced, reason); err != nil {
 			return tasks.Approval{}, err
 		}
 	}

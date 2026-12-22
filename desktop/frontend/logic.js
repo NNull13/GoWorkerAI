@@ -232,10 +232,13 @@
   }
 
   // taskOrigin reads a task's source: who admitted it, and the trigger ID for a
-  // trigger admission. Unknown or missing sources count as the operator's.
+  // trigger admission or the token name for an external agent. Unknown or missing sources count as the operator's.
   function taskOrigin(source) {
     if (typeof source === "string" && source.startsWith("trigger/") && source.length > "trigger/".length) {
       return { kind: "trigger", trigger: source.slice("trigger/".length) };
+    }
+    if (typeof source === "string" && source.startsWith("token/") && source.length > "token/".length) {
+      return { kind: "token", token: source.slice("token/".length) };
     }
     if (source === "agent" || (typeof source === "string" && source.startsWith("agent/"))) return { kind: "agent" };
     if (source === "recovery") return { kind: "recovery" };
@@ -1909,9 +1912,14 @@
     return level === "all" ? { key: "autonomy.level_of.all" } : { text: level };
   }
 
-  // who names an actor; the daemon calls the person at the desktop "operator".
+  const ACTORS = { token: "actor.token", agent: "actor.agent", auto: "actor.auto" };
+
+  // who names an event's actor {kind, name}, or the plain name in an autonomy
+  // pause; the daemon calls the person at the desktop "operator".
   function who(actor) {
-    return !actor || actor === "operator" ? { key: "autonomy.you" } : { text: actor };
+    const kind = actor?.kind ?? actor;
+    if (!kind || kind === "operator") return { key: "autonomy.you" };
+    return Object.hasOwn(ACTORS, kind) ? { key: ACTORS[kind], params: { name: actor.name ?? "" } } : { text: String(kind) };
   }
 
   function judgeFacts(judge) {
@@ -1991,7 +1999,7 @@
   }
 
   // intake says what started work inside the window: you, each trigger, each coordinator
-  // (by parent task) and other agents, with the latest few tasks of each.
+  // (by parent task), each external agent (by token) and other agents, with the latest few tasks of each.
   function intake({ tasks, eventsByTask, nowMs, windowMs, latest = 3 }) {
     const groups = new Map();
     const started = [];
@@ -2003,15 +2011,15 @@
     }
     for (const { task, at } of started.sort((a, b) => b.at - a.at)) {
       const origin = taskOrigin(task.source);
-      const kind = task.parent_id ? "coordinator" : origin.kind === "trigger" || origin.kind === "agent" ? origin.kind : "you";
-      const name = kind === "coordinator" ? task.parent_id : kind === "trigger" ? origin.trigger : "";
+      const kind = task.parent_id ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
+      const name = kind === "coordinator" ? task.parent_id : origin.trigger ?? origin.token ?? "";
       const key = `${kind}:${name}`;
       if (!groups.has(key)) groups.set(key, { kind, name, count: 0, latest: [], at });
       const group = groups.get(key);
       group.count += 1;
       if (group.latest.length < latest) group.latest.push({ id: task.id, title: taskTitle(task) });
     }
-    const order = ["you", "trigger", "coordinator", "agent"];
+    const order = ["you", "trigger", "coordinator", "token", "agent"];
     return { total: started.length, groups: [...groups.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.at - a.at) };
   }
 
@@ -2765,6 +2773,7 @@
     integrationView,
     deliverRequest,
     autonomyText,
+    who,
     factEntry,
     riskEntries,
     isAutonomyEvent,

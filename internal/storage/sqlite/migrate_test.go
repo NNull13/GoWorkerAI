@@ -297,3 +297,41 @@ ALTER TABLE revisions_new RENAME TO revisions;`
 		t.Fatal("new CHECK on revisions is not enforced")
 	}
 }
+
+func TestUpgradeFromVersion9KeepsDataAndReshapesActors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	// Version 9 is the baseline plus the first migration.
+	execRaw(t, path, schemaV8+"\nINSERT INTO hub_state (id, updated_at) VALUES (1, 0);\n"+migrations[0]+`;
+INSERT INTO revisions (id, data, created_at) VALUES ('`+testHash("rev")+`', '{"v":9}', 1);
+UPDATE hub_state SET active_revision_id = '`+testHash("rev")+`';
+INSERT INTO events (kind, data, created_at) VALUES
+	('approval_forced', '{"approval_id":"ap_0001","actor":"operator"}', 1),
+	('delivered', '{"into":"main","actor":"auto"}', 1),
+	('delivered', '{"into":"main"}', 1),
+	('trigger_error', '{"actor":"someone"}', 1);
+PRAGMA application_id = 1196900681;
+PRAGMA user_version = 9;`)
+	s := openTestStore(t, path)
+	if active, err := s.Active(t.Context()); err != nil || active.ID != testHash("rev") {
+		t.Fatalf("active revision = %+v, %v", active, err)
+	}
+	events, err := s.EventsAfter(t.Context(), 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`{"approval_id":"ap_0001","actor":{"kind":"operator"}}`, `{"into":"main","actor":{"kind":"auto"}}`,
+		`{"into":"main"}`, `{"actor":"someone"}`,
+	}
+	if len(events) != len(want) {
+		t.Fatalf("events = %+v", events)
+	}
+	for i, event := range events {
+		if string(event.Data) != want[i] {
+			t.Errorf("event %d = %s, want %s", i, event.Data, want[i])
+		}
+	}
+	if tokens, err := s.Tokens(t.Context()); err != nil || len(tokens) != 0 {
+		t.Fatalf("tokens = %+v, %v", tokens, err)
+	}
+}

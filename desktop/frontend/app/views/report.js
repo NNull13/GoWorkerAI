@@ -110,6 +110,7 @@ function renderTaskReport(report) {
     reportSection("report.approvals", report.approvals, (approval) => {
       const item = element("li");
       item.append(badge(approval.state));
+      if (approval.decided_by) item.append(element("span", "", t("events.by", { who: actorText(approval.decided_by) })));
       if (approval.feedback) item.append(element("q", "report-quote", approval.feedback));
       if (approval.reason) item.append(element("q", "report-quote", approval.reason));
       return item;

@@ -126,14 +126,21 @@
       "state": "changes_requested",
       "revisions": 0,
       "max_revisions": 1,
-      "feedback": "rename the helper"
+      "feedback": "rename the helper",
+      "decided_by": {
+        "kind": "token",
+        "name": "bot"
+      }
     },
     {
       "id": "ap_0002",
       "step": 2,
       "state": "approved",
       "revisions": 1,
-      "max_revisions": 1
+      "max_revisions": 1,
+      "decided_by": {
+        "kind": "operator"
+      }
     }
   ],
   "out_of_scope": [

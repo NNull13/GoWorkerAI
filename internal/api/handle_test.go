@@ -98,7 +98,7 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 		t.Fatalf("handled fields: %+v", got)
 	}
 	events, err := db.Events(ctx, failed.ID, tasks.TaskHandled)
-	if err != nil || len(events) != 1 || string(events[0].Data) != `{"note":"fixed by hand"}` {
+	if err != nil || len(events) != 1 || string(events[0].Data) != `{"actor":{"kind":"operator"},"note":"fixed by hand"}` {
 		t.Fatalf("events: %+v %v", events, err)
 	}
 	// The length rule counts the submitted bytes, before trimming.

@@ -327,6 +327,46 @@ func TestOperatorTokenAuthorizesMutations(t *testing.T) {
 	}
 }
 
+func TestTokenFileReplacesTheOperatorToken(t *testing.T) {
+	socket := socketPath(t)
+	seen := make(chan string, 1)
+	startSocketAt(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Method + " " + r.URL.Path + " " + r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	scoped := filepath.Join(filepath.Dir(socket), "bot.token")
+	for path, secret := range map[string]string{client.OperatorTokenPath(filepath.Dir(socket)): "operator-secret", scoped: "bot-secret"} {
+		if err := os.WriteFile(path, []byte(secret+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := client.NewWithTokenFile(socket, scoped)
+	t.Cleanup(c.CloseIdleConnections)
+	expect := func(want string) {
+		t.Helper()
+		if got := <-seen; got != want {
+			t.Errorf("request = %q, want %q", got, want)
+		}
+	}
+	// WhoAmI is the one read that sends the credential.
+	if _, err := c.WhoAmI(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect("GET /whoami Bearer bot-secret")
+	if _, err := c.RevokeToken(t.Context(), "other"); err != nil {
+		t.Fatal(err)
+	}
+	expect("POST /tokens/other/revoke Bearer bot-secret")
+	if err := os.Remove(scoped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CancelTask(t.Context(), "t_1"); err != nil {
+		t.Fatal(err)
+	}
+	expect("POST /tasks/t_1/cancel ")
+}
+
 func asAny[T any](fn func(*client.Client, context.Context) (T, error)) func(*client.Client, context.Context) (any, error) {
 	return func(c *client.Client, ctx context.Context) (any, error) {
 		return fn(c, ctx)

@@ -73,6 +73,7 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 		t.Errorf("integration = %+v", detail.Integration)
 	}
 
+	scoped := createToken(t, handler, "bot")
 	for _, tt := range []struct {
 		name, id, body, token string
 		status                int
@@ -82,6 +83,9 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 		{"unknown field", task.ID, `{"push":true}`, testOperatorToken, http.StatusBadRequest, "INVALID"},
 		{"unconfirmed protected branch", task.ID, `{"into":"release"}`, testOperatorToken, http.StatusConflict, "RAIL_BLOCKED"},
 		{"wrong confirmation", task.ID, `{"into":"release","confirm_protected":"main"}`, testOperatorToken, http.StatusConflict, "RAIL_BLOCKED"},
+		{"scoped token", task.ID, `{}`, scoped, http.StatusForbidden, "PERSON_REQUIRED"},
+		{"scoped token that confirms the protected branch", task.ID, `{"into":"release","confirm_protected":"release"}`, scoped, http.StatusForbidden, "PERSON_REQUIRED"},
+		{"scoped token with a dry run", task.ID, `{"dry_run":true}`, scoped, http.StatusForbidden, "PERSON_REQUIRED"},
 		{"no work", empty.ID, "{}", testOperatorToken, http.StatusConflict, "CONFLICT"},
 		{"unknown task", "t_9999", "{}", testOperatorToken, http.StatusNotFound, "NOT_FOUND"},
 	} {

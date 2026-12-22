@@ -237,7 +237,7 @@ func TestDeliver(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.State != client.IntegrationDelivered || got.Into != tt.into || got.Actor != "operator" {
+			if err != nil || got.State != client.IntegrationDelivered || got.Into != tt.into || got.Actor.Kind != "operator" {
 				t.Fatalf("Deliver = %+v, %v", got, err)
 			}
 			if tip := recoveryGit(t, f.root, "rev-parse", tt.into); tip != got.Commit {
@@ -460,7 +460,7 @@ func TestAutomaticDelivery(t *testing.T) {
 			if err != nil || got.State != tt.state || got.Into != "develop" {
 				t.Fatalf("Integration = %+v, %v; want %s", got, err, tt.state)
 			}
-			if tt.state != client.IntegrationPending && (got.Actor != "auto" || got.Method != "squash") {
+			if tt.state != client.IntegrationPending && (got.Actor.Kind != "auto" || got.Method != "squash") {
 				t.Errorf("Integration = %+v", got)
 			}
 			if landed := recoveryGit(t, f.root, "show", "develop:shared") == "work"; landed != (tt.state == client.IntegrationDelivered) {

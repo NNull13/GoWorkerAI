@@ -1943,6 +1943,7 @@ const logic = require(process.argv[1]);
 assert.deepEqual(logic.taskOrigin("trigger/nightly"), {kind: "trigger", trigger: "nightly"});
 assert.deepEqual(logic.taskOrigin("agent"), {kind: "agent"});
 assert.deepEqual(logic.taskOrigin("agent/t_0001"), {kind: "agent"});
+assert.deepEqual(logic.taskOrigin("token/bot"), {kind: "token", token: "bot"});
 assert.deepEqual(logic.taskOrigin("recovery"), {kind: "recovery"});
 assert.deepEqual(logic.taskOrigin("operator"), {kind: "operator"});
 assert.deepEqual(logic.taskOrigin(undefined), {kind: "operator"}, "older daemons send no source");
@@ -2131,7 +2132,7 @@ const cases = [
   ["approval_auto", {...gate, outcome: "request_changes"},
     ["Changes requested automatically (policy by_risk)", "Judge verdict: approve", "Blocked · secret in the change: private key in a.go"],
     ["Cambios pedidos automáticamente (política by_risk)", "Veredicto del juez: approve", "Bloquea · secreto en el cambio: private key en a.go"]],
-  ["approval_forced", {actor: "operator", reason: "test key", facts: ["block diff.max_lines: 900 changed lines, more than 500"]},
+  ["approval_forced", {actor: {kind: "operator"}, reason: "test key", facts: ["block diff.max_lines: 900 changed lines, more than 500"]},
     ["Approved over a rails block by you", "Reason given: test key", "Blocked · change too large: 900 changed lines, limit 500"],
     ["Aprobado pese al bloqueo de las reglas por ti", "Motivo dado: test key", "Bloquea · cambio demasiado grande: 900 líneas cambiadas, límite 500"]],
   ["review_revise", {step: "review", target: "implement", round: 1, max_rounds: 2, verdict: "changes", findings: "add tests"},
@@ -2161,6 +2162,15 @@ for (const [kind, data, en, es] of cases) {
   assert.deepEqual(row("en", kind, data), en, kind);
   assert.deepEqual(row("es", kind, data), es, kind);
 }
+
+const by = (lang, actor) => words(lang, {key: "events.by", params: {who: logic.who(actor)}});
+for (const [actor, en, es] of [
+  [{kind: "operator"}, "by you", "por ti"],
+  [{kind: "token", name: "bot"}, "by the external agent bot", "por el agente externo bot"],
+  [{kind: "agent", name: "t_0001"}, "by the agent of t_0001", "por el agente de t_0001"],
+  [{kind: "auto"}, "by the automatic rules", "por las reglas automáticas"],
+  ["recovery", "by recovery", "por recovery"],
+]) assert.deepEqual([by("en", actor), by("es", actor)], [en, es]);
 
 // A hub event names its task in its data; other events are not listed.
 assert.equal(logic.autonomyEntry({kind: "trigger_admitted", task_id: null, data: {task_id: "t_4"}}).taskId, "t_4");
@@ -2202,13 +2212,14 @@ const task = (id, extra) => ({id, inputs: {summary: "Work " + id}, ...extra});
 const tasks = [
   task("t_1", {source: "operator"}), task("t_2", {source: "trigger/nightly"}), task("t_3", {source: "agent", parent_id: "t_1"}),
   task("t_4", {source: "agent"}), task("t_5", {source: "trigger/nightly"}), task("t_6", {source: "operator"}), task("t_7", {}),
+  task("t_8", {source: "token/bot"}),
 ];
 const queued = (hoursAgo) => [{kind: "queued", at: new Date(now - hoursAgo * 3600000).toISOString()}];
-const eventsByTask = new Map([["t_1", queued(1)], ["t_2", queued(2)], ["t_3", queued(1)], ["t_4", queued(3)], ["t_5", queued(1)], ["t_6", queued(9)]]);
+const eventsByTask = new Map([["t_1", queued(1)], ["t_2", queued(2)], ["t_3", queued(1)], ["t_4", queued(3)], ["t_5", queued(1)], ["t_6", queued(9)], ["t_8", queued(1)]]);
 const taken = logic.intake({tasks, eventsByTask, nowMs: now, windowMs: 6 * 3600000, latest: 1});
-assert.equal(taken.total, 5);
+assert.equal(taken.total, 6);
 assert.deepEqual(taken.groups.map((g) => [g.kind, g.name, g.count, g.latest.map((l) => l.id)]), [
-  ["you", "", 1, ["t_1"]], ["trigger", "nightly", 2, ["t_5"]], ["coordinator", "t_1", 1, ["t_3"]], ["agent", "", 1, ["t_4"]],
+  ["you", "", 1, ["t_1"]], ["trigger", "nightly", 2, ["t_5"]], ["coordinator", "t_1", 1, ["t_3"]], ["token", "bot", 1, ["t_8"]], ["agent", "", 1, ["t_4"]],
 ]);
 assert.equal(taken.groups[0].latest[0].title, "Work t_1");
 

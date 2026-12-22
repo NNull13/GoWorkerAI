@@ -147,9 +147,10 @@ func (h *Hub) decideGate(ctx context.Context, task tasks.Task, report riskReport
 	if h.autonomyPaused(ctx) {
 		return
 	}
+	ctx = tasks.WithActor(ctx, tasks.Actor{Kind: tasks.ActorAuto})
 	approval, err := h.pendingApprovalOf(ctx, task.ID)
 	if err == nil {
-		err = h.recordGateEvent(ctx, task, tasks.ApprovalAuto, approval.ID, report, "", "")
+		err = h.recordGateEvent(ctx, task, tasks.ApprovalAuto, approval.ID, report, "")
 	}
 	if err == nil {
 		switch report.Outcome {
@@ -177,8 +178,8 @@ func (h *Hub) pendingApprovalOf(ctx context.Context, taskID string) (tasks.Appro
 
 // recordGateEvent records an approval_auto or approval_forced event of at
 // most maxRiskEventBytes, dropping facts from the end to fit. A forced
-// approval passes the person's reason and actor; an automatic one passes "".
-func (h *Hub) recordGateEvent(ctx context.Context, task tasks.Task, kind tasks.EventKind, approvalID string, report riskReport, reason, actor string) error {
+// approval passes the person's reason; an automatic one passes "".
+func (h *Hub) recordGateEvent(ctx context.Context, task tasks.Task, kind tasks.EventKind, approvalID string, report riskReport, reason string) error {
 	value := struct {
 		ApprovalID string               `json:"approval_id,omitempty"`
 		Policy     string               `json:"policy"`
@@ -186,8 +187,7 @@ func (h *Hub) recordGateEvent(ctx context.Context, task tasks.Task, kind tasks.E
 		Facts      []string             `json:"facts"`
 		Judge      *workflows.Judgement `json:"judge,omitempty"`
 		Reason     string               `json:"reason,omitempty"`
-		Actor      string               `json:"actor,omitempty"`
-	}{ApprovalID: approvalID, Policy: report.Policy, Outcome: report.Outcome, Judge: report.Judge, Reason: clip(reason, 1<<10), Actor: actor}
+	}{ApprovalID: approvalID, Policy: report.Policy, Outcome: report.Outcome, Judge: report.Judge, Reason: clip(reason, 1<<10)}
 	for _, f := range report.Facts {
 		value.Facts = append(value.Facts, f.String())
 	}

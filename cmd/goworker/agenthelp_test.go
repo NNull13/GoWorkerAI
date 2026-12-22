@@ -28,20 +28,7 @@ func TestHelpAgentPrintsTheEmbeddedText(t *testing.T) {
 
 func TestOperatorMCPSendsTheAgentHelp(t *testing.T) {
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
-	stdin, err := os.CreateTemp(t.TempDir(), "stdin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stdin.Close()
-	if _, err := stdin.WriteString(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stdin.Seek(0, 0); err != nil {
-		t.Fatal(err)
-	}
-	previous := os.Stdin
-	os.Stdin = stdin
-	defer func() { os.Stdin = previous }()
+	feedStdin(t, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`+"\n")
 	stdout, _ := cliSuccess(t, "--state-dir", t.TempDir(), "mcp")
 	var resp struct {
 		Result struct {

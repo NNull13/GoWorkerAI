@@ -187,7 +187,7 @@ type Integration struct {
 	// Commit is the commit that brought the work into the branch, or the tip
 	// of a branch that already had it.
 	Commit string `json:"commit,omitempty"`
-	Actor  string `json:"actor,omitempty"` // operator, or auto for rails.git.integrate
+	Actor  Actor  `json:"actor,omitzero"` // operator, or auto for rails.git.integrate
 	// KeepBranch says that the task branch was asked to stay.
 	KeepBranch bool   `json:"keep_branch,omitempty"`
 	Reason     string `json:"reason,omitempty"`
@@ -656,6 +656,9 @@ type ReportApproval struct {
 	MaxRevisions int           `json:"max_revisions"`
 	Feedback     string        `json:"feedback,omitempty"`
 	Reason       string        `json:"reason,omitempty"`
+	// DecidedBy is unset while the approval is pending, when it expired, and
+	// for decisions recorded before the daemon identified who made them.
+	DecidedBy *Actor `json:"decided_by,omitempty"`
 }
 
 // ReportNote is an out-of-scope observation: a note an agent recorded that

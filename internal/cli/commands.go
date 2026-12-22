@@ -82,6 +82,13 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return triggersCommand(ctx, c, args[1:])
 	case "storage":
 		return storageCommand(ctx, c, args[1:])
+	case "token":
+		return tokenCommand(ctx, c, args[1:])
+	case "whoami":
+		if len(args) != 1 {
+			return usage(Usage("whoami"))
+		}
+		return printResult(c.WhoAmI(ctx))
 	case "watch":
 		if len(args) != 2 {
 			return usage(Usage("watch"))

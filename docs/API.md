@@ -7,12 +7,12 @@ Go programs can use the [typed socket client](../client/README.md). The CLI uses
 - **Transport:** HTTP/1.1 over the Unix socket `STATE_DIR/hub.sock`, mode 0600. Clients use `http://local`.
 - **Trust:** only the local operator, the user who owns the state directory, can connect.
 - **Operator token:** at every start the daemon writes a new random token to `STATE_DIR/operator.token` (mode 0600) and removes it on shutdown. The rules apply to every endpoint below outside `/agent/v1/`, as the **Token** column shows, and are checked on the route the router matched, however the path is encoded:
-  - Every `POST` needs exactly one `Authorization: Bearer <token>` header with the current token. Without an `Authorization` header it fails with `401 OPERATOR_TOKEN_REQUIRED`.
-  - A `GET` (and the `HEAD` the router serves for it) needs no token. It may send the operator token, but no other credential.
-  - Any other `Authorization` value, on any of these routes, fails with `401 OPERATOR_TOKEN_INVALID`: a wrong or earlier token, another scheme, or more than one header. A live agent token fails with `403 FORBIDDEN_AGENT` instead.
+  - Every `POST` needs exactly one `Authorization: Bearer <token>` header with the current token, or with a live [scoped token](SECURITY.md#scoped-tokens) where the **Token** column says `operate`. A scoped token anywhere else fails with `403 PERSON_REQUIRED`. Without an `Authorization` header it fails with `401 OPERATOR_TOKEN_REQUIRED`.
+  - A `GET` (and the `HEAD` the router serves for it) needs no token. It may send the operator token or a live scoped one, but no other credential. `GET /whoami` is the exception: it needs one.
+  - Any other `Authorization` value, on any of these routes, fails with `401 OPERATOR_TOKEN_INVALID`: a wrong or earlier token, an expired or revoked scoped token, another scheme, or more than one header. A live agent token fails with `403 FORBIDDEN_AGENT` instead.
   - A path or method that matches no endpoint gets the router's plain `404` or `405` before any token check.
 
-  The CLI, the desktop app, `goworker mcp`, and the [Go client](../client/README.md) read the file on each `POST` and send reads without it. Agent routes under `/agent/v1/` use per-attempt agent tokens instead. See [Security](SECURITY.md) for what this protects against.
+  The CLI, the desktop app, `goworker mcp`, and the [Go client](../client/README.md) read the file on each `POST` and send reads without it. The CLI and `goworker mcp` read the file named by `GOWORKER_OPERATOR_TOKEN_FILE` instead when it is set. Agent routes under `/agent/v1/` use per-attempt agent tokens instead. See [Security](SECURITY.md) for what this protects against.
 - **Encoding:** JSON request and response bodies on the endpoints below. Unknown request fields are rejected.
 
 ## Errors
@@ -47,8 +47,9 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `REVISION_LIMIT` | 409 | 4 | The approval has used all its revisions. It stays pending and can still be approved or rejected. |
 | `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
 | `UNAUTHORIZED` | 401 | 6 | Missing, malformed, unknown, or revoked agent bearer token on `/agent/v1/`. |
-| `OPERATOR_TOKEN_REQUIRED` | 401 | 6 | An operator request that changes state arrived without credentials. |
-| `OPERATOR_TOKEN_INVALID` | 401 | 6 | An operator request carried credentials that are not the current operator token, such as a token from an earlier daemon start. |
+| `OPERATOR_TOKEN_REQUIRED` | 401 | 6 | An operator request that changes state, or `GET /whoami`, arrived without credentials. |
+| `OPERATOR_TOKEN_INVALID` | 401 | 6 | An operator request carried credentials that are neither the current operator token nor a live scoped token, such as a token from an earlier daemon start or a revoked one. |
+| `PERSON_REQUIRED` | 403 | 6 | The scoped token may not do this: a person must, with the operator token. |
 | `FORBIDDEN_AGENT` | 403 | 6 | A live agent bearer token sent to an operator route. |
 | `TOOL_DENIED` | 403 | 6 | Tool is not granted to the caller's profile or requires approval, or the profile may not submit the requested workflow. |
 | `TOOL_INVALID_INPUT` | 400 | 2 | Tool input failed schema validation. |
@@ -82,11 +83,11 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created. The branch is gone once the work was delivered into another one, unless it was kept.
 
-Task `integration`, in `GET /tasks/{id}` and, once `delivered`, in `GET /tasks`, says where the work of a succeeded task stands on its way into a branch: `state` (`pending`, `running`, `delivered`, or `failed`), `into`, `protected`, `untested`, `method`, `commit`, `actor` (`operator` or `auto`), `keep_branch`, `reason`, `conflicts`, `log` (the check's log), and `at`. While `pending`, `into` is the branch a delivery uses by default, and is omitted when there is none. `protected` is true when `into` is a protected branch: a delivery then needs `confirm_protected`, and a `delivered` one had it. `untested` is true when, in addition, the project has no check, so nothing tested the work.
+Task `integration`, in `GET /tasks/{id}` and, once `delivered`, in `GET /tasks`, says where the work of a succeeded task stands on its way into a branch: `state` (`pending`, `running`, `delivered`, or `failed`), `into`, `protected`, `untested`, `method`, `commit`, `actor` (an [actor](#actors) of kind `operator` or `auto`), `keep_branch`, `reason`, `conflicts`, `log` (the check's log), and `at`. While `pending`, `into` is the branch a delivery uses by default, and is omitted when there is none. `protected` is true when `into` is a protected branch: a delivery then needs `confirm_protected`, and a `delivered` one had it. `untested` is true when, in addition, the project has no check, so nothing tested the work.
 
 A task in `failed`, `cancelled`, or `interrupted` can be marked handled. Every task carries `handled` (`false` until then); a handled task also carries `handled_at` (UTC RFC 3339) and `handled_note`. Clients count only unhandled tasks of those statuses as open failures.
 
-Task `source` says who admitted the task: `operator`, `agent` (launched by an agent step with `task.submit`), `recovery` (a retried interrupted task), or `trigger/<id>` (a configured trigger). `parent_id` names the task that launched it, or the interrupted task it retries, and is omitted for operator submissions.
+Task `source` says who admitted the task: `operator`, `token/<name>` (submitted with a [scoped token](SECURITY.md#scoped-tokens)), `agent` (launched by an agent step with `task.submit`), `recovery` (a retried interrupted task), or `trigger/<id>` (a configured trigger). `parent_id` names the task that launched it, or the interrupted task it retries, and is omitted for operator submissions.
 
 `GET /tasks/{id}` also returns `steps` when agent step usage has been recorded. Each entry is `{step, step_id, member, profile, provider, duration_ms, tokens_in, tokens_out, tokens_cached, cost_micro_usd}` in execution order (`attempt_no`, then `seq`). `tokens_cached` counts input tokens served from the provider's cache. Unknown token counts and costs stay `null`, not `0`. It also returns `children`, the IDs of the tasks this task launched, oldest first, when there are any. `GET /tasks` and `POST /tasks` omit `steps` and `children`.
 
@@ -94,7 +95,22 @@ Revision `data` is the normalized manifest as base64-encoded JSON bytes. Event `
 
 Event `seq` is a global sequence number. `task_id` is a string for task events and `null` for hub events. `step` is the zero-based workflow step index and is zero for hub events. `at` is a UTC RFC 3339 timestamp.
 
+### Actors
+
+Event `data` has an `actor` object, `{kind, name?}`, when someone asked for what the event records:
+
+| `kind` | `name` | Who |
+| --- | --- | --- |
+| `operator` | none | A request with the operator token: the CLI or the desktop app. |
+| `token` | the token's name | A request with a scoped token. |
+| `agent` | the task ID | An agent step, through `/agent/v1/`. |
+| `auto` | none | The daemon, by the configured approval policy or `rails.git.integrate`. |
+
+An event without `actor` is the daemon moving its own work along, or was recorded before actors existed. `mailbox` events never have one. In a task report, each entry of `approvals` has `decided_by`, the actor who ended the approval.
+
 ## Endpoints
+
+In the **Token** column, `Required` is the operator token and `operate` also accepts a [scoped token](SECURITY.md#scoped-tokens).
 
 | Method and path | Purpose | Token | Status |
 | --- | --- | --- | --- |
@@ -102,25 +118,29 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required | Implemented |
 | `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | None | Implemented |
 | `GET /hub` | Read the hub's dispatch state and active revision. | None | Implemented |
+| `GET /whoami` | The `{actor, scope, expires_at?}` of the token the request carries; `scope` is `all` or `operate`. | Any | Implemented |
+| `GET /tokens` | Every scoped token as `{name, scope, state, created_at, expires_at, revoked_at?}`; `state` is `active`, `expired`, or `revoked`. | None | Implemented |
+| `POST /tokens` | Create a scoped token with `{name, expires_in?}`, a Go duration (default `720h`). Returns it with `path`, the file that holds the secret. A name already used returns `CONFLICT`. Body limit 4 KiB. | Required | Implemented |
+| `POST /tokens/{name}/revoke` | Revoke a scoped token and delete its file. Repeating it succeeds. | Required | Implemented |
 | `GET /triggers` | Active trigger state and recent audit events. | None | Implemented |
-| `POST /triggers/{id}/fire` | Admit a manual event with `{request_id, data?}`. Body limit 128 KiB. | Required | Implemented |
+| `POST /triggers/{id}/fire` | Admit a manual event with `{request_id, data?}`. Body limit 128 KiB. | `operate` | Implemented |
 | `POST /triggers/{id}/pause` | Pause a trigger. | Required | Implemented |
 | `POST /triggers/{id}/resume` | Resume a trigger. | Required | Implemented |
 | `GET /tasks` | Every unfinished task and a page of the newest finished ones, in `seq` order, as `{tasks, next?}` with clipped `inputs`. See [Task list](#task-list). Query `limit`, `before`. | None | Implemented |
-| `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | Required | Implemented |
+| `POST /tasks` | Submit `{workflow, project, inputs?, key?}`. Omitted inputs default to an empty object. Replies after commit. Body limit 128 KiB. | `operate` | Implemented |
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded the tasks it launched in `children`, and `integration` when it left work to deliver. | None | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | None | Implemented |
 | `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | None | Implemented |
-| `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). | Required | Implemented |
-| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. | Required | Implemented |
+| `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). A scoped token can only cancel a task it submitted, without `tree`. | `operate` | Implemented |
+| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. | `operate` | Implemented |
 | `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required | Implemented |
-| `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | Required | Implemented |
+| `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | `operate` | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | None | Implemented |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required | Implemented |
 | `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, then succeeded tasks whose last delivery failed, then `paused` tasks (those without `resume_at` first, then by `resume_at`), then coordinators that used every wake. A paused autonomy comes before all of them as an item of kind `autonomy_paused` with no task, the pause reason as `reason`, and the action `goworker autonomy resume`. A task paused on a spent budget is listed with the paused tasks as kind `budget`, with `resume_at` and no `reason`. Each item has `kind` (`approval`, `failure`, `delivery`, `paused`, `budget`, `coordinator`, `autonomy_paused`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`, and `verdict`, `findings`, and `risk` as on an approval; an approval whose change the rails block has the `reason` `rail_blocked` and the action `goworker approve TASK --reason "..."`; a paused item's `reason` is the pause reason and its `next_actions` are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit, which also adds `resume_at`. | None | Implemented |
 | `GET /approvals` | Pending approvals. Each has `verdict` and `findings` when one of its reviewed steps returned a typed handoff with a string `verdict` field: the last such handoff's verdict and its `findings` field, or `summary` when `findings` is empty, cut at 2 KiB. Each has `risk` when the risk gate assessed it: `policy`, `outcome` (`human`, or the automatic decision the hub could not complete), `blocked` when a rail blocks the change, `reasons`, the facts and rules that need a person, and `codes`, one stable code per reason in the same order: `rail_blocked`, `rails_require`, `judge_needs_human`, `judge_verdict`, `policy_always`, `elevated_risk`, `check_not_passed`, `unconfined`, or `autonomy_paused`. | None | Implemented |
 | `GET /approvals/{id}` | One approval with its subject, and `verdict` and `findings` as in `GET /approvals`. | None | Implemented |
-| `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Required | Implemented |
+| `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. A scoped token can only request changes. | `operate` | Implemented |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | None | Implemented |
 | `GET /team` | Team roster sorted by name with profile, adapter, model, models, model strategy, model state, access, network, tools, MCP server names (never env or args), skills, 7-day usage of that member (`null` when unknown), and load: `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order; a task that may run on any member of its role is listed under each of them). | None | Implemented |
 | `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | None | Implemented |
@@ -184,7 +204,7 @@ Approval decisions record `approval_approved`, `approval_rejected`, `approval_ex
 
 A `check_passed` and a `check_failed` observation both include `duration_ms`, the run time of the check command plus `check.lint` when it ran, and `queued_ms`, the time the check waited for a free check slot, omitted when it did not wait. A `check_failed` observation also includes the failed check evidence, `exit_code`, and `scope_result` (`in_scope`, `out_of_scope`, or `unknown`). It may include `failures`, a sorted array of objects with `package` and `tests`. The diagnostics are capped at 32 packages, 64 distinct package/test pairs, and 8 KiB of JSON. Diagnostics require a complete, unambiguous log within those bounds. The result stays `unknown` when retries are disabled (`max_fix_attempts: 0`) or exhausted. An `out_of_scope` result ends the task with `check_failed_out_of_scope` and the state-relative check log. The task stays at the failed check and emits no `fix_attempt_started` for that failure. These diagnostics belong to the observation and are excluded from approval evidence. A failure of the `check.lint` command is always `in_scope` and has no `failures`. The configured `check.format` and `check.lint` are part of project and workflow authority.
 
-The risk gate records `approval_auto` with `data` fields `approval_id`, `policy`, `outcome` (`approve` or `request_changes`), `facts` (strings such as `block secrets: private key in a.go`), and `judge` (`verdict`, `needs_human`, `risk_reasons`), at most 4 KiB. A person approving a blocked change records `approval_forced` with `approval_id`, `policy`, `outcome`, `facts`, `reason`, and `actor`. See [risk-based approval](CONFIGURATION.md#risk-based-approval).
+The risk gate records `approval_auto` with `data` fields `approval_id`, `policy`, `outcome` (`approve` or `request_changes`), `facts` (strings such as `block secrets: private key in a.go`), and `judge` (`verdict`, `needs_human`, `risk_reasons`), at most 4 KiB. A person approving a blocked change records `approval_forced` with `approval_id`, `policy`, `outcome`, `facts`, and `reason`. See [risk-based approval](CONFIGURATION.md#risk-based-approval).
 
 A step with `rework` that sends the work back records `review_revise` with `data` fields `step` and `target` (step IDs), `round` (one-based), `max_rounds`, `verdict`, and `findings` (at most 600 bytes). Its event `step` is the reviewing step's index. See [review rounds](CONFIGURATION.md#review-rounds).
 

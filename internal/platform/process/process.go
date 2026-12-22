@@ -5,10 +5,10 @@
 // Children get only an allowlisted environment: PATH, HOME, USER, LOGNAME,
 // LANG, LC_*, TMPDIR, GOCACHE, GOMODCACHE and GOPATH, plus the extra keys a
 // caller names in Spec.EnvKeys, and explicit values in Spec.Env. Other keys
-// and tokens in the parent environment are not passed. GOWORKER_STATE_DIR is
-// never passed, even when a caller names it, so a child is not told where the
-// daemon keeps its operator token. This is meant for trusted
-// local use. The child runs with the caller's UID and can read the user's
+// and tokens in the parent environment are not passed. GOWORKER_STATE_DIR
+// and GOWORKER_OPERATOR_TOKEN_FILE are never passed, even when a caller names
+// them, so a child is not told where an operator token is. This is meant for
+// trusted local use. The child runs with the caller's UID and can read the user's
 // files. Sandboxing is the responsibility of the agent CLI, not this package.
 //
 // Each child leads a new process group. On timeout or cancellation the group
@@ -66,11 +66,17 @@ var envKeys = map[string]bool{
 // of another variable resolved by ResolveEnv.
 const StateDirKey = "GOWORKER_STATE_DIR"
 
+// OperatorTokenFileKey names the file of the token an operator client uses.
+// Children never receive it either, under the same rules as StateDirKey.
+const OperatorTokenFileKey = "GOWORKER_OPERATOR_TOKEN_FILE"
+
+func reservedKey(name string) bool { return name == StateDirKey || name == OperatorTokenFileKey }
+
 // ResolveEnv resolves a tool environment mapping, NAME to "env:SOURCE", from
 // the parent environment and returns NAME=value entries sorted by name.
-// Entries whose name or source is StateDirKey are withheld and their names
-// returned in withheld: manifests published before the restriction may still
-// name it, and the restriction holds at run time whatever a stored revision
+// Entries whose name or source is StateDirKey or OperatorTokenFileKey are
+// withheld and their names returned in withheld: manifests published before the
+// restriction may still name them, and the restriction holds at run time whatever a stored revision
 // says. A source that is not set is an error.
 func ResolveEnv(refs map[string]string) (env, withheld []string, err error) {
 	names := make([]string, 0, len(refs))
@@ -80,7 +86,7 @@ func ResolveEnv(refs map[string]string) (env, withheld []string, err error) {
 	slices.Sort(names)
 	for _, name := range names {
 		source := strings.TrimPrefix(refs[name], "env:")
-		if name == StateDirKey || source == StateDirKey {
+		if reservedKey(name) || reservedKey(source) {
 			withheld = append(withheld, name)
 			continue
 		}
@@ -100,7 +106,7 @@ func Environ(extra ...string) (env []string) {
 	hasPath := false
 	for _, kv := range os.Environ() {
 		k, _, ok := strings.Cut(kv, "=")
-		if !ok || k == StateDirKey || !envKeys[k] && !strings.HasPrefix(k, "LC_") && !slices.Contains(extra, k) {
+		if !ok || reservedKey(k) || !envKeys[k] && !strings.HasPrefix(k, "LC_") && !slices.Contains(extra, k) {
 			continue
 		}
 		hasPath = hasPath || k == "PATH"
@@ -228,7 +234,7 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 	seen := make(map[string]bool, len(s.Env))
 	for _, entry := range s.Env {
 		name, _, ok := strings.Cut(entry, "=")
-		if !ok || !validEnvName(name) || name == StateDirKey || envKeys[name] || strings.HasPrefix(name, "LC_") || slices.Contains(s.EnvKeys, name) || seen[name] {
+		if !ok || !validEnvName(name) || reservedKey(name) || envKeys[name] || strings.HasPrefix(name, "LC_") || slices.Contains(s.EnvKeys, name) || seen[name] {
 			return o, errors.New("process: invalid or reserved extra environment name")
 		}
 		seen[name] = true

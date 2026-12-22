@@ -56,8 +56,14 @@ type Client struct {
 // the file does not exist the request is sent without a token and the daemon
 // refuses it with OPERATOR_TOKEN_REQUIRED.
 func New(socketPath string) *Client {
+	return NewWithTokenFile(socketPath, OperatorTokenPath(filepath.Dir(socketPath)))
+}
+
+// NewWithTokenFile is New with the credential in tokenPath, such as the file
+// of a scoped token. It never falls back to the operator token.
+func NewWithTokenFile(socketPath, tokenPath string) *Client {
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
-	return &Client{tokenPath: OperatorTokenPath(filepath.Dir(socketPath)), http: &http.Client{
+	return &Client{tokenPath: tokenPath, http: &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return dialer.DialContext(ctx, "unix", socketPath)
@@ -153,7 +159,7 @@ func callOnce[T any](ctx context.Context, c *Client, method, path string, data a
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if method != http.MethodGet && method != http.MethodHead {
+	if method != http.MethodGet && method != http.MethodHead || path == whoAmIPath {
 		token, err := c.operatorToken()
 		if err != nil {
 			return out, err
@@ -191,7 +197,10 @@ func callOnce[T any](ctx context.Context, c *Client, method, path string, data a
 	return out, nil
 }
 
-// operatorToken reads the daemon's operator token. A missing file yields an
+// whoAmIPath is the one read that sends the credential, because it is about it.
+const whoAmIPath = "/whoami"
+
+// operatorToken reads the client's token file. A missing file yields an
 // empty token so the daemon, not the client, reports the refusal.
 func (c *Client) operatorToken() (string, error) {
 	raw, err := os.ReadFile(c.tokenPath)

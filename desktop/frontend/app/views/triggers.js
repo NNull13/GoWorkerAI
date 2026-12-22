@@ -8,7 +8,7 @@ let currentTriggers = null;
 let triggersRequest = null;
 const triggerActionsPending = new Set();
 
-const originGlyphs = { operator: "●", agent: "↳", recovery: "↺", trigger: "⏱" };
+const originGlyphs = { operator: "●", agent: "↳", token: "⇢", recovery: "↺", trigger: "⏱" };
 
 async function loadTriggers() {
   if (triggersRequest) return triggersRequest;
@@ -31,7 +31,7 @@ function taskOriginNode(task) {
   const node = element("span", `task-origin origin-${origin.kind}`);
   const glyph = element("span", "task-origin-glyph", originGlyphs[origin.kind]);
   glyph.setAttribute("aria-hidden", "true");
-  node.append(glyph, t(`origin.${origin.kind}`, { trigger: origin.trigger ?? "" }));
+  node.append(glyph, t(`origin.${origin.kind}`, { trigger: origin.trigger ?? "", token: origin.token ?? "" }));
   return node;
 }
 

@@ -45,6 +45,8 @@ var commandUsage = map[string]string{
 	"triggers":        usagePrefix + "triggers list | log [ID] | pause ID | resume ID | run|fire ID --request-id ID [--input FILE|-]",
 	"report":          usagePrefix + "report TASK [--json]",
 	"storage":         usagePrefix + "storage stats | prune [--older-than DURATION] [--max-bytes N] [--dry-run]",
+	"token":           usagePrefix + "token create NAME [--expires DURATION] | list | revoke NAME",
+	"whoami":          usagePrefix + "whoami",
 	"mcp":             usagePrefix + "[--state-dir DIR] mcp",
 	"eval":            usagePrefix + "eval list [--cases DIR] | run WORKFLOW --profile P [--cases DIR] [--out FILE]",
 	"agent":           usagePrefix + "agent help|tools|describe TOOL|call TOOL --json JSON|note TEXT",

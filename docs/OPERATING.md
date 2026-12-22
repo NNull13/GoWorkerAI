@@ -8,7 +8,8 @@ One daemon per state directory owns the queue, the workspaces, and a SQLite log.
 
 - **State directory.** `--state-dir DIR` (before the command), else `GOWORKER_STATE_DIR`, else `goworker` in your user config directory. Use a short absolute path: it holds the socket `hub.sock`.
 - **Start.** `goworker serve` runs in the foreground and holds an exclusive lock on the directory. `goworker service install` runs it as a user service. Without a running daemon, commands exit 5.
-- **Operator token.** At every start the daemon writes a new token to `operator.token` in the state directory (mode 0600). The CLI and `goworker mcp` read it on each request that changes state, so you never copy it. Reads need none. A missing or stale token exits 6. Never put the token in a prompt, a log, or an agent's environment. See [Security](SECURITY.md).
+- **Operator token.** At every start the daemon writes a new token to `operator.token` in the state directory (mode 0600). The CLI and `goworker mcp` read it on each request that changes state, so you never copy it. Reads need none. A missing or stale token exits 6. Never put the token in a prompt, a log, or an agent's environment.
+- **Token for an external agent.** `goworker token create NAME` prints the path of a file with a token that cannot decide for you. Start the agent with `GOWORKER_OPERATOR_TOKEN_FILE` set to that path; `goworker whoami` shows what it is. See [Scoped tokens](SECURITY.md#scoped-tokens).
 
 ## The loop
 
@@ -47,15 +48,16 @@ Other inbox kinds: `failure` (`failed` or `interrupted`): read `goworker report 
 
 The code enforces less than the phrase suggests, so read this exactly.
 
-- **The operator MCP server refuses these tools by name**, with an error that says the action is human-only: `approve`, `reject`, `deliver`, `task_deliver`, `cancel`, `config_apply`, `pause`, `resume`, `autonomy_pause`, `autonomy_resume`, `recover`, `storage_prune`, `service` (`operatorHumanOnly` in `internal/agentmcp/operator.go`). It offers `task_submit`, `task_resubmit`, `task_repin`, `trigger_run`, `approval_request_changes` and read-only tools, so an external coordinator may submit, follow, repin and ask for changes. `goworker mcp` exits 2 inside an agent step (`GOWORKER_AGENT_TOKEN_FILE` set).
-- **The CLI has no such list.** `approve`, `reject`, `deliver`, `config apply`, `resume`, `recover` and the other commands above work for any process that can read `operator.token`. Two commands ask on a terminal: `approve TASK` without `--hash` (y/N), and `deliver TASK` into a protected branch (its name). `--hash` and `--confirm-protected` skip the question, so pass them only for a person who decided.
-- **The daemon does not identify who decides.** It checks the token, not a person. A process of the same OS user, such as an agent with a shell and `isolation: none`, can read the token or run the CLI and decide. The audit log records the decision, not the identity. See [Residual risk](SECURITY.md#residual-risk).
+- **The operator MCP server refuses these tools by name**, with an error that says the action is human-only: `approve`, `reject`, `deliver`, `task_deliver`, `cancel`, `config_apply`, `pause`, `resume`, `autonomy_pause`, `autonomy_resume`, `recover`, `storage_prune`, `service`, `token_create`, `token_revoke` (`operatorHumanOnly` in `internal/agentmcp/operator.go`). It offers `task_submit`, `task_resubmit`, `task_repin`, `trigger_run`, `approval_request_changes` and read-only tools, so an external coordinator may submit, follow, repin and ask for changes. `goworker mcp` exits 2 inside an agent step (`GOWORKER_AGENT_TOKEN_FILE` set).
+- **A scoped token cannot decide, in the CLI either.** With one, the daemon answers `approve`, `reject`, `deliver`, `config apply`, `resume`, `pause`, `recover`, `storage prune`, `autonomy` and `token` changes with `PERSON_REQUIRED` (exit 6). It can cancel only the tasks it submitted.
+- **With `operator.token` the CLI has no such list.** `approve`, `reject`, `deliver`, `config apply`, `resume`, `recover` and the other commands above work for any process that can read `operator.token`. Two commands ask on a terminal: `approve TASK` without `--hash` (y/N), and `deliver TASK` into a protected branch (its name). `--hash` and `--confirm-protected` skip the question, so pass them only for a person who decided.
+- **The daemon identifies the token, not the person.** Audit events name `operator`, the scoped token, the agent, or `auto`. A process of the same OS user, such as an agent with a shell and `isolation: none`, can read `operator.token` or run the CLI and decide as `operator`. See [Residual risk](SECURITY.md#residual-risk).
 
-So approve, reject, config apply, resume, recover and deliver are a person's decisions by policy: only the MCP server refuses them. Do not hand them to an agent you do not supervise.
+So approve, reject, config apply, resume, recover and deliver are a person's decisions. Give an external agent a scoped token, never `operator.token`.
 
 ## Exit codes
 
-See [Exit codes](../README.md#exit-codes) in the README. Notably 5 means no daemon, 6 means no valid operator token, and `watch` exits 0, 10, 11, 12 or 13 for `succeeded`, `failed`, `cancelled`, `interrupted` or `rejected`.
+See [Exit codes](../README.md#exit-codes) in the README. Notably 5 means no daemon, 6 means no valid operator token or an action that needs a person, and `watch` exits 0, 10, 11, 12 or 13 for `succeeded`, `failed`, `cancelled`, `interrupted` or `rejected`.
 
 ## Example with the fake agent
 

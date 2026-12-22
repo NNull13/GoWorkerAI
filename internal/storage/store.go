@@ -116,6 +116,14 @@ type HubStatus struct {
 	AutonomyPaused *Autonomy
 }
 
+// Token is a scoped operator token given to an external agent. Hash is the hex
+// SHA-256 of its secret, which is stored nowhere but in the token's file.
+type Token struct {
+	Name, Hash, Scope    string
+	CreatedAt, ExpiresAt time.Time
+	RevokedAt            time.Time // zero while the token is not revoked
+}
+
 // Autonomy says who paused autonomy and why.
 type Autonomy struct{ By, Why string }
 
@@ -296,6 +304,8 @@ type DispatchLimits struct {
 }
 
 // Store persists immutable revisions, FIFO tasks, fenced attempts, approvals, and audit events.
+// Every audit event it writes names the actor of the context, if there is one
+// (see tasks.WithActor).
 type Store interface {
 	Reader
 	Publish(ctx context.Context, expected string, data []byte, limits DispatchLimits) (tasks.Revision, error)
@@ -389,6 +399,13 @@ type Store interface {
 	// an autonomy_paused or autonomy_resumed event. Repeating the current
 	// setting records nothing and keeps the original reason.
 	SetAutonomy(ctx context.Context, paused bool, who Autonomy) error
+	// CreateToken stores a scoped token. It returns ErrConflict when the name
+	// was ever used, so an audited name stands for one token.
+	CreateToken(ctx context.Context, token Token) error
+	// Tokens returns every scoped token, revoked and expired ones too.
+	Tokens(ctx context.Context) ([]Token, error)
+	// RevokeToken revokes a scoped token. Repeating it changes nothing.
+	RevokeToken(ctx context.Context, name string) error
 	// RecordHubEvent appends an audit event that belongs to no task.
 	RecordHubEvent(ctx context.Context, kind tasks.EventKind, data json.RawMessage) error
 	// SetCommitNotifier installs the hub's wake function for successful commits.

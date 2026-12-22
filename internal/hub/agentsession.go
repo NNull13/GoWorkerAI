@@ -219,7 +219,7 @@ func (h *Hub) agentOperation(ctx context.Context, session AgentSession) (context
 	invocation := session.invocation
 	invocation.operations.Add(1)
 	h.sessionsMu.Unlock()
-	opCtx, cancel := context.WithCancel(ctx)
+	opCtx, cancel := context.WithCancel(tasks.WithActor(ctx, tasks.Actor{Kind: tasks.ActorAgent, Name: session.TaskID}))
 	stop := context.AfterFunc(invocation.ctx, cancel)
 	if invocation.ctx.Err() != nil {
 		cancel()

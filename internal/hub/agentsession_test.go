@@ -266,6 +266,32 @@ func TestAgentSubmitTaskMaxChildren(t *testing.T) {
 	}
 }
 
+// A submission refused while autonomy is paused names the agent that sent it.
+func TestRefusedAgentSubmissionNamesTheAgent(t *testing.T) {
+	h, db, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`)
+	sess := bindTestSession(t, h, parent, catalog)
+	if err := h.PauseAutonomy(t.Context(), "incident"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.AgentSubmitTask(t.Context(), sess, "child", childInputs(1)); !errors.Is(err, storage.ErrAutonomyPaused) {
+		t.Fatalf("submit = %v, want autonomy paused", err)
+	}
+	events, err := db.Events(t.Context(), parent.ID, tasks.RailBlockedAdmission)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("refusal events = %+v, %v", events, err)
+	}
+	var data struct {
+		Reason string      `json:"reason"`
+		Actor  tasks.Actor `json:"actor"`
+	}
+	if err := json.Unmarshal(events[0].Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Reason != workflows.CodeAutonomyPaused || data.Actor != (tasks.Actor{Kind: tasks.ActorAgent, Name: parent.ID}) {
+		t.Fatalf("refusal = %s", events[0].Data)
+	}
+}
+
 func TestAgentSubmitTaskAfterInvocation(t *testing.T) {
 	h, db, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`)
 	_, _, cleanup, err := h.startAgentSession(parent, t.TempDir(), catalog)
