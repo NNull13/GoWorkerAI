@@ -346,9 +346,11 @@ func TestCoordinatorWakesWithADigestAndFinishes(t *testing.T) {
 	rig.approveChild(t, first.ID)
 	waitForStatus(t, rig.db, second.ID, tasks.AwaitingApproval)
 	awaitMaintenance() // inside the batch window
-	if got, _ := rig.db.Get(ctx, coordinator.ID); got.Status != tasks.Waiting {
-		t.Fatalf("coordinator woke inside the batch window: %+v", got)
+	// The status alone is not enough: a woken coordinator may already wait again.
+	if woken, err := rig.db.Events(ctx, coordinator.ID, tasks.CoordinatorWoken); err != nil || len(woken) != 0 {
+		t.Fatalf("coordinator woke inside the batch window: %+v, %v", woken, err)
 	}
+	waitForStatus(t, rig.db, coordinator.ID, tasks.Waiting)
 
 	rig.clock.Advance(2*time.Minute + time.Second)
 	digest := parseDigest(t, rig.turn(t))
