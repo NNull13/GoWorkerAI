@@ -1897,3 +1897,130 @@ func TestCockpitPolishIsWired(t *testing.T) {
 		t.Error("the roster refresh must not be tied to the Team tab")
 	}
 }
+
+//nolint:misspell // The assertions quote the Spanish catalog.
+func TestAutonomyLogicHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	scriptBody := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const logic = require(process.argv[1]);
+const catalog = vm.createContext({document: {addEventListener() {}}});
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), catalog);
+const words = (lang, entry) => {
+  vm.runInContext("language = " + JSON.stringify(lang), catalog);
+  return logic.autonomyText(entry, vm.runInContext("t", catalog));
+};
+const row = (lang, kind, data, task_id = "t_1") => {
+  const entry = logic.autonomyEntry({seq: 1, at: "2026-12-22T10:00:00Z", kind, task_id, data});
+  return [words(lang, entry), ...entry.facts.map((fact) => words(lang, fact))];
+};
+
+const gate = {policy: "by_risk", facts: ["block secrets: private key in a.go"], judge: {verdict: "approve"}};
+const cases = [
+  ["approval_auto", {policy: "by_risk", outcome: "approve", facts: [], judge: {verdict: "approve"}},
+    ["Approved automatically (policy by_risk)", "Judge verdict: approve", "No rail facts on this change."],
+    ["Aprobado automáticamente (política by_risk)", "Veredicto del juez: approve", "Este cambio no tiene hechos de las reglas."]],
+  ["approval_auto", {...gate, outcome: "request_changes"},
+    ["Changes requested automatically (policy by_risk)", "Judge verdict: approve", "Blocked · secret in the change: private key in a.go"],
+    ["Cambios pedidos automáticamente (política by_risk)", "Veredicto del juez: approve", "Bloquea · secreto en el cambio: private key en a.go"]],
+  ["approval_forced", {actor: "operator", reason: "test key", facts: ["block diff.max_lines: 900 changed lines, more than 500"]},
+    ["Approved over a rails block by you", "Reason given: test key", "Blocked · change too large: 900 changed lines, limit 500"],
+    ["Aprobado pese al bloqueo de las reglas por ti", "Motivo dado: test key", "Bloquea · cambio demasiado grande: 900 líneas cambiadas, límite 500"]],
+  ["review_revise", {step: "review", target: "implement", round: 1, max_rounds: 2, verdict: "changes", findings: "add tests"},
+    ["review sent work back to implement (round 1 of 2)", "Judge verdict: changes", "add tests"],
+    ["review devolvió el trabajo a implement (ronda 1 de 2)", "Veredicto del juez: changes", "add tests"]],
+  ["coordinator_woken", {n: 2}, ["Coordinator woken (wake 2)"], ["Coordinador activado (activación 2)"]],
+  ["coordinator_budget_spent", {wakes: 3, max_wakes: 3}, ["Coordinator used all 3 wakes and waits for you"], ["El coordinador usó sus 3 activaciones y te espera"]],
+  ["trigger_admitted", {trigger_id: "nightly", task_id: "t_1"}, ["Trigger nightly started a task"], ["El disparador nightly inició una tarea"]],
+  ["trigger_skipped", {trigger_id: "nightly", reason: "max_open"},
+    ["Trigger nightly did not start a task", "Too many of its tasks are open; it waits."],
+    ["El disparador nightly no inició una tarea", "Tiene demasiadas tareas abiertas; queda en espera."]],
+  ["trigger_error", {trigger_id: "nightly", reason: "source polling failed"},
+    ["Trigger nightly failed", "source polling failed"], ["El disparador nightly falló", "source polling failed"]],
+  ["budget_exhausted", {scope: "tasks_per_day", limit: 40, used: 40},
+    ["Budget spent: daily tasks", "40 of 40 used"], ["Presupuesto agotado: tareas diarias", "40 de 40 usados"]],
+  ["rail_blocked_admission", {reason: "project is frozen"},
+    ["The rails blocked new work", "project is frozen"], ["Las reglas bloquearon un trabajo nuevo", "project is frozen"]],
+  ["autonomy_paused", {by: "operator", why: "release"}, ["Autonomy paused by you", "release"], ["Autonomía pausada por ti", "release"]],
+  ["autonomy_resumed", {}, ["Autonomy resumed by you"], ["Autonomía reanudada por ti"]],
+];
+for (const [kind, data, en, es] of cases) {
+  assert.deepEqual(row("en", kind, data), en, kind);
+  assert.deepEqual(row("es", kind, data), es, kind);
+}
+
+// A hub event names its task in its data; other events are not listed.
+assert.equal(logic.autonomyEntry({kind: "trigger_admitted", task_id: null, data: {task_id: "t_4"}}).taskId, "t_4");
+assert.equal(logic.autonomyEntry({kind: "budget_exhausted", task_id: null}).taskId, null);
+assert.equal(logic.autonomyEntry({kind: "trigger_fired", data: {}}), null);
+
+const fact = (text) => words("es", logic.factEntry(text));
+assert.equal(fact("require paths.require_approval: ci/a.yml matches ci/**"), "Requiere una persona · ruta protegida: ci/a.yml coincide con ci/**");
+assert.equal(fact("elevated dependencies: go.mod"), "Más riesgo · cambian las dependencias: go.mod");
+assert.equal(fact('the judge verdict is "changes"'), "El veredicto del juez es changes, no aprobar.");
+assert.equal(fact("the judge asks for a person: touches auth"), "El juez pide una persona: touches auth");
+assert.equal(fact("no check passed on the reviewed workspace"), "Ninguna comprobación pasó sobre el trabajo revisado.");
+assert.equal(fact("something new"), "something new");
+
+const now = Date.parse("2026-12-22T12:00:00Z");
+const task = (id, extra) => ({id, inputs: {summary: "Work " + id}, ...extra});
+const tasks = [
+  task("t_1", {source: "operator"}), task("t_2", {source: "trigger/nightly"}), task("t_3", {source: "agent", parent_id: "t_1"}),
+  task("t_4", {source: "agent"}), task("t_5", {source: "trigger/nightly"}), task("t_6", {source: "operator"}), task("t_7", {}),
+];
+const queued = (hoursAgo) => [{kind: "queued", at: new Date(now - hoursAgo * 3600000).toISOString()}];
+const eventsByTask = new Map([["t_1", queued(1)], ["t_2", queued(2)], ["t_3", queued(1)], ["t_4", queued(3)], ["t_5", queued(1)], ["t_6", queued(9)]]);
+const taken = logic.intake({tasks, eventsByTask, nowMs: now, windowMs: 6 * 3600000, latest: 1});
+assert.equal(taken.total, 5);
+assert.deepEqual(taken.groups.map((g) => [g.kind, g.name, g.count, g.latest.map((l) => l.id)]), [
+  ["you", "", 1, ["t_1"]], ["trigger", "nightly", 2, ["t_5"]], ["coordinator", "t_1", 1, ["t_3"]], ["agent", "", 1, ["t_4"]],
+]);
+assert.equal(taken.groups[0].latest[0].title, "Work t_1");
+
+const approval = (reason, reasons) => ({kind: "approval", task_id: "t_1", reason, risk: {reasons}, next_actions: []});
+const inbox = {items: [
+  approval("rail_blocked", ["block paths.deny: .env matches .env"]),
+  approval("", ["the judge asks for a person"]),
+  approval("", ["the approval policy is always"]),
+  {kind: "paused", task_id: "t_2", reason: "budget", next_actions: []},
+  {kind: "mystery", task_id: "t_3", next_actions: []},
+]};
+const alerts = logic.cockpitAlerts({inbox, tasks: [], autonomy: {by: "operator", why: "release"}});
+assert.deepEqual(alerts.map((a) => a.kind), ["autonomy_paused", "rail_blocked", "needs_human", "approval", "budget", "other"]);
+assert.equal(alerts[0].reason, "release");
+assert.equal(alerts[1].reason, "");
+assert.equal(words("en", alerts[1].facts[0]), "Blocked · forbidden path: .env matches .env");
+// The daemon's own item is not repeated.
+assert.deepEqual(logic.cockpitAlerts({inbox: {items: [{kind: "autonomy_paused", next_actions: []}]}, autonomy: {}}).map((a) => a.kind), ["autonomy_paused"]);
+
+assert.equal(logic.autonomyPause({}, null), null);
+assert.deepEqual(logic.autonomyPause({autonomy_paused: {by: "operator"}}, null), {by: "operator"});
+assert.deepEqual(logic.autonomyPause({}, {kind: "autonomy_paused", data: {by: "operator", why: "x"}}), {by: "operator", why: "x"});
+assert.equal(logic.autonomyPause({}, {kind: "autonomy_resumed"}), null);
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath, filepath.Join(filepath.Dir(logicPath), "i18n.js"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("autonomy logic test failed: %v\n%s", err, out)
+	}
+}
+
+func TestAutonomyVisibilityIsWired(t *testing.T) {
+	html := readFrontend(t, "index.html")
+	for _, id := range []string{"autonomy-chip", "cockpit-intake", "cockpit-log"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html has no %q", id)
+		}
+	}
+	if !strings.Contains(readFrontend(t, "app/api.js"), "isAutonomyEvent") {
+		t.Error("the feed does not keep the autonomy events")
+	}
+}

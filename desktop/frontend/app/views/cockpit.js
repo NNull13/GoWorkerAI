@@ -128,6 +128,10 @@ const groupedAlertKeys = {
   config_changed: "cockpit.alert.group.config_changed",
   login_required: "cockpit.alert.group.login_required",
   coordinator: "cockpit.alert.group.coordinator",
+  rail_blocked: "cockpit.alert.group.rail_blocked",
+  needs_human: "cockpit.alert.group.needs_human",
+  budget: "cockpit.alert.group.budget",
+  other: "cockpit.alert.group.other",
 };
 
 async function copyCommand(command) {
@@ -191,6 +195,7 @@ function renderAlerts(alerts) {
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "cockpit-alert-text", text);
+    for (const fact of alert.facts ?? []) copy.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t)));
     if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", reasonText(alert.reason)));
     item.append(dot, copy);
     if (alert.grouped) {
@@ -352,6 +357,67 @@ function renderTimeline(timeline) {
   }
 }
 
+function renderIntake(intake) {
+  $("cockpit-intake-heading").textContent = t("cockpit.intake.heading", { hours: cockpitWindowHours });
+  $("cockpit-intake-empty").hidden = intake.total > 0;
+  const list = $("cockpit-intake");
+  list.replaceChildren();
+  for (const group of intake.groups) {
+    const item = element("li", "cockpit-intake-group");
+    const name = {
+      you: () => t("cockpit.intake.you"),
+      agent: () => t("cockpit.intake.agent"),
+      trigger: () => t("cockpit.intake.trigger", { name: group.name }),
+      coordinator: () => t("cockpit.intake.coordinator", { id: group.name }),
+    }[group.kind]();
+    const head = element("div", "cockpit-intake-head");
+    head.append(element("strong", "", name), element("span", "numeric", tn("queue.count", { count: group.count })));
+    item.append(head);
+    for (const task of group.latest) {
+      const open = element("button", "cockpit-link", `${task.id} · ${task.title}`);
+      open.type = "button";
+      open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: task.id }));
+      open.onclick = () => openCockpitTask(task.id);
+      item.append(open);
+    }
+    list.append(item);
+  }
+}
+
+function renderAutonomyLog(tasks) {
+  const list = $("cockpit-log");
+  list.replaceChildren();
+  $("cockpit-log-empty").hidden = autonomyEvents.length > 0;
+  const known = new Set(tasks.map((task) => task.id));
+  for (const event of [...autonomyEvents].reverse()) {
+    const entry = GoWorkerLogic.autonomyEntry(event);
+    const item = element("li", `cockpit-log-row tone-${entry.tone}`);
+    const body = element("div", "cockpit-log-body");
+    body.append(timestamp(entry.at), element("strong", "", GoWorkerLogic.autonomyText(entry, t)));
+    for (const fact of entry.facts) body.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t)));
+    item.append(body);
+    if (known.has(entry.taskId)) {
+      const open = element("button", "action-button", entry.taskId);
+      open.type = "button";
+      open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: entry.taskId }));
+      open.onclick = () => openCockpitTask(entry.taskId);
+      item.append(open);
+    }
+    list.append(item);
+  }
+}
+
+// The header chip is separate from Pause all: dispatch can run while nothing may start on its own.
+function renderAutonomyChip(pause) {
+  const chip = $("autonomy-chip");
+  chip.hidden = !pause;
+  if (!pause) return;
+  const by = GoWorkerLogic.autonomyText(!pause.by || pause.by === "operator" ? { key: "autonomy.you" } : { text: pause.by }, t);
+  const detail = t(pause.why ? "autonomy.chip_title" : "autonomy.chip_title_plain", { who: by, why: pause.why });
+  chip.title = detail;
+  chip.setAttribute("aria-label", `${t("autonomy.chip")}. ${detail}`);
+}
+
 function renderCockpit() {
   const section = $("cockpit");
   if (!currentSnapshot) {
@@ -365,7 +431,11 @@ function renderCockpit() {
   const workflows = currentSnapshot.workflows ?? {};
   const lanes = GoWorkerLogic.cockpitLanes({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now });
   const gauges = GoWorkerLogic.providerGauges({ report: currentProviders, members: currentMembers, profiles: currentConfig?.profiles, nowMs: now });
-  renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes }));
+  const autonomy = GoWorkerLogic.autonomyPause(currentSnapshot.hub, autonomyPauseEvent);
+  renderAutonomyChip(autonomy);
+  renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes, autonomy }));
+  renderIntake(GoWorkerLogic.intake({ tasks, eventsByTask: taskEvents, nowMs: now, windowMs: cockpitWindowHours * 3600000 }));
+  renderAutonomyLog(tasks);
   renderKpis(GoWorkerLogic.cockpitKpis({ tasks, approvals, members: currentMembers, workflows, usage: currentUsage, eventsByTask: taskEvents, nowMs: now }));
   renderProviders(gauges);
   renderLanes(lanes);
