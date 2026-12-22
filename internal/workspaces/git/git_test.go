@@ -500,3 +500,56 @@ func TestChangedPaths(t *testing.T) {
 		t.Fatal("accepted a symlink named like a Go source file")
 	}
 }
+
+func TestEnsureStaleRegistration(t *testing.T) {
+	tests := []struct {
+		name     string
+		prepare  func(t *testing.T, project, path string)
+		wantErr  bool
+		wantFile string // a file that must exist in the worktree afterwards, empty when none
+	}{
+		{name: "normal add", prepare: func(*testing.T, string, string) {}, wantFile: "a.txt"},
+		{name: "stale missing registration is recovered", prepare: func(t *testing.T, project, path string) {
+			t.Helper()
+			gitIn(t, project, "worktree", "add", "--detach", path, "HEAD")
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		}, wantFile: "a.txt"},
+		{name: "locked missing registration still errors", prepare: func(t *testing.T, project, path string) {
+			t.Helper()
+			gitIn(t, project, "worktree", "add", "--detach", path, "HEAD")
+			gitIn(t, project, "worktree", "lock", path)
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		}, wantErr: true},
+		{name: "existing worktree is kept", prepare: func(t *testing.T, project, path string) {
+			t.Helper()
+			gitIn(t, project, "worktree", "add", "--detach", path, "HEAD")
+			if err := os.WriteFile(filepath.Join(path, "keep.txt"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, wantFile: "keep.txt"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			project := repo(t)
+			path := filepath.Join(t.TempDir(), "workspaces", "t_0001")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			tt.prepare(t, project, path)
+			err := New().Ensure(context.Background(), project, path)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Ensure error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantFile == "" {
+				return
+			}
+			if _, err := os.Stat(filepath.Join(path, tt.wantFile)); err != nil {
+				t.Fatalf("worktree lost %s: %v", tt.wantFile, err)
+			}
+		})
+	}
+}

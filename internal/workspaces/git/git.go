@@ -50,6 +50,16 @@ func (*Workspace) Ensure(ctx context.Context, project, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	_, err := run(ctx, project, "", "worktree", "add", "--detach", path, "HEAD")
+	if err == nil {
+		return nil
+	}
+	// An archived state directory leaves a registration whose path is gone.
+	// Prune drops only missing, unlocked registrations, never an existing
+	// worktree, and the add is retried once whatever git reported.
+	if _, pruneErr := run(ctx, project, "", "worktree", "prune"); pruneErr != nil {
+		return fmt.Errorf("prune stale worktrees: %w", errors.Join(pruneErr, err))
+	}
+	_, err = run(ctx, project, "", "worktree", "add", "--detach", path, "HEAD")
 	return err
 }
 
