@@ -419,7 +419,7 @@ func (h *Hub) ResumeRecovery(ctx context.Context, force bool) error {
 		return err
 	}
 	h.notify.signal()
-	return nil
+	return h.resumeLoginPaused(ctx)
 }
 
 func hashJSON(value any) string {

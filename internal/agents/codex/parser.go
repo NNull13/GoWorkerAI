@@ -24,6 +24,7 @@ type parser struct {
 	completed bool
 	failure   string
 	quota     *agents.QuotaError
+	login     error
 	message   string
 	session   string
 	usage     agents.Usage
@@ -92,7 +93,7 @@ func (p *parser) line(line []byte, tooLong bool) {
 		p.itemCompleted(ev, line)
 	case "turn.started":
 	case "turn.completed":
-		p.completed, p.failure, p.quota = true, "", nil
+		p.completed, p.failure, p.quota, p.login = true, "", nil, nil
 		p.usage = agents.Usage{}
 		if ev.Usage != nil && ev.Usage.Input != nil && *ev.Usage.Input >= 0 {
 			p.usage = agents.Usage{Known: true, TokensIn: *ev.Usage.Input,
@@ -124,7 +125,16 @@ func (p *parser) line(line []byte, tooLong bool) {
 
 var quotaResetPattern = regexp.MustCompile(`(?i)try again at ([a-z]{3} \d{1,2})(?:st|nd|rd|th)(, \d{4} \d{1,2}:\d{2} [ap]m)\b`)
 
+// loginMarkers are the lowercase fragments Codex reports when it is not
+// signed in or its ChatGPT session expired or was revoked, for example
+// "Your access token could not be refreshed because your refresh token was
+// already used. Please log out and sign in again."
+var loginMarkers = []string{"not logged in", "codex login", "sign in again", "signing in again", "log out and sign in", "token_expired", "token_revoked", "401 unauthorized"}
+
 func (p *parser) reportFailure() {
+	if p.quota == nil && agents.ContainsAny(p.failure, loginMarkers) {
+		p.login = agents.LoginRequired(p.failure)
+	}
 	if strings.Contains(strings.ToLower(p.failure), "usage limit") {
 		q := &agents.QuotaError{Message: process.Clip(p.failure, 300)}
 		if m := quotaResetPattern.FindStringSubmatch(p.failure); m != nil {

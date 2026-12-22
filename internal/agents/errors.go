@@ -2,6 +2,9 @@ package agents
 
 import (
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/platform/process"
@@ -52,3 +55,22 @@ func (e *QuotaError) Error() string {
 
 // Is makes errors.Is(err, ErrQuota) match.
 func (e *QuotaError) Is(target error) bool { return target == ErrQuota }
+
+// ContainsAny reports whether text holds one of the lowercase markers, ignoring case.
+func ContainsAny(text string, markers []string) bool {
+	lower := strings.ToLower(text)
+	return slices.ContainsFunc(markers, func(m string) bool { return strings.Contains(lower, m) })
+}
+
+// ErrLoginRequired means the provider CLI is not logged in or its session
+// expired or was revoked. Logging in again lets the work continue.
+var ErrLoginRequired = errors.New("provider login required")
+
+// LoginRequired returns an error matching ErrLoginRequired that carries the
+// provider's message.
+func LoginRequired(message string) error {
+	if message == "" {
+		return ErrLoginRequired
+	}
+	return fmt.Errorf("%w: %s", ErrLoginRequired, process.Clip(message, 300))
+}

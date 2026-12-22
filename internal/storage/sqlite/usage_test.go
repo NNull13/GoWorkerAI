@@ -626,3 +626,33 @@ func TestActiveProviderQuotasModelAttribution(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 }
+
+func TestPauseQuotaWithoutResumeTimeWaitsForLogin(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, time.Time{}, "sess-1", tasks.ReasonLoginRequired, storage.QuotaNotice{Provider: "claude", Reason: tasks.ReasonLoginRequired}); err != nil {
+		t.Fatal(err)
+	}
+	paused := assertStatus(t, s, task.ID, tasks.PausedQuota)
+	if !paused.ResumeAt.IsZero() || paused.Reason != tasks.ReasonLoginRequired || paused.SessionID != "sess-1" {
+		t.Fatalf("paused task = %+v", paused)
+	}
+	if due, err := s.DuePaused(ctx, time.Now().AddDate(100, 0, 0)); err != nil || len(due) != 0 {
+		t.Fatalf("due = %+v, %v", due, err)
+	}
+	if rows, err := s.ActiveProviderQuotas(ctx, time.Now()); err != nil || len(rows) != 0 {
+		t.Fatalf("a login pause is not a quota: %+v, %v", rows, err)
+	}
+	waiting, err := s.LoginPaused(ctx)
+	if err != nil || len(waiting) != 1 || waiting[0].ID != task.ID {
+		t.Fatalf("login paused = %+v, %v", waiting, err)
+	}
+	if err := s.ReadyQuota(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, s, task.ID, tasks.Ready)
+	if waiting, err = s.LoginPaused(ctx); err != nil || len(waiting) != 0 {
+		t.Fatalf("login paused after ready = %+v, %v", waiting, err)
+	}
+}

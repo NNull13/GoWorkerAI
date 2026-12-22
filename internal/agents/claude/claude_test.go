@@ -192,12 +192,12 @@ func TestFailedResultWithExitZero(t *testing.T) {
 }
 
 func TestNonZeroExitIsNotAnError(t *testing.T) {
-	a := script(t, emit(1, `{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}`)+"\n")
+	a := script(t, emit(1, `{"type":"result","subtype":"success","is_error":true,"result":"boom"}`)+"\n")
 	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
 	if err != nil || res.ExitCode != 1 {
 		t.Fatalf("%+v, %v", res, err)
 	}
-	mustContain(t, res.Output, "failed: Not logged in", "[status]")
+	mustContain(t, res.Output, "failed: boom", "[status]")
 }
 
 func TestUsageAndCost(t *testing.T) {
@@ -518,6 +518,27 @@ func TestUsageLimitResult(t *testing.T) {
 	}
 }
 
+func TestLoginRequiredResult(t *testing.T) {
+	for _, tc := range []struct {
+		name, result string
+		login        bool
+	}{
+		{"not logged in", `{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key · Please run /login"}`, true},
+		{"expired token", `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"OAuth token has expired. Please obtain a new token or refresh your existing token."}`, true},
+		{"authentication error", `{"type":"result","subtype":"success","is_error":true,"api_error":"authentication_error","result":"API Error: 401"}`, true},
+		{"other failure", `{"type":"result","subtype":"success","is_error":true,"result":"overloaded"}`, false},
+		{"result text about login", `{"type":"result","subtype":"success","result":"I added a /login route."}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := script(t, emit(1, tc.result))
+			_, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+			if got := errors.Is(err, agents.ErrLoginRequired); got != tc.login {
+				t.Fatalf("login required = %t for %v, want %t", got, err, tc.login)
+			}
+		})
+	}
+}
+
 // fixtureAgent returns an Agent whose executable replays one recorded run:
 // it drains the prompt, prints the .jsonl to stdout and the .stderr to stderr,
 // and exits with the code stored in the .exit file.
@@ -545,6 +566,7 @@ func TestReplayFixtures(t *testing.T) {
 		output  string // text that must reach Result.Output
 		usage   agents.Usage
 		kinds   map[agents.EventKind]int
+		login   bool // the run reports a missing or expired login
 	}{
 		{
 			name: "readonly-success", exit: 0, session: "00000000-0000-4000-8000-000000000001",
@@ -573,7 +595,7 @@ func TestReplayFixtures(t *testing.T) {
 				agents.EventToolResult: 1, agents.EventMessage: 1, agents.EventUsage: 1},
 		},
 		{
-			name: "auth-failure", exit: 1, session: "00000000-0000-4000-8000-000000000004",
+			name: "auth-failure", exit: 1, login: true, session: "00000000-0000-4000-8000-000000000004",
 			message: "Not logged in · Please run /login", output: "failed: Not logged in · Please run /login (no_credential)",
 			usage: agents.Usage{Known: true, Cost: agents.Cost{Known: true}},
 			kinds: map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 1,
@@ -603,7 +625,10 @@ func TestReplayFixtures(t *testing.T) {
 			step := agents.Step{Workspace: t.TempDir(), Prompt: "replay"}
 			res, err := fixtureAgent(t, abs, tc.exit).Run(context.Background(), step,
 				func(e agents.Event) { kinds[e.Kind]++ })
-			if err != nil {
+			switch {
+			case tc.login && !errors.Is(err, agents.ErrLoginRequired):
+				t.Fatalf("err = %v, want login required", err)
+			case !tc.login && err != nil:
 				t.Fatalf("err = %v", err)
 			}
 			if res.ExitCode != tc.exit || res.SessionID != tc.session {

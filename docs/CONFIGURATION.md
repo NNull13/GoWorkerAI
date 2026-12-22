@@ -69,7 +69,7 @@ triggers:
 - Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`.
 - `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.
 - A slot whose rendered inputs fail validation can never be admitted, so it records `trigger_error` and the schedule moves on. A transient admission or store error keeps the slot pending and retries it with a backoff that grows to 30 minutes. Error reasons and `last_error` are one line of at most 300 bytes and name the input and the problem, not input values.
-- Adding a trigger, changing its source, schedule, or target, increasing catch-up, or raising a limit requires `config apply --yes`. Runtime pause survives a daemon restart and records `trigger_paused` or `trigger_resumed`. Pausing keeps the cursor and any pending slot and stops admission. Resuming applies the configured catch-up mode to slots missed during the pause.
+- Adding a trigger, changing its source, schedule, or target, increasing catch-up, or raising a limit requires `config apply --yes`. Runtime pause survives a daemon restart and records `trigger_paused` or `trigger_resumed`. Pausing keeps the cursor and any pending slot and stops admission. Removing a trigger deletes its runtime state, so adding it back later starts unpaused with a fresh schedule. Resuming applies the configured catch-up mode to slots missed during the pause.
 
 Use `goworker triggers list` for runtime state, `goworker triggers log [ID]` for recent events, and `goworker triggers pause ID` or `goworker triggers resume ID` to control admission. To fire a manual trigger, use `goworker triggers fire ID --request-id REQUEST [--input FILE|-]`. The input file contains the event data object. `goworker triggers run` is an alias for `fire`. See the [control socket routes](API.md#triggers).
 
@@ -236,6 +236,22 @@ All models in one profile share the same adapter and permissions. Model lists
 and strategies are excluded from workflow authority. The fake adapter supports
 `quota-<duration>` model names such as `quota-30m` to simulate a model-scoped
 refusal for dry runs.
+
+### Provider login problems
+
+When an agent step fails because the provider CLI is not logged in, or its session
+expired or was revoked (Claude Code, Codex, and Antigravity messages are
+recognized), the task does not fail. It pauses with the reason `login_required`
+and no resume time, keeps its workspace, and records a `paused_quota` event. Log
+in again with the provider's command (`claude auth login`, `codex login`, or
+`agy login`), then run `goworker resume` to queue the paused tasks again.
+
+When an agent step fails with an error the adapter does not recognize, the hub
+runs that provider's connection check once, the same check
+the provider list uses. If it reports the provider signed out, the failure is
+handled as a login problem. Otherwise the step fails as before. The check
+reports login state only, so an unrecognized failure is not treated as a usage
+limit.
 
 ### Access and network
 

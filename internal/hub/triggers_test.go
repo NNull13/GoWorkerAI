@@ -250,6 +250,83 @@ func TestTriggerPublishValidatesMapping(t *testing.T) {
 	}
 }
 
+func TestFireTriggerRecordsFixedReasonForBadData(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string
+	}{
+		{"duplicate field", `{"secret-key":1,"secret-key":2}`, "invalid trigger inputs: data has a duplicate field"},
+		{"invalid JSON", `{"secret-key":tru}`, "invalid trigger inputs: data is not valid JSON"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openTestStore(t)
+			now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+			h := newTriggerHub(t, db, &now, manualTrigger)
+			if _, _, err := h.FireTrigger(t.Context(), "intake", "bad", []byte(tt.data)); err == nil {
+				t.Fatal("accepted bad data")
+			}
+			got := triggerEvents(t, db, tasks.TriggerError)
+			if len(got) != 1 || got[0]["reason"] != tt.want {
+				t.Fatalf("trigger_error events = %+v, want reason %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTriggerUnreadablePendingSlotIsRecordedAndDropped(t *testing.T) {
+	ctx := t.Context()
+	db := openTestStore(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	h := newTriggerHub(t, db, &now, minuteTrigger)
+	now = now.Add(time.Minute)
+	pollTimes(t, h, 1)
+	state, err := db.TriggerState(ctx, "intake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Pending, state.Failures = "not-a-slot", 3
+	if err := db.SaveTrigger(ctx, &state); err != nil {
+		t.Fatal(err)
+	}
+	pollTimes(t, h, 1)
+	state, err = db.TriggerState(ctx, "intake")
+	if err != nil || state.Pending != "" || state.Deferred != "" || state.NextPollAt != nil || state.Failures != 0 ||
+		!strings.HasPrefix(state.LastError, "pending slot is unreadable: ") {
+		t.Fatalf("state = %+v, %v", state, err)
+	}
+	got := triggerEvents(t, db, tasks.TriggerError)
+	if len(got) != 1 || got[0]["item"] != "not-a-slot" || got[0]["reason"] != state.LastError {
+		t.Fatalf("trigger_error events = %+v", got)
+	}
+}
+
+func TestTriggerCronSpacingKeepsState(t *testing.T) {
+	ctx := t.Context()
+	db := openTestStore(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	h := newTriggerHub(t, db, &now, minuteTrigger)
+	now = now.Add(time.Minute)
+	pollTimes(t, h, 2)
+	before, err := db.TriggerState(ctx, "intake")
+	if err != nil || before.Cursor == "" {
+		t.Fatalf("state = %+v, %v", before, err)
+	}
+	active, err := db.Active(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spaced := strings.Replace(minuteTrigger, `"* * * * *"`, `" *  * * *   * "`, 1)
+	if _, err := h.Publish(ctx, triggerConfig(spaced), active.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	after, err := db.TriggerState(ctx, "intake")
+	if err != nil || after.Cursor != before.Cursor {
+		t.Fatalf("cursor after respacing = %+v, %v, want %q", after, err, before.Cursor)
+	}
+}
+
 // triggerEvents returns the data of hub trigger events of kind in order.
 func triggerEvents(t *testing.T, db *sqlite.Store, kind tasks.EventKind) []map[string]string {
 	t.Helper()

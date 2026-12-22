@@ -162,7 +162,7 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	if parentNum > 0 {
 		task.ParentID = formatID(taskPrefix, parentNum)
 	}
-	if resumeAt.Valid {
+	if resumeAt.Valid && resumeAt.Int64 != noResume {
 		task.ResumeAt = time.UnixMilli(resumeAt.Int64).UTC()
 	}
 	if handledAt.Valid {

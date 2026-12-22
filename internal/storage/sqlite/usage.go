@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -190,6 +191,10 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
 		}
 		now := s.nowMillis()
+		resumeMillis := noResume
+		if !resumeAt.IsZero() {
+			resumeMillis = resumeAt.UTC().UnixMilli()
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM slots WHERE task_id = ?", taskNum); err != nil {
 			return err
 		}
@@ -198,10 +203,13 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks
 			SET status = 'paused_quota', reason = ?, resume_at = ?, provider_session = NULLIF(?, '')
-			WHERE id = ?`, reason, resumeAt.UTC().UnixMilli(), session, taskNum); err != nil {
+			WHERE id = ?`, reason, resumeMillis, session, taskNum); err != nil {
 			return err
 		}
-		fields := map[string]any{"attempt_id": attempt, "reason": reason, "resume_at": resumeAt.UTC().Format(time.RFC3339Nano)}
+		fields := map[string]any{"attempt_id": attempt, "reason": reason}
+		if !resumeAt.IsZero() {
+			fields["resume_at"] = resumeAt.UTC().Format(time.RFC3339Nano)
+		}
 		if len(notice) > 0 && notice[0].Provider != "" {
 			fields["provider"] = notice[0].Provider
 			fields["quota_reason"] = notice[0].Reason
@@ -218,6 +226,28 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 		}
 		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.PausedQuota), data, now)
 	})
+}
+
+// noResume is the resume_at of a pause that waits for the operator, such as a
+// provider login. It is never due, and reads back as a zero ResumeAt.
+const noResume int64 = math.MaxInt64
+
+// LoginPaused returns the paused_quota tasks that wait for a provider login, oldest first.
+func (s *Store) LoginPaused(ctx context.Context) ([]tasks.Task, error) {
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused_quota' AND t.reason = ? ORDER BY t.id", tasks.ReasonLoginRequired)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	waiting := []tasks.Task{}
+	for rows.Next() {
+		task, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		waiting = append(waiting, task)
+	}
+	return waiting, rows.Err()
 }
 
 // DuePaused returns paused_quota tasks whose resume time has come, oldest first.
@@ -252,10 +282,14 @@ func (s *Store) ReadyQuota(ctx context.Context, id string) error {
 		if task.Status != tasks.PausedQuota {
 			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
 		}
+		readyReason := "quota_elapsed"
+		if task.Reason == tasks.ReasonLoginRequired {
+			readyReason = "login_resumed"
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": "quota_elapsed"}, s.nowMillis())
+		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": readyReason}, s.nowMillis())
 	})
 }
 
@@ -286,7 +320,7 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
  JOIN events e ON e.seq = (SELECT seq FROM events WHERE attempt_id=a.id AND kind='paused_quota' AND ephemeral=0 ORDER BY seq DESC LIMIT 1)
  LEFT JOIN step_usage u ON u.attempt_id=a.id AND u.seq=(SELECT MAX(seq) FROM step_usage WHERE attempt_id=a.id)
  AND u.step = COALESCE((SELECT f.step FROM events f WHERE f.attempt_id=a.id AND f.kind='fix_attempt_started' AND f.seq < e.seq AND NOT EXISTS (SELECT 1 FROM events c WHERE c.attempt_id=a.id AND c.kind='fix_attempt_completed' AND c.seq > f.seq AND c.seq < e.seq) ORDER BY f.seq DESC LIMIT 1), e.step)
- WHERE t.status='paused_quota' AND t.resume_at > ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli())
+ WHERE t.status='paused_quota' AND t.resume_at > ? AND t.reason <> ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli(), tasks.ReasonLoginRequired)
 	if err != nil {
 		return nil, err
 	}

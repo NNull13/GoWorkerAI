@@ -222,6 +222,19 @@ func (p *parser) quotaError(stderr string, now time.Time) *agents.QuotaError {
 	return quota(p.providerError+"\n"+p.failure+"\n"+stderr, now)
 }
 
+// loginMarkers are the lowercase fragments agy reports when it is not signed
+// in or its session expired, for example "not logged in, run agy login" and
+// the API status UNAUTHENTICATED.
+var loginMarkers = []string{"not logged in", "agy login", "unauthenticated", "session expired", "please log in", "please sign in"}
+
+// loginError reports a missing or expired agy login found in text.
+func loginError(text string) error {
+	if !agents.ContainsAny(text, loginMarkers) {
+		return nil
+	}
+	return agents.LoginRequired(strings.TrimSpace(text))
+}
+
 func quota(text string, now time.Time) *agents.QuotaError {
 	lower := strings.ToLower(text)
 	if !strings.Contains(lower, "resource_exhausted") && !strings.Contains(lower, "429") && !strings.Contains(lower, "quota reached") && !strings.Contains(lower, "usage limit reached") {
