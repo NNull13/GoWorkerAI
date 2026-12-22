@@ -29,6 +29,12 @@ var (
 // fakeGoworker builds the stand-in daemon once per test run.
 func fakeGoworker(t *testing.T) string {
 	t.Helper()
+	const source = "../../testdata/fakegoworker"
+	// Only files this process reads invalidate a cached pass, not those the
+	// go build subprocess reads.
+	if _, err := os.ReadDir(source); err != nil {
+		t.Fatal(err)
+	}
 	fakeOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "gwfake")
 		if err != nil {
@@ -36,7 +42,7 @@ func fakeGoworker(t *testing.T) string {
 			return
 		}
 		fakeBin = filepath.Join(dir, "goworker")
-		out, err := exec.Command("go", "build", "-o", fakeBin, "../../testdata/fakegoworker").CombinedOutput()
+		out, err := exec.Command("go", "build", "-o", fakeBin, source).CombinedOutput()
 		if err != nil {
 			fakeErr = &buildError{err, string(out)}
 		}

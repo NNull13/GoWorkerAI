@@ -33,6 +33,8 @@ go test -race -coverprofile="$coverage_dir/coverage.out" ./...
 go tool cover -func="$coverage_dir/coverage.out"
 ```
 
+Go reuses the result of a package whose code and inputs did not change. It tracks the environment variables that the test process reads, and the files and directories it reads inside its own module. A test that runs another program on repository files, such as `go build` on a fixture, must also read those files or list their directories; otherwise a cached pass hides a later failure. Write scripts that stand in for a CLI with `internal/clitest`, which avoids the macOS scan of each new executable. The desktop tests build the core module, which Go does not track from `desktop/`, so run them with `-count=1`. Before merging, run the race tests of both modules once with `-count=1`, which ignores cached results.
+
 Review coverage of the changed functions. Use `go tool cover -html="$coverage_dir/coverage.out"` to inspect uncovered statements. Check branches against test assertions, since Go reports statement coverage. Run the [fake smoke flow](../README.md#quickstart-fake-smoke) for CLI and runtime changes. CI (`.github/workflows/go.yml`) runs these jobs: core build, vet and `go test -race` on ubuntu and macOS, `govulncheck` for the core module, and a macOS desktop job that builds, vets, tests, and runs `govulncheck` in `desktop/`. The tag-only release workflow (`release.yml`) repeats vet, race tests, and `govulncheck` before GoReleaser publishes. CI uses the toolchain pinned in each `go.mod`; bump it there. The [desktop guide](../desktop/README.md#verify) covers preview verification.
 
 ## Extension checks

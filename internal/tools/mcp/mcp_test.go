@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -35,12 +36,24 @@ func (a *audit) Record(_ context.Context, id string, c tools.Call) error {
 	return a.db.RecordAgentEvents(context.Background(), id, a.attempt, []tasks.Event{{Kind: tasks.BrokerCall, Data: data}})
 }
 
-func TestBrokerFixture(t *testing.T) {
+// buildFixture builds the MCP server in testdata and returns its path.
+func buildFixture(t *testing.T) string {
+	t.Helper()
+	const source = "./testdata/fixture"
+	// Only files this process reads invalidate a cached pass, not those the
+	// go build subprocess reads.
+	if _, err := os.ReadDir(source); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "fixture")
-	cmd := exec.Command("go", "build", "-o", path, "./testdata/fixture")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", path, source).CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
+	return path
+}
+
+func TestBrokerFixture(t *testing.T) {
+	path := buildFixture(t)
 	const secret = "sentinel-secret-mcp-test"
 	t.Setenv("SOURCE_SECRET", secret)
 	def := workflows.Tool{Name: "server", Kind: "mcp", Command: path, ProtocolVersion: "2025-03-26", Mode: "brokered", Expose: []string{"echo"}, Env: map[string]string{"FIXTURE_SECRET": "env:SOURCE_SECRET"}, Timeout: time.Second * 10}
@@ -87,10 +100,7 @@ func TestBrokerFixture(t *testing.T) {
 }
 
 func TestMissingExposedTool(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fixture")
-	if out, err := exec.Command("go", "build", "-o", path, "./testdata/fixture").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	path := buildFixture(t)
 	r := &Runner{}
 	defer r.Close("task")
 	_, _, err := r.Run(context.Background(), "task", workflows.Tool{Command: path, Expose: []string{"absent"}}, "absent", json.RawMessage(`{}`))
