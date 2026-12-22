@@ -44,17 +44,17 @@ func TestLoginFailurePausesUntilOperatorResumes(t *testing.T) {
 			startHub(t, h)
 			publishConfig(t, h, runConfig)
 			task := submitDemo(t, h)
-			paused := waitForStatus(t, db, task.ID, tasks.PausedQuota)
-			if paused.Reason != tasks.ReasonLoginRequired || !paused.ResumeAt.IsZero() {
+			paused := waitForStatus(t, db, task.ID, tasks.Paused)
+			if paused.Reason != tasks.PauseLoginRequired || !paused.ResumeAt.IsZero() {
 				t.Fatalf("paused task = %+v", paused)
 			}
-			events, err := db.Events(t.Context(), task.ID, tasks.EventKind(tasks.PausedQuota))
+			events, err := db.Events(t.Context(), task.ID, tasks.EventKind(tasks.Paused))
 			if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"quota_reason":"login_required"`) || strings.Contains(string(events[0].Data), "resume_at") {
 				t.Fatalf("pause events = %+v, %v", events, err)
 			}
 			// Only the operator ends the wait: nothing queues the task on its own.
 			h.resumeQuota(t.Context())
-			waitForStatus(t, db, task.ID, tasks.PausedQuota)
+			waitForStatus(t, db, task.ID, tasks.Paused)
 			if err := h.Resume(t.Context()); err != nil {
 				t.Fatal(err)
 			}

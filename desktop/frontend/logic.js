@@ -67,8 +67,8 @@
     for (const task of tasks ?? []) {
       const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
       const column = ["queued", "ready"].includes(task.status) ? "queued"
-        : ["running", "cancelling", "paused_quota", "waiting"].includes(task.status) && !budgetSpent ? "working"
-        : task.status === "awaiting_approval" || budgetSpent ? "waiting"
+        : ["running", "cancelling", "paused", "waiting"].includes(task.status) && !budgetSpent && !waitsForOperator(task) ? "working"
+        : task.status === "awaiting_approval" || budgetSpent || waitsForOperator(task) ? "waiting"
         : task.status === "succeeded" || isClosed(task) ? "done" : "problems";
       columns[column].push(task);
     }
@@ -199,8 +199,8 @@
     const groups = { attention: [], active: [], needsLook: [], done: [] };
     for (const task of tasks ?? []) {
       const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
-      const group = task.status === "awaiting_approval" || budgetSpent ? "attention"
-        : ["queued", "running", "cancelling", "ready", "paused_quota", "waiting"].includes(task.status) ? "active"
+      const group = task.status === "awaiting_approval" || budgetSpent || waitsForOperator(task) ? "attention"
+        : ["queued", "running", "cancelling", "ready", "paused", "waiting"].includes(task.status) ? "active"
         : task.status === "succeeded" || isClosed(task) ? "done" : "needsLook";
       groups[group].push(task);
     }
@@ -429,13 +429,26 @@
     return { key: "task.countdown.m", params: { minutes } };
   }
 
+  // taskStatus is the status to show. A paused task that waits for the
+  // operator (a login or a repin) shows that instead of a usage limit.
+  const operatorPauses = new Set(["login_required", "config_changed"]);
+  function waitsForOperator(task) {
+    return task?.status === "paused" && operatorPauses.has(task.reason);
+  }
+  function taskStatus(task) {
+    return waitsForOperator(task) ? `paused_${task.reason}` : task?.status;
+  }
+
   function taskStopBanner(task, nowMs = Date.now()) {
     if (!task || typeof task !== "object") return null;
-    switch (task.status) {
-      case "paused_quota": {
+    switch (taskStatus(task)) {
+      case "paused_config_changed":
+      case "paused_login_required":
+        return { kind: taskStatus(task), tone: "amber" };
+      case "paused": {
         const validResume = Boolean(task.resume_at) && Number.isFinite(new Date(task.resume_at).getTime());
         return {
-          kind: "paused_quota",
+          kind: "paused",
           tone: "amber",
           resumeAt: validResume ? String(task.resume_at) : null,
           countdown: validResume ? quotaCountdown(task.resume_at, nowMs) : null,
@@ -1785,10 +1798,10 @@
         case "approval_cancelled": case "approval_superseded": case "approval_changes_requested":
           if (open?.kind === "wait") push(time, "waiting");
           break;
-        case "paused_quota":
+        case "paused":
           if (open) open.kind = "pause";
           else open = { start: time, step, kind: "pause" };
-          mark("quota", time, step);
+          if (!operatorPauses.has(event.data?.reason)) mark("quota", time, step);
           break;
         case "check_failed":
           push(time, "failed");
@@ -1817,7 +1830,7 @@
       const live = task.status === "running" || task.status === "cancelling";
       if (live && (open.kind === "run" || open.kind === "repair")) push(nowMs, "running", true);
       else if (open.kind === "wait" && task.status === "awaiting_approval") push(nowMs, "waiting", true);
-      else if (open.kind === "pause" && task.status === "paused_quota") push(nowMs, "paused", true);
+      else if (open.kind === "pause" && task.status === "paused") push(nowMs, "paused", true);
     }
     return { bars, marks };
   }
@@ -1959,7 +1972,7 @@
       if (owner && (task.status === "running" || task.status === "cancelling")) continue;
       const profile = profileAt(task, task.step, workflows);
       if (task.status === "running" || task.status === "cancelling") note(profile, "working");
-      else if (task.status === "paused_quota") note(profile, "paused");
+      else if (taskStatus(task) === "paused") note(profile, "paused");
       else if (task.status === "awaiting_approval" || (task.status === "waiting" && task.reason === "coordinator_budget_spent")) note(profile, "waiting");
     }
     const counts = { working: 0, idle: 0, waiting: 0, paused: 0 };
@@ -1983,7 +1996,7 @@
   function memberActivity({ members, tasks, workflows, eventsByTask, nowMs }) {
     const roster = members ?? [];
     const rank = { working: 4, waiting: 3, paused: 2, coordinating: 1 };
-    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused_quota: "paused", waiting: "coordinating" };
+    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused: "paused", waiting: "coordinating" };
     const byName = new Map(roster.map((member) => [member.name, []]));
     const byProfile = new Map();
     for (const member of roster) {
@@ -1992,7 +2005,8 @@
     }
     const eventsOf = (id) => (eventsByTask?.get ? eventsByTask.get(id) : eventsByTask?.[id]) ?? [];
     for (const task of tasks ?? []) {
-      const state = task.reason === "coordinator_budget_spent" && task.status === "waiting" ? "waiting" : stateOf[task.status];
+      // A task that waits for a login or a repin has no member working on it.
+      const state = task.reason === "coordinator_budget_spent" && task.status === "waiting" ? "waiting" : stateOf[taskStatus(task)];
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
       if (!owner) {
@@ -2054,7 +2068,7 @@
     }
     return {
       agents: memberStates({ members, tasks: list, workflows }),
-      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused_quota"), failures: list.filter((task) => (task.status === "failed" || task.status === "interrupted") && !isClosed(task)).length },
+      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused"), failures: list.filter((task) => (task.status === "failed" || task.status === "interrupted") && !isClosed(task)).length },
       tokens: usageWindows(usage, nowMs),
       approvals: { waiting: pending.length, oldestMs: oldest === null ? null : Math.max(0, nowMs - oldest) },
     };
@@ -2095,11 +2109,14 @@
     const alerts = [];
     const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
     for (const item of inbox?.items ?? []) {
-      const kind = item.kind === "failure" ? (item.status === "interrupted" ? "interrupted" : "failed") : item.kind;
+      // A paused item's reason is a code; the alert kind says it in words.
+      const paused = item.kind === "paused";
+      const kind = item.kind === "failure" ? (item.status === "interrupted" ? "interrupted" : "failed")
+        : paused ? (operatorPauses.has(item.reason) ? item.reason : "quota") : item.kind;
       const title = byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.summary || item.workflow || item.task_id;
       alerts.push({
         kind, tone: kind === "failed" || kind === "interrupted" ? "red" : "amber", taskId: item.task_id,
-        params: { id: item.task_id, title }, reason: item.reason ? firstLine(item.reason, 160) : "",
+        params: { id: item.task_id, title }, reason: item.reason && !paused ? firstLine(item.reason, 160) : "",
         actions: (item.next_actions ?? []).map((command) => ({ verb: command.split(" ")[1] ?? command, command })),
       });
     }
@@ -2300,6 +2317,7 @@
     formatCost,
     formatTokenPair,
     quotaCountdown,
+    taskStatus,
     taskStopBanner,
     formatStepDuration,
     stepCostTable,

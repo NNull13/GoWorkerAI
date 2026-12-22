@@ -86,7 +86,7 @@ Use `goworker triggers list` for runtime state, `goworker triggers log [ID]` for
 
 ### Tools
 
-The manifest records tool definitions and profile grants. Granted hub, script, and brokered MCP tools are exposed through `goworker agent` and its MCP shim. Supported provider CLIs receive the configuration for granted direct MCP servers. Changes to definitions or grants change workflow authority and supersede pending approvals.
+The manifest records tool definitions and profile grants. Granted hub, script, and brokered MCP tools are exposed through `goworker agent` and its MCP shim. Supported provider CLIs receive the configuration for granted direct MCP servers. Changes to definitions or grants change workflow authority. A running task stops for a repin before a step whose profile is granted a changed tool.
 
 ```yaml
 tools:
@@ -253,7 +253,7 @@ refusal for dry runs.
 When an agent step fails because the provider CLI is not logged in, or its session
 expired or was revoked (Claude Code, Codex, and Antigravity messages are
 recognized), the task does not fail. It pauses with the reason `login_required`
-and no resume time, keeps its workspace, and records a `paused_quota` event. Log
+and no resume time, keeps its workspace, and records a `paused` event. Log
 in again with the provider's command (`claude auth login`, `codex login`, or
 `agy login`), then run `goworker resume` to queue the paused tasks again.
 
@@ -693,7 +693,7 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, role step settings and matching members, evidence references, fix attempt limits, and revision limits. [Rails](#rails), including the approval timeout, are not part of workflow authority; widening them needs `--yes` as described there. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, role step settings and matching members, evidence references, fix attempt limits, and revision limits. [Rails](#rails), including the approval timeout, are not part of workflow authority; widening them needs `--yes` as described there. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. A running task stops only before a step whose own authority changed; the confirmation error lists those tasks in `stops` and in its message, and each one waits for `goworker repin TASK` (see [Repin](API.md#repin)). `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a first publication or a newly added project, the comparison starts from the default of 1. Review the reported entries `dispatch/max_slots` and `dispatch/project/<id>` before confirming.
@@ -736,7 +736,7 @@ goworker submit investigate --project backend --input request.json --key investi
 goworker watch t_0001
 ```
 
-`goworker resubmit TASK [--cancel]` submits the source task's workflow, project, and inputs under the currently published revision. The source must be succeeded, failed, cancelled, interrupted, or paused for quota. A quota-paused source requires `--cancel` and is cancelled before submission. Publish the desired configuration first. The command prints the same task JSON as `submit`.
+`goworker resubmit TASK [--cancel]` submits the source task's workflow, project, and inputs under the currently published revision. The source must be succeeded, failed, cancelled, interrupted, or paused. A paused source requires `--cancel` and is cancelled before submission. Publish the desired configuration first. The command prints the same task JSON as `submit`.
 
 Resubmit does not reuse the original idempotency key or supply a new one, so each invocation creates a new task rather than deduplicating against the source. The normal `submit --key` deduplication behavior remains unchanged. If submission fails after cancellation, the source remains cancelled.
 
@@ -788,4 +788,4 @@ A task starts a new provider conversation. Within a task, after a usage-limit pa
 
 ### Empty and unfinished edits
 
-An agent step whose profile has `edit` or `edit_and_run` access must change the workspace, because every workflow ends in approval or direct delivery of the diff. If the workspace diff against the task base is empty when the step ends, the task fails with `no_changes: the agent made no changes` and never reaches a later step, approval, or delivery. Set `allow_empty: true` on the step (agent steps only, default `false`; part of the workflow's authority, so changing it supersedes pending approvals) when an empty result is acceptable. An editing step that stays `{"status":"incomplete"}` after its profile's `max_continues` (including 0, and including a bare status reply when the schema requires more fields) fails with `incomplete`; read-only steps keep their own `status` values. The simulated `fake` agent edits no files, so the starter workflows from `goworker init` set `allow_empty: true` on its steps. Both failures add an `agent_error` event with a `reason` of `no_changes` or `incomplete`, so the desktop feed shows why the step stopped, in the desktop language.
+An agent step whose profile has `edit` or `edit_and_run` access must change the workspace, because every workflow ends in approval or direct delivery of the diff. If the workspace diff against the task base is empty when the step ends, the task fails with `no_changes: the agent made no changes` and never reaches a later step, approval, or delivery. Set `allow_empty: true` on the step (agent steps only, default `false`; part of the workflow's authority, so changing it holds an admitted task for a repin before it runs the step) when an empty result is acceptable. An editing step that stays `{"status":"incomplete"}` after its profile's `max_continues` (including 0, and including a bare status reply when the schema requires more fields) fails with `incomplete`; read-only steps keep their own `status` values. The simulated `fake` agent edits no files, so the starter workflows from `goworker init` set `allow_empty: true` on its steps. Both failures add an `agent_error` event with a `reason` of `no_changes` or `incomplete`, so the desktop feed shows why the step stopped, in the desktop language.

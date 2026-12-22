@@ -356,7 +356,7 @@ func (s *Store) Wake(ctx context.Context, id string, throughSeq int64, limit int
 		var full bool
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) >= COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = ?1), 1)
 			FROM tasks INDEXED BY tasks_open_by_project WHERE project = ?1
-			AND status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')`, task.Project).Scan(&full); err != nil {
+			AND status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')`, task.Project).Scan(&full); err != nil {
 			return false, err
 		}
 		if full {

@@ -164,6 +164,12 @@ func (b *ClientBackend) CancelTask(ctx context.Context, id string) error {
 	return b.mapError(err)
 }
 
+// RepinTask moves a task held for a repin to the active configuration.
+func (b *ClientBackend) RepinTask(ctx context.Context, id string) error {
+	_, err := b.api.RepinTask(ctx, id)
+	return b.mapError(err)
+}
+
 // CancelTree cancels a task and the non-terminal tasks it launched.
 func (b *ClientBackend) CancelTree(ctx context.Context, id string) ([]string, error) {
 	result, err := b.api.CancelTaskTree(ctx, id)
@@ -188,7 +194,7 @@ func (b *ClientBackend) mapError(err error) error {
 	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
-		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message, Path: validationPath(apiErr), Changes: apiErr.Changes}
+		return &apiError{status: apiErr.StatusCode, Code: apiErr.Code, Message: apiErr.Message, Path: validationPath(apiErr), Changes: apiErr.Changes, Stops: apiErr.Stops}
 	}
 	var transport *client.TransportError
 	if errors.As(err, &transport) {

@@ -83,13 +83,12 @@ stateDiagram-v2
   ready --> running: new attempt
   ready --> cancelled: cancel
   running --> succeeded: workflow and cleanup complete
-  running --> failed: step failed or authority changed
+  running --> failed: step failed
   running --> cancelling: cancel
   cancelling --> cancelled: process and cleanup complete
-  running --> paused_quota: provider usage limit
-  paused_quota --> ready: resume time reached
-  paused_quota --> cancelled: cancel
-  paused_quota --> failed: authority changed while paused
+  running --> paused: provider limit, login required, or step authority changed
+  paused --> ready: resume time reached, resume after login, or repin
+  paused --> cancelled: cancel
   running --> waiting: coordinator returns next wait
   waiting --> ready: child events wake it
   waiting --> succeeded: no open children and no events
@@ -99,7 +98,7 @@ stateDiagram-v2
   cancelling --> interrupted: termination or cleanup uncertain
 ```
 
-Running and cancelling tasks hold execution slots up to `max_slots`. Awaiting approval, ready, and quota-paused tasks retain their project reservation under `max_parallel` while releasing the slot. Both limits default to one. The dispatcher claims the oldest eligible task across ready and queued states. It skips projects at capacity when selecting queued work. It also excludes any task whose prior worker is still tearing down. Approval expiry, quota renewal, and terminal worktree sweeps run on ticks while workers are active. On shutdown the dispatcher cancels and joins all workers. Inside a running task, a role step waits in an in-memory member queue for a free team member of its role; the task keeps its slot and reservation while it waits (see [Role steps and member queues](CONFIGURATION.md#role-steps-and-member-queues)).
+Running and cancelling tasks hold execution slots up to `max_slots`. Awaiting approval, ready, and paused tasks retain their project reservation under `max_parallel` while releasing the slot. Both limits default to one. The dispatcher claims the oldest eligible task across ready and queued states. It skips projects at capacity when selecting queued work. It also excludes any task whose prior worker is still tearing down. Approval expiry, quota renewal, and terminal worktree sweeps run on ticks while workers are active. On shutdown the dispatcher cancels and joins all workers. Inside a running task, a role step waits in an in-memory member queue for a free team member of its role; the task keeps its slot and reservation while it waits (see [Role steps and member queues](CONFIGURATION.md#role-steps-and-member-queues)).
 
 ## Admission and execution
 
@@ -109,11 +108,13 @@ Each task uses a detached Git worktree created from the configured project. Agen
 
 An approval gate reviews evidence from earlier steps. The stored subject binds the current workspace snapshot and task policy. Approval requires the full subject hash. The hub checks the workspace before taking the policy lock for the active-policy check and decision. Execution restores step evidence and approval state from the relevant audit events and rechecks the workspace and active policy before continuing approved work. A stale hash or changed workspace returns a conflict on approval.
 
-A reviewer can instead request changes with feedback. The approval ends as `changes_requested`, and the task becomes `ready` at the step named by `revise` or the last agent step before the gate by default. The step runs again with a "Reviewer feedback" data section appended to its prompt. The checks and fix loop then run as usual and a new approval opens for the new evidence, which lists only the revision's attempts. The gate allows `max_revisions` requests; a request beyond it is a conflict and leaves the approval pending. The feedback lives with the approval row, so a restart in between keeps it. A policy mismatch can supersede an unconsumed decision. The hub also checks active policy before launching a task and between steps. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
+A reviewer can instead request changes with feedback. The approval ends as `changes_requested`, and the task becomes `ready` at the step named by `revise` or the last agent step before the gate by default. The step runs again with a "Reviewer feedback" data section appended to its prompt. The checks and fix loop then run as usual and a new approval opens for the new evidence, which lists only the revision's attempts. The gate allows `max_revisions` requests; a request beyond it is a conflict and leaves the approval pending. The feedback lives with the approval row, so a restart in between keeps it. A change to the gate step's own authority can supersede an unconsumed decision. The hub also checks each step's authority against the active revision before the step runs. See the [socket API](API.md) and [configuration](CONFIGURATION.md).
 
 ## Usage limits
 
-When an agent reports that the provider usage limit is reached, the attempt ends and the task becomes `paused_quota` with a `resume_at` time. The provider's own time is used when it gives one; otherwise the task waits 15 minutes. The task keeps its workspace and the provider session ID, releases the slot, and the next queued task runs. On each tick the dispatcher moves due quota-paused tasks to ready, keeping their original FIFO position and project reservation. The retried attempt restarts the interrupted step and passes the stored session ID to the agent. If the workflow's authority changed while the task was paused, the task ends `failed` with the reason `policy_changed` instead. Cancel works on a paused task. The daemon records what each attempt consumed; see [Usage](API.md#usage).
+When an agent reports that the provider usage limit is reached, the attempt ends and the task becomes `paused` with the reason `provider_limit` or `retry_window` and a `resume_at` time. The provider's own time is used when it gives one; otherwise the task waits 15 minutes. The task keeps its workspace and the provider session ID, releases the slot, and the next queued task runs. On each tick the dispatcher moves due quota-paused tasks to ready, keeping their original FIFO position and project reservation. The retried attempt restarts the interrupted step and passes the stored session ID to the agent. The executor checks each step's authority against the active revision before it runs, so a task whose next step changed while it was paused stops again for a repin. Cancel works on a paused task.
+
+When a published revision changes the authority of a step a task is about to run, the task does not fail: it pauses with the reason `config_changed` and keeps its workspace and completed steps. The quota timer never resumes it. `goworker repin TASK` moves it to the active revision and queues it at the same step; see [Repin](API.md#repin). The daemon records what each attempt consumed; see [Usage](API.md#usage).
 
 ## Recovery and trust
 

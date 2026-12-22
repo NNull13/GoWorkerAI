@@ -127,7 +127,7 @@ func operatorTools() []operatorTool {
 	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task or approval ID.")})
 	return []operatorTool{
 		{mcpToolDef{Name: "hub_status", Description: "Hub dispatch state and provider connection and quota state, without probing providers.", InputSchema: objectSchema(nil, map[string]any{})}, opHubStatus},
-		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, tasks paused for quota, coordinators out of wakes. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed), coordinators out of wakes. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.Inbox(ctx)
 		}},
 		{mcpToolDef{Name: "next", Description: "The first inbox item, or null when nothing needs the operator.", InputSchema: objectSchema(nil, map[string]any{})}, opNext},
@@ -159,6 +159,13 @@ func operatorTools() []operatorTool {
 			"timeout_seconds": typed("integer", "Default 120, at most 300."),
 		})}, opTaskWait},
 		{mcpToolDef{Name: "task_resubmit", Description: "Submit a terminal task again under the current configuration.", InputSchema: idSchema}, opTaskResubmit},
+		{mcpToolDef{Name: "task_repin", Description: "Move a task held because a step's authority changed to the active configuration and queue it again, keeping its workspace and completed steps.", InputSchema: idSchema}, func(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+			id, err := requireID(raw)
+			if err != nil {
+				return nil, err
+			}
+			return c.RepinTask(ctx, id)
+		}},
 		{mcpToolDef{Name: "approvals_list", Description: "Approvals with their state and hash.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.ListApprovals(ctx)
 		}},

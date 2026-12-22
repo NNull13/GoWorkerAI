@@ -45,11 +45,11 @@ func TestConfigRoutes(t *testing.T) {
 	if !b.request.Confirm {
 		t.Fatal("confirm lost")
 	}
-	for _, e := range []*apiError{{status: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}}, {status: 409, Code: "REVISION_CONFLICT"}, {status: 400, Code: "CONFIG_INVALID", Path: "agents.x"}} {
+	for _, e := range []*apiError{{status: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}, Stops: []string{"t_7"}}, {status: 409, Code: "REVISION_CONFLICT"}, {status: 400, Code: "CONFIG_INVALID", Path: "agents.x"}} {
 		b.err = e
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/config", strings.NewReader(`{"config":{}}`)))
-		if w.Code != e.status || !strings.Contains(w.Body.String(), e.Code) || !strings.Contains(w.Body.String(), e.Path) || (len(e.Changes) > 0 && !strings.Contains(w.Body.String(), e.Changes[0])) {
+		if w.Code != e.status || !strings.Contains(w.Body.String(), e.Code) || !strings.Contains(w.Body.String(), e.Path) || (len(e.Changes) > 0 && !strings.Contains(w.Body.String(), e.Changes[0])) || (len(e.Stops) > 0 && !strings.Contains(w.Body.String(), `"stops":["t_7"]`)) {
 			t.Fatal(w.Body.String())
 		}
 	}

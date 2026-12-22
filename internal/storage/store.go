@@ -292,19 +292,21 @@ type Store interface {
 	ModelTokensSince(ctx context.Context, provider string, since time.Time) (map[string]int64, error)
 	// RecordStepUsage stores what one agent step consumed. It works after the attempt closed.
 	RecordStepUsage(ctx context.Context, id, attempt string, usage StepUsage) error
-	// PauseQuota moves a running attempt's task to paused_quota until resumeAt (zero waits for the operator),
+	// PauseTask moves a running attempt's task to paused for reason, one of the
+	// tasks pause reasons, until resumeAt (zero waits for the operator),
 	// keeping the provider session so the work can continue.
-	PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...QuotaNotice) error
+	PauseTask(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...QuotaNotice) error
 	// ActiveProviderQuotas projects active pauses by provider.
 	ActiveProviderQuotas(ctx context.Context, now time.Time) ([]ProviderQuota, error)
-	// DuePaused returns paused_quota tasks whose resume time is at or before now.
+	// DuePaused returns paused tasks whose resume time is at or before now.
 	DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error)
-	// LoginPaused returns paused_quota tasks that wait for a provider login.
+	// LoginPaused returns paused tasks that wait for a provider login.
 	LoginPaused(ctx context.Context) ([]tasks.Task, error)
-	// ReadyQuota moves a paused_quota task to ready.
-	ReadyQuota(ctx context.Context, id string) error
-	// FailPaused ends a paused_quota task as failed.
-	FailPaused(ctx context.Context, id, reason string) error
+	// ReadyPaused moves a task paused for a limit or login to ready.
+	ReadyPaused(ctx context.Context, id string) error
+	// Repin moves a task held for a repin to revision and readies it. It
+	// returns ErrConflict for any other task.
+	Repin(ctx context.Context, id, revision string) (tasks.Task, error)
 	// Park closes a coordinator's running attempt and moves its task to waiting,
 	// freeing the slot and project reservation. The cursor stays on the step and
 	// the handoff is recorded on the waiting event.

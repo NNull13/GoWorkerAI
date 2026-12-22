@@ -121,7 +121,7 @@ function startQuotaCountdown(resumeAt) {
       return;
     }
     const active = currentSnapshot.tasks?.find((item) => item.id === selectedTaskId);
-    if (!active || active.status !== "paused_quota" || !active.resume_at) {
+    if (!active || active.status !== "paused" || !active.resume_at) {
       stopQuotaCountdown();
       return;
     }
@@ -148,13 +148,13 @@ function renderStopBanner(task) {
   node.hidden = false;
   node.className = `task-stop-banner tone-${banner.tone}`;
 
-  if (banner.kind === "paused_quota") {
+  if (banner.kind === "paused") {
     const main = element("div", "stop-banner-main");
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "stop-banner-copy");
     if (banner.resumeAt) {
-      const [before, after] = t("task.banner.paused_quota", { time: "\0" }).split("\0");
+      const [before, after] = t("task.banner.paused", { time: "\0" }).split("\0");
       copy.append(before ?? "", timestamp(banner.resumeAt), after ?? "");
       const countdown = element("span", "stop-banner-countdown numeric", formatCountdownText(banner.countdown));
       countdown.id = "task-quota-countdown";
@@ -162,7 +162,7 @@ function renderStopBanner(task) {
       startQuotaCountdown(banner.resumeAt);
     } else {
       stopQuotaCountdown();
-      copy.textContent = t("task.banner.paused_quota_unknown");
+      copy.textContent = t("task.banner.paused_unknown");
     }
     main.append(dot, copy);
     node.append(main);
@@ -175,6 +175,18 @@ function renderStopBanner(task) {
   const dot = element("span", "dot");
   dot.setAttribute("aria-hidden", "true");
   head.append(dot, element("strong", "stop-banner-title", label(banner.kind)));
+  // A pause that waits for the operator says what to do and offers the action.
+  if (banner.kind === "paused_config_changed" || banner.kind === "paused_login_required") {
+    const repin = banner.kind === "paused_config_changed";
+    const action = element("button", "action-button action-primary", t(repin ? "task.repin" : "task.resume_login"));
+    action.type = "button";
+    action.onclick = () => repin
+      ? sendAction(`./tasks/${encodeURIComponent(task.id)}/repin`, undefined, t("task.repin_requested", { id: task.id }))
+      : sendAction("./resume", undefined, t("hub.resumed"));
+    stack.append(head, element("p", "stop-banner-reason", t(`task.banner.${banner.kind}`)), action);
+    node.append(stack);
+    return;
+  }
   const bannerReason = banner.reason ? reasonText(banner.reason) : t(`task.banner.no_reason.${banner.kind}`);
   stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
   if (bannerReason.trim() !== GoWorkerLogic.firstLine(bannerReason)) {
@@ -287,7 +299,7 @@ function renderTask(task, approval) {
   $("task-id").textContent = task.id;
   $("task-project").textContent = task.project;
   $("task-title").textContent = taskTitle(task);
-  $("task-status").replaceChildren(badge(task.status, GoWorkerLogic.isClosed(task)));
+  $("task-status").replaceChildren(badge(GoWorkerLogic.taskStatus(task), GoWorkerLogic.isClosed(task)));
 
   const cancelButton = $("cancel-task-button");
   cancelButton.hidden = !cancellableStatuses.has(task.status);
@@ -375,10 +387,10 @@ function renderTask(task, approval) {
   technical.replaceChildren();
   appendField(technical, t("task.config_revision"), revision);
   if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
-  if (task.status === "paused_quota" && task.reason) {
-    appendField(technical, t("status.paused_quota"), task.reason, "mono");
+  if (task.status === "paused" && task.reason) {
+    appendField(technical, label(GoWorkerLogic.taskStatus(task)), task.reason, "mono");
   }
-  const showInlineReason = Boolean(task.reason) && !["failed", "interrupted", "cancelled", "paused_quota"].includes(task.status);
+  const showInlineReason = Boolean(task.reason) && !["failed", "interrupted", "cancelled", "paused"].includes(task.status);
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
   reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason) }) : "";
@@ -433,7 +445,7 @@ function renderTaskChildren(children) {
   $("task-children-progress").textContent = tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) });
   for (const child of children) {
     const item = element("li", "task-child");
-    item.append(badge(child.status, child.handled === true), taskLinkButton(child), element("code", "", child.id));
+    item.append(badge(GoWorkerLogic.taskStatus(child), child.handled === true), taskLinkButton(child), element("code", "", child.id));
     list.append(item);
   }
 }

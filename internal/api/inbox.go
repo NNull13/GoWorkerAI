@@ -11,8 +11,8 @@ import (
 )
 
 // handleInbox lists what needs the operator: pending approvals, then open
-// failures, then tasks paused for quota. A failure that a newer identical
-// task replaced is not listed. It reads existing state only.
+// failures, then paused tasks. A failure that a newer identical task
+// replaced is not listed. It reads existing state only.
 func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	inbox, err := s.inbox(r)
 	respond(w, inbox, err)
@@ -55,7 +55,7 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 	var paused, spent []tasks.Task
 	for _, task := range list {
 		switch {
-		case task.Status == tasks.PausedQuota:
+		case task.Status == tasks.Paused:
 			paused = append(paused, task)
 		case task.Status == tasks.Waiting:
 			events, err := s.reader.Events(ctx, task.ID, tasks.CoordinatorBudgetSpent)
@@ -71,10 +71,11 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 			items = append(items, item)
 		}
 	}
+	// Pauses that wait for the operator have no resume time and come first.
 	slices.SortStableFunc(paused, func(a, b tasks.Task) int { return a.ResumeAt.Compare(b.ResumeAt) })
 	for _, task := range paused {
-		item := inboxItem(client.InboxQuota, task)
-		item.NextActions = []string{"goworker resubmit " + task.ID + " --cancel"}
+		item := inboxItem(client.InboxPaused, task)
+		item.NextActions = pauseActions(task)
 		items = append(items, item)
 	}
 	for _, task := range spent {
@@ -104,6 +105,19 @@ func approvalActions(taskID string, approval tasks.Approval) []string {
 		actions = append(actions, "goworker request-changes "+taskID+" --feedback -")
 	}
 	return append(actions, `goworker reject `+taskID+` --reason "..."`)
+}
+
+// pauseActions resolves a pause by its reason: a repin for a changed
+// configuration, a resume after logging in, or a fresh run for a limit.
+func pauseActions(task tasks.Task) []string {
+	switch task.Reason {
+	case tasks.PauseConfigChanged:
+		return []string{"goworker repin " + task.ID, "goworker cancel " + task.ID}
+	case tasks.PauseLoginRequired:
+		return []string{"goworker resume"}
+	default:
+		return []string{"goworker resubmit " + task.ID + " --cancel"}
+	}
 }
 
 func failureActions(task tasks.Task) []string {

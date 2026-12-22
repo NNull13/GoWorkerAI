@@ -95,6 +95,8 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(task("t_run", status)))
 		case "GET /tasks/t_rej":
 			_, _ = w.Write([]byte(task("t_rej", "rejected")))
+		case "POST /tasks/t_held/repin":
+			_, _ = w.Write([]byte(task("t_held", "ready")))
 		case "GET /tasks/t_live":
 			_, _ = w.Write([]byte(task("t_live", "running")))
 		case "GET /tasks/t_1/events":
@@ -180,7 +182,7 @@ func TestOperatorToolsList(t *testing.T) {
 	for _, tool := range list.Result.Tools {
 		got = append(got, tool.Name)
 	}
-	want := "hub_status,inbox,next,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_wait,task_resubmit,approvals_list,approval_show,approval_request_changes,usage"
+	want := "hub_status,inbox,next,team,triggers_list,trigger_run,task_submit,task_list,task_status,task_report,task_wait,task_resubmit,task_repin,approvals_list,approval_show,approval_request_changes,usage"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("tools = %v", got)
 	}
@@ -245,6 +247,10 @@ func TestOperatorToolRouting(t *testing.T) {
 	}
 	if r := f.call(t, "task_resubmit", `{"id":"t_live"}`); !r.IsError || !strings.Contains(r.Text, "terminal") {
 		t.Fatalf("resubmit of running task = %+v", r)
+	}
+
+	if r := f.call(t, "task_repin", `{"id":"t_held"}`); r.IsError || !strings.Contains(r.Text, `"ready"`) {
+		t.Fatalf("task_repin = %+v", r)
 	}
 
 	if r := f.call(t, "approvals_list", `{}`); r.IsError || r.Text != "[]" {

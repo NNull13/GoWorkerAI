@@ -78,7 +78,7 @@ type artifactPrunedData struct {
 }
 
 // isPrunableStatus returns true only for succeeded, failed, and cancelled tasks.
-// Interrupted tasks and all non-terminal tasks (including paused_quota) are protected.
+// Interrupted tasks and all non-terminal tasks (including paused) are protected.
 func isPrunableStatus(status tasks.Status) bool {
 	switch status {
 	case tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.TaskRejected:

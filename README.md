@@ -6,7 +6,7 @@ GoWorkerAI is a local, provider-neutral hub for coordinating multi-agent teams (
 
 - **Provider-neutral multi-agent teams.** Combine different agent CLIs in one workflow (for example, implement with one provider and review with another) without locking your process to a single vendor.
 - **Human-on-the-Loop supervision.** Agents work autonomously inside isolated Git worktrees and capability boundaries, pausing at explicit approval gates with diff and check evidence before delivering results.
-- **Token-frugal & quota-resilient.** Tasks run with isolated context (no cross-task memory bleed), exchange bounded handoffs rather than free-form agent chat, and pause as `paused_quota` with an automatic `resume_at` schedule instead of failing when a subscription window runs out.
+- **Token-frugal & quota-resilient.** Tasks run with isolated context (no cross-task memory bleed), exchange bounded handoffs rather than free-form agent chat, and pause as `paused` with an automatic `resume_at` schedule instead of failing when a subscription window runs out.
 - **Declarative & auditable.** Workflows, permissions, and team roles live in versioned configuration revisions, and every state transition, tool call, usage figure, and approval decision is recorded in SQLite.
 
 ## Status
@@ -46,6 +46,8 @@ go run ./cmd/goworker --state-dir DIR submit WORKFLOW --project PROJECT [--input
 go run ./cmd/goworker --state-dir DIR list
 go run ./cmd/goworker --state-dir DIR status [TASK]
 go run ./cmd/goworker --state-dir DIR watch TASK
+go run ./cmd/goworker --state-dir DIR cancel TASK
+go run ./cmd/goworker --state-dir DIR repin TASK
 go run ./cmd/goworker --state-dir DIR cancel TASK [--tree]
 go run ./cmd/goworker --state-dir DIR pause [--reason TEXT]
 go run ./cmd/goworker --state-dir DIR recover show|discard|keep|retry TASK
@@ -75,7 +77,7 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex, Claude Code and Antigravity are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
-- `inbox` lists what needs you, in order: pending approvals, then open failures (`failed` or `interrupted`, not handled), then `paused_quota` tasks by `resume_at`. Each item shows the exact commands that resolve it; `--json` prints the items with their `next_actions`. `next` prints only the first item, or `Nothing needs you.` (`null` with `--json`).
+- `inbox` lists what needs you, in order: pending approvals, then open failures (`failed` or `interrupted`, not handled), then `paused` tasks: those that wait for you (a repin or a login) first, then by `resume_at`. Each item shows the exact commands that resolve it; `--json` prints the items with their `next_actions`. `next` prints only the first item, or `Nothing needs you.` (`null` with `--json`).
 - `approve`, `reject` and `request-changes` accept a task ID and act on its single pending approval with its current hash, or an approval ID as before. `--hash` takes the full hash or a prefix of at least 12 characters; a hash that is not a prefix of the current one exits with code 4. `approve TASK` without `--hash` shows the step evidence and asks y/N on a terminal, and requires `--hash` without one. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
 - `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin for either). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).
 - `eval list` lists the local golden cases; `eval run` evaluates an approval-free workflow against them. See [Workflow evaluation](docs/EVALS.md).
@@ -83,7 +85,8 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `storage stats` reports artifact disk usage (total bytes, file count, eligible bytes, protected bytes) as JSON. `storage prune` deletes eligible artifact files of `succeeded`, `failed`, and `cancelled` tasks older than `--older-than` first, then the oldest remaining eligible files until total bytes do not exceed `--max-bytes`. Pass `--dry-run` to preview deletions without modifying files or audit events. See [Storage retention](docs/API.md#storage-retention).
 - `recover show TASK` reports the kept worktree, whether it has uncommitted changes (or why that is unknown), recent events, process-group state, and available actions. `recover discard TASK` removes the worktree; `recover keep TASK` commits its contents on `goworker/TASK-recovered` using the project Git identity and removes the worktree; `recover retry TASK` queues a new task with the same workflow, project, and inputs. Each choice reconciles the old task. Review possible orphan processes: the recorded process-group state can be `unknown`. `resume` refuses while any interruption is unreconciled; `resume --force` overrides that check and records the override.
 - `pause` is a hand brake: the daemon stops starting new work, tasks already running finish, and `resume` lifts it. `cancel TASK --tree` cancels a task and every task it launched, printing their IDs. The desktop app has the same controls: **Pause all** in the header and the cockpit, and **Cancel mission** on a task that launched others, which lists what it will cancel and asks first.
-- A provider usage limit pauses the task as `paused_quota` instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
+- A provider usage limit pauses the task as `paused` (reason `provider_limit` or `retry_window`) instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
+- A configuration change to the authority of the step a task runs next pauses the task with the reason `config_changed`, keeping its workspace and finished steps. `config apply` lists those tasks before you confirm with `--yes`. `repin TASK` moves the task to the active configuration and runs the rest of it there.
 - `submit` needs a running daemon. Without one it exits with code 5.
 
 ### Exit codes

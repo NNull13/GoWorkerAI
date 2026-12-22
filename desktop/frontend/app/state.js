@@ -2,14 +2,16 @@
 
 const $ = (id) => document.getElementById(id);
 
-const cancellableStatuses = new Set(["queued", "running", "awaiting_approval", "ready", "paused_quota", "waiting"]);
+const cancellableStatuses = new Set(["queued", "running", "awaiting_approval", "ready", "paused", "waiting"]);
 
 const statusTones = {
   queued: "blue",
   running: "blue",
   cancelling: "amber",
   awaiting_approval: "amber",
-  paused_quota: "amber",
+  paused: "amber",
+  paused_login_required: "amber",
+  paused_config_changed: "amber",
   waiting: "blue",
   ready: "blue",
   succeeded: "green",

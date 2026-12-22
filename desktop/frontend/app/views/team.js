@@ -600,7 +600,7 @@ async function submitTeamDrawer(event) {
         isNew,
         regularToolsCount: toolsList.length,
       };
-      renderAuthorityChanges($("team-authority-changes"), error.payload?.changes);
+      renderAuthorityChanges($("team-authority-changes"), error.payload?.changes, error.payload?.stops);
       $("team-authority-dialog").showModal();
       $("team-authority-confirm").focus();
     } else {

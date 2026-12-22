@@ -47,7 +47,7 @@ func Run(ctx context.Context, deps Deps, c *client.Client, args []string, global
 			return usage("usage: goworker doctor [FILE]")
 		}
 		return doctor(ctx, deps, c, args[1:])
-	case "list", "status", "cancel", "pause", "resume", "approvals":
+	case "list", "status", "cancel", "repin", "pause", "resume", "approvals":
 		return control(ctx, deps.Adapters, c, args, globals)
 	case "handle":
 		return handleTask(ctx, c, args[1:])
@@ -257,7 +257,7 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 	}
 	flags := flag.NewFlagSet("resubmit", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	cancel := flags.Bool("cancel", false, "cancel a quota-paused task first")
+	cancel := flags.Bool("cancel", false, "cancel a paused task first")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return usage(hint)
 	}
@@ -266,9 +266,9 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	switch source.Status {
-	case client.TaskPausedQuota:
+	case client.TaskPaused:
 		if !*cancel {
-			return fmt.Errorf("task %s is paused_quota; use --cancel to cancel it before resubmitting", source.ID)
+			return fmt.Errorf("task %s is paused; use --cancel to cancel it before resubmitting", source.ID)
 		}
 		accepted, err := c.CancelTask(ctx, source.ID)
 		if err != nil {
@@ -286,7 +286,7 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 		}
 	case client.TaskFailed, client.TaskRejected, client.TaskCancelled, client.TaskInterrupted, client.TaskSucceeded:
 	default:
-		return fmt.Errorf("task %s is %s; resubmit requires a terminal or quota-paused task", source.ID, source.Status)
+		return fmt.Errorf("task %s is %s; resubmit requires a terminal or paused task", source.ID, source.Status)
 	}
 	task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{
 		Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs,
@@ -339,6 +339,8 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 		response, err = c.CancelTask(ctx, args[1])
 	case args[0] == "cancel" && len(args) == 3 && args[2] == "--tree":
 		response, err = c.CancelTaskTree(ctx, args[1])
+	case args[0] == "repin" && len(args) == 2:
+		response, err = c.RepinTask(ctx, args[1])
 	case args[0] == "pause" && len(args) == 1:
 		response, err = c.Pause(ctx, "")
 	case args[0] == "pause" && len(args) == 3 && args[1] == "--reason":

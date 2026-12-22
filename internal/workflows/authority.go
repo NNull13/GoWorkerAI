@@ -25,72 +25,164 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 		Digest string `json:"tools_digest"`
 	}{ToolsDigest(cat.Tools)}}
 	for _, step := range w.Steps {
-		fields = append(fields, step.ID, step.Kind, step.Profile, step.From, step.Of)
-		if step.MaxFixAttempts != 0 {
-			fields = append(fields, struct {
-				MaxFixAttempts int `json:"max_fix_attempts,omitempty"`
-			}{step.MaxFixAttempts})
+		authority, ok := stepAuthority(cat, step, roleMembers(cat, step.Role))
+		if !ok {
+			return "", false
 		}
-		if step.MaxRevisions != 0 {
-			fields = append(fields, struct {
-				MaxRevisions int `json:"max_revisions,omitempty"`
-			}{step.MaxRevisions})
-		}
-		if step.AllowEmpty {
-			fields = append(fields, struct {
-				AllowEmpty bool `json:"allow_empty"`
-			}{true})
-		}
-		if step.Revise != "" {
-			fields = append(fields, struct {
-				Revise string `json:"revise,omitempty"`
-			}{step.Revise})
-		}
-		if step.Wake != nil {
-			// JSON tags define the canonical bytes of a wake budget; changing them changes the workflow authority hash.
-			fields = append(fields, struct {
-				On       []string `json:"on"`
-				Batch    string   `json:"batch"`
-				MaxWakes int      `json:"max_wakes"`
-			}{slices.Sorted(slices.Values(step.Wake.On)), step.Wake.Batch.String(), step.Wake.MaxWakes})
-		}
-		if step.Output != nil {
-			// JSON tags define the canonical bytes of a step handoff; changing them changes the workflow authority hash.
-			type field struct {
-				Name     string   `json:"name"`
-				Type     string   `json:"type"`
-				Required bool     `json:"required,omitempty"`
-				MaxBytes int      `json:"max_bytes,omitempty"`
-				Enum     []string `json:"enum,omitempty"`
-			}
-			output := struct {
-				Fields   []field `json:"fields"`
-				MaxBytes int     `json:"max_bytes"`
-			}{Fields: make([]field, 0, len(step.Output.Fields)), MaxBytes: step.Output.Limit()}
-			for _, f := range step.Output.Fields {
-				output.Fields = append(output.Fields, field{f.Name, string(f.Type), f.Required, f.MaxBytes, f.Enum})
-			}
-			fields = append(fields, struct {
-				Output any `json:"output"`
-			}{output})
-		}
-		if step.Profile != "" {
-			profile, ok := cat.Profiles[step.Profile]
-			if !ok {
-				return "", false
-			}
-			fields = append(fields, profileAuthority(profile))
-		}
-		if step.Role != "" {
-			role, ok := roleAuthority(cat, step)
-			if !ok {
-				return "", false
-			}
-			fields = append(fields, role)
-		}
+		fields = append(fields, authority...)
 	}
 	data, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(data)), true
+}
+
+// SameStepAuthority reports whether one step of a workflow runs on project
+// with the same authority in next as in prior: the project root, the check
+// command for a check step, the step itself, the profiles it runs as, and the
+// tools they are granted. A role step compares
+// the members prior gives the role, so members added in next, which a task
+// pinned to prior never runs as, leave it unchanged. Rails stay out, as in
+// Authority.
+func SameStepAuthority(prior, next Catalog, project, workflow, step string) bool {
+	w := prior.Workflows[workflow]
+	i := slices.IndexFunc(w.Steps, func(s Step) bool { return s.ID == step })
+	if i < 0 {
+		return false
+	}
+	members := roleMembers(prior, w.Steps[i].Role)
+	before, ok := stepDigest(prior, project, workflow, step, members)
+	if !ok {
+		return false
+	}
+	after, ok := stepDigest(next, project, workflow, step, members)
+	return ok && after == before
+}
+
+// stepDigest returns the canonical bytes of one step's authority in cat, with
+// a role step limited to members.
+func stepDigest(cat Catalog, project, workflow, id string, members []string) (string, bool) {
+	p, ok := cat.Projects[project]
+	if !ok {
+		return "", false
+	}
+	w, ok := cat.Workflows[workflow]
+	if !ok || !w.AllowsProject(project) {
+		return "", false
+	}
+	i := slices.IndexFunc(w.Steps, func(s Step) bool { return s.ID == id })
+	if i < 0 {
+		return "", false
+	}
+	step := w.Steps[i]
+	authority, ok := stepAuthority(cat, step, members)
+	if !ok {
+		return "", false
+	}
+	profiles := []string{step.Profile}
+	if step.Role != "" {
+		profiles = profiles[:0]
+		for _, name := range members {
+			profiles = append(profiles, cat.Team[name].Profile)
+		}
+	}
+	if step.Kind != StepCheck {
+		// Only check steps run the project check command.
+		p = Project{Root: p.Root}
+	}
+	data, _ := json.Marshal(append([]any{projectAuthority(p), grantedTools(cat, profiles)}, authority...))
+	return string(data), true
+}
+
+// grantedTools returns the tool definitions that any of profiles is granted,
+// in catalog order. A grant names a tool or one tool an MCP server exposes.
+func grantedTools(cat Catalog, profiles []string) []Tool {
+	var granted []Tool
+	for _, tool := range cat.Tools {
+		if slices.ContainsFunc(profiles, func(name string) bool {
+			return slices.ContainsFunc(cat.Profiles[name].Tools, func(grant string) bool {
+				return grant == tool.Name || strings.HasPrefix(grant, tool.Name+".")
+			})
+		}) {
+			granted = append(granted, tool)
+		}
+	}
+	return granted
+}
+
+// stepAuthority returns the canonical fields of one step: its own settings and
+// the profile or role members it runs as.
+func stepAuthority(cat Catalog, step Step, members []string) ([]any, bool) {
+	fields := []any{step.ID, step.Kind, step.Profile, step.From, step.Of}
+	if step.MaxFixAttempts != 0 {
+		fields = append(fields, struct {
+			MaxFixAttempts int `json:"max_fix_attempts,omitempty"`
+		}{step.MaxFixAttempts})
+	}
+	if step.MaxRevisions != 0 {
+		fields = append(fields, struct {
+			MaxRevisions int `json:"max_revisions,omitempty"`
+		}{step.MaxRevisions})
+	}
+	if step.AllowEmpty {
+		fields = append(fields, struct {
+			AllowEmpty bool `json:"allow_empty"`
+		}{true})
+	}
+	if step.Revise != "" {
+		fields = append(fields, struct {
+			Revise string `json:"revise,omitempty"`
+		}{step.Revise})
+	}
+	if step.Wake != nil {
+		// JSON tags define the canonical bytes of a wake budget; changing them changes the workflow authority hash.
+		fields = append(fields, struct {
+			On       []string `json:"on"`
+			Batch    string   `json:"batch"`
+			MaxWakes int      `json:"max_wakes"`
+		}{slices.Sorted(slices.Values(step.Wake.On)), step.Wake.Batch.String(), step.Wake.MaxWakes})
+	}
+	if step.Wake != nil {
+		// JSON tags define the canonical bytes of a wake budget; changing them changes the workflow authority hash.
+		fields = append(fields, struct {
+			On       []string `json:"on"`
+			Batch    string   `json:"batch"`
+			MaxWakes int      `json:"max_wakes"`
+		}{slices.Sorted(slices.Values(step.Wake.On)), step.Wake.Batch.String(), step.Wake.MaxWakes})
+	}
+	if step.Output != nil {
+		// JSON tags define the canonical bytes of a step handoff; changing them changes the workflow authority hash.
+		type field struct {
+			Name     string   `json:"name"`
+			Type     string   `json:"type"`
+			Required bool     `json:"required,omitempty"`
+			MaxBytes int      `json:"max_bytes,omitempty"`
+			Enum     []string `json:"enum,omitempty"`
+		}
+		output := struct {
+			Fields   []field `json:"fields"`
+			MaxBytes int     `json:"max_bytes"`
+		}{Fields: make([]field, 0, len(step.Output.Fields)), MaxBytes: step.Output.Limit()}
+		for _, f := range step.Output.Fields {
+			output.Fields = append(output.Fields, field{f.Name, string(f.Type), f.Required, f.MaxBytes, f.Enum})
+		}
+		fields = append(fields, struct {
+			Output any `json:"output"`
+		}{output})
+	}
+	if step.Profile != "" {
+		profile, ok := cat.Profiles[step.Profile]
+		if !ok {
+			return nil, false
+		}
+		fields = append(fields, profileAuthority(profile))
+	}
+	if step.Role != "" {
+		role, ok := roleAuthority(cat, step, members)
+		if !ok {
+			return nil, false
+		}
+		fields = append(fields, role)
+	}
+	return fields, true
 }
 
 // JSON tags define the canonical bytes of the project check command; changing them changes the workflow authority hash.
@@ -133,35 +225,50 @@ func profileAuthority(p Profile) []any {
 	return fields
 }
 
-func roleAuthority(cat Catalog, step Step) (any, bool) {
+// roleMembers returns the names of the members of role, sorted.
+func roleMembers(cat Catalog, role string) []string {
+	if role == "" {
+		return nil
+	}
+	var names []string
+	for name, member := range cat.Team {
+		if member.Role == role {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// roleAuthority returns the authority of a role step run as members, given in
+// name order. Each member must hold the step's role in cat.
+func roleAuthority(cat Catalog, step Step, members []string) (any, bool) {
 	// These fields define the canonical bytes of a role step's authority.
 	type memberAuthority struct {
 		Name      string `json:"name"`
 		Profile   string `json:"profile"`
 		Authority []any  `json:"authority"`
 	}
-	var members []memberAuthority
-	for name, member := range cat.Team {
-		if member.Role != step.Role {
-			continue
+	if len(members) == 0 {
+		return nil, false
+	}
+	authorities := make([]memberAuthority, 0, len(members))
+	for _, name := range members {
+		member, ok := cat.Team[name]
+		if !ok || member.Role != step.Role {
+			return nil, false
 		}
 		profile, ok := cat.Profiles[member.Profile]
 		if !ok {
 			return nil, false
 		}
-		members = append(members, memberAuthority{name, member.Profile, profileAuthority(profile)})
+		authorities = append(authorities, memberAuthority{name, member.Profile, profileAuthority(profile)})
 	}
-	if len(members) == 0 {
-		return nil, false
-	}
-	slices.SortFunc(members, func(a, b memberAuthority) int {
-		return strings.Compare(a.Name, b.Name)
-	})
 	return struct {
 		Role          string            `json:"role"`
 		CrossProvider bool              `json:"cross_provider"`
 		Members       []memberAuthority `json:"members"`
-	}{step.Role, step.CrossProvider, members}, true
+	}{step.Role, step.CrossProvider, authorities}, true
 }
 
 // AuthorityChanges lists new or changed project, profile, workflow, and trigger authority.

@@ -247,7 +247,7 @@ func TestGoldenSnapshotHash(t *testing.T) {
 	checkGolden(t, "snapshot.golden", snapshot)
 }
 
-func TestToolDefinitionSupersedesApproval(t *testing.T) {
+func TestUngrantedToolChangeLeavesApprovalValid(t *testing.T) {
 	ctx := t.Context()
 	db := openTestStore(t)
 	h := New(Deps{Store: db, Workspace: stubWorkspace{diff: []byte("original workspace")}, NewAgent: fakeFactory, Specs: testAdapters(), StateDir: t.TempDir()})
@@ -269,13 +269,11 @@ func TestToolDefinitionSupersedesApproval(t *testing.T) {
 	if _, err := h.Publish(ctx, []byte(changed), revision.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, "")
-	var failure *Error
-	if !errors.As(err, &failure) || failure.Kind != PolicyChanged {
+	if _, err := h.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, ""); err != nil {
 		t.Fatalf("decision: %v", err)
 	}
 	stored, err := db.Approval(ctx, approval.ID)
-	if err != nil || stored.State != tasks.Superseded {
+	if err != nil || stored.State != tasks.Approved {
 		t.Fatalf("approval: %+v, %v", stored, err)
 	}
 }

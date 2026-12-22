@@ -75,6 +75,7 @@ type requestChangesInput struct {
 
 type apiError struct {
 	Changes []string `json:"changes,omitempty"`
+	Stops   []string `json:"stops,omitempty"`
 	Code    string   `json:"code"`
 	Message string   `json:"message"`
 	Path    string   `json:"path,omitempty"`
@@ -103,6 +104,7 @@ type backend interface {
 	DecideApproval(context.Context, approvalDecision) error
 	RequestChanges(context.Context, string, string, string) error
 	CancelTask(context.Context, string) error
+	RepinTask(context.Context, string) error
 	CancelTree(context.Context, string) ([]string, error)
 	PauseHub(context.Context, string) error
 	ResumeHub(context.Context) error
@@ -292,6 +294,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 			return
 		}
 		err := data.CancelTask(r.Context(), r.PathValue("id"))
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/repin", func(w http.ResponseWriter, r *http.Request) {
+		err := data.RepinTask(r.Context(), r.PathValue("id"))
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
 	mux.HandleFunc("POST /pause", func(w http.ResponseWriter, r *http.Request) {

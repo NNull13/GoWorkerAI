@@ -241,7 +241,7 @@ func (r *memberRun) release() {
 
 // hold returns the member that runs the role step at index, waiting for a
 // free place when every eligible member is busy.
-func (r *memberRun) hold(ctx context.Context, step workflows.Step, index int, policy string) (string, error) {
+func (r *memberRun) hold(ctx context.Context, step workflows.Step, index int) (string, error) {
 	if r.lease != nil {
 		if r.lease.index == index {
 			return r.lease.member, nil
@@ -271,7 +271,7 @@ func (r *memberRun) hold(ctx context.Context, step workflows.Step, index int, po
 		return "", err
 	}
 	// Authority may have changed while the task waited.
-	if err := r.hub.requirePolicy(ctx, r.task, policy); err != nil {
+	if err := r.hub.requireStep(ctx, r.task, r.cfg, step.ID); err != nil {
 		return "", err
 	}
 	return member, nil

@@ -96,8 +96,8 @@ func assertJSONRoundTrip[T any](t *testing.T, value T, wire string) {
 
 func TestWirePausedTaskAndUsage(t *testing.T) {
 	at := time.Date(2026, 12, 19, 12, 30, 0, 0, time.UTC)
-	task := tasks.Task{ID: "t_0001", Seq: 1, Inputs: json.RawMessage(`{}`), Status: tasks.PausedQuota, ResumeAt: at, Reason: "limit"}
-	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0001","seq":1,"revision":"","workflow":"","project":"","inputs":{},"status":"paused_quota","step":0,"reason":"limit","resume_at":"2026-12-19T12:30:00Z","deduplicated":false,"handled":false}`)
+	task := tasks.Task{ID: "t_0001", Seq: 1, Inputs: json.RawMessage(`{}`), Status: tasks.Paused, ResumeAt: at, Reason: "limit"}
+	assertJSONRoundTrip(t, wireTask(task), `{"id":"t_0001","seq":1,"revision":"","workflow":"","project":"","inputs":{},"status":"paused","step":0,"reason":"limit","resume_at":"2026-12-19T12:30:00Z","deduplicated":false,"handled":false}`)
 
 	zero := int64(0)
 	report := hub.UsageReport{

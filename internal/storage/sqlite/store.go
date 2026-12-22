@@ -93,7 +93,7 @@ CREATE TABLE tasks (
 	source           TEXT    NOT NULL DEFAULT 'operator' CHECK (source <> ''),
 	parent_task_id   INTEGER REFERENCES tasks(id),
 	parent_mailbox   INTEGER NOT NULL DEFAULT 0 CHECK (parent_mailbox IN (0, 1) AND (parent_mailbox = 0 OR parent_task_id IS NOT NULL)),
-	status           TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted', 'rejected')),
+	status           TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'cancelling', 'awaiting_approval', 'ready', 'paused', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted', 'rejected')),
 	step             INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
 	reason           TEXT    NOT NULL DEFAULT '',
 	resume_at        INTEGER,
@@ -106,9 +106,11 @@ CREATE TABLE tasks (
 	reconciled_at    INTEGER,
 	handled_at       INTEGER,
 	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
-	CHECK ((resume_at IS NOT NULL) = (status = 'paused_quota')),
-	CHECK (provider_session IS NULL OR status IN ('paused_quota', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
-	CHECK (revise_session IS NULL OR status IN ('paused_quota', 'waiting', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'login_required', 'config_changed')),
+	-- Only a provider limit or a retry window resumes on a timer.
+	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window'))),
+	CHECK (provider_session IS NULL OR status IN ('paused', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK (revise_session IS NULL OR status IN ('paused', 'waiting', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
 	CHECK ((delivered_branch IS NULL) = (delivered_commit IS NULL)),
 	CHECK (delivered_branch IS NULL OR status IN ('succeeded', 'interrupted')),
 	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted', 'rejected'))),
@@ -122,10 +124,10 @@ CREATE TABLE project_dispatch_limits (
 ) STRICT;
 -- A waiting coordinator holds no project reservation, so its children can run.
 CREATE INDEX tasks_open_by_project ON tasks (project)
-	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota');
+	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused');
 CREATE INDEX tasks_waiting      ON tasks (id) WHERE status = 'waiting';
 CREATE INDEX tasks_dispatch     ON tasks (status, id);
-CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused_quota';
+CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused' AND resume_at IS NOT NULL;
 CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND reconciled_at IS NULL;
 CREATE INDEX tasks_trigger_source ON tasks (source, created_at);
 CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
@@ -137,7 +139,7 @@ CREATE TABLE attempts (
 	first_step INTEGER NOT NULL CHECK (first_step >= 0),
 	opened_at  INTEGER NOT NULL,
 	closed_at  INTEGER,
-	outcome    TEXT    CHECK (outcome IS NULL OR outcome IN ('awaiting_approval', 'paused_quota', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+	outcome    TEXT    CHECK (outcome IS NULL OR outcome IN ('awaiting_approval', 'paused', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted')),
 	UNIQUE (task_id, attempt_no),
 	CHECK ((closed_at IS NULL) = (outcome IS NULL))
 ) STRICT;
@@ -504,7 +506,7 @@ func replaceDispatchLimits(ctx context.Context, tx *sql.Tx, limits storage.Dispa
 	var limit, reservations int
 	err := tx.QueryRowContext(ctx, `SELECT t.project, COALESCE(p.max_parallel, 1), COUNT(*)
 		FROM tasks t LEFT JOIN project_dispatch_limits p ON p.project = t.project
-		WHERE t.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
+		WHERE t.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
 		GROUP BY t.project, p.max_parallel
 		HAVING COUNT(*) > COALESCE(p.max_parallel, 1)
 		ORDER BY t.project LIMIT 1`).Scan(&project, &limit, &reservations)

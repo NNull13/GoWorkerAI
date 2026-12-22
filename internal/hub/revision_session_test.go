@@ -182,7 +182,7 @@ func TestQuotaPauseDuringTheRevisedStepRestartsFresh(t *testing.T) {
 	if _, err := c.RequestChanges(t.Context(), approval.ID, approval.Hash, "Rename the helper."); err != nil {
 		t.Fatal(err)
 	}
-	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, c.db, task.ID, tasks.Paused)
 	if paused.Step != 0 {
 		t.Fatalf("paused task = %+v, want the revised step", paused)
 	}
@@ -220,7 +220,7 @@ func TestQuotaPauseOnTheReviewStepKeepsTheCheckpoint(t *testing.T) {
 	if _, err := c.RequestChanges(t.Context(), first.ID, first.Hash, "Rename the helper."); err != nil {
 		t.Fatal(err)
 	}
-	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, c.db, task.ID, tasks.Paused)
 	if paused.Step != 1 || paused.ReviseSession != checkpoint {
 		t.Fatalf("review pause = %+v, want step 1 holding %q", paused, checkpoint)
 	}

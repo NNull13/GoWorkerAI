@@ -153,3 +153,37 @@ func TestRejectedApprovalIsReportedAsRejected(t *testing.T) {
 		t.Fatalf("handling a rejected task: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestRepinEndpointRefusesTasksNotHeld(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(t.Context(), "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := db.Submit(t.Context(), rev.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: strings.Repeat("0", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	for _, tt := range []struct {
+		name, path, token, code string
+		status                  int
+	}{
+		{"missing token", "/tasks/" + queued.ID + "/repin", "", "OPERATOR_TOKEN_REQUIRED", http.StatusUnauthorized},
+		{"foreign token", "/tasks/" + queued.ID + "/repin", "token", "OPERATOR_TOKEN_INVALID", http.StatusUnauthorized},
+		{"queued task", "/tasks/" + queued.ID + "/repin", testOperatorToken, "CONFLICT", http.StatusConflict},
+		{"missing task", "/tasks/t_9999/repin", testOperatorToken, "NOT_FOUND", http.StatusNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := postJSON(handler, tt.path, "", tt.token)
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), `"code":"`+tt.code+`"`) {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}

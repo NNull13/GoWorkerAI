@@ -10,7 +10,7 @@ import (
 func TestStatusTransitions(t *testing.T) {
 	all := []tasks.Status{
 		tasks.Queued, tasks.Running, tasks.Cancelling, tasks.AwaitingApproval,
-		tasks.Ready, tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted, tasks.PausedQuota, tasks.TaskRejected, tasks.Waiting, "unknown",
+		tasks.Ready, tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.Interrupted, tasks.Paused, tasks.TaskRejected, tasks.Waiting, "unknown",
 	}
 	allowed := map[[2]tasks.Status]bool{
 		{tasks.Queued, tasks.Running}:                true,
@@ -26,10 +26,10 @@ func TestStatusTransitions(t *testing.T) {
 		{tasks.AwaitingApproval, tasks.TaskRejected}: true,
 		{tasks.Ready, tasks.Running}:                 true,
 		{tasks.Ready, tasks.Cancelled}:               true,
-		{tasks.Running, tasks.PausedQuota}:           true,
-		{tasks.PausedQuota, tasks.Ready}:             true,
-		{tasks.PausedQuota, tasks.Cancelled}:         true,
-		{tasks.PausedQuota, tasks.Failed}:            true,
+		{tasks.Running, tasks.Paused}:                true,
+		{tasks.Paused, tasks.Ready}:                  true,
+		{tasks.Paused, tasks.Cancelled}:              true,
+		{tasks.Paused, tasks.Failed}:                 true,
 		{tasks.Cancelling, tasks.Cancelled}:          true,
 		{tasks.Cancelling, tasks.Interrupted}:        true,
 		{tasks.Running, tasks.Waiting}:               true,
@@ -58,7 +58,7 @@ func TestCanHandleCoversOnlyUnsuccessfulEndings(t *testing.T) {
 	for status, want := range map[tasks.Status]bool{
 		tasks.Failed: true, tasks.TaskRejected: false, tasks.Cancelled: true, tasks.Interrupted: true,
 		tasks.Succeeded: false, tasks.Queued: false, tasks.Running: false, tasks.AwaitingApproval: false,
-		tasks.PausedQuota: false, tasks.Cancelling: false, tasks.Ready: false,
+		tasks.Paused: false, tasks.Cancelling: false, tasks.Ready: false,
 	} {
 		if got := status.CanHandle(); got != want {
 			t.Errorf("%s.CanHandle() = %t, want %t", status, got, want)

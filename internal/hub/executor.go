@@ -50,9 +50,9 @@ func (h *Hub) run(ctx context.Context, task tasks.Task) {
 	switch status {
 	case tasks.AwaitingApproval, tasks.Waiting:
 		h.recordPendingUsage(task, &output.attemptLedger)
-	case tasks.PausedQuota:
+	case tasks.Paused:
 		h.recordPendingUsage(task, &output.attemptLedger)
-		if !h.pauseQuota(task, &output.attemptLedger, err) {
+		if !h.pauseTask(task, &output.attemptLedger, err) {
 			h.complete(task, project.Root, tasks.Failed, err)
 		}
 	default:
@@ -67,9 +67,6 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	policy, ok := workflows.Authority(cfg, task.Project, task.Workflow)
 	if !ok {
 		return tasks.Failed, errors.New("task authority is absent from its revision")
-	}
-	if err := h.requirePolicy(ctx, task, policy); err != nil {
-		return executionFailure(err), err
 	}
 	h.gitMu.Lock()
 	err := h.ws.Ensure(ctx, project.Root, workspace)
@@ -119,7 +116,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, string, error) {
 		member := step.Profile
 		if step.Kind == workflows.StepAgent && step.Role != "" {
-			held, err := members.hold(ctx, step, index, policy)
+			held, err := members.hold(ctx, step, index)
 			if err != nil {
 				return workflows.StepEvidence{}, "", err
 			}
@@ -187,7 +184,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 				output.pending = output.pending[1:]
 			}
-			if err := h.requirePolicy(ctx, task, policy); err != nil {
+			if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
 				return workflows.StepEvidence{}, "", err
 			}
 		}
@@ -196,7 +193,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		step := workflow.Steps[index]
 		// A member place lasts through the agent step's check and repairs.
 		members.settle(index)
-		if err := h.requirePolicy(ctx, task, policy); err != nil {
+		if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
 			return executionFailure(err), err
 		}
 		if step.Kind == workflows.StepApproval {
@@ -237,7 +234,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				break
 			}
 			evidence.add(failed.StepEvidence)
-			if err := h.requirePolicy(ctx, task, policy); err != nil {
+			if err := h.requireStep(ctx, task, cfg, fixStep.ID); err != nil {
 				return executionFailure(err), err
 			}
 			started := struct {
@@ -256,7 +253,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				return executionFailure(err), err
 			}
 			evidence.add(fix)
-			if err := h.requirePolicy(ctx, task, policy); err != nil {
+			if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
 				return executionFailure(err), err
 			}
 			data, _, err = runStep(step, index, attempt, nil)
@@ -454,7 +451,6 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
-	pinned, _ := workflows.Authority(cfg, task.Project, task.Workflow)
 	maxContinues := cfg.Profiles[step.Profile].MaxContinues
 	var data workflows.StepEvidence
 	continuation := 0
@@ -546,7 +542,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		if session == "" {
 			return workflows.StepEvidence{}, fmt.Errorf("continuation_session_unavailable: step %s reported no usable provider session; see %s", step.ID, logRel)
 		}
-		if err := h.requirePolicy(ctx, task, pinned); err != nil {
+		if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
 			return workflows.StepEvidence{}, err
 		}
 		// Persist the finished invocation's usage observation before the next one starts.
@@ -738,7 +734,7 @@ type pendingRevision struct {
 
 func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflow) (executionEvidence, *tasks.Subject[workflows.StepEvidence], *pendingRevision, error) {
 	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
-		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.EventKind(tasks.PausedQuota)}, coordinatorRestoreKinds...)
+		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.EventKind(tasks.Paused), tasks.TaskRepinned}, coordinatorRestoreKinds...)
 	events, err := h.db.Events(ctx, id, kinds...)
 	if err != nil {
 		return executionEvidence{}, nil, nil, err
@@ -778,9 +774,11 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 				}
 				approved = &subject
 			}
-		case tasks.ApprovalSuperseded:
+		case tasks.ApprovalSuperseded, tasks.TaskRepinned:
+			// A repin moves the task to the active revision on the operator's
+			// decision, so an approval pinned to the prior revision no longer gates it.
 			approved = nil
-		case tasks.EventKind(tasks.PausedQuota):
+		case tasks.EventKind(tasks.Paused):
 			if revision != nil {
 				revision.quotaPaused = true
 			}
@@ -964,27 +962,30 @@ func (h *Hub) checkCancellation(ctx context.Context, id string) error {
 	return nil
 }
 
-func (h *Hub) requirePolicy(ctx context.Context, task tasks.Task, pinned string) error {
+// requireStep refuses to run a step whose authority in the active revision
+// differs from the task's own revision, so the task stops for a repin.
+func (h *Hub) requireStep(ctx context.Context, task tasks.Task, pinned workflows.Catalog, step string) error {
 	if err := h.checkCancellation(ctx, task.ID); err != nil {
 		return err
 	}
-	ok, err := h.policyMatches(ctx, task, pinned)
+	ok, err := h.sameStepAuthority(ctx, task, pinned, step)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return errors.New("task authority changed; submit it against the active revision")
+		return &authorityError{step: step}
 	}
 	return nil
 }
 
-func (h *Hub) policyMatches(ctx context.Context, task tasks.Task, pinned string) (bool, error) {
-	cfg, err := h.activeCatalog(ctx)
+// sameStepAuthority reports whether step of task runs with the same authority
+// in the active revision as in pinned, the task's own revision.
+func (h *Hub) sameStepAuthority(ctx context.Context, task tasks.Task, pinned workflows.Catalog, step string) (bool, error) {
+	active, err := h.activeCatalog(ctx)
 	if err != nil {
 		return false, err
 	}
-	current, ok := workflows.Authority(cfg, task.Project, task.Workflow)
-	return ok && current == pinned, nil
+	return workflows.SameStepAuthority(pinned, active, task.Project, task.Workflow, step), nil
 }
 
 // classifyFailure attributes a quota or login failure of an agent step to its
@@ -1005,7 +1006,7 @@ func (h *Hub) classifyFailure(ctx context.Context, attempt *attemptOutput, provi
 	case errors.Is(err, agents.ErrQuota):
 		attempt.quota = storage.QuotaNotice{Provider: provider, Model: model}
 	case errors.Is(err, agents.ErrLoginRequired):
-		attempt.quota = storage.QuotaNotice{Provider: provider, Reason: tasks.ReasonLoginRequired}
+		attempt.quota = storage.QuotaNotice{Provider: provider, Reason: tasks.PauseLoginRequired}
 	}
 	return err
 }
@@ -1014,8 +1015,8 @@ func executionFailure(err error) tasks.Status {
 	switch {
 	case errors.Is(err, agents.ErrUncertain):
 		return tasks.Interrupted
-	case errors.Is(err, agents.ErrQuota), errors.Is(err, agents.ErrLoginRequired):
-		return tasks.PausedQuota
+	case errors.Is(err, agents.ErrQuota), errors.Is(err, agents.ErrLoginRequired), errors.As(err, new(*authorityError)):
+		return tasks.Paused
 	case errors.Is(err, context.Canceled), errors.Is(err, storage.ErrCancelRequested):
 		return tasks.Cancelled
 	default:

@@ -83,11 +83,11 @@ func TestAllModelsExhaustedResumeAtEarliestReset(t *testing.T) {
 		reply(doneReport, "a-new", 10),
 	))
 	task := c.submit(t, "repo")
-	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, c.db, task.ID, tasks.Paused)
 	if !paused.ResumeAt.Equal(firstReset) {
 		t.Fatalf("paused task = %+v", paused)
 	}
-	events, err := c.db.Events(t.Context(), task.ID, tasks.EventKind(tasks.PausedQuota))
+	events, err := c.db.Events(t.Context(), task.ID, tasks.EventKind(tasks.Paused))
 	if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"exhausted":["a","b"]`) {
 		t.Fatalf("pause events = %+v, %v", events, err)
 	}
@@ -118,7 +118,7 @@ func TestReversedResetOrderRestartsKeptModelWithPreamble(t *testing.T) {
 		reply(doneReport, "b-new", 10),
 	))
 	task := c.submit(t, "repo")
-	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, c.db, task.ID, tasks.Paused)
 	if !paused.ResumeAt.Equal(secondReset) {
 		t.Fatalf("paused task = %+v", paused)
 	}
@@ -164,7 +164,7 @@ func TestDefaultModelPauseMarksProviderExhausted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	waitForStatus(t, c.db, task.ID, tasks.Paused)
 	providers, err := c.Providers(t.Context(), false)
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestProviderScopedQuotaSkipsAllFallbackModels(t *testing.T) {
 	cfg := continueConfig(1, `,"models":["a","b"]`)
 	c := startContinueHub(t, cfg, sequence(fake.Config{Quota: &agents.QuotaError{Scope: agents.QuotaProvider}}))
 	task := c.submit(t, "repo")
-	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, c.db, task.ID, tasks.Paused)
 	if len(c.agent.steps()) != 1 || !paused.ResumeAt.Equal(c.clock.Now().Add(defaultQuotaPause)) {
 		t.Fatalf("paused task = %+v, calls = %+v", paused, c.agent.steps())
 	}

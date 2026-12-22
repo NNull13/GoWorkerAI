@@ -163,7 +163,7 @@ func scanTask(row scanner, extra ...any) (tasks.Task, error) {
 	if parentNum > 0 {
 		task.ParentID = formatID(taskPrefix, parentNum)
 	}
-	if resumeAt.Valid && resumeAt.Int64 != noResume {
+	if resumeAt.Valid {
 		task.ResumeAt = time.UnixMilli(resumeAt.Int64).UTC()
 	}
 	if handledAt.Valid {
@@ -257,7 +257,7 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 			WHERE t.status IN ('ready', 'queued')`+exclude+`
 			AND (t.status = 'ready' OR (
 				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project
-				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
+				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
 			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1)
 				AND NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting WHERE due.status = 'waiting'
 					AND due.reason = ? AND due.project = t.project))
@@ -445,7 +445,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 			return err
 		}
 		switch task.Status {
-		case tasks.Queued, tasks.Ready, tasks.PausedQuota, tasks.Waiting:
+		case tasks.Queued, tasks.Ready, tasks.Paused, tasks.Waiting:
 			return s.finish(ctx, tx, task, 0, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
 		case tasks.AwaitingApproval:
 			approval, err := pendingApproval(ctx, tx, taskNum)

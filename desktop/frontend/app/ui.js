@@ -99,13 +99,14 @@ function setFeedback(text, tone = "info") {
   node.className = `action-feedback tone-${tone}`;
 }
 
-// renderAuthorityChanges fills a <ul> with plain-language authority changes (textContent only).
-function renderAuthorityChanges(list, changes) {
+// renderAuthorityChanges fills a <ul> with plain-language authority changes
+// and the tasks the change would pause (textContent only).
+function renderAuthorityChanges(list, changes, stops) {
   list.replaceChildren();
   const items = GoWorkerLogic.authorityChangeItems(changes);
-  if (items.length === 0) {
-    list.append(element("li", "", t("authority.change.generic")));
-    return;
-  }
+  if (items.length === 0) list.append(element("li", "", t("authority.change.generic")));
   for (const item of items) list.append(element("li", "", t(item.key, item.params)));
+  if (Array.isArray(stops) && stops.length > 0) {
+    list.append(element("li", "", t("authority.stops", { tasks: stops.join(", ") })));
+  }
 }

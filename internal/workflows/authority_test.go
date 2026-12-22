@@ -44,7 +44,7 @@ func TestRoleAuthoritySortsMembersByName(t *testing.T) {
 		`{"name":"ada","profile":"agent","authority":["fake","",{"access":"read_only","network":false},"",null]},` +
 		`{"name":"grace","profile":"editor","authority":["fake","",{"access":"edit","network":false},"",null]}]}`
 	for range 20 {
-		role, ok := roleAuthority(cat, step)
+		role, ok := roleAuthority(cat, step, roleMembers(cat, step.Role))
 		got, err := json.Marshal(role)
 		if !ok || err != nil || string(got) != want {
 			t.Fatalf("role authority = %s, %t, %v, want %s", got, ok, err, want)
@@ -90,6 +90,66 @@ func TestAuthorityChangesOnRoleSteps(t *testing.T) {
 			tc.edit(next)
 			if got := AuthorityChanges(prior, next); !slices.Equal(got, tc.want) {
 				t.Fatalf("AuthorityChanges = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func stepAuthorityFixture() Catalog {
+	cat := roleAuthorityFixture()
+	cat.Tools = []Tool{{Name: "docs", Kind: "mcp", Expose: []string{"search"}}, {Name: "notes", Kind: "hub"}}
+	cat.Profiles["editor"] = Profile{Adapter: "fake", Access: AccessEdit, Tools: []string{"docs.search"}}
+	flow := cat.Workflows["flow"]
+	flow.Steps = []Step{flow.Steps[0], {ID: "verify", Kind: StepCheck}, {ID: "review", Kind: StepApproval, Of: []string{"agent"}}}
+	cat.Workflows["flow"] = flow
+	return cat
+}
+
+func TestSameStepAuthority(t *testing.T) {
+	prior := stepAuthorityFixture()
+	for _, tt := range []struct {
+		name string
+		step string
+		edit func(Catalog)
+		want bool
+	}{
+		{"unchanged", "agent", func(Catalog) {}, true},
+		{"member joins the role", "agent", func(c Catalog) { c.Team["sam"] = c.Team["ada"] }, true},
+		{"unused role member changes", "agent", func(c Catalog) { c.Team["lin"] = TeamMember{Profile: "editor", Role: "unused"} }, true},
+		{"new workflow", "agent", func(c Catalog) { c.Workflows["other"] = c.Workflows["flow"] }, true},
+		{"ungranted tool changes", "agent", func(c Catalog) { c.Tools[1].Effect = true }, true},
+		{"check command changes outside a check step", "agent", func(c Catalog) {
+			c.Projects["repo"] = Project{Root: "/repo", Check: Command{Argv: []string{"make"}}}
+		}, true},
+		{"later step changes", "agent", func(c Catalog) { c.Workflows["flow"].Steps[2].MaxRevisions = 3 }, true},
+		{"member leaves", "agent", func(c Catalog) { delete(c.Team, "ada") }, false},
+		{"member changes role", "agent", func(c Catalog) { c.Team["ada"] = TeamMember{Profile: "agent", Role: "unused"} }, false},
+		{"member profile widens", "agent", func(c Catalog) {
+			c.Profiles["editor"] = Profile{Adapter: "fake", Access: AccessEdit, Network: true, Tools: []string{"docs.search"}}
+		}, false},
+		{"granted tool changes", "agent", func(c Catalog) { c.Tools[0].Command = "docs-server" }, false},
+		{"project root moves", "review", func(c Catalog) { c.Projects["repo"] = Project{Root: "/moved"} }, false},
+		{"check command changes", "verify", func(c Catalog) {
+			c.Projects["repo"] = Project{Root: "/repo", Check: Command{Argv: []string{"make"}}}
+		}, false},
+		{"step removed", "review", func(c Catalog) {
+			flow := c.Workflows["flow"]
+			flow.Steps = flow.Steps[:2]
+			c.Workflows["flow"] = flow
+		}, false},
+		{"project no longer allowed", "agent", func(c Catalog) {
+			flow := c.Workflows["flow"]
+			flow.Projects = []string{"other"}
+			c.Workflows["flow"] = flow
+		}, false},
+		{"unknown step", "missing", func(Catalog) {}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			next := stepAuthorityFixture()
+			tt.edit(next)
+			if got := SameStepAuthority(prior, next, "repo", "flow", tt.step); got != tt.want {
+				t.Fatalf("SameStepAuthority(%s) = %t, want %t", tt.step, got, tt.want)
 			}
 		})
 	}

@@ -69,10 +69,10 @@ assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3,
     {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
 });
 assert.deepEqual(logic.groupTasks(null), {attention: [], active: [], needsLook: [], done: []});
-const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused_quota", "waiting", "succeeded", "failed", "cancelled", "unknown"];
+const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused", "waiting", "succeeded", "failed", "cancelled", "unknown"];
 const grouped = logic.groupTasks([...statuses.map((status) => ({status})), {status: "waiting", reason: "coordinator_budget_spent"}]);
 assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval", "waiting"]);
-assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota", "waiting"]);
+assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused", "waiting"]);
 assert.deepEqual(grouped.needsLook.map((task) => task.status), ["interrupted", "failed", "cancelled", "unknown"]);
 assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded"]);
 // A handled failure leaves "Needs a look"; the cockpit failure total agrees.
@@ -164,7 +164,12 @@ assert.equal(logic.formatTokenPair(undefined), "—");
 assert.equal(logic.taskStopBanner({ status: "running" }), null);
 assert.equal(logic.taskStopBanner({ status: "failed", reason: "boom" }).reason, "boom");
 assert.equal(logic.taskStopBanner({ status: "awaiting_approval" }).kind, "awaiting_approval");
-assert.equal(logic.taskStopBanner({ status: "paused_quota", resume_at: "2030-01-01T00:00:00Z" }).kind, "paused_quota");
+assert.equal(logic.taskStopBanner({ status: "paused", resume_at: "2030-01-01T00:00:00Z" }).kind, "paused");
+assert.equal(logic.taskStopBanner({ status: "paused", reason: "config_changed" }).kind, "paused_config_changed");
+assert.equal(logic.taskStopBanner({ status: "paused", reason: "login_required" }).kind, "paused_login_required");
+assert.equal(logic.taskStatus({ status: "paused", reason: "config_changed" }), "paused_config_changed");
+assert.equal(logic.taskStatus({ status: "paused", reason: "login_required" }), "paused_login_required");
+assert.equal(logic.taskStatus({ status: "paused", reason: "provider_limit" }), "paused");
 assert.equal(logic.quotaCountdown("2030-01-01T01:30:00Z", Date.parse("2030-01-01T00:00:00Z")).key, "task.countdown.hm");
 assert.equal(logic.stepCostTable([]), null);
 const table = logic.stepCostTable([{ step: 0, step_id: "a", tokens_in: 10, tokens_out: null, duration_ms: 0 }, { step: 1, step_id: "b", tokens_in: 5 }]);
@@ -799,8 +804,8 @@ assert.deepEqual(seg.bars.map((b) => [b.step, b.outcome, (b.end - b.start) / 600
 assert.deepEqual(seg.marks.map((m) => [m.kind, m.step]), [["approval", 2], ["handoff", 3]]);
 
 // Quota pause keeps one bar from the start of the interrupted work; a failed check then a repair shows both.
-const t2 = {id: "t_2", workflow: "fix", status: "paused_quota", step: 0, inputs: {}};
-const paused = logic.timelineSegments(t2, [ev(1, 0, "running", 0), ev(2, 5, "paused_quota", 0)], workflows, now);
+const t2 = {id: "t_2", workflow: "fix", status: "paused", step: 0, inputs: {}};
+const paused = logic.timelineSegments(t2, [ev(1, 0, "running", 0), ev(2, 5, "paused", 0)], workflows, now);
 assert.deepEqual(paused.bars.map((b) => [b.outcome, (b.end - b.start) / 60000, b.ongoing]), [["paused", 60, true]]);
 assert.deepEqual(paused.marks.map((m) => m.kind), ["quota"]);
 const t3 = {id: "t_3", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
@@ -850,7 +855,7 @@ const kpis = logic.cockpitKpis({tasks, approvals, members, workflows, usage: rep
 assert.deepEqual(kpis.tasks, {running: 1, queued: 1, awaiting: 1, paused: 0, failures: 1});
 // Both t_1 and t_5 belong to the dev profile; working outranks waiting.
 assert.deepEqual(kpis.agents.counts, {working: 1, idle: 2, waiting: 0, paused: 0});
-assert.deepEqual(logic.memberStates({members, tasks: [t5, {...t7, status: "paused_quota", step: 3}], workflows}).counts, {working: 0, idle: 1, waiting: 1, paused: 1});
+assert.deepEqual(logic.memberStates({members, tasks: [t5, {...t7, status: "paused", step: 3}], workflows}).counts, {working: 0, idle: 1, waiting: 1, paused: 1});
 assert.equal(kpis.approvals.waiting, 1);
 assert.equal(kpis.approvals.oldestMs, 20 * 60000);
 const noRoster = logic.cockpitKpis({tasks, approvals, members: null, workflows, usage: null, eventsByTask, nowMs: now});
@@ -892,11 +897,14 @@ const inbox = {items: [
   {kind: "approval", task_id: "t_5", status: "awaiting_approval", next_actions: ["goworker approve t_5", "goworker request-changes t_5 --feedback -", "goworker reject t_5 --reason \"...\""]},
   {kind: "failure", task_id: "t_6", status: "failed", reason: "check failed\nsecond line", next_actions: ["goworker handle t_6 --note \"...\"", "goworker resubmit t_6"]},
   {kind: "failure", task_id: "t_8", status: "interrupted", summary: "Gone task", next_actions: []},
-  {kind: "quota", task_id: "t_7", status: "paused_quota", next_actions: ["goworker resubmit t_7 --cancel"]},
+  {kind: "paused", task_id: "t_7", status: "paused", reason: "provider_limit", next_actions: ["goworker resubmit t_7 --cancel"]},
+  {kind: "paused", task_id: "t_11", status: "paused", reason: "config_changed", next_actions: ["goworker repin t_11", "goworker cancel t_11"]},
   {kind: "coordinator", task_id: "t_9", status: "waiting", summary: "Plan", next_actions: []},
 ]};
 const alerts = logic.cockpitAlerts({inbox, tasks, gauges, lanes});
-assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "interrupted", "quota", "coordinator", "provider", "stuck"]);
+assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "interrupted", "quota", "config_changed", "coordinator", "provider", "stuck"]);
+assert.equal(alerts[4].reason, "");
+assert.deepEqual(alerts[4].actions.map((a) => a.verb), ["repin", "cancel"]);
 assert.equal(alerts[0].taskId, "t_5");
 assert.deepEqual(alerts[0].actions.map((a) => a.verb), ["approve", "request-changes", "reject"]);
 assert.equal(alerts[1].reason, "check failed");
@@ -1423,7 +1431,7 @@ assert.equal(logic.taskFamily(tasks, "t_5").parent, null, "missing parent");
 assert.deepEqual(logic.taskFamily(tasks, "gone"), {parent: null, children: []});
 
 // A mission is the task and its descendants that can still be cancelled, parents first.
-const cancellable = new Set(["queued", "running", "awaiting_approval", "ready", "paused_quota"]);
+const cancellable = new Set(["queued", "running", "awaiting_approval", "ready", "paused"]);
 assert.deepEqual(logic.missionTasks(tasks, "t_1", cancellable).map((task) => task.id), ["t_1", "t_3", "t_4"]);
 assert.deepEqual(logic.missionTasks(tasks, "t_3", cancellable).map((task) => task.id), ["t_3", "t_4"]);
 assert.deepEqual(logic.missionTasks(tasks, "t_2", cancellable), [], "a finished task with no live children");
@@ -1521,7 +1529,7 @@ const members = [
 const tasks = [
   {id: "t_1", seq: 1, workflow: "build", inputs: {summary: "Login"}, status: "running", step: 1},
   {id: "t_2", seq: 2, workflow: "build", inputs: {summary: "Signup"}, status: "awaiting_approval", step: 2},
-  {id: "t_3", seq: 3, workflow: "solo", inputs: {summary: "Disk"}, status: "paused_quota", step: 0, resume_at: "2026-12-21T14:30:00Z"},
+  {id: "t_3", seq: 3, workflow: "solo", inputs: {summary: "Disk"}, status: "paused", step: 0, resume_at: "2026-12-21T14:30:00Z"},
   {id: "t_4", seq: 4, workflow: "build", inputs: {summary: "Done"}, status: "succeeded", step: 3},
 ];
 const events = new Map([
@@ -1547,7 +1555,7 @@ assert.deepEqual(activity.get("zed"), {state: "queued", queued: 2, others: 0});
 
 // The most urgent task wins and the rest are counted.
 const busy = logic.memberActivity({members: [{name: "ops", profile: "ops"}], workflows, nowMs: now, tasks: [
-  {id: "t_5", seq: 5, workflow: "solo", status: "paused_quota", step: 0},
+  {id: "t_5", seq: 5, workflow: "solo", status: "paused", step: 0},
   {id: "t_6", seq: 6, workflow: "solo", status: "running", step: 0},
 ]});
 assert.equal(busy.get("ops").taskId, "t_6");
@@ -1563,7 +1571,7 @@ assert.equal(logic.memberActivity({nowMs: now}).size, 0);
 const coordinating = (...list) => logic.memberActivity({members: [{name: "ops", profile: "ops"}], workflows, nowMs: now, tasks: list}).get("ops");
 assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0}).state, "coordinating");
 assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0},
-  {id: "t_11", seq: 11, workflow: "solo", status: "paused_quota", step: 0}).taskId, "t_11");
+  {id: "t_11", seq: 11, workflow: "solo", status: "paused", step: 0}).taskId, "t_11");
 assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0, reason: "coordinator_budget_spent"}).state, "waiting");
 // A review step has no member: the task waits on the member who worked it last,
 // even when two members share the profile.
@@ -1632,7 +1640,7 @@ assert.equal(logic.firstInputLine(null), null);
 
 const tasks = [
   {id: "q2", seq: 2, status: "queued"}, {id: "q1", seq: 1, status: "ready"},
-  {id: "r", seq: 3, status: "running"}, {id: "c", seq: 4, status: "cancelling"}, {id: "p", seq: 5, status: "paused_quota"},
+  {id: "r", seq: 3, status: "running"}, {id: "c", seq: 4, status: "cancelling"}, {id: "p", seq: 5, status: "paused"},
   {id: "a", seq: 6, status: "awaiting_approval"},
   {id: "s1", seq: 7, status: "succeeded"}, {id: "s2", seq: 9, status: "succeeded"}, {id: "h", seq: 8, status: "failed", handled: true},
   {id: "f", seq: 10, status: "failed"}, {id: "i", seq: 11, status: "interrupted"}, {id: "x", seq: 12, status: "cancelled"},
@@ -1648,6 +1656,10 @@ assert.equal(Object.values(columns).flat().length, tasks.length, "every task lan
 const coordinators = logic.boardColumns([{id: "w1", seq: 1, status: "waiting"}, {id: "w2", seq: 2, status: "waiting", reason: "coordinator_budget_spent"}]);
 assert.deepEqual(ids(coordinators.working), ["w1"], "a waiting coordinator is in progress");
 assert.deepEqual(ids(coordinators.waiting), ["w2"], "a coordinator out of wakes waits for you");
+const pauses = [{id: "p1", seq: 1, status: "paused", reason: "provider_limit"}, {id: "p2", seq: 2, status: "paused", reason: "config_changed"}, {id: "p3", seq: 3, status: "paused", reason: "login_required"}];
+assert.deepEqual(ids(logic.boardColumns(pauses).working), ["p1"], "a limit pause resumes on its own");
+assert.deepEqual(ids(logic.boardColumns(pauses).waiting), ["p2", "p3"], "a repin or login pause waits for you");
+assert.deepEqual(logic.groupTasks(pauses).attention.map((task) => task.id), ["p2", "p3"]);
 assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waiting: [], done: [], problems: []});
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))

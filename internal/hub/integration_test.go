@@ -187,7 +187,7 @@ func TestApprovalChecksPolicyAfterWorkspaceIO(t *testing.T) {
 		t.Fatal("approval did not reach workspace evidence")
 	}
 
-	changed := strings.Replace(runConfig, "fake-check", "changed-check", 1)
+	changed := strings.Replace(runConfig, `"root":"/repo"`, `"root":"/moved"`, 1)
 	published := make(chan error, 1)
 	go func() {
 		_, err := h.Publish(ctx, []byte(changed), revision.ID, true)
@@ -1120,23 +1120,23 @@ func TestCancelRequestedBetweenInvocationsBlocksTheContinuation(t *testing.T) {
 	}
 }
 
-func TestPolicyChangeBetweenInvocationsBlocksTheContinuation(t *testing.T) {
+func TestPolicyChangeBetweenInvocationsHoldsTheContinuation(t *testing.T) {
 	var c *continueHub
 	c = startContinueHub(t, continueConfig(2, ""), func(string, int, agents.Step) (fake.Config, error) {
 		active, err := c.db.Active(context.Background())
 		if err != nil {
 			return fake.Config{}, err
 		}
-		changed := strings.Replace(continueConfig(2, ""), "fake-check", "other-check", 1)
+		changed := strings.Replace(continueConfig(2, ""), `"root":"/repo"`, `"root":"/moved"`, 1)
 		if _, err := c.Publish(context.Background(), []byte(changed), active.ID, true); err != nil {
 			return fake.Config{}, err
 		}
 		return reply(incompleteReport, "s", 1), nil
 	})
 	task := c.submit(t, "repo")
-	failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
-	if !strings.Contains(failed.Reason, "authority changed") || len(c.agent.steps()) != 1 || len(c.continued(t, task.ID)) != 0 {
-		t.Fatalf("reason = %q, invocations = %d", failed.Reason, len(c.agent.steps()))
+	held := waitForStatus(t, c.db, task.ID, tasks.Paused)
+	if held.Reason != tasks.PauseConfigChanged || len(c.agent.steps()) != 1 || len(c.continued(t, task.ID)) != 0 {
+		t.Fatalf("reason = %q, invocations = %d", held.Reason, len(c.agent.steps()))
 	}
 }
 
@@ -1151,7 +1151,7 @@ func TestQuotaDuringContinuationRestartsFreshFromTheCursor(t *testing.T) {
 		}(),
 		reply(doneReport, "sess-b", 100)))
 	task := c.submit(t, "repo")
-	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, c.db, task.ID, tasks.Paused)
 	if paused.SessionID != "" || len(c.continued(t, task.ID)) != 1 {
 		t.Fatalf("paused = %+v, continued = %d", paused, len(c.continued(t, task.ID)))
 	}
@@ -1178,7 +1178,7 @@ func TestBudgetSurvivesAQuotaPauseAcrossAttempts(t *testing.T) {
 	c := startContinueHub(t, continueConfig(1, ""), sequence(
 		reply(incompleteReport, "a", 1), quota, reply(incompleteReport, "b", 100)))
 	task := c.submit(t, "repo")
-	waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	waitForStatus(t, c.db, task.ID, tasks.Paused)
 	c.clock.Advance(3 * time.Hour)
 	c.notify.signal()
 	failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
@@ -2677,14 +2677,14 @@ func TestQuotaPausesFreesSlotAndResumesWithSession(t *testing.T) {
 	// The second task is on another project: the first project's own tasks wait for it.
 	first, second := submitDemo(t, h), submitDemoOn(t, h, "other")
 
-	paused := waitForStatus(t, db, first.ID, tasks.PausedQuota)
-	if !paused.ResumeAt.Equal(spy.resumeAt) || paused.SessionID != "agent:sess-1" || !strings.Contains(paused.Reason, "weekly limit") {
+	paused := waitForStatus(t, db, first.ID, tasks.Paused)
+	if !paused.ResumeAt.Equal(spy.resumeAt) || paused.SessionID != "agent:sess-1" || paused.Reason != tasks.PauseProviderLimit {
 		t.Fatalf("paused task = %+v", paused)
 	}
 	assertQuotaProjection(t, db, clock.Now(), "provider_limit", spy.resumeAt)
 	// The slot is free: the next queued task runs while the first waits.
 	waitForStatus(t, db, second.ID, tasks.Succeeded)
-	if got, _ := db.Get(t.Context(), first.ID); got.Status != tasks.PausedQuota {
+	if got, _ := db.Get(t.Context(), first.ID); got.Status != tasks.Paused {
 		t.Fatalf("task resumed before its time: %+v", got)
 	}
 
@@ -2716,24 +2716,24 @@ func TestQuotaWithoutResumeTimeWaitsFifteenMinutes(t *testing.T) {
 	spy := &quotaAgents{}
 	h, db := startQuotaHub(t, clock, spy)
 	task := submitDemo(t, h)
-	paused := waitForStatus(t, db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, db, task.ID, tasks.Paused)
 	assertQuotaProjection(t, db, clock.Now(), "retry_window", clock.Now().Add(15*time.Minute))
 	if want := clock.Now().Add(15 * time.Minute); !paused.ResumeAt.Equal(want) {
 		t.Fatalf("resume at %v, want %v", paused.ResumeAt, want)
 	}
 }
 
-func TestPolicyChangeWhilePausedFailsTheTask(t *testing.T) {
+func TestPolicyChangeWhilePausedHoldsTheTask(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
 	spy := &quotaAgents{resumeAt: clock.Now().Add(time.Hour)}
 	h, db := startQuotaHub(t, clock, spy)
 	task := submitDemo(t, h)
-	waitForStatus(t, db, task.ID, tasks.PausedQuota)
+	waitForStatus(t, db, task.ID, tasks.Paused)
 	active, err := db.Active(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := strings.Replace(quotaConfig, "fake-check", "other-check", 1)
+	changed := strings.Replace(quotaConfig, `"root":"/repo"`, `"root":"/moved"`, 1)
 	if _, err := h.Publish(t.Context(), []byte(changed), active.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -2745,14 +2745,14 @@ func TestPolicyChangeWhilePausedFailsTheTask(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Status == tasks.Failed {
-			if got.Reason != ReasonPolicyChanged {
-				t.Fatalf("reason = %q", got.Reason)
+		if got.Status == tasks.Paused && got.Reason == tasks.PauseConfigChanged {
+			if got.SessionID == "" {
+				t.Fatalf("held task lost its provider session: %+v", got)
 			}
 			break
 		}
-		if got.Status != tasks.PausedQuota || time.Now().After(deadline) {
-			t.Fatalf("task = %+v, want failed", got)
+		if got.Status.Terminal() || time.Now().After(deadline) {
+			t.Fatalf("task = %+v, want held for a repin", got)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -2767,7 +2767,7 @@ func TestCancelPausedTask(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
 	h, db := startQuotaHub(t, clock, &quotaAgents{})
 	task := submitDemo(t, h)
-	waitForStatus(t, db, task.ID, tasks.PausedQuota)
+	waitForStatus(t, db, task.ID, tasks.Paused)
 	if err := h.Cancel(t.Context(), task.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -2904,7 +2904,7 @@ func TestFreshSessionQuotaResume(t *testing.T) {
 			startHub(t, h)
 			publishConfig(t, h, tc.config)
 			task := submitDemo(t, h)
-			paused := waitForStatus(t, db, task.ID, tasks.PausedQuota)
+			paused := waitForStatus(t, db, task.ID, tasks.Paused)
 			if paused.SessionID != "" {
 				t.Fatalf("stored session: %q", paused.SessionID)
 			}
@@ -2945,7 +2945,7 @@ func TestQuotaDuringFixAttributesAgent(t *testing.T) {
 	cfg := strings.Replace(runConfig, `"profile":"agent"`, `"profile":"agent","max_fix_attempts":1`, 1)
 	publishConfig(t, h, cfg)
 	task := submitDemo(t, h)
-	paused := waitForStatus(t, db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, db, task.ID, tasks.Paused)
 	rows, err := db.ActiveProviderQuotas(t.Context(), time.Now())
 	if err != nil || len(rows) != 1 || rows[0].Provider != "fake" || rows[0].Reason != "retry_window" || paused.Step == 0 {
 		t.Fatalf("fix pause = %+v, quota = %+v, %v", paused, rows, err)
@@ -3094,7 +3094,7 @@ func TestNamedRevisionContinuesTheImplementerSession(t *testing.T) {
 		reply(doneReport, "", 1), reply("review done", "third-reviewer-session", 1),
 	))
 	task := c.submit(t, "repo")
-	paused := waitForStatus(t, c.db, task.ID, tasks.PausedQuota)
+	paused := waitForStatus(t, c.db, task.ID, tasks.Paused)
 	if paused.Step != 1 || paused.ReviseSession == "" {
 		t.Fatalf("review pause did not preserve the implementer's checkpoint: %+v", paused)
 	}

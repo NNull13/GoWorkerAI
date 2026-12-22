@@ -167,7 +167,7 @@ func TestInboxDecodesItemsAndNextActions(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/inbox" {
 			t.Errorf("request = %s %s", r.Method, r.URL.Path)
 		}
-		body := `{"items":[{"kind":"quota","task_id":"t_1","workflow":"w","project":"p","status":"paused_quota","resume_at":"2026-12-22T10:00:00Z","next_actions":["goworker resubmit t_1 --cancel"]}]}`
+		body := `{"items":[{"kind":"paused","task_id":"t_1","workflow":"w","project":"p","status":"paused","resume_at":"2026-12-22T10:00:00Z","next_actions":["goworker resubmit t_1 --cancel"]}]}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	inbox, err := c.Inbox(t.Context())
@@ -175,7 +175,7 @@ func TestInboxDecodesItemsAndNextActions(t *testing.T) {
 		t.Fatalf("inbox = %+v, %v", inbox, err)
 	}
 	item := inbox.Items[0]
-	if item.Kind != InboxQuota || item.ResumeAt == nil || item.ResumeAt.Hour() != 10 || len(item.NextActions) != 1 {
+	if item.Kind != InboxPaused || item.ResumeAt == nil || item.ResumeAt.Hour() != 10 || len(item.NextActions) != 1 {
 		t.Fatalf("item = %+v", item)
 	}
 }

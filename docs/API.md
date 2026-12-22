@@ -35,12 +35,12 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `NOTE_INVALID` | 400 | 2 | Marking a task handled needs a nonblank note of at most 500 bytes. |
 | `NOT_FOUND` | 404 | 3 | The task, approval, trigger, or configuration is missing. |
 | `REVISION_CONFLICT` | 409 | 4 | The expected revision differs from the active revision. |
-| `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries. |
+| `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries and, when the publication would hold unfinished tasks for a repin, a `stops` array of their IDs. |
 | `TRIGGER_PAUSED` | 409 | 4 | The trigger is paused. |
 | `TRIGGER_LIMIT` | 429 | 4 | A trigger admission limit was reached. Retry the same request ID later. |
 | `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
 | `EVIDENCE_CHANGED` | 409 | 4 | The approval hash or workspace evidence no longer matches. A changed workspace supersedes the pending approval. |
-| `POLICY_CHANGED` | 409 | 4 | Execution authority changed and the approval was superseded. |
+| `POLICY_CHANGED` | 409 | 4 | The authority of the approval step itself changed and the approval was superseded. |
 | `REVISION_LIMIT` | 409 | 4 | The approval has used all its revisions. It stays pending and can still be approved or rejected. |
 | `CONFLICT` | 409 | 4 | A revision changed during admission or a transition conflicts with stored state. |
 | `UNAUTHORIZED` | 401 | 6 | Missing, malformed, unknown, or revoked agent bearer token on `/agent/v1/`. |
@@ -63,7 +63,7 @@ Event     {seq, task_id, kind, step, data, at}
 ```
 
 
-Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `rejected`, `cancelled`, `interrupted`, `paused_quota`, `waiting`. `rejected` is terminal and means the operator rejected the task's approval; an expired approval still ends the task as `failed`. A `waiting` task is a coordinator parked until its child tasks report; it holds no slot and no project reservation. A `paused_quota` task is waiting for a provider usage limit to lift. It does not hold the active slot, and its `resume_at` field (UTC RFC 3339) says when the daemon queues it again. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval, `max_revisions` is the gate's limit, and `feedback` holds the reviewer's request once the state is `changes_requested`. `revisions` is omitted when zero.
+Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `succeeded`, `failed`, `rejected`, `cancelled`, `interrupted`, `paused`, `waiting`. `rejected` is terminal and means the operator rejected the task's approval; an expired approval still ends the task as `failed`. A `waiting` task is a coordinator parked until its child tasks report; it holds no slot and no project reservation. A `paused` task keeps its workspace and step and does not hold the active slot. Its `reason` says what resumes it: `provider_limit` or `retry_window` (a usage limit; `resume_at`, UTC RFC 3339, says when the daemon queues it again), `login_required` (log in to the provider, then `goworker resume`), or `config_changed` (`goworker repin TASK`; see [Repin](#repin)). Only the first two have a `resume_at`. Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval, `max_revisions` is the gate's limit, and `feedback` holds the reviewer's request once the state is `changes_requested`. `revisions` is omitted when zero.
 
 The approval `hash` is the SHA-256 digest of the serialized `subject` object. The subject covers these fields.
 
@@ -102,9 +102,10 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | None | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). | Required | Implemented |
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled. | Required | Implemented |
+| `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | Required | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | None | Implemented |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required | Implemented |
-| `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, then `paused_quota` tasks by `resume_at`. Each item has `kind` (`approval`, `failure`, `quota`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`; a quota item adds `resume_at`. | None | Implemented |
+| `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, then `paused` tasks (those without `resume_at` first, then by `resume_at`), then coordinators that used every wake. Each item has `kind` (`approval`, `failure`, `paused`, `coordinator`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`; a paused item's `reason` is the pause reason and its `next_actions` are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit, which also adds `resume_at`. | None | Implemented |
 | `GET /approvals` | Pending approvals. | None | Implemented |
 | `GET /approvals/{id}` | One approval with its subject. | None | Implemented |
 | `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. | Required | Implemented |
@@ -127,6 +128,12 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 ### Recovery
 
 `GET /tasks/{id}/recovery` returns `workspace` when the retained worktree exists, `has_changes` (null if there is no worktree or Git cannot inspect it), optional `changes_error`, `process_group`, the last 20 `events`, available `actions`, and `reconciled`. The process-group state is `unknown`: the store does not record proof that a process group is gone. Inspect possible orphan processes before acting.
+
+### Repin
+
+Before each step, and before each continuation, fix attempt, and model fallback within a step, the executor compares that step's authority in the task's revision with the active revision: the project root (and the check command for a check step), the step's own settings, its profile or the members its role had in the task's revision, and the tool definitions those profiles are granted. Changes elsewhere, such as a new workflow, a new profile, or a member added to the role, leave the task running. When the step's authority differs, the attempt ends and the task becomes `paused` with the reason `config_changed`; the daemon log names the step. It keeps its workspace, completed steps, provider session, and project reservation. Approving a gate checks only the gate step, because every later step is checked when it runs.
+
+`POST /tasks/{id}/repin` takes no body and answers with the task, now `ready` on the active revision at the same step. It records a `repinned` event whose `data` holds `from` and `to` revision IDs, then a `ready` event with the reason `repinned`. It fails with `409 CONFLICT` when the task is not held for a repin, when the active configuration no longer runs the workflow on the project, when the workflow's steps before the task's step changed IDs or order, or when the task's inputs no longer validate. Cancel also works on a held task.
 
 `POST /tasks/{id}/handle` takes `{"note":"..."}` and answers `{"accepted":true}`. It records a `handled` event whose `data` holds `note`. It fails with `409 CONFLICT` for any other task status. Handling a handled task again replaces the note and records another event. Agent tokens get `403 FORBIDDEN_AGENT`. Handling changes no task status and does not release a dispatch pause.
 
@@ -165,7 +172,7 @@ with `member`, `profile`, `model`, `strategy`, `reason` (`list_order` or
 quota exhaustion records `model_fallback` with `member`, `profile`, `from`,
 `to`, `reason` (`quota_limit`), `scope` (`model`), and the old model's
 `resume_at`. Both events use the workflow step index. If every model is
-exhausted, the `paused_quota` event includes `exhausted` (model names), the
+exhausted, the `paused` event includes `exhausted` (model names), the
 chosen `model` when one exists, and the earliest `resume_at`.
 
 Hub events include `config_published`, with `data.revision`, `hub_paused`, with `data.source` (`operator` or `recovery`) and `data.reason`, and `hub_resumed`, with `data: {}`.
@@ -238,7 +245,7 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 {"total_bytes":4096,"file_count":4,"eligible_bytes":3072,"protected_bytes":1024}
 ```
 
-`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, `rejected`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused_quota`, `waiting`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
+`POST /storage/prune` accepts `{"older_than":"720h","max_bytes":1048576,"dry_run":false}` (all fields optional; zero or omitted limits are not applied). It removes eligible artifact files and ephemeral stream events of `succeeded`, `failed`, `rejected`, and `cancelled` tasks older than `older_than` first, then the oldest remaining eligible items until bytes do not exceed `max_bytes`. Protected tasks (`queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, `paused`, `waiting`, `interrupted`), unknown task directories, milestone events, the socket, lock, and worktrees are never modified. When ephemeral events are removed, the daemon records one summary `artifact_pruned` milestone event and runs `PRAGMA incremental_vacuum`.
 
 ```json
 {"dry_run":false,"pruned":[{"task_id":"t_0001","path":"artifacts/t_0001/implement.log","size":1024,"sha256":"...","reason":"older_than"}],"pruned_bytes":1024,"pruned_count":1,"events_deleted":0,"remaining_bytes":3072}
@@ -254,7 +261,7 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 {"paused":false,"active_task":null,"active_tasks":[],"max_slots":1,"queued":0,"revision":null}
 ```
 
-`paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. `active_task` is kept for older clients: the first entry of `active_tasks`, otherwise the oldest awaiting-approval or ready task, otherwise `null`. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused_quota` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
+`paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. `active_task` is kept for older clients: the first entry of `active_tasks`, otherwise the oldest awaiting-approval or ready task, otherwise `null`. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
 
 `paused_by` and `paused_why` appear while `paused` is true: `operator` with the reason given to `POST /pause` (possibly empty), or `recovery` with the interrupted task.
 

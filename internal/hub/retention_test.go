@@ -95,8 +95,8 @@ func submitTaskInStatus(t *testing.T, db *sqlite.Store, status tasks.Status) tas
 			t.Fatal(err)
 		}
 		return got
-	case tasks.PausedQuota:
-		if err := db.PauseQuota(ctx, claimed.ID, claimed.AttemptID, time.Now().Add(time.Hour), "sess", "quota"); err != nil {
+	case tasks.Paused:
+		if err := db.PauseTask(ctx, claimed.ID, claimed.AttemptID, time.Now().Add(time.Hour), "sess", tasks.PauseProviderLimit); err != nil {
 			t.Fatal(err)
 		}
 		got, err := db.Get(ctx, claimed.ID)
@@ -262,7 +262,7 @@ func TestPruneProtectsAllNonPrunableStatesAndUnknownDirs(t *testing.T) {
 		tasks.Cancelling,
 		tasks.AwaitingApproval,
 		tasks.Ready,
-		tasks.PausedQuota,
+		tasks.Paused,
 		tasks.Interrupted,
 	}
 	for _, status := range protected {

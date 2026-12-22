@@ -80,7 +80,7 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 	}
 	approval := soleApproval(t, db)
 	quota := claim("quota")
-	if err := db.PauseQuota(ctx, quota.ID, quota.AttemptID, deadline, "paused-session", "provider_limit"); err != nil {
+	if err := db.PauseTask(ctx, quota.ID, quota.AttemptID, deadline, "paused-session", "provider_limit"); err != nil {
 		t.Fatal(err)
 	}
 	orphans := []tasks.Task{claim("repo"), claim("repo"), claim("other")}
@@ -144,7 +144,7 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 		t.Fatalf("approval changed: %+v", saved)
 	}
 	paused, err := reopened.Get(ctx, quota.ID)
-	if err != nil || paused.Status != tasks.PausedQuota || paused.SessionID != "paused-session" || !paused.ResumeAt.Equal(deadline) {
+	if err != nil || paused.Status != tasks.Paused || paused.SessionID != "paused-session" || !paused.ResumeAt.Equal(deadline) {
 		t.Fatalf("quota changed: %+v %v", paused, err)
 	}
 	if _, err := reopened.Claim(ctx); !errors.Is(err, storage.ErrPaused) {

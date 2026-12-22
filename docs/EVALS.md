@@ -13,4 +13,4 @@ The table reports whether the check passed, retry attempts, token counts, cost i
 
 To add a case, create a directory containing `repo/`, `task.md`, and `case.yaml`. The repository must be a self-contained Go module with a failing test and no network dependencies. Set `name`, `workflow` (the workflow input name for the task text), `check: go test ./...`, and `timeout` (a Go duration) in the YAML file. The timeout bounds both the check and the case's wait for the daemon.
 
-`eval run` temporarily publishes a configuration that adds the scratch case repositories, then restores the original one. Publishing supersedes pending approvals, so the command refuses to start while any task is queued, running, waiting for approval or a usage limit, or interrupted and not reconciled.
+`eval run` temporarily publishes a configuration that adds the scratch case repositories, then restores the original one. A publication can hold admitted tasks for a repin, so the command refuses to start while any task is queued, running, waiting for approval or a usage limit, or interrupted and not reconciled.

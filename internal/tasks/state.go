@@ -23,16 +23,27 @@ const (
 	Interrupted      Status = "interrupted"
 	// TaskRejected ends a task whose approval the operator rejected.
 	TaskRejected Status = "rejected"
-	// PausedQuota holds a task after a provider usage limit until ResumeAt.
-	PausedQuota Status = "paused_quota"
+	// Paused holds a task with its workspace and step; its Reason is one of
+	// the pause reasons and says what resumes it.
+	Paused Status = "paused"
 	// Waiting holds a coordinator between wakes. It holds no slot and no
 	// project reservation; the hub readies it when its mailbox calls for a wake.
 	Waiting Status = "waiting"
 )
 
-// ReasonLoginRequired is the Reason of a PausedQuota task that waits for the
-// operator to log in to its provider again. Such a task has no ResumeAt.
-const ReasonLoginRequired = "login_required"
+// Pause reasons: the Reason of a Paused task. Only a provider limit and a
+// retry window have a ResumeAt; the others wait for the operator.
+const (
+	// PauseProviderLimit waits for the reset time the provider reported.
+	PauseProviderLimit = "provider_limit"
+	// PauseRetryWindow waits a fixed time when the provider gave no reset time.
+	PauseRetryWindow = "retry_window"
+	// PauseLoginRequired waits for the operator to log in to the provider and resume.
+	PauseLoginRequired = "login_required"
+	// PauseConfigChanged waits for the operator to repin the task: its next
+	// step runs with different authority in the active revision.
+	PauseConfigChanged = "config_changed"
+)
 
 // Task is a workflow submission pinned to a configuration revision.
 // Seq orders admissions. Deduplicated indicates an idempotent submission
@@ -47,7 +58,7 @@ type Task struct {
 	Status       Status
 	Step         int
 	AttemptID    string
-	ResumeAt     time.Time // PausedQuota: when to queue the task again
+	ResumeAt     time.Time // Paused for a provider limit or retry window: when to queue the task again
 	SessionID    string    // provider session to continue; set while paused or queued after a pause
 	Reason       string
 	Delivery     *Delivery
@@ -138,12 +149,12 @@ func CanTransition(from, to Status) bool {
 	case Queued, Ready:
 		return to == Running || to == Cancelled
 	case Running:
-		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted || to == PausedQuota || to == Waiting
+		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted || to == Paused || to == Waiting
 	case Waiting:
 		// Succeeded ends an idle coordinator that has no open children and no
 		// news; Interrupted follows a failed delivery of its workspace.
 		return to == Ready || to == Cancelled || to == Failed || to == Succeeded || to == Interrupted
-	case PausedQuota:
+	case Paused:
 		return to == Ready || to == Cancelled || to == Failed
 	case Cancelling:
 		return to == Cancelled || to == Interrupted
@@ -247,6 +258,9 @@ const (
 	// TaskHandled records the operator's note marking a failed, rejected,
 	// interrupted, or cancelled task handled.
 	TaskHandled EventKind = "handled"
+	// TaskRepinned records that the operator moved a held task to the active
+	// revision; its data holds the previous and the new revision.
+	TaskRepinned EventKind = "repinned"
 	// PartialWorkSaved records the state-relative path of a failed task patch.
 	PartialWorkSaved EventKind = "partial_work_saved"
 	// Mailbox records a child task's outcome on its parent, in the same

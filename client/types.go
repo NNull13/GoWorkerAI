@@ -68,10 +68,20 @@ const (
 	TaskCancelled        TaskStatus = "cancelled"
 	TaskInterrupted      TaskStatus = "interrupted"
 	// TaskRejected marks a task whose approval the operator rejected.
-	TaskRejected    TaskStatus = "rejected"
-	TaskPausedQuota TaskStatus = "paused_quota"
+	TaskRejected TaskStatus = "rejected"
+	// TaskPaused keeps a task's workspace and step until what its Reason
+	// names is resolved; see the Pause reasons.
+	TaskPaused TaskStatus = "paused"
 	// TaskWaiting is a coordinator parked until its child tasks report.
 	TaskWaiting TaskStatus = "waiting"
+)
+
+// Pause reasons: the Reason of a TaskPaused task.
+const (
+	PauseProviderLimit = "provider_limit" // resumes at ResumeAt
+	PauseRetryWindow   = "retry_window"   // resumes at ResumeAt
+	PauseLoginRequired = "login_required" // log in to the provider, then resume
+	PauseConfigChanged = "config_changed" // repin the task to continue
 )
 
 // Task is a queued or executed workflow submission.
@@ -86,7 +96,7 @@ type Task struct {
 	Step         int             `json:"step"`
 	AttemptID    string          `json:"attempt_id,omitempty"`
 	Reason       string          `json:"reason,omitempty"`
-	ResumeAt     *time.Time      `json:"resume_at,omitempty"` // paused_quota: when the daemon queues the task again
+	ResumeAt     *time.Time      `json:"resume_at,omitempty"` // paused: when the daemon queues the task again
 	Delivery     *Delivery       `json:"delivery,omitempty"`
 	Steps        []TaskStep      `json:"steps,omitempty"`
 	Deduplicated bool            `json:"deduplicated"`
@@ -224,6 +234,9 @@ type ResumeResult struct {
 // ErrorResponse is the JSON body returned when an endpoint fails.
 type ErrorResponse struct {
 	Changes []string `json:"changes,omitempty"`
+	// Stops lists the unfinished tasks an unconfirmed publication would hold
+	// for a repin.
+	Stops   []string `json:"stops,omitempty"`
 	Code    string   `json:"code"`
 	Message string   `json:"message"`
 }

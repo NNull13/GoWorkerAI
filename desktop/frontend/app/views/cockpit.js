@@ -119,6 +119,8 @@ const groupedAlertKeys = {
   stuck: "cockpit.alert.group.stuck",
   provider: "cockpit.alert.group.provider",
   quota: "cockpit.alert.group.quota",
+  config_changed: "cockpit.alert.group.config_changed",
+  login_required: "cockpit.alert.group.login_required",
   coordinator: "cockpit.alert.group.coordinator",
 };
 

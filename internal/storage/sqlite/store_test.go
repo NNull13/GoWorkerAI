@@ -438,10 +438,10 @@ func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
 	s := openTestStore(t, ":memory:")
 	task := claimTestTask(t, s)
 	now := time.Unix(100, 0).UTC()
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, now, "session", "quota"); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, now, "session", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReadyQuota(ctx, task.ID); err != nil {
+	if err := s.ReadyPaused(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := assertStatus(t, s, task.ID, tasks.Ready); !got.ResumeAt.IsZero() {
@@ -454,13 +454,13 @@ func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
 	if !task.ResumeAt.IsZero() {
 		t.Fatal(task.ResumeAt)
 	}
-	if err = s.PauseQuota(ctx, task.ID, task.AttemptID, now, "session", "quota"); err != nil {
+	if err = s.PauseTask(ctx, task.ID, task.AttemptID, now, "session", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.FailPaused(ctx, task.ID, "failed"); err != nil {
+	if err = s.Cancel(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	got := assertStatus(t, s, task.ID, tasks.Failed)
+	got := assertStatus(t, s, task.ID, tasks.Cancelled)
 	if !got.ResumeAt.IsZero() || got.SessionID != "" {
 		t.Fatalf("terminal: %+v", got)
 	}
@@ -750,13 +750,13 @@ func TestExplainQueryPlansUseADRIndexes(t *testing.T) {
 				WHERE t.status IN ('ready', 'queued')
 				AND (t.status = 'ready' OR NOT EXISTS (
 					SELECT 1 FROM tasks unfinished WHERE unfinished.project = t.project
-					AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
+					AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
 				)) ORDER BY t.status = 'ready' DESC, t.id LIMIT 1`,
 			index: "tasks_dispatch",
 		},
 		{
 			name:  "DuePaused",
-			query: "SELECT " + taskColumns + " FROM tasks t INDEXED BY tasks_due_paused LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused_quota' AND t.resume_at <= ? ORDER BY t.resume_at, t.id",
+			query: "SELECT " + taskColumns + " FROM tasks t INDEXED BY tasks_due_paused LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused' AND t.resume_at <= ? ORDER BY t.resume_at, t.id",
 			index: "tasks_due_paused",
 			args:  []any{int64(1000)},
 		},

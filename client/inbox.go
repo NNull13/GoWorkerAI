@@ -12,7 +12,8 @@ import (
 const (
 	InboxApproval = "approval"
 	InboxFailure  = "failure"
-	InboxQuota    = "quota"
+	// InboxPaused is a paused task; its Reason is the pause reason.
+	InboxPaused = "paused"
 	// InboxCoordinator is a waiting coordinator that has used every wake it
 	// may and keeps waiting for a person.
 	InboxCoordinator = "coordinator"
@@ -20,7 +21,7 @@ const (
 
 // InboxItem is one thing that needs the operator, with the commands that resolve it.
 type InboxItem struct {
-	Kind     string     `json:"kind"` // InboxApproval, InboxFailure, InboxQuota, or InboxCoordinator.
+	Kind     string     `json:"kind"` // InboxApproval, InboxFailure, InboxPaused, or InboxCoordinator.
 	TaskID   string     `json:"task_id"`
 	Workflow string     `json:"workflow"`
 	Project  string     `json:"project"`
@@ -35,14 +36,14 @@ type InboxItem struct {
 	Hash         string `json:"hash,omitempty"`
 	Revisions    int    `json:"revisions,omitempty"`
 	MaxRevisions int    `json:"max_revisions,omitempty"`
-	// ResumeAt is when a paused_quota task is queued again.
+	// ResumeAt is when a task paused for a provider limit is queued again.
 	ResumeAt *time.Time `json:"resume_at,omitempty"`
 	// NextActions are the exact goworker commands that resolve the item.
 	NextActions []string `json:"next_actions"`
 }
 
 // Inbox is what needs the operator: pending approvals first, then open
-// failures, tasks paused for quota, then coordinators out of wakes.
+// failures, paused tasks, then coordinators out of wakes.
 type Inbox struct {
 	Items []InboxItem `json:"items"`
 }

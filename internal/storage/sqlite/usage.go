@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -172,8 +171,8 @@ func nullable(v sql.NullInt64) *int64 {
 	return &v.Int64
 }
 
-// PauseQuota closes the attempt and holds the task until resumeAt.
-func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...storage.QuotaNotice) error {
+// PauseTask closes the attempt and holds the task until resumeAt.
+func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...storage.QuotaNotice) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -191,18 +190,18 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
 		}
 		now := s.nowMillis()
-		resumeMillis := noResume
+		var resumeMillis sql.NullInt64
 		if !resumeAt.IsZero() {
-			resumeMillis = resumeAt.UTC().UnixMilli()
+			resumeMillis = sql.NullInt64{Int64: resumeAt.UTC().UnixMilli(), Valid: true}
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM slots WHERE task_id = ?", taskNum); err != nil {
 			return err
 		}
-		if err := closeAttempt(ctx, tx, attemptNum, tasks.PausedQuota, now); err != nil {
+		if err := closeAttempt(ctx, tx, attemptNum, tasks.Paused, now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE tasks
-			SET status = 'paused_quota', reason = ?, resume_at = ?, provider_session = NULLIF(?, '')
+			SET status = 'paused', reason = ?, resume_at = ?, provider_session = NULLIF(?, '')
 			WHERE id = ?`, reason, resumeMillis, session, taskNum); err != nil {
 			return err
 		}
@@ -224,17 +223,13 @@ func (s *Store) PauseQuota(ctx context.Context, id, attempt string, resumeAt tim
 		if err != nil {
 			return err
 		}
-		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.PausedQuota), data, now)
+		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.Paused), data, now)
 	})
 }
 
-// noResume is the resume_at of a pause that waits for the operator, such as a
-// provider login. It is never due, and reads back as a zero ResumeAt.
-const noResume int64 = math.MaxInt64
-
-// LoginPaused returns the paused_quota tasks that wait for a provider login, oldest first.
+// LoginPaused returns the paused tasks that wait for a provider login, oldest first.
 func (s *Store) LoginPaused(ctx context.Context) ([]tasks.Task, error) {
-	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused_quota' AND t.reason = ? ORDER BY t.id", tasks.ReasonLoginRequired)
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused' AND t.reason = ? ORDER BY t.id", tasks.PauseLoginRequired)
 	if err != nil {
 		return nil, err
 	}
@@ -250,9 +245,9 @@ func (s *Store) LoginPaused(ctx context.Context) ([]tasks.Task, error) {
 	return waiting, rows.Err()
 }
 
-// DuePaused returns paused_quota tasks whose resume time has come, oldest first.
+// DuePaused returns paused tasks whose resume time has come, oldest first.
 func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, error) {
-	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks t INDEXED BY tasks_due_paused LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused_quota' AND t.resume_at <= ? ORDER BY t.resume_at, t.id", now.UTC().UnixMilli())
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+taskColumns+" FROM tasks t INDEXED BY tasks_due_paused LEFT JOIN slots sl ON sl.task_id = t.id WHERE t.status = 'paused' AND t.resume_at <= ? ORDER BY t.resume_at, t.id", now.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -268,8 +263,8 @@ func (s *Store) DuePaused(ctx context.Context, now time.Time) ([]tasks.Task, err
 	return due, rows.Err()
 }
 
-// ReadyQuota moves a paused_quota task to ready, keeping its session and step.
-func (s *Store) ReadyQuota(ctx context.Context, id string) error {
+// ReadyPaused moves a paused task to ready, keeping its session and step.
+func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -279,11 +274,11 @@ func (s *Store) ReadyQuota(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if task.Status != tasks.PausedQuota {
-			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
+		if task.Status != tasks.Paused || task.Reason == tasks.PauseConfigChanged {
+			return fmt.Errorf("%w: task %s is %s (%s), not paused for a limit or login", storage.ErrConflict, id, task.Status, task.Reason)
 		}
 		readyReason := "quota_elapsed"
-		if task.Reason == tasks.ReasonLoginRequired {
+		if task.Reason == tasks.PauseLoginRequired {
 			readyReason = "login_resumed"
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '', resume_at = NULL WHERE id = ?", taskNum); err != nil {
@@ -293,22 +288,36 @@ func (s *Store) ReadyQuota(ctx context.Context, id string) error {
 	})
 }
 
-// FailPaused ends a paused_quota task as failed.
-func (s *Store) FailPaused(ctx context.Context, id, reason string) error {
+// Repin moves a task held for a repin to revision and readies it, keeping its
+// step, workspace and provider session.
+func (s *Store) Repin(ctx context.Context, id, revision string) (tasks.Task, error) {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
-		return err
+		return tasks.Task{}, err
 	}
-	return s.write(ctx, func(tx *sql.Tx) error {
-		task, err := getTask(ctx, tx, taskNum)
+	var task tasks.Task
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		held, err := getTask(ctx, tx, taskNum)
 		if err != nil {
 			return err
 		}
-		if task.Status != tasks.PausedQuota {
-			return fmt.Errorf("%w: task %s is %s, not paused_quota", storage.ErrConflict, id, task.Status)
+		if held.Status != tasks.Paused || held.Reason != tasks.PauseConfigChanged {
+			return fmt.Errorf("%w: task %s is %s and not held for a repin", storage.ErrConflict, id, held.Status)
 		}
-		return s.finish(ctx, tx, task, 0, tasks.Failed, reason, tasks.Delivery{})
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET revision_id = ?, status = 'ready', reason = '', resume_at = NULL WHERE id = ?", revision, taskNum); err != nil {
+			return err
+		}
+		now := s.nowMillis()
+		if err := recordFields(ctx, tx, taskNum, 0, held.Step, tasks.TaskRepinned, map[string]string{"from": held.Revision, "to": revision}, now); err != nil {
+			return err
+		}
+		if err := recordFields(ctx, tx, taskNum, 0, held.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": "repinned"}, now); err != nil {
+			return err
+		}
+		task, err = getTask(ctx, tx, taskNum)
+		return err
 	})
+	return task, err
 }
 
 // ActiveProviderQuotas returns active single-model profile pauses for status reporting.
@@ -317,10 +326,10 @@ func (s *Store) ActiveProviderQuotas(ctx context.Context, now time.Time) ([]stor
  COALESCE(json_extract(e.data, '$.quota_reason'), 'quota_limit'), e.created_at, t.resume_at, e.seq
  FROM tasks t INDEXED BY tasks_due_paused
  JOIN attempts a ON a.id = (SELECT id FROM attempts WHERE task_id=t.id ORDER BY attempt_no DESC LIMIT 1)
- JOIN events e ON e.seq = (SELECT seq FROM events WHERE attempt_id=a.id AND kind='paused_quota' AND ephemeral=0 ORDER BY seq DESC LIMIT 1)
+ JOIN events e ON e.seq = (SELECT seq FROM events WHERE attempt_id=a.id AND kind='paused' AND ephemeral=0 ORDER BY seq DESC LIMIT 1)
  LEFT JOIN step_usage u ON u.attempt_id=a.id AND u.seq=(SELECT MAX(seq) FROM step_usage WHERE attempt_id=a.id)
  AND u.step = COALESCE((SELECT f.step FROM events f WHERE f.attempt_id=a.id AND f.kind='fix_attempt_started' AND f.seq < e.seq AND NOT EXISTS (SELECT 1 FROM events c WHERE c.attempt_id=a.id AND c.kind='fix_attempt_completed' AND c.seq > f.seq AND c.seq < e.seq) ORDER BY f.seq DESC LIMIT 1), e.step)
- WHERE t.status='paused_quota' AND t.resume_at > ? AND t.reason <> ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli(), tasks.ReasonLoginRequired)
+ WHERE t.status='paused' AND t.resume_at > ? AND json_type(e.data, '$.exhausted') IS NULL`, now.UTC().UnixMilli())
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -31,15 +32,15 @@ func TestPauseQuotaFreesSlotAndReadyQuotasWithSession(t *testing.T) {
 	first := claimTestTask(t, s)
 	// Another project: a task of the paused task's own project stays queued.
 	second := submitProjectTask(t, s, tasks.Revision{ID: mustActive(t, s)}, "other")
-	if err := s.PauseQuota(ctx, first.ID, "stale", time.Now(), "", ""); !errors.Is(err, storage.ErrConflict) {
+	if err := s.PauseTask(ctx, first.ID, "stale", time.Now(), "", ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("stale attempt error = %v", err)
 	}
 	resume := time.Unix(1000, 0).UTC()
-	if err := s.PauseQuota(ctx, first.ID, first.AttemptID, resume, "sess-1", "usage limit"); err != nil {
+	if err := s.PauseTask(ctx, first.ID, first.AttemptID, resume, "sess-1", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
-	paused := assertStatus(t, s, first.ID, tasks.PausedQuota)
-	if !paused.ResumeAt.Equal(resume) || paused.SessionID != "sess-1" || paused.AttemptID != "" || paused.Reason != "usage limit" {
+	paused := assertStatus(t, s, first.ID, tasks.Paused)
+	if !paused.ResumeAt.Equal(resume) || paused.SessionID != "sess-1" || paused.AttemptID != "" || paused.Reason != tasks.PauseProviderLimit {
 		t.Fatalf("paused task = %+v", paused)
 	}
 	// The slot is free: the second task claims while the first is paused.
@@ -53,10 +54,10 @@ func TestPauseQuotaFreesSlotAndReadyQuotasWithSession(t *testing.T) {
 	if err != nil || len(due) != 1 || due[0].ID != first.ID {
 		t.Fatalf("due = %+v, %v", due, err)
 	}
-	if err := s.ReadyQuota(ctx, first.ID); err != nil {
+	if err := s.ReadyPaused(ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReadyQuota(ctx, first.ID); !errors.Is(err, storage.ErrConflict) {
+	if err := s.ReadyPaused(ctx, first.ID); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("second requeue error = %v", err)
 	}
 	if err := s.Finish(ctx, second.ID, mustAttempt(t, s, second.ID), tasks.Succeeded, "", tasks.Delivery{}); err != nil {
@@ -90,30 +91,84 @@ func mustAttempt(t *testing.T, s *Store, id string) string {
 	return task.AttemptID
 }
 
-func TestPausedTaskCancelsAndFails(t *testing.T) {
+func TestPausedTaskCancels(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
 	a := claimTestTask(t, s)
-	if err := s.PauseQuota(ctx, a.ID, a.AttemptID, time.Unix(1, 0), "", "limit"); err != nil {
+	if err := s.PauseTask(ctx, a.ID, a.AttemptID, time.Unix(1, 0), "", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Cancel(ctx, a.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, s, a.ID, tasks.Cancelled)
+}
 
-	b := claimTestTask(t, s)
-	if err := s.PauseQuota(ctx, b.ID, b.AttemptID, time.Unix(1, 0), "", "limit"); err != nil {
+func TestRepinReadiesOnlyHeldTasks(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	quota := claimTestTask(t, s)
+	if err := s.PauseTask(ctx, quota.ID, quota.AttemptID, time.Unix(1, 0), "", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FailPaused(ctx, b.ID, "policy_changed"); err != nil {
+	revision, err := s.Revision(ctx, quota.Revision)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := assertStatus(t, s, b.ID, tasks.Failed); got.Reason != "policy_changed" {
-		t.Fatalf("failed task = %+v", got)
+	submitProjectTask(t, s, revision, "other")
+	held, err := s.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := s.FailPaused(ctx, b.ID, "again"); !errors.Is(err, storage.ErrConflict) {
-		t.Fatalf("fail twice error = %v", err)
+	if err := s.Advance(ctx, held.ID, held.AttemptID, storage.StepCompletion{Evidence: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	// The store refuses a pause whose reason is unknown or whose resume time
+	// does not match the reason.
+	for _, bad := range []struct {
+		resumeAt time.Time
+		reason   string
+	}{{time.Time{}, "weekly limit"}, {time.Unix(1, 0), tasks.PauseConfigChanged}, {time.Time{}, tasks.PauseRetryWindow}} {
+		if err := s.PauseTask(ctx, held.ID, held.AttemptID, bad.resumeAt, "", bad.reason); err == nil {
+			t.Fatalf("pause %q at %v succeeded", bad.reason, bad.resumeAt)
+		}
+	}
+	if err := s.PauseTask(ctx, held.ID, held.AttemptID, time.Time{}, "fake:sess-1", tasks.PauseConfigChanged); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := s.DuePaused(ctx, time.Now()); err != nil || len(due) != 1 || due[0].ID != quota.ID {
+		t.Fatalf("due paused = %v, %v; want only the limit pause", due, err)
+	}
+	next, err := s.Publish(ctx, held.Revision, []byte(`{"next":true}`), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		id   string
+	}{
+		{"quota pause", quota.ID},
+		{"unknown task", "t_999"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := s.Repin(ctx, tt.id, next.ID); err == nil {
+				t.Fatal("repin succeeded")
+			}
+		})
+	}
+	got, err := s.Repin(ctx, held.ID, next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != tasks.Ready || got.Revision != next.ID || got.Step != 1 || got.SessionID != "fake:sess-1" || got.Reason != "" || !got.ResumeAt.IsZero() {
+		t.Fatalf("repinned task = %+v", got)
+	}
+	events, err := s.Events(ctx, held.ID, tasks.TaskRepinned)
+	if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), next.ID) {
+		t.Fatalf("repin events = %+v, %v", events, err)
+	}
+	if _, err := s.Repin(ctx, held.ID, next.ID); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("repin twice error = %v", err)
 	}
 }
 
@@ -124,7 +179,7 @@ func TestPauseQuotaHonorsCancellationRequest(t *testing.T) {
 	if err := s.Cancel(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, time.Unix(1, 0), "s", "limit"); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, time.Unix(1, 0), "s", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, s, task.ID, tasks.Cancelled)
@@ -151,10 +206,10 @@ func TestUsageKeepsUnknownDistinctFromZero(t *testing.T) {
 	if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, known); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, time.Unix(1, 0), "", "limit"); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, time.Unix(1, 0), "", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReadyQuota(ctx, task.ID); err != nil {
+	if err := s.ReadyPaused(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	second, err := s.Claim(ctx)
@@ -335,7 +390,7 @@ func TestActiveProviderQuotas(t *testing.T) {
 	ctx := t.Context()
 	task := claimTestTask(t, s)
 	deadline := time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, deadline, "", "limit", storage.QuotaNotice{Provider: "codex", Reason: "provider_limit"}); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, deadline, "", tasks.PauseProviderLimit, storage.QuotaNotice{Provider: "codex", Reason: "provider_limit"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.ActiveProviderQuotas(ctx, deadline.Add(-time.Millisecond))
@@ -346,7 +401,7 @@ func TestActiveProviderQuotas(t *testing.T) {
 	if err != nil || len(got) != 0 {
 		t.Fatalf("expired projection = %+v, %v", got, err)
 	}
-	if err := s.ReadyQuota(ctx, task.ID); err != nil {
+	if err := s.ReadyPaused(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err = s.ActiveProviderQuotas(ctx, deadline.Add(-time.Millisecond))
@@ -364,7 +419,7 @@ func TestActiveProviderQuotasLegacy(t *testing.T) {
 	if err := s.RecordStepUsage(ctx, task.ID, task.AttemptID, storage.StepUsage{Step: 0, Profile: "p", Provider: "claude", StartedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, deadline, "", "limit"); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, deadline, "", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.ActiveProviderQuotas(ctx, now)
@@ -395,7 +450,7 @@ func TestActiveProviderQuotasReduction(t *testing.T) {
 	deadline := now.Add(time.Hour)
 	pause := func(task tasks.Task, provider, reason string, until time.Time) {
 		t.Helper()
-		if err := s.PauseQuota(ctx, task.ID, task.AttemptID, until, "", "limit", storage.QuotaNotice{Provider: provider, Reason: reason}); err != nil {
+		if err := s.PauseTask(ctx, task.ID, task.AttemptID, until, "", tasks.PauseProviderLimit, storage.QuotaNotice{Provider: provider, Reason: reason}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -437,7 +492,7 @@ func TestActiveProviderQuotasLegacyFix(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO events(task_id, attempt_id, step, kind, data, created_at) SELECT task_id, id, 1, 'fix_attempt_started', '{}', ? FROM attempts WHERE closed_at IS NULL`, now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, now.Add(time.Hour), "", "limit"); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, now.Add(time.Hour), "", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.ActiveProviderQuotas(ctx, now)
@@ -455,7 +510,7 @@ func TestActiveProviderQuotasReopen(t *testing.T) {
 	task := claimTestTask(t, s)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	deadline := now.Add(time.Hour)
-	if err := s.PauseQuota(t.Context(), task.ID, task.AttemptID, deadline, "session", "limit", storage.QuotaNotice{Provider: "codex", Reason: "provider_limit"}); err != nil {
+	if err := s.PauseTask(t.Context(), task.ID, task.AttemptID, deadline, "session", tasks.PauseProviderLimit, storage.QuotaNotice{Provider: "codex", Reason: "provider_limit"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -467,7 +522,7 @@ func TestActiveProviderQuotasReopen(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	got, err := s.Get(t.Context(), task.ID)
-	if err != nil || got.Status != tasks.PausedQuota || got.SessionID != "session" || !got.ResumeAt.Equal(deadline) {
+	if err != nil || got.Status != tasks.Paused || got.SessionID != "session" || !got.ResumeAt.Equal(deadline) {
 		t.Fatalf("reopened task = %+v, %v", got, err)
 	}
 	rows, err := s.ActiveProviderQuotas(t.Context(), now)
@@ -503,10 +558,10 @@ func TestRecordContinuationCountsBudgetAcrossAttempts(t *testing.T) {
 		}
 	}
 	// A quota pause closes the attempt; the next attempt shares the budget.
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, time.Now().Add(-time.Second), "", "limit"); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, time.Now().Add(-time.Second), "", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReadyQuota(ctx, task.ID); err != nil {
+	if err := s.ReadyPaused(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	next, err := s.Claim(ctx)
@@ -599,7 +654,7 @@ func TestActiveProviderQuotasModelAttribution(t *testing.T) {
 	revision := tasks.Revision{}
 	pause := func(task tasks.Task, until time.Time, notice storage.QuotaNotice) {
 		t.Helper()
-		if err := s.PauseQuota(ctx, task.ID, task.AttemptID, until, "", "limit", notice); err != nil {
+		if err := s.PauseTask(ctx, task.ID, task.AttemptID, until, "", tasks.PauseProviderLimit, notice); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -631,11 +686,11 @@ func TestPauseQuotaWithoutResumeTimeWaitsForLogin(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
 	task := claimTestTask(t, s)
-	if err := s.PauseQuota(ctx, task.ID, task.AttemptID, time.Time{}, "sess-1", tasks.ReasonLoginRequired, storage.QuotaNotice{Provider: "claude", Reason: tasks.ReasonLoginRequired}); err != nil {
+	if err := s.PauseTask(ctx, task.ID, task.AttemptID, time.Time{}, "sess-1", tasks.PauseLoginRequired, storage.QuotaNotice{Provider: "claude", Reason: tasks.PauseLoginRequired}); err != nil {
 		t.Fatal(err)
 	}
-	paused := assertStatus(t, s, task.ID, tasks.PausedQuota)
-	if !paused.ResumeAt.IsZero() || paused.Reason != tasks.ReasonLoginRequired || paused.SessionID != "sess-1" {
+	paused := assertStatus(t, s, task.ID, tasks.Paused)
+	if !paused.ResumeAt.IsZero() || paused.Reason != tasks.PauseLoginRequired || paused.SessionID != "sess-1" {
 		t.Fatalf("paused task = %+v", paused)
 	}
 	if due, err := s.DuePaused(ctx, time.Now().AddDate(100, 0, 0)); err != nil || len(due) != 0 {
@@ -648,7 +703,7 @@ func TestPauseQuotaWithoutResumeTimeWaitsForLogin(t *testing.T) {
 	if err != nil || len(waiting) != 1 || waiting[0].ID != task.ID {
 		t.Fatalf("login paused = %+v, %v", waiting, err)
 	}
-	if err := s.ReadyQuota(ctx, task.ID); err != nil {
+	if err := s.ReadyPaused(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, s, task.ID, tasks.Ready)

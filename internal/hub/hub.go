@@ -135,10 +135,13 @@ const (
 )
 
 // Error classifies a use-case failure while preserving its original error.
+// For AuthorityConfirmation, Changes lists the changed authority and Stops
+// the unfinished tasks the publication would hold for a repin.
 type Error struct {
 	Kind    ErrorKind
 	Err     error
 	Changes []string
+	Stops   []string
 }
 
 func (e *Error) Error() string { return e.Err.Error() }
@@ -186,7 +189,15 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		changed = append(changed, workflows.RailsWidened(prior, next)...)
 		if len(changed) > 0 {
 			slices.Sort(changed)
-			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")), Changes: changed}
+			stops, err := h.stoppedTasks(ctx, next)
+			if err != nil {
+				return tasks.Revision{}, err
+			}
+			message := "authority changed in " + strings.Join(changed, ", ")
+			if len(stops) > 0 {
+				message += "; tasks " + strings.Join(stops, ", ") + " stop before their changed steps until repinned"
+			}
+			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("%s; review the manifest and apply with --yes", message), Changes: changed, Stops: stops}
 		}
 	}
 	revision, err := h.publishCatalog(ctx, expect, data, next)
@@ -197,6 +208,36 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		h.notify.signal()
 	}
 	return revision, err
+}
+
+// stoppedTasks lists the unfinished tasks that next would hold for a repin:
+// those with a step left to run whose authority differs in next.
+func (h *Hub) stoppedTasks(ctx context.Context, next workflows.Catalog) ([]string, error) {
+	list, err := h.db.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var stops []string
+	for _, task := range list {
+		if task.Status.Terminal() || task.Status == tasks.Cancelling || task.Reason == tasks.PauseConfigChanged {
+			continue
+		}
+		revision, err := h.db.Revision(ctx, task.Revision)
+		if err != nil {
+			return nil, err
+		}
+		pinned, err := h.catalog(revision)
+		if err != nil {
+			return nil, err
+		}
+		steps := pinned.Workflows[task.Workflow].Steps
+		if slices.ContainsFunc(steps[min(task.Step, len(steps)):], func(step workflows.Step) bool {
+			return !workflows.SameStepAuthority(pinned, next, task.Project, task.Workflow, step.ID)
+		}) {
+			stops = append(stops, task.ID)
+		}
+	}
+	return stops, nil
 }
 
 func dispatchIncreases(prior, next workflows.Catalog) []string {
@@ -354,7 +395,21 @@ func (h *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 	// Workspace I/O finishes first, but a changed policy still takes precedence.
 	h.policy.Lock()
 	defer h.policy.Unlock()
-	ok, err := h.policyMatches(ctx, task, subject.Policy)
+	// Each later step checks its own authority before it runs, so only a
+	// change to the gate itself supersedes the approval.
+	revision, err := h.db.Revision(ctx, task.Revision)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	pinned, err := h.catalog(revision)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	steps := pinned.Workflows[task.Workflow].Steps
+	if item.Step >= len(steps) {
+		return tasks.Approval{}, fmt.Errorf("approval %s is outside its workflow", id)
+	}
+	ok, err := h.sameStepAuthority(ctx, task, pinned, steps[item.Step].ID)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
@@ -457,6 +512,63 @@ func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 		return &Error{Kind: NoteInvalid, Err: errors.New("give a note to mark a task handled")}
 	}
 	return h.db.Handle(ctx, taskID, note)
+}
+
+// Repin moves a task held for a repin to the active revision and queues it
+// again, keeping its workspace, completed steps and provider session. The
+// active revision must still run the task's workflow on its project, with the
+// completed steps first and in the same order, and accept its inputs.
+func (h *Hub) Repin(ctx context.Context, id string) (tasks.Task, error) {
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	task, err := h.db.Get(ctx, id)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	if task.Status != tasks.Paused || task.Reason != tasks.PauseConfigChanged {
+		return tasks.Task{}, fmt.Errorf("%w: task %s is %s and not held for a repin", storage.ErrConflict, id, task.Status)
+	}
+	revision, err := h.db.Revision(ctx, task.Revision)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	pinned, err := h.catalog(revision)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	active, err := h.db.Active(ctx)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	next, err := h.catalog(active)
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	if err := continues(pinned, next, task); err != nil {
+		return tasks.Task{}, fmt.Errorf("%w: task %s cannot move to the active configuration: %w", storage.ErrConflict, id, err)
+	}
+	task, err = h.db.Repin(ctx, id, active.ID)
+	if err == nil {
+		h.notify.signal()
+	}
+	return task, err
+}
+
+// continues reports why next cannot continue task where pinned left it.
+func continues(pinned, next workflows.Catalog, task tasks.Task) error {
+	if _, ok := workflows.Authority(next, task.Project, task.Workflow); !ok {
+		return fmt.Errorf("workflow %s does not run on project %s", task.Workflow, task.Project)
+	}
+	workflow := next.Workflows[task.Workflow]
+	steps := pinned.Workflows[task.Workflow].Steps
+	done := steps[:min(task.Step, len(steps))]
+	if len(workflow.Steps) < len(done) || !slices.EqualFunc(done, workflow.Steps[:len(done)], func(a, b workflows.Step) bool { return a.ID == b.ID }) {
+		return errors.New("the steps it completed changed")
+	}
+	if _, err := workflow.ValidateInputs(task.Inputs); err != nil {
+		return fmt.Errorf("its inputs are invalid: %w", err)
+	}
+	return nil
 }
 
 // Resume lifts the durable pause on dispatch.

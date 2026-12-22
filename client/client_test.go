@@ -54,6 +54,10 @@ func TestEndpoints(t *testing.T) {
 			asAny(func(c *client.Client, ctx context.Context) ([]client.Event, error) {
 				return c.TaskEvents(ctx, "t_0001")
 			})},
+		{"repin task", http.MethodPost, "/tasks/t_0001/repin", "", task,
+			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
+				return c.RepinTask(ctx, "t_0001")
+			})},
 		{"cancel task", http.MethodPost, "/tasks/t_0001/cancel", "", `{"accepted":true}`,
 			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
 				return c.CancelTask(ctx, "t_0001")
@@ -145,12 +149,12 @@ func TestResourceIDs(t *testing.T) {
 func TestStructuredError(t *testing.T) {
 	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, `{"code":"REVISION_CONFLICT","message":"stale revision","changes":["profile/a"]}`)
+		_, _ = io.WriteString(w, `{"code":"REVISION_CONFLICT","message":"stale revision","changes":["profile/a"],"stops":["t_1"]}`)
 	}))
 	_, err := c.PublishConfig(t.Context(), client.PublishConfigRequest{Expected: "stale", Config: json.RawMessage("{}")})
 	var problem *client.APIError
 	if !errors.As(err, &problem) || problem.StatusCode != http.StatusConflict ||
-		problem.Code != "REVISION_CONFLICT" || problem.Message != "stale revision" || len(problem.Changes) != 1 || problem.Changes[0] != "profile/a" {
+		problem.Code != "REVISION_CONFLICT" || problem.Message != "stale revision" || len(problem.Changes) != 1 || problem.Changes[0] != "profile/a" || len(problem.Stops) != 1 || problem.Stops[0] != "t_1" {
 		t.Fatalf("expected structured revision conflict, got %v", err)
 	}
 	for _, want := range []*client.APIError{

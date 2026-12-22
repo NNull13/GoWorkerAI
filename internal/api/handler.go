@@ -59,6 +59,10 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 	operator("GET /tasks/{id}/report", s.handleReport)
 	operator("POST /tasks/{id}/cancel", s.handleCancel)
 	operator("POST /tasks/{id}/handle", s.handleHandle)
+	operator("POST /tasks/{id}/repin", func(w http.ResponseWriter, r *http.Request) {
+		value, err := s.hub.Repin(r.Context(), r.PathValue("id"))
+		respond(w, wireTask(value), err)
+	})
 	operator("GET /tasks/{id}/recovery", s.handleRecovery)
 	operator("POST /tasks/{id}/recovery/{action}", s.handleRecoverAction)
 	operator("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
@@ -378,7 +382,7 @@ func problem(w http.ResponseWriter, status int, code string, err error) {
 	body := client.ErrorResponse{Code: code, Message: err.Error()}
 	var failure *hub.Error
 	if code == "AUTHORITY_CONFIRMATION" && errors.As(err, &failure) {
-		body.Changes = failure.Changes
+		body.Changes, body.Stops = failure.Changes, failure.Stops
 	}
 	writeJSON(w, status, body)
 }

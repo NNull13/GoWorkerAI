@@ -55,8 +55,13 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		if item.Member != "" {
 			line += " by " + item.Member
 		}
-	case client.InboxQuota:
-		if item.ResumeAt != nil {
+	case client.InboxPaused:
+		switch {
+		case item.Reason == client.PauseConfigChanged:
+			line += "  a step's permissions changed; repin to continue with the current configuration"
+		case item.Reason == client.PauseLoginRequired:
+			line += "  log in to the provider, then resume"
+		case item.ResumeAt != nil:
 			line += "  resumes " + item.ResumeAt.Local().Format("2006-01-02 15:04")
 		}
 	}

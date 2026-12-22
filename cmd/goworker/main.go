@@ -35,7 +35,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|resubmit|list|status|inbox|next|watch|cancel|pause|handle|approvals|approve|reject|request-changes|recover|resume|usage|team|triggers|report|mcp|agent")
+		return usage("usage: goworker [--state-dir DIR] init|serve|service|doctor|config|submit|resubmit|list|status|inbox|next|watch|cancel|repin|pause|handle|approvals|approve|reject|request-changes|recover|resume|usage|team|triggers|report|mcp|agent")
 	}
 	if args[0] == "agent" {
 		return agentmcp.Run(ctx, args[1:])

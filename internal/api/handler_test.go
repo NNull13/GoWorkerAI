@@ -291,13 +291,14 @@ func TestAuthorityProblemChanges(t *testing.T) {
 		want bool
 	}{{"AUTHORITY_CONFIRMATION", true}, {"OTHER", false}} {
 		w := httptest.NewRecorder()
-		problem(w, 409, tc.code, &hub.Error{Kind: hub.AuthorityConfirmation, Err: errors.New("changed"), Changes: []string{"profile/a", "workflow/b"}})
+		problem(w, 409, tc.code, &hub.Error{Kind: hub.AuthorityConfirmation, Err: errors.New("changed"), Changes: []string{"profile/a", "workflow/b"}, Stops: []string{"t_0001"}})
 		var body map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
 		got, ok := body["changes"]
-		if ok != tc.want || (ok && !reflect.DeepEqual(got, []any{"profile/a", "workflow/b"})) {
+		stops, listed := body["stops"]
+		if ok != tc.want || listed != tc.want || (ok && (!reflect.DeepEqual(got, []any{"profile/a", "workflow/b"}) || !reflect.DeepEqual(stops, []any{"t_0001"}))) {
 			t.Fatalf("%s: %v", tc.code, body)
 		}
 	}

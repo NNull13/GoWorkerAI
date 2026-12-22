@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 )
@@ -216,5 +217,31 @@ func TestEmptyInbox(t *testing.T) {
 	}
 	if err := Run(t.Context(), Deps{}, c, []string{"inbox", "extra"}, ""); ExitStatus(err) != 2 {
 		t.Errorf("extra argument = %v, want usage error", err)
+	}
+}
+
+func TestPausedInboxItemSaysWhatResumesIt(t *testing.T) {
+	resumeAt := time.Date(2026, 12, 22, 10, 0, 0, 0, time.Local)
+	for _, tt := range []struct {
+		name   string
+		reason string
+		want   string
+	}{
+		{"configuration changed", client.PauseConfigChanged, "repin to continue with the current configuration"},
+		{"login required", client.PauseLoginRequired, "log in to the provider, then resume"},
+		{"provider limit", client.PauseProviderLimit, "resumes 2026-12-22 10:00"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			item := client.InboxItem{Kind: client.InboxPaused, TaskID: "t_1", Reason: tt.reason}
+			if tt.reason == client.PauseProviderLimit {
+				item.ResumeAt = &resumeAt
+			}
+			var out strings.Builder
+			printInboxItem(&out, item, "")
+			if !strings.Contains(out.String(), tt.want) {
+				t.Fatalf("line = %q, want %q", out.String(), tt.want)
+			}
+		})
 	}
 }

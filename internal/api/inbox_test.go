@@ -45,7 +45,7 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 	sooner := later.Add(-time.Hour)
 
 	slow := run("p1", "slow quota")
-	if err := db.PauseQuota(ctx, slow.ID, slow.AttemptID, later, "", "limit"); err != nil {
+	if err := db.PauseTask(ctx, slow.ID, slow.AttemptID, later, "", tasks.PauseProviderLimit); err != nil {
 		t.Fatal(err)
 	}
 	failed := run("p2", "broken build")
@@ -60,7 +60,15 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	soon := run("p4", "soon quota")
-	if err := db.PauseQuota(ctx, soon.ID, soon.AttemptID, sooner, "", "limit"); err != nil {
+	if err := db.PauseTask(ctx, soon.ID, soon.AttemptID, sooner, "", tasks.PauseProviderLimit); err != nil {
+		t.Fatal(err)
+	}
+	held := run("p6", "config changed")
+	if err := db.PauseTask(ctx, held.ID, held.AttemptID, time.Time{}, "", tasks.PauseConfigChanged); err != nil {
+		t.Fatal(err)
+	}
+	login := run("p7", "signed out")
+	if err := db.PauseTask(ctx, login.ID, login.AttemptID, time.Time{}, "", tasks.PauseLoginRequired); err != nil {
 		t.Fatal(err)
 	}
 	review := run("p5", "needs review")
@@ -80,13 +88,15 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 	for i, item := range inbox.Items {
 		order[i] = item.Kind + ":" + item.TaskID
 	}
-	want := []string{"approval:" + review.ID, "failure:" + failed.ID, "quota:" + soon.ID, "quota:" + slow.ID}
+	want := []string{"approval:" + review.ID, "failure:" + failed.ID, "paused:" + held.ID, "paused:" + login.ID, "paused:" + soon.ID, "paused:" + slow.ID}
 	if !slices.Equal(order, want) {
 		t.Fatalf("inbox order = %v, want %v", order, want)
 	}
 	for i, wantActions := range [][]string{
 		{"goworker approve " + review.ID, "goworker request-changes " + review.ID + " --feedback -", `goworker reject ` + review.ID + ` --reason "..."`},
 		{`goworker handle ` + failed.ID + ` --note "..."`, "goworker resubmit " + failed.ID},
+		{"goworker repin " + held.ID, "goworker cancel " + held.ID},
+		{"goworker resume"},
 		{"goworker resubmit " + soon.ID + " --cancel"},
 		{"goworker resubmit " + slow.ID + " --cancel"},
 	} {
@@ -98,7 +108,7 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 	if approval.Hash != hash || approval.ApprovalID == "" || approval.Summary != "needs review" || approval.MaxRevisions != 1 {
 		t.Errorf("approval item = %+v", approval)
 	}
-	if got := inbox.Items[2]; got.ResumeAt == nil || !got.ResumeAt.Equal(sooner) {
+	if got := inbox.Items[4]; got.ResumeAt == nil || !got.ResumeAt.Equal(sooner) {
 		t.Errorf("quota item resume_at = %v, want %v", got.ResumeAt, sooner)
 	}
 }

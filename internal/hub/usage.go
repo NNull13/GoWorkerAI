@@ -12,14 +12,11 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 const (
 	// defaultQuotaPause applies when the provider does not say when its limit lifts.
 	defaultQuotaPause = 15 * time.Minute
-	// ReasonPolicyChanged ends a paused task whose authority changed before it could resume.
-	ReasonPolicyChanged = "policy_changed"
 
 	defaultUsageDays = 7
 	maxUsageDays     = 90
@@ -140,35 +137,45 @@ func (h *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
 	}
 }
 
-// pauseQuota holds the task until the provider limit lifts. It reports false
-// if the pause could not be stored, so the caller can fail the task instead.
-func (h *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bool {
-	resumeAt := h.now().Add(defaultQuotaPause)
-	reason := "retry_window"
-	stored := cause.Error()
+// authorityError stops a task before a step whose authority in the active
+// revision differs from the task's own revision.
+type authorityError struct{ step string }
+
+func (e *authorityError) Error() string {
+	return "step " + e.step + " runs with different authority in the active configuration; repin the task to continue"
+}
+
+// pauseTask pauses the task until the provider limit lifts, or until the
+// operator logs in or repins it. It reports false if the pause could not be
+// stored, so the caller can fail the task instead.
+func (h *Hub) pauseTask(task tasks.Task, ledger *attemptLedger, cause error) bool {
+	resumeAt, reason := h.now().Add(defaultQuotaPause), tasks.PauseRetryWindow
+	notice := ledger.quota
 	var quota *agents.QuotaError
 	switch {
+	case errors.As(cause, new(*authorityError)):
+		resumeAt, reason, notice = time.Time{}, tasks.PauseConfigChanged, storage.QuotaNotice{}
 	case errors.Is(cause, agents.ErrLoginRequired):
-		// Only the operator can fix a login, so the pause has no resume time.
-		resumeAt, reason, stored = time.Time{}, tasks.ReasonLoginRequired, tasks.ReasonLoginRequired
+		resumeAt, reason = time.Time{}, tasks.PauseLoginRequired
 	case errors.As(cause, &quota) && !quota.ResumeAt.IsZero():
-		resumeAt = quota.ResumeAt
-		reason = "provider_limit"
+		resumeAt, reason = quota.ResumeAt, tasks.PauseProviderLimit
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	notice := ledger.quota
 	if notice.Reason == "" {
 		notice.Reason = reason
 	}
 	session := ledger.sessionToKeep()
-	if len(notice.Exhausted) > 0 && session == "" {
+	// A pause that waits for the operator, or for every model, keeps the
+	// session the attempt was given even if no step used it yet.
+	if (resumeAt.IsZero() || len(notice.Exhausted) > 0) && session == "" {
 		session = ledger.resume.String()
 	}
-	if err := h.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, session, stored, notice); err != nil {
-		log.Printf("pause task %s for usage limit: %v", task.ID, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := h.db.PauseTask(ctx, task.ID, task.AttemptID, resumeAt, session, reason, notice); err != nil {
+		log.Printf("pause task %s (%s): %v", task.ID, reason, err)
 		return false
 	}
+	log.Printf("task %s paused (%s): %v", task.ID, reason, cause)
 	return true
 }
 
@@ -181,16 +188,18 @@ func (h *Hub) resumeLoginPaused(ctx context.Context) error {
 		return err
 	}
 	for _, task := range waiting {
-		if err := h.resumePaused(ctx, task); err != nil {
+		if err := h.db.ReadyPaused(ctx, task.ID); err != nil {
 			log.Printf("resume task %s after login: %v", task.ID, err)
 		}
 	}
+	h.notify.signal()
 	return nil
 }
 
-// resumeQuota queues paused tasks whose limit has lifted. A task whose
-// authority changed while it waited ends failed instead of running with
-// permissions nobody reviewed.
+// resumeQuota queues paused tasks whose resume time has come. Only a provider
+// limit or retry window has one. The executor checks each step's authority
+// before it runs, so a task whose authority changed while it waited pauses
+// again for a repin instead of running with permissions nobody reviewed.
 func (h *Hub) resumeQuota(ctx context.Context) {
 	due, err := h.db.DuePaused(ctx, h.now())
 	if err != nil {
@@ -200,38 +209,14 @@ func (h *Hub) resumeQuota(ctx context.Context) {
 		return
 	}
 	for _, task := range due {
-		if err := h.resumePaused(ctx, task); err != nil && ctx.Err() == nil {
-			log.Printf("resume task %s: %v", task.ID, err)
+		if err := h.db.ReadyPaused(ctx, task.ID); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("resume task %s: %v", task.ID, err)
+			}
+			continue
 		}
-	}
-}
-
-func (h *Hub) resumePaused(ctx context.Context, task tasks.Task) error {
-	// Hold the policy lock so a publication cannot slip between check and decision.
-	h.policy.Lock()
-	defer h.policy.Unlock()
-	revision, err := h.db.Revision(ctx, task.Revision)
-	if err != nil {
-		return err
-	}
-	cfg, err := h.catalog(revision)
-	if err != nil {
-		return err
-	}
-	pinned, _ := workflows.Authority(cfg, task.Project, task.Workflow)
-	ok, err := h.policyMatches(ctx, task, pinned)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		err = h.db.FailPaused(ctx, task.ID, ReasonPolicyChanged)
-	} else {
-		err = h.db.ReadyQuota(ctx, task.ID)
-	}
-	if err == nil {
 		h.notify.signal()
 	}
-	return err
 }
 
 // UsageDay totals the attempts that started on one UTC day for one profile

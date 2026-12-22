@@ -108,6 +108,9 @@ func stubMux(rec *recorder) *http.ServeMux {
 		}
 		reply(w, 200, client.Acceptance{Accepted: true})
 	}))
+	mux.HandleFunc("POST /tasks/{id}/repin", wrap(func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, 200, client.Task{ID: "t_2", Status: client.TaskReady})
+	}))
 	mux.HandleFunc("POST /pause", wrap(func(w http.ResponseWriter, r *http.Request) {
 		rec.add(r, r.URL.RawQuery)
 		reply(w, 200, client.PauseResult{Paused: true})
@@ -264,10 +267,13 @@ func TestCancelAndResume(t *testing.T) {
 	if err := b.CancelTask(t.Context(), "t_2"); err != nil {
 		t.Fatal(err)
 	}
+	if err := b.RepinTask(t.Context(), "t_2"); err != nil {
+		t.Fatal(err)
+	}
 	if err := b.ResumeHub(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !rec.has("POST /tasks/t_2/cancel") || !rec.has("POST /resume") {
+	if !rec.has("POST /tasks/t_2/cancel") || !rec.has("POST /tasks/t_2/repin") || !rec.has("POST /resume") {
 		t.Fatalf("requests = %v", rec.reqs)
 	}
 }
@@ -708,7 +714,7 @@ func TestTaskDetailCarriesStepsAndResumeAt(t *testing.T) {
 		}
 		reply(w, http.StatusOK, client.Task{
 			ID:       r.PathValue("id"),
-			Status:   client.TaskPausedQuota,
+			Status:   client.TaskPaused,
 			Inputs:   json.RawMessage(`{}`),
 			Reason:   "codex: usage limit reached",
 			ResumeAt: &resumeAt,
