@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -102,6 +103,44 @@ func TestWriteOperatorTokenReplacesThePreviousToken(t *testing.T) {
 		t.Fatal("writeOperatorToken succeeded in a missing directory")
 	}
 }
+
+func TestRemoveOperatorToken(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		contents *string
+		wantKept bool
+	}{
+		{name: "own token removed", contents: ptr("mine\n")},
+		{name: "replaced token kept", contents: ptr("theirs\n"), wantKept: true},
+		{name: "missing file ignored"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := client.OperatorTokenPath(dir)
+			if tt.contents != nil {
+				if err := os.WriteFile(path, []byte(*tt.contents), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			removeOperatorToken(dir, "mine")
+			_, err := os.Lstat(path)
+			if tt.wantKept {
+				if err != nil {
+					t.Fatalf("token file = %v, want it kept", err)
+				}
+				return
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("token file = %v, want it absent", err)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
 
 type handlerTestTransport struct {
 	handler http.Handler

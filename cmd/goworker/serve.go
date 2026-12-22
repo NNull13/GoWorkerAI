@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -71,7 +73,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(client.OperatorTokenPath(dir))
+	defer removeOperatorToken(dir, operatorToken)
 
 	listener, err := listenControlSocket(client.SocketPath(dir))
 	if err != nil {
@@ -184,6 +186,19 @@ func writeOperatorToken(dir string) (string, error) {
 		return "", fmt.Errorf("write operator token: %w", err)
 	}
 	return token, nil
+}
+
+// removeOperatorToken deletes the token file only while it still holds token,
+// so a daemon that shuts down late never removes the token of a newer daemon.
+func removeOperatorToken(dir, token string) {
+	path := client.OperatorTokenPath(dir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if subtle.ConstantTimeCompare(bytes.TrimSpace(raw), []byte(token)) == 1 {
+		_ = os.Remove(path)
+	}
 }
 
 func listenControlSocket(socket string) (net.Listener, error) {
