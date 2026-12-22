@@ -21,7 +21,7 @@ The MVP is in progress on `develop`.
 | Codex CLI adapter | Smoke-tested | Reports commands and token usage. A fix task with the installed CLI ran through check, approval, and delivery. |
 | Antigravity adapter | macOS | Runs agy under the macOS sandbox. Checked against agy 1.6.1. |
 | Claude Code adapter | Smoke-tested | Runs steps under the profile's `access` and `network`: reviews with `Read`, `Grep`, and `Glob`, edits with `Edit` and `Write`, and commands inside Claude Code's command sandbox. |
-| Desktop | Live view of the daemon: queue, events, approvals, and operator actions | See the [macOS desktop guide](desktop/README.md). |
+| Desktop | Live view of the daemon: queue, events, approvals, and operator actions | macOS and Linux. See the [desktop guide](desktop/README.md). |
 
 ## Scope and trust model
 
@@ -173,6 +173,7 @@ Review the detected check and optional model settings before applying the manife
 The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and arm64). Windows is not supported yet.
 
 - **Release binary.** After the first release is published, download the archive for your platform and `checksums.txt` from the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases). Verify the archive with `shasum -a 256 -c checksums.txt --ignore-missing` (macOS) or `sha256sum --ignore-missing -c checksums.txt` (Linux). Extract it and move `goworker` onto your `PATH`. The binary is unsigned and not notarized, so macOS Gatekeeper quarantines a downloaded copy. Remove the attribute before the first run: `xattr -d com.apple.quarantine goworker`.
+- **Docker (Linux).** Build the image from the repository root with `docker build -t goworker:local .` and run the daemon in a container. See [Docker](docs/DOCKER.md).
 - **From source.** With Go 1.27 or later, install from a checkout of `develop`:
 
   ```sh
@@ -185,9 +186,9 @@ The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and 
 
 ### Desktop
 
-With a configuration published, the macOS app can submit work, stream the transcript, review and decide approvals, and copy the checkout command for a delivered branch. The interface is in English by default; use the EN | ES switch in the header to change it. Follow the [desktop fake smoke flow](desktop/README.md#fake-smoke-from-the-app) to submit, watch, and approve a task from the app.
+With a configuration published, the desktop app can submit work, stream the transcript, review and decide approvals, and copy the checkout command for a delivered branch. The interface is in English by default; use the EN | ES switch in the header to change it. Follow the [desktop fake smoke flow](desktop/README.md#fake-smoke-from-the-app) to submit, watch, and approve a task from the app.
 
-Releases do not include the desktop app. Build it from source as described in the [desktop guide](desktop/README.md). The resulting `.app` is unsigned and not notarized, so macOS Gatekeeper blocks the first launch. Right-click the app and choose **Open**, or remove the quarantine attribute: `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
+Releases do not include the desktop app. Build it from source on macOS or Linux as described in the [desktop guide](desktop/README.md). On macOS the resulting `.app` is unsigned and not notarized, so macOS Gatekeeper blocks the first launch. Right-click the app and choose **Open**, or remove the quarantine attribute: `xattr -dr com.apple.quarantine /path/to/GoWorkerAI.app`.
 
 ## Run as a service
 

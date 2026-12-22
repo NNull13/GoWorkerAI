@@ -84,6 +84,7 @@ async function loadWorkflows() {
     errNode.textContent = "";
     renderWorkflows();
     renderOnboarding();
+    loadTriggers();
   } catch (error) {
     errNode.hidden = false;
     errNode.textContent = errorText(error, "workflows.load_failed");
@@ -143,6 +144,7 @@ async function watchFeed() {
         renderCockpit();
         refreshTeamActivity();
         if (page.events.some((event) => event.kind === "member_assigned" || event.kind === "member_queued")) refreshTeamLoad();
+        if (activeTab === "workflows" && page.events.some((event) => event.kind.startsWith("trigger_"))) loadTriggers();
       }
       if (configPublished) {
         void checkHomeConfig(true);

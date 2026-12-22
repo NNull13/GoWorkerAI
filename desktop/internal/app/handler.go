@@ -108,6 +108,10 @@ type backend interface {
 	Usage(context.Context, int) (client.UsageReport, error)
 	Providers(context.Context) (client.ProviderReport, error)
 	Team(context.Context) (teamView, error)
+	Triggers(context.Context) ([]triggerView, error)
+	SetTriggerPaused(ctx context.Context, id string, paused bool) error
+	FireTrigger(ctx context.Context, id string) (task, error)
+	TaskReport(context.Context, string) (client.TaskReport, error)
 }
 
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
@@ -190,6 +194,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		detail, err := data.Approval(r.Context(), r.PathValue("id"))
 		writeResult(w, detail, err)
 	})
+	mux.HandleFunc("GET /tasks/{id}/report", func(w http.ResponseWriter, r *http.Request) {
+		report, err := data.TaskReport(r.Context(), r.PathValue("id"))
+		writeResult(w, report, err)
+	})
 	mux.HandleFunc("GET /tasks/{id}/check", func(w http.ResponseWriter, r *http.Request) {
 		check, err := data.TaskCheck(r.Context(), r.PathValue("id"))
 		writeResult(w, check, err)
@@ -246,6 +254,22 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	mux.HandleFunc("GET /team", func(w http.ResponseWriter, r *http.Request) {
 		view, err := data.Team(r.Context())
 		writeResult(w, view, err)
+	})
+	mux.HandleFunc("GET /triggers", func(w http.ResponseWriter, r *http.Request) {
+		list, err := data.Triggers(r.Context())
+		writeResult(w, list, err)
+	})
+	mux.HandleFunc("POST /triggers/{id}/pause", func(w http.ResponseWriter, r *http.Request) {
+		err := data.SetTriggerPaused(r.Context(), r.PathValue("id"), true)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /triggers/{id}/resume", func(w http.ResponseWriter, r *http.Request) {
+		err := data.SetTriggerPaused(r.Context(), r.PathValue("id"), false)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /triggers/{id}/fire", func(w http.ResponseWriter, r *http.Request) {
+		t, err := data.FireTrigger(r.Context(), r.PathValue("id"))
+		writeResult(w, t, err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		err := data.CancelTask(r.Context(), r.PathValue("id"))

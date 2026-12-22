@@ -284,6 +284,7 @@ function renderTask(task, approval) {
     : task.step >= progress.length ? t("task.progress_done", { total: progress.length })
     : t("task.progress", { n: task.step + 1, total: progress.length, kind: taskStepLabel(progress[task.step]) });
   appendField(meta, t("task.step"), stepText);
+  appendField(meta, t("task.started_by"), taskOriginNode(task));
   const family = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id);
   if (task.parent_id) {
     appendField(meta, t("task.launched_by"), family.parent ? taskLinkButton(family.parent) : element("code", "", task.parent_id));
@@ -368,6 +369,7 @@ function renderTask(task, approval) {
       void loadFailedStep(task.id, output);
     }
   }
+  syncTaskReport(task);
   if (shownTaskId !== task.id) {
     shownTaskId = task.id;
     appendEvents(taskEvents.get(task.id) ?? [], true);
