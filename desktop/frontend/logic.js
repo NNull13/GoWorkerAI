@@ -1559,116 +1559,188 @@
     return null;
   }
 
-  function cleanProjectRoot(raw) {
-    if (typeof raw !== "string") return "";
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.includes("\0") || !trimmed.startsWith("/")) return "";
-    const collapsed = trimmed.replace(/\/+/g, "/");
-    const cleaned = collapsed.length > 1 && collapsed.endsWith("/") ? collapsed.slice(0, -1) : collapsed;
-    return cleaned === "/" ? "" : cleaned;
-  }
-
-  function isAbsoluteProjectPath(raw) {
-    return Boolean(cleanProjectRoot(raw));
-  }
-
   function isValidManifestId(value) {
     return typeof value === "string" && manifestIdRegex.test(value);
   }
 
-  function projectIdFromPath(raw) {
-    const cleaned = cleanProjectRoot(raw) || String(raw ?? "").trim().replace(/\/+$/, "");
-    const base = cleaned.split("/").filter(Boolean).at(-1) ?? "";
-    let id = base.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[-_.]+|[-_.]+$/g, "");
-    if (!id) return "project";
-    if ((id[0] >= "0" && id[0] <= "9") || yamlReservedWords.has(id.toLowerCase())) {
-      id = `project-${id}`;
-    }
-    if (id.length > 64) {
-      id = id.slice(0, 64).replace(/[-_.]+$/, "") || "project";
-    }
-    return id;
+  // ---- First run ---------------------------------------------------------------
+
+  const AGENT_PROVIDERS = ["codex", "claude", "antigravity"];
+  const SIMULATED_PROVIDER = "fake";
+
+  // providerChoices reads GET /providers into one row per agent CLI, in a fixed
+  // order. "unchecked" is an installed CLI whose sign-in could not be checked.
+  function providerChoices(report) {
+    return AGENT_PROVIDERS.map((id) => {
+      const row = (report?.providers ?? []).find((provider) => provider.id === id);
+      let state = "missing";
+      if (row?.installed) {
+        state = { signed_in: "ready", signed_out: "signed_out" }[row.auth] ?? "unchecked";
+      }
+      return { id, state, loginCommand: state === "signed_out" ? row.login_command ?? "" : "" };
+    });
   }
 
-  function starterManifest(choice) {
-    if (!choice || typeof choice !== "object" || Array.isArray(choice)) {
-      throw new Error("choice must be an object");
-    }
-    const rawRoot = choice.projectRoot ?? choice.root ?? choice.path ?? "";
-    const root = cleanProjectRoot(rawRoot);
-    if (!root) {
-      throw new Error("project folder must be an absolute path");
-    }
+  // usableProviders lists the CLIs a member can use, checked sign-ins first.
+  function usableProviders(choices) {
+    return ["ready", "unchecked"].flatMap((state) => choices.filter((choice) => choice.state === state).map((choice) => choice.id));
+  }
 
-    const rawName = choice.projectName ?? choice.project ?? choice.name;
-    const projectId = rawName !== undefined && rawName !== null && String(rawName).trim() !== ""
-      ? String(rawName).trim()
-      : projectIdFromPath(root);
-    if (!isValidManifestId(projectId)) {
-      throw new Error(`invalid project name "${projectId}"`);
-    }
+  // coordinatorProviders are the CLIs that can launch tasks while read-only.
+  // Antigravity runs no commands without write access, so it cannot.
+  function coordinatorProviders(choices) {
+    return usableProviders(choices).filter((id) => id !== "antigravity");
+  }
 
-    const rawAdapter = typeof (choice.adapter ?? choice.provider) === "string"
-      ? String(choice.adapter ?? choice.provider).trim()
-      : "";
-    const rawMode = typeof choice.mode === "string" ? choice.mode.trim() : "";
-    let adapter = rawAdapter || (rawMode === "cli" ? "codex" : "fake");
-    if (adapter === "simulated") adapter = "fake";
-    if (!["fake", "codex", "claude", "antigravity"].includes(adapter)) {
+  // proposeTeam puts the reviewer on a second provider when there is one, the
+  // coordinator with the reviewer, and keeps the picks the user made that are
+  // still usable.
+  function proposeTeam(choices, picked = {}) {
+    const usable = usableProviders(choices);
+    const allowed = (id) => id === SIMULATED_PROVIDER || usable.includes(id);
+    const implementer = allowed(picked.implementer) ? picked.implementer : usable[0] ?? SIMULATED_PROVIDER;
+    const reviewer = allowed(picked.reviewer)
+      ? picked.reviewer
+      : usable.find((id) => id !== implementer) ?? usable[0] ?? SIMULATED_PROVIDER;
+    const coordinating = coordinatorProviders(choices);
+    let coordinator = coordinating.includes(reviewer) ? reviewer : coordinating[0] ?? SIMULATED_PROVIDER;
+    if (reviewer === SIMULATED_PROVIDER) coordinator = SIMULATED_PROVIDER;
+    if (picked.coordinator === SIMULATED_PROVIDER || coordinating.includes(picked.coordinator)) coordinator = picked.coordinator;
+    return { implementer, reviewer, coordinator };
+  }
+
+  // checkArgv turns the test command field into an argv, or null when it is
+  // empty. A command that needs a shell runs through sh.
+  function checkArgv(text, detected) {
+    const command = String(text ?? "").trim();
+    if (!command) return null;
+    if (detected && command === detected.join(" ")) return detected;
+    const plain = /^[A-Za-z0-9_./:@%+,=-]+( +[A-Za-z0-9_./:@%+,=-]+)*$/.test(command)
+      && !command.split(" ")[0].includes("=");
+    return plain ? command.split(/ +/) : ["sh", "-c", command];
+  }
+
+  function starterProfile(adapter, access) {
+    if (![...AGENT_PROVIDERS, SIMULATED_PROVIDER].includes(adapter)) {
       throw new Error(`unsupported adapter "${adapter}"`);
     }
+    const simulated = adapter === SIMULATED_PROVIDER;
+    return {
+      adapter,
+      instructions: simulated ? "Simulated run for trying GoWorkerAI." : "Work only inside the assigned workspace. Keep changes minimal.",
+      isolation: "none",
+      timeout: simulated ? "5m" : "20m",
+      access,
+      // Antigravity cannot turn its web search off, so it refuses network false.
+      network: adapter === "antigravity",
+    };
+  }
 
-    const checkArgv = Array.isArray(choice.checkArgv) && choice.checkArgv.length > 0
-      ? choice.checkArgv.map((arg) => String(arg))
-      : ["true"];
+  // bigGoalWorkflow splits a goal into implement tasks and follows them.
+  function bigGoalWorkflow(project) {
+    return {
+      projects: [project],
+      inputs: { goal: { type: "string", required: true, max_bytes: 8000 } },
+      steps: [{
+        id: "coordinate",
+        type: "agent",
+        role: "Coordinator",
+        prompt: "Reach the goal by launching implement tasks. Split it only when that helps: one focused change is one task. "
+          + "Write each task so it stands alone, because whoever does it sees nothing else. Launch with the task.submit tool: "
+          + `goworker agent call task.submit --json '{"workflow":"implement","inputs":{"task":"...","summary":"..."}}'. `
+          + "Never approve or reject anything, and do not edit files. Return next wait while tasks are open. "
+          + "When the goal is met or cannot be, return next done with a short summary of what was done and what is left.",
+        wake: { on: ["child_finished", "child_failed", "out_of_scope", "approval_decided"], batch: "2m", max_wakes: 12 },
+        output: {
+          fields: [
+            { name: "next", type: "string", required: true, max_bytes: 8, enum: ["wait", "done"] },
+            { name: "notes", type: "string", max_bytes: 8000 },
+            { name: "summary", type: "string", max_bytes: 4000 },
+          ],
+        },
+      }],
+    };
+  }
 
+  // isBigGoalWorkflow tells the workflow the first run created from one the
+  // user wrote under the same name.
+  function isBigGoalWorkflow(id, workflow) {
+    return id === "big-goal" && String(workflow?.steps?.[0]?.role ?? "") === "Coordinator";
+  }
+
+  // starterManifest is the first published configuration: one project, a team
+  // of an implementer, a reviewer and a coordinator, the implement workflow and,
+  // unless the coordinator is simulated, the big-goal one. Without a check
+  // command implement has no check step.
+  function starterManifest({ root, name, check, implementer, reviewer, coordinator }) {
+    if (!isValidManifestId(name)) {
+      throw new Error(`invalid project name "${name}"`);
+    }
+    const project = { root };
+    const implement = {
+      id: "implement",
+      type: "agent",
+      role: "Implementer",
+      prompt: "Do the task with the smallest correct change. Say which files you changed.",
+    };
+    if (check) {
+      project.check = { argv: check, timeout: "10m" };
+      implement.check = true;
+      implement.max_fix_attempts = 2;
+    }
+    // The simulated agent edits no files.
+    if (implementer === SIMULATED_PROVIDER) implement.allow_empty = true;
+    if (coordinator === "antigravity") {
+      throw new Error("antigravity cannot coordinate");
+    }
     const manifest = {
       apiVersion: "goworker/v1",
-    };
-    if (choice.language === "en" || choice.language === "es") {
-      manifest.language = choice.language;
-    }
-    manifest.projects = {
-      [projectId]: {
-        root,
-        check: {
-          argv: checkArgv,
-          timeout: "5m",
+      projects: { [name]: project },
+      tools: [{ name: "task.submit", kind: "hub", workflows: ["implement"], max_children: 3 }],
+      profiles: {
+        coordinator: { ...starterProfile(coordinator, "read_only"), tools: ["task.submit"] },
+        implementer: starterProfile(implementer, "edit_and_run"),
+        reviewer: starterProfile(reviewer, "read_only"),
+      },
+      team: {
+        coordinator: { profile: "coordinator", role: "Coordinator", description: "Splits big goals into tasks and follows them." },
+        implementer: { profile: "implementer", role: "Implementer", description: "Makes the change for each task." },
+        reviewer: { profile: "reviewer", role: "Reviewer", description: "Reads the change and reports problems." },
+      },
+      workflows: {
+        implement: {
+          projects: [name],
+          inputs: {
+            task: { type: "string", required: true, max_bytes: 8000 },
+            summary: { type: "string", max_bytes: 200 },
+          },
+          steps: [
+            implement,
+            {
+              id: "review",
+              type: "agent",
+              role: "Reviewer",
+              prompt: "Review the change made for the task. Do not edit files. `git diff HEAD` leaves out new files, "
+                + "so also find and read the untracked ones. Set verdict to changes only for problems that must be fixed, "
+                + "and list them in findings. Set needs_human to true when a person should decide, and say why in risk_reasons.",
+              output: {
+                fields: [
+                  { name: "verdict", type: "string", required: true, max_bytes: 10, enum: ["approve", "changes"] },
+                  { name: "findings", type: "string", max_bytes: 4000 },
+                  { name: "needs_human", type: "boolean" },
+                  { name: "risk_reasons", type: "string", max_bytes: 1000 },
+                ],
+              },
+              rework: { step: "implement", when: { field: "verdict", equals: "changes" }, max_rounds: 2 },
+            },
+            { id: "approval", type: "approval", of: ["implement", "review"], revise: "implement", judge: "review" },
+          ],
         },
       },
+      approvals: { timeout: "24h" },
     };
-    manifest.profiles = {
-      dev: {
-        adapter,
-        instructions: adapter === "fake"
-          ? "Simulated run for trying GoWorkerAI."
-          : "Work only inside the assigned workspace. Keep changes minimal.",
-        isolation: "none",
-        timeout: adapter === "fake" ? "5m" : "20m",
-        access: adapter === "fake" ? "edit" : "edit_and_run",
-        network: adapter === "antigravity",
-      },
-    };
-    manifest.team = {
-      dev: {
-        profile: "dev",
-        role: "Engineer",
-        description: adapter === "fake"
-          ? "Simulated teammate for trying workflows without spending tokens."
-          : "Implements changes inside the project workspace.",
-      },
-    };
-    const tpl = workflowTemplate("fix-issue", manifest);
-    manifest.workflows = {
-      "fix-issue": {
-        projects: tpl.projects,
-        inputs: tpl.inputs,
-        steps: tpl.steps,
-      },
-    };
-    manifest.approvals = {
-      timeout: "24h",
-    };
+    // The simulated agent launches no tasks.
+    if (coordinator !== SIMULATED_PROVIDER) manifest.workflows["big-goal"] = bigGoalWorkflow(name);
     return manifest;
   }
 
@@ -2523,7 +2595,7 @@
     return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim();
   }
 
-  const BRIEF_KEYS = ["brief", "request", "issue", "summary", "description", "task", "prompt", "goal"];
+  const BRIEF_KEYS = ["brief", "request", "issue", "task", "summary", "description", "prompt", "goal"];
 
   // inputLabel turns an input key such as board_id into "Board id" when the catalog has no name for it.
   function inputLabel(key) {
@@ -2696,9 +2768,13 @@
     inputKindFromSchema,
     applyWorkflowEdit,
     workflowFieldForPath,
-    isAbsoluteProjectPath,
     isValidManifestId,
-    projectIdFromPath,
+    providerChoices,
+    usableProviders,
+    coordinatorProviders,
+    isBigGoalWorkflow,
+    proposeTeam,
+    checkArgv,
     starterManifest,
     notifyPrefs,
   };

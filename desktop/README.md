@@ -101,12 +101,15 @@ On macOS, notifications need an application bundle with an identifier and your p
 
 ## First run
 
-When no active configuration is published (`GET /config` returns `null`), the window displays a two-step onboarding card:
+When no active configuration is published (`GET /config` returns `null`), the window shows a two-step card:
 
-1. **Project folder** — enter the absolute path to a local Git repository and a short project name.
-2. **Starter mode** — choose **Try it free with the simulated agent** (`fake` profile, zero tokens and no installed CLI) or **Use an installed CLI** (`codex`, `claude`, or `antigravity`).
+1. **Your project.** Choose the folder with the system dialog or type its full path. It must be in a Git repository with at least one commit; a subfolder resolves to the repository root. The app fills in the test command it detects (`go.mod`, `package.json`, `pyproject.toml`, `pytest.ini`, or `Cargo.toml`, like `goworker init`), which you can change or clear. A command that needs a shell, such as one with `&&` or quotes, runs through `sh -c`. The project name is under **Advanced**.
+2. **Your team.** Codex, Claude Code, and Antigravity are listed as ready, installed but signed out (with the sign-in command), or not installed; **Check again** repeats the check. A CLI whose sign-in cannot be checked counts as usable. The proposed team is an implementer (edits files and runs commands) on the first ready provider, a read-only reviewer on a second one or on the same one, and a read-only coordinator with the reviewer. You can change each, including to the simulated agent, which changes nothing and is the default when no CLI is usable. Antigravity is not offered as coordinator, because without write access it runs no commands and so cannot launch tasks.
 
-Publishing creates an initial configuration with `expected: "none"` containing the project, one `dev` profile and team member, and the `fix-issue` workflow so you can submit your first task immediately.
+**Start** publishes with `expected: "none"`: the project, one profile and team member per role (without a model, so each CLI uses its default), the `task.submit` hub tool limited to `implement` and three tasks, and two workflows. It then opens **New task** on `implement`.
+
+- `implement` runs the implementer, the test command (with up to two repair attempts, and no check step when there is no command), the reviewer (which can send the work back for two rounds), and an approval under the default risk policy. Without a test command every task waits for your approval.
+- `big-goal` (shown as **Split a big goal**) has the coordinator turn a goal into `implement` tasks and [wake](../docs/CONFIGURATION.md#coordinator-wakes) as they report until the goal is done. It approves nothing and has no approval step of its own. It is left out when the coordinator is the simulated agent, which launches nothing. Later, **New task** opens in **Ask the team**, which sends to this workflow; **Advanced** chooses `implement`.
 
 ## Team
 
@@ -143,6 +146,9 @@ After the configuration is published, the app handles submission, monitoring, an
 
 Wails handles these routes inside its webview asset handler. The backend uses the daemon’s Unix socket and reads recorded evidence from the task’s local artifacts.
 
+- `POST /project/choose` opens the native folder dialog and returns `{path}`, empty when cancelled.
+- `POST /project/inspect` (`{path}`) returns `{root, name, subfolder, check: {argv, detected}}` for the Git repository containing an absolute path, or a `PROJECT_*` error code.
+- `GET /providers` returns the daemon’s [provider report](../docs/API.md#provider-connections); `?refresh=1` repeats the connection checks.
 - `GET /snapshot.json` returns tasks, pending approvals, hub status, and workflow input schemas.
 - `GET /api/feed?after=SEQ` returns audit events after the given sequence. A single background loop reads the daemon feed with a 25-second wait and resumes from the last received sequence after a disconnect. It retries after 1 second, doubling up to 10 seconds. Older cursors can replay from the durable feed. Transcript observations update the view directly, and task, approval, hub, or configuration changes refresh the snapshot.
 - `POST /notifications/settings` (`{lang, approval, failure, pause, mission}`) tells the backend which notifications to show and in which language.

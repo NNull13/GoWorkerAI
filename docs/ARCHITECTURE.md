@@ -13,6 +13,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/eval` | Offline and daemon-backed evaluation runner for workflow cases. |
 | `internal/agentmcp` | Agent HTTP client and stdio JSON-RPC/MCP server for in-task tool calls. |
 | `client` | Typed Go client for the Unix control socket and the source of its JSON request and response types. |
+| `client/repository` | Git root, project name, and check command detection for a local repository, shared by `goworker init` and the desktop first run. |
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
@@ -47,7 +48,7 @@ For imports between GoWorkerAI packages, apply these rules to production code.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.
 5. Application packages (`internal/hub`, `internal/api`, `internal/cli`, `internal/eval`, and `internal/agentmcp`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` may also import the hub.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.
-7. The public `client` may import only the Go standard library.
+7. The public `client` and its subpackages may import only the Go standard library.
 8. The composition root (`cmd/goworker`) may import any package.
 
 Shared test helpers under a capability's nested `internal/` directory may import their parent capability, domain packages, and `internal/clitest`, which writes the scripts that stand in for provider CLIs in tests. The desktop module uses the public client and cannot import core `internal/` packages.

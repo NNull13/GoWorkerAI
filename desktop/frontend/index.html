@@ -64,30 +64,43 @@
             <div>
               <p id="onboarding-kicker" class="task-kicker"></p>
               <h2 id="onboarding-title" data-i18n="onboarding.title">Set up your first project</h2>
-              <p class="team-subtitle" data-i18n="onboarding.subtitle">Point GoWorkerAI at a local Git repository and publish a starter workflow with human review.</p>
+              <p class="team-subtitle" data-i18n="onboarding.subtitle">Pick a project and a team. You can change both later.</p>
             </div>
             <div class="onboarding-pills" aria-hidden="true">
-              <span id="onboarding-pill-1" class="onboarding-pill is-active" data-i18n="onboarding.step1_pill">1. Project folder</span>
+              <span id="onboarding-pill-1" class="onboarding-pill is-active" data-i18n="onboarding.step1_pill">1. Your project</span>
               <span class="mini-step-arrow">→</span>
-              <span id="onboarding-pill-2" class="onboarding-pill" data-i18n="onboarding.step2_pill">2. Starter agent</span>
+              <span id="onboarding-pill-2" class="onboarding-pill" data-i18n="onboarding.step2_pill">2. Your team</span>
             </div>
           </div>
 
           <form id="onboarding-form" class="onboarding-form" novalidate>
             <div id="onboarding-step-1" class="onboarding-step">
-              <div class="onboarding-fields">
-                <div class="form-field">
-                  <label for="onboarding-project-root"><span data-i18n="onboarding.root_label">Project folder</span></label>
+              <div class="form-field">
+                <label for="onboarding-project-root"><span data-i18n="onboarding.root_label">Project folder</span></label>
+                <div class="onboarding-folder">
+                  <button type="button" id="onboarding-choose" class="action-button" data-i18n="onboarding.choose">Choose folder…</button>
                   <input id="onboarding-project-root" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
-                  <small data-i18n="onboarding.root_hint">Full path starting with / to a local Git repository with at least one commit.</small>
-                  <p id="error-onboarding-root" class="field-error" role="alert" hidden></p>
                 </div>
+                <small data-i18n="onboarding.root_hint">A local Git repository with at least one commit. Choose it or type its full path.</small>
+                <p id="error-onboarding-root" class="field-error" role="alert" hidden></p>
+              </div>
+              <div id="onboarding-found" class="onboarding-found" hidden>
+                <p id="onboarding-repository" class="onboarding-summary" role="status"></p>
                 <div class="form-field">
-                  <label for="onboarding-project-name"><span data-i18n="onboarding.name_label">Project name</span></label>
-                  <input id="onboarding-project-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.name_placeholder">
-                  <small data-i18n="onboarding.name_hint">Short ID using letters, numbers, or hyphens.</small>
-                  <p id="error-onboarding-name" class="field-error" role="alert" hidden></p>
+                  <label for="onboarding-check"><span data-i18n="onboarding.check_label">Test command</span></label>
+                  <input id="onboarding-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-check-hint">
+                  <small id="onboarding-check-hint"></small>
+                  <p id="error-onboarding-check" class="field-error" role="alert" hidden></p>
                 </div>
+                <details id="onboarding-advanced" class="drawer-advanced">
+                  <summary data-i18n="onboarding.advanced">Advanced</summary>
+                  <div class="form-field">
+                    <label for="onboarding-project-name"><span data-i18n="onboarding.name_label">Project name</span></label>
+                    <input id="onboarding-project-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false">
+                    <small data-i18n="onboarding.name_hint">Short ID using letters, numbers, or hyphens.</small>
+                    <p id="error-onboarding-name" class="field-error" role="alert" hidden></p>
+                  </div>
+                </details>
               </div>
               <div class="onboarding-actions">
                 <button type="button" id="onboarding-next" class="action-button action-primary" data-i18n="onboarding.continue">Continue</button>
@@ -95,52 +108,35 @@
             </div>
 
             <div id="onboarding-step-2" class="onboarding-step" hidden>
-              <p id="onboarding-project-summary" class="onboarding-summary mono"></p>
-              <fieldset id="onboarding-mode-group" class="drawer-fieldset">
-                <legend data-i18n="onboarding.mode_legend">How would you like to start?</legend>
-                <div class="permission-stack">
-                  <label class="permission-card is-selected">
-                    <input type="radio" name="onboarding_mode" value="fake" checked>
-                    <span class="permission-card-copy">
-                      <span class="permission-card-title" data-i18n="onboarding.mode.fake_title">Try it free with the simulated agent</span>
-                      <small class="permission-card-desc" data-i18n="onboarding.mode.fake_desc">Runs locally with zero tokens, zero cost, and no installed CLI — great for trying tasks and approvals.</small>
-                    </span>
-                  </label>
-                  <label class="permission-card">
-                    <input type="radio" name="onboarding_mode" value="cli">
-                    <span class="permission-card-copy">
-                      <span class="permission-card-title" data-i18n="onboarding.mode.cli_title">Use an installed CLI</span>
-                      <small class="permission-card-desc" data-i18n="onboarding.mode.cli_desc">Run real coding tasks with an agent CLI already installed and signed in on this computer.</small>
-                    </span>
-                  </label>
+              <p id="onboarding-project-summary" class="onboarding-summary"></p>
+              <section aria-labelledby="onboarding-providers-heading" class="onboarding-block">
+                <h3 id="onboarding-providers-heading" data-i18n="onboarding.providers_heading">Agent tools on this computer</h3>
+                <ul id="onboarding-providers" class="onboarding-providers" aria-live="polite"></ul>
+                <button type="button" id="onboarding-refresh" class="action-button" data-i18n="onboarding.refresh">Check again</button>
+              </section>
+              <fieldset id="onboarding-team" class="drawer-fieldset">
+                <legend data-i18n="onboarding.team_legend">Your team</legend>
+                <div class="onboarding-member">
+                  <label for="onboarding-implementer" data-i18n="onboarding.role.implementer">Implementer</label>
+                  <select id="onboarding-implementer" aria-describedby="onboarding-implementer-desc"></select>
+                  <small id="onboarding-implementer-desc" data-i18n="onboarding.role.implementer_desc">Writes the code and runs commands in an isolated copy of your project.</small>
+                </div>
+                <div class="onboarding-member">
+                  <label for="onboarding-reviewer" data-i18n="onboarding.role.reviewer">Reviewer</label>
+                  <select id="onboarding-reviewer" aria-describedby="onboarding-reviewer-desc"></select>
+                  <small id="onboarding-reviewer-desc" data-i18n="onboarding.role.reviewer_desc">Reads the change and reports problems. Never edits files.</small>
+                </div>
+                <div class="onboarding-member">
+                  <label for="onboarding-coordinator" data-i18n="onboarding.role.coordinator">Coordinator</label>
+                  <select id="onboarding-coordinator" aria-describedby="onboarding-coordinator-desc"></select>
+                  <small id="onboarding-coordinator-desc"></small>
                 </div>
               </fieldset>
-
-              <fieldset id="onboarding-cli-group" class="drawer-fieldset" hidden>
-                <legend data-i18n="onboarding.cli_legend">Choose your installed CLI</legend>
-                <div class="onboarding-cli-grid">
-                  <label class="provider-card is-selected">
-                    <input type="radio" name="onboarding_cli" value="codex" checked>
-                    <span class="provider-card-title" data-i18n="team.provider.codex">Codex</span>
-                    <small class="provider-card-desc" data-i18n="team.provider.codex_desc">OpenAI coding CLI</small>
-                  </label>
-                  <label class="provider-card">
-                    <input type="radio" name="onboarding_cli" value="claude">
-                    <span class="provider-card-title" data-i18n="team.provider.claude">Claude Code</span>
-                    <small class="provider-card-desc" data-i18n="team.provider.claude_desc">Anthropic coding CLI</small>
-                  </label>
-                  <label class="provider-card">
-                    <input type="radio" name="onboarding_cli" value="antigravity">
-                    <span class="provider-card-title" data-i18n="team.provider.antigravity">Antigravity</span>
-                    <small class="provider-card-desc" data-i18n="team.provider.antigravity_desc">Sandboxed macOS CLI</small>
-                  </label>
-                </div>
-              </fieldset>
-
+              <p id="onboarding-trial" class="drawer-banner tone-amber" role="status" hidden></p>
               <p id="onboarding-error" class="drawer-banner tone-red" role="alert" hidden></p>
               <div class="onboarding-actions">
                 <button type="button" id="onboarding-back" class="action-button" data-i18n="onboarding.back">Back</button>
-                <button type="submit" id="onboarding-publish" class="action-button action-primary" data-i18n="onboarding.publish">Publish starter setup</button>
+                <button type="submit" id="onboarding-publish" class="action-button action-primary" data-i18n="onboarding.publish">Start</button>
               </div>
             </div>
           </form>
@@ -660,9 +656,10 @@
           </form>
           <form id="submit-form" hidden>
             <div class="submit-selectors">
-              <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow"></select></label>
+              <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow" aria-describedby="submit-workflow-hint"></select></label>
               <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
             </div>
+            <p id="submit-workflow-hint" class="cockpit-note" hidden></p>
             <details class="advanced"><summary data-i18n="new.advanced">Advanced options</summary><label class="form-field"><span data-i18n="new.request">Request ID (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label></details>
             <div id="submit-inputs" class="submit-fields"></div>
             <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button" data-i18n="submit.button">Submit task</button><p id="submit-feedback" role="status"></p></div>

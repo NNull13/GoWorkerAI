@@ -142,8 +142,8 @@ func (b *ClientBackend) Usage(ctx context.Context, days int) (client.UsageReport
 }
 
 // Providers returns the cached provider checks and active quota pauses; it never forces a probe.
-func (b *ClientBackend) Providers(ctx context.Context) (client.ProviderReport, error) {
-	report, err := b.api.Providers(ctx, false)
+func (b *ClientBackend) Providers(ctx context.Context, refresh bool) (client.ProviderReport, error) {
+	report, err := b.api.Providers(ctx, refresh)
 	return report, b.mapError(err)
 }
 

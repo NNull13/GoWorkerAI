@@ -4,6 +4,11 @@ function randomKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+// workflowName shows the big-goal workflow of the first run in plain words.
+function workflowName(id, workflow) {
+  return GoWorkerLogic.isBigGoalWorkflow(id, workflow) ? t("workflow.name.big_goal") : id;
+}
+
 // "Ask the team" sends one brief to the coordinator flow; "Advanced" is the explicit workflow form.
 let submitMode = "ask";
 let askTarget = null;
@@ -21,7 +26,7 @@ function renderSubmitForm(snapshot) {
   const idempotency = $("submit-key");
   const ids = Object.keys(workflows).sort();
   const previous = workflow.value;
-  workflow.replaceChildren(...ids.map((id) => option(id)));
+  workflow.replaceChildren(...ids.map((id) => option(id, workflowName(id, workflows[id]))));
   if (ids.includes(previous)) workflow.value = previous;
   $("submit-empty").hidden = ids.length > 0;
   applySubmitMode();
@@ -31,6 +36,9 @@ function renderSubmitForm(snapshot) {
   let fields = [];
   function renderFields() {
     const selected = workflows[workflow.value];
+    const hint = $("submit-workflow-hint");
+    hint.hidden = !GoWorkerLogic.isBigGoalWorkflow(workflow.value, selected);
+    hint.textContent = hint.hidden ? "" : t("workflow.hint.big_goal");
     const previousProject = project.value;
     project.replaceChildren(...selected.projects.map((id) => option(id)));
     if (selected.projects.includes(previousProject)) project.value = previousProject;
@@ -48,6 +56,7 @@ function renderSubmitForm(snapshot) {
         control.rows = 2;
       }
       control.required = schema.required;
+      control.dataset.input = name;
       const shown = inputLabelText(name);
       const labelText = element("span", "", schema.required ? t("submit.field_required", { name: shown }) : shown);
       const fieldLabel = element("label", "form-field");
@@ -129,7 +138,9 @@ function renderAskForm() {
   const previous = project.value;
   project.replaceChildren(...flow.projects.map((id) => option(id)));
   if (flow.projects.includes(previous)) project.value = previous;
-  $("ask-routing").textContent = t("ask.routing", { workflow: target.workflow });
+  $("ask-routing").textContent = GoWorkerLogic.isBigGoalWorkflow(target.workflow, flow)
+    ? t("workflow.hint.big_goal")
+    : t("ask.routing", { workflow: target.workflow });
   $("ask-form").onsubmit = submitAsk;
   if (!askKey) askKey = randomKey();
   applySubmitMode();
@@ -176,12 +187,18 @@ function setSubmitMode(mode) {
 }
 
 // New task opens in "Ask the team" when the config has a coordinator flow, otherwise in Advanced.
-async function openNewTask() {
+// A named workflow opens in Advanced with that workflow selected.
+async function openNewTask(workflowId) {
   const dialog = $("new-task-dialog");
   if (!dialog.open) dialog.showModal();
   if (!currentMembers) await loadRoster();
-  submitMode = "ask";
+  submitMode = workflowId ? "advanced" : "ask";
   refreshAskTarget();
+  const workflow = $("submit-workflow");
+  if (workflowId && workflow.value !== workflowId) {
+    workflow.value = workflowId;
+    workflow.onchange?.();
+  }
   if (!$("ask-form").hidden) $("ask-brief").focus();
 }
 

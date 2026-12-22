@@ -120,7 +120,7 @@ type backend interface {
 	Recovery(context.Context, string) (client.Recovery, error)
 	Recover(context.Context, string, string) (client.RecoveryResult, error)
 	Usage(context.Context, int) (client.UsageReport, error)
-	Providers(context.Context) (client.ProviderReport, error)
+	Providers(ctx context.Context, refresh bool) (client.ProviderReport, error)
 	Team(context.Context) (teamView, error)
 	Triggers(context.Context) ([]triggerView, error)
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
@@ -131,8 +131,9 @@ type backend interface {
 }
 
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
-func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bool) http.Handler {
+func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bool, chooseFolder func() (string, error)) http.Handler {
 	mux := http.NewServeMux()
+	handleProjects(mux, chooseFolder)
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
 		v, err := data.Config(r.Context())
 		writeResult(w, v, err)
@@ -272,7 +273,7 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		writeResult(w, report, err)
 	})
 	mux.HandleFunc("GET /providers", func(w http.ResponseWriter, r *http.Request) {
-		report, err := data.Providers(r.Context())
+		report, err := data.Providers(r.Context(), r.URL.Query().Get("refresh") == "1")
 		writeResult(w, report, err)
 	})
 	mux.HandleFunc("GET /team", func(w http.ResponseWriter, r *http.Request) {

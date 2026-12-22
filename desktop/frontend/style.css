@@ -372,7 +372,7 @@ button.member-activity:focus-visible { outline: 2px solid var(--green); outline-
 }
 .toggle-input:checked { background: #1d3c33; border-color: #46816e; }
 .toggle-input:checked::after { transform: translateX(16px); background: var(--green); }
-.toggle-input:focus-visible, .form-field :is(input, select, textarea):focus-visible {
+.toggle-input:focus-visible, .onboarding-member select:focus-visible, .form-field :is(input, select, textarea):focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 2px;
 }
@@ -700,7 +700,7 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .form-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .form-field span { font-size: 12px; font-weight: 620; overflow-wrap: anywhere; }
 .form-field small { color: var(--muted); }
-.form-field :is(input, select, textarea) {
+.onboarding-member select, .form-field :is(input, select, textarea) {
   min-width: 0;
   background: var(--inset);
   color: inherit;
@@ -1108,7 +1108,10 @@ button:disabled { opacity: .6; cursor: wait; }
 .add-step-btn { border-style: dashed; border-color: #38495c; }
 .add-step-btn:hover { border-style: solid; border-color: #4b7d6c; color: var(--green); }
 
-/* First-run onboarding card */
+/* First-run onboarding card. Until it is done there is nothing else to show. */
+.onboarding-card:not([hidden]) ~ .view-tabs,
+.onboarding-card:not([hidden]) ~ [role="tabpanel"],
+body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-button) { display: none; }
 .onboarding-card {
   margin-bottom: 18px;
   padding: 20px 22px;
@@ -1144,11 +1147,10 @@ button:disabled { opacity: .6; cursor: wait; }
   color: #b7e6d4;
 }
 .onboarding-step { display: grid; gap: 14px; }
-.onboarding-fields {
-  display: grid;
-  grid-template-columns: minmax(240px, 1.6fr) minmax(180px, 1fr);
-  gap: 12px 16px;
-}
+.onboarding-folder { display: flex; flex-wrap: wrap; gap: 8px; }
+.onboarding-folder input { flex: 1 1 260px; }
+.onboarding-found { display: grid; gap: 12px; }
+.onboarding-found[hidden] { display: none; }
 .onboarding-summary {
   padding: 8px 11px;
   border: 1px solid #283847;
@@ -1158,11 +1160,15 @@ button:disabled { opacity: .6; cursor: wait; }
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.onboarding-cli-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
+.onboarding-block { display: grid; justify-items: start; gap: 8px; }
+.onboarding-block h3 { font-size: 12px; font-weight: 620; }
+.onboarding-providers { width: 100%; margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.onboarding-providers li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 8px 11px; border: 1px solid #263240; border-radius: 8px; background: var(--inset); color: var(--tone, var(--muted)); font-size: 12.5px; }
+.onboarding-providers strong { min-width: 100px; color: var(--text); }
+.onboarding-providers code { overflow-wrap: anywhere; color: var(--text); user-select: all; }
+.onboarding-member { display: grid; grid-template-columns: 110px minmax(150px, 220px) 1fr; align-items: center; gap: 4px 12px; }
+.onboarding-member label { font-size: 12.5px; font-weight: 650; }
+.onboarding-member small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 .onboarding-actions {
   display: flex;
   align-items: center;
@@ -1173,8 +1179,7 @@ button:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 640px) {
   .template-grid,
   .input-row-main,
-  .onboarding-fields,
-  .onboarding-cli-grid {
+  .onboarding-member {
     grid-template-columns: minmax(0, 1fr);
   }
 }

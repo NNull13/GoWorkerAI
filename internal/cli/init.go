@@ -10,11 +10,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"text/template"
+
+	"github.com/NNull13/GoWorkerAI/client/repository"
 )
 
 // DefaultManifestName is the file that init writes inside the chosen directory.
@@ -29,81 +28,6 @@ var CheckPlaceholder = checkPlaceholder
 // checkPlaceholder fails on purpose: a project whose check command was not
 // detected must be edited before any task can pass its check.
 var checkPlaceholder = []string{"sh", "-c", "echo 'goworker: set projects.<id>.check.argv in goworker.yaml' >&2; exit 1"}
-
-// checkDetector maps a marker file at the repository root to a check command.
-type checkDetector struct {
-	marker string
-	argv   []string
-}
-
-// checkDetectors lists the markers in priority order.
-var checkDetectors = []checkDetector{
-	{"go.mod", []string{"go", "test", "./..."}},
-	{"package.json", []string{"npm", "test"}},
-	{"pyproject.toml", []string{"pytest"}},
-	{"pytest.ini", []string{"pytest"}},
-	{"Cargo.toml", []string{"cargo", "test"}},
-}
-
-// DetectCheck returns the check command for the repository at root and
-// whether it was detected. Otherwise it returns the failing placeholder.
-func DetectCheck(root string) ([]string, bool) {
-	for _, d := range checkDetectors {
-		if _, err := os.Stat(filepath.Join(root, d.marker)); err == nil {
-			return d.argv, true
-		}
-	}
-	return checkPlaceholder, false
-}
-
-// GitRoot returns the top-level directory of the Git repository containing dir.
-// It distinguishes a missing directory from a directory outside a repository
-// and keeps Git's own explanation, such as a safe.directory refusal.
-func GitRoot(ctx context.Context, dir string) (string, error) {
-	info, err := os.Stat(dir)
-	if err != nil {
-		return "", fmt.Errorf("directory %s: %w", dir, err)
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("%s is not a directory", dir)
-	}
-	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = err.Error()
-		}
-		return "", fmt.Errorf("%s is not inside a Git repository (run git init first): %s", dir, detail)
-	}
-	root := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(root) {
-		return "", fmt.Errorf("git reported a non-absolute root %q", root)
-	}
-	return root, nil
-}
-
-var yamlWords = map[string]bool{"true": true, "false": true, "yes": true, "no": true, "on": true, "off": true, "y": true, "n": true, "null": true}
-
-var invalidIDChars = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
-
-// ProjectID derives a stable manifest project ID from the repository directory name.
-func ProjectID(root string) string {
-	id := strings.Trim(invalidIDChars.ReplaceAllString(filepath.Base(root), "-"), "-_.")
-	if id == "" {
-		return "project"
-	}
-	// YAML would read a bare numeric or boolean-like key as a non-string.
-	if id[0] >= '0' && id[0] <= '9' || yamlWords[strings.ToLower(id)] {
-		id = "project-" + id
-	}
-	if len(id) > 64 {
-		id = id[:64]
-	}
-	return id
-}
 
 // initManifest is the data that fills the generated manifest.
 type initManifest struct {
@@ -204,7 +128,11 @@ var initTemplates = map[string]struct {
 
 // renderManifest returns the manifest text for the repository at root.
 func renderManifest(manifest *template.Template, root, file string) ([]byte, error) {
-	argv, detected := DetectCheck(root)
+	argv := repository.DetectCheck(root)
+	detected := argv != nil
+	if !detected {
+		argv = checkPlaceholder
+	}
 	check, err := json.Marshal(argv)
 	if err != nil {
 		return nil, err
@@ -217,7 +145,7 @@ func renderManifest(manifest *template.Template, root, file string) ([]byte, err
 	err = manifest.Execute(&buf, struct {
 		initManifest
 		File string
-	}{initManifest{Project: ProjectID(root), Root: string(quotedRoot), Check: string(check), Detected: detected}, file})
+	}{initManifest{Project: repository.ProjectID(root), Root: string(quotedRoot), Check: string(check), Detected: detected}, file})
 	return buf.Bytes(), err
 }
 
@@ -240,7 +168,7 @@ func InitCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	root, err := GitRoot(ctx, abs)
+	root, err := repository.Root(ctx, abs)
 	if err != nil {
 		return usage(err.Error())
 	}
@@ -265,7 +193,7 @@ func InitCommand(ctx context.Context, args []string) error {
 		return fmt.Errorf("write manifest: %w", err)
 	}
 	return printJSON(map[string]any{
-		"manifest": path, "project": ProjectID(root), "root": root,
+		"manifest": path, "project": repository.ProjectID(root), "root": root,
 		"workflows": selected.workflows,
 	})
 }

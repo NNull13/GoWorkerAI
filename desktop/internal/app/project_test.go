@@ -1,0 +1,125 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// newRepository creates a Git repository with one commit that holds files.
+func newRepository(t *testing.T, name string, files ...string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Join(root, "pkg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if err := os.WriteFile(filepath.Join(root, file), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "-A"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "initial"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	return root
+}
+
+func postProject(t *testing.T, h http.Handler, path, body string) (int, string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body)))
+	return w.Code, w.Body.String()
+}
+
+func TestInspectProject(t *testing.T) {
+	t.Parallel()
+	detected := newRepository(t, "My App", "go.mod")
+	plain := newRepository(t, "plain")
+	empty := t.TempDir()
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", empty, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	goCheck := projectCheck{Argv: []string{"go", "test", "./..."}, Detected: true}
+	tests := []struct {
+		name     string
+		path     string
+		want     projectInfo
+		wantCode string
+	}{
+		{name: "repository root", path: detected, want: projectInfo{Root: detected, Name: "My-App", Check: goCheck}},
+		{name: "subfolder", path: filepath.Join(detected, "pkg"), want: projectInfo{Root: detected, Name: "My-App", Subfolder: true, Check: goCheck}},
+		{name: "surrounding spaces and slash", path: " " + detected + "/ ", want: projectInfo{Root: detected, Name: "My-App", Check: goCheck}},
+		{name: "undetected check", path: plain, want: projectInfo{Root: plain, Name: "plain"}},
+		{name: "not a repository", path: t.TempDir(), wantCode: "PROJECT_NOT_REPOSITORY"},
+		{name: "no commits", path: empty, wantCode: "PROJECT_NO_COMMITS"},
+		{name: "missing path", path: filepath.Join(detected, "missing"), wantCode: "PROJECT_NOT_FOUND"},
+		{name: "a file", path: filepath.Join(detected, "go.mod"), wantCode: "PROJECT_NOT_DIRECTORY"},
+		{name: "relative path", path: "relative/path", wantCode: "PROJECT_PATH_RELATIVE"},
+		{name: "empty path", path: "", wantCode: "PROJECT_PATH_RELATIVE"},
+	}
+	h := NewAssetHandler(http.NotFoundHandler(), nil, nil, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := json.Marshal(map[string]string{"path": tt.path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, got := postProject(t, h, "/project/inspect", string(body))
+			if tt.wantCode != "" {
+				if status != http.StatusBadRequest || !strings.Contains(got, `"code":"`+tt.wantCode+`"`) {
+					t.Fatalf("inspect = %d %s, want %s", status, got, tt.wantCode)
+				}
+				return
+			}
+			var info projectInfo
+			if err := json.Unmarshal([]byte(got), &info); status != http.StatusOK || err != nil {
+				t.Fatalf("inspect = %d %s: %v", status, got, err)
+			}
+			if !reflect.DeepEqual(info, tt.want) {
+				t.Fatalf("inspect = %+v, want %+v", info, tt.want)
+			}
+		})
+	}
+}
+
+func TestChooseProjectFolder(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		choose     func() (string, error)
+		wantStatus int
+		want       string
+	}{
+		{name: "chosen", choose: func() (string, error) { return "/work/app", nil }, wantStatus: http.StatusOK, want: `"path":"/work/app"`},
+		{name: "cancelled", choose: func() (string, error) { return "", nil }, wantStatus: http.StatusOK, want: `"path":""`},
+		{name: "dialog failed", choose: func() (string, error) { return "", errors.New("no display") }, wantStatus: http.StatusInternalServerError, want: "DIALOG_UNAVAILABLE"},
+		{name: "no dialog", wantStatus: http.StatusInternalServerError, want: "DIALOG_UNAVAILABLE"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			status, got := postProject(t, NewAssetHandler(http.NotFoundHandler(), nil, nil, tt.choose), "/project/choose", "")
+			if status != tt.wantStatus || !strings.Contains(got, tt.want) {
+				t.Fatalf("choose = %d %s, want %d %s", status, got, tt.wantStatus, tt.want)
+			}
+		})
+	}
+}

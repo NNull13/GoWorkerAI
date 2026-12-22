@@ -697,42 +697,62 @@ assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[2].max_revision
 });
 assert.equal(logic.workflowFieldForPath("profiles.dev.adapter", "fix"), null);
 
-// starterManifest & path helpers
-assert.equal(logic.isAbsoluteProjectPath("/work/my-app"), true);
-assert.equal(logic.isAbsoluteProjectPath("/work/my-app/"), true);
-assert.equal(logic.isAbsoluteProjectPath("/"), false);
-assert.equal(logic.isAbsoluteProjectPath("///"), false);
-assert.equal(logic.isAbsoluteProjectPath("relative/path"), false);
-assert.equal(logic.projectIdFromPath("/work/My App/"), "My-App");
-assert.equal(logic.projectIdFromPath("/work/123"), "project-123");
-assert.equal(logic.projectIdFromPath("/work/true"), "project-true");
+// First run: providers, proposed team, check command and starter manifest.
+const report = (rows) => ({providers: Object.entries(rows).map(([id, auth]) => ({id, installed: auth !== null, auth: auth ?? "unknown", login_command: id + " login"}))});
+for (const [name, rows, states, team] of [
+  ["none", {codex: null, claude: null, antigravity: null}, ["missing", "missing", "missing"], ["fake", "fake", "fake"]],
+  ["one ready", {codex: null, claude: "signed_in", antigravity: null}, ["missing", "ready", "missing"], ["claude", "claude", "claude"]],
+  ["two ready", {codex: "signed_in", claude: "signed_in", antigravity: null}, ["ready", "ready", "missing"], ["codex", "claude", "claude"]],
+  ["signed out is not proposed", {codex: "signed_out", claude: "signed_in", antigravity: null}, ["signed_out", "ready", "missing"], ["claude", "claude", "claude"]],
+  ["all signed out", {codex: "signed_out", claude: "signed_out", antigravity: null}, ["signed_out", "signed_out", "missing"], ["fake", "fake", "fake"]],
+  ["checked sign-in goes first", {codex: "unknown", claude: "signed_in", antigravity: null}, ["unchecked", "ready", "missing"], ["claude", "codex", "codex"]],
+  ["antigravity reviews, another coordinates", {codex: null, claude: "signed_in", antigravity: "signed_in"}, ["missing", "ready", "ready"], ["claude", "antigravity", "claude"]],
+  ["antigravity alone cannot coordinate", {codex: null, claude: null, antigravity: "signed_in"}, ["missing", "missing", "ready"], ["antigravity", "antigravity", "fake"]],
+]) {
+  const choices = logic.providerChoices(report(rows));
+  assert.deepEqual(choices.map((choice) => choice.state), states, name);
+  assert.deepEqual(Object.values(logic.proposeTeam(choices)), team, name);
+}
+assert.deepEqual(logic.providerChoices(null).map((choice) => choice.state), ["missing", "missing", "missing"]);
+assert.equal(logic.providerChoices(report({codex: "signed_out"}))[0].loginCommand, "codex login");
+const two = logic.providerChoices(report({codex: "signed_in", claude: "signed_in"}));
+assert.deepEqual(logic.proposeTeam(two, {implementer: "claude"}), {implementer: "claude", reviewer: "codex", coordinator: "codex"});
+assert.deepEqual(logic.proposeTeam(two, {reviewer: "fake"}), {implementer: "codex", reviewer: "fake", coordinator: "fake"});
+assert.deepEqual(logic.proposeTeam(two, {implementer: "antigravity", coordinator: "codex"}), {implementer: "codex", reviewer: "claude", coordinator: "codex"});
 
-const fakeStarter = logic.starterManifest({ projectRoot: "/work/demo-app/", projectName: "demo", adapter: "fake" });
-assert.equal(fakeStarter.apiVersion, "goworker/v1");
-assert.equal(fakeStarter.projects.demo.root, "/work/demo-app");
-assert.deepEqual(fakeStarter.projects.demo.check, { argv: ["true"], timeout: "5m" });
-assert.equal(fakeStarter.profiles.dev.adapter, "fake");
-assert.equal(fakeStarter.profiles.dev.access, "edit");
-assert.equal(fakeStarter.profiles.dev.network, false);
-assert.equal(fakeStarter.team.dev.profile, "dev");
-assert.deepEqual(fakeStarter.workflows["fix-issue"].projects, ["demo"]);
-assert.equal(fakeStarter.workflows["fix-issue"].steps[0].profile, "dev");
+const goTest = ["go", "test", "./..."];
+for (const [text, detected, want] of [
+  ["", goTest, null],
+  ["  ", null, null],
+  ["go test ./...", goTest, goTest],
+  ["npm  run test:unit", null, ["npm", "run", "test:unit"]],
+  ["make lint && make test", null, ["sh", "-c", "make lint && make test"]],
+  ["CI=1 make test", null, ["sh", "-c", "CI=1 make test"]],
+  ["pytest -k 'a b'", null, ["sh", "-c", "pytest -k 'a b'"]],
+]) assert.deepEqual(logic.checkArgv(text, detected), want, text);
 
-const codexStarter = logic.starterManifest({ projectRoot: "/work/repo", adapter: "codex" });
-assert.equal(codexStarter.projects.repo.root, "/work/repo");
-assert.equal(codexStarter.profiles.dev.adapter, "codex");
-assert.equal(codexStarter.profiles.dev.access, "edit_and_run");
-assert.equal(codexStarter.profiles.dev.network, false);
-
-const claudeStarter = logic.starterManifest({ projectRoot: "/work/repo", projectName: "repo", adapter: "claude" });
-assert.equal(claudeStarter.profiles.dev.adapter, "claude");
-assert.equal(claudeStarter.profiles.dev.access, "edit_and_run");
-assert.equal(claudeStarter.profiles.dev.network, false);
-
-const agyStarter = logic.starterManifest({ projectRoot: "/work/repo", projectName: "repo", adapter: "antigravity" });
-assert.equal(agyStarter.profiles.dev.adapter, "antigravity");
-assert.equal(agyStarter.profiles.dev.access, "edit_and_run");
-assert.equal(agyStarter.profiles.dev.network, true);
+const starter = logic.starterManifest({root: "/work/repo", name: "repo", check: goTest, implementer: "codex", reviewer: "antigravity", coordinator: "claude"});
+assert.deepEqual(starter.projects.repo, {root: "/work/repo", check: {argv: goTest, timeout: "10m"}});
+assert.deepEqual([starter.profiles.implementer.access, starter.profiles.implementer.network], ["edit_and_run", false]);
+assert.deepEqual([starter.profiles.reviewer.access, starter.profiles.reviewer.network], ["read_only", true]);
+assert.equal(starter.profiles.implementer.model, undefined);
+assert.deepEqual(starter.workflows.implement.steps.map((step) => step.id), ["implement", "review", "approval"]);
+assert.equal(starter.workflows.implement.steps[0].check, true);
+assert.equal(starter.workflows.implement.steps[0].allow_empty, undefined);
+assert.deepEqual(starter.tools, [{name: "task.submit", kind: "hub", workflows: ["implement"], max_children: 3}]);
+assert.deepEqual([starter.profiles.coordinator.access, starter.profiles.coordinator.tools], ["read_only", ["task.submit"]]);
+assert.deepEqual(Object.keys(starter.team), ["coordinator", "implementer", "reviewer"]);
+assert.deepEqual(starter.workflows["big-goal"].steps.map((step) => [step.role, step.wake.max_wakes]), [["Coordinator", 12]]);
+assert.equal(logic.isBigGoalWorkflow("big-goal", starter.workflows["big-goal"]), true);
+assert.equal(logic.isBigGoalWorkflow("big-goal", {steps: [{role: "Engineer"}]}), false);
+const unchecked = logic.starterManifest({root: "/work/repo", name: "repo", check: null, implementer: "fake", reviewer: "fake", coordinator: "fake"});
+assert.deepEqual(unchecked.projects.repo, {root: "/work/repo"});
+assert.equal(unchecked.workflows.implement.steps[0].check, undefined);
+assert.equal(unchecked.workflows.implement.steps[0].allow_empty, true);
+assert.deepEqual(Object.keys(unchecked.workflows), ["implement"]);
+assert.throws(() => logic.starterManifest({root: "/work/repo", name: "bad name!", implementer: "fake", reviewer: "fake", coordinator: "fake"}), /invalid project name/);
+assert.throws(() => logic.starterManifest({root: "/work/repo", name: "repo", implementer: "unknown", reviewer: "fake", coordinator: "fake"}), /unsupported adapter/);
+assert.throws(() => logic.starterManifest({root: "/work/repo", name: "repo", implementer: "fake", reviewer: "fake", coordinator: "antigravity"}), /cannot coordinate/);
 
 // authorityChangeItems
 assert.deepEqual(logic.authorityChangeItems(["project/repo", "profile/fake", "workflow/fix-issue/repo", "dispatch/max_slots", "dispatch/project/repo", "weird/thing"]), [
@@ -751,11 +771,6 @@ assert.deepEqual(logic.authorityChangeItems(null), []);
 assert.deepEqual(logic.authorityChangeItems("project/repo"), []);
 assert.deepEqual(logic.authorityChangeItems({}), []);
 assert.deepEqual(logic.authorityChangeItems([]), []);
-
-assert.throws(() => logic.starterManifest({ projectRoot: "relative/repo", projectName: "repo" }), /absolute path/);
-assert.throws(() => logic.starterManifest({ projectRoot: "/", projectName: "repo" }), /absolute path/);
-assert.throws(() => logic.starterManifest({ projectRoot: "/work/repo", projectName: "bad name!" }), /invalid project name/);
-assert.throws(() => logic.starterManifest({ projectRoot: "/work/repo", adapter: "unknown" }), /unsupported adapter/);
 
 const slotTasks = [
   {id: "t_1", status: "running"}, {id: "t_2", status: "awaiting_approval"},

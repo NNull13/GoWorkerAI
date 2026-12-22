@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/client/repository"
 	"github.com/NNull13/GoWorkerAI/examples"
 	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -1333,7 +1334,7 @@ func TestInitDetectsEcosystems(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := gitRepo(t, tc.files...)
 			cfg := initAndLoad(t, root)
-			got := cfg.Projects[cli.ProjectID(root)].Check.Argv
+			got := cfg.Projects[repository.ProjectID(root)].Check.Argv
 			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
 				t.Fatalf("check argv = %q, want %q", got, tc.want)
 			}
@@ -1358,7 +1359,7 @@ func TestInitHostileDirectoryNames(t *testing.T) {
 				t.Fatalf("git init: %v: %s", err, out)
 			}
 			cfg := initAndLoad(t, root)
-			id := cli.ProjectID(root)
+			id := repository.ProjectID(root)
 			project, ok := cfg.Projects[id]
 			if !ok || len(cfg.Projects) != 1 {
 				t.Fatalf("projects = %v, want only %q", cfg.Projects, id)
@@ -1532,13 +1533,6 @@ func TestInitGitDetectionErrors(t *testing.T) {
 	}
 }
 
-func TestGitRootIncludesGitStderr(t *testing.T) {
-	_, err := cli.GitRoot(context.Background(), t.TempDir())
-	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
-		t.Fatalf("err = %v, want git's own message", err)
-	}
-}
-
 func gitRepo(t *testing.T, files ...string) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -1554,46 +1548,6 @@ func gitRepo(t *testing.T, files ...string) string {
 		}
 	}
 	return root
-}
-
-func TestDetectCheck(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		files    []string
-		want     string
-		detected bool
-	}{
-		{"go", []string{"go.mod"}, "go test ./...", true},
-		{"node", []string{"package.json"}, "npm test", true},
-		{"pyproject", []string{"pyproject.toml"}, "pytest", true},
-		{"pytest.ini", []string{"pytest.ini"}, "pytest", true},
-		{"cargo", []string{"Cargo.toml"}, "cargo test", true},
-		{"go wins", []string{"package.json", "go.mod"}, "go test ./...", true},
-		{"unknown", nil, "sh", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			for _, f := range tc.files {
-				if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			argv, detected := cli.DetectCheck(dir)
-			if detected != tc.detected || !strings.HasPrefix(strings.Join(argv, " "), tc.want) {
-				t.Fatalf("DetectCheck = %v, %v", argv, detected)
-			}
-		})
-	}
-}
-
-func TestProjectID(t *testing.T) {
-	for in, want := range map[string]string{
-		"/work/my repo": "my-repo", "/work/api": "api", "/work/_x_": "x", "/": "project", "/w/001": "project-001", "/w/Yes": "project-Yes",
-	} {
-		if got := cli.ProjectID(in); got != want {
-			t.Errorf("cli.ProjectID(%q) = %q, want %q", in, got, want)
-		}
-	}
 }
 
 func TestInitWritesValidManifest(t *testing.T) {
@@ -1614,7 +1568,7 @@ func TestInitWritesValidManifest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(cfg.Workflows) != 3 || cfg.Projects[cli.ProjectID(root)].Root != root {
+			if len(cfg.Workflows) != 3 || cfg.Projects[repository.ProjectID(root)].Root != root {
 				t.Fatalf("unexpected config: %+v", cfg)
 			}
 			for _, name := range []string{"fix-issue", "write-tests", "review-only"} {

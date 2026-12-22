@@ -1,99 +1,205 @@
 "use strict";
 
 let onboardingStep = 1;
-let onboardingNameTouched = false;
+// The last folder sent to the backend: {path, pending, info, error}.
+let onboardingProject = null;
+// The repository root the test command and name fields were filled from.
+let onboardingFilledRoot = "";
+let onboardingProviders = null;
+let onboardingProvidersError = null;
+let onboardingProvidersLoading = false;
+let onboardingPublishing = false;
+// Members the user chose a provider for; the others follow the proposal.
+let onboardingPicked = {};
 
-function syncOnboardingRadios() {
-  const form = $("onboarding-form");
-  if (!form) return;
-  for (const card of form.querySelectorAll(".provider-card, .permission-card")) {
-    const input = card.querySelector('input[type="radio"]');
-    card.classList.toggle("is-selected", Boolean(input?.checked));
-  }
-  const modeChecked = form.querySelector('input[name="onboarding_mode"]:checked')?.value || "fake";
-  $("onboarding-cli-group").hidden = modeChecked !== "cli";
+const onboardingFields = {
+  root: ["onboarding-project-root", "error-onboarding-root"],
+  check: ["onboarding-check", "error-onboarding-check"],
+  name: ["onboarding-project-name", "error-onboarding-name"],
+};
+
+function setOnboardingFieldError(field, message) {
+  const [inputId, errorId] = onboardingFields[field];
+  const error = $(errorId);
+  error.hidden = !message;
+  error.textContent = message;
+  if (message) $(inputId).setAttribute("aria-invalid", "true");
+  else $(inputId).removeAttribute("aria-invalid");
+}
+
+function failOnboardingField(field, message) {
+  setOnboardingStep(1);
+  if (field === "name") $("onboarding-advanced").open = true;
+  setOnboardingFieldError(field, message);
+  $(onboardingFields[field][0]).focus();
 }
 
 function clearOnboardingErrors() {
-  for (const id of ["error-onboarding-root", "error-onboarding-name", "onboarding-error"]) {
-    const el = $(id);
-    if (el) {
-      el.hidden = true;
-      el.textContent = "";
-    }
+  for (const field of Object.keys(onboardingFields)) setOnboardingFieldError(field, "");
+  $("onboarding-error").hidden = true;
+  $("onboarding-error").textContent = "";
+}
+
+// inspectFolder asks the backend about the folder in the path field.
+function inspectFolder() {
+  const path = $("onboarding-project-root").value.trim();
+  if (onboardingProject?.path === path && !onboardingProject.error) return onboardingProject.pending;
+  const project = { path, info: null, error: null };
+  onboardingProject = project;
+  setOnboardingFieldError("root", "");
+  renderOnboardingProject();
+  project.pending = (path ? request("./project/inspect", post(JSON.stringify({ path }))) : Promise.resolve(null))
+    .then((info) => { project.info = info; }, (error) => { project.error = error; })
+    .then(() => {
+      if (onboardingProject === project) renderOnboardingProject();
+      return project;
+    });
+  return project.pending;
+}
+
+function inspectErrorText(error) {
+  const code = error instanceof RequestError ? error.payload?.code : "";
+  if (!code?.startsWith("PROJECT_") || !has(`errors.${code}`)) return errorText(error);
+  const detail = error.payload.message ?? "";
+  // Git explains refusals such as an unsafe directory better than the catalog does.
+  if (code === "PROJECT_NOT_REPOSITORY" && !detail.includes("not a git repository")) return `${t(`errors.${code}`)} ${detail}`;
+  return t(`errors.${code}`);
+}
+
+function renderOnboardingProject() {
+  const info = onboardingProject?.info;
+  $("onboarding-found").hidden = !info;
+  if (onboardingProject?.error) setOnboardingFieldError("root", inspectErrorText(onboardingProject.error));
+  if (!info) return;
+  $("onboarding-repository").textContent = t(info.subfolder ? "onboarding.subfolder" : "onboarding.repository", { root: info.root });
+  if (info.root !== onboardingFilledRoot) {
+    onboardingFilledRoot = info.root;
+    $("onboarding-check").value = info.check.argv?.join(" ") ?? "";
+    $("onboarding-project-name").value = info.name;
   }
-  $("onboarding-project-root")?.removeAttribute("aria-invalid");
-  $("onboarding-project-name")?.removeAttribute("aria-invalid");
+  renderOnboardingCheck();
+}
+
+function renderOnboardingCheck() {
+  const detected = onboardingProject?.info?.check.argv?.join(" ") ?? "";
+  const command = $("onboarding-check").value.trim();
+  let key = command === detected ? "onboarding.check_detected" : "onboarding.check_custom";
+  if (!command) key = detected ? "onboarding.check_skipped" : "onboarding.check_none";
+  $("onboarding-check-hint").textContent = t(key, { command });
+}
+
+function onboardingTeam() {
+  return GoWorkerLogic.proposeTeam(GoWorkerLogic.providerChoices(onboardingProviders), onboardingPicked);
+}
+
+function providerName(id) {
+  return id === "fake" ? t("onboarding.simulated") : t(`team.provider.${id}`);
+}
+
+function renderOnboardingTeam() {
+  const choices = GoWorkerLogic.providerChoices(onboardingProviders);
+  const list = $("onboarding-providers");
+  if (onboardingProvidersLoading) {
+    list.replaceChildren(element("li", "", t("onboarding.providers_checking")));
+  } else if (onboardingProvidersError) {
+    list.replaceChildren(element("li", "tone-red", t("onboarding.providers_failed", { detail: errorText(onboardingProvidersError) })));
+  } else {
+    const tones = { ready: "tone-green", unchecked: "tone-green", signed_out: "tone-amber" };
+    list.replaceChildren(...choices.map((choice) => {
+      const item = element("li", tones[choice.state] ?? "");
+      item.append(element("strong", "", providerName(choice.id)), element("span", "", t(`onboarding.provider.${choice.state}`)));
+      if (choice.loginCommand) item.append(element("code", "", choice.loginCommand));
+      return item;
+    }));
+  }
+
+  const team = onboardingTeam();
+  const ids = [...GoWorkerLogic.usableProviders(choices), "fake"];
+  const coordinating = [...GoWorkerLogic.coordinatorProviders(choices), "fake"];
+  for (const role of ["implementer", "reviewer", "coordinator"]) {
+    const select = $(`onboarding-${role}`);
+    select.replaceChildren(...(role === "coordinator" ? coordinating : ids).map((id) => option(id, providerName(id))));
+    select.value = team[role];
+  }
+  $("onboarding-coordinator-desc").textContent = t(team.coordinator === "fake"
+    ? "onboarding.role.coordinator_off"
+    : "onboarding.role.coordinator_desc");
+  const trial = $("onboarding-trial");
+  trial.hidden = onboardingProvidersLoading || Object.values(team).some((id) => id !== "fake");
+  trial.textContent = t(ids.length === 1 ? "onboarding.trial_no_tools" : "onboarding.trial");
+  renderOnboardingPublish();
+}
+
+function renderOnboardingPublish() {
+  const button = $("onboarding-publish");
+  button.disabled = onboardingStep === 2 && (onboardingPublishing || onboardingProvidersLoading);
+  button.textContent = t(onboardingPublishing ? "onboarding.publishing" : "onboarding.publish");
+  $("onboarding-back").disabled = onboardingPublishing;
+}
+
+async function loadOnboardingProviders(refresh) {
+  if (onboardingProvidersLoading) return;
+  onboardingProvidersLoading = true;
+  onboardingProvidersError = null;
+  renderOnboardingTeam();
+  try {
+    onboardingProviders = await request(refresh ? "./providers?refresh=1" : "./providers");
+  } catch (error) {
+    onboardingProviders = null;
+    onboardingProvidersError = error;
+  }
+  onboardingProvidersLoading = false;
+  renderOnboardingTeam();
+}
+
+function renderOnboardingSummary() {
+  const info = onboardingProject?.info;
+  if (!info) return;
+  const command = $("onboarding-check").value.trim();
+  const tests = command ? t("onboarding.summary_tests", { command }) : t("onboarding.check_skipped");
+  $("onboarding-project-summary").textContent = `${t("onboarding.project_summary", { name: $("onboarding-project-name").value.trim(), root: info.root })} · ${tests}`;
 }
 
 function setOnboardingStep(step) {
-  onboardingStep = step === 2 ? 2 : 1;
-  $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step: onboardingStep });
-  $("onboarding-pill-1").classList.toggle("is-active", onboardingStep === 1);
-  $("onboarding-pill-1").classList.toggle("is-done", onboardingStep === 2);
-  $("onboarding-pill-2").classList.toggle("is-active", onboardingStep === 2);
-  $("onboarding-step-1").hidden = onboardingStep !== 1;
-  $("onboarding-step-2").hidden = onboardingStep !== 2;
-
-  if (onboardingStep === 2) {
-    const root = $("onboarding-project-root").value.trim();
-    const name = $("onboarding-project-name").value.trim();
-    $("onboarding-project-summary").textContent = t("onboarding.project_summary", { name, root });
-    syncOnboardingRadios();
-  }
+  onboardingStep = step;
+  $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step });
+  $("onboarding-pill-1").classList.toggle("is-active", step === 1);
+  $("onboarding-pill-1").classList.toggle("is-done", step === 2);
+  $("onboarding-pill-2").classList.toggle("is-active", step === 2);
+  $("onboarding-step-1").hidden = step !== 1;
+  $("onboarding-step-2").hidden = step !== 2;
+  renderOnboardingSummary();
+  renderOnboardingPublish();
 }
 
 function renderOnboarding() {
   const card = $("onboarding-card");
   if (!card) return;
-  const shouldShow = homeConfigChecked && currentConfig === null;
-  if (!shouldShow) {
+  if (!homeConfigChecked || currentConfig !== null) {
     card.hidden = true;
     onboardingStep = 1;
     return;
   }
   const wasHidden = card.hidden;
   card.hidden = false;
-  if (wasHidden) {
-    setOnboardingStep(1);
-    syncOnboardingRadios();
-  } else {
-    $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step: onboardingStep });
-  }
+  if (wasHidden) setOnboardingStep(1);
 }
 
-function advanceOnboardingStep() {
+async function advanceOnboardingStep() {
   clearOnboardingErrors();
-  const rootInput = $("onboarding-project-root");
-  const nameInput = $("onboarding-project-name");
-  const root = rootInput.value.trim();
-
-  if (!GoWorkerLogic.isAbsoluteProjectPath(root)) {
-    const err = $("error-onboarding-root");
-    err.hidden = false;
-    err.textContent = t("onboarding.root_invalid");
-    rootInput.setAttribute("aria-invalid", "true");
-    rootInput.focus();
-    return false;
+  const { path, info, error } = await inspectFolder();
+  if (path !== $("onboarding-project-root").value.trim()) return;
+  if (!info) {
+    failOnboardingField("root", error ? inspectErrorText(error) : t("onboarding.root_required"));
+    return;
   }
-
-  if (!nameInput.value.trim()) {
-    nameInput.value = GoWorkerLogic.projectIdFromPath(root);
+  if (!GoWorkerLogic.isValidManifestId($("onboarding-project-name").value.trim())) {
+    failOnboardingField("name", t("onboarding.name_invalid"));
+    return;
   }
-  const name = nameInput.value.trim();
-  if (!GoWorkerLogic.isValidManifestId(name)) {
-    const err = $("error-onboarding-name");
-    err.hidden = false;
-    err.textContent = t("onboarding.name_invalid");
-    nameInput.setAttribute("aria-invalid", "true");
-    nameInput.focus();
-    return false;
-  }
-
   setOnboardingStep(2);
-  const modeRadio = $("onboarding-form").querySelector('input[name="onboarding_mode"]:checked');
-  modeRadio?.focus();
-  return true;
+  $("onboarding-implementer").focus();
+  await loadOnboardingProviders(false);
 }
 
 function handleOnboardingError(error) {
@@ -103,37 +209,26 @@ function handleOnboardingError(error) {
     request("./snapshot.json").then(renderSnapshot).catch(() => {});
     return;
   }
+  const banner = $("onboarding-error");
   if (code === "CONFIG_INVALID") {
     const path = error.payload?.path ?? "";
     const detail = error.payload?.message || t("errors.CONFIG_INVALID");
-    if (path.startsWith("projects.") && path.endsWith(".root")) {
-      setOnboardingStep(1);
-      const err = $("error-onboarding-root");
-      err.hidden = false;
-      err.textContent = detail;
-      $("onboarding-project-root").setAttribute("aria-invalid", "true");
-      $("onboarding-project-root").focus();
-      return;
-    }
     if (path === "projects" || path.startsWith("projects.")) {
-      setOnboardingStep(1);
-      const err = $("error-onboarding-name");
-      err.hidden = false;
-      err.textContent = detail;
-      $("onboarding-project-name").setAttribute("aria-invalid", "true");
-      $("onboarding-project-name").focus();
+      let field = "name";
+      if (path.endsWith(".root")) field = "root";
+      else if (path.includes(".check")) field = "check";
+      failOnboardingField(field, detail);
       return;
     }
-    const banner = $("onboarding-error");
     banner.hidden = false;
     banner.textContent = path ? `${t("submit.at", { path })}: ${detail}` : detail;
     return;
   }
-  const banner = $("onboarding-error");
   banner.hidden = false;
   banner.textContent = errorText(error);
 }
 
+// finishOnboardingPublish lands on New task, ready to type the first one.
 async function finishOnboardingPublish(response, manifest, projectName) {
   currentConfigRevision = response?.revision ?? "";
   currentConfig = response?.config !== undefined ? response.config : manifest;
@@ -145,43 +240,33 @@ async function finishOnboardingPublish(response, manifest, projectName) {
     // Feed loop will refresh snapshot if busy.
   }
   setFeedback(t("onboarding.done", { project: projectName }), "green");
-  $("new-task-button")?.focus();
+  newTaskOpener = $("new-task-button");
+  // The roster read before publishing is empty; New task needs the coordinator.
+  await loadRoster();
+  await openNewTask("implement");
+  $("submit-inputs").querySelector('[data-input="task"]')?.focus();
 }
 
 async function submitOnboardingForm(event) {
   event.preventDefault();
   if (onboardingStep === 1) {
-    advanceOnboardingStep();
+    await advanceOnboardingStep();
     return;
   }
 
   clearOnboardingErrors();
-  const root = $("onboarding-project-root").value.trim();
+  const info = onboardingProject.info;
   const projectName = $("onboarding-project-name").value.trim();
-  const form = $("onboarding-form");
-  const mode = form.querySelector('input[name="onboarding_mode"]:checked')?.value || "fake";
-  const cliAdapter = form.querySelector('input[name="onboarding_cli"]:checked')?.value || "codex";
-  const adapter = mode === "cli" ? cliAdapter : "fake";
+  const manifest = GoWorkerLogic.starterManifest({
+    root: info.root,
+    name: projectName,
+    check: GoWorkerLogic.checkArgv($("onboarding-check").value, info.check.argv),
+    ...onboardingTeam(),
+  });
 
-  let manifest;
-  try {
-    manifest = GoWorkerLogic.starterManifest({
-      projectRoot: root,
-      projectName,
-      adapter,
-    });
-  } catch (err) {
-    const banner = $("onboarding-error");
-    banner.hidden = false;
-    banner.textContent = err.message;
-    return;
-  }
-
-  const publishBtn = $("onboarding-publish");
-  const backBtn = $("onboarding-back");
-  publishBtn.disabled = true;
-  backBtn.disabled = true;
-  publishBtn.textContent = t("onboarding.publishing");
+  const publishButton = $("onboarding-publish");
+  onboardingPublishing = true;
+  renderOnboardingPublish();
   try {
     const response = await request("./config", post(JSON.stringify({
       expected: "none",
@@ -195,7 +280,7 @@ async function submitOnboardingForm(event) {
         expected: "none",
         config: manifest,
         changes: error.payload?.changes,
-        opener: publishBtn,
+        opener: publishButton,
         onConfirmed: (resp) => finishOnboardingPublish(resp, manifest, projectName),
         onError: (err) => handleOnboardingError(err),
       });
@@ -203,57 +288,60 @@ async function submitOnboardingForm(event) {
       handleOnboardingError(error);
     }
   } finally {
-    publishBtn.disabled = false;
-    backBtn.disabled = false;
-    publishBtn.textContent = t("onboarding.publish");
+    onboardingPublishing = false;
+    renderOnboardingPublish();
+  }
+}
+
+async function chooseOnboardingFolder() {
+  try {
+    const { path } = await request("./project/choose", post());
+    if (!path) return;
+    $("onboarding-project-root").value = path;
+    await inspectFolder();
+  } catch (error) {
+    setOnboardingFieldError("root", errorText(error));
   }
 }
 
 function refreshOnboardingLanguage() {
   if (!$("onboarding-card") || $("onboarding-card").hidden) return;
   $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step: onboardingStep });
-  if (onboardingStep === 2) {
-    const root = $("onboarding-project-root").value.trim();
-    const name = $("onboarding-project-name").value.trim();
-    $("onboarding-project-summary").textContent = t("onboarding.project_summary", { name, root });
-  }
-  const publishBtn = $("onboarding-publish");
-  publishBtn.textContent = publishBtn.disabled ? t("onboarding.publishing") : t("onboarding.publish");
+  clearOnboardingErrors();
+  renderOnboardingProject();
+  renderOnboardingSummary();
+  renderOnboardingTeam();
 }
 
 function initOnboardingView() {
   const rootInput = $("onboarding-project-root");
-  const nameInput = $("onboarding-project-name");
 
   rootInput.addEventListener("input", () => {
-    $("error-onboarding-root").hidden = true;
-    rootInput.removeAttribute("aria-invalid");
-    if (!onboardingNameTouched) {
-      const val = rootInput.value.trim();
-      nameInput.value = val.startsWith("/") && val.replace(/\/+/g, "/") !== "/"
-        ? GoWorkerLogic.projectIdFromPath(val)
-        : "";
-    }
+    onboardingProject = null;
+    setOnboardingFieldError("root", "");
+    renderOnboardingProject();
   });
+  rootInput.addEventListener("change", () => void inspectFolder());
+  $("onboarding-choose").addEventListener("click", () => void chooseOnboardingFolder());
 
-  nameInput.addEventListener("input", () => {
-    $("error-onboarding-name").hidden = true;
-    nameInput.removeAttribute("aria-invalid");
-    onboardingNameTouched = Boolean(nameInput.value.trim());
+  $("onboarding-check").addEventListener("input", () => {
+    setOnboardingFieldError("check", "");
+    renderOnboardingCheck();
   });
+  $("onboarding-project-name").addEventListener("input", () => setOnboardingFieldError("name", ""));
 
-  $("onboarding-next").addEventListener("click", () => {
-    advanceOnboardingStep();
-  });
-
+  $("onboarding-next").addEventListener("click", () => void advanceOnboardingStep());
   $("onboarding-back").addEventListener("click", () => {
     clearOnboardingErrors();
     setOnboardingStep(1);
     rootInput.focus();
   });
-
-  for (const radio of $("onboarding-form").querySelectorAll('input[type="radio"]')) {
-    radio.addEventListener("change", syncOnboardingRadios);
+  $("onboarding-refresh").addEventListener("click", () => void loadOnboardingProviders(true));
+  for (const role of ["implementer", "reviewer", "coordinator"]) {
+    $(`onboarding-${role}`).addEventListener("change", (event) => {
+      onboardingPicked[role] = event.target.value;
+      renderOnboardingTeam();
+    });
   }
 
   $("onboarding-form").addEventListener("submit", submitOnboardingForm);

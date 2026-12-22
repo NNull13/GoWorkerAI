@@ -26,7 +26,7 @@ func (b *configBackend) PublishConfig(_ context.Context, r client.PublishConfigR
 
 func TestConfigRoutes(t *testing.T) {
 	b := &configBackend{}
-	h := NewAssetHandler(http.NotFoundHandler(), b, nil)
+	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
 	cases := []struct {
 		method, body string
 		status       int

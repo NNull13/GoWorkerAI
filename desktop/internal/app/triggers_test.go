@@ -90,7 +90,7 @@ func TestTriggersBackend(t *testing.T) {
 
 func TestTriggerRoutes(t *testing.T) {
 	b, rec := triggerDaemon(t)
-	h := NewAssetHandler(http.NotFoundHandler(), b, nil)
+	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
 	for _, c := range []struct{ method, path, want string }{
 		{"GET", "/triggers", `"id":"nightly"`},
 		{"POST", "/triggers/deploy/pause", `"accepted":true`},

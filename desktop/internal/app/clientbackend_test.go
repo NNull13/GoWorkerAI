@@ -287,7 +287,7 @@ func TestCancelAndResume(t *testing.T) {
 
 func TestDeliverRoute(t *testing.T) {
 	b, rec := newStubBackend(t)
-	handler := NewAssetHandler(http.NotFoundHandler(), b, nil)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
 	for _, tt := range []struct {
 		id, body string
 		status   int
@@ -369,7 +369,7 @@ func TestSnapshotHonorsCancellation(t *testing.T) {
 
 func newTestHandler(t *testing.T, data backend) http.Handler {
 	t.Helper()
-	return NewAssetHandler(application.AssetFileServerFS(os.DirFS("../../frontend")), data, nil)
+	return NewAssetHandler(application.AssetFileServerFS(os.DirFS("../../frontend")), data, nil, nil)
 }
 
 func TestConfigBackend(t *testing.T) {
