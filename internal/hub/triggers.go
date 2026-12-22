@@ -123,7 +123,7 @@ func (h *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 	var value tasks.Task
 	var duplicate bool
 	if err != nil {
-		err = &Error{Kind: InputInvalid, Err: fmt.Errorf("data: %w", err)}
+		err = &Error{Kind: InputInvalid, Err: err}
 	} else {
 		value, duplicate, err = h.admitTrigger(ctx, id, trigger, item)
 	}
