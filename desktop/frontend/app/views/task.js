@@ -53,6 +53,11 @@ function appendAuditEvent(list, event) {
   row.append(header);
   const subject = event.data?.step ?? event.data?.approval_id ?? event.data?.reason;
   if (subject) row.append(element("code", "event-subject", subject));
+  if ((event.kind === "approval_auto" || event.kind === "approval_forced") && event.data?.facts?.length) {
+    const facts = element("ul", "event-facts");
+    for (const fact of event.data.facts) facts.append(element("li", "", fact));
+    row.append(facts);
+  }
   if (event.data && Object.keys(event.data).length > 0) {
     const payload = element("details", "event-payload");
     payload.append(element("summary", "", t("events.index", { seq: event.seq, step: event.step })),

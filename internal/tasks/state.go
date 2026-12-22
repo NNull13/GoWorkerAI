@@ -201,6 +201,9 @@ type Subject[E any] struct {
 	Policy   string `json:"policy_revision"`
 	Snapshot string `json:"snapshot"`
 	Evidence []E    `json:"evidence"`
+	// Risk is the risk gate's report on the change: policy, outcome, the
+	// reasons a person must decide, facts and judgement. It is data only.
+	Risk json.RawMessage `json:"risk,omitempty"`
 }
 
 // EventKind identifies the durable audit event.
@@ -242,25 +245,31 @@ const (
 	// ApprovalChangesRequested records a revision request. Its data holds the
 	// approval ID, the revision number, and the feedback length, not the feedback.
 	ApprovalChangesRequested EventKind = "approval_changes_requested"
-	TriggerFired             EventKind = "trigger_fired"
-	TriggerSkipped           EventKind = "trigger_skipped"
-	TriggerAdmitted          EventKind = "trigger_admitted"
-	TriggerError             EventKind = "trigger_error"
-	TriggerPaused            EventKind = "trigger_paused"
-	TriggerResumed           EventKind = "trigger_resumed"
-	ConfigPublished          EventKind = "config_published"
-	HubPaused                EventKind = "hub_paused"
-	HubResumed               EventKind = "hub_resumed"
-	BrokerCall               EventKind = "broker_call"
-	AgentMessage             EventKind = "agent_message"
-	AgentToolCall            EventKind = "agent_tool_call"
-	AgentToolResult          EventKind = "agent_tool_result"
-	AgentFileChange          EventKind = "agent_file_change"
-	AgentUsage               EventKind = "agent_usage"
-	AgentError               EventKind = "agent_error"
-	AgentSession             EventKind = "agent_session"
-	AgentNote                EventKind = "agent_note"
-	AgentFollowUp            EventKind = "agent_followup"
+	// ApprovalAuto records an automatic decision of the risk gate with its
+	// policy, outcome, facts and judgement.
+	ApprovalAuto EventKind = "approval_auto"
+	// ApprovalForced records a person approving a change the rails block,
+	// with the blocking facts and the written reason.
+	ApprovalForced  EventKind = "approval_forced"
+	TriggerFired    EventKind = "trigger_fired"
+	TriggerSkipped  EventKind = "trigger_skipped"
+	TriggerAdmitted EventKind = "trigger_admitted"
+	TriggerError    EventKind = "trigger_error"
+	TriggerPaused   EventKind = "trigger_paused"
+	TriggerResumed  EventKind = "trigger_resumed"
+	ConfigPublished EventKind = "config_published"
+	HubPaused       EventKind = "hub_paused"
+	HubResumed      EventKind = "hub_resumed"
+	BrokerCall      EventKind = "broker_call"
+	AgentMessage    EventKind = "agent_message"
+	AgentToolCall   EventKind = "agent_tool_call"
+	AgentToolResult EventKind = "agent_tool_result"
+	AgentFileChange EventKind = "agent_file_change"
+	AgentUsage      EventKind = "agent_usage"
+	AgentError      EventKind = "agent_error"
+	AgentSession    EventKind = "agent_session"
+	AgentNote       EventKind = "agent_note"
+	AgentFollowUp   EventKind = "agent_followup"
 	// TaskHandled records the operator's note marking a failed, rejected,
 	// interrupted, or cancelled task handled.
 	TaskHandled EventKind = "handled"

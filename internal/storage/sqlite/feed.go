@@ -145,7 +145,9 @@ func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Even
 		if _, err := getTask(ctx, tx, taskNum); err != nil {
 			return false, err
 		}
-		if event.Kind != tasks.ArtifactPruned && event.Kind != tasks.PartialWorkSaved {
+		switch event.Kind {
+		case tasks.ArtifactPruned, tasks.PartialWorkSaved, tasks.ApprovalAuto, tasks.ApprovalForced:
+		default:
 			return false, fmt.Errorf("invalid task event kind %q", event.Kind)
 		}
 		if len(event.Data) > storage.MaxAgentEventBytes || !json.Valid(event.Data) {

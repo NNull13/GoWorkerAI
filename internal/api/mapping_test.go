@@ -164,3 +164,25 @@ func TestWireApprovalCarriesTheReviewerVerdict(t *testing.T) {
 		})
 	}
 }
+
+func TestWireApprovalCarriesTheRiskReasons(t *testing.T) {
+	for _, tt := range []struct {
+		name, subject string
+		want          *client.ApprovalRisk
+	}{
+		{"no risk report", `{}`, nil},
+		{"human", `{"risk":{"policy":"by_risk","outcome":"human","why":["the judge verdict is \"changes\""]}}`,
+			&client.ApprovalRisk{Policy: "by_risk", Outcome: "human", Reasons: []string{`the judge verdict is "changes"`}}},
+		{"blocked", `{"risk":{"policy":"never","outcome":"request_changes","why":["block secrets: private key in a.go"],
+			"facts":[{"level":"block","rule":"secrets","detail":"private key in a.go"}]}}`,
+			&client.ApprovalRisk{Policy: "never", Outcome: "request_changes", Blocked: true, Reasons: []string{"block secrets: private key in a.go"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := wireApproval(tasks.Approval{ID: "ap_0001", Subject: json.RawMessage(tt.subject)})
+			if !reflect.DeepEqual(got.Risk, tt.want) {
+				t.Fatalf("risk = %+v, want %+v", got.Risk, tt.want)
+			}
+		})
+	}
+}

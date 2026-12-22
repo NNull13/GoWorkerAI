@@ -430,6 +430,19 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	if s.Revise != "" {
 		c.validateRevise(errs, joinPath(path, "revise"), w, pos, s, first)
 	}
+	if s.Policy != "" {
+		policyPath := joinPath(path, "policy")
+		switch {
+		case s.Type != StepApproval:
+			errs.add(CodeInvalidValue, policyPath, "policy is only valid on an approval step")
+		case s.Policy != workflows.ApprovalAlways && s.Policy != workflows.ApprovalByRisk && s.Policy != workflows.ApprovalNever:
+			errs.add(CodeInvalidValue, policyPath, "unknown policy %q, want %q, %q or %q",
+				s.Policy, workflows.ApprovalAlways, workflows.ApprovalByRisk, workflows.ApprovalNever)
+		}
+	}
+	if s.Judge != "" {
+		validateJudge(errs, joinPath(path, "judge"), w, pos, s, first)
+	}
 
 	if s.Context != nil {
 		contextPath := joinPath(path, "context")
@@ -555,6 +568,43 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 		return
 	}
 	errs.add(CodeInvalidValue, path, "cross_provider requires an earlier edit-capable agent step")
+}
+
+// validateJudge checks that judge names an earlier agent step whose output
+// declares a string verdict, and that its optional needs_human and
+// risk_reasons fields have the types the gate reads.
+func validateJudge(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
+	if s.Type != StepApproval {
+		errs.add(CodeInvalidValue, path, "judge is only valid on an approval step")
+		return
+	}
+	i, ok := first[s.Judge]
+	switch {
+	case !ok:
+		errs.add(CodeUnknownStep, path, "unknown step %q", s.Judge)
+		return
+	case i >= pos:
+		errs.add(CodeForwardRef, path, "step %q is not declared before this step", s.Judge)
+		return
+	case w.Steps[i].Type != StepAgent || w.Steps[i].Output == nil:
+		errs.add(CodeInvalidValue, path, "judge must name an agent step with an output")
+		return
+	}
+	want := map[string]string{workflows.FieldVerdict: InputString, workflows.FieldNeedsHuman: InputBoolean, workflows.FieldRiskReasons: InputString}
+	verdict := false
+	for _, f := range w.Steps[i].Output.Fields {
+		kind, ok := want[f.Name]
+		if !ok {
+			continue
+		}
+		if f.Type != kind {
+			errs.add(CodeInvalidValue, path, "judge step %q output field %q must be a %s", s.Judge, f.Name, kind)
+		}
+		verdict = verdict || f.Name == workflows.FieldVerdict
+	}
+	if !verdict {
+		errs.add(CodeInvalidValue, path, "judge step %q output must declare a %q string field", s.Judge, workflows.FieldVerdict)
+	}
 }
 
 // validateRevise checks that revise names an earlier agent step that may edit.

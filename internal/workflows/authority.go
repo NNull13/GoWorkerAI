@@ -132,6 +132,12 @@ func stepAuthority(cat Catalog, step Step, members []string) ([]any, bool) {
 			Revise string `json:"revise,omitempty"`
 		}{step.Revise})
 	}
+	if step.Judge != "" {
+		// The approval policy stays out, like the rails it replaces.
+		fields = append(fields, struct {
+			Judge string `json:"judge,omitempty"`
+		}{step.Judge})
+	}
 	if step.Wake != nil {
 		// JSON tags define the canonical bytes of a wake budget; changing them changes the workflow authority hash.
 		fields = append(fields, struct {

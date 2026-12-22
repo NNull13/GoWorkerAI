@@ -185,3 +185,63 @@ func TestInboxListsASpentCoordinatorButNotAWaitingOne(t *testing.T) {
 		t.Errorf("coordinator item = %+v (idle task %s must not be listed)", item, idle.ID)
 	}
 }
+
+func TestApprovalActionsAskForAReasonOverARailsBlock(t *testing.T) {
+	t.Parallel()
+	approval := tasks.Approval{MaxRevisions: 1, Revisions: 1}
+	for _, tt := range []struct {
+		name string
+		risk *client.ApprovalRisk
+		want string
+	}{
+		{"no risk report", nil, "goworker approve t_1"},
+		{"person needed", &client.ApprovalRisk{Outcome: "human"}, "goworker approve t_1"},
+		{"blocked", &client.ApprovalRisk{Outcome: "human", Blocked: true}, `goworker approve t_1 --reason "..."`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := approvalActions("t_1", approval, tt.risk)
+			if want := []string{tt.want, `goworker reject t_1 --reason "..."`}; !slices.Equal(got, want) {
+				t.Fatalf("approvalActions = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestInboxShowsARailsBlock(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "p", Inputs: json.RawMessage(`{}`), Signature: strings.Repeat("0", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := json.RawMessage(`{"risk":{"policy":"by_risk","outcome":"human","why":["block secrets: private key in a.go"],
+		"facts":[{"level":"block","rule":"secrets","detail":"private key in a.go"}]}}`)
+	if err := db.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{Hash: strings.Repeat("c", 64), Subject: subject, Expires: time.Now().Add(time.Hour), MaxRevisions: 1}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	var inbox client.Inbox
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &inbox) != nil || len(inbox.Items) != 1 {
+		t.Fatalf("GET /inbox: %d %s", w.Code, w.Body.String())
+	}
+	item := inbox.Items[0]
+	if item.Reason != "rail_blocked" || item.Risk == nil || !item.Risk.Blocked ||
+		!slices.Equal(item.Risk.Reasons, []string{"block secrets: private key in a.go"}) ||
+		item.NextActions[0] != "goworker approve "+task.ID+` --reason "..."` {
+		t.Fatalf("inbox item = %+v", item)
+	}
+}

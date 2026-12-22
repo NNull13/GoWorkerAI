@@ -63,7 +63,7 @@ go run ./cmd/goworker --state-dir DIR approvals list
 go run ./cmd/goworker --state-dir DIR approvals show ID
 go run ./cmd/goworker --state-dir DIR inbox [--json]
 go run ./cmd/goworker --state-dir DIR next [--json]
-go run ./cmd/goworker --state-dir DIR approve TASK|APPROVAL [--hash HASH]
+go run ./cmd/goworker --state-dir DIR approve TASK|APPROVAL [--hash HASH] [--reason TEXT]
 go run ./cmd/goworker --state-dir DIR reject TASK|APPROVAL --reason "..."
 go run ./cmd/goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|->|task status <id>|note <text|->|mcp
 go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH] (--feedback TEXT|- | --feedback-file FILE|-)

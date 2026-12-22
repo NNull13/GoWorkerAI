@@ -191,7 +191,7 @@ function renderAlerts(alerts) {
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "cockpit-alert-text", text);
-    if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", alert.reason));
+    if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", reasonText(alert.reason)));
     item.append(dot, copy);
     if (alert.grouped) {
       const review = element("button", "action-button", t("cockpit.alert.review"));

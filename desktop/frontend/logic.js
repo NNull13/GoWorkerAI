@@ -1365,7 +1365,8 @@
         } else if (typeof prev?.profile === "string") {
           profile = prev.profile;
         }
-        step.profile = profile;
+        // A role step keeps its role (an unmodeled key) and gets no empty profile.
+        if (profile || !extra.role) step.profile = profile;
 
         const prompt = item.prompt !== undefined ? item.prompt : prev?.prompt;
         if (prompt !== undefined && prompt !== null && String(prompt) !== "") {

@@ -336,7 +336,7 @@ Step types:
 | --- | --- | --- |
 | `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, and `rework` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
-| `approval` | `id`, `of`, optional `max_revisions`, `revise` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
+| `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
 
 `check: true` inserts a check step immediately after the agent step when the manifest is loaded. The inserted ID is the agent ID followed by `.check` and must be valid and unique in the workflow. Each approval's `of` list automatically includes the inserted check immediately after any reference to the agent step. The agent profile or every member of the agent role must have `edit` or `edit_and_run` access, every workflow project must configure `check.argv`, and the next declared step cannot be an explicit check. The default is `false`.
 
@@ -398,6 +398,55 @@ An approval can end in three ways: approve, reject, or request changes. Requesti
 `revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes. Use it when a read-only reviewer step sits between the implementation and the approval. The implementer receives the feedback, then every following step runs again in order before a new approval opens. The named step must be an agent step declared before the approval. Its profile or every member of its role must allow edits (`edit` or `edit_and_run`). The field is part of the workflow authority.
 
 When the named step completes on the way to its approval, the step's provider session is saved for change requests at the gate and for [review rounds](#review-rounds), but only when its profile has a positive `max_continues` and the step declares a handoff `output` (a positive `max_continues` already requires one). A revision resumes the conversation when the same member and profile run the step again. It starts a new conversation if either condition is missing or no matching session is available. A quota restart of the revised step also starts a new conversation.
+
+### Risk-based approval
+
+An approval step decides whether it needs a person. Its `policy` is `always`, `by_risk`, or `never`; a step without one takes the workflow's effective `rails.approval.policy`, which defaults to `by_risk`. `judge` names an earlier agent step whose typed handoff the gate reads:
+
+```yaml
+- id: review
+  type: agent
+  role: reviewer
+  output:
+    fields:
+      - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+      - {name: needs_human, type: boolean}
+      - {name: risk_reasons, type: string, max_bytes: 1000}
+      - {name: findings, type: string, max_bytes: 4000}
+- {id: gate, type: approval, of: [implement, review], revise: implement, policy: by_risk, judge: review}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `policy` | `always`, `by_risk`, or `never`. Only on an approval step. Default: the effective `rails.approval.policy`. |
+| `judge` | An agent step declared before the approval with an `output` that has a string `verdict` field. Its optional `needs_human` must be a boolean and `risk_reasons` a string. The field is part of the workflow authority. |
+
+When a task reaches the approval, the hub reads the workspace patch and rates it against the stricter of the task's pinned rails and the active ones: the `paths` and `secrets` lists of both, and the lower of each `diff` limit. A rail narrowed after admission therefore applies at the next approval without failing the task.
+
+| Level | Facts |
+| --- | --- |
+| block | A changed path matching `paths.deny`; an added line matching a secret pattern (`builtin` covers private keys and AWS, GitHub, Slack, Google, and `sk-` API keys); more changed lines than `diff.max_lines`; more deleted files than `diff.max_deleted_files`. |
+| require | A changed path matching `paths.require_approval`; more changed lines than `diff.require_approval_over_lines`; a change that cannot be read as a patch. |
+| elevated | A changed dependency manifest (`go.mod`, `go.sum`, `package.json`, lock files, `Cargo.toml`, `requirements.txt`, `pyproject.toml`, `Gemfile`, and similar); an empty change. |
+
+A pattern without `/` matches the file name at any depth, as in `.gitignore`; `**` stands for any number of directories. Facts name the path and the rule, never the matched text.
+
+The gate then decides in this order:
+
+| # | When | Outcome |
+| --- | --- | --- |
+| 1 | A block fact | Never approved automatically. While the approval allows revisions (`max_revisions`), the hub requests changes itself with the blocking facts as feedback. After that the approval waits for a person, marked `rail_blocked` in the inbox, and approving it needs a written reason. |
+| 2 | A require fact | A person decides. |
+| 3 | The judge sets `needs_human: true`, or its `verdict` is not `approve` | A person decides. Review rounds (`rework`) run before the approval, so a `changes` verdict reaches it only when the rounds are spent. |
+| 4 | `policy: always` | A person decides. |
+| 4 | `policy: by_risk` | Approved automatically when there is no elevated fact, the last check step before the approval passed on the reviewed workspace, and either the judge approves or, without a judge, the run was confined. Otherwise a person decides. |
+| 4 | `policy: never` | Approved automatically. |
+
+A run is confined when every agent step before the approval runs without network access and without effect tools, every step that can edit declares `touches` or `touches_input`, and every changed path is one of those paths or under one ending in `/`.
+
+An automatic decision goes through the same checks as a person's: the hub opens the approval with its subject hash, records `approval_auto`, and then approves with the reason `auto:POLICY` or requests changes, re-checking the workspace snapshot and the approval step's authority. Approved work is still delivered only to the task branch `goworker/TASK`. An approval left to a person shows the reasons in `GET /approvals`, `GET /inbox`, `goworker inbox`, and the desktop decision panel. A person may approve a change that the rails block once the hub can no longer send it back: the approval needs a written reason (`goworker approve TASK --reason "..."`, or the reason box in the desktop) and records `approval_forced` with the blocking facts first. Approval never happens across a block automatically.
+
+The gate uses the stricter of the policy in the task's pinned configuration and in the active one, so publishing a stricter policy applies to admitted tasks without failing them. A less strict policy, on the step or through the rails, needs `--yes` and is reported as `rails/WORKFLOW/PROJECT/steps.STEP.policy`. `policy` stays out of the workflow authority; `judge` is part of it.
 
 ### Review rounds
 
@@ -540,7 +589,7 @@ rails:
 
 | Field | Values |
 | --- | --- |
-| `approval.policy` | `always`, `by_risk`, or `never`. Default: `by_risk`. |
+| `approval.policy` | `always`, `by_risk`, or `never`. Default: `by_risk`. An approval step's own `policy` replaces it; see [risk-based approval](#risk-based-approval). |
 | `approval.timeout` | Duration from `1s` to `720h` after which a pending approval expires and counts as a rejection. Default: `24h`. |
 | `git.protected_branches` | Branch names that `git check-ref-format --branch` accepts, using letters, digits, `.`, `_`, `/`, and `-`. Always includes the built-in `main` and `master`. |
 | `git.integrate` | `into` (required, branch names), `method` (`merge` or `squash`, default `merge`), and `require_check` (default `true`). Without it, approved work stays on the task branch. `into` must not name a protected branch. |
@@ -562,7 +611,7 @@ rails:
 
 **Confirmation.** Rails are not part of workflow authority, so changing them never fails or supersedes admitted tasks. A publication that widens the effective rails of an existing workflow on a project needs `--yes` and reports `rails/WORKFLOW/PROJECT/FIELD`, for example `rails/fix/backend/paths.deny`. Widening means removing a list entry, setting `inherit_defaults: false` (reported as `inherit_defaults` together with the lists that lose built-in entries), raising or removing a limit or ceiling, changing `approval.policy` from `always` toward `never`, lengthening `approval.timeout`, allowing `push` or `force_push`, setting `network` from `false` to `true` or unset, or adding integration targets or dropping `require_check`. Narrowing publishes without `--yes`. Changing `criteria` needs no confirmation.
 
-**Runtime.** Today the hub uses `approval.timeout` for each workflow's approvals. The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules; approvals still always wait for a person, and the hub still delivers only to the task branch.
+**Runtime.** The hub uses `approval.timeout` for each workflow's approvals and `approval.policy`, `paths`, `diff`, and `secrets` at each approval step; see [risk-based approval](#risk-based-approval). The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules. The hub delivers only to the task branch.
 
 
 ## Example: fake smoke

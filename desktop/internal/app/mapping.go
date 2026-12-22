@@ -39,6 +39,7 @@ func viewApproval(a client.Approval) approval {
 		Feedback:     a.Feedback,
 		Verdict:      a.Verdict,
 		Findings:     a.Findings,
+		Risk:         a.Risk,
 	}
 }
 

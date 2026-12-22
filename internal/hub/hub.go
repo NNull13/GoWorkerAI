@@ -317,7 +317,7 @@ func (h *Hub) Decide(ctx context.Context, approvalID, hash string, decision task
 		return tasks.Approval{}, &Error{Kind: ReasonRequired, Err: errors.New("give a reason to reject an approval")}
 	}
 	if decision == tasks.Approve {
-		return h.approve(ctx, approvalID, hash, reason)
+		return h.approveByPerson(ctx, approvalID, hash, reason)
 	}
 	if decision == tasks.RequestChanges {
 		return h.RequestChanges(ctx, approvalID, hash, reason)
@@ -368,6 +368,36 @@ func (h *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (ta
 		h.notify.signal()
 	}
 	return approval, err
+}
+
+// approveByPerson approves for a person. Approving a change that the rails
+// block is a forced decision: it needs a written reason and records an
+// approval_forced event with the blocking facts.
+func (h *Hub) approveByPerson(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {
+	item, err := h.db.Approval(ctx, id)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	var subject tasks.Subject[workflows.StepEvidence]
+	var report riskReport
+	if json.Unmarshal(item.Subject, &subject) == nil && len(subject.Risk) > 0 {
+		_ = json.Unmarshal(subject.Risk, &report)
+	}
+	blocked := report.blocked()
+	if blocked && strings.TrimSpace(reason) == "" {
+		return tasks.Approval{}, &Error{Kind: ReasonRequired, Err: errors.New("the rails block this change; give a reason to force the approval")}
+	}
+	if blocked {
+		if item.Hash != hash || item.State != tasks.Pending {
+			return tasks.Approval{}, &Error{Kind: EvidenceChanged, Err: storage.ErrConflict}
+		}
+		// The audit event precedes the decision it explains.
+		forced := riskReport{Policy: report.Policy, RiskDecision: workflows.RiskDecision{Outcome: workflows.GateApprove}, Facts: report.Facts, Judge: report.Judge}
+		if err := h.recordGateEvent(ctx, tasks.Task{ID: item.TaskID, Step: item.Step}, tasks.ApprovalForced, id, forced, reason, "operator"); err != nil {
+			return tasks.Approval{}, err
+		}
+	}
+	return h.approve(ctx, id, hash, reason)
 }
 
 func (h *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {

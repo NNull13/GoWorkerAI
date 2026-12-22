@@ -243,7 +243,7 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		if s.MaxRevisions != nil {
 			step.MaxRevisions = *s.MaxRevisions
 		}
-		step.Revise = s.Revise
+		step.Revise, step.Policy, step.Judge = s.Revise, s.Policy, s.Judge
 		if s.Wake != nil {
 			step.Wake = s.Wake.normalized().domain()
 		}
