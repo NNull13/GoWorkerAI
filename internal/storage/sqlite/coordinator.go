@@ -330,6 +330,9 @@ func (s *Store) Wake(ctx context.Context, id string, throughSeq int64, limit int
 		if task.Status != tasks.Waiting {
 			return false, fmt.Errorf("%w: task %s is %s, not waiting", storage.ErrConflict, id, task.Status)
 		}
+		if err := checkAutonomy(ctx, tx); err != nil {
+			return false, err
+		}
 		var used int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ? AND step = ?",
 			taskNum, tasks.CoordinatorWoken, task.Step).Scan(&used); err != nil {

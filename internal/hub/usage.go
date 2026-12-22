@@ -152,7 +152,10 @@ func (h *Hub) pauseTask(task tasks.Task, ledger *attemptLedger, cause error) boo
 	resumeAt, reason := h.now().Add(defaultQuotaPause), tasks.PauseRetryWindow
 	notice := ledger.quota
 	var quota *agents.QuotaError
+	var spent *budgetError
 	switch {
+	case errors.As(cause, &spent):
+		resumeAt, reason, notice = spent.resumeAt, tasks.PauseBudget, storage.QuotaNotice{}
 	case errors.As(cause, new(*authorityError)):
 		resumeAt, reason, notice = time.Time{}, tasks.PauseConfigChanged, storage.QuotaNotice{}
 	case errors.Is(cause, agents.ErrLoginRequired):
@@ -166,11 +169,17 @@ func (h *Hub) pauseTask(task tasks.Task, ledger *attemptLedger, cause error) boo
 	session := ledger.sessionToKeep()
 	// A pause that waits for the operator, or for every model, keeps the
 	// session the attempt was given even if no step used it yet.
-	if (resumeAt.IsZero() || len(notice.Exhausted) > 0) && session == "" {
+	if (resumeAt.IsZero() || spent != nil || len(notice.Exhausted) > 0) && session == "" {
 		session = ledger.resume.String()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// The event explains the pause, so it is there when the pause shows.
+	if spent != nil {
+		if err := h.db.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.BudgetExhausted, Step: spent.step, Data: spent.data()}); err != nil {
+			log.Printf("record spent budget of task %s: %v", task.ID, err)
+		}
+	}
 	if err := h.db.PauseTask(ctx, task.ID, task.AttemptID, resumeAt, session, reason, notice); err != nil {
 		log.Printf("pause task %s (%s): %v", task.ID, reason, err)
 		return false
@@ -197,7 +206,7 @@ func (h *Hub) resumeLoginPaused(ctx context.Context) error {
 }
 
 // resumeQuota queues paused tasks whose resume time has come. Only a provider
-// limit or retry window has one. The executor checks each step's authority
+// limit, a retry window or a spent budget has one. The executor checks each step's authority
 // before it runs, so a task whose authority changed while it waited pauses
 // again for a repin instead of running with permissions nobody reviewed.
 func (h *Hub) resumeQuota(ctx context.Context) {

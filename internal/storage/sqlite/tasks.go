@@ -259,8 +259,9 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project
 				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
 			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1)
-				AND NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting WHERE due.status = 'waiting'
-					AND due.reason = ? AND due.project = t.project))
+				-- While autonomy is paused no wake comes, so a due one holds nothing.
+				AND ((SELECT autonomy_paused FROM hub_state) OR NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting
+					WHERE due.status = 'waiting' AND due.reason = ? AND due.project = t.project)))
 			ORDER BY t.id LIMIT 1`, append(args, storage.WakeDue)...))
 		if err != nil {
 			return err

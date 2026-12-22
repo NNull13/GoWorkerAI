@@ -52,6 +52,7 @@ go run ./cmd/goworker --state-dir DIR cancel TASK [--tree]
 go run ./cmd/goworker --state-dir DIR pause [--reason TEXT]
 go run ./cmd/goworker --state-dir DIR recover show|discard|keep|retry TASK
 go run ./cmd/goworker --state-dir DIR resume [--force]
+go run ./cmd/goworker --state-dir DIR autonomy pause [--reason TEXT] | resume
 go run ./cmd/goworker --state-dir DIR usage [--days N]
 go run ./cmd/goworker --state-dir DIR report TASK [--json]
 go run ./cmd/goworker --state-dir DIR diff TASK
@@ -81,7 +82,7 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex, Claude Code and Antigravity are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
-- `inbox` lists what needs you, in order: pending approvals, then open failures (`failed` or `interrupted`, not handled), then `paused` tasks: those that wait for you (a repin or a login) first, then by `resume_at`. Each item shows the exact commands that resolve it; `--json` prints the items with their `next_actions`. `next` prints only the first item, or `Nothing needs you.` (`null` with `--json`).
+- `inbox` lists what needs you, in order: a paused autonomy, pending approvals, then open failures (`failed` or `interrupted`, not handled), then `paused` tasks: those that wait for you (a repin or a login) first, then by `resume_at`. Each item shows the exact commands that resolve it; `--json` prints the items with their `next_actions`. `next` prints only the first item, or `Nothing needs you.` (`null` with `--json`).
 - `approve`, `reject` and `request-changes` accept a task ID and act on its single pending approval with its current hash, or an approval ID as before. `--hash` takes the full hash or a prefix of at least 12 characters; a hash that is not a prefix of the current one exits with code 4. `approve TASK` without `--hash` shows the step evidence and asks y/N on a terminal, and requires `--hash` without one. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
 - `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin for either). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).
 - `eval list` lists the local golden cases; `eval run` evaluates an approval-free workflow against them. See [Workflow evaluation](docs/EVALS.md).
@@ -91,6 +92,8 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `pause` is a hand brake: the daemon stops starting new work, tasks already running finish, and `resume` lifts it. `cancel TASK --tree` cancels a task and every task it launched, printing their IDs. The desktop app has the same controls: **Pause all** in the header and the cockpit, and **Cancel mission** on a task that launched others, which lists what it will cancel and asks first.
 - A provider usage limit pauses the task as `paused` (reason `provider_limit` or `retry_window`) instead of failing it. It frees the slot and queues again at the resume time. `watch` keeps following it. Cancel works while it is paused.
 - A configuration change to the authority of the step a task runs next pauses the task with the reason `config_changed`, keeping its workspace and finished steps. `config apply` lists those tasks before you confirm with `--yes`. `repin TASK` moves the task to the active configuration and runs the rest of it there.
+- `autonomy pause` is the kill switch for unattended work: no automatic approvals, coordinator wakes, or trigger admissions until `autonomy resume`, while your own actions keep working. See [Autonomy pause](docs/CONFIGURATION.md#autonomy-pause).
+- A spent daily budget of the rails keeps new tasks queued and pauses a running task (reason `budget`) until the next day. See [Daily budgets](docs/CONFIGURATION.md#daily-budgets).
 - `submit` needs a running daemon. Without one it exits with code 5.
 
 ### Exit codes

@@ -67,6 +67,9 @@ CREATE TABLE hub_state (
 	active_revision_id TEXT    REFERENCES revisions(id),
 	paused             INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
 	max_slots          INTEGER NOT NULL DEFAULT 1 CHECK (max_slots BETWEEN 1 AND 64),
+	autonomy_paused    INTEGER NOT NULL DEFAULT 0 CHECK (autonomy_paused IN (0, 1)),
+	autonomy_by        TEXT    NOT NULL DEFAULT '',
+	autonomy_why       TEXT    NOT NULL DEFAULT '',
 	updated_at         INTEGER NOT NULL
 ) STRICT;
 
@@ -107,9 +110,9 @@ CREATE TABLE tasks (
 	reconciled_at    INTEGER,
 	handled_at       INTEGER,
 	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
-	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'login_required', 'config_changed')),
-	-- Only a provider limit or a retry window resumes on a timer.
-	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window'))),
+	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed')),
+	-- Only a provider limit, a retry window or a spent budget resumes on a timer.
+	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window', 'budget'))),
 	CHECK (provider_session IS NULL OR status IN ('paused', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
 	CHECK (revise_session IS NULL OR status IN ('paused', 'waiting', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
 	CHECK ((delivered_branch IS NULL) = (delivered_commit IS NULL)),
@@ -173,6 +176,7 @@ CREATE TABLE step_usage (
 	cost_micro_usd INTEGER CHECK (cost_micro_usd >= 0),
 	PRIMARY KEY (attempt_id, seq)
 ) STRICT;
+CREATE INDEX attempts_first ON attempts (opened_at) WHERE attempt_no = 1;
 CREATE INDEX step_usage_started ON step_usage (started_at);
 CREATE INDEX step_usage_provider_started ON step_usage (provider, started_at);
 CREATE INDEX step_usage_task    ON step_usage (task_id);
@@ -214,7 +218,7 @@ CREATE TABLE events (
 ) STRICT;
 CREATE INDEX events_trigger ON events (json_extract(data, '$.trigger_id'), seq)
 	WHERE task_id IS NULL AND kind IN ('trigger_fired', 'trigger_skipped', 'trigger_admitted', 'trigger_error',
-		'trigger_paused', 'trigger_resumed');
+		'trigger_paused', 'trigger_resumed', 'rail_blocked_admission');
 CREATE INDEX events_task       ON events (task_id, seq);
 CREATE INDEX events_attempt    ON events (attempt_id, seq);
 CREATE INDEX events_milestones ON events (task_id, seq) WHERE ephemeral = 0;

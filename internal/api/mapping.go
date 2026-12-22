@@ -12,6 +12,18 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
+func wireHub(value storage.HubStatus) client.HubStatus {
+	status := client.HubStatus{
+		Paused: value.Paused, PausedBy: value.PausedBy, PausedWhy: value.PausedWhy,
+		ActiveTask: value.ActiveTask, ActiveTasks: value.ActiveTasks,
+		MaxSlots: value.MaxSlots, Queued: value.Queued, Revision: value.Revision,
+	}
+	if a := value.AutonomyPaused; a != nil {
+		status.AutonomyPaused = &client.Autonomy{By: a.By, Why: a.Why}
+	}
+	return status
+}
+
 func wireTask(value tasks.Task) client.Task {
 	result := client.Task{
 		ID: value.ID, Seq: value.Seq, Revision: value.Revision,
@@ -95,11 +107,12 @@ func wireApproval(value tasks.Approval) client.Approval {
 			Policy  string               `json:"policy"`
 			Outcome string               `json:"outcome"`
 			Why     []string             `json:"why"`
+			Codes   []string             `json:"codes"`
 			Facts   []workflows.RiskFact `json:"facts"`
 		}
 		if len(subject.Risk) > 0 && json.Unmarshal(subject.Risk, &risk) == nil {
 			blocked := slices.ContainsFunc(risk.Facts, func(f workflows.RiskFact) bool { return f.Level == workflows.RiskBlock })
-			result.Risk = &client.ApprovalRisk{Policy: risk.Policy, Outcome: risk.Outcome, Blocked: blocked, Reasons: risk.Why}
+			result.Risk = &client.ApprovalRisk{Policy: risk.Policy, Outcome: risk.Outcome, Blocked: blocked, Reasons: risk.Why, Codes: risk.Codes}
 		}
 	}
 	return result

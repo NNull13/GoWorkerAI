@@ -159,20 +159,27 @@ func triggerTime(t *time.Time) any {
 }
 
 func recordTrigger(ctx context.Context, tx *sql.Tx, event storage.TriggerEvent, admittedID string, now int64) error {
-	fields := map[string]string{"trigger_id": event.ID}
-	for name, value := range map[string]string{"item": event.Item, "reason": event.Reason, "task_id": admittedID} {
+	fields := map[string]any{"trigger_id": event.ID}
+	for name, value := range map[string]string{"item": event.Item, "reason": event.Reason, "detail": event.Detail, "task_id": admittedID} {
 		if value != "" {
 			fields[name] = value
 		}
 	}
-	return recordFields(ctx, tx, 0, 0, 0, event.Kind, fields, now)
+	if len(event.Facts) > 0 {
+		fields["facts"] = event.Facts
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return record(ctx, tx, 0, 0, 0, event.Kind, data, now)
 }
 
 // TriggerEvents returns the newest audit events for an active trigger, newest first.
 func (s *Store) TriggerEvents(ctx context.Context, id string, limit int) ([]tasks.Event, error) {
 	rows, err := s.readDB.QueryContext(ctx, `SELECT seq, kind, data, created_at FROM events
 		WHERE task_id IS NULL AND kind IN ('trigger_fired', 'trigger_skipped', 'trigger_admitted', 'trigger_error',
-			'trigger_paused', 'trigger_resumed') AND json_extract(data, '$.trigger_id') = ? ORDER BY seq DESC LIMIT ?`, id, limit)
+			'trigger_paused', 'trigger_resumed', 'rail_blocked_admission') AND json_extract(data, '$.trigger_id') = ? ORDER BY seq DESC LIMIT ?`, id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +206,9 @@ func checkTriggerAdmission(ctx context.Context, tx *sql.Tx, source string, rule 
 	}
 	if paused {
 		return storage.ErrTriggerPaused
+	}
+	if err := checkAutonomy(ctx, tx); err != nil {
+		return err
 	}
 	if rule.MaxPerDay == 0 && rule.MaxPerHour == 0 && rule.MaxOpen == 0 {
 		return nil

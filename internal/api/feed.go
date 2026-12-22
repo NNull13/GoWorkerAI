@@ -96,5 +96,5 @@ func eventQuery(rawQuery string) (after int64, opts client.EventsOptions, err er
 
 func (s *server) handleHub(w http.ResponseWriter, r *http.Request) {
 	status, err := s.hub.Status(r.Context())
-	respond(w, client.HubStatus(status), err)
+	respond(w, wireHub(status), err)
 }

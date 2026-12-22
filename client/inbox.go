@@ -17,11 +17,17 @@ const (
 	// InboxCoordinator is a waiting coordinator that has used every wake it
 	// may and keeps waiting for a person.
 	InboxCoordinator = "coordinator"
+	// InboxBudget is a task paused because a daily budget is spent.
+	InboxBudget = "budget"
+	// InboxAutonomyPaused says that the autonomy kill switch is on; it names
+	// no task and its Reason is the one given with the pause.
+	InboxAutonomyPaused = "autonomy_paused"
 )
 
 // InboxItem is one thing that needs the operator, with the commands that resolve it.
 type InboxItem struct {
-	Kind     string     `json:"kind"` // InboxApproval, InboxFailure, InboxPaused, or InboxCoordinator.
+	Kind string `json:"kind"` // InboxAutonomyPaused, InboxApproval, InboxFailure, InboxPaused,
+	// InboxBudget, or InboxCoordinator.
 	TaskID   string     `json:"task_id"`
 	Workflow string     `json:"workflow"`
 	Project  string     `json:"project"`
@@ -47,7 +53,8 @@ type InboxItem struct {
 	NextActions []string `json:"next_actions"`
 }
 
-// Inbox is what needs the operator: pending approvals first, then open
+// Inbox is what needs the operator: a paused autonomy first, then pending
+// approvals, open
 // failures, paused tasks, then coordinators out of wakes.
 type Inbox struct {
 	Items []InboxItem `json:"items"`

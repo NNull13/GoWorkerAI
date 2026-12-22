@@ -70,8 +70,16 @@ type Hub struct {
 	policy         sync.Mutex
 	recovery       sync.Mutex
 	gitMu          sync.Mutex
-	runOnce        sync.Once
-	ready          chan struct{}
+	// autonomy keeps an automatic decision and the kill switch apart.
+	autonomy sync.RWMutex
+	// admission keeps a submission from landing between the budget check of
+	// the queued tasks and the claim of one.
+	admission sync.Mutex
+	// budgetNoted holds the held budgets already audited. Only the
+	// dispatcher uses it.
+	budgetNoted map[string]bool
+	runOnce     sync.Once
+	ready       chan struct{}
 }
 
 // New builds a Hub. ArtifactsDir defaults to the artifacts subdirectory of
@@ -133,6 +141,7 @@ const (
 	FeedbackInvalid
 	NoteInvalid
 	RevisionLimit
+	RailBlocked
 )
 
 // Error classifies a use-case failure while preserving its original error.
@@ -303,7 +312,12 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
+	if err := h.admitRails(ctx, cfg, req); err != nil {
+		return tasks.Task{}, false, err
+	}
+	h.admission.Lock()
 	value, err := h.db.Submit(ctx, active.ID, req)
+	h.admission.Unlock()
 	if err == nil {
 		h.notify.signal()
 	}
@@ -530,6 +544,37 @@ func (h *Hub) Pause(ctx context.Context, reason string) error {
 	h.recovery.Lock()
 	defer h.recovery.Unlock()
 	return h.db.Pause(ctx, "operator", reason)
+}
+
+// PauseAutonomy turns the kill switch on: until ResumeAutonomy the hub takes
+// no automatic approval decision, wakes no coordinator and admits no trigger
+// item. What a person asks for still works. No automatic decision is in
+// progress once it returns.
+func (h *Hub) PauseAutonomy(ctx context.Context, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if len(reason) > MaxPauseReasonBytes {
+		return &Error{Kind: InputInvalid, Err: fmt.Errorf("reason is longer than %d bytes", MaxPauseReasonBytes)}
+	}
+	h.autonomy.Lock()
+	defer h.autonomy.Unlock()
+	return h.db.SetAutonomy(ctx, true, storage.Autonomy{By: "operator", Why: reason})
+}
+
+// ResumeAutonomy turns the kill switch off. Approvals left pending stay with
+// a person.
+func (h *Hub) ResumeAutonomy(ctx context.Context) error {
+	err := h.db.SetAutonomy(ctx, false, storage.Autonomy{By: "operator"})
+	if err == nil {
+		h.notify.signal()
+	}
+	return err
+}
+
+// autonomyPaused reports the kill switch. An unreadable state counts as
+// paused.
+func (h *Hub) autonomyPaused(ctx context.Context) bool {
+	status, err := h.db.HubStatus(ctx)
+	return err != nil || status.AutonomyPaused != nil
 }
 
 // Handle marks a failed, interrupted, or cancelled task handled. It

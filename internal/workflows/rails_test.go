@@ -170,7 +170,9 @@ func TestRailsWidened(t *testing.T) {
 			next := base
 			next.Git.Integrate = new(*base.Git.Integrate)
 			tc.edit(&next)
-			got := RailsWidened(railsCatalog(base, Rails{}, Rails{}), railsCatalog(Rails{}, Rails{}, next))
+			// Daily budgets are counted per level, so they stay at the top.
+			top := Rails{Budgets: BudgetRails{TokensPerDay: next.Budgets.TokensPerDay, TasksPerDay: next.Budgets.TasksPerDay}}
+			got := RailsWidened(railsCatalog(base, Rails{}, Rails{}), railsCatalog(top, Rails{}, next))
 			var want []string
 			for _, field := range tc.want {
 				want = append(want, "rails/flow/repo/"+field)
@@ -229,5 +231,39 @@ func TestAccessAbove(t *testing.T) {
 		if got := AccessAbove(tc.access, tc.ceiling); got != tc.want {
 			t.Errorf("AccessAbove(%q, %q) = %v", tc.access, tc.ceiling, got)
 		}
+	}
+}
+
+func TestRailsWidenedBudgetsPerScope(t *testing.T) {
+	t.Parallel()
+	catalog := func(top, project int) Catalog {
+		return Catalog{
+			Rails:     Rails{Budgets: BudgetRails{TasksPerDay: top}},
+			Projects:  map[string]Project{"repo": {Rails: Rails{Budgets: BudgetRails{TasksPerDay: project}}}},
+			Workflows: map[string]Workflow{"demo": {Projects: []string{"repo"}}},
+		}
+	}
+	for _, tt := range []struct {
+		name        string
+		prior, next Catalog
+		want        bool
+	}{
+		{"same limits", catalog(10, 5), catalog(10, 5), false},
+		{"lower limit", catalog(10, 5), catalog(10, 4), false},
+		{"new limit", catalog(10, 0), catalog(10, 50), false},
+		{"total raised under a project limit", catalog(10, 5), catalog(11, 5), true},
+		{"project limit removed", catalog(10, 5), catalog(10, 0), true},
+		{"total moved to the project", catalog(10, 0), catalog(0, 10), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var want []string
+			if tt.want {
+				want = []string{"rails/demo/repo/budgets.tasks_per_day"}
+			}
+			if got := RailsWidened(tt.prior, tt.next); !slices.Equal(got, want) {
+				t.Errorf("RailsWidened = %q, want %q", got, want)
+			}
+		})
 	}
 }

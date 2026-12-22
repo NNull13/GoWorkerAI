@@ -80,6 +80,8 @@ func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler
 	operator("POST /storage/prune", s.handleStoragePrune)
 	operator("POST /pause", s.handlePause)
 	operator("POST /resume", s.handleResume)
+	operator("POST /autonomy/pause", s.handleAutonomyPause)
+	operator("POST /autonomy/resume", s.handleAutonomyResume)
 	operator("GET /triggers", s.handleTriggers)
 	operator("POST /triggers/{id}/fire", s.handleTriggerFire)
 	operator("POST /triggers/{id}/pause", s.handleTriggerPause(true))
@@ -298,6 +300,15 @@ func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
 	respond(w, client.ResumeResult{Resumed: err == nil}, err)
 }
 
+func (s *server) handleAutonomyPause(w http.ResponseWriter, r *http.Request) {
+	err := s.hub.PauseAutonomy(r.Context(), r.URL.Query().Get("reason"))
+	respond(w, client.AutonomyResult{Paused: true}, err)
+}
+
+func (s *server) handleAutonomyResume(w http.ResponseWriter, r *http.Request) {
+	respond(w, client.AutonomyResult{}, s.hub.ResumeAutonomy(r.Context()))
+}
+
 func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
@@ -336,6 +347,8 @@ func respond(w http.ResponseWriter, value any, err error) {
 		problem(w, http.StatusTooManyRequests, "TRIGGER_LIMIT", err)
 	case errors.Is(err, storage.ErrTriggerPaused):
 		problem(w, http.StatusConflict, "TRIGGER_PAUSED", err)
+	case errors.Is(err, storage.ErrAutonomyPaused):
+		problem(w, http.StatusConflict, "AUTONOMY_PAUSED", err)
 	case errors.Is(err, storage.ErrNotFound):
 		problem(w, http.StatusNotFound, "NOT_FOUND", err)
 	case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrPaused):
@@ -373,6 +386,8 @@ func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
 		return http.StatusBadRequest, "NOTE_INVALID"
 	case hub.RevisionLimit:
 		return http.StatusConflict, "REVISION_LIMIT"
+	case hub.RailBlocked:
+		return http.StatusConflict, "RAIL_BLOCKED"
 	default:
 		return 0, ""
 	}

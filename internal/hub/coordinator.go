@@ -60,6 +60,9 @@ func decideWake(wake workflows.Wake, w storage.WaitingTask, now time.Time) wakeA
 
 // wakeCoordinators readies, ends, or leaves every waiting coordinator.
 func (h *Hub) wakeCoordinators(ctx context.Context) {
+	if h.autonomyPaused(ctx) {
+		return
+	}
 	waiting, err := h.db.DueWakes(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -92,7 +95,7 @@ func (h *Hub) wakeCoordinator(ctx context.Context, w storage.WaitingTask, now ti
 	switch decideWake(wake, w, now) {
 	case wakeNow:
 		err := h.db.Wake(ctx, w.ID, w.Mailbox[len(w.Mailbox)-1].Seq, wake.MaxWakes)
-		if errors.Is(err, storage.ErrWakeLimit) || errors.Is(err, storage.ErrWakeDeferred) {
+		if errors.Is(err, storage.ErrWakeLimit) || errors.Is(err, storage.ErrWakeDeferred) || errors.Is(err, storage.ErrAutonomyPaused) {
 			// A deferred wake holds the project's queued tasks and is retried
 			// at a later tick, once a child frees a reservation.
 			return nil

@@ -125,6 +125,61 @@ type BudgetRails struct {
 	WakesPerObjective    int `json:"wakes_per_objective,omitempty"`
 }
 
+// BudgetLevelAll is the level of a budget set by the top of the rails.
+const BudgetLevelAll = "all"
+
+// Budget names of a BudgetLimit.
+const (
+	BudgetTokensPerDay = "tokens_per_day"
+	BudgetTasksPerDay  = "tasks_per_day"
+)
+
+// BudgetLimit is one daily budget that applies to a workflow on a project.
+type BudgetLimit struct {
+	Budget string
+	// Level is BudgetLevelAll, project/<id> or workflow/<id>: where the limit
+	// is set and whose work counts against it.
+	Level string
+	// Project and Workflow filter the counted work; empty counts any.
+	Project, Workflow string
+	Limit             int
+}
+
+// BudgetLimits lists the daily budgets of a workflow on a project. Unlike
+// other rails scalars the levels do not replace each other: the top limit
+// counts all work, a project's the work of that project and a workflow's the
+// work of that workflow, and every one of them must have room.
+func BudgetLimits(cat Catalog, project, workflow string) []BudgetLimit {
+	var limits []BudgetLimit
+	add := func(b BudgetRails, level, onProject, ofWorkflow string) {
+		if b.TokensPerDay > 0 {
+			limits = append(limits, BudgetLimit{BudgetTokensPerDay, level, onProject, ofWorkflow, b.TokensPerDay})
+		}
+		if b.TasksPerDay > 0 {
+			limits = append(limits, BudgetLimit{BudgetTasksPerDay, level, onProject, ofWorkflow, b.TasksPerDay})
+		}
+	}
+	add(cat.Rails.Budgets, BudgetLevelAll, "", "")
+	add(cat.Projects[project].Rails.Budgets, "project/"+project, project, "")
+	add(cat.Workflows[workflow].Rails.Budgets, "workflow/"+workflow, "", workflow)
+	return limits
+}
+
+// budgetsWidened names the daily budgets that next removes or raises in some
+// level of prior.
+func budgetsWidened(prior, next []BudgetLimit) []string {
+	var fields []string
+	for _, p := range prior {
+		kept := slices.ContainsFunc(next, func(n BudgetLimit) bool {
+			return n.Budget == p.Budget && n.Level == p.Level && n.Limit <= p.Limit
+		})
+		if field := "budgets." + p.Budget; !kept && !slices.Contains(fields, field) {
+			fields = append(fields, field)
+		}
+	}
+	return fields
+}
+
 // DefaultRails returns the built-in rails used for every field no level sets.
 func DefaultRails() Rails {
 	return Rails{
@@ -262,7 +317,9 @@ func RailsWidened(prior, next Catalog) []string {
 				continue
 			}
 			scope := "rails/" + id + "/" + project + "/"
-			for _, field := range widenedFields(EffectiveRails(prior, project, id), EffectiveRails(next, project, id)) {
+			fields := widenedFields(EffectiveRails(prior, project, id), EffectiveRails(next, project, id))
+			fields = append(fields, budgetsWidened(BudgetLimits(prior, project, id), BudgetLimits(next, project, id))...)
+			for _, field := range fields {
 				changes = append(changes, scope+field)
 			}
 			for _, step := range w.Steps {
@@ -302,8 +359,6 @@ func widenedFields(prior, next Rails) []string {
 	add("ceilings.network", prior.Ceilings.Network != nil && !*prior.Ceilings.Network && (next.Ceilings.Network == nil || *next.Ceilings.Network))
 	add("ceilings.effects", prior.Ceilings.Effects == RailDeny && next.Ceilings.Effects != RailDeny)
 	add("commands.deny", dropped(prior.Commands.Deny, next.Commands.Deny))
-	add("budgets.tokens_per_day", limitWidened(prior.Budgets.TokensPerDay, next.Budgets.TokensPerDay))
-	add("budgets.tasks_per_day", limitWidened(prior.Budgets.TasksPerDay, next.Budgets.TasksPerDay))
 	add("budgets.children_per_objective", limitWidened(prior.Budgets.ChildrenPerObjective, next.Budgets.ChildrenPerObjective))
 	add("budgets.wakes_per_objective", limitWidened(prior.Budgets.WakesPerObjective, next.Budgets.WakesPerObjective))
 	return fields

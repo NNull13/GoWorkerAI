@@ -31,8 +31,8 @@ const (
 	Waiting Status = "waiting"
 )
 
-// Pause reasons: the Reason of a Paused task. Only a provider limit and a
-// retry window have a ResumeAt; the others wait for the operator.
+// Pause reasons: the Reason of a Paused task. A provider limit, a retry window
+// and a spent budget have a ResumeAt; the others wait for the operator.
 const (
 	// PauseProviderLimit waits for the reset time the provider reported.
 	PauseProviderLimit = "provider_limit"
@@ -43,6 +43,9 @@ const (
 	// PauseConfigChanged waits for the operator to repin the task: its next
 	// step runs with different authority in the active revision.
 	PauseConfigChanged = "config_changed"
+	// PauseBudget waits for the next day because a daily budget of the rails
+	// is spent.
+	PauseBudget = "budget"
 )
 
 // Task is a workflow submission pinned to a configuration revision.
@@ -250,7 +253,14 @@ const (
 	ApprovalAuto EventKind = "approval_auto"
 	// ApprovalForced records a person approving a change the rails block,
 	// with the blocking facts and the written reason.
-	ApprovalForced  EventKind = "approval_forced"
+	ApprovalForced EventKind = "approval_forced"
+	// BudgetExhausted records that a daily budget of the rails holds work.
+	BudgetExhausted EventKind = "budget_exhausted"
+	// RailBlockedAdmission records a trigger or agent submission the rails refused.
+	RailBlockedAdmission EventKind = "rail_blocked_admission"
+	// AutonomyPaused and AutonomyResumed record the autonomy kill switch.
+	AutonomyPaused  EventKind = "autonomy_paused"
+	AutonomyResumed EventKind = "autonomy_resumed"
 	TriggerFired    EventKind = "trigger_fired"
 	TriggerSkipped  EventKind = "trigger_skipped"
 	TriggerAdmitted EventKind = "trigger_admitted"

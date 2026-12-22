@@ -80,7 +80,7 @@ triggers:
 - Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`.
 - `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.
 - A slot whose rendered inputs fail validation can never be admitted, so it records `trigger_error` and the schedule moves on. A transient admission or store error keeps the slot pending and retries it with a backoff that grows to 30 minutes. Error reasons and `last_error` are one line of at most 300 bytes and name the input and the problem, not input values.
-- Adding a trigger, changing its source, schedule, or target, increasing catch-up, or raising a limit requires `config apply --yes`. Runtime pause survives a daemon restart and records `trigger_paused` or `trigger_resumed`. Pausing keeps the cursor and any pending slot and stops admission. Removing a trigger deletes its runtime state, so adding it back later starts unpaused with a fresh schedule. Resuming applies the configured catch-up mode to slots missed during the pause.
+- Adding a trigger, changing its source, schedule, or target, increasing catch-up, or raising a limit requires `config apply --yes`. Runtime pause survives a daemon restart and records `trigger_paused` or `trigger_resumed`. Pausing keeps the cursor and any pending slot and stops admission. Removing a trigger deletes its runtime state, so adding it back later starts unpaused with a fresh schedule. Resuming applies the configured catch-up mode to slots missed during the pause. To stop every trigger at once, see [autonomy pause](#autonomy-pause).
 
 Use `goworker triggers list` for runtime state, `goworker triggers log [ID]` for recent events, and `goworker triggers pause ID` or `goworker triggers resume ID` to control admission. To fire a manual trigger, use `goworker triggers fire ID --request-id REQUEST [--input FILE|-]`. The input file contains the event data object. `goworker triggers run` is an alias for `fire`. See the [control socket routes](API.md#triggers).
 
@@ -601,17 +601,41 @@ rails:
 | `ceilings.network` | `false` forbids profiles with `network: true`. |
 | `ceilings.effects` | `deny` forbids profiles granted a tool with `effect: true`. |
 | `commands.deny` | Command prefixes, such as `git push*`. |
-| `budgets.tokens_per_day`, `budgets.tasks_per_day`, `budgets.children_per_objective`, `budgets.wakes_per_objective` | Positive integers; `wakes_per_objective` is at most 50. No limit by default. |
+| `budgets.tokens_per_day`, `budgets.tasks_per_day`, `budgets.children_per_objective`, `budgets.wakes_per_objective` | Positive integers; `wakes_per_objective` is at most 50. No limit by default. The two daily budgets do not replace each other across levels; see [daily budgets](#daily-budgets). |
 | `criteria` | Guidance text of at most 4 KiB. It grants nothing. |
 | `inherit_defaults` | `false` drops the built-in entries of `git.protected_branches`, `paths.deny`, and `secrets.patterns`. Default: `true`. Built-in scalar defaults still apply. |
 
-**Inheritance.** The effective rails of a workflow on a project merge the top level, the project, and the workflow, in that order. Lists (`protected_branches`, `paths`, `secrets.patterns`, `commands.deny`) are the union of every level, so lower levels can only add entries. A scalar, such as a limit, a ceiling, `approval.policy`, or the whole `git.integrate` rule, takes the value of the lowest level that sets it. The built-in entries of `git.protected_branches`, `paths.deny`, and `secrets.patterns` are added to the configured entries, so setting `paths: {deny: [x]}` keeps `.env*` and the other built-in patterns. Only `inherit_defaults: false` drops them; like a scalar, the lowest level that sets it wins. A scalar that no level sets takes its built-in default.
+**Inheritance.** The effective rails of a workflow on a project merge the top level, the project, and the workflow, in that order. Lists (`protected_branches`, `paths`, `secrets.patterns`, `commands.deny`) are the union of every level, so lower levels can only add entries. A scalar, such as a limit, a ceiling, `approval.policy`, or the whole `git.integrate` rule, takes the value of the lowest level that sets it. The built-in entries of `git.protected_branches`, `paths.deny`, and `secrets.patterns` are added to the configured entries, so setting `paths: {deny: [x]}` keeps `.env*` and the other built-in patterns. Only `inherit_defaults: false` drops them; like a scalar, the lowest level that sets it wins. A scalar that no level sets takes its built-in default. The daily budgets are the exception: every level's limit holds.
 
 **Checks at publication.** Validation rejects, with `RAIL_CEILING`, a workflow whose effective rails forbid a profile one of its agent steps uses, directly or through a role member: `access` above `ceilings.access`, `network: true` under `ceilings.network: false`, or an effect tool under `ceilings.effects: deny`. It also rejects `git.integrate.into` naming a protected branch. Revisions already stored stay loadable.
 
 **Confirmation.** Rails are not part of workflow authority, so changing them never fails or supersedes admitted tasks. A publication that widens the effective rails of an existing workflow on a project needs `--yes` and reports `rails/WORKFLOW/PROJECT/FIELD`, for example `rails/fix/backend/paths.deny`. Widening means removing a list entry, setting `inherit_defaults: false` (reported as `inherit_defaults` together with the lists that lose built-in entries), raising or removing a limit or ceiling, changing `approval.policy` from `always` toward `never`, lengthening `approval.timeout`, allowing `push` or `force_push`, setting `network` from `false` to `true` or unset, or adding integration targets or dropping `require_check`. Narrowing publishes without `--yes`. Changing `criteria` needs no confirmation.
 
-**Runtime.** The hub uses `approval.timeout` for each workflow's approvals and `approval.policy`, `paths`, `diff`, and `secrets` at each approval step; see [risk-based approval](#risk-based-approval). The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules. The hub delivers only to the task branch.
+**Runtime.** The hub uses `approval.timeout` for each workflow's approvals and `approval.policy`, `paths`, `diff`, and `secrets` at each approval step; see [risk-based approval](#risk-based-approval). The daily budgets apply while tasks run and `paths.deny` also applies at admission; see below. The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules. The hub delivers only to the task branch.
+
+#### Daily budgets
+
+`budgets.tokens_per_day` and `budgets.tasks_per_day` bound what runs in one day. A day is the local calendar day of the daemon. Each level counts its own work: the top limit counts everything, a project's limit counts that project, and a workflow's limit counts that workflow on any project. A task needs room under every limit that applies to it, in both its pinned configuration and the active one, so a lower level can only tighten. Removing or raising the limit of a level needs `--yes`, even when the same number moves to another level.
+
+- `tokens_per_day` counts the input and output tokens recorded for agent steps that started today. Unknown counts add nothing, and an invocation that is already running finishes.
+- `tasks_per_day` counts the tasks that started today. A task that already started is not stopped by it.
+- A new task over a budget is still admitted and stays `queued` until there is room. A later task that no spent budget applies to can start before it.
+- A running task that would start another agent invocation is paused with the reason `budget` until the start of the next day, keeping its workspace. Like a provider pause it keeps its project reservation. Raising the limit does not resume it earlier.
+- `budget_exhausted` records `scope` (the budget), `level` (`all`, `project/ID`, or `workflow/ID`), `limit`, `used`, and `resume_at`, on the paused task or, for queued tasks, once per spent budget without a task.
+
+#### Admission rails
+
+A submission is refused with `RAIL_BLOCKED` when an agent step that can edit declares, in `touches` or `touches_input`, a path that the effective `paths.deny` matches. It applies to operator, trigger, and coordinator submissions. Steps that only read are not checked, and a declared directory is refused only when the directory itself matches, as with `.github/workflows/`; the approval gate still checks every changed path. A refused trigger or coordinator submission records `rail_blocked_admission` with `reason` `paths_deny`, a `detail` sentence, and `facts`; the trigger drops that item and a coordinator's event is on its task. Which workflows run on which project is set by `workflows.ID.projects`, and profile ceilings are checked at publication.
+
+#### Autonomy pause
+
+`goworker autonomy pause [--reason TEXT]` stops what the daemon does without being asked, and `goworker autonomy resume` allows it again. The setting survives a restart. While it is on:
+
+- The approval gate takes no automatic decision: every approval waits for a person, and it stays with a person after the resume.
+- Waiting coordinators are not woken or ended. Their events stay in the mailbox.
+- Triggers are not polled and admit nothing, and a manual `triggers fire` is refused with `AUTONOMY_PAUSED` so the caller can send it again. Cursors and pending slots are kept; schedules then follow their `catch_up` setting, as after any time the daemon was off.
+
+Submissions, approvals, and other actions by a person still work, and tasks that are queued or running continue, including the child tasks a running coordinator launches. Use `goworker pause` to stop dispatch too. `GET /hub` reports `autonomy_paused`, and the inbox lists it first.
 
 
 ## Example: fake smoke
@@ -789,7 +813,7 @@ Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest l
 
 Tools: `hub_status`, `inbox`, `next`, `team`, `task_submit`, `task_list`, `task_status`, `task_report`, `task_wait`, `task_resubmit`, `approvals_list`, `approval_show`, `approval_request_changes`, and `usage`. Results are compact JSON text. `task_list` returns the newest tasks first (default 20, at most 100). `task_status` includes per-step usage and the last 10 events. `task_report` returns the [task report](API.md#task-report). `task_wait` polls every 2 seconds until the task's status changes, up to `timeout_seconds` (default 120, at most 300), and returns the current task when the time is up. `task_resubmit` accepts terminal tasks only. `approval_show` returns the approval hash and the step output and report it covers, each cut at 4 KiB. `approval_request_changes` takes feedback of at most 8 KiB and either `task` (its single pending approval, with its current hash) or `id` and `hash`. `inbox` returns what needs the operator with `next_actions` ([API](API.md)), and `next` returns its first item or `null`.
 
-Deciding stays with a person. The server never exposes approve, reject, cancel, config apply, resume or recover, storage prune, or service control, and a call to one of those names returns an error that says it is human-only. The command exits with status 2 inside an agent step, where `GOWORKER_AGENT_TOKEN_FILE` is set. That check is a guardrail, not a security boundary.
+Deciding stays with a person. The server never exposes approve, reject, cancel, config apply, resume or recover, autonomy pause or resume, storage prune, or service control, and a call to one of those names returns an error that says it is human-only. The command exits with status 2 inside an agent step, where `GOWORKER_AGENT_TOKEN_FILE` is set. That check is a guardrail, not a security boundary.
 
 ## Approval commands
 

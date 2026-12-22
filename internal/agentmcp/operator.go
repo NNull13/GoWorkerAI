@@ -33,7 +33,7 @@ var operatorPollInterval = 2 * time.Second
 
 // operatorHumanOnly lists the actions an external coordinator never gets.
 var operatorHumanOnly = []string{
-	"approve", "reject", "cancel", "config_apply", "pause", "resume", "recover", "storage_prune", "service",
+	"approve", "reject", "cancel", "config_apply", "pause", "resume", "autonomy_pause", "autonomy_resume", "recover", "storage_prune", "service",
 }
 
 type operatorTool struct {
@@ -127,7 +127,7 @@ func operatorTools() []operatorTool {
 	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task or approval ID.")})
 	return []operatorTool{
 		{mcpToolDef{Name: "hub_status", Description: "Hub dispatch state and provider connection and quota state, without probing providers.", InputSchema: objectSchema(nil, map[string]any{})}, opHubStatus},
-		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed), coordinators out of wakes. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed), tasks paused on a spent budget, coordinators out of wakes, and a paused autonomy first. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.Inbox(ctx)
 		}},
 		{mcpToolDef{Name: "next", Description: "The first inbox item, or null when nothing needs the operator.", InputSchema: objectSchema(nil, map[string]any{})}, opNext},

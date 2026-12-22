@@ -497,6 +497,11 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	var data workflows.StepEvidence
 	continuation := 0
 	for {
+		if step.Kind == workflows.StepAgent {
+			if err := h.checkBudget(ctx, task, cfg, stream.index); err != nil {
+				return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
+			}
+		}
 		invoked := agent
 		var recorder *reportRecorder
 		if step.Kind == workflows.StepAgent && step.Output != nil {
@@ -852,7 +857,15 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 			// decision, so an approval pinned to the prior revision no longer gates it.
 			approved = nil
 		case tasks.EventKind(tasks.Paused):
-			if revision != nil {
+			var data struct {
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal(event.Data, &data); err != nil {
+				return executionEvidence{}, nil, nil, err
+			}
+			// A budget pause starts before an invocation, so a named revision
+			// keeps its own checkpoint.
+			if revision != nil && data.Reason != tasks.PauseBudget {
 				revision.quotaPaused = true
 			}
 		case tasks.ApprovalChangesRequested:
@@ -1137,7 +1150,8 @@ func executionFailure(err error) tasks.Status {
 	switch {
 	case errors.Is(err, agents.ErrUncertain):
 		return tasks.Interrupted
-	case errors.Is(err, agents.ErrQuota), errors.Is(err, agents.ErrLoginRequired), errors.As(err, new(*authorityError)):
+	case errors.Is(err, agents.ErrQuota), errors.Is(err, agents.ErrLoginRequired),
+		errors.As(err, new(*authorityError)), errors.As(err, new(*budgetError)):
 		return tasks.Paused
 	case errors.Is(err, context.Canceled), errors.Is(err, storage.ErrCancelRequested):
 		return tasks.Cancelled
