@@ -135,7 +135,7 @@ function buildDecisionPanel(panel, approval, task) {
     const why = element("div", "decision-review");
     why.append(element("p", "decision-findings-label", t("decision.risk_reasons")));
     const list = element("ul", "decision-risk");
-    for (const reason of risk.reasons) list.append(element("li", "", reason));
+    for (const reason of risk.reasons) list.append(element("li", "", GoWorkerLogic.autonomyText(GoWorkerLogic.factEntry(reason), t)));
     why.append(list);
     if (risk.blocked) why.append(element("p", "decision-verdict tone-red", t("decision.risk_blocked")));
     panel.append(why);

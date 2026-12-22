@@ -431,7 +431,7 @@
 
   // taskStatus is the status to show. A paused task that waits for the
   // operator (a login or a repin) shows that instead of a usage limit.
-  const operatorPauses = new Set(["login_required", "config_changed"]);
+  const operatorPauses = new Set(["login_required", "config_changed", "budget"]);
   function waitsForOperator(task) {
     return task?.status === "paused" && operatorPauses.has(task.reason);
   }
@@ -445,6 +445,8 @@
       case "paused_config_changed":
       case "paused_login_required":
         return { kind: taskStatus(task), tone: "amber" };
+      case "paused_budget":
+        return { kind: taskStatus(task), tone: "amber", reason: "budget" };
       case "paused": {
         const validResume = Boolean(task.resume_at) && Number.isFinite(new Date(task.resume_at).getTime());
         return {
@@ -1694,6 +1696,183 @@
   }
 
 
+  // ---- Autonomy visibility -----------------------------------------------------
+
+  // An entry is {key, params} naming a catalog text, or {text} shown as written. A param
+  // may itself be an entry, so words inside a sentence are translated too.
+  function autonomyText(entry, translate) {
+    if (entry.text !== undefined) return entry.text;
+    const params = Object.fromEntries(Object.entries(entry.params ?? {})
+      .map(([name, value]) => [name, typeof value === "object" && value !== null ? autonomyText(value, translate) : value]));
+    return translate(entry.key, params);
+  }
+
+  const JUDGE_ASKS = "the judge asks for a person";
+  const RISK_LEVELS = { block: "autonomy.level.block", require: "autonomy.level.require", elevated: "autonomy.level.elevated" };
+  const RISK_RULES = {
+    "paths.deny": "autonomy.rule.paths_deny",
+    "paths.require_approval": "autonomy.rule.paths_require",
+    secrets: "autonomy.rule.secrets",
+    "diff.max_lines": "autonomy.rule.max_lines",
+    "diff.max_deleted_files": "autonomy.rule.max_deleted",
+    "diff.require_approval_over_lines": "autonomy.rule.over_lines",
+    diff: "autonomy.rule.diff",
+    dependencies: "autonomy.rule.dependencies",
+  };
+  const RISK_DETAILS = [
+    [/^(\d+) changed lines, more than (\d+)$/, "autonomy.detail.lines", ["count", "limit"]],
+    [/^(\d+) deleted files, more than (\d+)$/, "autonomy.detail.deleted", ["count", "limit"]],
+    [/^the change is empty$/, "autonomy.detail.empty", []],
+    [/^the change could not be read as a patch$/, "autonomy.detail.unread", []],
+    [/^(.+) matches (.+)$/, "autonomy.detail.matches", ["path", "pattern"]],
+    [/^(.+) in (.+)$/, "autonomy.detail.in", ["what", "path"]],
+  ];
+  const GATE_REASONS = {
+    "the approval policy is always": "autonomy.why.always",
+    "no check passed on the reviewed workspace": "autonomy.why.no_check",
+    "no judge, and the run was not confined": "autonomy.why.unconfined",
+  };
+
+  function riskDetail(text) {
+    for (const [pattern, key, names] of RISK_DETAILS) {
+      const found = pattern.exec(text);
+      if (found) return { key, params: Object.fromEntries(names.map((name, i) => [name, found[i + 1]])) };
+    }
+    return { text };
+  }
+
+  // factEntry puts one of the risk gate's facts or reasons into words; an unknown one is shown as written.
+  function factEntry(fact) {
+    const text = String(fact ?? "");
+    if (Object.hasOwn(GATE_REASONS, text)) return { key: GATE_REASONS[text] };
+    if (text === JUDGE_ASKS) return { key: "autonomy.why.judge_asks" };
+    if (text.startsWith(`${JUDGE_ASKS}: `)) return { key: "autonomy.why.judge_asks_because", params: { reasons: text.slice(JUDGE_ASKS.length + 2) } };
+    const verdict = /^the judge verdict is (.+)$/.exec(text);
+    if (verdict) return { key: "autonomy.why.verdict", params: { verdict: verdict[1].replace(/^"|"$/g, "") } };
+    const [, level, rule, detail] = /^(block|require|elevated) ([a-z_.]+)(?:: (.*))?$/s.exec(text) ?? [];
+    if (!level || !Object.hasOwn(RISK_RULES, rule)) return { text };
+    const params = { level: { key: RISK_LEVELS[level] }, rule: { key: RISK_RULES[rule] } };
+    return detail ? { key: "autonomy.fact", params: { ...params, detail: riskDetail(detail) } } : { key: "autonomy.fact_short", params };
+  }
+
+  const BUDGET_SCOPES = {
+    tokens_per_day: "autonomy.scope.tokens_per_day",
+    tasks_per_day: "autonomy.scope.tasks_per_day",
+    children_per_objective: "autonomy.scope.children",
+    wakes_per_objective: "autonomy.scope.wakes",
+  };
+  const SKIP_REASONS = {
+    duplicate: "autonomy.skip.duplicate",
+    max_per_hour: "autonomy.skip.max_per_hour",
+    max_per_day: "autonomy.skip.max_per_day",
+    max_open: "autonomy.skip.max_open",
+    "catch_up: skip": "autonomy.skip.catch_up",
+    "catch_up: once": "autonomy.skip.catch_up",
+    "schedule changed": "autonomy.skip.schedule_changed",
+  };
+
+  // who names an actor; the daemon calls the person at the desktop "operator".
+  function who(actor) {
+    return !actor || actor === "operator" ? { key: "autonomy.you" } : { text: actor };
+  }
+
+  function judgeFacts(judge) {
+    if (!judge) return [];
+    const facts = [{ key: "autonomy.verdict", params: { verdict: judge.verdict || "—" } }];
+    if (judge.needs_human) facts.push({ key: "autonomy.why.judge_asks" });
+    if (judge.risk_reasons) facts.push({ key: "autonomy.judge_reasons", params: { reasons: judge.risk_reasons } });
+    return facts;
+  }
+
+  function gateFacts(data) {
+    const facts = (data.facts ?? []).map(factEntry);
+    return facts.length ? facts : [{ key: "autonomy.no_facts" }];
+  }
+
+  function textFacts(...values) {
+    return values.filter(Boolean).map((text) => ({ text: String(text) }));
+  }
+
+  // One formatter per kind of automatic decision the log lists. trigger_fired is left
+  // out: the admission, skip or error that follows it says what the trigger did.
+  const AUTONOMY_KINDS = {
+    approval_auto: (d) => ({
+      key: d.outcome === "request_changes" ? "autonomy.log.auto_changes" : "autonomy.log.auto_approve",
+      params: { policy: d.policy ?? "—" }, facts: [...judgeFacts(d.judge), ...gateFacts(d)],
+    }),
+    approval_forced: (d) => ({
+      key: "autonomy.log.forced", params: { who: who(d.actor) }, tone: "amber",
+      facts: [{ key: "autonomy.reason", params: { reason: d.reason || "—" } }, ...gateFacts(d)],
+    }),
+    review_revise: (d) => ({
+      key: "autonomy.log.revise", params: { step: d.step ?? "—", target: d.target ?? "—", round: d.round ?? "—", max: d.max_rounds ?? "—" },
+      facts: [...(d.verdict ? [{ key: "autonomy.verdict", params: { verdict: d.verdict } }] : []), ...textFacts(d.findings)],
+    }),
+    coordinator_woken: (d) => ({ key: "autonomy.log.woken", params: { n: d.n ?? "—" }, facts: [] }),
+    coordinator_budget_spent: (d) => ({ key: "autonomy.log.wakes_spent", params: { limit: d.max_wakes ?? "—" }, tone: "amber", facts: [] }),
+    trigger_admitted: (d) => ({ key: "autonomy.log.trigger_admitted", params: { name: d.trigger_id ?? "—" }, facts: [] }),
+    trigger_skipped: (d) => ({
+      key: "autonomy.log.trigger_skipped", params: { name: d.trigger_id ?? "—" },
+      facts: Object.hasOwn(SKIP_REASONS, d.reason) ? [{ key: SKIP_REASONS[d.reason] }] : textFacts(d.reason),
+    }),
+    trigger_error: (d) => ({ key: "autonomy.log.trigger_error", params: { name: d.trigger_id ?? "—" }, tone: "red", facts: textFacts(d.reason) }),
+    budget_exhausted: (d) => ({
+      key: "autonomy.log.budget", tone: "amber",
+      params: { scope: Object.hasOwn(BUDGET_SCOPES, d.scope) ? { key: BUDGET_SCOPES[d.scope] } : d.scope ?? "—" },
+      facts: [{ key: "autonomy.used", params: { used: d.used ?? "—", limit: d.limit ?? "—" } }],
+    }),
+    rail_blocked_admission: (d) => ({
+      key: "autonomy.log.admission_blocked", tone: "red",
+      facts: [...textFacts(d.reason, d.detail), ...(d.facts ?? []).map(factEntry)],
+    }),
+    autonomy_paused: (d) => ({ key: "autonomy.log.paused", params: { who: who(d.by) }, tone: "amber", facts: textFacts(d.why) }),
+    autonomy_resumed: (d) => ({ key: "autonomy.log.resumed", params: { who: who(d.by) }, facts: [] }),
+  };
+
+  function isAutonomyEvent(kind) {
+    return Object.hasOwn(AUTONOMY_KINDS, kind);
+  }
+
+  // autonomyEntry is one row of the autonomy log, or null for an event it does not list.
+  // Hub events name the task they concern in their data.
+  function autonomyEntry(event) {
+    if (!isAutonomyEvent(event.kind)) return null;
+    const data = event.data ?? {};
+    return { tone: "neutral", params: {}, ...AUTONOMY_KINDS[event.kind](data), seq: event.seq, at: event.at, taskId: event.task_id ?? data.task_id ?? null };
+  }
+
+  // autonomyPause is who paused autonomy and why, or null. The hub status says so; a daemon
+  // that does not report it there still records the pause and resume events.
+  function autonomyPause(hub, lastEvent) {
+    if (hub?.autonomy_paused) return hub.autonomy_paused;
+    return lastEvent?.kind === "autonomy_paused" ? { by: lastEvent.data?.by, why: lastEvent.data?.why } : null;
+  }
+
+  // intake says what started work inside the window: you, each trigger, each coordinator
+  // (by parent task) and other agents, with the latest few tasks of each.
+  function intake({ tasks, eventsByTask, nowMs, windowMs, latest = 3 }) {
+    const groups = new Map();
+    const started = [];
+    for (const task of tasks ?? []) {
+      const events = eventsByTask?.get ? eventsByTask.get(task.id) : eventsByTask?.[task.id];
+      const queued = (events ?? []).find((event) => event.kind === "queued");
+      const at = queued ? eventTime(queued) : null;
+      if (at !== null && at >= nowMs - windowMs) started.push({ task, at });
+    }
+    for (const { task, at } of started.sort((a, b) => b.at - a.at)) {
+      const origin = taskOrigin(task.source);
+      const kind = task.parent_id ? "coordinator" : origin.kind === "trigger" || origin.kind === "agent" ? origin.kind : "you";
+      const name = kind === "coordinator" ? task.parent_id : kind === "trigger" ? origin.trigger : "";
+      const key = `${kind}:${name}`;
+      if (!groups.has(key)) groups.set(key, { kind, name, count: 0, latest: [], at });
+      const group = groups.get(key);
+      group.count += 1;
+      if (group.latest.length < latest) group.latest.push({ id: task.id, title: taskTitle(task) });
+    }
+    const order = ["you", "trigger", "coordinator", "agent"];
+    return { total: started.length, groups: [...groups.values()].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.at - a.at) };
+  }
+
   // ---- Pilot cockpit (Home) ----------------------------------------------------
   // Pure helpers over data the desktop already receives: the snapshot, the event
   // feed, /usage, /providers and /team. They never invent numbers: unknown stays null.
@@ -2170,21 +2349,43 @@
     return actions;
   }
 
+  // approvalKind names why an approval needs a person: a rails block, a judge that asked
+  // for one, or the plain review the policy calls for.
+  function approvalKind(item) {
+    if (item.reason === "rail_blocked") return "rail_blocked";
+    if (item.risk?.reasons?.some((reason) => reason.startsWith(JUDGE_ASKS))) return "needs_human";
+    return "approval";
+  }
+
+  const INBOX_KINDS = new Set(["approval", "coordinator", "rail_blocked", "needs_human", "budget", "autonomy_paused"]);
+
+  function inboxAlertKind(item) {
+    if (item.kind === "failure") return item.status === "interrupted" ? "interrupted" : "failed";
+    // A paused item's reason is a code; the alert kind says it in words.
+    if (item.kind === "paused") return operatorPauses.has(item.reason) ? item.reason : "quota";
+    if (item.kind === "approval") return approvalKind(item);
+    return INBOX_KINDS.has(item.kind) ? item.kind : "other";
+  }
+
   // cockpitAlerts lists only what the pilot can act on, most urgent first. What needs the
   // operator (approvals, open failures, quota pauses, coordinators out of wakes) comes from the
   // daemon's inbox, so the desktop and the CLI agree; the cockpit adds what only it can see.
-  function cockpitAlerts({ inbox, tasks, gauges, lanes }) {
+  function cockpitAlerts({ inbox, tasks, gauges, lanes, autonomy }) {
     const alerts = [];
+    // The daemon may not list a paused autonomy yet, so the cockpit adds it from what it sees.
+    if (autonomy && !inbox?.items?.some((item) => item.kind === "autonomy_paused")) {
+      alerts.push({ kind: "autonomy_paused", tone: "amber", params: {}, reason: autonomy.why ?? "" });
+    }
     const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
     for (const item of inbox?.items ?? []) {
-      // A paused item's reason is a code; the alert kind says it in words.
-      const paused = item.kind === "paused";
-      const kind = item.kind === "failure" ? (item.status === "interrupted" ? "interrupted" : "failed")
-        : paused ? (operatorPauses.has(item.reason) ? item.reason : "quota") : item.kind;
+      const kind = inboxAlertKind(item);
       const title = byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.summary || item.workflow || item.task_id;
+      // The alert kind already says what a pause code or a rails block means.
+      const coded = item.kind === "paused" || item.reason === "rail_blocked";
       alerts.push({
-        kind, tone: kind === "failed" || kind === "interrupted" ? "red" : "amber", taskId: item.task_id,
-        params: { id: item.task_id, title }, reason: item.reason && !paused ? firstLine(item.reason, 160) : "",
+        kind, tone: kind === "failed" || kind === "interrupted" || kind === "rail_blocked" ? "red" : "amber", taskId: item.task_id,
+        params: { id: item.task_id, title }, reason: item.reason && !coded ? firstLine(item.reason, 160) : "",
+        facts: (item.risk?.reasons ?? []).map(factEntry),
         actions: alertActions(item),
       });
     }
@@ -2371,6 +2572,12 @@
     cockpitKpis,
     providerGauges,
     cockpitAlerts,
+    autonomyText,
+    factEntry,
+    isAutonomyEvent,
+    autonomyEntry,
+    autonomyPause,
+    intake,
     authorityChangeItems,
     taskTitle,
     stepProgress,

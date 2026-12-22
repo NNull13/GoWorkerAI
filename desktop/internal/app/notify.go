@@ -210,6 +210,7 @@ var noticeText = map[string]map[string]string{
 		"pause.retry_window":   "the provider is busy and the task will retry later",
 		"pause.login_required": "log in to the provider, then resume",
 		"pause.config_changed": "its permissions changed, so continue or cancel it",
+		"pause.budget":         "the autonomy budget is spent",
 		"pause.other":          "paused",
 	},
 	"es": {
@@ -226,6 +227,7 @@ var noticeText = map[string]map[string]string{
 		"pause.retry_window":   "el proveedor está ocupado y la tarea reintentará más tarde",
 		"pause.login_required": "inicia sesión en el proveedor y luego reanuda",
 		"pause.config_changed": "cambiaron sus permisos, así que continúala o cancélala",
+		"pause.budget":         "se agotó el presupuesto de autonomía",
 		"pause.other":          "en pausa",
 	},
 }

@@ -1236,6 +1236,19 @@ button:disabled { opacity: .6; cursor: wait; }
 .cockpit-lane-head { display: flex; align-items: center; gap: 8px; }
 .cockpit-lane-title { overflow-wrap: anywhere; }
 .cockpit-over { margin-left: auto; color: var(--amber); font-size: 11px; }
+.cockpit-autonomy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; align-items: start; }
+.cockpit-autonomy > section { min-width: 0; }
+.cockpit-intake, .cockpit-log { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.cockpit-intake-group { min-width: 0; }
+.cockpit-intake:empty, .cockpit-log:empty { display: none; }
+.cockpit-log { max-height: 20rem; overflow-y: auto; }
+.cockpit-intake-head { display: flex; justify-content: space-between; gap: 8px; }
+.cockpit-link { display: block; width: 100%; padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.cockpit-link:hover { color: var(--blue); }
+.cockpit-log-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border: 1px solid var(--tone-line); border-radius: 8px; }
+.cockpit-log-body { flex: 1 1 auto; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.cockpit-log-body time { color: var(--muted); font-size: 11px; }
+.cockpit-log-row .action-button { flex: 0 0 auto; padding: 3px 10px; font-size: 12px; }
 .cockpit-timeline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .cockpit-timeline-head .cockpit-label { margin: 0; }
 .cockpit-window { display: flex; gap: 4px; }
@@ -1269,7 +1282,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .cockpit-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .tl-swatch { display: inline-block; width: 14px; height: 8px; border: 1px solid transparent; border-radius: 3px; }
 @media (max-width: 900px) {
-  .cockpit-grid { grid-template-columns: minmax(0, 1fr); }
+  .cockpit-grid, .cockpit-autonomy { grid-template-columns: minmax(0, 1fr); }
   .tl-row { grid-template-columns: 5rem minmax(0, 1fr); }
 }
 

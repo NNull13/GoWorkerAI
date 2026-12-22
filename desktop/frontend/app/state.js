@@ -12,6 +12,7 @@ const statusTones = {
   paused: "amber",
   paused_login_required: "amber",
   paused_config_changed: "amber",
+  paused_budget: "amber",
   waiting: "blue",
   ready: "blue",
   succeeded: "green",
@@ -33,7 +34,8 @@ const stateKinds = new Set([
   "queued", "running", "cancelling", "awaiting_approval", "ready", "succeeded", "failed",
   "cancelled", "interrupted", "handled", "step_completed", "approval_approved", "approval_rejected",
   "approval_expired", "approval_cancelled", "approval_superseded", "approval_changes_requested",
-  "config_published", "hub_paused", "hub_resumed",
+  "config_published", "hub_paused", "hub_resumed", "budget_exhausted", "rail_blocked_admission",
+  "autonomy_paused", "autonomy_resumed",
 ]);
 
 let currentSnapshot = null;
@@ -78,6 +80,10 @@ const openTaskInputs = new Set();
 let currentProviders = null;
 let currentMembers = null;
 let currentInbox = null;
+// The automatic decisions the feed has shown, oldest first, and the latest autonomy pause or resume.
+const autonomyEvents = [];
+const maxAutonomyEvents = 100;
+let autonomyPauseEvent = null;
 let cockpitLoadedAt = 0;
 let cockpitWindowHours = 6;
 let cockpitTimer = null;

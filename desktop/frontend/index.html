@@ -30,6 +30,7 @@
     <header class="masthead">
       <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
       <div class="masthead-tools">
+        <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Autonomy paused</span></span>
         <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span><span data-i18n="header.live">Live</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
         <button type="button" id="hub-toggle-button" class="action-button" aria-pressed="false">
           <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
@@ -180,6 +181,18 @@
             <section id="cockpit-lanes-card" class="panel cockpit-card" aria-labelledby="cockpit-lanes-heading" hidden>
               <h3 id="cockpit-lanes-heading" class="cockpit-label" data-i18n="cockpit.lanes.heading">Agents at work</h3>
               <ul id="cockpit-lanes" class="cockpit-lanes"></ul>
+            </section>
+          </div>
+          <div class="cockpit-autonomy">
+            <section class="panel cockpit-card" aria-labelledby="cockpit-intake-heading">
+              <h3 id="cockpit-intake-heading" class="cockpit-label"></h3>
+              <p id="cockpit-intake-empty" class="empty" data-i18n="cockpit.intake.empty" hidden>Nothing started in this window.</p>
+              <ul id="cockpit-intake" class="cockpit-intake"></ul>
+            </section>
+            <section class="panel cockpit-card" aria-labelledby="cockpit-log-heading">
+              <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Autonomy log</h3>
+              <p id="cockpit-log-empty" class="empty" data-i18n="cockpit.log.empty" hidden>No automatic decisions yet.</p>
+              <ol id="cockpit-log" class="cockpit-log"></ol>
             </section>
           </div>
           <section id="cockpit-timeline-card" class="panel cockpit-card cockpit-timeline" aria-labelledby="cockpit-timeline-heading">
