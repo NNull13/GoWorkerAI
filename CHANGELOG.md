@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Preserve failed task workspace changes as a recoverable patch before cleanup.
+
 - Showed what each team member does now on its Team card in the desktop app: working on a task and its step, waiting for your review, paused for quota until a time, tasks waiting for it, or free. A click opens the task in Work, and the cards update from the live feed. The desktop team view now includes each member's `max_parallel`, `running`, and `queued`.
 - Added `rails` at the top level, per project, and per workflow, with inheritance, built-in protected branches, denied paths, and secret patterns that lower levels only add to (`inherit_defaults: false` drops them and needs `--yes`), ceiling checks at publication, `--yes` only for widenings (`rails/WORKFLOW/PROJECT/FIELD`), and `config validate --json` output of the effective rails. `approvals.timeout` is now an alias of `rails.approval.timeout` and left workflow authority, so changing it no longer fails admitted tasks. Schema version 7 requires a fresh state directory.
 - Showed coordinator subtasks in the desktop app: Work nests the tasks a coordinator launched under it with a done count and a fold button, and task detail lists **What it launched** and links a subtask to its parent. The desktop snapshot now includes each task's `source` and `parent_id`.

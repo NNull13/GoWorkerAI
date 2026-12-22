@@ -197,6 +197,14 @@ func TestRecordTaskEventArtifactPruned(t *testing.T) {
 	if err := s.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.ArtifactPruned, Data: payload}); err != nil {
 		t.Fatal(err)
 	}
+	partial := []byte(`{"path":"artifacts/t_0001/partial-work.diff"}`)
+	if err := s.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.PartialWorkSaved, Data: partial}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Events(ctx, task.ID, tasks.PartialWorkSaved)
+	if err != nil || len(saved) != 1 || string(saved[0].Data) != string(partial) {
+		t.Fatalf("partial work events = %+v, %v", saved, err)
+	}
 	events, err := s.Events(ctx, task.ID, tasks.ArtifactPruned)
 	if err != nil || len(events) != 1 || string(events[0].Data) != string(payload) {
 		t.Fatalf("events = %+v, %v", events, err)

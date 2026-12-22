@@ -129,8 +129,7 @@ func (s *Store) RecordAgentEvents(ctx context.Context, id, attempt string, event
 }
 
 // RecordTaskEvent appends an audit event on an existing task without changing task state.
-// Only ArtifactPruned is accepted; it records retention deletions on terminal tasks
-// that no longer hold an active attempt.
+// It accepts retention and partial-work milestones on existing tasks.
 func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
@@ -140,7 +139,7 @@ func (s *Store) RecordTaskEvent(ctx context.Context, id string, event tasks.Even
 		if _, err := getTask(ctx, tx, taskNum); err != nil {
 			return false, err
 		}
-		if event.Kind != tasks.ArtifactPruned {
+		if event.Kind != tasks.ArtifactPruned && event.Kind != tasks.PartialWorkSaved {
 			return false, fmt.Errorf("invalid task event kind %q", event.Kind)
 		}
 		if len(event.Data) > storage.MaxAgentEventBytes || !json.Valid(event.Data) {

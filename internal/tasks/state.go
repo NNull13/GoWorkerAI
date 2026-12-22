@@ -236,6 +236,8 @@ const (
 	// TaskHandled records the operator's note marking a failed, rejected,
 	// interrupted, or cancelled task handled.
 	TaskHandled EventKind = "handled"
+	// PartialWorkSaved records the state-relative path of a failed task patch.
+	PartialWorkSaved EventKind = "partial_work_saved"
 	// ArtifactPruned records deletion of a terminal task's artifact file by retention.
 	ArtifactPruned EventKind = "artifact_pruned"
 )

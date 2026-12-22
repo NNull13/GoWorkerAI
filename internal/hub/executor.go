@@ -802,6 +802,12 @@ func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cau
 			status, cause = tasks.Interrupted, fmt.Errorf("deliver: %w", err)
 		}
 	}
+	if status == tasks.Failed {
+		if err := h.preserveFailedWork(context.Background(), task, workspace); err != nil {
+			status = tasks.Interrupted
+			cause = errors.Join(cause, err)
+		}
+	}
 	if status != tasks.Interrupted && project != "" {
 		if err := h.removeWorkspace(context.Background(), project, workspace); err != nil {
 			status = tasks.Interrupted
@@ -890,6 +896,12 @@ func (h *Hub) cleanupTerminal(ctx context.Context, workers map[string]string) er
 			return err
 		}
 		if task.Status.Terminal() && task.Status != tasks.Interrupted {
+			if task.Status == tasks.Failed {
+				if err := h.preserveFailedWork(ctx, task, filepath.Join(dir, task.ID)); err != nil {
+					removeErr = errors.Join(removeErr, fmt.Errorf("task %s: %w", task.ID, err))
+					continue
+				}
+			}
 			rev, err := h.db.Revision(ctx, task.Revision)
 			if err != nil {
 				return err
