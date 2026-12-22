@@ -10,6 +10,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 // approvalColumns ends with the revisions requested at the same gate before the approval.
@@ -63,9 +64,12 @@ func (s *Store) PauseApproval(ctx context.Context, id, attempt string, gate stor
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'awaiting_approval', provider_session = NULLIF(?, '') WHERE id = ?", gate.Session, taskNum); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.AwaitingApproval), map[string]string{
+		if err := recordFields(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.AwaitingApproval), map[string]string{
 			"approval_id": formatID(approvalPrefix, approvalNum), "subject_hash": gate.Hash, "attempt_id": attempt,
-		}, now)
+		}, now); err != nil {
+			return err
+		}
+		return postMailbox(ctx, tx, task, workflows.MailboxApprovalRequested, tasks.AwaitingApproval, "", "", tasks.Delivery{}, now)
 	})
 }
 
@@ -220,7 +224,10 @@ func (s *Store) RequestChanges(ctx context.Context, id, hash, feedback string, s
 			return err
 		}
 		approval.State, approval.Feedback = tasks.ChangesRequested, feedback
-		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.ApprovalChangesRequested, data, now)
+		if err := record(ctx, tx, taskNum, attemptNum, task.Step, tasks.ApprovalChangesRequested, data, now); err != nil {
+			return err
+		}
+		return postMailbox(ctx, tx, task, workflows.MailboxApprovalDecided, tasks.Ready, "", string(tasks.ChangesRequested), tasks.Delivery{}, now)
 	})
 	if err != nil {
 		return tasks.Approval{}, err
@@ -331,6 +338,11 @@ func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, ap
 		"approval_id": approval.ID, "subject_hash": approval.Hash, "reason": reason,
 	}, now); err != nil {
 		return err
+	}
+	if state == tasks.Approved || state == tasks.Rejected {
+		if err := postMailbox(ctx, tx, task, workflows.MailboxApprovalDecided, status, reason, string(state), tasks.Delivery{}, now); err != nil {
+			return err
+		}
 	}
 	if status == tasks.Ready {
 		_, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', step = step + 1, provider_session = NULL, revise_session = NULL WHERE id = ?", task.Seq)

@@ -176,6 +176,8 @@ type Step struct {
 	// reviewer asks for changes at an approval step. Empty means the last
 	// agent step before the approval.
 	Revise string
+	// Wake, if set, makes an agent step a coordinator that parks between turns.
+	Wake *Wake
 }
 
 // StepContext configures an agent step's reading list and prior evidence.

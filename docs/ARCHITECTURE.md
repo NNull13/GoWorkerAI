@@ -77,7 +77,8 @@ stateDiagram-v2
   queued --> cancelled: cancel
   running --> awaiting_approval: checkpoint committed
   awaiting_approval --> ready: approve, request changes, or supersede
-  awaiting_approval --> failed: reject or expire
+  awaiting_approval --> rejected: reject
+  awaiting_approval --> failed: expire
   awaiting_approval --> cancelled: cancel
   ready --> running: new attempt
   ready --> cancelled: cancel
@@ -89,6 +90,11 @@ stateDiagram-v2
   paused_quota --> ready: resume time reached
   paused_quota --> cancelled: cancel
   paused_quota --> failed: authority changed while paused
+  running --> waiting: coordinator returns next wait
+  waiting --> ready: child events wake it
+  waiting --> succeeded: no open children and no events
+  waiting --> failed: its step has no wake configuration
+  waiting --> cancelled: cancel
   running --> interrupted: recovery or uncertain outcome
   cancelling --> interrupted: termination or cleanup uncertain
 ```

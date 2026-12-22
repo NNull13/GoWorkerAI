@@ -11,11 +11,14 @@ const (
 	InboxApproval = "approval"
 	InboxFailure  = "failure"
 	InboxQuota    = "quota"
+	// InboxCoordinator is a waiting coordinator that has used every wake it
+	// may and keeps waiting for a person.
+	InboxCoordinator = "coordinator"
 )
 
 // InboxItem is one thing that needs the operator, with the commands that resolve it.
 type InboxItem struct {
-	Kind     string     `json:"kind"` // InboxApproval, InboxFailure, or InboxQuota.
+	Kind     string     `json:"kind"` // InboxApproval, InboxFailure, InboxQuota, or InboxCoordinator.
 	TaskID   string     `json:"task_id"`
 	Workflow string     `json:"workflow"`
 	Project  string     `json:"project"`
@@ -37,7 +40,7 @@ type InboxItem struct {
 }
 
 // Inbox is what needs the operator: pending approvals first, then open
-// failures, then tasks paused for quota.
+// failures, tasks paused for quota, then coordinators out of wakes.
 type Inbox struct {
 	Items []InboxItem `json:"items"`
 }

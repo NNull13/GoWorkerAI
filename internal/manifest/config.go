@@ -237,6 +237,8 @@ type Step struct {
 	// asks for changes at an approval step. It defaults to the last agent step
 	// before the approval.
 	Revise string `json:"revise,omitempty" yaml:"revise,omitempty"`
+	// Wake makes an agent step a coordinator that parks between turns.
+	Wake *StepWake `json:"wake,omitempty" yaml:"wake,omitempty"`
 }
 
 // StepContext declares the source of a reading list and the evidence mode.
@@ -532,6 +534,10 @@ func (w Workflow) normalized() Workflow {
 			}
 			if s.MaxRevisions != nil {
 				s.MaxRevisions = new(*s.MaxRevisions)
+			}
+			if s.Wake != nil {
+				wake := s.Wake.normalized()
+				s.Wake = &wake
 			}
 			n.Steps[i] = s
 		}

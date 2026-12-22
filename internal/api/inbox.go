@@ -46,11 +46,19 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 	if err != nil {
 		return client.Inbox{}, err
 	}
-	var paused []tasks.Task
+	var paused, spent []tasks.Task
 	for _, task := range list {
 		switch {
 		case task.Status == tasks.PausedQuota:
 			paused = append(paused, task)
+		case task.Status == tasks.Waiting:
+			events, err := s.reader.Events(ctx, task.ID, tasks.CoordinatorBudgetSpent)
+			if err != nil {
+				return client.Inbox{}, err
+			}
+			if len(events) > 0 {
+				spent = append(spent, task)
+			}
 		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero():
 			item := inboxItem(client.InboxFailure, task)
 			item.NextActions = failureActions(task)
@@ -61,6 +69,12 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 	for _, task := range paused {
 		item := inboxItem(client.InboxQuota, task)
 		item.NextActions = []string{"goworker resubmit " + task.ID + " --cancel"}
+		items = append(items, item)
+	}
+	for _, task := range spent {
+		item := inboxItem(client.InboxCoordinator, task)
+		item.Reason = "used every wake; waiting for you"
+		item.NextActions = []string{"goworker status " + task.ID, "goworker cancel " + task.ID + " --tree"}
 		items = append(items, item)
 	}
 	return client.Inbox{Items: items}, nil

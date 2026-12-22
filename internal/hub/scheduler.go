@@ -59,6 +59,7 @@ func (h *Hub) schedule(parent context.Context) {
 			log.Printf("expire approvals: %v", err)
 		}
 		h.resumeQuota(ctx)
+		h.wakeCoordinators(ctx)
 		if err := h.cleanupTerminal(ctx, workers); err != nil && ctx.Err() == nil {
 			log.Printf("cleanup terminal workspaces: %v", err)
 		}

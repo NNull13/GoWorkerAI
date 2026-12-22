@@ -175,11 +175,11 @@ function renderStopBanner(task) {
   const dot = element("span", "dot");
   dot.setAttribute("aria-hidden", "true");
   head.append(dot, element("strong", "stop-banner-title", label(banner.kind)));
-  const reasonText = banner.reason || t(`task.banner.no_reason.${banner.kind}`);
-  stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(reasonText)));
-  if (reasonText.trim() !== GoWorkerLogic.firstLine(reasonText)) {
+  const bannerReason = banner.reason ? reasonText(banner.reason) : t(`task.banner.no_reason.${banner.kind}`);
+  stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
+  if (bannerReason.trim() !== GoWorkerLogic.firstLine(bannerReason)) {
     const more = element("details", "failure-log");
-    more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", reasonText));
+    more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", bannerReason));
     stack.append(more);
   }
   node.append(stack);
@@ -378,7 +378,7 @@ function renderTask(task, approval) {
   const showInlineReason = Boolean(task.reason) && !["failed", "interrupted", "cancelled", "paused_quota"].includes(task.status);
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
-  reason.textContent = showInlineReason ? t("task.reason", { reason: task.reason }) : "";
+  reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason) }) : "";
   const delivery = $("task-delivery");
   delivery.hidden = !task.delivery;
   if (task.delivery) {
@@ -431,6 +431,11 @@ function renderTaskChildren(children) {
     item.append(badge(child.status, child.handled === true), taskLinkButton(child), element("code", "", child.id));
     list.append(item);
   }
+}
+
+// reasonText explains a known task reason code for people and keeps any other reason as recorded.
+function reasonText(reason) {
+  return has(`task.reason_code.${reason}`) ? t(`task.reason_code.${reason}`) : reason;
 }
 
 // inputLabelText names a workflow input for people: the catalog knows the usual keys, the rest is made readable.

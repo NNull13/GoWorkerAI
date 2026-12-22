@@ -104,9 +104,10 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			}
 		}
 		task, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks
-			(revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, created_at)
-			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?)
-			RETURNING `+taskReturning, revision, request.Workflow, request.Project, string(inputs), request.Key, request.Signature, source, parent, now))
+			(revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, parent_mailbox, created_at)
+			VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?)
+			RETURNING `+taskReturning, revision, request.Workflow, request.Project, string(inputs), request.Key, request.Signature, source, parent,
+			request.Mailbox && parent != nil, now))
 		if err != nil {
 			return false, err
 		}
@@ -219,7 +220,8 @@ func (s *Store) List(ctx context.Context) ([]tasks.Task, error) {
 }
 
 // Claim opens an attempt for the next task if a slot in 1..max_slots is free:
-// the oldest eligible ready or queued task outside the local worker set.
+// the oldest eligible ready or queued task outside the local worker set. A
+// queued task waits while a coordinator of its project has a due wake.
 func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, error) {
 	var task tasks.Task
 	var exclude string
@@ -256,8 +258,10 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 			AND (t.status = 'ready' OR (
 				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project
 				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused_quota')
-			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1))
-			ORDER BY t.id LIMIT 1`, args...))
+			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1)
+				AND NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting WHERE due.status = 'waiting'
+					AND due.reason = ? AND due.project = t.project))
+			ORDER BY t.id LIMIT 1`, append(args, storage.WakeDue)...))
 		if err != nil {
 			return err
 		}
@@ -403,7 +407,10 @@ func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attempt
 	if attemptNum > 0 {
 		fields["attempt_id"] = formatID(attemptPrefix, attemptNum)
 	}
-	return recordFields(ctx, tx, task.Seq, attemptNum, task.Step, tasks.EventKind(status), fields, now)
+	if err := recordFields(ctx, tx, task.Seq, attemptNum, task.Step, tasks.EventKind(status), fields, now); err != nil {
+		return err
+	}
+	return postMailbox(ctx, tx, task, terminalMailboxKind(status, reason), status, reason, "", delivery, now)
 }
 
 func closeAttempt(ctx context.Context, tx *sql.Tx, attemptNum int64, outcome tasks.Status, closedAt int64) error {
@@ -438,7 +445,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 			return err
 		}
 		switch task.Status {
-		case tasks.Queued, tasks.Ready, tasks.PausedQuota:
+		case tasks.Queued, tasks.Ready, tasks.PausedQuota, tasks.Waiting:
 			return s.finish(ctx, tx, task, 0, tasks.Cancelled, "cancel_requested", tasks.Delivery{})
 		case tasks.AwaitingApproval:
 			approval, err := pendingApproval(ctx, tx, taskNum)

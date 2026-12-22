@@ -91,8 +91,8 @@ function mergedTeamMembers() {
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const activityGlyphs = { working: "●", waiting: "◆", paused: "‖", queued: "…", idle: "○" };
-const activityTones = { working: "blue", waiting: "amber", paused: "amber", queued: "neutral", idle: "neutral" };
+const activityGlyphs = { working: "●", waiting: "◆", paused: "‖", coordinating: "◌", queued: "…", idle: "○" };
+const activityTones = { working: "blue", waiting: "amber", paused: "amber", coordinating: "blue", queued: "neutral", idle: "neutral" };
 
 function teamActivity() {
   return GoWorkerLogic.memberActivity({
@@ -121,6 +121,9 @@ function memberActivityText(activity) {
       text = activity.resumeAt
         ? t("team.activity.paused_until", { title, time: dateFormatter({ hour: "2-digit", minute: "2-digit" }).format(new Date(activity.resumeAt)) })
         : t("team.activity.paused", { title });
+      break;
+    case "coordinating":
+      text = t("team.activity.coordinating", { title });
       break;
     case "queued":
       return tn("team.activity.queued", { count: activity.queued });

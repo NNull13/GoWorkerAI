@@ -403,6 +403,10 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		}
 	}
 
+	if s.Wake != nil {
+		validateWake(errs, joinPath(path, "wake"), s)
+	}
+
 	if s.Output != nil {
 		outputPath := joinPath(path, "output")
 		if s.Type != StepAgent {

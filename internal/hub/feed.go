@@ -209,6 +209,8 @@ type stepOutput struct {
 	bindProfile    func(context.Context) func()
 	resumeRevision string
 	reviseSession  string
+	// digest is the coordinator wake digest appended to the prompt, if any.
+	digest string
 
 	mu            sync.Mutex
 	pending       []agentObservation

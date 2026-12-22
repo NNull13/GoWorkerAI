@@ -69,10 +69,10 @@ assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3,
     {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
 });
 assert.deepEqual(logic.groupTasks(null), {attention: [], active: [], needsLook: [], done: []});
-const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused_quota", "succeeded", "failed", "cancelled", "unknown"];
-const grouped = logic.groupTasks(statuses.map((status) => ({status})));
-assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval"]);
-assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota"]);
+const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused_quota", "waiting", "succeeded", "failed", "cancelled", "unknown"];
+const grouped = logic.groupTasks([...statuses.map((status) => ({status})), {status: "waiting", reason: "coordinator_budget_spent"}]);
+assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval", "waiting"]);
+assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused_quota", "waiting"]);
 assert.deepEqual(grouped.needsLook.map((task) => task.status), ["interrupted", "failed", "cancelled", "unknown"]);
 assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded"]);
 // A handled failure leaves "Needs a look"; the cockpit failure total agrees.
@@ -1011,6 +1011,23 @@ func keys(m map[string]string) []string {
 	return out
 }
 
+func TestWaitingCoordinatorIsCancellableAndExplained(t *testing.T) {
+	state := readFrontend(t, "app/state.js")
+	cancellable := regexp.MustCompile(`const cancellableStatuses = new Set\(\[([^\]]*)\]\)`).FindStringSubmatch(state)
+	if len(cancellable) < 2 || !strings.Contains(cancellable[1], `"waiting"`) {
+		t.Fatalf("waiting is not cancellable: %v", cancellable)
+	}
+	if !strings.Contains(state, `  waiting: "blue",`) {
+		t.Error("waiting has no status tone")
+	}
+	c := catalogs(t)
+	for _, key := range []string{"status.waiting", "team.activity.coordinating", "task.reason_code.coordinator_budget_spent", "task.reason_code.coordinator_wake_due"} {
+		if c["en"][key] == "" || c["es"][key] == "" || c["en"][key] == c["es"][key] {
+			t.Errorf("%s: en %q, es %q", key, c["en"][key], c["es"][key])
+		}
+	}
+}
+
 func TestCatalogsDefineSameKeys(t *testing.T) {
 	c := catalogs(t)
 	if len(c["en"]) < 100 || len(c["es"]) < 100 {
@@ -1494,6 +1511,13 @@ const shared = logic.memberActivity({members: [{name: "a", profile: "p"}, {name:
 assert.equal(shared.get("a").state, "idle");
 assert.equal(shared.get("b").state, "idle");
 assert.equal(logic.memberActivity({nowMs: now}).size, 0);
+// A waiting coordinator holds no slot: it shows only when nothing else does, and
+// one that spent its wakes waits for review.
+const coordinating = (...list) => logic.memberActivity({members: [{name: "ops", profile: "ops"}], workflows, nowMs: now, tasks: list}).get("ops");
+assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0}).state, "coordinating");
+assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0},
+  {id: "t_11", seq: 11, workflow: "solo", status: "paused_quota", step: 0}).taskId, "t_11");
+assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0, reason: "coordinator_budget_spent"}).state, "waiting");
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

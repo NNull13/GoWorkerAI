@@ -48,7 +48,7 @@ func (h *Hub) run(ctx context.Context, task tasks.Task) {
 	output.resume = parseSessionRef(task.SessionID)
 	status, err := h.execute(ctx, task, cfg, project, workflow, workspace, output)
 	switch status {
-	case tasks.AwaitingApproval:
+	case tasks.AwaitingApproval, tasks.Waiting:
 		h.recordPendingUsage(task, &output.attemptLedger)
 	case tasks.PausedQuota:
 		h.recordPendingUsage(task, &output.attemptLedger)
@@ -135,6 +135,13 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 		}
+		digest := ""
+		if step.Wake != nil && evidence.round.wake > 0 {
+			var err error
+			if digest, err = h.renderDigest(ctx, task, *step.Wake, evidence.round); err != nil {
+				return workflows.StepEvidence{}, "", err
+			}
+		}
 		feedback, resumeRevision := "", ""
 		if revision != nil && revision.step == step.ID {
 			feedback = revision.feedback
@@ -148,7 +155,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		multiple := step.Kind == workflows.StepAgent && len(profile.Models) > 1
 		var refused map[quotaKey]quotaWindow
 		for {
-			stream := stepOutput{attempt: output, id: step.ID, index: index, member: member, maxOutputBytes: profile.MaxOutputBytes}
+			stream := stepOutput{attempt: output, id: step.ID, index: index, member: member, maxOutputBytes: profile.MaxOutputBytes, digest: digest}
 			if refused == nil {
 				// A revision checkpoint belongs to the model that wrote it; a fallback model starts fresh.
 				stream.resumeRevision = resumeRevision
@@ -263,6 +270,15 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			}{step.ID}
 			if err := h.recordStepObservation(ctx, task, tasks.CheckPassed, index, passed); err != nil {
 				return executionFailure(err), err
+			}
+		}
+		if step.Wake != nil {
+			parked, err := h.parkCoordinator(ctx, task, data, output)
+			if err != nil {
+				return executionFailure(err), err
+			}
+			if parked {
+				return tasks.Waiting, nil
 			}
 		}
 		payload, err := json.Marshal(data)
@@ -412,6 +428,9 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Prompt = workflows.Prompt(instructions, step, task.Inputs, prior, cfg.Language)
 		if feedback != "" {
 			agentStep.Prompt = revisionPrompt(agentStep.Prompt, feedback)
+		}
+		if stream.digest != "" {
+			agentStep.Prompt = coordinatorPrompt(agentStep.Prompt, stream.digest)
 		}
 		if failure != nil {
 			touches := step.Context.ResolveTouches(task.Inputs)
@@ -636,6 +655,8 @@ func (h *Hub) captureStepEvidence(ctx context.Context, workspace, artifacts, bas
 type executionEvidence struct {
 	latest  map[string]workflows.StepEvidence
 	ordered []workflows.StepEvidence
+	// round is the coordinator turn rebuilt from its wake and waiting events.
+	round coordinatorRound
 }
 
 func (e *executionEvidence) add(step workflows.StepEvidence) {
@@ -712,8 +733,9 @@ type pendingRevision struct {
 }
 
 func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflow) (executionEvidence, *tasks.Subject[workflows.StepEvidence], *pendingRevision, error) {
-	events, err := h.db.Events(ctx, id, tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
-		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.EventKind(tasks.PausedQuota))
+	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
+		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.EventKind(tasks.PausedQuota)}, coordinatorRestoreKinds...)
+	events, err := h.db.Events(ctx, id, kinds...)
 	if err != nil {
 		return executionEvidence{}, nil, nil, err
 	}
@@ -722,6 +744,8 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 	var revision *pendingRevision
 	for _, event := range events {
 		switch event.Kind {
+		case tasks.CoordinatorWoken, tasks.EventKind(tasks.Waiting):
+			evidence.round.observe(event)
 		case tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted:
 			var step workflows.StepEvidence
 			if err := json.Unmarshal(event.Data, &step); err != nil {
@@ -788,6 +812,17 @@ func revisionPrompt(original, feedback string) string {
 }
 
 func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cause error, usage ...storage.StepUsage) {
+	status, reason, delivery := h.settle(task, project, status, cause)
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	if err := h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...); err != nil {
+		log.Printf("finish task %s: %v", task.ID, err)
+	}
+}
+
+// settle delivers a succeeding task's workspace and removes the workspace
+// unless the task is interrupted. It returns the final status and reason.
+func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause error) (tasks.Status, string, tasks.Delivery) {
 	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
 	var delivery tasks.Delivery
 	if status == tasks.Succeeded {
@@ -818,11 +853,7 @@ func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cau
 	if cause != nil {
 		reason = cause.Error()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancel()
-	if err := h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...); err != nil {
-		log.Printf("finish task %s: %v", task.ID, err)
-	}
+	return status, reason, delivery
 }
 
 func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {

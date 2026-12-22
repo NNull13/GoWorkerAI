@@ -70,6 +70,8 @@ const (
 	// TaskRejected marks a task whose approval the operator rejected.
 	TaskRejected    TaskStatus = "rejected"
 	TaskPausedQuota TaskStatus = "paused_quota"
+	// TaskWaiting is a coordinator parked until its child tasks report.
+	TaskWaiting TaskStatus = "waiting"
 )
 
 // Task is a queued or executed workflow submission.

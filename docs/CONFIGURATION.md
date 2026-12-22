@@ -305,7 +305,7 @@ Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, and `max_fix_attempts` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
+| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, and `wake` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. |
 
@@ -428,6 +428,31 @@ The first prompt, including one for a check fix or reviewer feedback, asks for t
 A profile with a positive limit requires a persistent session. Validation rejects it if `fresh_session: true` is set on the workflow or on any agent step using the profile. A zero limit keeps the usual typed handoff rules.
 
 Codex and Claude Code keep opted-in conversations in their usual local session stores. Both adapters continue to disable their memory features. Codex omits `--ephemeral` on the first invocation and uses `exec resume` with the original sandbox policy on continuation. Claude Code omits `--no-session-persistence` and resumes by passing `--resume`. Both use the explicit provider UUID and pass the prompt on standard input. Antigravity resumes using its existing `--conversation` flag.
+
+### Coordinator wakes
+
+`wake` turns an agent step into a coordinator that runs in turns. The step launches child tasks through `task.submit`, then returns `next: wait` to park until they report, or `next: done` to continue with the next step. A parked task is `waiting`: it releases its slot, its team member, and its project reservation, so its children can run.
+
+```yaml
+- id: coordinate
+  type: agent
+  role: Coordinator
+  wake: {on: [child_finished, child_failed, out_of_scope, approval_decided], batch: 2m, max_wakes: 12}
+  output:
+    fields:
+      - {name: next, type: string, required: true, max_bytes: 8, enum: [wait, done]}
+      - {name: notes, type: string, max_bytes: 8000}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `on` | `[child_finished, child_failed, out_of_scope, approval_decided]` | Child events that wake the coordinator. `approval_requested` is also accepted. Events of other kinds are still shown at the next wake. |
+| `batch` | `2m` | How long the oldest waking event waits for others, from 1s to 24h. A `child_failed` event wakes at once, and so does any event once no child is open. |
+| `max_wakes` | `12` | Wakes allowed for the step, from 1 to 50. |
+
+`wake` is valid only on an agent step, and the step's `output` must declare `next` as a required string with `enum: [wait, done]`. The wake settings are part of the workflow authority.
+
+Each wake runs the step again in a new attempt and a fresh provider conversation. The prompt ends with a JSON data section that lists every child task with its current status, latest reviewer verdict, approval decision, and delivery branch, the child events consumed by this wake, and the `notes` field of the coordinator's previous handoff. Resubmitting an identical child returns the existing task. A wake that is due while the project's `max_parallel` reservations are all held waits with the reason `coordinator_wake_due` until a child frees one, so a woken coordinator never exceeds the limit. Queued tasks of the project wait behind it, so the coordinator runs before the rest of its queued children. Only a waiting coordinator, or a coordinator running a `wake` step, receives its children's events. When the wakes are spent, the coordinator keeps waiting with the reason `coordinator_budget_spent` instead of failing. It stays in the inbox for a person and does not wake, end, or time out on its own until it is cancelled. A coordinator that waits with no open children and no new events succeeds at the next tick. Open children keep it waiting however long they take, for example while a child waits for a long human approval; each child is bounded by its own approval timeout and limits.
 
 ### `approvals`
 

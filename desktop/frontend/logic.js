@@ -91,8 +91,9 @@
   function groupTasks(tasks) {
     const groups = { attention: [], active: [], needsLook: [], done: [] };
     for (const task of tasks ?? []) {
-      const group = task.status === "awaiting_approval" ? "attention"
-        : ["queued", "running", "cancelling", "ready", "paused_quota"].includes(task.status) ? "active"
+      const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
+      const group = task.status === "awaiting_approval" || budgetSpent ? "attention"
+        : ["queued", "running", "cancelling", "ready", "paused_quota", "waiting"].includes(task.status) ? "active"
         : task.status === "succeeded" || task.handled === true ? "done" : "needsLook";
       groups[group].push(task);
     }
@@ -1781,7 +1782,7 @@
       const profile = profileAt(task, task.step, workflows);
       if (task.status === "running" || task.status === "cancelling") note(profile, "working");
       else if (task.status === "paused_quota") note(profile, "paused");
-      else if (task.status === "awaiting_approval") note(profile, "waiting");
+      else if (task.status === "awaiting_approval" || (task.status === "waiting" && task.reason === "coordinator_budget_spent")) note(profile, "waiting");
     }
     const counts = { working: 0, idle: 0, waiting: 0, paused: 0 };
     const known = Array.isArray(members);
@@ -1797,12 +1798,13 @@
   // The owner of a task's current step is, in order: the member whose running list
   // holds the task, the member a member_assigned event named for that step, or the
   // only member on the step's profile. A member shows its most urgent task:
-  // working, then waiting for review, then paused by quota; with none it is queued
-  // when tasks wait for it, else idle.
+  // working, then waiting for review, then paused by quota, then coordinating (a
+  // waiting coordinator holds no slot; one that spent its wakes waits for review);
+  // with none it is queued when tasks wait for it, else idle.
   function memberActivity({ members, tasks, workflows, eventsByTask, nowMs }) {
     const roster = members ?? [];
-    const rank = { working: 3, waiting: 2, paused: 1 };
-    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused_quota: "paused" };
+    const rank = { working: 4, waiting: 3, paused: 2, coordinating: 1 };
+    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused_quota: "paused", waiting: "coordinating" };
     const byName = new Map(roster.map((member) => [member.name, []]));
     const byProfile = new Map();
     for (const member of roster) {
@@ -1811,7 +1813,7 @@
     }
     const eventsOf = (id) => (eventsByTask?.get ? eventsByTask.get(id) : eventsByTask?.[id]) ?? [];
     for (const task of tasks ?? []) {
-      const state = stateOf[task.status];
+      const state = task.reason === "coordinator_budget_spent" && task.status === "waiting" ? "waiting" : stateOf[task.status];
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
       if (!owner) {

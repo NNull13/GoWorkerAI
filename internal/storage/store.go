@@ -26,6 +26,12 @@ var (
 	ErrRevisionLimit = fmt.Errorf("%w: revision limit reached", ErrConflict)
 	// ErrContinueLimit reports that a step used every continuation its profile allows.
 	ErrContinueLimit = fmt.Errorf("%w: continuation limit reached", ErrConflict)
+	// ErrWakeLimit reports that a waiting coordinator used every wake its step
+	// allows. The task keeps waiting, marked with WakeBudgetSpent.
+	ErrWakeLimit = fmt.Errorf("%w: wake limit reached", ErrConflict)
+	// ErrWakeDeferred reports that a due wake must wait because the
+	// coordinator's project has no free reservation. The task keeps waiting.
+	ErrWakeDeferred = fmt.Errorf("%w: project reservations are full", ErrConflict)
 	// ErrCancelRequested reports that an active attempt was interrupted by cancellation.
 	ErrCancelRequested = errors.New("cancellation requested")
 )
@@ -41,6 +47,9 @@ type Request struct {
 	ParentTaskID  string
 	FollowUpLimit int
 	Trigger       *TriggerAdmission
+	// Mailbox posts the child's transitions to its parent even while the
+	// parent is not waiting. It is set for children launched by a wake step.
+	Mailbox bool
 }
 
 // Gate describes an approval a task pauses on.
@@ -135,6 +144,43 @@ type EventPruneOptions struct {
 	OlderThan time.Duration
 	MaxBytes  int64
 	DryRun    bool
+}
+
+// Wait reasons of a waiting coordinator.
+const (
+	// WakeBudgetSpent marks a coordinator whose wake budget is spent. It
+	// waits for a person and never wakes or times out on its own.
+	WakeBudgetSpent = "coordinator_budget_spent"
+	// WakeDue marks a coordinator whose wake is due while its project has
+	// no free reservation. Queued tasks of the project wait behind it.
+	WakeDue = "coordinator_wake_due"
+)
+
+// MailboxEvent is an unconsumed mailbox entry of a waiting coordinator.
+type MailboxEvent struct {
+	Seq  int64
+	Kind string
+	At   time.Time
+}
+
+// WaitingTask is a waiting coordinator with the mailbox state its wake
+// policy needs.
+type WaitingTask struct {
+	tasks.Task
+	// Wakes counts the committed wakes of the task's current step.
+	Wakes int
+	// Mailbox lists the entries after the last wake, oldest first.
+	Mailbox []MailboxEvent
+	// OpenChildren counts the task's children that have not finished.
+	OpenChildren int
+}
+
+// MailboxRound is what one coordinator wake consumed.
+type MailboxRound struct {
+	// Events are the mailbox entries the wake consumed, oldest first.
+	Events []json.RawMessage
+	// Latest holds the newest entry of each child through the wake, oldest first.
+	Latest []json.RawMessage
 }
 
 // Reader provides configuration, task, and approval queries to the HTTP adapter.
@@ -256,6 +302,26 @@ type Store interface {
 	ReadyQuota(ctx context.Context, id string) error
 	// FailPaused ends a paused_quota task as failed.
 	FailPaused(ctx context.Context, id, reason string) error
+	// Park closes a coordinator's running attempt and moves its task to waiting,
+	// freeing the slot and project reservation. The cursor stays on the step and
+	// the handoff is recorded on the waiting event.
+	Park(ctx context.Context, id, attempt string, handoff json.RawMessage, usage ...StepUsage) error
+	// DueWakes returns every waiting task with its mailbox state, oldest first.
+	// The caller applies the step's wake policy.
+	DueWakes(ctx context.Context) ([]WaitingTask, error)
+	// Wake readies a waiting task and records a coordinator_woken event that
+	// consumes the mailbox through throughSeq. The count of committed wakes of
+	// the task step is the durable budget: at limit the task keeps waiting with
+	// reason WakeBudgetSpent and Wake returns ErrWakeLimit. When the task's
+	// project has no free reservation, Wake marks the task with WakeDue, which
+	// holds the project's queued tasks, and returns ErrWakeDeferred.
+	Wake(ctx context.Context, id string, throughSeq int64, limit int) error
+	// MailboxRound reads the mailbox entries with a sequence in (after,
+	// through] and the newest entry of each child through that sequence.
+	MailboxRound(ctx context.Context, id string, after, through int64) (MailboxRound, error)
+	// EndWaiting ends a waiting task with a final status. It refuses to end
+	// it as succeeded while children are open or mailbox entries are unread.
+	EndWaiting(ctx context.Context, id string, status tasks.Status, reason string, delivery tasks.Delivery) error
 	// SetCommitNotifier installs the hub's wake function for successful commits.
 	SetCommitNotifier(notify func())
 	// RecordAgentEvents appends observations under the owning attempt without changing task state.

@@ -25,6 +25,9 @@ const (
 	TaskRejected Status = "rejected"
 	// PausedQuota holds a task after a provider usage limit until ResumeAt.
 	PausedQuota Status = "paused_quota"
+	// Waiting holds a coordinator between wakes. It holds no slot and no
+	// project reservation; the hub readies it when its mailbox calls for a wake.
+	Waiting Status = "waiting"
 )
 
 // Task is a workflow submission pinned to a configuration revision.
@@ -131,7 +134,11 @@ func CanTransition(from, to Status) bool {
 	case Queued, Ready:
 		return to == Running || to == Cancelled
 	case Running:
-		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted || to == PausedQuota
+		return to == Cancelling || to == AwaitingApproval || to == Succeeded || to == Failed || to == Interrupted || to == PausedQuota || to == Waiting
+	case Waiting:
+		// Succeeded ends an idle coordinator that has no open children and no
+		// news; Interrupted follows a failed delivery of its workspace.
+		return to == Ready || to == Cancelled || to == Failed || to == Succeeded || to == Interrupted
 	case PausedQuota:
 		return to == Ready || to == Cancelled || to == Failed
 	case Cancelling:
@@ -238,6 +245,15 @@ const (
 	TaskHandled EventKind = "handled"
 	// PartialWorkSaved records the state-relative path of a failed task patch.
 	PartialWorkSaved EventKind = "partial_work_saved"
+	// Mailbox records a child task's outcome on its parent, in the same
+	// transaction as the child's transition. It carries no transcript.
+	Mailbox EventKind = "mailbox"
+	// CoordinatorWoken readies a waiting coordinator. Its data holds the last
+	// mailbox sequence the wake consumes and the one-based wake number.
+	CoordinatorWoken EventKind = "coordinator_woken"
+	// CoordinatorBudgetSpent records once that a waiting coordinator has used
+	// every wake its step allows; the task keeps waiting for a human.
+	CoordinatorBudgetSpent EventKind = "coordinator_budget_spent"
 	// ArtifactPruned records deletion of a terminal task's artifact file by retention.
 	ArtifactPruned EventKind = "artifact_pruned"
 )

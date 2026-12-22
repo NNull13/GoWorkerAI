@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -113,5 +114,62 @@ func TestInboxIsAnEmptyListWhenNothingNeedsTheOperator(t *testing.T) {
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
 	if strings.TrimSpace(w.Body.String()) != `{"items":[]}` {
 		t.Fatalf("GET /inbox = %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestInboxListsASpentCoordinatorButNotAWaitingOne(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	park := func(project string) tasks.Task {
+		if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: project, Signature: strings.Repeat("0", 64)}); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := db.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Park(ctx, claimed.ID, claimed.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+			t.Fatal(err)
+		}
+		return claimed
+	}
+	idle := park("p1")
+	spent := park("p2")
+	if err := db.Wake(ctx, spent.ID, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.Claim(ctx)
+	if err != nil || claimed.ID != spent.ID {
+		t.Fatalf("claim = %+v, %v", claimed, err)
+	}
+	if err := db.Park(ctx, claimed.ID, claimed.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Wake(ctx, spent.ID, 0, 1); !errors.Is(err, storage.ErrWakeLimit) {
+		t.Fatalf("wake over budget = %v", err)
+	}
+
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	var inbox client.Inbox
+	if err := json.Unmarshal(w.Body.Bytes(), &inbox); err != nil {
+		t.Fatal(err)
+	}
+	if len(inbox.Items) != 1 {
+		t.Fatalf("inbox = %s", w.Body.String())
+	}
+	item := inbox.Items[0]
+	if item.Kind != client.InboxCoordinator || item.TaskID != spent.ID || item.Status != client.TaskWaiting ||
+		len(item.NextActions) != 2 || item.NextActions[1] != "goworker cancel "+spent.ID+" --tree" {
+		t.Errorf("coordinator item = %+v (idle task %s must not be listed)", item, idle.ID)
 	}
 }
