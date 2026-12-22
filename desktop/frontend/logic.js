@@ -1787,6 +1787,65 @@
     return { counts, rosterKnown: known, byProfile };
   }
 
+  // memberActivity says what each roster member is doing now, for the Team cards.
+  // The owner of a task's current step is, in order: the member whose running list
+  // holds the task, the member a member_assigned event named for that step, or the
+  // only member on the step's profile. A member shows its most urgent task:
+  // working, then waiting for review, then paused by quota; with none it is queued
+  // when tasks wait for it, else idle.
+  function memberActivity({ members, tasks, workflows, eventsByTask, nowMs }) {
+    const roster = members ?? [];
+    const rank = { working: 3, waiting: 2, paused: 1 };
+    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused_quota: "paused" };
+    const byName = new Map(roster.map((member) => [member.name, []]));
+    const byProfile = new Map();
+    for (const member of roster) {
+      if (!byProfile.has(member.profile)) byProfile.set(member.profile, []);
+      byProfile.get(member.profile).push(member.name);
+    }
+    const eventsOf = (id) => (eventsByTask?.get ? eventsByTask.get(id) : eventsByTask?.[id]) ?? [];
+    for (const task of tasks ?? []) {
+      const state = stateOf[task.status];
+      if (!state) continue;
+      let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
+      if (!owner) {
+        let seq = -1;
+        for (const event of eventsOf(task.id)) {
+          if (event.kind === "member_assigned" && event.step === task.step && event.seq > seq && byName.has(event.data?.member)) {
+            owner = event.data.member;
+            seq = event.seq;
+          }
+        }
+      }
+      if (!owner) {
+        const names = byProfile.get(profileAt(task, task.step, workflows)) ?? [];
+        if (names.length === 1) owner = names[0];
+      }
+      if (owner) byName.get(owner).push({ task, state });
+    }
+    const result = new Map();
+    for (const member of roster) {
+      const items = byName.get(member.name).sort((a, b) => (rank[b.state] - rank[a.state]) || ((a.task.seq ?? 0) - (b.task.seq ?? 0)));
+      const queued = (member.queued ?? []).length;
+      const top = items[0];
+      if (!top) {
+        result.set(member.name, { state: queued > 0 ? "queued" : "idle", queued, others: 0 });
+        continue;
+      }
+      const task = top.task;
+      const steps = expandSteps(workflows?.[task.workflow]?.steps);
+      const since = top.state === "working" ? taskStepStart(eventsOf(task.id)) : null;
+      result.set(member.name, {
+        state: top.state, taskId: task.id, title: taskTitle(task),
+        stepNumber: task.step + 1, stepTotal: steps.length > task.step ? steps.length : null,
+        elapsedMs: since === null ? null : Math.max(0, nowMs - since),
+        resumeAt: top.state === "paused" ? task.resume_at ?? null : null,
+        queued, others: items.length - 1,
+      });
+    }
+    return result;
+  }
+
   // cockpitKpis is the instrument row. Open failures are failed or interrupted tasks the
   // operator has not marked handled, matching the "Needs a look" grouping.
   function cockpitKpis({ tasks, approvals, members, workflows, usage, eventsByTask, nowMs }) {
@@ -2001,6 +2060,7 @@
     awaitingSince,
     cockpitLanes,
     memberStates,
+    memberActivity,
     cockpitKpis,
     providerGauges,
     cockpitAlerts,

@@ -139,7 +139,11 @@ async function watchFeed() {
         if (event.task_id === shownTaskId) selected.push(event);
       }
       if (selected.length) appendEvents(selected);
-      if (page.events?.length) renderCockpit();
+      if (page.events?.length) {
+        renderCockpit();
+        refreshTeamActivity();
+        if (page.events.some((event) => event.kind === "member_assigned" || event.kind === "member_queued")) refreshTeamLoad();
+      }
       if (configPublished) {
         checkHomeConfig(true);
         if (activeTab === "team" && !$("team-drawer")?.open) loadTeam();

@@ -21,6 +21,11 @@ type teamMemberView struct {
 	Skills      []string         `json:"skills"`
 	Tokens7d    string           `json:"tokens_7d"`
 	Usage7d     client.TeamUsage `json:"usage_7d"`
+	// MaxParallel, Running and Queued are the member's role-step load, so a
+	// card can say what the member works on and what waits for it.
+	MaxParallel int      `json:"max_parallel"`
+	Running     []string `json:"running"`
+	Queued      []string `json:"queued"`
 }
 
 type teamView struct {
@@ -42,6 +47,14 @@ func viewTeam(resp client.TeamResponse) teamView {
 		if skills == nil {
 			skills = []string{}
 		}
+		running := slices.Clone(m.Running)
+		if running == nil {
+			running = []string{}
+		}
+		queued := slices.Clone(m.Queued)
+		if queued == nil {
+			queued = []string{}
+		}
 		members = append(members, teamMemberView{
 			Name:        m.Name,
 			Role:        m.Role,
@@ -56,6 +69,9 @@ func viewTeam(resp client.TeamResponse) teamView {
 			Skills:      skills,
 			Tokens7d:    formatTeamTokens(m.Usage7d),
 			Usage7d:     m.Usage7d,
+			MaxParallel: m.MaxParallel,
+			Running:     running,
+			Queued:      queued,
 		})
 	}
 	return teamView{Members: members}

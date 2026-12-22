@@ -91,6 +91,97 @@ function mergedTeamMembers() {
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const activityGlyphs = { working: "●", waiting: "◆", paused: "‖", queued: "…", idle: "○" };
+const activityTones = { working: "blue", waiting: "amber", paused: "amber", queued: "neutral", idle: "neutral" };
+
+function teamActivity() {
+  return GoWorkerLogic.memberActivity({
+    members: mergedTeamMembers(), tasks: currentSnapshot?.tasks ?? [], workflows: currentSnapshot?.workflows,
+    eventsByTask: taskEvents, nowMs: Date.now(),
+  });
+}
+
+function memberActivityText(activity) {
+  const title = activity.title ?? "";
+  let text;
+  switch (activity.state) {
+    case "working": {
+      text = activity.stepTotal
+        ? t("team.activity.working_step", { title, n: formatNumber(activity.stepNumber), total: formatNumber(activity.stepTotal) })
+        : t("team.activity.working", { title });
+      if (activity.elapsedMs !== null && activity.elapsedMs !== undefined) {
+        text += ` · ${GoWorkerLogic.formatStepDuration(activity.elapsedMs, formatNumber, formatDecimal)}`;
+      }
+      break;
+    }
+    case "waiting":
+      text = t("team.activity.waiting", { title });
+      break;
+    case "paused":
+      text = activity.resumeAt
+        ? t("team.activity.paused_until", { title, time: dateFormatter({ hour: "2-digit", minute: "2-digit" }).format(new Date(activity.resumeAt)) })
+        : t("team.activity.paused", { title });
+      break;
+    case "queued":
+      return tn("team.activity.queued", { count: activity.queued });
+    default:
+      return t("team.activity.idle");
+  }
+  if (activity.others > 0) text += ` · ${tn("team.activity.more", { count: activity.others })}`;
+  if (activity.queued > 0) text += ` · ${tn("team.activity.queued_after", { count: activity.queued })}`;
+  return text;
+}
+
+// memberActivityNode is the live line on a Team card: a shape and words for the
+// state, and a button to the task when there is one.
+function memberActivityNode(activity) {
+  const state = activity?.state ?? "idle";
+  const node = element(activity?.taskId ? "button" : "p", `member-activity tone-${activityTones[state]}`);
+  node.dataset.state = state;
+  const glyph = element("span", "member-activity-glyph", activityGlyphs[state]);
+  glyph.setAttribute("aria-hidden", "true");
+  node.append(glyph, element("span", "member-activity-text", memberActivityText(activity ?? { state })));
+  if (activity?.taskId) {
+    node.type = "button";
+    node.title = t("team.activity.open", { id: activity.taskId });
+    node.onclick = () => {
+      setTab("work");
+      selectTask(activity.taskId);
+    };
+  }
+  return node;
+}
+
+// refreshTeamActivity redraws the live line of each card without rebuilding the cards.
+function refreshTeamActivity() {
+  if (activeTab !== "team" || !teamConfigLoaded) return;
+  const activity = teamActivity();
+  for (const card of $("team-grid").querySelectorAll(".member-card-item")) {
+    const name = card.dataset.member;
+    const current = card.querySelector(".member-activity");
+    const focused = current && current === document.activeElement;
+    const next = memberActivityNode(activity.get(name));
+    current?.replaceWith(next);
+    card.querySelector(".member-avatar")?.setAttribute("data-state", next.dataset.state);
+    if (focused && next.tagName === "BUTTON") next.focus({ preventScroll: true });
+  }
+}
+
+let teamLoadRefresh = null;
+
+// refreshTeamLoad re-reads who runs and waits for each member after the hub assigns or queues one.
+function refreshTeamLoad() {
+  if (activeTab !== "team" || teamLoadRefresh) return;
+  teamLoadRefresh = request("./team").then((data) => {
+    if (currentTeam && data?.members) currentTeam = { ...currentTeam, members: data.members };
+    refreshTeamActivity();
+  }).catch(() => {
+    // The next full team load shows any change; the cards keep their last state.
+  }).finally(() => {
+    teamLoadRefresh = null;
+  });
+}
+
 function renderTeam() {
   const grid = $("team-grid");
   const addCard = $("team-add-card");
@@ -118,8 +209,10 @@ function renderTeam() {
   empty.hidden = members.length > 0;
   grid.hidden = false;
 
+  const activity = teamActivity();
   for (const member of members) {
     const card = element("article", "member-card member-card-item");
+    card.dataset.member = member.name;
 
     const top = element("div", "member-card-top");
     const identity = element("div", "member-identity");
@@ -133,6 +226,9 @@ function renderTeam() {
     identity.append(avatar, titles);
     top.append(identity, providerBadgeNode(member.adapter));
     card.append(top);
+    const live = memberActivityNode(activity.get(member.name));
+    avatar.dataset.state = live.dataset.state;
+    card.append(live);
 
     if (member.description) {
       card.append(element("p", "member-description", member.description));

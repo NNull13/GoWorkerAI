@@ -1392,3 +1392,90 @@ func TestSubtaskHierarchyIsWired(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberActivityHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const now = Date.parse("2026-12-21T12:00:00Z");
+const workflows = {
+  build: {steps: [{id: "plan", type: "agent", profile: "lead"}, {id: "impl", type: "agent", role: "dev"}, {id: "ok", type: "approval"}]},
+  solo: {steps: [{id: "fix", type: "agent", profile: "ops"}]},
+};
+const members = [
+  {name: "ada", profile: "dev", running: ["t_1"], queued: ["t_9"]},
+  {name: "bob", profile: "dev", running: [], queued: []},
+  {name: "lee", profile: "lead", running: [], queued: []},
+  {name: "ops", profile: "ops", running: [], queued: []},
+  {name: "zed", profile: "zed", running: [], queued: ["t_8", "t_7"]},
+];
+const tasks = [
+  {id: "t_1", seq: 1, workflow: "build", inputs: {summary: "Login"}, status: "running", step: 1},
+  {id: "t_2", seq: 2, workflow: "build", inputs: {summary: "Signup"}, status: "awaiting_approval", step: 2},
+  {id: "t_3", seq: 3, workflow: "solo", inputs: {summary: "Disk"}, status: "paused_quota", step: 0, resume_at: "2026-12-21T14:30:00Z"},
+  {id: "t_4", seq: 4, workflow: "build", inputs: {summary: "Done"}, status: "succeeded", step: 3},
+];
+const events = new Map([
+  ["t_1", [{seq: 10, kind: "step_completed", step: 0, at: "2026-12-21T11:48:00Z"}]],
+  ["t_2", [{seq: 20, kind: "member_assigned", step: 1, data: {member: "bob"}, at: "2026-12-21T11:00:00Z"},
+           {seq: 21, kind: "member_assigned", step: 2, data: {member: "bob"}, at: "2026-12-21T11:30:00Z"}]],
+]);
+const activity = logic.memberActivity({members, tasks, workflows, eventsByTask: events, nowMs: now});
+
+// The running list names the owner, with the step and how long it has run.
+assert.deepEqual(activity.get("ada"), {state: "working", taskId: "t_1", title: "Login", stepNumber: 2, stepTotal: 3,
+  elapsedMs: 12 * 60000, resumeAt: null, queued: 1, others: 0});
+// member_assigned for the current step names the owner of a task waiting for review.
+assert.equal(activity.get("bob").state, "waiting");
+assert.equal(activity.get("bob").taskId, "t_2");
+// A single member on the profile owns a paused step, with the reported resume time.
+assert.equal(activity.get("ops").state, "paused");
+assert.equal(activity.get("ops").resumeAt, "2026-12-21T14:30:00Z");
+assert.equal(activity.get("ops").elapsedMs, null);
+// Finished tasks do not count; queued work without a task shows the queue.
+assert.deepEqual(activity.get("lee"), {state: "idle", queued: 0, others: 0});
+assert.deepEqual(activity.get("zed"), {state: "queued", queued: 2, others: 0});
+
+// The most urgent task wins and the rest are counted.
+const busy = logic.memberActivity({members: [{name: "ops", profile: "ops"}], workflows, nowMs: now, tasks: [
+  {id: "t_5", seq: 5, workflow: "solo", status: "paused_quota", step: 0},
+  {id: "t_6", seq: 6, workflow: "solo", status: "running", step: 0},
+]});
+assert.equal(busy.get("ops").taskId, "t_6");
+assert.equal(busy.get("ops").others, 1);
+// Two members on one profile leave a task without a clear owner unassigned.
+const shared = logic.memberActivity({members: [{name: "a", profile: "p"}, {name: "b", profile: "p"}], nowMs: now,
+  workflows: {w: {steps: [{id: "s", type: "agent", profile: "p"}]}}, tasks: [{id: "t_7", workflow: "w", status: "running", step: 0}]});
+assert.equal(shared.get("a").state, "idle");
+assert.equal(shared.get("b").state, "idle");
+assert.equal(logic.memberActivity({nowMs: now}).size, 0);
+`
+	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("logic.js test failed: %v\n%s", err, out)
+	}
+}
+
+func TestMemberActivityIsWired(t *testing.T) {
+	team := readFrontend(t, "app/views/team.js")
+	for _, want := range []string{"GoWorkerLogic.memberActivity(", "memberActivityNode(", "function refreshTeamActivity(", `t("team.activity.idle")`} {
+		if !strings.Contains(team, want) {
+			t.Errorf("team.js lacks %s", want)
+		}
+	}
+	if api := readFrontend(t, "app/api.js"); !strings.Contains(api, "refreshTeamActivity()") || !strings.Contains(api, "refreshTeamLoad()") {
+		t.Error("the feed does not refresh the Team cards")
+	}
+	css := readFrontend(t, "style.css")
+	if !strings.Contains(css, ".member-activity-glyph") {
+		t.Error("states need a shape as well as a color")
+	}
+}

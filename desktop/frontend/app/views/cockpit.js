@@ -326,6 +326,11 @@ function startCockpitTimer() {
       renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
       return;
     }
+    if (activeTab === "team") {
+      // Elapsed step times on the Team cards move without new events.
+      refreshTeamActivity();
+      return;
+    }
     if (activeTab !== "cockpit") return;
     loadCockpitSources(false);
     renderCockpit();

@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Showed what each team member does now on its Team card in the desktop app: working on a task and its step, waiting for your review, paused for quota until a time, tasks waiting for it, or free. A click opens the task in Work, and the cards update from the live feed. The desktop team view now includes each member's `max_parallel`, `running`, and `queued`.
 - Showed coordinator subtasks in the desktop app: Work nests the tasks a coordinator launched under it with a done count and a fold button, and task detail lists **What it launched** and links a subtask to its parent. The desktop snapshot now includes each task's `source` and `parent_id`.
 - Added scheduled and manual workflow triggers with durable pause and resume, catch-up, per-trigger admission limits, and an audit log. Firing, pausing, and resuming a trigger require the operator token. Schema version 6 requires a fresh state directory.
 - The desktop app now follows the system "Reduce motion" setting and turns off its slide and fade transitions.
