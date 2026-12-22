@@ -745,6 +745,12 @@ assert.deepEqual(Object.keys(starter.team), ["coordinator", "implementer", "revi
 assert.deepEqual(starter.workflows["big-goal"].steps.map((step) => [step.role, step.wake.max_wakes]), [["Coordinator", 12]]);
 assert.equal(logic.isBigGoalWorkflow("big-goal", starter.workflows["big-goal"]), true);
 assert.equal(logic.isBigGoalWorkflow("big-goal", {steps: [{role: "Engineer"}]}), false);
+for (const [schema, long] of [[{}, true], [{max_bytes: 8000}, true], [{max_bytes: 256}, false]]) {
+  assert.equal(logic.isLongInput(schema), long, JSON.stringify(schema));
+}
+for (const [value, max, room] of [["", 200, null], ["a".repeat(179), 200, null], ["a".repeat(180), 200, 20], ["ñ".repeat(100), 200, 0], ["a".repeat(205), 200, -5]]) {
+  assert.equal(logic.inputRoom(value, max), room, value.length + " of " + max);
+}
 const unchecked = logic.starterManifest({root: "/work/repo", name: "repo", check: null, implementer: "fake", reviewer: "fake", coordinator: "fake"});
 assert.deepEqual(unchecked.projects.repo, {root: "/work/repo"});
 assert.equal(unchecked.workflows.implement.steps[0].check, undefined);

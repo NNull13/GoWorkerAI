@@ -1668,6 +1668,19 @@
     return id === "big-goal" && String(workflow?.steps?.[0]?.role ?? "") === "Coordinator";
   }
 
+  // A short text, such as a title, gets one line.
+  function isLongInput(schema) {
+    return (schema?.max_bytes ?? Infinity) > 256;
+  }
+
+  // inputRoom returns how much still fits in a text field, negative when it is
+  // too long, or null while the limit is far away. The limit counts bytes, which
+  // is close to characters for people.
+  function inputRoom(value, maxBytes) {
+    const left = maxBytes - utf8ByteLength(value);
+    return left > maxBytes / 10 ? null : left;
+  }
+
   // starterManifest is the first published configuration: one project, a team
   // of an implementer, a reviewer and a coordinator, the implement workflow and,
   // unless the coordinator is simulated, the big-goal one. Without a check
@@ -2776,6 +2789,8 @@
     proposeTeam,
     checkArgv,
     starterManifest,
+    isLongInput,
+    inputRoom,
     notifyPrefs,
   };
 

@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The new task form gives the task text the full width and mentions its length limit only when you get close to it.
 - Added [Operating GoWorkerAI](docs/OPERATING.md), a one-page guide from `submit` to `deliver`, and `goworker help --agent`, which prints a condensed copy as plain text. The operator MCP server (`goworker mcp`) now sends the same text as its `initialize` instructions.
 - The desktop first run takes two steps: choose a folder (the repository and its test command are detected) and confirm a team of an implementer, a reviewer, and a coordinator picked from the agent CLIs that are ready, then start your first task. A second workflow splits a big goal into tasks. The previous first-run setup could not be published.
 - Cancelling a task while its branch was being created no longer leaves it in `cancelling`, holding its slot, until the daemon restarts. It ends `cancelled`, and the branch stays without being delivered.

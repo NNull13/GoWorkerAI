@@ -53,15 +53,25 @@ function renderSubmitForm(snapshot) {
       } else if (schema.type === "integer") {
         control.inputMode = "numeric";
       } else {
-        control.rows = 2;
+        control.rows = GoWorkerLogic.isLongInput(schema) ? 5 : 1;
       }
       control.required = schema.required;
       control.dataset.input = name;
       const shown = inputLabelText(name);
       const labelText = element("span", "", schema.required ? t("submit.field_required", { name: shown }) : shown);
-      const fieldLabel = element("label", "form-field");
+      const fieldLabel = element("label", schema.type === "string" && !choices.length ? "form-field is-wide" : "form-field");
       fieldLabel.append(labelText, control);
-      if (schema.max_bytes) fieldLabel.append(element("small", "", t("submit.max_bytes", { count: formatNumber(schema.max_bytes) })));
+      if (schema.max_bytes) {
+        const room = element("small");
+        room.hidden = true;
+        control.addEventListener("input", () => {
+          const left = GoWorkerLogic.inputRoom(control.value, schema.max_bytes);
+          room.hidden = left === null;
+          room.textContent = left === null ? "" : left < 0
+            ? t("submit.over_limit", { count: formatNumber(-left) }) : t("submit.near_limit", { count: formatNumber(left) });
+        });
+        fieldLabel.append(room);
+      }
       inputs.append(fieldLabel);
       return { name, schema, control };
     });

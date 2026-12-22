@@ -697,6 +697,7 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
   gap: 10px 14px;
 }
 .submit-fields:not(:empty) { margin-top: 12px; }
+.submit-fields .is-wide { grid-column: 1 / -1; }
 .form-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .form-field span { font-size: 12px; font-weight: 620; overflow-wrap: anywhere; }
 .form-field small { color: var(--muted); }
