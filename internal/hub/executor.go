@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -484,6 +485,9 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 				instructions = agentPreamble()
 			}
 		}
+		if profile.Access == workflows.AccessReadOnly {
+			prior = h.withChangedFiles(step, prior)
+		}
 		agentStep.Prompt = workflows.Prompt(instructions, step, task.Inputs, prior, cfg.Language)
 		if feedback != "" {
 			agentStep.Prompt = revisionPrompt(agentStep.Prompt, feedback)
@@ -724,6 +728,34 @@ func freshLogPath(dir, id string) string {
 		}
 		path = filepath.Join(dir, fmt.Sprintf("%s.%d.log", id, n))
 	}
+}
+
+// withChangedFiles returns prior with the changed files of the latest step the
+// prompt includes, read from the patch the hub already captured. It returns
+// prior itself when there is no readable change.
+func (h *Hub) withChangedFiles(step workflows.Step, prior map[string]workflows.StepEvidence) map[string]workflows.StepEvidence {
+	for _, id := range slices.Backward(step.From) {
+		last, ok := prior[id]
+		if !ok || last.Report == "" {
+			continue
+		}
+		reportAbs, err := h.absState(last.Report)
+		if err != nil {
+			return prior
+		}
+		diff, err := os.ReadFile(reportAbs)
+		if err != nil {
+			return prior
+		}
+		last.Changed = workflows.NewChangedFiles(parsePatch(diff).changedFiles())
+		if last.Changed == nil {
+			return prior
+		}
+		withChanges := maps.Clone(prior)
+		withChanges[id] = last
+		return withChanges
+	}
+	return prior
 }
 
 func (h *Hub) captureStepEvidence(ctx context.Context, workspace, artifacts, base string, data *workflows.StepEvidence) error {

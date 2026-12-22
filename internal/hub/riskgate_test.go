@@ -389,3 +389,30 @@ func TestRiskGateAppliesRailsNarrowedAfterAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchChangedFiles(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, diff string
+		want       []workflows.ChangedFile
+	}{
+		{"added", "diff --git a/new.go b/new.go\nnew file mode 100644\n--- /dev/null\n+++ b/new.go\n@@ -0,0 +1,2 @@\n+a\n+b\n",
+			[]workflows.ChangedFile{{Path: "new.go", Status: workflows.ChangeAdded, Added: 2}}},
+		{"modified", cleanPatch,
+			[]workflows.ChangedFile{{Path: "internal/app/app.go", Status: workflows.ChangeModified, Added: 1, Removed: 1}}},
+		{"deleted", "diff --git a/old.go b/old.go\ndeleted file mode 100644\n--- a/old.go\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n",
+			[]workflows.ChangedFile{{Path: "old.go", Status: workflows.ChangeDeleted, Removed: 2}}},
+		{"renamed", "diff --git a/a.go b/b.go\nsimilarity index 90%\nrename from a.go\nrename to b.go\n--- a/a.go\n+++ b/b.go\n@@ -1 +1 @@\n-old\n+new\n",
+			[]workflows.ChangedFile{{Path: "b.go", Status: workflows.ChangeRenamed, From: "a.go", Added: 1, Removed: 1}}},
+		{"quoted path", "diff --git \"a/sp ace.go\" \"b/sp ace.go\"\nnew file mode 100644\n--- /dev/null\n+++ \"b/sp ace.go\"\n@@ -0,0 +1 @@\n+x\n",
+			[]workflows.ChangedFile{{Path: "sp ace.go", Status: workflows.ChangeAdded, Added: 1}}},
+		{"empty", "", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := parsePatch([]byte(tt.diff)).changedFiles(); !slices.Equal(got, tt.want) {
+				t.Fatalf("changedFiles = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

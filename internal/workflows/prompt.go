@@ -17,6 +17,59 @@ type StepEvidence struct {
 	// Handoff marks Output as the validated typed handoff of the step: a
 	// canonical JSON object instead of the agent's report text.
 	Handoff bool `json:"handoff,omitempty"`
+	// Changed lists the files the workspace differs from the task's base in
+	// after the step. The hub fills it in memory for a read-only step's prompt;
+	// it is never stored or sent as part of the entry.
+	Changed *ChangedFiles `json:"-"`
+}
+
+// Statuses of a changed file.
+const (
+	ChangeAdded    = "added"
+	ChangeModified = "modified"
+	ChangeDeleted  = "deleted"
+	ChangeRenamed  = "renamed"
+)
+
+// Bounds of the changed file list in a prompt.
+const (
+	maxChangedFiles     = 200
+	maxChangedFileBytes = 16 << 10
+)
+
+// ChangedFile is one file of the change a step leaves in the workspace.
+// JSON tags define the canonical bytes of the prompt data section.
+type ChangedFile struct {
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	From    string `json:"from,omitempty"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+}
+
+// ChangedFiles is the bounded list of changed files; Omitted counts the files
+// left out by the bounds. JSON tags define the canonical bytes of the prompt data section.
+type ChangedFiles struct {
+	Files   []ChangedFile `json:"files"`
+	Omitted int           `json:"omitted,omitempty"`
+}
+
+// NewChangedFiles keeps the files that fit in 200 entries and 16 KiB of JSON
+// and counts the rest. It returns nil when there are no files.
+func NewChangedFiles(files []ChangedFile) *ChangedFiles {
+	if len(files) == 0 {
+		return nil
+	}
+	size := len(`{"files":[],"omitted":000}`)
+	kept := 0
+	for _, f := range files[:min(len(files), maxChangedFiles)] {
+		entry, _ := json.Marshal(f)
+		if size += len(entry) + 1; size > maxChangedFileBytes {
+			break
+		}
+		kept++
+	}
+	return &ChangedFiles{Files: files[:kept], Omitted: len(files) - kept}
 }
 
 // Languages an agent can be asked to reply in.
@@ -47,6 +100,7 @@ func Prompt(instructions string, step Step, inputs json.RawMessage, evidence map
 		Handoff json.RawMessage `json:"handoff,omitempty"`
 	}
 	var refs []entry
+	var changes *ChangedFiles
 	for _, id := range step.From {
 		value, ok := evidence[id]
 		if !ok {
@@ -60,12 +114,16 @@ func Prompt(instructions string, step Step, inputs json.RawMessage, evidence map
 			e.Output = ""
 		}
 		refs = append(refs, e)
+		if value.Changed != nil {
+			changes = value.Changed
+		}
 	}
 	// JSON tags define the canonical bytes of the prompt data section; changing them changes the prompt sent to the agent.
 	data, _ := json.Marshal(struct {
 		Inputs   json.RawMessage `json:"inputs"`
 		Evidence []entry         `json:"evidence,omitempty"`
-	}{Inputs: inputs, Evidence: refs})
+		Changes  *ChangedFiles   `json:"changes,omitempty"`
+	}{Inputs: inputs, Evidence: refs, Changes: changes})
 	text := step.Prompt
 	if step.Output != nil {
 		text += "\n" + handoffInstruction(*step.Output, step.CompletionStatus)

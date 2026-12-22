@@ -263,3 +263,18 @@ func TestReviewRoundResumesTheImplementerCheckpoint(t *testing.T) {
 	}
 	assertNeverReviewerSession(t, calls)
 }
+
+func TestReviewPromptListsNewFiles(t *testing.T) {
+	const patch = "diff --git a/internal/fresh.go b/internal/fresh.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/fresh.go\n@@ -0,0 +1,2 @@\n+package fresh\n+\n"
+	c := startContinueHubOn(t, reworkConfig(1), sequence(
+		implemented(), verdict("changes", "Add a test."), implemented(), verdict("approve", ""),
+	), patch, func(db storage.Store) storage.Store { return db })
+	task := c.submit(t, "repo")
+	waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval)
+	const want = `"changes":{"files":[{"path":"internal/fresh.go","status":"added","added":2,"removed":0}]}`
+	for i, call := range c.agent.steps() {
+		if got, reviewing := strings.Contains(call.Prompt, want), i%2 == 1; got != reviewing {
+			t.Errorf("invocation %d lists the new file = %t, want %t: %q", i, got, reviewing, call.Prompt)
+		}
+	}
+}

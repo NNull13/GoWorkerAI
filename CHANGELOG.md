@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A read-only step now gets, in its prompt data, the list of files the workspace has changed since the task began, with status and line counts, so a review sees new files too. See [Configuration](docs/CONFIGURATION.md#agent-step-context).
 - The new task form gives the task text the full width and mentions its length limit only when you get close to it.
 - From schema version 8 on, a later build upgrades the state database in place instead of asking for a fresh state directory. It first copies the database to `state.sqlite.v<old>.bak` next to it. A database from a newer build is refused untouched, with a message to use a newer goworker. See [State](docs/STATE.md).
 - Added [Operating GoWorkerAI](docs/OPERATING.md), a one-page guide from `submit` to `deliver`, and `goworker help --agent`, which prints a condensed copy as plain text. The operator MCP server (`goworker mcp`) now sends the same text as its `initialize` instructions.

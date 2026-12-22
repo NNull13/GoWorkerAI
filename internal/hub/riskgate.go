@@ -217,6 +217,13 @@ type patchFile struct {
 	path    string
 	deleted bool
 	added   []string
+	// created marks a new file; removed counts its deleted lines.
+	created bool
+	removed int
+	// renamedFrom is the old path of a renamed file. The old path is also listed
+	// as a deleted file with moved set.
+	renamedFrom string
+	moved       bool
 }
 
 // patchChange is what a Git patch changes.
@@ -235,6 +242,27 @@ func (c patchChange) paths() []string {
 	return paths
 }
 
+// changedFiles lists the files of the patch with their status and line counts.
+func (c patchChange) changedFiles() []workflows.ChangedFile {
+	var files []workflows.ChangedFile
+	for _, f := range c.files {
+		if f.moved {
+			continue
+		}
+		status := workflows.ChangeModified
+		switch {
+		case f.deleted:
+			status = workflows.ChangeDeleted
+		case f.created:
+			status = workflows.ChangeAdded
+		case f.renamedFrom != "":
+			status = workflows.ChangeRenamed
+		}
+		files = append(files, workflows.ChangedFile{Path: f.path, Status: status, From: f.renamedFrom, Added: len(f.added), Removed: f.removed})
+	}
+	return files
+}
+
 // parsePatch reads the files, deletions and added lines of the patch that
 // Workspace.Evidence returns. Renamed files list their new path, and their
 // old path as a deleted file.
@@ -250,19 +278,24 @@ func parsePatch(diff []byte) patchChange {
 		case strings.HasPrefix(line, "diff --git "):
 			from, to := headerPaths(strings.TrimPrefix(line, "diff --git "))
 			if from != to && from != "" {
-				change.files = append(change.files, patchFile{path: from, deleted: true})
+				change.files = append(change.files, patchFile{path: from, deleted: true, moved: true})
+			} else {
+				from = ""
 			}
-			change.files = append(change.files, patchFile{path: to})
+			change.files = append(change.files, patchFile{path: to, renamedFrom: from})
 			current, inHunk = &change.files[len(change.files)-1], false
 		case current == nil:
 		case strings.HasPrefix(line, "@@"):
 			inHunk = true
 		case !inHunk && strings.HasPrefix(line, "deleted file mode"):
 			current.deleted = true
+		case !inHunk && strings.HasPrefix(line, "new file mode"):
+			current.created = true
 		case inHunk && strings.HasPrefix(line, "+"):
 			current.added = append(current.added, line[1:])
 			change.added++
 		case inHunk && strings.HasPrefix(line, "-"):
+			current.removed++
 			change.removed++
 		}
 	}
