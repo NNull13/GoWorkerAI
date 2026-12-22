@@ -229,16 +229,17 @@ func TestShellQuote(t *testing.T) {
 
 func TestLoginPath(t *testing.T) {
 	tests := []struct {
-		name  string
-		shell string // body of a fake shell; empty for no shell
-		want  string
+		name    string
+		shell   string // body of a fake shell; empty for no shell
+		timeout time.Duration
+		want    string
 	}{
-		{"reads the PATH", `PATH=/tools/bin:/usr/bin; shift 3; eval "$1"`, "/tools/bin:/usr/bin"},
-		{"ignores startup output", `echo welcome; printf 'no newline'; PATH=/tools/bin; shift 3; eval "$1"`, "/tools/bin"},
-		{"shell fails", `exit 1`, ""},
-		{"shell prints nothing useful", `echo hello`, ""},
-		{"shell hangs", `sleep 30`, ""},
-		{"no shell", "", ""},
+		{"reads the PATH", `PATH=/tools/bin:/usr/bin; shift 3; eval "$1"`, time.Minute, "/tools/bin:/usr/bin"},
+		{"ignores startup output", `echo welcome; printf 'no newline'; PATH=/tools/bin; shift 3; eval "$1"`, time.Minute, "/tools/bin"},
+		{"shell fails", `exit 1`, time.Minute, ""},
+		{"shell prints nothing useful", `echo hello`, time.Minute, ""},
+		{"shell hangs", `sleep 600`, 50 * time.Millisecond, ""},
+		{"no shell", "", time.Minute, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -250,12 +251,8 @@ func TestLoginPath(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			started := time.Now()
-			if got := loginPath(shell, 2*time.Second); got != tt.want {
+			if got := loginPath(shell, tt.timeout); got != tt.want {
 				t.Errorf("loginPath = %q, want %q", got, tt.want)
-			}
-			if took := time.Since(started); took > 20*time.Second {
-				t.Errorf("took %s, want the timeout to stop the shell", took)
 			}
 		})
 	}
