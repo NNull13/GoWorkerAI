@@ -50,7 +50,8 @@ func goCheck(argv []string) (selectors []string, jsonOutput, race, supported boo
 			jsonOutput = true
 		case "-race":
 			race = true
-		case "-count=1":
+		case "-count=1", "-trimpath":
+			// They change neither the selected packages nor their dependencies.
 		default:
 			name := strings.TrimPrefix(arg, "./")
 			if arg != "." && name != "..." &&

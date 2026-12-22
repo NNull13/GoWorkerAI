@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -183,6 +184,29 @@ func TestClassifyCheck(t *testing.T) {
 	h := New(Deps{StateDir: state, Workspace: scopeTestWorkspace{}})
 	if err := h.classifyCheck(t.Context(), &failed, workflows.Command{Argv: argv}, []string{"internal/hub/"}, root, "", "", true); err != nil || failed.ScopeResult != scopeUnknown || len(failed.Failures) != 0 {
 		t.Fatalf("unreadable log classified as %+v, %v", failed, err)
+	}
+}
+
+func TestGoCheck(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		argv      []string
+		selectors []string
+		race      bool
+		supported bool
+	}{
+		{"cached race run", []string{"go", "test", "-race", "-trimpath", "./..."}, []string{"./..."}, true, true},
+		{"uncached run", []string{"/usr/local/bin/go", "test", "-count=1", "./internal/hub"}, []string{"./internal/hub"}, false, true},
+		{"filtered tests", []string{"go", "test", "-run=TestOne", "./..."}, nil, false, false},
+		{"trimpath with a value", []string{"go", "test", "-trimpath=false", "./..."}, nil, false, false},
+		{"other command", []string{"go", "vet", "-trimpath", "./..."}, nil, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			selectors, _, race, supported := goCheck(tt.argv)
+			if !slices.Equal(selectors, tt.selectors) || race != tt.race || supported != tt.supported {
+				t.Fatalf("goCheck = %q, race %t, supported %t", selectors, race, supported)
+			}
+		})
 	}
 }
 
