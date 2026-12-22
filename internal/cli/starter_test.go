@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/examples"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
@@ -23,8 +24,11 @@ func TestStarterManifestsAllowTheSimulatedAgentToStayEmpty(t *testing.T) {
 	if err := os.WriteFile(files["generated"], generated, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.CopyFS(dir, examples.Manifests); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"fix-issue", "write-tests", "review-only"} {
-		files[name] = filepath.Join("..", "..", "examples", name+".yaml")
+		files[name] = filepath.Join(dir, name+".yaml")
 	}
 	for name, file := range files {
 		payload, err := manifest.LoadSnapshot(file, adapters)

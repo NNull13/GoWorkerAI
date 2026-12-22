@@ -2,14 +2,17 @@ package service
 
 import (
 	"bytes"
+	"embed"
 	"encoding/xml"
 	"flag"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+//go:embed testdata
+var testdata embed.FS
 
 var update = flag.Bool("update", false, "regenerate service golden files")
 
@@ -30,13 +33,14 @@ func TestUnitGoldens(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			path := filepath.Join("testdata", tt.name)
+			path := "testdata/" + tt.name
 			if *update {
 				if err := os.WriteFile(path, got, 0o644); err != nil {
 					t.Fatal(err)
 				}
+				return
 			}
-			want, err := os.ReadFile(path)
+			want, err := testdata.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}

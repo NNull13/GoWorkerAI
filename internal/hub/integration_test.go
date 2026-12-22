@@ -2983,7 +2983,7 @@ func TestScopedCheckFixReplay(t *testing.T) {
 	}
 	read := func(name string) string {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join("testdata", "scoped-check", name))
+		data, err := testdata.ReadFile("testdata/scoped-check/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}

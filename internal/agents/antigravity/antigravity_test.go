@@ -101,7 +101,7 @@ else
     cat initial
 fi
 `
-	denied, err := os.ReadFile("testdata/empty-denied-read.jsonl")
+	denied, err := testdata.ReadFile("testdata/empty-denied-read.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
