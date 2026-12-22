@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agents"
@@ -75,28 +76,129 @@ func (h *Hub) Deliver(ctx context.Context, id string, req client.DeliverTaskRequ
 	return h.deliverInto(ctx, task, req, deliveredByOperator)
 }
 
+// pendingDeliveries holds the project roots whose succeeded tasks still have an
+// automatic delivery ahead, so the next workspace of a root starts from the
+// branch tip that delivery leaves. The zero value is ready to use.
+type pendingDeliveries struct {
+	mu    sync.Mutex
+	roots map[string]*pendingRoot
+	// roots of the tasks that hold one, by task.
+	tasks map[string]string
+}
+
+// pendingRoot counts the open deliveries of a root; done closes with the last.
+type pendingRoot struct {
+	open int
+	done chan struct{}
+}
+
+// begin marks the delivery of task, a task of the project at root, as pending.
+func (p *pendingDeliveries) begin(id, root string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.tasks[id]; ok {
+		return
+	}
+	if p.tasks == nil {
+		p.tasks, p.roots = make(map[string]string), make(map[string]*pendingRoot)
+	}
+	if p.roots[root] == nil {
+		p.roots[root] = &pendingRoot{done: make(chan struct{})}
+	}
+	p.tasks[id] = root
+	p.roots[root].open++
+}
+
+// end marks the delivery of a task as ended, delivered, failed or never started.
+func (p *pendingDeliveries) end(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	root, ok := p.tasks[id]
+	if !ok {
+		return
+	}
+	delete(p.tasks, id)
+	p.roots[root].open--
+	if p.roots[root].open == 0 {
+		close(p.roots[root].done)
+		delete(p.roots, root)
+	}
+}
+
+// wait blocks until no automatic delivery of the root is pending. Cancelling
+// ctx stops the wait.
+func (p *pendingDeliveries) wait(ctx context.Context, root string) error {
+	for {
+		p.mu.Lock()
+		pending := p.roots[root]
+		p.mu.Unlock()
+		if pending == nil {
+			return nil
+		}
+		select {
+		case <-pending.done:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+}
+
+// holdDelivery marks the automatic delivery of a task that is about to succeed
+// as pending, before the task frees its slot. autoDeliver ends the mark.
+func (h *Hub) holdDelivery(task tasks.Task, root string) {
+	ctx := context.Background()
+	_, rails, err := h.deliveryRails(ctx, task)
+	if err == nil && rails.Git.Integrate != nil {
+		h.pending.begin(task.ID, root)
+	}
+}
+
+// waitForDelivery holds the creation of a task's workspace until the automatic
+// deliveries of its project root ended, so it starts from the branch they
+// moved. It waits before any lock or slot is taken, which the deliveries need.
+// An existing workspace is resumed without waiting.
+func (h *Hub) waitForDelivery(ctx context.Context, workspace, root string) error {
+	if _, err := os.Stat(workspace); err == nil {
+		return nil
+	}
+	if err := h.pending.wait(ctx, root); err != nil {
+		return fmt.Errorf("wait for the automatic delivery of the previous task: %w", err)
+	}
+	return nil
+}
+
 // autoDeliver starts the delivery that rails.git.integrate asks for once a
 // task succeeded, unless autonomy is paused. ctx ends it with the daemon.
 func (h *Hub) autoDeliver(ctx context.Context, id string) {
+	if !h.startAutoDelivery(ctx, id) {
+		h.pending.end(id)
+	}
+}
+
+// startAutoDelivery reports whether it started a delivery in the background,
+// which then ends the task's pending mark itself.
+func (h *Hub) startAutoDelivery(ctx context.Context, id string) bool {
 	// The daemon may already be stopping: the delivery then fails on record.
 	readCtx := context.WithoutCancel(ctx)
 	task, err := h.db.Get(readCtx, id)
 	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil {
-		return
+		return false
 	}
 	_, rails, err := h.deliveryRails(readCtx, task)
 	if err != nil {
 		log.Printf("task %s: automatic delivery: %v", id, err)
-		return
+		return false
 	}
 	if rails.Git.Integrate == nil || h.autonomyPaused(readCtx) {
-		return
+		return false
 	}
 	h.background.Go(func() {
+		defer h.pending.end(id)
 		if _, err := h.deliverInto(ctx, task, client.DeliverTaskRequest{}, deliveredAuto); err != nil {
 			log.Printf("task %s: automatic delivery: %v", id, err)
 		}
 	})
+	return true
 }
 
 func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest, actor string) (client.Integration, error) {

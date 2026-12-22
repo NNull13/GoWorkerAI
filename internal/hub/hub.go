@@ -68,6 +68,8 @@ type Hub struct {
 	checkSlots     checkSlots
 	// deliveries lets one delivery at a time into the branches of a repository.
 	deliveries checkSlots
+	// pending holds the roots with an automatic delivery still ahead.
+	pending pendingDeliveries
 	// stopping ends when Run stops, and with it the deliveries of API requests.
 	stopping context.Context
 	stop     context.CancelFunc

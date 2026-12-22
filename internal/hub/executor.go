@@ -68,6 +68,9 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if !ok {
 		return tasks.Failed, errors.New("task authority is absent from its revision")
 	}
+	if err := h.waitForDelivery(ctx, workspace, project.Root); err != nil {
+		return executionFailure(err), err
+	}
 	h.gitMu.Lock()
 	branch, err := h.ws.Ensure(ctx, project.Root, workspace, project.BaseBranch)
 	h.gitMu.Unlock()
@@ -994,6 +997,9 @@ func revisionPrompt(original, feedback string) string {
 
 func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cause error, usage ...storage.StepUsage) {
 	status, reason, delivery := h.settle(task, project, status, cause)
+	if status == tasks.Succeeded {
+		h.holdDelivery(task, project)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 	if err := h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...); err != nil {
