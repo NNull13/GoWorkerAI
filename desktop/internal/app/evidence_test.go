@@ -1,10 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/client"
 )
 
 func TestParseDiffSplitsFilesAndKeepsRawPatch(t *testing.T) {
@@ -81,5 +85,52 @@ func TestFailedStepReadsBothReasonFormats(t *testing.T) {
 	}
 	if _, _, ok := failedStep("cancelled by operator"); ok {
 		t.Error("an unrelated reason parsed as a step failure")
+	}
+}
+
+func TestPassedChecksCountsImplicitAndExplicitChecks(t *testing.T) {
+	t.Parallel()
+	var explicit workflowForm
+	if err := json.Unmarshal([]byte(`{"steps":[{"id":"build","type":"agent"},{"id":"test","type":"check"},{"id":"gate","type":"approval"}]}`), &explicit); err != nil {
+		t.Fatal(err)
+	}
+	event := func(kind string, step int, data string) client.Event {
+		return client.Event{Kind: kind, Step: step, Data: json.RawMessage(data)}
+	}
+	tests := []struct {
+		name     string
+		events   []client.Event
+		workflow workflowForm
+		want     []checkResult
+	}{
+		{
+			name:   "check inside its agent step",
+			events: []client.Event{event("check_passed", 1, `{"step":"implement.check"}`)},
+			want:   []checkResult{{Step: "implement.check", Status: checkPassed}},
+		},
+		{
+			name:     "separate check step completion",
+			workflow: explicit,
+			events:   []client.Event{event("step_completed", 1, `{"step":"test","output":"ok"}`)},
+			want:     []checkResult{{Step: "test", Status: checkPassed, Output: "ok"}},
+		},
+		{
+			name:   "one entry per check",
+			events: []client.Event{event("check_passed", 1, `{"step":"a.check"}`), event("check_passed", 1, `{"step":"a.check"}`)},
+			want:   []checkResult{{Step: "a.check", Status: checkPassed}},
+		},
+		{
+			name:   "checks after the approval step and failures are left out",
+			events: []client.Event{event("check_passed", 4, `{"step":"later.check"}`), event("check_failed", 1, `{"step":"a.check"}`)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := passedChecks(tt.events, tt.workflow, 3)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("passedChecks() = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }

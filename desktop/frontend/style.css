@@ -1258,6 +1258,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .outcome-failed { background: #8a3f3d; border-color: var(--red); }
 .outcome-cancelled { background: #465460; border-color: #bcc7d1; }
 .tl-bar.is-live { box-shadow: 0 0 0 1px var(--blue); }
+.tl-bar.is-clipped { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 3px double var(--text); }
 .tl-mark { position: absolute; top: -3px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); border-radius: 1px; z-index: 1; }
 .tl-mark.mark-handoff { background: var(--green); }
 .tl-mark.mark-approval { background: var(--amber); }
