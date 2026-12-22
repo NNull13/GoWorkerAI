@@ -33,11 +33,19 @@ Follow [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comme
 - Prefer concrete types. Use `any` in place of `interface{}` and keep interfaces small and owned by their consumers.
 - Use named returns when the names clarify the contract. Use naked returns only in short, linear functions.
 - Pass dependencies explicitly, add context to errors, and honor cancellation, deadlines, and cleanup.
-- Write comments in English. Use GoDoc for meaningful exported contracts and explain invariants that the code alone cannot convey.
+- Write comments in English. Use GoDoc for meaningful exported contracts and explain invariants that the code alone cannot convey. Doc comments start with the identifier's name.
+- Group imports in three blocks separated by a blank line: standard library, third-party modules, then this repository (`github.com/NNull13/GoWorkerAI/...`).
+- Name receivers with a short abbreviation of the type, the same in every method (`h *Hub`, `b *ClientBackend`), and keep a type's receivers all pointers or all values.
+- Never shadow an imported package, a builtin (`max`, `len`, `new`), or a wider variable with a local name. Choose a name that says what the value is (`manifestPath`, `scriptBody`).
+- Wrap errors with context using `fmt.Errorf("...: %w", err)`, test them with `errors.Is` and `errors.As` (never `==` or a type assertion), and combine several with `errors.Join`. Error strings are lowercase without trailing punctuation. Exported sentinels are named `ErrX`.
+- Keep the least code that stays as clear and efficient: no redundant type conversions, no functions that only forward a call, no unused functions, constants, variables, parameters, or results. Delete code instead of commenting it out.
+- Write unit tests as tables when the cases share the same arrange, act, and assert steps: a slice of structs with `name`, the inputs, and `want`/`wantErr`, run with `t.Run(tt.name, ...)`. Add `t.Parallel()` when cases are independent and `t.Helper()` in helpers. Tests that walk through a multi-step flow stay sequential.
+- Keep `golangci-lint run` clean in both modules with the repository's `.golangci.yml`. A `//nolint` names one linter and gives the reason.
 
 ## Completion check
 
+- Enable the style checks once per clone with `git config core.hooksPath .githooks`; the pre-commit hook lints the changed code in both modules.
 - Check package dependencies with `internal/archtest` and follow the [dependency rules](docs/ARCHITECTURE.md#dependency-rules).
 - Cover changed behavior and relevant failures. Put unit tests in the matching `<name>_test.go`. Give integration tests their own files.
-- Run vet and race tests with coverage in each affected Go module. Review coverage of the changed paths. Run the [fake smoke flow](README.md#quickstart-fake-smoke) for CLI or runtime changes.
+- Run `golangci-lint run`, vet, and race tests with coverage in each affected Go module. Review coverage of the changed paths. Run the [fake smoke flow](README.md#quickstart-fake-smoke) for CLI or runtime changes.
 - Check the diff and verify the acceptance criteria. Report incomplete or skipped checks and record the outcome in the local handoff or task board when available.
