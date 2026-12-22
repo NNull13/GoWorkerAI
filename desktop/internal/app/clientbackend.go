@@ -30,6 +30,14 @@ func NewClientBackend(api *client.Client, stateDir, hint string) *ClientBackend 
 	return &ClientBackend{api: api, feed: newLiveFeed(api), stateDir: stateDir, hint: hint}
 }
 
+// Notifications returns a notifier that follows the daemon feed and shows
+// notices through out. Call it before RunFeed.
+func (b *ClientBackend) Notifications(out Notifier) *Notifications {
+	notes := NewNotifications(b.api, out, time.Now())
+	b.feed.observe = notes.Observe
+	return notes
+}
+
 // RunFeed polls the daemon event stream until ctx is cancelled.
 func (b *ClientBackend) RunFeed(ctx context.Context) {
 	b.feed.run(ctx)

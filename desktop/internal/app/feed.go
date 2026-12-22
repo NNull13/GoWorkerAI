@@ -20,6 +20,8 @@ type liveFeed struct {
 	events                  []client.Event
 	after, discardedThrough int64
 	err                     error
+	// observe sees every page the loop reads, before the next read. Set it before run.
+	observe func(context.Context, []client.Event)
 }
 
 func newLiveFeed(api *client.Client) *liveFeed {
@@ -40,6 +42,9 @@ func (f *liveFeed) run(ctx context.Context) {
 		}
 		lastSeq = f.publish(page.Events, err)
 		if err == nil {
+			if f.observe != nil {
+				f.observe(ctx, page.Events)
+			}
 			delay = time.Second
 			continue
 		}

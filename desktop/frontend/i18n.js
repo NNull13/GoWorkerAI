@@ -105,6 +105,11 @@ const messages = {
     "settings.config": "Configuration",
     "settings.update": "Last update",
     "settings.language": "Language",
+    "settings.notifications": "Notifications",
+    "settings.notify.approval": "Approval requested",
+    "settings.notify.failure": "Task failed or interrupted",
+    "settings.notify.pause": "Task paused",
+    "settings.notify.mission": "Coordinator mission finished",
     "settings.none": "None published",
 
     "doc.title": "GoWorkerAI",
@@ -842,6 +847,11 @@ const messages = {
     "settings.config": "Configuración",
     "settings.update": "Última actualización",
     "settings.language": "Idioma",
+    "settings.notifications": "Notificaciones",
+    "settings.notify.approval": "Aprobación solicitada",
+    "settings.notify.failure": "Tarea fallida o interrumpida",
+    "settings.notify.pause": "Tarea en pausa",
+    "settings.notify.mission": "Misión del coordinador terminada",
     "settings.none": "Ninguna publicada",
 
     "doc.title": "GoWorkerAI",

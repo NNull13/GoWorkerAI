@@ -23,6 +23,7 @@
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
+    <script defer src="./app/views/notifications.js"></script>
     <script defer src="./app/main.js"></script>
   </head>
   <body>
@@ -663,6 +664,25 @@
                 <p data-i18n="settings.paused">The hub is paused.</p>
                 <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
               </div>
+            </section>
+            <section class="settings-group" aria-labelledby="settings-notify-heading">
+              <h3 id="settings-notify-heading" class="cockpit-label" data-i18n="settings.notifications">Notifications</h3>
+              <label class="toggle-row" for="notify-approval">
+                <span class="toggle-title" data-i18n="settings.notify.approval">Approval requested</span>
+                <input id="notify-approval" data-notify="approval" type="checkbox" class="toggle-input" checked>
+              </label>
+              <label class="toggle-row" for="notify-failure">
+                <span class="toggle-title" data-i18n="settings.notify.failure">Task failed or interrupted</span>
+                <input id="notify-failure" data-notify="failure" type="checkbox" class="toggle-input" checked>
+              </label>
+              <label class="toggle-row" for="notify-pause">
+                <span class="toggle-title" data-i18n="settings.notify.pause">Task paused</span>
+                <input id="notify-pause" data-notify="pause" type="checkbox" class="toggle-input" checked>
+              </label>
+              <label class="toggle-row" for="notify-mission">
+                <span class="toggle-title" data-i18n="settings.notify.mission">Coordinator mission finished</span>
+                <input id="notify-mission" data-notify="mission" type="checkbox" class="toggle-input" checked>
+              </label>
             </section>
             <section class="settings-group" aria-labelledby="settings-lang-heading">
               <h3 id="settings-lang-heading" class="cockpit-label" data-i18n="settings.language">Language</h3>
