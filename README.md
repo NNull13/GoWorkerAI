@@ -173,6 +173,7 @@ Review the detected check and optional model settings before applying the manife
 The `goworker` CLI and daemon ship as one binary for macOS and Linux (amd64 and arm64). Windows is not supported yet.
 
 - **Release binary.** After the first release is published, download the archive for your platform and `checksums.txt` from the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases). Verify the archive with `shasum -a 256 -c checksums.txt --ignore-missing` (macOS) or `sha256sum --ignore-missing -c checksums.txt` (Linux). Extract it and move `goworker` onto your `PATH`. The binary is unsigned and not notarized, so macOS Gatekeeper quarantines a downloaded copy. Remove the attribute before the first run: `xattr -d com.apple.quarantine goworker`.
+- **Docker (Linux).** Build the image from the repository root with `docker build -t goworker:local .` and run the daemon in a container. See [Docker](docs/DOCKER.md).
 - **From source.** With Go 1.27 or later, install from a checkout of `develop`:
 
   ```sh
