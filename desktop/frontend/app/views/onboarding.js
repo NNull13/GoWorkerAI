@@ -264,29 +264,18 @@ async function submitOnboardingForm(event) {
     ...onboardingTeam(),
   });
 
-  const publishButton = $("onboarding-publish");
   onboardingPublishing = true;
   renderOnboardingPublish();
   try {
     const response = await request("./config", post(JSON.stringify({
       expected: "none",
       config: manifest,
-      confirm: false,
+      // The card shows the whole team and how much it runs at once; Start confirms it.
+      confirm: true,
     })));
     await finishOnboardingPublish(response, manifest, projectName);
   } catch (error) {
-    if (error instanceof RequestError && error.payload?.code === "AUTHORITY_CONFIRMATION") {
-      openWorkflowAuthorityModal({
-        expected: "none",
-        config: manifest,
-        changes: error.payload?.changes,
-        opener: publishButton,
-        onConfirmed: (resp) => finishOnboardingPublish(resp, manifest, projectName),
-        onError: (err) => handleOnboardingError(err),
-      });
-    } else {
-      handleOnboardingError(error);
-    }
+    handleOnboardingError(error);
   } finally {
     onboardingPublishing = false;
     renderOnboardingPublish();

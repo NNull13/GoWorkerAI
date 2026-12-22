@@ -1660,6 +1660,10 @@
     };
   }
 
+  // One place per member of the starter team, so none stays idle. The first run
+  // tells the person this number (onboarding.parallel).
+  const STARTER_PARALLEL = 3;
+
   // bigGoalWorkflow splits a goal into implement tasks and follows them.
   function bigGoalWorkflow(project) {
     return {
@@ -1713,7 +1717,7 @@
     if (!isValidManifestId(name)) {
       throw new Error(`invalid project name "${name}"`);
     }
-    const project = { root };
+    const project = { root, max_parallel: STARTER_PARALLEL };
     const implement = {
       id: "implement",
       type: "agent",
@@ -1732,6 +1736,7 @@
     }
     const manifest = {
       apiVersion: "goworker/v1",
+      max_slots: STARTER_PARALLEL,
       projects: { [name]: project },
       tools: [{ name: "task.submit", kind: "hub", workflows: ["implement"], max_children: 3 }],
       profiles: {

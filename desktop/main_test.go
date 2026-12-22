@@ -782,7 +782,7 @@ for (const [text, detected, want] of [
 ]) assert.deepEqual(logic.checkArgv(text, detected), want, text);
 
 const starter = logic.starterManifest({root: "/work/repo", name: "repo", check: goTest, implementer: "codex", reviewer: "antigravity", coordinator: "claude"});
-assert.deepEqual(starter.projects.repo, {root: "/work/repo", check: {argv: goTest, timeout: "10m"}});
+assert.deepEqual(starter.projects.repo, {root: "/work/repo", max_parallel: 3, check: {argv: goTest, timeout: "10m"}});
 assert.deepEqual([starter.profiles.implementer.access, starter.profiles.implementer.network], ["edit_and_run", false]);
 assert.deepEqual([starter.profiles.reviewer.access, starter.profiles.reviewer.network], ["read_only", true]);
 assert.equal(starter.profiles.implementer.model, undefined);
@@ -802,7 +802,7 @@ for (const [value, max, room] of [["", 200, null], ["a".repeat(179), 200, null],
   assert.equal(logic.inputRoom(value, max), room, value.length + " of " + max);
 }
 const unchecked = logic.starterManifest({root: "/work/repo", name: "repo", check: null, implementer: "fake", reviewer: "fake", coordinator: "fake"});
-assert.deepEqual(unchecked.projects.repo, {root: "/work/repo"});
+assert.deepEqual(unchecked.projects.repo, {root: "/work/repo", max_parallel: 3});
 assert.equal(unchecked.workflows.implement.steps[0].check, undefined);
 assert.equal(unchecked.workflows.implement.steps[0].allow_empty, true);
 assert.deepEqual(Object.keys(unchecked.workflows), ["implement"]);
