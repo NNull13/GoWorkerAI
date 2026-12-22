@@ -11,7 +11,10 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/cli"
 )
 
-const operatingDoc = "../../docs/OPERATING.md"
+const (
+	operatingDoc = "../../docs/OPERATING.md"
+	readmeDoc    = "../../README.md"
+)
 
 func TestHelpAgentPrintsTheEmbeddedText(t *testing.T) {
 	stdout, stderr := cliSuccess(t, "--state-dir", t.TempDir(), "help", "--agent")
@@ -43,9 +46,9 @@ func TestOperatorMCPSendsTheAgentHelp(t *testing.T) {
 	}
 }
 
-func readOperatingDoc(t *testing.T) string {
+func readDoc(t *testing.T, path string) string {
 	t.Helper()
-	page, err := os.ReadFile(filepath.FromSlash(operatingDoc))
+	page, err := os.ReadFile(filepath.FromSlash(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +62,7 @@ func TestOperatingTextsStayShort(t *testing.T) {
 		text string
 		max  int
 	}{
-		{"docs/OPERATING.md", readOperatingDoc(t), 150},
+		{"docs/OPERATING.md", readDoc(t, operatingDoc), 150},
 		{"help --agent", agentHelp, 120},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,14 +117,16 @@ func TestOperatingTextsNameRealCommands(t *testing.T) {
 		name     string
 		text     string
 		markdown bool
+		wantMin  int
 	}{
-		{"docs/OPERATING.md", readOperatingDoc(t), true},
-		{"help --agent", agentHelp, false},
+		{"docs/OPERATING.md", readDoc(t, operatingDoc), true, 10},
+		{"help --agent", agentHelp, false, 10},
+		{"README.md", readDoc(t, readmeDoc), true, 8},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			commands := commandsIn(tt.text, tt.markdown)
-			if len(commands) < 10 {
+			if len(commands) < tt.wantMin {
 				t.Fatalf("found only %d commands: %q", len(commands), commands)
 			}
 			for _, command := range commands {

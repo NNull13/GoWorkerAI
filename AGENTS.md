@@ -1,6 +1,6 @@
 # AGENTS.md
 
-GoWorkerAI is a local, provider-neutral control plane for orchestrating multi-agent teams (`Codex`, `Claude Code`, `Antigravity`, plus `fake`) through declarative workflows, strict guardrails, and an auditable SQLite event log. Model inference stays inside each provider's CLI; GoWorkerAI owns coordination, token/quota resilience, workspace isolation, and Human-on-the-Loop supervision. The daemon commits state and audit events to SQLite before confirming changes over the Unix socket, runs one task at a time in FIFO order (at most one unfinished task per project), and frees the execution slot while a task waits for approval or quota renewal.
+GoWorkerAI is a local, provider-neutral control plane for orchestrating multi-agent teams (`Codex`, `Claude Code`, `Antigravity`, plus `fake`) through declarative workflows, strict guardrails, and an auditable SQLite event log. Model inference stays inside each provider's CLI; GoWorkerAI owns coordination, token/quota resilience, workspace isolation, and Human-on-the-Loop supervision. The daemon commits state and audit events to SQLite before confirming changes over the Unix socket, starts tasks in FIFO order within its dispatch limits (`max_slots`, and `max_parallel` per project and per team member; by default one task at a time and one unfinished task per project), and frees the execution slot while a task waits for approval or quota renewal.
 
 ## Product principles (keep every change aligned)
 
