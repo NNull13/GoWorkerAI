@@ -111,6 +111,9 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	if err == nil && p.quota != nil {
 		return res, p.quota
 	}
+	if err == nil && p.login != nil {
+		return res, p.login
+	}
 	if err == nil && res.ExitCode == 0 && !p.ok() {
 		err = ErrIncomplete
 	}

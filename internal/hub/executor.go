@@ -461,8 +461,8 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			stream.attempt.flushUsage(ctx)
 		}
 		if err != nil {
-			if errors.Is(err, agents.ErrQuota) {
-				stream.attempt.quota = storage.QuotaNotice{Provider: provider, Model: agentStep.Model}
+			if step.Kind == workflows.StepAgent {
+				err = h.classifyFailure(ctx, stream.attempt, provider, agentStep.Model, err)
 			}
 			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 		}
@@ -476,7 +476,11 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 				data.Output = process.Clip(data.Output, process.OutputLimit)
 				return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
 			}
-			return workflows.StepEvidence{}, fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
+			err = fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
+			if step.Kind == workflows.StepAgent {
+				err = h.classifyFailure(ctx, stream.attempt, provider, agentStep.Model, err)
+			}
+			return workflows.StepEvidence{}, err
 		}
 		if step.Kind != workflows.StepAgent || step.Output == nil {
 			break
@@ -940,11 +944,34 @@ func (h *Hub) policyMatches(ctx context.Context, task tasks.Task, pinned string)
 	return ok && current == pinned, nil
 }
 
+// classifyFailure attributes a quota or login failure of an agent step to its
+// provider for the pause. A failure the adapter did not classify runs the
+// provider's login probe once; a signed-out answer turns it into a login
+// failure that pauses the task instead of failing it.
+func (h *Hub) classifyFailure(ctx context.Context, attempt *attemptOutput, provider, model string, err error) error {
+	known := errors.Is(err, agents.ErrQuota) || errors.Is(err, agents.ErrLoginRequired)
+	probe := h.providerProbes[provider]
+	if !known && probe != nil && ctx.Err() == nil && !errors.Is(err, agents.ErrUncertain) {
+		probeCtx, cancel := context.WithTimeout(ctx, providerProbeTimeout)
+		defer cancel()
+		if probe(probeCtx).Auth == agents.AuthSignedOut {
+			err = fmt.Errorf("%w: %w", agents.ErrLoginRequired, err)
+		}
+	}
+	switch {
+	case errors.Is(err, agents.ErrQuota):
+		attempt.quota = storage.QuotaNotice{Provider: provider, Model: model}
+	case errors.Is(err, agents.ErrLoginRequired):
+		attempt.quota = storage.QuotaNotice{Provider: provider, Reason: tasks.ReasonLoginRequired}
+	}
+	return err
+}
+
 func executionFailure(err error) tasks.Status {
 	switch {
 	case errors.Is(err, agents.ErrUncertain):
 		return tasks.Interrupted
-	case errors.Is(err, agents.ErrQuota):
+	case errors.Is(err, agents.ErrQuota), errors.Is(err, agents.ErrLoginRequired):
 		return tasks.PausedQuota
 	case errors.Is(err, context.Canceled), errors.Is(err, storage.ErrCancelRequested):
 		return tasks.Cancelled

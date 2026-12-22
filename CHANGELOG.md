@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Paused a task instead of failing it when a provider CLI is not logged in or its session expired or was revoked (Claude Code, Codex, and Antigravity). The pause has the reason `login_required` and no resume time, keeps the workspace, and ends when you run `goworker resume` after logging in. A step that fails with an unrecognized error now runs the provider's login check once and pauses the same way if the provider is signed out. See [Configuration](docs/CONFIGURATION.md#provider-login-problems).
 - Made a manual trigger request with a duplicate data field or invalid JSON record a fixed reason in `trigger_error` instead of the key name or decoder text. The docs now say that `catch_up: skip` and `once` record one skipped event naming only the latest passed-over slot, and that removing a trigger and adding it back drops its pause.
 - Recovered a task workspace whose Git worktree registration was left behind by an archived state directory: creating the workspace now drops registrations whose folder is gone and retries once, instead of failing the task at its first step. A registered worktree whose folder exists is never touched.
 - Showed what each team member does now on its Team card in the desktop app: working on a task and its step, waiting for your review, paused for quota until a time, tasks waiting for it, or free. A click opens the task in Work, and the cards update from the live feed. The desktop team view now includes each member's `max_parallel`, `running`, and `queued`.

@@ -11,6 +11,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 )
 
+// providerProbeTimeout bounds one provider connection probe.
+const providerProbeTimeout = 8 * time.Second
+
 // ProviderReport contains the connection and quota projection.
 type ProviderReport = client.ProviderReport
 
@@ -102,7 +105,7 @@ func (h *Hub) probeProviders(done chan struct{}) {
 	if base == nil {
 		base = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(base, 8*time.Second)
+	ctx, cancel := context.WithTimeout(base, providerProbeTimeout)
 	defer cancel()
 	ids := []string{"codex", "claude", "antigravity", "fake"}
 	hints := []string{"codex login", "claude auth login", "agy login"}

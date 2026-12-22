@@ -477,6 +477,7 @@ func TestReplayFixtures(t *testing.T) {
 		session string
 		failure string // text that must reach Result.Output
 		quota   bool
+		login   bool // the run reports a missing or expired login
 		kinds   map[agents.EventKind]int
 		message string       // final message, success runs only
 		usage   agents.Usage // zero for failed runs
@@ -500,7 +501,7 @@ func TestReplayFixtures(t *testing.T) {
 			kinds:   map[agents.EventKind]int{agents.EventSession: 1},
 		},
 		{
-			name: "auth-failure", exit: 1, session: "01a29117-1371-7fd3-b36b-ceb4927e7ec4",
+			name: "auth-failure", exit: 1, login: true, session: "01a29117-1371-7fd3-b36b-ceb4927e7ec4",
 			failure: "401 Unauthorized",
 			kinds:   map[agents.EventKind]int{agents.EventSession: 1, agents.EventMessage: 1, agents.EventError: 11},
 		},
@@ -562,7 +563,9 @@ func TestReplayFixtures(t *testing.T) {
 				if !errors.As(err, &quota) || !quota.ResumeAt.IsZero() {
 					t.Fatalf("want quota error with redacted reset time, got %v", err)
 				}
-			} else if err != nil {
+			} else if tc.login && !errors.Is(err, agents.ErrLoginRequired) {
+				t.Fatalf("err = %v, want login required", err)
+			} else if !tc.login && err != nil {
 				t.Fatalf("err = %v", err)
 			}
 			if res.ExitCode != tc.exit || res.SessionID != tc.session {
@@ -611,6 +614,35 @@ func TestUsagePresenceAndCacheBounds(t *testing.T) {
 			p.line([]byte(`{"type":"turn.completed","usage":`+tc.usage+`}`), false)
 			if p.usage.Known != tc.known || p.usage.CacheUnknown != tc.unknown || p.usage.Cached != tc.cached {
 				t.Fatalf("usage = %+v", p.usage)
+			}
+		})
+	}
+}
+
+func TestLoginRequiredStream(t *testing.T) {
+	for _, tc := range []struct {
+		name, stream string
+		login        bool
+	}{
+		{"refresh token reused", `{"type":"error","message":"Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again."}`, true},
+		{"invalidated token", `{"type":"turn.failed","error":{"message":"Your authentication token has been invalidated. Please try signing in again."}}`, true},
+		{"unauthorized", `{"type":"error","message":"unexpected status 401 Unauthorized: Missing bearer"}`, true},
+		{"other failure", `{"type":"turn.failed","error":{"message":"stream disconnected"}}`, false},
+		{"usage limit wins", `{"type":"turn.failed","error":{"message":"You've hit your usage limit. Please sign in again later."}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := filepath.Join(t.TempDir(), "codex")
+			body := "#!/bin/sh\ncat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit 1\n"
+			if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			a, err := New(exe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+			if got := errors.Is(err, agents.ErrLoginRequired); got != tc.login {
+				t.Fatalf("login required = %t for %v, want %t", got, err, tc.login)
 			}
 		})
 	}

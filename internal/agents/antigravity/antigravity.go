@@ -279,6 +279,11 @@ func runTurn(ctx context.Context, spec process.Spec, session, prompt string, raw
 	if q := p.quotaError(stderr, time.Now()); q != nil {
 		return res, "", q
 	}
+	if res.ExitCode != 0 || !p.result {
+		if loginErr := loginError(p.providerError + "\n" + p.failure + "\n" + stderr); loginErr != nil {
+			return res, "", loginErr
+		}
+	}
 	if p.failure != "" {
 		return res, "", errors.New("antigravity: " + p.failure)
 	}

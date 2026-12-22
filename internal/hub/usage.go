@@ -145,8 +145,13 @@ func (h *Hub) recordPendingUsage(task tasks.Task, ledger *attemptLedger) {
 func (h *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bool {
 	resumeAt := h.now().Add(defaultQuotaPause)
 	reason := "retry_window"
+	stored := cause.Error()
 	var quota *agents.QuotaError
-	if errors.As(cause, &quota) && !quota.ResumeAt.IsZero() {
+	switch {
+	case errors.Is(cause, agents.ErrLoginRequired):
+		// Only the operator can fix a login, so the pause has no resume time.
+		resumeAt, reason, stored = time.Time{}, tasks.ReasonLoginRequired, tasks.ReasonLoginRequired
+	case errors.As(cause, &quota) && !quota.ResumeAt.IsZero():
 		resumeAt = quota.ResumeAt
 		reason = "provider_limit"
 	}
@@ -160,11 +165,27 @@ func (h *Hub) pauseQuota(task tasks.Task, ledger *attemptLedger, cause error) bo
 	if len(notice.Exhausted) > 0 && session == "" {
 		session = ledger.resume.String()
 	}
-	if err := h.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, session, cause.Error(), notice); err != nil {
+	if err := h.db.PauseQuota(ctx, task.ID, task.AttemptID, resumeAt, session, stored, notice); err != nil {
 		log.Printf("pause task %s for usage limit: %v", task.ID, err)
 		return false
 	}
 	return true
+}
+
+// resumeLoginPaused queues the tasks that wait for a provider login. The
+// operator runs it with goworker resume after logging in; a task that fails
+// again for the same reason pauses again.
+func (h *Hub) resumeLoginPaused(ctx context.Context) error {
+	waiting, err := h.db.LoginPaused(ctx)
+	if err != nil {
+		return err
+	}
+	for _, task := range waiting {
+		if err := h.resumePaused(ctx, task); err != nil {
+			log.Printf("resume task %s after login: %v", task.ID, err)
+		}
+	}
+	return nil
 }
 
 // resumeQuota queues paused tasks whose limit has lifted. A task whose

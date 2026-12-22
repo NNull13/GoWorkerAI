@@ -237,6 +237,22 @@ and strategies are excluded from workflow authority. The fake adapter supports
 `quota-<duration>` model names such as `quota-30m` to simulate a model-scoped
 refusal for dry runs.
 
+### Provider login problems
+
+When an agent step fails because the provider CLI is not logged in, or its session
+expired or was revoked (Claude Code, Codex, and Antigravity messages are
+recognized), the task does not fail. It pauses with the reason `login_required`
+and no resume time, keeps its workspace, and records a `paused_quota` event. Log
+in again with the provider's command (`claude auth login`, `codex login`, or
+`agy login`), then run `goworker resume` to queue the paused tasks again.
+
+When an agent step fails with an error the adapter does not recognize, the hub
+runs that provider's connection check once, the same check
+the provider list uses. If it reports the provider signed out, the failure is
+handled as a login problem. Otherwise the step fails as before. The check
+reports login state only, so an unrecognized failure is not treated as a usage
+limit.
+
 ### Access and network
 
 One setting means the same thing for every adapter. Each adapter maps it to its own CLI controls, and validation rejects a pair the adapter cannot enforce, naming the adapter at `profiles.ID.access` or `profiles.ID.network`. No setting selects a broad bypass mode (Claude Code `bypassPermissions`, Codex `danger-full-access`).

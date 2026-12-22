@@ -28,6 +28,7 @@ type parser struct {
 	turnLimit bool
 	failure   string
 	quota     *agents.QuotaError
+	login     error
 	message   string
 	session   string
 	usage     agents.Usage
@@ -159,6 +160,10 @@ func (p *parser) final(ev event) {
 	p.result = true
 	p.turnLimit = ev.Subtype == "error_max_turns"
 	p.quota = resultQuota(ev.Result, ev.IsError, ev.APIError)
+	p.login = nil
+	if ev.IsError && p.quota == nil && agents.ContainsAny(ev.Result+" "+ev.APIError, loginMarkers) {
+		p.login = agents.LoginRequired(ev.Result)
+	}
 	if ev.Result != "" {
 		p.message = ev.Result
 	}
@@ -187,6 +192,11 @@ func (p *parser) final(ev event) {
 		p.emit(agents.Event{Kind: agents.EventUsage, Usage: p.usage})
 	}
 }
+
+// loginMarkers are the lowercase fragments Claude Code reports when it is not
+// signed in or its OAuth session expired or was revoked, for example
+// "Invalid API key · Please run /login" and "OAuth token has expired".
+var loginMarkers = []string{"/login", "not logged in", "invalid api key", "oauth token has expired", "oauth token revoked", "token has been revoked", "authentication_error", "authentication_failed"}
 
 func resultQuota(result string, isError bool, apiError string) *agents.QuotaError {
 	return resultQuotaAt(result, isError, apiError, time.Now())

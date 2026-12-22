@@ -27,6 +27,10 @@ const (
 	PausedQuota Status = "paused_quota"
 )
 
+// ReasonLoginRequired is the Reason of a PausedQuota task that waits for the
+// operator to log in to its provider again. Such a task has no ResumeAt.
+const ReasonLoginRequired = "login_required"
+
 // Task is a workflow submission pinned to a configuration revision.
 // Seq orders admissions. Deduplicated indicates an idempotent submission
 // that returned an existing task.

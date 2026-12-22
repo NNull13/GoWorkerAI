@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +124,25 @@ func TestAGYErrorQuota(t *testing.T) {
 			q := p.quotaError(stderr, now)
 			if q == nil || !q.ResumeAt.Equal(tc.want) {
 				t.Fatalf("quota %+v, want resume at %v", q, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoginError(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		login      bool
+	}{
+		{"not logged in", "Error: not logged in. Run `agy login`.", true},
+		{"unauthenticated", `AGY_ERROR: {"status":"UNAUTHENTICATED","error_code":401}`, true},
+		{"session expired", "Your session expired", true},
+		{"ordinary error", "model refused", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := loginError(tc.text)
+			if got := errors.Is(err, agents.ErrLoginRequired); got != tc.login {
+				t.Fatalf("login required = %t for %v, want %t", got, err, tc.login)
 			}
 		})
 	}
