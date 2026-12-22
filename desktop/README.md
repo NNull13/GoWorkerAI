@@ -44,6 +44,27 @@ export CGO_CFLAGS=-mmacosx-version-min=13.0
 export CGO_LDFLAGS=-mmacosx-version-min=13.0
 ```
 
+To get [notifications](#notifications), run it from an application bundle. From `desktop/`:
+
+```sh
+app=/tmp/GoWorkerAI.app
+mkdir -p "$app/Contents/MacOS"
+go build -tags production -o "$app/Contents/MacOS/goworkerai-desktop" .
+cp "$(command -v goworker)" "$app/Contents/MacOS/"
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>io.github.nnull13.goworkerai</string>
+  <key>CFBundleName</key><string>GoWorkerAI</string>
+  <key>CFBundleExecutable</key><string>goworkerai-desktop</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+codesign --force --sign - "$app"
+open "$app"
+```
+
 ## Run on Linux
 
 The app runs on Linux with GTK 4 and WebKitGTK 6.0. Install Go 1.27 or later, a C compiler, and the development packages. On Ubuntu 24.04 or Debian 13:
@@ -71,6 +92,14 @@ Put the `goworker` binary beside `goworkerai-desktop` or on your `PATH` so the a
 This module pins Wails v3.1.0. Go embeds the browser assets at build time. The build requires no Wails CLI, Node.js, or running daemon. The module depends on the root module through a local `replace` directive.
 
 Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move through tasks when a task button has focus, and Home and End select the first and last tasks. The transcript follows the newest output until you scroll up. The window has four tabs: **Cockpit** (overview), **Work**, **Team**, and **Flows** (**Cabina**, **Trabajo**, **Equipo**, and **Flujos** in Spanish). Cockpit lists what needs you, read from the daemon's inbox like `goworker inbox`, with each item's reason, an **Open** button, and the buttons that resolve it: an approval offers Approve, Request changes, and Reject, which open the Work approval card and ask for the confirmation there; a paused task offers Repin, Resume, or Cancel as the daemon suggests; and what only the CLI can do offers **Copy command** (more than three alerts of one kind collapse into one line that leads to Work), the instrument cards, and the timeline; panels without data stay hidden. Click a Tokens card to open the usage panel with the last 7 days per day, per member, and per workflow. Work has a **List | Board** switch (**Lista | Tablero**) that the app remembers. The board shows every task in five columns, Queued, Working, Waiting for you, Done, and Needs a look, with the same counts as the Cockpit; it has no dragging, and a card opens the task in the list. A task without a summary is named by the first line of its brief, issue, or first text input. Work is the workbench: the inbox lists waiting approvals (oldest first, with their age), open failures, running and queued tasks, and completed tasks. Tasks that a coordinator launched appear under the task that launched them, with a count such as "1 of 2 subtasks done" and a button to fold them away; a subtask listed in another group says which task launched it. Task detail lists **What it launched** with each subtask's status, and a subtask links back to its parent under **Launched by**. When a task waits for approval, a sticky decision panel at the top names the step and member, shows the check status, and offers Approve, Request changes, and Reject (shortcuts A, C, and R; every decision asks for confirmation, and reject and request changes need a written reason inline). After a decision the view jumps to the next pending approval. A failure shows a one-line reason and the last 20 log lines, with the full log behind **Show log**. Use New task to open the submission dialog: with a coordinator flow in the configuration it opens in **Ask the team** (one brief and a project), and **Advanced** shows the explicit workflow and inputs. The gear in the header opens the settings drawer with the daemon connection, the configuration revision (short hash with copy), the language switch, and **Resume hub** when the hub is paused. Team shows and edits the roster; each card says what the member does now (working on a task and its step, waiting for your review, paused until a time, tasks waiting for it, or free), with a shape as well as a color, and a click opens that task in Work. Flows builds and publishes workflows visually; each workflow card has a **When it starts** block that lists starting by hand and every trigger for that workflow, with its state (paused, next check, last error, or last event) and **Pause**, **Resume**, and, for a trigger with `source: fire`, **Run now**. Triggers are defined in the configuration; the app does not edit them. A task started by an agent, a retry, or a trigger says so in Work, and task detail shows its **Origin**. Task detail shows workflow progress, task inputs, and available event times in local time; hover over a timestamp for UTC. Approval changes use a colored diff with text markers. **Audit report**, collapsed until you open it, loads the task's report: totals, checks with failed packages and tests, repairs, reviews with their feedback, notes left out of scope, step results, and, for a coordinator, the totals with the tasks it launched and a link to each. It says when the daemon cut the report to fit its size limit. Technical details, including the approval subject and event timeline, start collapsed. A failed check stops the task before approval and its recorded output appears in the task detail.
+
+## Notifications
+
+While the app is running, even with its window hidden or minimized, it shows a system notification when a task needs an approval, fails or is interrupted, or pauses (with the reason), and when a coordinator task that launched subtasks succeeds. Clicking one brings the window forward with that task open in Work. Events from before the app started are never announced, and each task announces each kind once until it runs again. The settings drawer has one switch per kind, all on by default, remembered in the window's local storage (`goworker.notify`); the text follows the interface language.
+
+On macOS, the Dock icon's badge counts the items of the daemon's inbox, the same source as **Needs your attention**, and clears at zero.
+
+On macOS, notifications need an application bundle with an identifier and your permission, which the app asks for when the first one is due. Run with `go run` or as a bare executable, the app logs that they are unavailable and works without them. Closing the last window quits the app on macOS, which ends notifications. On Linux notifications need a desktop notification service on D-Bus, and there is no badge.
 
 ## First run
 
@@ -118,6 +147,7 @@ Wails handles these routes inside its webview asset handler. The backend uses th
 
 - `GET /snapshot.json` returns tasks, pending approvals, hub status, and workflow input schemas.
 - `GET /api/feed?after=SEQ` returns audit events after the given sequence. A single background loop reads the daemon feed with a 25-second wait and resumes from the last received sequence after a disconnect. It retries after 1 second, doubling up to 10 seconds. Older cursors can replay from the durable feed. Transcript observations update the view directly, and task, approval, hub, or configuration changes refresh the snapshot.
+- `POST /notifications/settings` (`{lang, approval, failure, pause, mission}`) tells the backend which notifications to show and in which language.
 - `POST /tasks` submits `{workflow, project, inputs, key?}`.
 - `GET /approvals/{id}` returns the approval and review detail.
 - `GET /tasks/{id}/check` returns the recorded failure output when available.

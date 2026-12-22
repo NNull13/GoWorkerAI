@@ -2328,6 +2328,21 @@
     return { days: dailyTotals(report?.totals, 7), members: sorted(profiles), workflows: sorted(flows) };
   }
 
+  // notifySwitches lists the notification kinds the settings drawer can turn off.
+  const notifySwitches = ["approval", "failure", "pause", "mission"];
+
+  // notifyPrefs reads the stored switches. A kind is on unless it was turned off,
+  // so a missing or damaged value leaves every notification on.
+  function notifyPrefs(stored) {
+    let saved = null;
+    try {
+      saved = JSON.parse(stored);
+    } catch {
+      // A damaged value counts as nothing stored.
+    }
+    return Object.fromEntries(notifySwitches.map((kind) => [kind, saved?.[kind] !== false]));
+  }
+
   const api = {
     groupAlerts,
     pendingApprovals,
@@ -2410,6 +2425,7 @@
     isValidManifestId,
     projectIdFromPath,
     starterManifest,
+    notifyPrefs,
   };
 
   if (typeof module !== "undefined" && module.exports) {

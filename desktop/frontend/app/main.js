@@ -30,6 +30,7 @@ document.addEventListener("keydown", (event) => {
 initOnboardingView();
 initTeamView();
 initWorkflowsView();
+initNotificationSettings();
 for (const [idx, name] of tabNames.entries()) {
   const tabBtn = $("tab-" + name);
   tabBtn.addEventListener("click", () => setTab(name));

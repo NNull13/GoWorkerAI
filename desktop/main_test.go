@@ -22,6 +22,15 @@ func TestFrontendLogicHelpers(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 
+const allOn = {approval: true, failure: true, pause: true, mission: true};
+for (const [name, stored, expected] of [
+  ["nothing stored", null, allOn],
+  ["damaged", "{", allOn],
+  ["one off", '{"pause":false}', {...allOn, pause: false}],
+  ["all off", '{"approval":false,"failure":false,"pause":false,"mission":false}', {approval: false, failure: false, pause: false, mission: false}],
+  ["not a boolean", '{"approval":0}', allOn],
+]) assert.deepEqual(logic.notifyPrefs(stored), expected, name);
+
 const titleCases = [
   ["no inputs", {workflow: "fix"}, "fix"],
   ["summary only", {workflow: "fix", inputs: {summary: "  Repair  "}}, "  Repair  "],
