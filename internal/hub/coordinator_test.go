@@ -204,6 +204,7 @@ func (r *coordinatorRig) start(t *testing.T) {
 	t.Helper()
 	r.hub = New(Deps{Store: r.db, Workspace: deliveryWorkspace{stubWorkspace{diff: []byte("changed")}}, StateDir: r.dir,
 		Specs: testAdapters(), NewAgent: r.coord.factory, Now: r.clock.Now})
+	r.hub.maintenanceEvery = testMaintenanceEvery
 	r.coord.setHub(r.hub)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -344,7 +345,7 @@ func TestCoordinatorWakesWithADigestAndFinishes(t *testing.T) {
 	// The parked coordinator frees its slot and project, so its first child runs.
 	rig.approveChild(t, first.ID)
 	waitForStatus(t, rig.db, second.ID, tasks.AwaitingApproval)
-	time.Sleep(1200 * time.Millisecond) // one maintenance tick inside the batch window
+	awaitMaintenance() // inside the batch window
 	if got, _ := rig.db.Get(ctx, coordinator.ID); got.Status != tasks.Waiting {
 		t.Fatalf("coordinator woke inside the batch window: %+v", got)
 	}
@@ -429,7 +430,7 @@ func TestCoordinatorBudgetSurvivesARestartAndWaitsForAHuman(t *testing.T) {
 	}
 	// It is not a failure: days later it still waits for a person.
 	rig.clock.Advance(100 * time.Hour)
-	time.Sleep(1200 * time.Millisecond)
+	awaitMaintenance()
 	waitForReason(t, rig.db, coordinator.ID, tasks.Waiting, storage.WakeBudgetSpent)
 	if err := rig.hub.Cancel(ctx, coordinator.ID); err != nil {
 		t.Fatal(err)
@@ -458,7 +459,7 @@ func TestCoordinatorIdleRules(t *testing.T) {
 		waitForStatus(t, rig.db, child.ID, tasks.AwaitingApproval)
 		// No coordinator clock runs while a child is open.
 		rig.clock.Advance(workflows.DefaultApprovalTimeout - time.Minute)
-		time.Sleep(1200 * time.Millisecond)
+		awaitMaintenance()
 		waitForStatus(t, rig.db, coordinator.ID, tasks.Waiting)
 		// The child's own approval timeout bounds the wait, and its failure wakes the coordinator.
 		rig.clock.Advance(2 * time.Minute)
@@ -495,7 +496,7 @@ func TestCoordinatorWakeWaitsForAFreeProjectReservation(t *testing.T) {
 
 	// The batch is due, but the second child holds the project's only reservation.
 	rig.clock.Advance(2*time.Minute + time.Second)
-	time.Sleep(1200 * time.Millisecond)
+	awaitMaintenance()
 	if got, _ := rig.db.Get(ctx, coordinator.ID); got.Status != tasks.Waiting {
 		t.Fatalf("coordinator woke into a full project: %+v", got)
 	}
