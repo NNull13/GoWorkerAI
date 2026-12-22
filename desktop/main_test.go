@@ -1453,6 +1453,24 @@ const shared = logic.memberActivity({members: [{name: "a", profile: "p"}, {name:
 assert.equal(shared.get("a").state, "idle");
 assert.equal(shared.get("b").state, "idle");
 assert.equal(logic.memberActivity({nowMs: now}).size, 0);
+// A review step has no member: the task waits on the member who worked it last,
+// even when two members share the profile.
+const review = logic.memberActivity({nowMs: now, workflows,
+  members: [{name: "kim", profile: "dev"}, {name: "ray", profile: "dev"}],
+  tasks: [{id: "t_8", seq: 8, workflow: "build", status: "awaiting_approval", step: 2}],
+  eventsByTask: new Map([["t_8", [
+    {seq: 1, kind: "member_assigned", step: 1, data: {member: "ray"}},
+    {seq: 2, kind: "member_assigned", step: 1, data: {member: "kim"}},
+    {seq: 3, kind: "member_assigned", step: 0, data: {member: "ray"}},
+  ]]])});
+assert.equal(review.get("kim").state, "waiting");
+assert.equal(review.get("ray").state, "idle");
+// A running step never takes an earlier assignment.
+const earlier = logic.memberActivity({nowMs: now, workflows, members: [{name: "kim", profile: "dev"}, {name: "ray", profile: "dev"}],
+  tasks: [{id: "t_9", workflow: "build", status: "running", step: 1}],
+  eventsByTask: new Map([["t_9", [{seq: 1, kind: "member_assigned", step: 0, data: {member: "kim"}}]]])});
+assert.equal(earlier.get("kim").state, "idle");
+
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

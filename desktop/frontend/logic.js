@@ -1777,8 +1777,9 @@
 
   // memberActivity says what each roster member is doing now, for the Team cards.
   // The owner of a task's current step is, in order: the member whose running list
-  // holds the task, the member a member_assigned event named for that step, or the
-  // only member on the step's profile. A member shows its most urgent task:
+  // holds the task, the member a member_assigned event named for that step (for a
+  // task waiting for review, the latest earlier assignment), or the only member on
+  // the step's profile. A member shows its most urgent task:
   // working, then waiting for review, then paused by quota; with none it is queued
   // when tasks wait for it, else idle.
   function memberActivity({ members, tasks, workflows, eventsByTask, nowMs }) {
@@ -1797,13 +1798,19 @@
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
       if (!owner) {
-        let seq = -1;
+        // An approval step has no member of its own: the review waits on whoever
+        // worked the task last, so a waiting task also takes the latest earlier assignment.
+        let best = null;
         for (const event of eventsOf(task.id)) {
-          if (event.kind === "member_assigned" && event.step === task.step && event.seq > seq && byName.has(event.data?.member)) {
-            owner = event.data.member;
-            seq = event.seq;
+          if (event.kind !== "member_assigned" || !byName.has(event.data?.member)) continue;
+          const fits = event.step === task.step || (state === "waiting" && event.step < task.step);
+          if (!fits) continue;
+          const key = [event.step === task.step ? 1 : 0, event.step, event.seq];
+          if (!best || key[0] > best.key[0] || (key[0] === best.key[0] && (key[1] > best.key[1] || (key[1] === best.key[1] && key[2] > best.key[2])))) {
+            best = { key, member: event.data.member };
           }
         }
+        owner = best?.member ?? null;
       }
       if (!owner) {
         const names = byProfile.get(profileAt(task, task.step, workflows)) ?? [];
