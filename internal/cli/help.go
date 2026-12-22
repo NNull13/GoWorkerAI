@@ -35,7 +35,7 @@ var commandUsage = map[string]string{
 	"resume":          usagePrefix + "resume [--force]",
 	"handle":          usagePrefix + `handle TASK --note "..."`,
 	"deliver":         usagePrefix + "deliver TASK [--into BRANCH] [--squash|--merge] [--keep-branch] [--dry-run]",
-	"approvals":       usagePrefix + "approvals list | show APPROVAL",
+	"approvals":       usagePrefix + "approvals list | show TASK|APPROVAL",
 	"approve":         usagePrefix + "approve TASK|APPROVAL [--hash HASH] [--reason TEXT]",
 	"reject":          usagePrefix + "reject TASK|APPROVAL --reason REASON [--hash HASH]",
 	"request-changes": usagePrefix + "request-changes TASK|APPROVAL [--hash HASH] --feedback TEXT|- | --feedback-file FILE|-",
@@ -48,6 +48,7 @@ var commandUsage = map[string]string{
 	"mcp":             usagePrefix + "[--state-dir DIR] mcp",
 	"eval":            usagePrefix + "eval list [--cases DIR] | run WORKFLOW --profile P [--cases DIR] [--out FILE]",
 	"agent":           usagePrefix + "agent help|tools|describe TOOL|call TOOL --json JSON|note TEXT",
+	"help":            usagePrefix + "help --agent",
 }
 
 // Usage returns the usage line of command. An unknown command gets the list

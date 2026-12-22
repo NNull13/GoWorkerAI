@@ -38,6 +38,7 @@ Implemented commands. Global flag: `--state-dir DIR` selects the state directory
 
 ```text
 go run ./cmd/goworker --state-dir DIR serve
+go run ./cmd/goworker help --agent
 go run ./cmd/goworker init [--dir DIR] [--template basic|coordinator] [--force]
 go run ./cmd/goworker config validate FILE
 go run ./cmd/goworker --state-dir DIR config apply FILE --expect REVISION|none|current [--yes]
@@ -71,6 +72,7 @@ go run ./cmd/goworker agent help|tools [query]|describe <tool>|call <tool> --jso
 go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH] (--feedback TEXT|- | --feedback-file FILE|-)
 ```
 
+- `help --agent` prints a condensed [operating guide](docs/OPERATING.md) as plain text. It works offline. The operator MCP server (`goworker mcp`) sends the same text as its `initialize` instructions.
 - `init` writes `goworker.yaml` at the Git root of `--dir` (default: the current directory) and never overwrites it without `--force`. It works offline and needs no daemon. See [Configuration](docs/CONFIGURATION.md#generated-manifest-goworker-init).
 - `config validate` works offline. It does not need a daemon.
 - `config apply --expect none` publishes the first revision. Use `--expect REVISION` to publish over an existing one. If the active revision differs, the command fails with `REVISION_CONFLICT`. `--expect current` reads the active revision and sends its ID, so you do not copy it. With no active revision it behaves like `none`. A publish by someone else between the read and the write still fails with `REVISION_CONFLICT`.
@@ -84,7 +86,7 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex, Claude Code and Antigravity are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `inbox` lists what needs you, in order: a paused autonomy, pending approvals, then open failures (`failed` or `interrupted`, not handled), then work that could not be delivered into a branch, then `paused` tasks: those that wait for you (a repin or a login) first, then by `resume_at`. Each item shows the exact commands that resolve it; `--json` prints the items with their `next_actions`. `next` prints only the first item, or `Nothing needs you.` (`null` with `--json`).
-- `approve`, `reject` and `request-changes` accept a task ID and act on its single pending approval with its current hash, or an approval ID as before. `--hash` takes the full hash or a prefix of at least 12 characters; a hash that is not a prefix of the current one exits with code 4. `approve TASK` without `--hash` shows the step evidence and asks y/N on a terminal, and requires `--hash` without one. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
+- `approve`, `reject`, `request-changes` and `approvals show` accept a task ID and act on its single pending approval with its current hash, or an approval ID as before. `--hash` takes the full hash or a prefix of at least 12 characters; a hash that is not a prefix of the current one exits with code 4. `approve TASK` without `--hash` shows the step evidence and asks y/N on a terminal, and requires `--hash` without one. `approvals show` prints the ready-to-run `approve` and `reject` commands on stderr for a pending approval, repeating `--state-dir` when you passed it. Stdout stays the approval JSON. It also prints `revisions: N of M requested` and, while revisions remain, the `request-changes` command.
 - `request-changes` does not end the task. It asks the agent step that produced the reviewed evidence to run again with your feedback (at most 8 KiB, from `--feedback` or `--feedback-file`, where `-` reads stdin for either). The provider session continues when one was stored, the checks run again, and a new approval opens for the new evidence. Each gate allows `max_revisions` requests (default 2). A request beyond the limit exits with code 4 and leaves the approval pending, so you can still approve or reject. See [Configuration](docs/CONFIGURATION.md#approval-steps-and-revisions).
 - `deliver` merges the work of a succeeded task into a local branch, by default the one its workspace started from, after running the project check on the merged result. It never pushes and refuses a protected branch (`main` and `master` by default) and a checkout with uncommitted changes. See [Delivery into a branch](docs/CONFIGURATION.md#delivery-into-a-branch).
 - `eval list` lists the local golden cases; `eval run` evaluates an approval-free workflow against them. See [Workflow evaluation](docs/EVALS.md).
@@ -226,6 +228,7 @@ While tasks run, the daemon keeps a Mac awake (see `keep_awake` in [Configuratio
 ## Documentation
 
 - [AGENTS.md](AGENTS.md): rules for agents and contributors.
+- [docs/OPERATING.md](docs/OPERATING.md): drive a task from submission to delivery, in one page.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design, invariants, state machine, trust model.
 - [docs/API.md](docs/API.md): current control socket contract.
 - [docs/SECURITY.md](docs/SECURITY.md): operator token, what agents receive, and residual risk.

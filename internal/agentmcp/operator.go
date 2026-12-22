@@ -42,17 +42,18 @@ type operatorTool struct {
 }
 
 // RunOperator serves the operator MCP over stdio, backed by the daemon API.
-// It refuses to start inside an agent step.
-func RunOperator(ctx context.Context, c *client.Client, in io.Reader, out io.Writer) error {
+// It sends instructions to the client when it initializes. It refuses to
+// start inside an agent step.
+func RunOperator(ctx context.Context, c *client.Client, instructions string, in io.Reader, out io.Writer) error {
 	if os.Getenv("GOWORKER_AGENT_TOKEN_FILE") != "" {
 		return usage("operator MCP is not available inside agent steps")
 	}
 	return serve(ctx, in, out, func(ctx context.Context, req mcpRequest) mcpResponse {
-		return handleOperator(ctx, c, req)
+		return handleOperator(ctx, c, instructions, req)
 	})
 }
 
-func handleOperator(ctx context.Context, c *client.Client, req mcpRequest) mcpResponse {
+func handleOperator(ctx context.Context, c *client.Client, instructions string, req mcpRequest) mcpResponse {
 	resp := mcpResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "initialize":
@@ -60,6 +61,7 @@ func handleOperator(ctx context.Context, c *client.Client, req mcpRequest) mcpRe
 			"protocolVersion": agentMCPProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]string{"name": operatorServerName, "version": "1"},
+			"instructions":    instructions,
 		}
 	case "tools/list":
 		tools := operatorTools()

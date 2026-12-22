@@ -471,8 +471,8 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"cancel", []string{"cancel"}, "usage: goworker cancel TASK [--tree]"},
 		{"resume", []string{"resume", "extra"}, "usage: goworker resume [--force]"},
 		{"doctor", []string{"doctor", doctorManifest, "extra"}, "usage: goworker doctor [FILE]"},
-		{"approvals_list", []string{"approvals", "list", "extra"}, "usage: goworker approvals list | show APPROVAL"},
-		{"approvals_show", []string{"approvals", "show"}, "usage: goworker approvals list | show APPROVAL"},
+		{"approvals_list", []string{"approvals", "list", "extra"}, "usage: goworker approvals list | show TASK|APPROVAL"},
+		{"approvals_show", []string{"approvals", "show"}, "usage: goworker approvals list | show TASK|APPROVAL"},
 		{"approve", []string{"approve", "a_0001"}, "approve needs --hash"},
 		{"reject", []string{"reject", "a_0001"}, "--reason REASON"},
 		{"global_flag", []string{"--bogus", "list"}, "flag provided but not defined"},
@@ -519,6 +519,7 @@ func TestCLIUsageOutput(t *testing.T) {
 		{"report", []string{"report"}},
 		{"storage", []string{"storage"}},
 		{"mcp", []string{"mcp", "extra"}},
+		{"help", []string{"help"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			want := cli.Usage(tt.name)
@@ -622,6 +623,9 @@ func TestCLIContractSmoke(t *testing.T) {
 	if detail.ID != approval.ID || detail.Hash != approval.Hash || detail.TaskID != task.ID ||
 		detail.State != client.ApprovalPending || len(detail.Subject) == 0 {
 		t.Fatalf("approvals show output = %+v", detail)
+	}
+	if byTask, _ := cliSuccess(t, append(state, "approvals", "show", task.ID)...); byTask != stdout {
+		t.Fatalf("approvals show by task = %s, want %s", byTask, stdout)
 	}
 	requireCLIHints(t, stderr,
 		"approve: goworker --state-dir "+cli.ShellQuote(d.state)+" approve "+approval.ID+" --hash "+approval.Hash,

@@ -1,0 +1,98 @@
+GoWorkerAI operating guide (condensed). Full page: docs/OPERATING.md
+
+GoWorkerAI queues tasks for agent workflows, runs them in isolated
+Git worktrees, and pauses at approval gates for a person. A daemon owns the state;
+every command is a client of it.
+
+DAEMON
+  State directory: --state-dir DIR before the command, else GOWORKER_STATE_DIR, else
+  "goworker" in the user config directory. Keep the path short: it holds hub.sock.
+  Start the daemon (foreground, one per state directory):
+    goworker serve
+  Or as a user service:
+    goworker service install
+  No daemon: commands exit 5.
+  Operator token: each daemon start writes a new token to operator.token in the state
+  directory (mode 0600). The CLI and the MCP server read it on every request that
+  changes state; reads need none. Missing or stale token: exit 6. Never copy it into
+  a prompt, a log, or an agent's environment.
+
+LOOP
+  1. Publish the manifest once (goworker init writes a first one):
+       goworker config apply goworker.yaml --expect current
+  2. Submit. The same --key returns the same task:
+       goworker submit WORKFLOW --project ID --input FILE --key KEY
+  3. Follow it. watch streams events until the task ends; status shows it once:
+       goworker watch TASK
+       goworker status TASK
+  4. See what needs you. Each item lists the exact commands that resolve it:
+       goworker inbox
+       goworker next
+     Both take --json. In MCP use the inbox and next tools.
+  5. At an approval, read the evidence, then decide:
+       goworker approvals show TASK
+       goworker diff TASK
+       goworker request-changes TASK --feedback "what to change"
+       goworker approve TASK --hash HASH
+       goworker reject TASK --reason "why"
+     request-changes reruns the agent that made the work, at most max_revisions
+     times per gate (default 2); the next request exits 4 and the approval stays
+     pending. approve without --hash asks y/N on a terminal and exits 2 without one.
+     A hash that is stale exits 4. A prefix needs at least 12 characters.
+  6. A task that succeeds leaves its work on the local branch goworker/TASK:
+       goworker deliver TASK --dry-run
+       goworker deliver TASK
+     Delivery merges into the branch the task started from (or --into), runs the
+     project check, and deletes the task branch. It never pushes, refuses protected
+     branches (main and master by default), and refuses a checkout with uncommitted
+     changes.
+
+PAUSED TASKS
+  status and inbox show the reason of a paused task:
+    provider_limit, retry_window  quota spent; it queues again at resume_at.
+                                  Wait, or: goworker resubmit TASK --cancel
+    login_required                a provider CLI is signed out. Log in, then:
+                                  goworker resume
+    config_changed                a step's permissions changed. Either:
+                                  goworker repin TASK
+                                  goworker cancel TASK
+    budget                        a daily budget is spent; resumes the next day.
+  Other inbox kinds:
+    failure (failed, interrupted) goworker report TASK, then goworker resubmit TASK
+                                  or goworker handle TASK --note "..."; for
+                                  interrupted also goworker recover show TASK
+    delivery                      the merge conflicted or the check failed. Fix it,
+                                  repeat goworker deliver TASK, or dismiss it with
+                                  goworker handle TASK --note "..."
+    autonomy_paused               goworker autonomy resume
+
+BRAKES
+  goworker pause --reason "why" stops new work; running tasks finish.
+  goworker resume lifts it. After an unexpected stop, resume refuses while a task is
+  interrupted: goworker recover show TASK, then recover discard, keep or retry.
+  goworker autonomy pause stops automatic approvals, coordinator wakes, trigger
+  admissions and automatic deliveries until goworker autonomy resume.
+  goworker cancel TASK cancels one task; goworker cancel TASK --tree also cancels
+  every task it launched.
+
+WHAT NEEDS A PERSON
+  The operator MCP server refuses these tools by name, with an error that says
+  human-only: approve, reject, deliver, task_deliver, cancel, config_apply, pause,
+  resume, autonomy_pause, autonomy_resume, recover, storage_prune, service.
+  It offers task_submit, task_resubmit, task_repin, trigger_run,
+  approval_request_changes and read-only tools. The MCP server exits 2 inside an
+  agent step.
+  The CLI has no such list. approve, reject, deliver, config apply, resume and
+  recover work for any process that can read operator.token. The only prompt is
+  approve without --hash. The daemon checks the token, not who holds it, so a
+  process of the same OS user can decide. Leave those six decisions to a person
+  and do not look for a way around the MCP refusal.
+
+EXIT CODES
+  0 accepted or succeeded, 1 internal, 2 usage, 3 not found, 4 conflict or stale
+  hash, 5 no daemon, 6 not allowed. watch ends 10 failed, 11 cancelled,
+  12 interrupted, 13 rejected. Full table: README.md, section Exit codes.
+
+MORE
+  goworker help --agent prints this text. Per command usage: goworker COMMAND -h
+  References: docs/API.md, docs/CONFIGURATION.md, docs/SECURITY.md.

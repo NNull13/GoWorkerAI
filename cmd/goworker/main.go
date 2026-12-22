@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,12 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"github.com/NNull13/GoWorkerAI/internal/eval"
 )
+
+// agentHelp is the condensed operating guide. `goworker help --agent` prints it
+// and the operator MCP server sends it as its initialize instructions.
+//
+//go:embed agent_help.txt
+var agentHelp string
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -46,6 +53,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	if cli.WantsHelp(args[1:]) {
 		return cli.PrintUsage(os.Stdout, args[0])
+	}
+	if args[0] == "help" {
+		if len(args) != 2 || args[1] != "--agent" {
+			return usage(cli.Usage("help"))
+		}
+		_, err := io.WriteString(os.Stdout, agentHelp)
+		return err
 	}
 	if args[0] == "eval" && len(args) > 1 && args[1] == "list" {
 		return eval.Run(ctx, nil, "", manifestAdapters(), args[1:], os.Stdout)
@@ -79,7 +93,7 @@ func run(ctx context.Context, args []string) error {
 		if len(args) != 1 {
 			return usage(cli.Usage("mcp"))
 		}
-		return agentmcp.RunOperator(ctx, connection, os.Stdin, os.Stdout)
+		return agentmcp.RunOperator(ctx, connection, agentHelp, os.Stdin, os.Stdout)
 	}
 	if args[0] == "service" {
 		return cli.RunService(ctx, connection, args[1:], stateDir, os.Stdout, cli.UserServiceManager)

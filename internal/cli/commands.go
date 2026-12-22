@@ -390,7 +390,7 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 		response, err = c.ListApprovals(ctx)
 	case args[0] == "approvals" && len(args) == 3 && args[1] == "show":
 		var approval client.Approval
-		approval, err = c.GetApproval(ctx, args[2])
+		approval, err = resolveApproval(ctx, c, args[2])
 		if err == nil && approval.State == client.ApprovalPending {
 			PrintDecisionHints(os.Stderr, approval, globals)
 		}

@@ -140,7 +140,7 @@ func (f *operatorFixture) call(t *testing.T, name, args string) toolResult {
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
 	in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}` + "\n"
 	var out bytes.Buffer
-	if err := RunOperator(context.Background(), f.c, strings.NewReader(in), &out); err != nil {
+	if err := RunOperator(context.Background(), f.c, "", strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
 	var resp struct {
@@ -157,11 +157,35 @@ func (f *operatorFixture) call(t *testing.T, name, args string) toolResult {
 	return toolResult{Text: resp.Result.Content[0].Text, IsError: resp.Result.IsError}
 }
 
+func TestOperatorInitializeSendsInstructions(t *testing.T) {
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
+	const instructions = "Drive a task with goworker submit.\nNever approve for a person."
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n"
+	var out bytes.Buffer
+	if err := RunOperator(context.Background(), nil, instructions, strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Result struct {
+			Instructions string `json:"instructions"`
+			ServerInfo   struct {
+				Name string `json:"name"`
+			} `json:"serverInfo"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("bad response %s: %v", out.String(), err)
+	}
+	if resp.Result.Instructions != instructions || resp.Result.ServerInfo.Name != operatorServerName {
+		t.Fatalf("initialize result = %+v, want instructions %q", resp.Result, instructions)
+	}
+}
+
 func TestOperatorToolsList(t *testing.T) {
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "")
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
 	var out bytes.Buffer
-	if err := RunOperator(context.Background(), nil, strings.NewReader(in), &out); err != nil {
+	if err := RunOperator(context.Background(), nil, "", strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -328,7 +352,7 @@ func TestOperatorHumanOnlyTools(t *testing.T) {
 
 func TestOperatorRefusedInsideAgentStep(t *testing.T) {
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "/tmp/token")
-	err := RunOperator(context.Background(), client.New("/nonexistent"), strings.NewReader(""), io.Discard)
+	err := RunOperator(context.Background(), client.New("/nonexistent"), "", strings.NewReader(""), io.Discard)
 	var exit exitError
 	if err == nil || !errors.As(err, &exit) || exit.code != 2 || !strings.Contains(err.Error(), "not available inside agent steps") {
 		t.Fatalf("err = %v", err)

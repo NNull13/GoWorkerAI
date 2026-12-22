@@ -1,0 +1,92 @@
+# Operating GoWorkerAI
+
+This page takes a task from submission to delivery with the `goworker` CLI. It assumes nothing else. `goworker help --agent` prints a condensed copy, and the operator MCP server (`goworker mcp`) sends the same text as its `initialize` instructions.
+
+## The daemon
+
+One daemon per state directory owns the queue, the workspaces, and a SQLite log. Every other command is a client of it.
+
+- **State directory.** `--state-dir DIR` (before the command), else `GOWORKER_STATE_DIR`, else `goworker` in your user config directory. Use a short absolute path: it holds the socket `hub.sock`.
+- **Start.** `goworker serve` runs in the foreground and holds an exclusive lock on the directory. `goworker service install` runs it as a user service. Without a running daemon, commands exit 5.
+- **Operator token.** At every start the daemon writes a new token to `operator.token` in the state directory (mode 0600). The CLI and `goworker mcp` read it on each request that changes state, so you never copy it. Reads need none. A missing or stale token exits 6. Never put the token in a prompt, a log, or an agent's environment. See [Security](SECURITY.md).
+
+## The loop
+
+1. `goworker config apply goworker.yaml --expect current` publishes the manifest once. `goworker init` writes a first one. See [Configuration](CONFIGURATION.md).
+2. `goworker submit WORKFLOW --project ID --input FILE --key KEY` queues a task and prints it. Repeating the same `--key` returns the same task.
+3. `goworker watch TASK` follows events until the task ends. `goworker status TASK` shows it once.
+4. `goworker inbox` lists what needs you, in order, with the exact commands that resolve each item. `goworker next` prints only the first, or `Nothing needs you.`. Both take `--json`.
+5. At an approval, read the evidence with `goworker approvals show TASK` and `goworker diff TASK`, then choose one:
+   - `goworker request-changes TASK --feedback "..."` sends the work back to the agent that produced it. A gate allows `max_revisions` requests (default 2); the next one exits 4 and leaves the approval pending.
+   - `goworker approve TASK --hash HASH` accepts it. Without `--hash` it asks y/N on a terminal and exits 2 without one. The hash is the full hash or a prefix of at least 12 characters. A stale hash exits 4.
+   - `goworker reject TASK --reason "..."` ends the task as `rejected`.
+6. A task that succeeds leaves its work on the local branch `goworker/TASK`. `goworker deliver TASK --dry-run` checks that it merges. `goworker deliver TASK [--into BRANCH] [--squash|--merge]` merges it, runs the project check, and deletes the task branch. It never pushes, refuses protected branches (`main` and `master` by default), and refuses a checkout with uncommitted changes. See [Delivery](CONFIGURATION.md#delivery-into-a-branch).
+
+By default a project has one unfinished task at a time and the daemon runs one task at a time; later tasks wait in the queue. `max_parallel` on the project and `max_slots` raise both.
+
+## Paused tasks
+
+`status` and `inbox` show a paused task's `reason`. The inbox prints the command to run.
+
+| Reason | Meaning | Next command |
+| --- | --- | --- |
+| `provider_limit`, `retry_window` | The provider's quota is spent. The task queues again at `resume_at`. | Wait, or `goworker resubmit TASK --cancel` for a fresh run. |
+| `login_required` | A provider CLI is signed out. | Log in to it, then `goworker resume`. |
+| `config_changed` | A published configuration changed the authority of the next step. | `goworker repin TASK` to continue under the active configuration, or `goworker cancel TASK`. |
+| `budget` | A daily budget is spent. It resumes the next day. | Wait, or `goworker cancel TASK`. |
+
+Other inbox kinds: `failure` (`failed` or `interrupted`): read `goworker report TASK`, then `goworker resubmit TASK` or `goworker handle TASK --note "..."`; for `interrupted` also `goworker recover show TASK`. `delivery`: a delivery that failed on a conflict or a check: fix it and repeat `goworker deliver TASK`, or dismiss it with `goworker handle`. `autonomy_paused`: `goworker autonomy resume`.
+
+## Brakes
+
+- `goworker pause [--reason TEXT]` stops the daemon from starting new work. Running tasks finish. `goworker resume` lifts it. After an unexpected stop, `resume` refuses while a task is `interrupted` and unreconciled: run `goworker recover show TASK`, then `recover discard`, `keep` or `retry`.
+- `goworker autonomy pause` is the kill switch for unattended work: no automatic approvals, coordinator wakes, trigger admissions, or automatic deliveries until `goworker autonomy resume`. Your own commands keep working.
+- `goworker cancel TASK` cancels one task. `goworker cancel TASK --tree` cancels it and every task it launched, and prints their IDs.
+
+## What needs a person
+
+The code enforces less than the phrase suggests, so read this exactly.
+
+- **The operator MCP server refuses these tools by name**, with an error that says the action is human-only: `approve`, `reject`, `deliver`, `task_deliver`, `cancel`, `config_apply`, `pause`, `resume`, `autonomy_pause`, `autonomy_resume`, `recover`, `storage_prune`, `service` (`operatorHumanOnly` in `internal/agentmcp/operator.go`). It offers `task_submit`, `task_resubmit`, `task_repin`, `trigger_run`, `approval_request_changes` and read-only tools, so an external coordinator may submit, follow, repin and ask for changes. `goworker mcp` exits 2 inside an agent step (`GOWORKER_AGENT_TOKEN_FILE` set).
+- **The CLI has no such list.** `approve`, `reject`, `deliver`, `config apply`, `resume`, `recover` and the other commands above work for any process that can read `operator.token`. The only prompt is `approve TASK` without `--hash`, which asks y/N on a terminal. `--hash` skips it.
+- **The daemon does not identify who decides.** It checks the token, not a person. A process of the same OS user, such as an agent with a shell and `isolation: none`, can read the token or run the CLI and decide. The audit log records the decision, not the identity. See [Residual risk](SECURITY.md#residual-risk).
+
+So approve, reject, config apply, resume, recover and deliver are a person's decisions by policy: only the MCP server refuses them. Do not hand them to an agent you do not supervise.
+
+## Exit codes
+
+See [Exit codes](../README.md#exit-codes) in the README. Notably 5 means no daemon, 6 means no valid operator token, and `watch` exits 0, 10, 11, 12 or 13 for `succeeded`, `failed`, `cancelled`, `interrupted` or `rejected`.
+
+## Example with the fake agent
+
+This needs Git 2.38 or later, `goworker` on your `PATH`, and no credentials. Run `goworker serve` in a first terminal after the `export` lines, and the rest in a second.
+
+```sh
+export GOWORKER_STATE_DIR=/tmp/gw-demo
+repo=$(mktemp -d)
+git -C "$repo" init -q -b work
+git -C "$repo" commit -q --allow-empty -m init
+goworker init --dir "$repo"
+perl -pi -e 's|^    check: .*|    check: {argv: ["/bin/sh", "-c", "echo ok > smoke-result.txt"], timeout: 10m}|' "$repo/goworker.yaml"
+git -C "$repo" add . && git -C "$repo" commit -q -m manifest
+echo '{"issue": "Demo."}' > /tmp/gw-demo-request.json
+```
+
+```sh
+goworker serve
+```
+
+```sh
+project=$(basename "$repo")
+goworker config apply "$repo/goworker.yaml" --expect current
+task=$(goworker submit fix-issue --project "$project" --input /tmp/gw-demo-request.json --key demo-1 | sed -n 's/^{"id":"\([^"]*\)".*/\1/p')
+goworker next
+goworker approve "$task"
+goworker watch "$task"
+goworker deliver "$task"
+git -C "$repo" show work:smoke-result.txt
+```
+
+`next` shows the approval after the fake agent and the check finish. If it prints `Nothing needs you.`, run it again. If `watch` already ended `succeeded` because the rails approved low-risk work on their own, skip `approve`. `approve` asks y/N on a terminal; type `y`. `watch` ends with exit 0 when the task succeeds, and `deliver` merges `goworker/TASK` into `work`, the branch the task started from. The last command prints `ok`.
+
+Related: [README quickstart](../README.md#quickstart-fake-smoke), [API](API.md), [Configuration](CONFIGURATION.md), [Architecture](ARCHITECTURE.md).
