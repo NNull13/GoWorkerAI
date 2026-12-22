@@ -37,6 +37,8 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 		item := inboxItem(client.InboxApproval, task)
 		item.ApprovalID, item.Hash, item.Step = approval.ID, approval.Hash, approval.Step
 		item.Revisions, item.MaxRevisions = approval.Revisions, approval.MaxRevisions
+		review := wireApproval(approval)
+		item.Verdict, item.Findings = review.Verdict, review.Findings
 		if i := slices.IndexFunc(steps, func(u storage.StepUsage) bool { return u.Step == approval.Step }); i >= 0 {
 			item.StepID, item.Member = steps[i].StepID, steps[i].Member
 		}

@@ -36,6 +36,9 @@ type InboxItem struct {
 	Hash         string `json:"hash,omitempty"`
 	Revisions    int    `json:"revisions,omitempty"`
 	MaxRevisions int    `json:"max_revisions,omitempty"`
+	// Verdict and Findings are the reviewer's, as on [Approval].
+	Verdict  string `json:"verdict,omitempty"`
+	Findings string `json:"findings,omitempty"`
 	// ResumeAt is when a task paused for a provider limit is queued again.
 	ResumeAt *time.Time `json:"resume_at,omitempty"`
 	// NextActions are the exact goworker commands that resolve the item.

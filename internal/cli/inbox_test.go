@@ -245,3 +245,34 @@ func TestPausedInboxItemSaysWhatResumesIt(t *testing.T) {
 		})
 	}
 }
+
+func TestApprovalInboxItemShowsTheReviewerVerdict(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		item     client.InboxItem
+		want     []string
+		wantNone string
+	}{
+		{"changes with findings", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Verdict: "changes", Findings: "Add a test.\nRename x."},
+			[]string{"  reviewer verdict: changes\n", "  findings:\n    Add a test.\n    Rename x.\n"}, ""},
+		{"approve without findings", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Verdict: "approve"},
+			[]string{"  reviewer verdict: approve\n"}, "findings"},
+		{"no review", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1"}, nil, "reviewer"},
+		{"control characters are escaped", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Verdict: "changes\x1b[2J"},
+			[]string{"reviewer verdict: changes"}, "\x1b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var out strings.Builder
+			printInboxItem(&out, tt.item, "")
+			for _, want := range tt.want {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output = %q, want %q", out.String(), want)
+				}
+			}
+			if tt.wantNone != "" && strings.Contains(out.String(), tt.wantNone) {
+				t.Errorf("output = %q, want no %q", out.String(), tt.wantNone)
+			}
+		})
+	}
+}

@@ -304,8 +304,9 @@ func ownedTask(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64) (task
 	return task, nil
 }
 
-// Advance records evidence for the current step under the owning attempt.
-// Any usage entries are written in the same transaction.
+// Advance records evidence for the current step under the owning attempt and
+// moves the cursor forward, or back to a rework target with a review_revise
+// event. Any usage entries are written in the same transaction.
 func (s *Store) Advance(ctx context.Context, id, attempt string, completion storage.StepCompletion, usage ...storage.StepUsage) error {
 	evidence := completion.Evidence
 	if len(evidence) > maxEvidenceBytes {
@@ -330,13 +331,25 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, completion stor
 		if !json.Valid(evidence) {
 			return errors.New("step evidence must be valid JSON")
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET step = step + 1,
+		next, revise := task.Step+1, []byte(nil)
+		if rework := completion.Rework; rework != nil {
+			if next, revise, err = reworkRound(ctx, tx, task, *rework); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET step = ?,
 			revise_session = CASE WHEN ? IS NULL THEN revise_session ELSE NULLIF(?, '') END WHERE id = ?`,
-			completion.ReviseSession, completion.ReviseSession, taskNum); err != nil {
+			next, completion.ReviseSession, completion.ReviseSession, taskNum); err != nil {
 			return err
 		}
-		if err := record(ctx, tx, taskNum, attemptNum, task.Step, tasks.StepCompleted, evidence, s.nowMillis()); err != nil {
+		now := s.nowMillis()
+		if err := record(ctx, tx, taskNum, attemptNum, task.Step, tasks.StepCompleted, evidence, now); err != nil {
 			return err
+		}
+		if revise != nil {
+			if err := record(ctx, tx, taskNum, attemptNum, task.Step, tasks.ReviewRevise, revise, now); err != nil {
+				return err
+			}
 		}
 		for _, u := range usage {
 			if err := insertStepUsage(ctx, tx, taskNum, attemptNum, u); err != nil {
@@ -345,6 +358,32 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, completion stor
 		}
 		return nil
 	})
+}
+
+// reworkRound checks the round budget of the task's current step and returns
+// the target step and the review_revise event data. It returns
+// ErrReworkLimit when the committed rounds reach the budget.
+func reworkRound(ctx context.Context, tx *sql.Tx, task tasks.Task, rework storage.Rework) (int, []byte, error) {
+	if rework.Target < 0 || rework.Target >= task.Step || rework.MaxRounds < 1 {
+		return 0, nil, fmt.Errorf("%w: rework of step %d cannot target step %d", storage.ErrConflict, task.Step, rework.Target)
+	}
+	var used int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ? AND step = ?`,
+		task.Seq, tasks.ReviewRevise, task.Step).Scan(&used); err != nil {
+		return 0, nil, err
+	}
+	if used >= rework.MaxRounds {
+		return 0, nil, storage.ErrReworkLimit
+	}
+	data, err := json.Marshal(struct {
+		Step      string `json:"step"`
+		Target    string `json:"target"`
+		Round     int    `json:"round"`
+		MaxRounds int    `json:"max_rounds"`
+		Verdict   string `json:"verdict"`
+		Findings  string `json:"findings,omitempty"`
+	}{rework.StepID, rework.TargetID, used + 1, rework.MaxRounds, clipUTF8(rework.Verdict, 64), clipUTF8(rework.Findings, maxMailboxFindingsBytes)})
+	return rework.Target, data, err
 }
 
 // Finish closes an attempt after the caller reconciles the process and workspace.

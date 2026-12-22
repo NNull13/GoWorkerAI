@@ -122,6 +122,9 @@ func TestSameStepAuthority(t *testing.T) {
 			c.Projects["repo"] = Project{Root: "/repo", Check: Command{Argv: []string{"make"}}}
 		}, true},
 		{"later step changes", "agent", func(c Catalog) { c.Workflows["flow"].Steps[2].MaxRevisions = 3 }, true},
+		{"rework is added", "agent", func(c Catalog) {
+			c.Workflows["flow"].Steps[0].Rework = &Rework{Step: "agent", Field: "verdict", Equals: "changes", MaxRounds: 2}
+		}, false},
 		{"member leaves", "agent", func(c Catalog) { delete(c.Team, "ada") }, false},
 		{"member changes role", "agent", func(c Catalog) { c.Team["ada"] = TeamMember{Profile: "agent", Role: "unused"} }, false},
 		{"member profile widens", "agent", func(c Catalog) {
@@ -345,5 +348,28 @@ func TestAuthorityCoversAllowEmpty(t *testing.T) {
 	next := authorityFixture()
 	if got, want := AuthorityChanges(prior, next), []string{"workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
+	}
+}
+
+func TestAuthorityChangesOnRework(t *testing.T) {
+	cat := authorityFixture()
+	base, _ := Authority(cat, "repo", "flow")
+	seen := map[string]bool{base: true}
+	for _, rework := range []Rework{
+		{Step: "agent", Field: "verdict", Equals: "changes", MaxRounds: 2},
+		{Step: "agent", Field: "verdict", Equals: "changes", MaxRounds: 3},
+		{Step: "agent", Field: "verdict", Equals: "blocked", MaxRounds: 3},
+		{Step: "agent", Field: "decision", Equals: "blocked", MaxRounds: 3},
+	} {
+		cat.Workflows["flow"].Steps[0].Rework = &rework
+		hash, ok := Authority(cat, "repo", "flow")
+		if !ok || seen[hash] {
+			t.Fatalf("authority with rework %+v = %q, %t; want a new hash", rework, hash, ok)
+		}
+		seen[hash] = true
+	}
+	cat.Workflows["flow"].Steps[0].Rework = nil
+	if again, _ := Authority(cat, "repo", "flow"); again != base {
+		t.Fatalf("authority without rework = %q, want %q", again, base)
 	}
 }

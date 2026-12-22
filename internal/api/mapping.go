@@ -1,10 +1,14 @@
 package api
 
 import (
+	"encoding/json"
+	"unicode/utf8"
+
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
 func wireTask(value tasks.Task) client.Task {
@@ -75,12 +79,32 @@ func wireEvent(value tasks.Event, taskID *string) client.Event {
 }
 
 func wireApproval(value tasks.Approval) client.Approval {
-	return client.Approval{
+	result := client.Approval{
 		ID: value.ID, TaskID: value.TaskID, AttemptID: value.AttemptID,
 		Step: value.Step, Hash: value.Hash, Subject: value.Subject,
 		State: client.ApprovalState(value.State), Expires: value.Expires,
 		Revisions: value.Revisions, MaxRevisions: value.MaxRevisions, Feedback: value.Feedback,
 	}
+	var subject tasks.Subject[workflows.StepEvidence]
+	if json.Unmarshal(value.Subject, &subject) == nil {
+		var findings string
+		result.Verdict, findings, _ = workflows.LatestReview(subject.Evidence)
+		result.Findings = clipFindings(findings)
+	}
+	return result
+}
+
+// clipFindings cuts reviewer findings to client.MaxReportExcerptBytes on a
+// character boundary.
+func clipFindings(text string) string {
+	if len(text) <= client.MaxReportExcerptBytes {
+		return text
+	}
+	cut := client.MaxReportExcerptBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
 }
 
 func wireList[Record, Wire any](values []Record, convert func(Record) Wire) []Wire {

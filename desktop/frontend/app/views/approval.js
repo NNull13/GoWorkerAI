@@ -121,7 +121,15 @@ function buildDecisionPanel(panel, approval, task) {
       void submitDecision(approval);
     }
   });
-  panel.append(head, actions, form);
+  panel.append(head);
+  if (approval.verdict) {
+    // The reviewer's verdict leads, so a request for changes is visible without opening the logs.
+    const review = element("div", "decision-review");
+    review.append(element("p", `decision-verdict tone-${approval.verdict === "approve" ? "green" : "amber"}`, t("decision.verdict", { verdict: approval.verdict })));
+    if (approval.findings) review.append(element("p", "decision-findings-label", t("decision.findings")), element("pre", "review-output", approval.findings));
+    panel.append(review);
+  }
+  panel.append(actions, form);
 }
 
 function showDecisionError(message) {

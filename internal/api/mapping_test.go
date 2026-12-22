@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
@@ -134,4 +136,31 @@ func TestWireApprovalCarriesRevisions(t *testing.T) {
 		Revisions: 1, MaxRevisions: 2, Feedback: "rename it", Subject: []byte(`{}`),
 	}
 	assertJSONRoundTrip(t, wireApproval(approval), `{"id":"ap_0002","task_id":"t_0001","attempt_id":"","step":0,"hash":"","subject":{},"state":"changes_requested","expires":"2026-12-19T12:30:00Z","revisions":1,"max_revisions":2,"feedback":"rename it"}`)
+}
+
+func TestWireApprovalCarriesTheReviewerVerdict(t *testing.T) {
+	long := strings.Repeat("é", client.MaxReportExcerptBytes)
+	for _, tt := range []struct {
+		name                  string
+		subject               string
+		wantVerdict, findings string
+	}{
+		{"no evidence", `{}`, "", ""},
+		{"report text is not a handoff", `{"evidence":[{"step":"review","output":"{\"verdict\":\"changes\"}"}]}`, "", ""},
+		{"latest handoff with a verdict wins", `{"evidence":[
+			{"step":"review","handoff":true,"output":"{\"verdict\":\"changes\",\"findings\":\"old\"}"},
+			{"step":"review2","handoff":true,"output":"{\"verdict\":\"approve\",\"findings\":\"fine\"}"},
+			{"step":"notes","handoff":true,"output":"{\"summary\":\"no verdict\"}"}]}`, "approve", "fine"},
+		{"summary stands in for findings", `{"evidence":[{"step":"review","handoff":true,"output":"{\"verdict\":\"changes\",\"summary\":\"add a test\"}"}]}`, "changes", "add a test"},
+		{"findings are cut on a character boundary", `{"evidence":[{"step":"review","handoff":true,"output":"{\"verdict\":\"changes\",\"findings\":\"` + long + `\"}"}]}`,
+			"changes", long[:client.MaxReportExcerptBytes]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := wireApproval(tasks.Approval{ID: "ap_0001", Subject: json.RawMessage(tt.subject)})
+			if got.Verdict != tt.wantVerdict || got.Findings != tt.findings {
+				t.Fatalf("verdict, findings = %q, %q; want %q, %q", got.Verdict, got.Findings, tt.wantVerdict, tt.findings)
+			}
+		})
+	}
 }

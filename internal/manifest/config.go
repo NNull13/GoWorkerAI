@@ -240,6 +240,9 @@ type Step struct {
 	Revise string `json:"revise,omitempty" yaml:"revise,omitempty"`
 	// Wake makes an agent step a coordinator that parks between turns.
 	Wake *StepWake `json:"wake,omitempty" yaml:"wake,omitempty"`
+	// Rework sends an earlier agent step back for another round when this
+	// agent step's handoff field holds a value.
+	Rework *StepRework `json:"rework,omitempty" yaml:"rework,omitempty"`
 }
 
 // StepContext declares the source of a reading list and the evidence mode.
@@ -543,6 +546,10 @@ func (w Workflow) normalized() Workflow {
 			if s.Wake != nil {
 				wake := s.Wake.normalized()
 				s.Wake = &wake
+			}
+			if s.Rework != nil {
+				rework := s.Rework.normalized()
+				s.Rework = &rework
 			}
 			n.Steps[i] = s
 		}
