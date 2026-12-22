@@ -215,7 +215,7 @@ func TestRiskGateApprovesWithoutAPerson(t *testing.T) {
 		{"judge approves a clean checked change", judgeConfig("", ""), alternate(judged("approve", false, "")), workflows.ApprovalByRisk, true},
 		{"never approves what by_risk would ask about", judgeConfig(`,"policy":"never"`, ""), alternate(judged("approve", false, "")), workflows.ApprovalNever, true},
 		{"confined run without a judge", strings.Replace(strings.Replace(judgeConfig("", ""), `,"judge":"review"`, "", 1),
-			`"check":true`, `"check":true,"context":{"touches":["internal/app/"]}`, 1), alternate(judged("changes", true, "")), workflows.ApprovalByRisk, false},
+			`"check":true`, `"check":true,"context":{"touches":["internal/app/"]}`, 1), alternate(judged("approve", false, "")), workflows.ApprovalByRisk, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := startContinueHubOn(t, tt.config, tt.script, cleanPatch, func(db storage.Store) storage.Store { return db })
@@ -244,6 +244,9 @@ func TestRiskGateApprovesWithoutAPerson(t *testing.T) {
 }
 
 func TestRiskGateAsksAPerson(t *testing.T) {
+	// A confined run whose approval names no judge.
+	undeclared := strings.Replace(strings.Replace(judgeConfig("", ""), `,"judge":"review"`, "", 1),
+		`"check":true`, `"check":true,"context":{"touches":["internal/app/"]}`, 1)
 	for _, tt := range []struct {
 		name, config, diff string
 		script             invocationScript
@@ -260,6 +263,12 @@ func TestRiskGateAsksAPerson(t *testing.T) {
 			[]string{"the approval policy is always"}},
 		{"no judge and not confined", strings.Replace(judgeConfig("", ""), `,"judge":"review"`, "", 1), cleanPatch, alternate(judged("approve", false, "")),
 			[]string{"no judge, and the run was not confined"}},
+		{"undeclared reviewer asks for changes", undeclared, cleanPatch, alternate(judged("changes", false, "")),
+			[]string{`the judge verdict is "changes"`}},
+		{"undeclared reviewer asks for a person", undeclared, cleanPatch, alternate(judged("approve", true, "touches sign-in")),
+			[]string{"the judge asks for a person: touches sign-in"}},
+		{"undeclared reviewer objects under never", strings.Replace(undeclared, `"type":"approval"`, `"type":"approval","policy":"never"`, 1), cleanPatch, alternate(judged("changes", false, "")),
+			[]string{`the judge verdict is "changes"`}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c := startContinueHubOn(t, tt.config, tt.script, tt.diff, func(db storage.Store) storage.Store { return db })

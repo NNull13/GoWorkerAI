@@ -64,13 +64,9 @@ func (h *Hub) assessRisk(ctx context.Context, task tasks.Task, cfg workflows.Cat
 	change := parsePatch(diff)
 	report.Facts = railFacts(rails, change)
 	in := workflows.RiskInput{Policy: report.Policy, Facts: report.Facts}
-	if gate.Judge != "" {
-		judgement := workflows.Judgement{}
-		if e, ok := observed.latest[gate.Judge]; ok && e.Handoff {
-			judgement = workflows.ReadJudgement(e.Output)
-		}
+	if judgement := judgementFor(gate, observed); judgement != nil {
 		judgement.RiskReasons = clip(judgement.RiskReasons, maxRiskDetailBytes)
-		report.Judge, in.Judge = &judgement, &judgement
+		report.Judge, in.Judge = judgement, judgement
 	}
 	for i := index - 1; i >= 0; i-- {
 		if step := workflow.Steps[i]; step.Kind == workflows.StepCheck {
@@ -88,6 +84,30 @@ func (h *Hub) assessRisk(ctx context.Context, task tasks.Task, cfg workflows.Cat
 		report.Because(workflows.CodeAutonomyPaused, "autonomy is paused")
 	}
 	return report
+}
+
+// judgementFor returns what the gate's judge says. Without a judge, a reviewed
+// step that objects still counts, so an undeclared reviewer can stop an
+// automatic approval but never grant one.
+func judgementFor(gate workflows.Step, observed executionEvidence) *workflows.Judgement {
+	if gate.Judge != "" {
+		judgement := workflows.Judgement{}
+		if e, ok := observed.latest[gate.Judge]; ok && e.Handoff {
+			judgement = workflows.ReadJudgement(e.Output)
+		}
+		return &judgement
+	}
+	for _, id := range gate.Of {
+		e, ok := observed.latest[id]
+		if !ok || !e.Handoff {
+			continue
+		}
+		judgement := workflows.ReadJudgement(e.Output)
+		if judgement.NeedsHuman || judgement.Verdict != "" && judgement.Verdict != workflows.VerdictApprove {
+			return &judgement
+		}
+	}
+	return nil
 }
 
 // strictestGate returns the gate's policy and rails: the stricter of the

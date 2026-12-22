@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- An approval step without a `judge` no longer approves work automatically when a reviewed step asked for changes or for a person.
 - The desktop app now updates as soon as a task pauses or a coordinator starts waiting for its subtasks, instead of showing the previous status until another event arrives.
 - Role steps now skip team members whose provider or model is out of quota while another eligible member has quota, instead of pausing for the exhausted provider's renewal. `member_assigned` lists the passed-over members in `skipped` (`member`, `reason`). If every eligible member is exhausted, the step waits as before. See [Configuration](docs/CONFIGURATION.md#role-steps-and-member-queues).
 - The Cockpit timeline paints each task bar by state over time, so a task that paused shows running, paused, and done segments instead of one bar in its final state. A step whose start the feed never showed draws no done bar unless its duration was recorded.
