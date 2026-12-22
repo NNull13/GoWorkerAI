@@ -15,7 +15,7 @@ One daemon per state directory owns the queue, the workspaces, and a SQLite log.
 
 1. `goworker config apply goworker.yaml --expect current` publishes the manifest once. `goworker init` writes a first one. See [Configuration](CONFIGURATION.md).
 2. `goworker submit WORKFLOW --project ID --input FILE --key KEY` queues a task and prints it. Repeating the same `--key` returns the same task.
-3. `goworker watch TASK` follows events until the task ends. `goworker status TASK` shows it once.
+3. `goworker watch TASK` follows events until the task ends. `goworker status TASK` shows it once. `goworker wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]` blocks until the tasks end (or, with `--until attention`, until one waits for a person) and prints one JSON line per task with `id`, `status`, `reason` and `next_actions`. A pause that ends by itself, like a spent provider limit, is not attention. The MCP tool `task_wait` does the same for up to 10 minutes per call (default 2) and returns `timed_out: true` instead of an error.
 4. `goworker inbox` lists what needs you, in order, with the exact commands that resolve each item. `goworker next` prints only the first, or `Nothing needs you.`. Both take `--json`.
 5. At an approval, read the evidence with `goworker approvals show TASK` and `goworker diff TASK`, then choose one:
    - `goworker request-changes TASK --feedback "..."` sends the work back to the agent that produced it. A gate allows `max_revisions` requests (default 2); the next one exits 4 and leaves the approval pending.
@@ -57,7 +57,7 @@ So approve, reject, config apply, resume, recover and deliver are a person's dec
 
 ## Exit codes
 
-See [Exit codes](../README.md#exit-codes) in the README. Notably 5 means no daemon, 6 means no valid operator token or an action that needs a person, and `watch` exits 0, 10, 11, 12 or 13 for `succeeded`, `failed`, `cancelled`, `interrupted` or `rejected`.
+See [Exit codes](../README.md#exit-codes) in the README. Notably 5 means no daemon, 6 means no valid operator token or an action that needs a person, and `watch` exits 0, 10, 11, 12 or 13 for `succeeded`, `failed`, `cancelled`, `interrupted` or `rejected`. `wait` exits 0 when its condition holds, 14 on timeout and 3 for a task that does not exist.
 
 ## Example with the fake agent
 

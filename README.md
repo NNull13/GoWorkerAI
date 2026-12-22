@@ -86,6 +86,7 @@ go run ./cmd/goworker --state-dir DIR request-changes TASK|APPROVAL [--hash HASH
 - `diff TASK` prints the latest diff a step of the task stored, the one an approval shows. It exits with code 3 when the task has none.
 - `report TASK` prints the audit report of a task and the tasks it launched as tables: the task row, the brief and choices of a coordinator, each step with its member, wait, duration and tokens, check results and repairs, handoff and report excerpts, approvals with feedback and revisions, out-of-scope notes, and totals for the task and its tree. `--json` prints the same report as JSON. See [Task report](docs/API.md#task-report).
 - `watch TASK` replays the task's audit events, then follows live agent output and state changes until the task finishes. Stdout carries one JSON object per line.
+- `wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]` blocks until the tasks end, so a script need not poll `status`. `terminal` (the default) means `succeeded`, `failed`, `cancelled`, `interrupted` or `rejected`. `attention` also ends when a task waits for a person: it is `awaiting_approval`, or `paused` with no resume time (a login or a repin), as `inbox` lists it. A pause that ends by itself, like a spent provider limit or budget, does not count. `--all` (the default) waits for every task and `--any` for the first. It prints one JSON line per task with `id`, `status`, `reason` and, when the inbox has commands for it, `next_actions`. It exits 0 when the condition holds, 14 when `--timeout` passes first (the lines show the last state read), and 3 when a task does not exist. Ctrl-C stops it. Like `watch`, it exits 5 if the daemon goes away.
 - `doctor` checks executables from the active revision. Pass a manifest file to run the check offline. Codex, Claude Code and Antigravity are resolved from `PATH` when the manifest omits their executable override. Every profile row shows the effective `access`, `network`, and the CLI `flags` that enforce them. For `codex` and `claude` profiles it also prints `auth`, the CLI's sign-in state, without spending tokens or printing the account.
 - `submit --input -` reads JSON from stdin. Omitting `--input` submits an empty JSON object.
 - `inbox` lists what needs you, in order: a paused autonomy, pending approvals, then open failures (`failed` or `interrupted`, not handled), then work that could not be delivered into a branch, then `paused` tasks: those that wait for you (a repin or a login) first, then by `resume_at`. Each item shows the exact commands that resolve it; `--json` prints the items with their `next_actions`. `next` prints only the first item, or `Nothing needs you.` (`null` with `--json`).
@@ -120,6 +121,7 @@ These are the exit codes of the built `goworker` binary. The `go run` wrapper re
 | 11 | `watch` ended in `cancelled`. |
 | 12 | `watch` ended in `interrupted`. |
 | 13 | `watch` ended in `rejected`. |
+| 14 | `wait` timed out before its condition held. |
 
 ## Quickstart: fake smoke
 

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 )
@@ -112,6 +111,12 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 				evs = append(evs, `{"seq":`+string(rune('0'+i%10))+`,"task_id":"t_1","kind":"k","step":0,"data":{},"at":"2026-12-21T00:00:00Z"}`)
 			}
 			_, _ = w.Write([]byte("[" + strings.Join(evs, ",") + "]"))
+		case "GET /events":
+			// A long poll with nothing new ends when the caller gives up.
+			if r.URL.Query().Has("wait") {
+				<-r.Context().Done()
+			}
+			_, _ = w.Write([]byte(`{"events":[],"next":0}`))
 		case "GET /approvals":
 			_, _ = w.Write([]byte(approvals))
 		case "GET /inbox":
@@ -372,28 +377,50 @@ func TestOperatorRefusedInsideAgentStep(t *testing.T) {
 }
 
 func TestOperatorTaskWait(t *testing.T) {
-	old := operatorPollInterval
-	operatorPollInterval = 10 * time.Millisecond
-	t.Cleanup(func() { operatorPollInterval = old })
 	f := newOperatorFixture(t)
-
-	// The status never changes: the wait ends at the timeout with the current task.
-	start := time.Now()
-	r := f.call(t, "task_wait", `{"id":"t_live","timeout_seconds":1}`)
-	if r.IsError || !strings.Contains(r.Text, `"timed_out":true`) || !strings.Contains(r.Text, `"running"`) || time.Since(start) < 900*time.Millisecond {
-		t.Fatalf("timeout path = %+v after %s", r, time.Since(start))
+	f.mu.Lock()
+	f.inbox = `{"items":[{"kind":"approval","task_id":"t_run","status":"awaiting_approval","next_actions":["goworker approve t_run"]}]}`
+	f.mu.Unlock()
+	tests := []struct {
+		name      string
+		args      string
+		status    string
+		want      []string
+		wantError string
+	}{
+		{name: "already terminal", args: `{"ids":["t_rej"]}`, status: "running",
+			want: []string{`"timed_out":false`, `"id":"t_rej"`, `"status":"rejected"`}},
+		{name: "attention on an approval", args: `{"ids":["t_run"],"until":"attention"}`, status: "awaiting_approval",
+			want: []string{`"timed_out":false`, `"status":"awaiting_approval"`, `"next_actions":["goworker approve t_run"]`}},
+		{name: "any ends on the first task", args: `{"ids":["t_live","t_rej"],"any":true}`, status: "running",
+			want: []string{`"timed_out":false`, `"id":"t_live"`, `"status":"rejected"`}},
+		{name: "timeout is a result", args: `{"ids":["t_live"],"timeout_seconds":1}`, status: "running",
+			want: []string{`"timed_out":true`, `"id":"t_live"`, `"status":"running"`}},
+		{name: "unknown task", args: `{"ids":["t_gone"]}`, status: "running", wantError: "nope"},
+		{name: "no ids", args: `{}`, status: "running", wantError: "ids is required"},
+		{name: "unknown condition", args: `{"ids":["t_rej"],"until":"never"}`, status: "running", wantError: "until must be"},
 	}
-
-	// The status changes while waiting.
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		f.mu.Lock()
-		f.status = "succeeded"
-		f.mu.Unlock()
-	}()
-	r = f.call(t, "task_wait", `{"id":"t_run","timeout_seconds":5}`)
-	if r.IsError || !strings.Contains(r.Text, `"changed":true`) || !strings.Contains(r.Text, `"succeeded"`) {
-		t.Fatalf("change path = %+v", r)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f.mu.Lock()
+			f.status = tt.status
+			f.mu.Unlock()
+			r := f.call(t, "task_wait", tt.args)
+			if tt.wantError != "" {
+				if !r.IsError || !strings.Contains(r.Text, tt.wantError) {
+					t.Fatalf("task_wait = %+v, want an error with %q", r, tt.wantError)
+				}
+				return
+			}
+			if r.IsError {
+				t.Fatalf("task_wait = %+v, want a result", r)
+			}
+			for _, part := range tt.want {
+				if !strings.Contains(r.Text, part) {
+					t.Fatalf("task_wait = %s, want it to contain %s", r.Text, part)
+				}
+			}
+		})
 	}
 }
 

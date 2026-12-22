@@ -29,6 +29,7 @@ var commandUsage = map[string]string{
 	"inbox":           usagePrefix + "inbox [--json]",
 	"next":            usagePrefix + "next [--json]",
 	"watch":           usagePrefix + "watch TASK",
+	"wait":            usagePrefix + "wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]",
 	"cancel":          usagePrefix + "cancel TASK [--tree]",
 	"repin":           usagePrefix + "repin TASK",
 	"pause":           usagePrefix + "pause [--reason REASON]",

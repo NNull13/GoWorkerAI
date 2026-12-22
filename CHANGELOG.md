@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Added `goworker wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]`, which blocks until tasks end (or wait for a person) and prints one JSON line per task with its status, reason and `next_actions`, so scripts and agents need not poll `status`. It exits 14 on timeout. The MCP tool `task_wait` now takes `ids`, `until`, `any` and `timeout_seconds` (default 120, at most 600) and returns `timed_out: true` on timeout; before, it took one task `id` and ended when its status changed.
 - The team that the desktop first run proposes works on up to three tasks at once.
 - A read-only step now gets, in its prompt data, the list of files the workspace has changed since the task began, with status and line counts, so a review sees new files too. See [Configuration](docs/CONFIGURATION.md#agent-step-context).
 - Commits of delivered work no longer show internal identifiers: the message is one line, the task's summary or the first line of its main text, without the board ID prefix or the `Task:` and `Workflow:` lines, and a merge commit reads `Merge "Fix the login form"`. `goworker list --commit COMMIT` finds the task a commit came from, and `GET /tasks` now includes the `integration` of delivered tasks. See [Commit messages](docs/CONFIGURATION.md#commit-messages).

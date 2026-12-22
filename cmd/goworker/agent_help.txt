@@ -28,6 +28,11 @@ LOOP
   3. Follow it. watch streams events until the task ends; status shows it once:
        goworker watch TASK
        goworker status TASK
+     To block instead of polling (MCP: task_wait, at most 10 minutes per call):
+       goworker wait TASK... --until attention --timeout 10m
+     It prints one JSON line per task with status, reason and next_actions, and
+     exits 0 when every task ended or one waits for a person (--any: the first),
+     14 on timeout, 3 for an unknown task. A quota pause is not attention.
   4. See what needs you. Each item lists the exact commands that resolve it:
        goworker inbox
        goworker next
@@ -102,7 +107,7 @@ WHAT NEEDS A PERSON
 EXIT CODES
   0 accepted or succeeded, 1 internal, 2 usage, 3 not found, 4 conflict or stale
   hash, 5 no daemon, 6 not allowed. watch ends 10 failed, 11 cancelled,
-  12 interrupted, 13 rejected. Full table: README.md, section Exit codes.
+  12 interrupted, 13 rejected; wait ends 14 on timeout. Full table: README.md, section Exit codes.
 
 MORE
   goworker help --agent prints this text. Per command usage: goworker COMMAND -h

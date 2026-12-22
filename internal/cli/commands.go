@@ -94,6 +94,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 			return usage(Usage("watch"))
 		}
 		return watch(ctx, deps.Adapters, c, args[1])
+	case "wait":
+		return waitCommand(ctx, c, args[1:])
 	default:
 		return usage("unknown command: " + args[0])
 	}

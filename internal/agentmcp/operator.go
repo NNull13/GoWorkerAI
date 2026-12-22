@@ -24,13 +24,10 @@ const (
 	operatorListDefault  = 20
 	operatorListMax      = 100
 	operatorWaitDefault  = 120
-	operatorWaitMax      = 300
+	operatorWaitMax      = 600
 	operatorEventsInTask = 10
 	operatorUsageMaxDays = 90
 )
-
-// operatorPollInterval is how often task_wait re-reads the task.
-var operatorPollInterval = 2 * time.Second
 
 // operatorHumanOnly lists the actions an external coordinator never gets.
 var operatorHumanOnly = []string{
@@ -157,9 +154,11 @@ func operatorTools() []operatorTool {
 		})}, opTaskList},
 		{mcpToolDef{Name: "task_status", Description: "A task with per-step usage and its last 10 events.", InputSchema: idSchema}, opTaskStatus},
 		{mcpToolDef{Name: "task_report", Description: "Audit report of a task and the tasks it launched: steps with member, wait, duration and tokens, checks, handoff excerpts, approvals, out-of-scope notes, and totals for the task and its tree.", InputSchema: idSchema}, opTaskReport},
-		{mcpToolDef{Name: "task_wait", Description: "Wait until a task's status changes, then return it. Returns the current task when the timeout passes.", InputSchema: objectSchema([]string{"id"}, map[string]any{
-			"id":              typed("string", "Task ID."),
-			"timeout_seconds": typed("integer", "Default 120, at most 300."),
+		{mcpToolDef{Name: "task_wait", Description: "Wait until tasks end, or with until=attention also until one waits for a person (an approval, or a pause that needs one; a quota pause does not count). Returns each task's id, status, reason and next_actions; on timeout it returns the current states with timed_out true.", InputSchema: objectSchema([]string{"ids"}, map[string]any{
+			"ids":             map[string]any{"type": "array", "items": typed("string", "Task ID."), "description": "Tasks to wait for."},
+			"until":           typed("string", "terminal (default) or attention."),
+			"any":             typed("boolean", "End when one task meets the condition; default is every task."),
+			"timeout_seconds": typed("integer", "Default 120, at most 600."),
 		})}, opTaskWait},
 		{mcpToolDef{Name: "task_resubmit", Description: "Submit a terminal task again under the current configuration.", InputSchema: idSchema}, opTaskResubmit},
 		{mcpToolDef{Name: "task_repin", Description: "Move a task held because a step's authority changed to the active configuration and queue it again, keeping its workspace and completed steps.", InputSchema: idSchema}, func(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
@@ -321,45 +320,32 @@ func opTaskStatus(ctx context.Context, c *client.Client, raw json.RawMessage) (a
 
 func opTaskWait(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
 	var a struct {
-		ID      string `json:"id"`
-		Timeout int    `json:"timeout_seconds"`
+		IDs     []string `json:"ids"`
+		Until   string   `json:"until"`
+		Any     bool     `json:"any"`
+		Timeout int      `json:"timeout_seconds"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, err
 	}
-	if a.ID == "" {
-		return nil, errors.New("id is required")
+	if len(a.IDs) == 0 {
+		return nil, errors.New("ids is required")
+	}
+	if a.Until == "" {
+		a.Until = string(client.WaitTerminal)
+	}
+	if !client.WaitUntil(a.Until).Valid() {
+		return nil, errors.New("until must be terminal or attention")
 	}
 	if a.Timeout <= 0 {
 		a.Timeout = operatorWaitDefault
 	}
-	a.Timeout = min(a.Timeout, operatorWaitMax)
-	task, err := c.GetTask(ctx, a.ID)
+	timeout := time.Duration(min(a.Timeout, operatorWaitMax)) * time.Second
+	waits, timedOut, err := c.WaitTasks(ctx, a.IDs, client.WaitOptions{Until: client.WaitUntil(a.Until), Any: a.Any, Timeout: timeout})
 	if err != nil {
 		return nil, err
 	}
-	initial := task.Status
-	deadline := time.NewTimer(time.Duration(a.Timeout) * time.Second)
-	defer deadline.Stop()
-	tick := time.NewTicker(operatorPollInterval)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-deadline.C:
-			return map[string]any{"changed": false, "timed_out": true, "task": task}, nil
-		case <-tick.C:
-			next, err := c.GetTask(ctx, a.ID)
-			if err != nil {
-				return nil, err
-			}
-			task = next
-			if task.Status != initial {
-				return map[string]any{"changed": true, "task": task}, nil
-			}
-		}
-	}
+	return map[string]any{"timed_out": timedOut, "tasks": waits}, nil
 }
 
 func opTaskResubmit(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
