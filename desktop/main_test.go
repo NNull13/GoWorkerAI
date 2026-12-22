@@ -842,11 +842,54 @@ assert.deepEqual(seg.bars.map((b) => [b.step, b.outcome, (b.end - b.start) / 600
 ]);
 assert.deepEqual(seg.marks.map((m) => [m.kind, m.step]), [["approval", 2], ["handoff", 3]]);
 
-// Quota pause keeps one bar from the start of the interrupted work; a failed check then a repair shows both.
+// A quota pause splits the interrupted work into a running bar and a paused bar; a failed check then a repair shows both.
 const t2 = {id: "t_2", workflow: "fix", status: "paused", step: 0, inputs: {}};
 const paused = logic.timelineSegments(t2, [ev(1, 0, "running", 0), ev(2, 5, "paused", 0)], workflows, now);
-assert.deepEqual(paused.bars.map((b) => [b.outcome, (b.end - b.start) / 60000, b.ongoing]), [["paused", 60, true]]);
+assert.deepEqual(paused.bars.map((b) => [b.outcome, (b.end - b.start) / 60000, b.ongoing]), [["running", 5, false], ["paused", 55, true]]);
 assert.deepEqual(paused.marks.map((m) => m.kind), ["quota"]);
+// A pause in the middle of a step paints running, paused, running, then done; the wait between ready and running is not painted.
+const tp = {id: "t_p", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
+const pausedFlow = logic.timelineSegments(tp, [
+  ev(1, -300, "running", 0), ev(2, -290, "paused", 0), ev(3, -10, "ready", 0), ev(4, -9, "running", 0), ev(5, -5, "step_completed", 0),
+  ev(6, -5, "running", 1), ev(7, -4, "waiting", 1), ev(8, -3, "ready", 1), ev(9, -3, "running", 1), ev(10, -1, "step_completed", 1),
+], workflows, now);
+assert.deepEqual(pausedFlow.bars.map((b) => [b.step, b.outcome, (b.end - b.start) / 60000]), [
+  [0, "running", 10], [0, "paused", 280], [0, "done", 4], [1, "running", 1], [1, "done", 2],
+]);
+// A repeated pause keeps its start; a pause during an approval wait keeps the waiting bar; a pause with no known start paints nothing.
+const rep = logic.timelineSegments(tp, [ev(1, -300, "paused", 0), {...ev(2, -200, "paused", 0), data: {reason: "login_required"}}, ev(3, -10, "ready", 0)], workflows, now);
+assert.deepEqual(rep.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["paused", 290]]);
+const waitPause = logic.timelineSegments(tp, [ev(1, -60, "awaiting_approval", 2), ev(2, -30, "paused", 2), ev(3, -10, "ready", 2)], workflows, now);
+assert.deepEqual(waitPause.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["waiting", 30], ["paused", 20]]);
+assert.deepEqual(logic.timelineSegments(tp, [{seq: 1, at: "0001-01-01T00:00:00Z", kind: "paused", step: 0}, ev(2, -10, "ready", 0)], workflows, now).bars, []);
+// A pause during a repair keeps the repair bar, and the work resumed after it is kept too.
+const repairPause = logic.timelineSegments(tp, [ev(1, -60, "fix_attempt_started", 0), ev(2, -50, "paused", 0), ev(3, -20, "ready", 0), ev(4, -19, "running", 0), ev(5, -10, "fix_attempt_completed", 0)], workflows, now);
+assert.deepEqual(repairPause.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["repair", 10], ["paused", 30], ["running", 9]]);
+// A quota pause reported after an operator pause already open still gets its marker.
+const lateQuota = logic.timelineSegments(tp, [{...ev(1, -300, "paused", 0), data: {reason: "login_required"}}, {...ev(2, -200, "paused", 0), data: {reason: "provider_limit"}}], workflows, now);
+assert.deepEqual(lateQuota.marks.map((m) => [m.kind, m.time]), [["quota", Date.parse(at(-200))]]);
+// A pause that is still open after a running segment ends at now, ongoing.
+const stillPaused = logic.timelineSegments({...tp, status: "paused"}, [ev(1, -20, "running", 0), ev(2, -10, "paused", 0)], workflows, now);
+assert.deepEqual(stillPaused.bars.map((b) => [b.outcome, (b.end - b.start) / 60000, b.ongoing]), [["running", 10, false], ["paused", 70, true]]);
+// A ready gap with no running event is not painted into the done bar.
+assert.deepEqual(logic.timelineSegments(tp, [ev(1, -10, "ready", 0), ev(2, -5, "step_completed", 0)], workflows, now).bars, []);
+// After running then paused then ready, a step_completed with no running event paints no done bar over the gap.
+const gap = [ev(1, -300, "running", 0), ev(2, -290, "paused", 0), ev(3, -10, "ready", 0), ev(4, -5, "step_completed", 0)];
+assert.deepEqual(logic.timelineSegments(tp, gap, workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 280]]);
+// With a recorded duration the fallback start is clamped to the end of the last bar, so bars never overlap.
+const gapLong = {...tp, steps: [{step: 0, duration_ms: 600 * 60000}]};
+assert.deepEqual(logic.timelineSegments(gapLong, gap, workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 280], ["done", 5]]);
+const gapShort = {...tp, steps: [{step: 0, duration_ms: 3 * 60000}]};
+assert.deepEqual(logic.timelineSegments(gapShort, gap, workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 280], ["done", 3]]);
+// A repeated quota pause keeps one marker.
+assert.deepEqual(logic.timelineSegments(tp, [ev(1, -300, "paused", 0), ev(2, -200, "paused", 0), ev(3, -10, "ready", 0)], workflows, now).marks.map((m) => m.kind), ["quota"]);
+// A task that fails or is cancelled while paused keeps the pause painted as paused.
+for (const kind of ["failed", "cancelled", "interrupted"]) {
+  assert.deepEqual(logic.timelineSegments(tp, [ev(1, -30, "running", 0), ev(2, -20, "paused", 0), ev(3, -5, kind, 0)], workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 15]]);
+}
+// A pause that crosses the window edge is split and clipped on its own bar only.
+const edge = logic.buildTimeline({tasks: [tp], workflows, nowMs: now, windowMs: 3600000, eventsByTask: new Map([["t_p", [ev(1, -300, "running", 0), ev(2, -290, "paused", 0), ev(3, 30, "ready", 0), ev(4, 31, "running", 0), ev(5, 55, "step_completed", 0)]]])});
+assert.deepEqual(edge.lanes.flatMap((l) => l.bars).map((b) => [b.outcome, (b.end - b.start) / 60000, Boolean(b.clipped)]), [["paused", 30, true], ["done", 24, false]]);
 const t3 = {id: "t_3", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
 const repaired = logic.timelineSegments(t3, [
   ev(1, 0, "running", 0), ev(2, 5, "check_failed", 1), ev(3, 5, "fix_attempt_started", 0), ev(4, 9, "fix_attempt_completed", 0), ev(5, 10, "succeeded", 4),
@@ -894,6 +937,7 @@ const unknownStart = [zero, ev(2, -5, "step_completed", 0), ev(3, -2, "step_comp
 assert.deepEqual(logic.timelineSegments(t10, unknownStart, workflows, now).bars.map((b) => [b.step, (b.end - b.start) / 60000]), [[1, 3]]);
 assert.deepEqual(logic.timelineSegments(t9, unknownStart, workflows, now).bars.map((b) => [b.step, (b.end - b.start) / 60000]), [[0, 10], [1, 3]]);
 assert.equal(logic.timelineSegments(t10, [ev(1, -5, "step_completed", 0)], workflows, now).bars.length, 0);
+assert.deepEqual(logic.timelineSegments(t9, [ev(1, -5, "step_completed", 0)], workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["done", 10]]);
 // A bar that began before the window is cut at its left edge and says so.
 const wide = logic.buildTimeline({tasks: [t10], workflows, members: [], nowMs: now, windowMs: 3600000, eventsByTask: new Map([["t_10", [ev(1, -30, "running", 0), ev(2, 30, "step_completed", 0)]]])});
 assert.deepEqual(wide.lanes[0].bars.map((b) => [b.start === wide.start, b.clipped, (b.end - b.start) / 60000]), [[true, true, 30]]);

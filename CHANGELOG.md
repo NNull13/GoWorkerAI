@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The Cockpit timeline paints each task bar by state over time, so a task that paused shows running, paused, and done segments instead of one bar in its final state. A step whose start the feed never showed draws no done bar unless its duration was recorded.
 - Added runtime rails: `budgets.tokens_per_day` and `budgets.tasks_per_day` now hold new tasks in the queue and pause running ones (reason `budget`) until the next day; each level's limit counts its own work. A submission whose declared paths the rails deny is refused with `RAIL_BLOCKED`. `goworker autonomy pause` and `resume` stop and restore automatic approvals, coordinator wakes, and trigger admissions, and the inbox shows the pause. Approvals now carry a stable code for each reason. State directories from earlier builds must be recreated.
 - The desktop Cockpit shows why work did or did not ask for you: a card of what started recently (you, triggers, coordinators), an autonomy log of automatic decisions with their facts in words, reasons on each approval that needs you, and an **Autonomy paused** chip in the header.
 - The desktop app shows system notifications for requested approvals, failed or interrupted tasks, paused tasks, and finished coordinator tasks, opens the task when one is clicked, has a switch for each kind in Settings, and on macOS counts the inbox items on the Dock badge. On macOS notifications need an application bundle; see the [desktop guide](desktop/README.md#notifications).

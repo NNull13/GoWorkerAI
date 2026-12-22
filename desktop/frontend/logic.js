@@ -1967,9 +1967,14 @@
     return Number.isFinite(time) && time >= EARLIEST_EVENT_MS ? time : null;
   }
 
+  const segmentOutcomes = { run: "running", wait: "waiting", pause: "paused", repair: "repair" };
+
   // timelineSegments turns one task's events into bars (step runs) and markers.
   // There is no step_started event, so a step starts when the previous boundary
-  // (running, step_completed, approval decision, fix attempt) happened.
+  // (running, step_completed, approval decision, fix attempt) happened. A pause, or a queued,
+  // ready, or waiting state, closes the open segment, so a step is painted as its segments by
+  // state: running, paused, running, then done. The queued, ready, and waiting gaps themselves
+  // are not painted: the legend has no color for them.
   function timelineSegments(task, events, workflows, nowMs) {
     const bars = [];
     const marks = [];
@@ -1980,12 +1985,18 @@
     const startOf = (end) => {
       if (open.start !== null) return open.start;
       const duration = (task.steps ?? []).find((row) => row.step === open.step)?.duration_ms;
-      return Number.isFinite(duration) && duration > 0 ? end - duration : null;
+      if (!Number.isFinite(duration) || duration <= 0) return null;
+      // The fallback never reaches back over a bar already drawn for this task.
+      return Math.max(end - duration, bars.length ? bars[bars.length - 1].end : -Infinity);
     };
     const push = (end, outcome, ongoing = false) => {
       const start = open ? startOf(end) : null;
       if (start !== null && end >= start) bars.push({ taskId: task.id, step: open.step, start, end, outcome, ongoing });
       open = null;
+    };
+    // A segment that another state interrupts keeps the color of what it was.
+    const interrupt = (end) => {
+      if (open) push(end, segmentOutcomes[open.kind]);
     };
     const mark = (kind, time, step) => marks.push({ taskId: task.id, kind, time, step });
     for (const event of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
@@ -2001,7 +2012,7 @@
           break;
         }
         case "step_completed": {
-          if (!open || open.kind !== "run") open = { start: bars.length ? bars[bars.length - 1].end : null, step, kind: "run" };
+          if (!open || open.kind !== "run") open = { start: null, step, kind: "run" };
           open.step = step;
           push(time, "done");
           const next = steps[step + 1];
@@ -2017,10 +2028,19 @@
         case "approval_cancelled": case "approval_superseded": case "approval_changes_requested":
           if (open?.kind === "wait") push(time, "waiting");
           break;
+        case "queued": case "ready": case "waiting":
+          interrupt(time);
+          break;
         case "paused":
-          if (open) open.kind = "pause";
-          else open = { start: time, step, kind: "pause" };
-          if (!operatorPauses.has(event.data?.reason)) mark("quota", time, step);
+          // A repeat of the pause already open keeps its start and adds at most one marker.
+          if (open?.kind !== "pause") {
+            interrupt(time);
+            open = { start: time, step, kind: "pause", marked: false };
+          }
+          if (!open.marked && !operatorPauses.has(event.data?.reason)) {
+            mark("quota", time, step);
+            open.marked = true;
+          }
           break;
         case "check_failed":
           push(time, "failed");
@@ -2030,14 +2050,15 @@
           open = { start: time, step, kind: "repair" };
           break;
         case "fix_attempt_completed":
-          if (open?.kind === "repair") push(time, "repair");
+          // A repair resumed after a pause is open as a running segment.
+          interrupt(time);
           open = { start: time, step: step + 1, kind: "run" };
           break;
         case "failed": case "interrupted":
-          push(time, "failed");
+          push(time, open?.kind === "pause" ? "paused" : "failed");
           break;
         case "cancelled":
-          push(time, "cancelled");
+          push(time, open?.kind === "pause" ? "paused" : "cancelled");
           break;
         case "succeeded":
           open = null;
