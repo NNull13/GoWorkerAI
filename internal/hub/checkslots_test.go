@@ -1,9 +1,12 @@
 package hub
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +23,7 @@ import (
 type gatedCheck struct {
 	started chan struct{}
 	release chan struct{}
+	exit    int
 }
 
 func (g gatedCheck) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
@@ -29,15 +33,15 @@ func (g gatedCheck) Run(ctx context.Context, step agents.Step, sink func(agents.
 	case <-ctx.Done():
 		return agents.Result{}, context.Cause(ctx)
 	}
-	return fake.New(fake.Config{Message: "tests passed"}).Run(ctx, step, sink)
+	return fake.New(fake.Config{Message: "tests passed", ExitCode: g.exit}).Run(ctx, step, sink)
 }
 
-func gatedHub(t *testing.T, checkParallel string) (*Hub, storage.Store, gatedCheck) {
+func gatedHub(t *testing.T, checkParallel string, exit int, clock *testClock) (*Hub, storage.Store, gatedCheck) {
 	t.Helper()
 	db := openTestStore(t)
-	gate := gatedCheck{started: make(chan struct{}, 4), release: make(chan struct{}, 4)}
+	gate := gatedCheck{started: make(chan struct{}, 4), release: make(chan struct{}, 4), exit: exit}
 	h := New(Deps{
-		Store: db, Workspace: stubWorkspace{diff: []byte("changed")}, StateDir: t.TempDir(), Specs: testAdapters(),
+		Store: db, Workspace: stubWorkspace{diff: []byte("changed")}, StateDir: t.TempDir(), Specs: testAdapters(), Now: clock.Now,
 		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
 			switch name {
 			case agents.Fake:
@@ -80,19 +84,48 @@ func queuedChecks(t *testing.T, db storage.Reader, ids []string) int {
 	return total
 }
 
+// checkTimings reads duration_ms and queued_ms of each task's event of the
+// given kind, in the order of ids.
+func checkTimings(t *testing.T, db storage.Reader, kind tasks.EventKind, ids []string) []checkTiming {
+	t.Helper()
+	var timings []checkTiming
+	for _, id := range ids {
+		events, err := db.Events(t.Context(), id, kind)
+		if err != nil || len(events) != 1 {
+			t.Fatalf("%s events = %d, %v, want 1", kind, len(events), err)
+		}
+		var timing checkTiming
+		if err = json.Unmarshal(events[0].Data, &timing); err != nil {
+			t.Fatal(err)
+		}
+		timings = append(timings, timing)
+	}
+	return timings
+}
+
 func TestCheckWaitsForProjectSlot(t *testing.T) {
+	const (
+		firstRun  = 25 * time.Millisecond
+		secondRun = 30 * time.Millisecond
+	)
 	tests := []struct {
 		name          string
 		checkParallel string
+		exit          int
 		wantQueued    int
+		status        tasks.Status
+		kind          tasks.EventKind
+		want          []checkTiming
 	}{
-		{"default of one", "", 1},
-		{"explicit one", `,"max_parallel":1`, 1},
-		{"two at once", `,"max_parallel":2`, 0},
+		{"default of one", "", 0, 1, tasks.AwaitingApproval, tasks.CheckPassed, []checkTiming{{DurationMS: 25}, {DurationMS: 30, QueuedMS: 25}}},
+		{"explicit one", `,"max_parallel":1`, 0, 1, tasks.AwaitingApproval, tasks.CheckPassed, []checkTiming{{DurationMS: 25}, {DurationMS: 30, QueuedMS: 25}}},
+		{"two at once", `,"max_parallel":2`, 0, 0, tasks.AwaitingApproval, tasks.CheckPassed, []checkTiming{{DurationMS: 25}, {DurationMS: 25}}},
+		{"failed checks", "", 1, 1, tasks.Failed, tasks.CheckFailed, []checkTiming{{DurationMS: 25}, {DurationMS: 30, QueuedMS: 25}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h, db, gate := gatedHub(t, tt.checkParallel)
+			clock := &testClock{now: time.Unix(1000, 0)}
+			h, db, gate := gatedHub(t, tt.checkParallel, tt.exit, clock)
 			var ids []string
 			for range 2 {
 				task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
@@ -104,6 +137,7 @@ func TestCheckWaitsForProjectSlot(t *testing.T) {
 			receive(t, gate.started, "the first check")
 			if tt.wantQueued == 0 {
 				receive(t, gate.started, "the second check")
+				clock.Advance(firstRun)
 				gate.release <- struct{}{}
 			} else {
 				// The event is written before the wait begins. Once it exists the
@@ -118,19 +152,26 @@ func TestCheckWaitsForProjectSlot(t *testing.T) {
 					t.Fatal("second check started while the first held the only slot")
 				default:
 				}
+				clock.Advance(firstRun)
 				gate.release <- struct{}{}
 				receive(t, gate.started, "the second check after the first finished")
+				clock.Advance(secondRun)
 			}
 			gate.release <- struct{}{}
 			for _, id := range ids {
-				task := waitForStatus(t, db, id, tasks.AwaitingApproval)
+				task := waitForStatus(t, db, id, tt.status)
 				failed, err := db.Events(t.Context(), task.ID, tasks.CheckFailed)
-				if err != nil || len(failed) != 0 {
+				if tt.exit == 0 && (err != nil || len(failed) != 0) {
 					t.Fatalf("check_failed events = %d, %v: waiting must not fail the check", len(failed), err)
 				}
 			}
 			if got := queuedChecks(t, db, ids); got != tt.wantQueued {
 				t.Fatalf("check_queued events = %d, want %d", got, tt.wantQueued)
+			}
+			got := checkTimings(t, db, tt.kind, ids)
+			slices.SortFunc(got, func(a, b checkTiming) int { return cmp.Compare(a.DurationMS, b.DurationMS) })
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("check timings = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

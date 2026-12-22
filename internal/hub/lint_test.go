@@ -1,12 +1,14 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
@@ -31,8 +33,12 @@ func TestCheckLint(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			db := openTestStore(t)
 			var lintRuns atomic.Int32
+			// Every reading of the clock moves it 10 ms, so a check that reads it
+			// before and after running has a positive duration without sleeping.
+			var ticks atomic.Int64
 			h := New(Deps{
 				Store: db, Workspace: stubWorkspace{diff: []byte("changed")}, StateDir: t.TempDir(), Specs: testAdapters(),
+				Now: func() time.Time { return time.Unix(1000, 0).Add(time.Duration(ticks.Add(1)) * 10 * time.Millisecond) },
 				NewAgent: func(name string, options agents.Options) (agents.Agent, error) {
 					switch {
 					case name == agents.Fake:
@@ -69,12 +75,80 @@ func TestCheckLint(t *testing.T) {
 				if err := json.Unmarshal(event.Data, &failure); err != nil {
 					t.Fatal(err)
 				}
+				if failure.DurationMS <= 0 || failure.QueuedMS != 0 {
+					t.Fatalf("check timing = %d ms run, %d ms queued, want a run time and no wait", failure.DurationMS, failure.QueuedMS)
+				}
 				if tt.checkExit == 0 && (failure.ScopeResult != scopeIn || !strings.Contains(failure.Output, "lint output")) {
 					t.Fatalf("lint failure = %+v, want in-scope lint output", failure)
 				}
 			}
 			if tt.status == tasks.Failed && tt.checkExit == 0 && !strings.Contains(task.Reason, "lint output") {
 				t.Fatalf("failed reason = %q, want the lint output", task.Reason)
+			}
+		})
+	}
+}
+
+// tickingAgent moves the clock by a fixed step each time it runs, so a check
+// has an exact duration without sleeping.
+type tickingAgent struct {
+	agents.Agent
+	clock *testClock
+	step  time.Duration
+}
+
+func (a tickingAgent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+	a.clock.Advance(a.step)
+	return a.Agent.Run(ctx, step, sink)
+}
+
+func TestCheckDurationIncludesLint(t *testing.T) {
+	tests := []struct {
+		name     string
+		lint     bool
+		lintExit int
+		status   tasks.Status
+		kind     tasks.EventKind
+		want     int64
+	}{
+		{"check command only", false, 0, tasks.AwaitingApproval, tasks.CheckPassed, 20},
+		{"check command and lint", true, 0, tasks.AwaitingApproval, tasks.CheckPassed, 27},
+		{"failed lint", true, 1, tasks.Failed, tasks.CheckFailed, 27},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openTestStore(t)
+			clock := &testClock{now: time.Unix(1000, 0)}
+			h := New(Deps{
+				Store: db, Workspace: stubWorkspace{diff: []byte("changed")}, StateDir: t.TempDir(), Specs: testAdapters(), Now: clock.Now,
+				NewAgent: func(name string, options agents.Options) (agents.Agent, error) {
+					switch {
+					case name == agents.Fake:
+						return fake.New(fake.Config{Message: "implemented"}), nil
+					case name == checkAdapter && slices.Equal(options.Argv, []string{"golangci-lint", "run"}):
+						return tickingAgent{fake.New(fake.Config{Message: "lint output", ExitCode: tt.lintExit}), clock, 7 * time.Millisecond}, nil
+					case name == checkAdapter:
+						return tickingAgent{fake.New(fake.Config{Message: "tests output"}), clock, 20 * time.Millisecond}, nil
+					}
+					return nil, fmt.Errorf("unexpected agent %q", name)
+				},
+			})
+			startHub(t, h)
+			cfg := runConfig
+			if tt.lint {
+				cfg = strings.Replace(cfg, `"check":{"argv":["fake-check"]}`, `"check":{"argv":["fake-check"],"lint":{"argv":["golangci-lint","run"]}}`, 1)
+			}
+			if _, err := h.Publish(t.Context(), []byte(cfg), "none", false); err != nil {
+				t.Fatal(err)
+			}
+			task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitForStatus(t, db, task.ID, tt.status)
+			got := checkTimings(t, db, tt.kind, []string{task.ID})
+			if want := []checkTiming{{DurationMS: tt.want}}; !slices.Equal(got, want) {
+				t.Fatalf("check timings = %+v, want %+v", got, want)
 			}
 		})
 	}

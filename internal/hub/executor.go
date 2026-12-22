@@ -115,7 +115,11 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	}
 	defer members.release()
 	var models modelRun
+	// checked is the timing of the check run by the latest runStep, zero for any
+	// other step.
+	var checked checkTiming
 	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, string, error) {
+		checked = checkTiming{}
 		member := step.Profile
 		if step.Kind == workflows.StepAgent && step.Role != "" {
 			held, err := members.hold(ctx, step, index)
@@ -165,6 +169,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 				}
 			}
 			data, err := h.executeStep(ctx, cfg, project, task, step, workspace, artifacts, base, evidence.latest, &stream, fixAttempt, failure, feedback)
+			checked = stream.check
 			if step.Kind != workflows.StepAgent || !errors.Is(err, agents.ErrQuota) || errors.Is(err, agents.ErrUncertain) {
 				return data, stream.reviseSession, err
 			}
@@ -217,6 +222,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			if !errors.As(err, &failed) {
 				break
 			}
+			failed.checkTiming = checked
 			retry := attempt <= fixStep.MaxFixAttempts
 			if retry {
 				// Keep the failed check's snapshot before the agent can change it.
@@ -267,7 +273,8 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		if step.Kind == workflows.StepCheck {
 			passed := struct {
 				Step string `json:"step"`
-			}{step.ID}
+				checkTiming
+			}{step.ID, checked}
 			if err := h.recordStepObservation(ctx, task, tasks.CheckPassed, index, passed); err != nil {
 				return executionFailure(err), err
 			}
@@ -313,8 +320,16 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	return tasks.Succeeded, nil
 }
 
+// checkTiming is how long a check took: the check command plus check.lint, and
+// the wait for a check slot when there was one.
+type checkTiming struct {
+	DurationMS int64 `json:"duration_ms"`
+	QueuedMS   int64 `json:"queued_ms,omitempty"`
+}
+
 type checkFailure struct {
 	workflows.StepEvidence
+	checkTiming
 	ExitCode    int                          `json:"exit_code"`
 	Failures    []workflows.CheckTestFailure `json:"failures,omitempty"`
 	ScopeResult string                       `json:"scope_result"`
@@ -488,12 +503,15 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	default:
 		return workflows.StepEvidence{}, fmt.Errorf("unsupported step type %q", step.Kind)
 	}
+	var checkStart time.Time
 	if step.Kind == workflows.StepCheck {
-		release, err := h.holdCheckSlot(ctx, task, project, step, stream.index)
+		release, queued, err := h.holdCheckSlot(ctx, task, project, step, stream.index)
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
 		defer release()
+		stream.check = checkTiming{QueuedMS: queued.Milliseconds()}
+		checkStart = h.now()
 	}
 	agent, err := h.newAgent(name, opts)
 	if err != nil {
@@ -541,6 +559,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		data = workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}
 		if result.ExitCode != 0 {
 			if step.Kind == workflows.StepCheck {
+				stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
 				data.Output = process.Clip(data.Output, process.OutputLimit)
 				return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
 			}
@@ -613,13 +632,18 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		agentStep.Prompt, agentStep.Session = continuationPrompt, session
 		agentStep.LogPath = freshLogPath(stepArtifacts, step.ID)
 	}
-	if step.Kind == workflows.StepCheck && len(project.Lint.Argv) > 0 {
-		if err := h.runLint(ctx, stream, project.Lint, step.ID, stepArtifacts, workspace); err != nil {
+	if step.Kind == workflows.StepCheck {
+		var lintErr error
+		if len(project.Lint.Argv) > 0 {
+			lintErr = h.runLint(ctx, stream, project.Lint, step.ID, stepArtifacts, workspace)
+		}
+		stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
+		if lintErr != nil {
 			var failed *checkFailure
-			if errors.As(err, &failed) {
-				return workflows.StepEvidence{}, err
+			if errors.As(lintErr, &failed) {
+				return workflows.StepEvidence{}, lintErr
 			}
-			return workflows.StepEvidence{}, fmt.Errorf("step %s: lint: %w", step.ID, err)
+			return workflows.StepEvidence{}, fmt.Errorf("step %s: lint: %w", step.ID, lintErr)
 		}
 	}
 	if err := h.captureStepEvidence(ctx, workspace, artifacts, base, &data); err != nil {
