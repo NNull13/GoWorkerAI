@@ -21,14 +21,14 @@ Each agent attempt gets its own bearer token, accepted only on the `/agent/v1/` 
 
 ## Git writes
 
-The daemon writes only to local repositories and has no push operation. It creates `goworker/` branches, and it moves another branch only to [deliver work](CONFIGURATION.md#delivery-into-a-branch), never a protected one. A delivery runs the project check on the merged work with your user's permissions, as every check step does. Git hooks of the project do not run when the daemon moves a branch or fast-forwards your checkout. A `post-checkout` hook still runs when it creates a worktree, with the same allowlisted environment as agents.
+The daemon writes only to local repositories and has no push operation. It creates `goworker/` branches, and it moves another branch only to [deliver work](CONFIGURATION.md#delivery-into-a-branch), and a protected one only when the request repeats its name, which the hub never does on its own. A delivery runs the project check on the merged work with your user's permissions, as every check step does. Git hooks of the project do not run when the daemon moves a branch or fast-forwards your checkout. A `post-checkout` hook still runs when it creates a worktree, with the same allowlisted environment as agents.
 
 ## Residual risk
 
 The operator token stops a process from performing operator actions just because it can reach the socket. It is not a boundary between processes of the same OS user:
 
 - The socket and token file live in the state directory, and `GOWORKER_SOCKET` reveals its location. A process of the same user that can read files there, such as an agent with a shell on a profile with `isolation: none` and unrestricted file access, can read `operator.token` and act as the operator.
-- Withholding `GOWORKER_STATE_DIR` does not hide the default location. When the daemon uses the default state directory, an agent with a shell and `isolation: none` can run the ordinary CLI, such as `goworker approve`, and the CLI loads the token from that directory on its own, exactly as it does for the operator.
+- Withholding `GOWORKER_STATE_DIR` does not hide the default location. When the daemon uses the default state directory, an agent with a shell and `isolation: none` can run the ordinary CLI, such as `goworker approve`, and the CLI loads the token from that directory on its own, exactly as it does for the operator. The same holds for the confirmation of a protected branch: the daemon checks that the request names the branch, not that a person typed it.
 - The audit records task transitions and gate decisions, not an authenticated identity for each decision.
 
 Real isolation needs a sandbox that denies agents access to the state directory, or agents that run as a different OS user. The daemon does not provide either today: `isolation` supports only `none`. Keep profiles that can run arbitrary commands to trusted, supervised work, and keep coordinator profiles at `access: read_only`.

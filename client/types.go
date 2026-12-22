@@ -175,9 +175,15 @@ const (
 type Integration struct {
 	State string `json:"state,omitempty"`
 	// Into is the target branch. While pending it is the one a delivery uses
-	// by default, empty if there is none it may use.
-	Into   string `json:"into,omitempty"`
-	Method string `json:"method,omitempty"` // merge or squash
+	// by default, empty if there is none.
+	Into string `json:"into,omitempty"`
+	// Protected says that Into is a protected branch, which a person must
+	// confirm by name. Once delivered, it says that a person did.
+	Protected bool `json:"protected,omitempty"`
+	// Untested says that Into is protected and the project has no check, so
+	// nothing tests the work.
+	Untested bool   `json:"untested,omitempty"`
+	Method   string `json:"method,omitempty"` // merge or squash
 	// Commit is the commit that brought the work into the branch, or the tip
 	// of a branch that already had it.
 	Commit string `json:"commit,omitempty"`
@@ -204,6 +210,9 @@ type DeliverTaskRequest struct {
 	// DryRun merges without running the check, moving a branch or recording
 	// anything.
 	DryRun bool `json:"dry_run,omitempty"`
+	// ConfirmProtected repeats the name of the target branch when it is
+	// protected. Set it only when a person confirmed that branch.
+	ConfirmProtected string `json:"confirm_protected,omitempty"`
 }
 
 // Event records a daemon action in global sequence order.

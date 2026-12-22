@@ -293,7 +293,7 @@ func TestDeliverRoute(t *testing.T) {
 		status   int
 		want     string
 	}{
-		{"t_1", `{"into":"develop"}`, http.StatusOK, `"state":"delivered"`},
+		{"t_1", `{"into":"main","confirm_protected":"main"}`, http.StatusOK, `"state":"delivered"`},
 		{"t_conflict", `{"into":"develop"}`, http.StatusConflict, "DELIVERY_FAILED"},
 		{"t_1", `{"push":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
 	} {
@@ -303,8 +303,8 @@ func TestDeliverRoute(t *testing.T) {
 			t.Errorf("deliver %s %s = %d %s, want %d %s", tt.id, tt.body, w.Code, w.Body, tt.status, tt.want)
 		}
 	}
-	if !rec.has("POST /tasks/t_1/deliver") {
-		t.Errorf("requests = %v", rec.reqs)
+	if body := rec.body["POST /tasks/t_1/deliver"]; !strings.Contains(body, `"confirm_protected":"main"`) {
+		t.Errorf("forwarded body = %s, want the confirmation", body)
 	}
 }
 

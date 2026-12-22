@@ -38,7 +38,7 @@ Errors returned by the endpoint handlers have `code` and `message` fields. An un
 | `AUTHORITY_CONFIRMATION` | 409 | 4 | The new configuration changes execution authority and requires confirmation; the response includes a `changes` array of affected authority entries and, when the publication would hold unfinished tasks for a repin, a `stops` array of their IDs. |
 | `TRIGGER_PAUSED` | 409 | 4 | The trigger is paused. |
 | `AUTONOMY_PAUSED` | 409 | 4 | Autonomy is paused, so a manual trigger request is refused. Send it again after the resume. |
-| `RAIL_BLOCKED` | 409 | 4 | The rails refuse to admit the task ([admission rails](CONFIGURATION.md#admission-rails)) or protect the branch a delivery names. |
+| `RAIL_BLOCKED` | 409 | 4 | The rails refuse to admit the task ([admission rails](CONFIGURATION.md#admission-rails)) or protect the target of a delivery that does not [confirm it](#deliver). |
 | `DELIVERY_FAILED` | 409 | 4 | The work could not go into the branch, which was left as it was. The message says why. |
 | `TRIGGER_LIMIT` | 429 | 4 | A trigger admission limit was reached. Retry the same request ID later. |
 | `IDEMPOTENCY_CONFLICT` | 409 | 4 | The key already belongs to a different request. |
@@ -82,7 +82,7 @@ The approval `hash` is the SHA-256 digest of the serialized `subject` object. Th
 
 Task `delivery`, when present, contains `branch` and the full `commit` ID recorded when the branch was created. The branch is gone once the work was delivered into another one, unless it was kept.
 
-Task `integration`, only in `GET /tasks/{id}`, says where the work of a succeeded task stands on its way into a branch: `state` (`pending`, `running`, `delivered`, or `failed`), `into`, `method`, `commit`, `actor` (`operator` or `auto`), `keep_branch`, `reason`, `conflicts`, `log` (the check's log), and `at`. While `pending`, `into` is the branch a delivery uses by default, and is omitted when there is none or it is protected.
+Task `integration`, only in `GET /tasks/{id}`, says where the work of a succeeded task stands on its way into a branch: `state` (`pending`, `running`, `delivered`, or `failed`), `into`, `protected`, `untested`, `method`, `commit`, `actor` (`operator` or `auto`), `keep_branch`, `reason`, `conflicts`, `log` (the check's log), and `at`. While `pending`, `into` is the branch a delivery uses by default, and is omitted when there is none. `protected` is true when `into` is a protected branch: a delivery then needs `confirm_protected`, and a `delivered` one had it. `untested` is true when, in addition, the project has no check, so nothing tested the work.
 
 A task in `failed`, `cancelled`, or `interrupted` can be marked handled. Every task carries `handled` (`false` until then); a handled task also carries `handled_at` (UTC RFC 3339) and `handled_note`. Clients count only unhandled tasks of those statuses as open failures.
 
@@ -113,7 +113,7 @@ Event `seq` is a global sequence number. `task_id` is a string for task events a
 | `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | None | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). | Required | Implemented |
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. | Required | Implemented |
-| `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required | Implemented |
+| `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required | Implemented |
 | `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | Required | Implemented |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | None | Implemented |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required | Implemented |
@@ -157,9 +157,11 @@ Before each step, and before each continuation, fix attempt, and model fallback 
 
 ### Deliver
 
-`POST /tasks/{id}/deliver` follows the rules of [delivery into a branch](CONFIGURATION.md#delivery-into-a-branch) and answers with the task's `integration`. `method` is `merge` or `squash`. The request stays open while the project check runs, so give it no short timeout; closing it stops the delivery if the branch has not moved yet. It fails with `409 CONFLICT` when the task has no work to deliver or was delivered into another branch, `400 INPUT_INVALID` for a branch that does not exist or when no target is known, `409 RAIL_BLOCKED` for a protected branch, and `409 DELIVERY_FAILED` when the merge, the check, or the move fails. Only a `DELIVERY_FAILED` that is not a dry run is recorded.
+`POST /tasks/{id}/deliver` follows the rules of [delivery into a branch](CONFIGURATION.md#delivery-into-a-branch) and answers with the task's `integration`. `method` is `merge` or `squash`. The request stays open while the project check runs, so give it no short timeout; closing it stops the delivery if the branch has not moved yet. It fails with `409 CONFLICT` when the task has no work to deliver or was delivered into another branch, `400 INPUT_INVALID` for a branch that does not exist or when no target is known, `409 RAIL_BLOCKED` for a protected branch that is not confirmed, and `409 DELIVERY_FAILED` when the merge, the check, or the move fails. Only a `DELIVERY_FAILED` that is not a dry run is recorded.
 
-A delivery records `delivery_started`, `delivered`, and `delivery_failed` events whose `data` has the fields of `integration` except `state` and `at`, at most 4 KiB; conflicts beyond that are left out. `workspace_created` records the `branch` a task workspace started from.
+A protected target needs `confirm_protected` with the exact name of the target branch, such as `{"into":"main","confirm_protected":"main"}`. Send it only after a person confirmed that branch by name. Without it, or with another name, the answer is `RAIL_BLOCKED` and its message says how to confirm. A dry run needs no confirmation and answers with `protected` and `untested`, so a client can ask with the right words. A `confirm_protected` that names anything but the target of an unprotected delivery is `400 INPUT_INVALID`.
+
+A delivery records `delivery_started`, `delivered`, and `delivery_failed` events whose `data` has the fields of `integration` except `state` and `at`, at most 4 KiB; `protected: true` in `delivered` records that a person confirmed a protected branch; conflicts beyond that are left out. `workspace_created` records the `branch` a task workspace started from.
 
 ### Event feed
 

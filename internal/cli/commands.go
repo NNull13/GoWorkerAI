@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -292,6 +293,7 @@ func deliverTask(ctx context.Context, c *client.Client, args []string) error {
 	flags.StringVar(&req.Into, "into", "", "local branch that gets the work")
 	flags.BoolVar(&req.KeepBranch, "keep-branch", false, "keep the task branch")
 	flags.BoolVar(&req.DryRun, "dry-run", false, "only say whether the work merges")
+	flags.StringVar(&req.ConfirmProtected, "confirm-protected", "", "repeat the name of a protected target branch")
 	squash := flags.Bool("squash", false, "add the work as one commit")
 	merge := flags.Bool("merge", false, "add a merge commit")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || *squash && *merge {
@@ -304,6 +306,9 @@ func deliverTask(ctx context.Context, c *client.Client, args []string) error {
 		req.Method = workflows.IntegrateMerge
 	}
 	result, err := c.DeliverTask(ctx, args[0], req)
+	if req.ConfirmProtected == "" && errors.Is(err, &client.APIError{Code: "RAIL_BLOCKED"}) && promptIsTTY() {
+		result, err = deliverProtected(ctx, c, args[0], req)
+	}
 	if err != nil {
 		return err
 	}
@@ -311,6 +316,33 @@ func deliverTask(ctx context.Context, c *client.Client, args []string) error {
 		fmt.Fprintf(os.Stderr, "merges cleanly into %s; nothing was changed and the project check did not run\n", result.Into)
 	}
 	return printJSON(result)
+}
+
+// deliverProtected repeats a delivery that was refused because its target is
+// protected, once the work merges and the person at the terminal typed the
+// branch's name.
+func deliverProtected(ctx context.Context, c *client.Client, id string, req client.DeliverTaskRequest) (client.Integration, error) {
+	req.DryRun = true
+	plan, err := c.DeliverTask(ctx, id, req)
+	if err != nil || plan.State != client.IntegrationPending {
+		return plan, err
+	}
+	if !confirmProtected(id, plan) {
+		return client.Integration{}, ExitError{Code: 1, Message: "delivery not confirmed"}
+	}
+	req.DryRun, req.Into, req.ConfirmProtected = false, plan.Into, plan.Into
+	return c.DeliverTask(ctx, id, req)
+}
+
+// confirmProtected asks for the name of the protected branch that gets the work.
+func confirmProtected(id string, plan client.Integration) bool {
+	tested := "The project check must pass on the merged work first."
+	if plan.Untested {
+		tested = "The project has no check: nothing was tested."
+	}
+	fmt.Fprintf(promptOut, "%s is a protected branch. %s\nType the branch name to deliver task %s into it: ", plan.Into, tested, id)
+	answer, _ := bufio.NewReader(promptIn).ReadString('\n')
+	return strings.TrimSpace(answer) == plan.Into
 }
 
 func resubmit(ctx context.Context, c *client.Client, args []string) error {
@@ -545,7 +577,7 @@ func checkHash(approval client.Approval, given string) error {
 	return nil
 }
 
-// Test seams for the approve prompt.
+// Test seams for the approve and deliver prompts.
 var (
 	promptIn    io.Reader = os.Stdin
 	promptIsTTY           = stdinIsTerminal

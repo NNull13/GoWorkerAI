@@ -9,10 +9,13 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	gitws "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
 )
 
 func TestFailedDeliveryNeedsAPerson(t *testing.T) {
@@ -23,7 +26,10 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"agent":{"adapter":"fake"}},
+		"rails":{"git":{"protected_branches":["release"]}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"write","type":"agent","profile":"agent"}]}}}`
+	rev, err := db.Publish(ctx, "none", []byte(config), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +52,7 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 	if err := db.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.DeliveryFailed, Data: json.RawMessage(failure)}); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir(), Specs: manifest.Adapters{{Name: agents.Fake}}, Workspace: gitws.New()}), db, testOperatorToken)
 	get := func(path string, into any) {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
@@ -74,6 +80,8 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 	}{
 		{"no token", task.ID, "{}", "", http.StatusUnauthorized, "OPERATOR_TOKEN"},
 		{"unknown field", task.ID, `{"push":true}`, testOperatorToken, http.StatusBadRequest, "INVALID"},
+		{"unconfirmed protected branch", task.ID, `{"into":"release"}`, testOperatorToken, http.StatusConflict, "RAIL_BLOCKED"},
+		{"wrong confirmation", task.ID, `{"into":"release","confirm_protected":"main"}`, testOperatorToken, http.StatusConflict, "RAIL_BLOCKED"},
 		{"no work", empty.ID, "{}", testOperatorToken, http.StatusConflict, "CONFLICT"},
 		{"unknown task", "t_9999", "{}", testOperatorToken, http.StatusNotFound, "NOT_FOUND"},
 	} {

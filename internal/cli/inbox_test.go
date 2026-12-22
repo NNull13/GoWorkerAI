@@ -87,7 +87,7 @@ func exitCode(err error) int {
 	return ExitStatus(err)
 }
 
-// stubPrompt replaces the approve prompt seams until the test ends.
+// stubPrompt replaces the prompt seams until the test ends.
 func stubPrompt(t *testing.T, tty bool, in string, out io.Writer) {
 	t.Helper()
 	oldTTY, oldIn, oldOut := promptIsTTY, promptIn, promptOut

@@ -70,7 +70,8 @@ func (a ApprovalRails) MarshalJSON() ([]byte, error) {
 
 // GitRails bound what the hub may do with the repository.
 type GitRails struct {
-	// ProtectedBranches are never written automatically.
+	// ProtectedBranches are never written automatically. Only a person who
+	// confirms the branch by name delivers into one.
 	ProtectedBranches []string `json:"protected_branches,omitempty"`
 	// Integrate allows auto-approved work into the listed branches. Nil keeps
 	// the work on the task branch.

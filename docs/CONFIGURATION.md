@@ -640,24 +640,28 @@ rails:
 
 A task that succeeds leaves its work on the local branch `goworker/TASK`. A delivery brings that work into another local branch and then deletes the task branch. It starts in one of two ways:
 
-- **By hand**, with `goworker deliver TASK`, `POST /tasks/{id}/deliver`, or the desktop button. The target is `--into`, else the first branch of `git.integrate.into`, else the branch the task's workspace started from. A person may name any branch that is not protected.
+- **By hand**, with `goworker deliver TASK`, `POST /tasks/{id}/deliver`, or the desktop button. The target is `--into`, else the first branch of `git.integrate.into`, else the branch the task's workspace started from. A person may name any branch; a [protected one](#protected-branches) must be confirmed by name.
 - **Automatically**, when the task succeeds and both its pinned rails and the active ones have `git.integrate`. The target is the first branch that both rules list, and the check runs if either rule requires it. While [autonomy is paused](#autonomy-pause) nothing is delivered automatically, and a delivery that is running its check stops before it moves the branch. The hub does not catch up on resume; deliver those tasks by hand.
 
 A delivery merges first and touches the target last:
 
 1. It builds the merge commit without any checkout. `merge` keeps the task's commit as a parent; `squash` adds the work as one commit. The commit uses the project's Git identity and the task's summary as its subject.
-2. It runs the project check, then `check.lint`, on the merged work in a temporary worktree. With `git.integrate`, `require_check` decides whether it runs; without the rule, it runs when the project has a check. The check counts toward `check.max_parallel`.
+2. It runs the project check, then `check.lint`, on the merged work in a temporary worktree. With `git.integrate`, `require_check` decides whether it runs; without the rule, or into a protected branch, it runs when the project has a check. The check counts toward `check.max_parallel`.
 3. It moves the branch only if the branch is still where the merge started. If it moved meanwhile, the delivery merges and checks again, up to three times.
 
 These limits always hold:
 
-- A branch in `git.protected_branches`, pinned or active, is refused with `RAIL_BLOCKED`. No option skips this.
+- An automatic delivery never writes to a branch in `git.protected_branches`, pinned or active. No configuration allows it.
 - If the target is checked out in any worktree, that worktree must be clean, and it is updated with a fast-forward. Changed or untracked files make the delivery fail with the path. Nothing is stashed, reset, or overwritten.
 - Deliveries into one repository run one at a time.
 
 When a delivery fails, for example on a conflict or a failed check, the target and the task branch stay as they were and the task stays `succeeded`. The failure is recorded as `delivery_failed` with its reason and conflicting files, and the inbox lists it with the command to try again. `goworker handle TASK --note "..."` dismisses it. Repeating a finished delivery returns the recorded result. Work that the target already contains counts as delivered.
 
-`--dry-run` only says whether the work merges and the target can move. It does not run the check and records nothing. Deliveries need Git 2.38 or later.
+`--dry-run` only says whether the work merges and the target can move. It does not run the check, records nothing, and needs no confirmation. Deliveries need Git 2.38 or later.
+
+##### Protected branches
+
+A person may deliver into a protected branch by repeating its name. `goworker deliver TASK` asks for it on a terminal, once the work is known to merge; without a terminal it needs `--confirm-protected BRANCH`. The desktop dialog enables **Deliver** when the name matches, and the API takes `confirm_protected`. Without the exact name the delivery is refused with `RAIL_BLOCKED`. The project check then always runs, whatever `require_check` says; if the project has none, the confirmation says that nothing was tested. The limits above still hold, and the `delivered` event records `protected: true`.
 
 #### Daily budgets
 

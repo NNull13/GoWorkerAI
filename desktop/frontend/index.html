@@ -251,6 +251,13 @@
               </div>
               <div id="deliver-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="deliver-confirm-title" hidden>
                 <p id="deliver-confirm-title"></p>
+                <div id="deliver-protected" hidden>
+                  <p id="deliver-protected-text"></p>
+                  <div class="form-field">
+                    <label for="deliver-branch-name"><span data-i18n="deliver.branch_name">Branch name</span></label>
+                    <input id="deliver-branch-name" class="mono" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="deliver-protected-text">
+                  </div>
+                </div>
                 <div class="mission-confirm-actions">
                   <button type="button" id="deliver-confirm-yes" class="action-button action-primary" data-i18n="deliver.confirm">Deliver</button>
                   <button type="button" id="deliver-confirm-no" class="action-button" data-i18n="deliver.dismiss">Not now</button>

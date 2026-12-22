@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,8 @@ type deliverFixture struct {
 	root string
 	// check is the project check of a delivery; it returns the exit status.
 	check func(workspace string) int
+	// noCheck publishes the project without a check.
+	noCheck bool
 }
 
 func newDeliverFixture(t *testing.T, project, rails string) *deliverFixture {
@@ -56,9 +59,13 @@ func newDeliverFixture(t *testing.T, project, rails string) *deliverFixture {
 
 func (f *deliverFixture) publish(t *testing.T, project, rails string) {
 	t.Helper()
-	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","rails":{%s},"projects":{"repo":{"root":%q,"check":{"argv":["check"]}%s}},
+	check := `,"check":{"argv":["check"]}`
+	if f.noCheck {
+		check = ""
+	}
+	config := fmt.Sprintf(`{"apiVersion":"goworker/v1","rails":{%s},"projects":{"repo":{"root":%q%s%s}},
 		"profiles":{"agent":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":256}},"steps":[{"id":"write","type":"agent","profile":"agent"}]}}}`,
-		rails, f.root, project)
+		rails, f.root, check, project)
 	expect := "none"
 	if active, err := f.db.Active(t.Context()); err == nil {
 		expect = active.ID
@@ -267,6 +274,134 @@ func TestDeliver(t *testing.T) {
 	}
 }
 
+func TestDeliverIntoAProtectedBranch(t *testing.T) {
+	t.Parallel()
+	confirmed := client.DeliverTaskRequest{Into: "main", ConfirmProtected: "main"}
+	for _, tt := range []struct {
+		name, project, rails string
+		noCheck              bool
+		checkExit            int
+		// dirty checks main out with an untracked file.
+		dirty bool
+		req   client.DeliverTaskRequest
+		auto  bool
+		// kind and wantErr describe the failure; without one main has the work.
+		kind    ErrorKind
+		wantErr string
+		checks  int
+	}{
+		{name: "unconfirmed", req: client.DeliverTaskRequest{Into: "main"}, kind: RailBlocked, wantErr: "--confirm-protected"},
+		{name: "unconfirmed without a check", noCheck: true, req: client.DeliverTaskRequest{Into: "main"}, kind: RailBlocked, wantErr: "nothing was tested"},
+		{name: "unconfirmed default target", project: `,"base_branch":"main"`, kind: RailBlocked, wantErr: "main is protected"},
+		{name: "wrong name", req: client.DeliverTaskRequest{Into: "main", ConfirmProtected: "develop"}, kind: RailBlocked, wantErr: "main is protected"},
+		{name: "right name in other case", req: client.DeliverTaskRequest{Into: "main", ConfirmProtected: "Main"}, kind: RailBlocked, wantErr: "main is protected"},
+		{name: "name of a branch that is not the target", req: client.DeliverTaskRequest{ConfirmProtected: "main"}, kind: InputInvalid, wantErr: "the target is develop"},
+		{name: "right name", req: confirmed, checks: 1},
+		{name: "right name of the default target", project: `,"base_branch":"main"`, req: client.DeliverTaskRequest{ConfirmProtected: "main"}, checks: 1},
+		{name: "check forced", rails: `"git":{"integrate":{"into":["release"],"require_check":false}}`, req: confirmed, checks: 1},
+		{name: "forced check fails", rails: `"git":{"integrate":{"into":["release"],"require_check":false}}`, checkExit: 1, req: confirmed,
+			kind: DeliveryFailed, wantErr: "check failed", checks: 1},
+		{name: "no check", noCheck: true, req: confirmed},
+		{name: "dirty checkout", dirty: true, req: confirmed, kind: DeliveryFailed, wantErr: "uncommitted changes"},
+		{name: "automatic with a confirmation", auto: true, req: confirmed, kind: DeliveryFailed, wantErr: "main is protected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDeliverFixture(t, tt.project, tt.rails)
+			if tt.noCheck {
+				f.noCheck = true
+				f.publish(t, tt.project, tt.rails)
+			}
+			checks := 0
+			f.check = func(string) int {
+				checks++
+				return tt.checkExit
+			}
+			recoveryGit(t, f.root, "branch", "release")
+			startHub(t, f.Hub)
+			// The rule of a case must not deliver on its own.
+			if err := f.PauseAutonomy(t.Context(), "only by hand"); err != nil {
+				t.Fatal(err)
+			}
+			task := f.succeed(t)
+			if tt.dirty {
+				recoveryGit(t, f.root, "switch", "-q", "main")
+				if err := os.WriteFile(filepath.Join(f.root, "mine"), []byte("mine"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := recoveryGit(t, f.root, "rev-parse", "main")
+			actor := deliveredByOperator
+			if tt.auto {
+				actor = deliveredAuto
+			}
+			got, err := f.deliverInto(t.Context(), task, tt.req, actor)
+			if checks != tt.checks {
+				t.Errorf("the check ran %d times, want %d", checks, tt.checks)
+			}
+			if tt.wantErr != "" {
+				var failure *Error
+				if !errors.As(err, &failure) || failure.Kind != tt.kind || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("deliverInto error = %v, want kind %v with %q", err, tt.kind, tt.wantErr)
+				}
+				if tip := recoveryGit(t, f.root, "rev-parse", "main"); tip != before {
+					t.Errorf("main moved from %s to %s", before, tip)
+				}
+				return
+			}
+			if err != nil || got.Into != "main" || recoveryGit(t, f.root, "show", "main:shared") != "work" {
+				t.Fatalf("deliverInto = %+v, %v; want the work in main", got, err)
+			}
+			events := f.deliveryEvents(t, task.ID)
+			recorded, err := ReadIntegration(events[len(events)-1])
+			if err != nil || recorded.State != client.IntegrationDelivered || !recorded.Protected || recorded.Untested != tt.noCheck {
+				t.Errorf("recorded = %+v, %v; want a confirmed protected branch", recorded, err)
+			}
+		})
+	}
+}
+
+func TestIntegrationOffersAProtectedBranch(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, project string
+		noCheck       bool
+		want          client.Integration
+	}{
+		{"open base branch", "", true, client.Integration{State: client.IntegrationPending, Into: "develop"}},
+		{"protected base branch", `,"base_branch":"main"`, false, client.Integration{State: client.IntegrationPending, Into: "main", Protected: true}},
+		{"protected base branch without a check", `,"base_branch":"main"`, true, client.Integration{State: client.IntegrationPending, Into: "main", Protected: true, Untested: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDeliverFixture(t, tt.project, "")
+			f.noCheck = tt.noCheck
+			f.publish(t, tt.project, "")
+			startHub(t, f.Hub)
+			task := f.succeed(t)
+			got, err := f.Integration(t.Context(), task)
+			if err != nil || !reflect.DeepEqual(*got, tt.want) {
+				t.Fatalf("Integration = %+v, %v; want %+v", got, err, tt.want)
+			}
+			// A dry run moves nothing, so it needs no confirmation.
+			if plan, err := f.Deliver(t.Context(), task.ID, client.DeliverTaskRequest{DryRun: true}); err != nil || plan.Protected != tt.want.Protected || plan.Untested != tt.want.Untested {
+				t.Errorf("dry run = %+v, %v", plan, err)
+			}
+			if data := recoveryGit(t, f.root, "show", tt.want.Into+":shared"); data != "base" {
+				t.Errorf("%s:shared = %q after a dry run", tt.want.Into, data)
+			}
+			// A failure that was recorded before the branch was protected follows the rails of today.
+			failed := tasks.Event{Kind: tasks.DeliveryFailed, Step: task.Step, Data: json.RawMessage(`{"into":"` + tt.want.Into + `","reason":"conflict"}`)}
+			if err := f.db.RecordTaskEvent(t.Context(), task.ID, failed); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := f.Integration(t.Context(), task); err != nil || got.State != client.IntegrationFailed || got.Protected != tt.want.Protected || got.Untested != tt.want.Untested {
+				t.Errorf("Integration after a failure = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestAutomaticDelivery(t *testing.T) {
 	t.Parallel()
 	const integrate = `"git":{"integrate":{"into":["develop"],"method":"squash"}}`
@@ -384,7 +519,7 @@ func TestDeliveryRecoversAfterARestart(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			d, err := f.planDelivery(t.Context(), task, client.DeliverTaskRequest{})
+			d, err := f.planDelivery(t.Context(), task, client.DeliverTaskRequest{}, deliveredByOperator)
 			if err != nil {
 				t.Fatal(err)
 			}

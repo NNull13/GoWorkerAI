@@ -2022,13 +2022,26 @@ const logic = require(process.argv[1]);
 const view = (integration) => logic.integrationView({delivery: {branch: "goworker/t_1"}, integration});
 assert.equal(logic.integrationView({integration: {state: "pending", into: "develop"}}), null);
 assert.equal(view(undefined), null);
-assert.deepEqual(view({state: "pending", into: "develop"}), {into: "develop"});
+assert.deepEqual(view({state: "pending", into: "develop"}), {into: "develop", protectedKey: null});
 assert.equal(view({state: "pending"}).into, ""); // no branch to offer, so no button
 assert.equal(view({state: "running", into: "develop"}).into, undefined);
 const failed = view({state: "failed", into: "develop", method: "squash", reason: "the merge has conflicts", conflicts: ["a.go", "b.go"]});
 assert.equal(failed.into, "develop");
 assert.equal(failed.method, "squash");
 assert.equal(failed.params.reason, "the merge has conflicts: a.go, b.go");
+const open = {into: "develop", method: "squash", keep_branch: undefined};
+assert.deepEqual(logic.deliverRequest(failed, ""), open);
+for (const [name, integration, key] of [
+  ["checked", {state: "pending", into: "main", protected: true}, "deliver.protected"],
+  ["untested", {state: "pending", into: "main", protected: true, untested: true}, "deliver.protected_untested"],
+  ["failed before", {state: "failed", into: "main", protected: true, reason: "check failed"}, "deliver.protected"],
+]) {
+  const guarded = view(integration);
+  assert.equal(guarded.into, "main", name);
+  assert.equal(guarded.protectedKey, key, name);
+  for (const typed of ["", "mai", "Main", "main ", "develop"]) assert.equal(logic.deliverRequest(guarded, typed), null, name + ": " + typed);
+  assert.equal(logic.deliverRequest(guarded, "main").confirm_protected, "main", name);
+}
 const done = view({state: "delivered", into: "develop", commit: "0123456789"});
 assert.deepEqual(done.params, {branch: "develop", commit: "0123456"});
 assert.equal(done.into, undefined);

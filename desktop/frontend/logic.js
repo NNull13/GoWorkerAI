@@ -2525,7 +2525,8 @@
   const RED_ALERTS = new Set(["failed", "interrupted", "rail_blocked", "delivery"]);
 
   // integrationView says where the work of a succeeded task stands and, while a person can
-  // deliver it, into which branch. It is null for a task without work or without its detail.
+  // deliver it, into which branch. protectedKey explains a protected branch, whose name the
+  // person must type. It is null for a task without work or without its detail.
   function integrationView(task) {
     const state = task?.integration;
     if (!task?.delivery || !state) return null;
@@ -2534,9 +2535,18 @@
       return { textKey: "deliver.delivered", params: { branch, commit: (state.commit ?? "").slice(0, 7) }, branchDeleted: !state.keep_branch };
     }
     if (state.state === "running") return { textKey: "deliver.running", params: { branch } };
-    if (state.state !== "failed") return { into: branch };
+    const protectedKey = state.protected ? (state.untested ? "deliver.protected_untested" : "deliver.protected") : null;
+    if (state.state !== "failed") return { into: branch, protectedKey };
     const reason = [state.reason, (state.conflicts ?? []).join(", ")].filter(Boolean).join(": ");
-    return { into: branch, method: state.method, keepBranch: state.keep_branch, textKey: "deliver.failed", params: { reason } };
+    return { into: branch, protectedKey, method: state.method, keepBranch: state.keep_branch, textKey: "deliver.failed", params: { reason } };
+  }
+
+  // deliverRequest is the delivery the pilot confirmed, or null until typed is exactly the
+  // name of a protected branch.
+  function deliverRequest(view, typed) {
+    const request = { into: view.into, method: view.method, keep_branch: view.keepBranch };
+    if (!view.protectedKey) return request;
+    return typed === view.into ? { ...request, confirm_protected: typed } : null;
   }
 
   function inboxAlertKind(item) {
@@ -2753,6 +2763,7 @@
     providerGauges,
     cockpitAlerts,
     integrationView,
+    deliverRequest,
     autonomyText,
     factEntry,
     riskEntries,

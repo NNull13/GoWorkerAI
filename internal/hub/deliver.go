@@ -59,7 +59,8 @@ type delivery struct {
 }
 
 // Deliver merges the approved commit of a succeeded task into a local branch
-// for a person. It never pushes and never writes to a protected branch. A
+// for a person. It never pushes, and it writes to a protected branch only when
+// req repeats the branch's name. A
 // failure leaves the branch as it was and is recorded as delivery_failed;
 // repeating a finished delivery returns it unchanged.
 func (h *Hub) Deliver(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error) {
@@ -202,8 +203,7 @@ func (h *Hub) startAutoDelivery(ctx context.Context, id string) bool {
 }
 
 func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest, actor string) (client.Integration, error) {
-	d, err := h.planDelivery(ctx, task, req)
-	d.Actor = actor
+	d, err := h.planDelivery(ctx, task, req, actor)
 	if err != nil {
 		if actor == deliveredAuto {
 			return client.Integration{}, h.failDelivery(ctx, d, err)
@@ -296,10 +296,39 @@ func protectedBranch(rails workflows.Rails, branch string) bool {
 	return slices.ContainsFunc(rails.Git.ProtectedBranches, func(p string) bool { return strings.EqualFold(p, branch) })
 }
 
-// planDelivery resolves where and how task is delivered. It changes nothing.
-// With an error, the returned delivery holds what was already resolved.
-func (h *Hub) planDelivery(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest) (delivery, error) {
+// markProtected says in value whether its target is protected and, if so,
+// whether project has no check to test the work with.
+func markProtected(value *client.Integration, rails workflows.Rails, project workflows.Project) {
+	value.Protected = protectedBranch(rails, value.Into)
+	value.Untested = value.Protected && len(project.Check.Argv) == 0
+}
+
+// checkConfirmed refuses a protected target unless a person repeated its name.
+// A dry run needs no confirmation because it moves nothing.
+func checkConfirmed(d delivery, req client.DeliverTaskRequest) error {
+	confirmed := req.ConfirmProtected == d.Into
+	switch {
+	case !d.Protected && (confirmed || req.ConfirmProtected == ""):
+		return nil
+	case !d.Protected:
+		return &Error{Kind: InputInvalid, Err: fmt.Errorf("confirm_protected names %s, but the target is %s", req.ConfirmProtected, d.Into)}
+	case d.Actor != deliveredByOperator:
+		return &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s is protected by rails.git.protected_branches", d.Into)}
+	case confirmed || req.DryRun:
+		return nil
+	}
+	untested := ""
+	if d.Untested {
+		untested = "; the project has no check, so nothing was tested"
+	}
+	return &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s is protected by rails.git.protected_branches; to deliver into it, a person repeats its name with --confirm-protected (confirm_protected in the API)%s", d.Into, untested)}
+}
+
+// planDelivery resolves where and how task is delivered for actor. It changes
+// nothing. With an error, the returned delivery holds what was already resolved.
+func (h *Hub) planDelivery(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest, actor string) (delivery, error) {
 	d := delivery{task: task}
+	d.Actor = actor
 	d.Into, d.Method, d.KeepBranch = req.Into, req.Method, req.KeepBranch
 	git, ok := h.ws.(integrator)
 	if !ok {
@@ -334,13 +363,19 @@ func (h *Hub) planDelivery(ctx context.Context, task tasks.Task, req client.Deli
 			return d, err
 		}
 	}
-	switch {
-	case d.Into == "":
+	if d.Into == "" {
 		return d, &Error{Kind: InputInvalid, Err: fmt.Errorf("task %s records no base branch; name the target branch", task.ID)}
-	case protectedBranch(rails, d.Into):
-		return d, &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s is protected by rails.git.protected_branches", d.Into)}
-	case d.Into == task.Delivery.Branch:
+	}
+	markProtected(&d.Integration, rails, d.project)
+	if err := checkConfirmed(d, req); err != nil {
+		return d, err
+	}
+	if d.Into == task.Delivery.Branch {
 		return d, &Error{Kind: InputInvalid, Err: fmt.Errorf("branch %s is the task's own branch", d.Into)}
+	}
+	if d.Protected {
+		// The rails cannot turn the check off here.
+		d.check = !d.Untested
 	}
 	if _, err := git.BranchTip(ctx, d.project.Root, d.Into); err != nil {
 		return d, &Error{Kind: InputInvalid, Err: err}
@@ -554,19 +589,23 @@ func (h *Hub) Integration(ctx context.Context, task tasks.Task) (*client.Integra
 	if task.Status != tasks.Succeeded || task.Delivery == nil {
 		return nil, nil
 	}
-	last, err := h.lastDelivery(ctx, task.ID)
-	if err != nil || last != nil {
-		return last, err
+	value, err := h.lastDelivery(ctx, task.ID)
+	if err != nil || value != nil && value.State != client.IntegrationFailed {
+		return value, err
 	}
-	pending := &client.Integration{State: client.IntegrationPending}
-	_, rails, err := h.deliveryRails(ctx, task)
+	pinned, rails, err := h.deliveryRails(ctx, task)
 	if err != nil {
 		return nil, err
 	}
-	if pending.Into, err = h.defaultTarget(ctx, task.ID, rails); protectedBranch(rails, pending.Into) {
-		pending.Into = ""
+	if value == nil {
+		value = &client.Integration{State: client.IntegrationPending}
+		if value.Into, err = h.defaultTarget(ctx, task.ID, rails); err != nil {
+			return nil, err
+		}
 	}
-	return pending, err
+	// A failed delivery can be repeated, under the rails of today.
+	markProtected(value, rails, pinned.Projects[task.Project])
+	return value, nil
 }
 
 // recoverDeliveries settles the deliveries that a stopped daemon left

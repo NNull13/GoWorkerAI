@@ -330,10 +330,21 @@ function renderDelivery(task) {
   const into = view.into;
   open.textContent = t("deliver.button", { branch: into });
   $("deliver-confirm-title").textContent = t("deliver.confirm_title", { branch: into });
+  const typed = $("deliver-branch-name");
+  const yes = $("deliver-confirm-yes");
+  $("deliver-protected").hidden = !view.protectedKey;
+  $("deliver-protected-text").textContent = view.protectedKey ? t(view.protectedKey, { branch: into }) : "";
+  const checkName = () => {
+    yes.disabled = !GoWorkerLogic.deliverRequest(view, typed.value);
+  };
+  typed.oninput = checkName;
+  checkName();
   open.onclick = () => {
     deliverConfirmTask = task.id;
+    typed.value = "";
+    checkName();
     confirm.hidden = false;
-    $("deliver-confirm-yes").focus();
+    (view.protectedKey ? typed : yes).focus();
   };
   const close = () => {
     deliverConfirmTask = "";
@@ -343,10 +354,12 @@ function renderDelivery(task) {
     close();
     open.focus();
   };
-  $("deliver-confirm-yes").onclick = async () => {
+  yes.onclick = async () => {
+    const body = GoWorkerLogic.deliverRequest(view, typed.value);
+    if (!body) return;
     close();
     open.disabled = true;
-    await sendAction(`${url}/deliver`, { into, method: view.method, keep_branch: view.keepBranch }, t("deliver.done", { id: task.id, branch: into }));
+    await sendAction(`${url}/deliver`, body, t("deliver.done", { id: task.id, branch: into }));
     open.disabled = false;
     void loadTaskSteps(task.id);
   };
