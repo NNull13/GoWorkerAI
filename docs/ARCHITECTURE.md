@@ -17,7 +17,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
-| `internal/triggers` | Cron schedule evaluation, manual event data, and input templates. |
+| `internal/triggers` | Cron schedule evaluation, GitHub label events, manual event data, and input templates. |
 | `internal/skills` | Skill values, front matter validation, and private installation. |
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
 | `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, and the `Registry` that maps agent names to constructors. It imports no implementation. |

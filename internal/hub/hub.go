@@ -19,6 +19,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/internal/triggers"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
 )
@@ -37,6 +38,7 @@ type Deps struct {
 	ArtifactsDir   string
 	SocketPath     string
 	Now            func() time.Time
+	GitHubAPI      triggers.GitHubAPI // Reads GitHub for github triggers; nil uses the gh command.
 }
 
 // Hub owns the use cases and the task dispatcher for a state directory.
@@ -58,6 +60,7 @@ type Hub struct {
 	artifactsDir   string
 	socketPath     string
 	now            func() time.Time
+	githubAPI      triggers.GitHubAPI
 	catalogs       catalogMemo
 	notify         notifier
 	feed           Feed
@@ -89,7 +92,7 @@ func New(deps Deps) *Hub {
 	h := &Hub{
 		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
 		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
-		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now,
+		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI,
 		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 	}

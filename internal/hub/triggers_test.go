@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -615,5 +616,68 @@ func TestTriggerStateResetsOnCronChangeAndIsDeletedOnRemoval(t *testing.T) {
 	publish([]byte(withoutTriggers))
 	if _, err := db.TriggerState(ctx, "intake"); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("removed trigger state = %v, want not found", err)
+	}
+}
+
+const githubTrigger = `{"source":"github","project":"repo","repository":"owner/repo","label":"goworker",
+	"target":{"workflow":"demo","inputs":{"brief":"#{{.number}} {{.title}} ({{.actor}})"}}}`
+
+func TestGitHubTriggerAdmitsLabeledIssueOnce(t *testing.T) {
+	ctx := t.Context()
+	db := openTestStore(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	var events string
+	api := func(_ context.Context, path string) ([]byte, error) {
+		switch {
+		case strings.Contains(path, "/permission"):
+			return []byte(`{"permission":"write"}`), nil
+		case strings.Contains(path, "/issues/events?"):
+			return []byte(events), nil
+		}
+		return nil, errors.New("unexpected " + path)
+	}
+	h := New(Deps{Store: db, Specs: testAdapters(), Now: func() time.Time { return now }, GitHubAPI: api})
+	if _, err := h.Publish(ctx, triggerConfig(githubTrigger), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	labeled := func(id int, label, created string) string {
+		return `{"id":` + strconv.Itoa(id) + `,"event":"labeled","created_at":"` + created + `","actor":{"login":"dev"},"label":{"name":"` + label + `"},` +
+			`"issue":{"number":8,"state":"open","title":"Fix it","body":"b","html_url":"u","user":{"login":"r"}}}`
+	}
+	events = "[" + labeled(40, "goworker", "2026-12-21T11:59:00Z") + "]"
+	now = now.Add(time.Minute)
+	pollTimes(t, h, 1)
+	if inputs := taskInputs(t, db); len(inputs) != 0 {
+		t.Fatalf("an event before publication started %v", inputs)
+	}
+	events = "[" + labeled(42, "goworker", "2026-12-21T12:01:10Z") + "," + labeled(41, "bug", "2026-12-21T12:01:05Z") + "]"
+	now = now.Add(time.Minute)
+	pollTimes(t, h, 1)
+	state, err := db.TriggerState(ctx, "intake")
+	if err != nil || state.Cursor != "42" || state.Pending != "" {
+		t.Fatalf("state = %+v, %v, want cursor at the admitted event", state, err)
+	}
+	now = now.Add(time.Minute)
+	pollTimes(t, h, 2)
+	if inputs := taskInputs(t, db); len(inputs) != 1 || inputs[0] != `{"brief":"#8 Fix it (dev)"}` {
+		t.Fatalf("tasks = %v, want one task for the labeled issue", inputs)
+	}
+}
+
+func TestGitHubTriggerConfigurationErrors(t *testing.T) {
+	for name, definition := range map[string]string{
+		"bad repository": strings.Replace(githubTrigger, "owner/repo", "owner", 1),
+		"missing label":  strings.Replace(githubTrigger, `"label":"goworker",`, "", 1),
+		"cron":           strings.Replace(githubTrigger, `"label"`, `"cron":"* * * * *","label"`, 1),
+		"sample":         strings.Replace(githubTrigger, `"label"`, `"sample":{},"label"`, 1),
+		"unknown field":  strings.Replace(githubTrigger, "{{.number}}", "{{.nope}}", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+			h := New(Deps{Store: openTestStore(t), Specs: testAdapters(), Now: func() time.Time { return now }})
+			if _, err := h.Publish(t.Context(), triggerConfig(definition), "none", true); err == nil {
+				t.Fatal("want a publication error")
+			}
+		})
 	}
 }

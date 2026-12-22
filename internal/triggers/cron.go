@@ -27,15 +27,19 @@ type Item struct {
 }
 
 // Poll reports the next item and, when catch-up passes over missed slots, the
-// latest slot it passed over.
+// latest slot it passed over. Without an item, a non-empty Cursor moves the
+// cursor past events the source examined and did not accept.
 type Poll struct {
 	Item    Item
 	Skipped string
+	Cursor  string
 }
 
 // Source discovers the next item after a durable cursor.
 type Source interface {
 	Poll(ctx context.Context, cursor string, now time.Time) (Poll, error)
+	// Resolve rebuilds the pending item of a key a previous Poll reported.
+	Resolve(ctx context.Context, key string) (Item, error)
 }
 
 type field struct {
@@ -232,6 +236,9 @@ func (s *Schedule) find(ctx context.Context, from, through time.Time, step time.
 	}
 	return time.Time{}, nil
 }
+
+// Resolve reconstructs a pending schedule slot from its durable key.
+func (s *Schedule) Resolve(_ context.Context, key string) (Item, error) { return s.Item(key) }
 
 // Item reconstructs a pending schedule slot from its durable key.
 func (s *Schedule) Item(key string) (Item, error) {

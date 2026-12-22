@@ -236,7 +236,7 @@ func (h *Hub) pollTriggers(ctx context.Context) error {
 	now := h.now().UTC()
 	for _, id := range slices.Sorted(maps.Keys(cat.Triggers)) {
 		trigger := cat.Triggers[id]
-		if trigger.Schedule == nil {
+		if trigger.Source == triggers.FireSource {
 			continue
 		}
 		if err := h.pollTrigger(ctx, id, trigger, now); err != nil {
@@ -252,9 +252,10 @@ func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 		return err
 	}
 	state.LastPolledAt = &now
+	source := h.triggerSource(t)
 	var item triggers.Item
 	if state.Pending != "" {
-		item, err = t.Schedule.Item(state.Pending)
+		item, err = source.Resolve(ctx, state.Pending)
 		if err != nil {
 			// A pending key that cannot be read can never be admitted.
 			event := triggerEvent(id, state.Pending, tasks.TriggerError, triggerDiagnostic("pending slot is unreadable", err))
@@ -263,7 +264,6 @@ func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 			return h.db.SaveTrigger(ctx, &state, event)
 		}
 	} else {
-		var source triggers.Source = t.Schedule
 		result, err := source.Poll(ctx, state.Cursor, now)
 		if err != nil {
 			return h.failTriggerPoll(ctx, state, now, triggerEvent(id, "", tasks.TriggerError, triggerDiagnostic("source polling failed", err)))
@@ -275,7 +275,11 @@ func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 		}
 		if item.Key == "" {
 			minute := now.Truncate(time.Minute)
-			state.Cursor = max(state.Cursor, minute.Format(time.RFC3339))
+			if result.Cursor != "" {
+				state.Cursor = result.Cursor
+			} else if t.Schedule != nil {
+				state.Cursor = max(state.Cursor, minute.Format(time.RFC3339))
+			}
 			state.NextPollAt = new(minute.Add(time.Minute))
 			// last_error stays visible until a slot is admitted.
 			state.Failures = 0
@@ -316,6 +320,18 @@ func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 		state.LastError, state.Failures = "", 0
 	}
 	return h.db.SaveTrigger(ctx, &state, events...)
+}
+
+// triggerSource returns what polls t, reading GitHub through the hub's
+// configured reader when one is set.
+func (h *Hub) triggerSource(t workflows.Trigger) triggers.Source {
+	if t.GitHub != nil {
+		if h.githubAPI != nil {
+			return t.GitHub.WithAPI(h.githubAPI)
+		}
+		return t.GitHub
+	}
+	return t.Schedule
 }
 
 // failTriggerPoll keeps the pending slot and retries after an exponential
