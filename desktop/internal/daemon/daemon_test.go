@@ -29,6 +29,7 @@ var (
 // fakeGoworker builds the stand-in daemon once per test run.
 func fakeGoworker(t *testing.T) string {
 	t.Helper()
+	t.Setenv("SHELL", "") // never run the developer's own shell startup files
 	const source = "../../testdata/fakegoworker"
 	// Only files this process reads invalidate a cached pass, not those the
 	// go build subprocess reads.
@@ -223,5 +224,39 @@ func TestShellQuote(t *testing.T) {
 		if got := shellQuote(in); got != want {
 			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestLoginPath(t *testing.T) {
+	tests := []struct {
+		name  string
+		shell string // body of a fake shell; empty for no shell
+		want  string
+	}{
+		{"reads the PATH", `PATH=/tools/bin:/usr/bin; shift 3; eval "$1"`, "/tools/bin:/usr/bin"},
+		{"ignores startup output", `echo welcome; printf 'no newline'; PATH=/tools/bin; shift 3; eval "$1"`, "/tools/bin"},
+		{"shell fails", `exit 1`, ""},
+		{"shell prints nothing useful", `echo hello`, ""},
+		{"shell hangs", `sleep 30`, ""},
+		{"no shell", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			shell := ""
+			if tt.shell != "" {
+				shell = filepath.Join(t.TempDir(), "shell")
+				if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+tt.shell+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			started := time.Now()
+			if got := loginPath(shell, 2*time.Second); got != tt.want {
+				t.Errorf("loginPath = %q, want %q", got, tt.want)
+			}
+			if took := time.Since(started); took > 20*time.Second {
+				t.Errorf("took %s, want the timeout to stop the shell", took)
+			}
+		})
 	}
 }

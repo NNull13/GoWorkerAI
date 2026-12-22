@@ -246,17 +246,29 @@ type mailboxQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+// Milestone kinds are always stored with ephemeral = 0 (see isEphemeral), so
+// these queries filter on it to read through the partial index
+// events_milestones instead of walking the task's whole transcript.
+const (
+	mailboxCountsQuery = `SELECT
+		(SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = ?2 AND step = ?3 AND ephemeral = 0),
+		COALESCE((SELECT MAX(json_extract(data, '$.through_seq')) FROM events WHERE task_id = ?1 AND kind = ?2 AND ephemeral = 0), 0),
+		(SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?1 AND finished_at IS NULL)`
+	mailboxUnreadQuery = `SELECT seq, COALESCE(json_extract(data, '$.kind'), ''), created_at FROM events
+		WHERE task_id = ? AND kind = ? AND seq > ? AND ephemeral = 0 ORDER BY seq`
+	mailboxRoundEventsQuery = `SELECT data FROM events WHERE task_id = ? AND kind = ? AND seq > ? AND seq <= ? AND ephemeral = 0 ORDER BY seq`
+	mailboxRoundLatestQuery = `SELECT data FROM events WHERE seq IN (SELECT MAX(seq) FROM events
+		WHERE task_id = ? AND kind = ? AND seq <= ? AND ephemeral = 0 GROUP BY json_extract(data, '$.child')) ORDER BY seq`
+	wakeCountQuery = "SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ? AND step = ? AND ephemeral = 0"
+)
+
 func mailboxState(ctx context.Context, q mailboxQueryer, w *storage.WaitingTask) error {
 	var consumed int64
-	if err := q.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = ?2 AND step = ?3),
-		COALESCE((SELECT MAX(json_extract(data, '$.through_seq')) FROM events WHERE task_id = ?1 AND kind = ?2), 0),
-		(SELECT COUNT(*) FROM tasks INDEXED BY tasks_parent WHERE parent_task_id = ?1 AND finished_at IS NULL)`,
+	if err := q.QueryRowContext(ctx, mailboxCountsQuery,
 		w.Seq, tasks.CoordinatorWoken, w.Step).Scan(&w.Wakes, &consumed, &w.OpenChildren); err != nil {
 		return err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT seq, COALESCE(json_extract(data, '$.kind'), ''), created_at FROM events
-		WHERE task_id = ? AND kind = ? AND seq > ? ORDER BY seq`, w.Seq, tasks.Mailbox, consumed)
+	rows, err := q.QueryContext(ctx, mailboxUnreadQuery, w.Seq, tasks.Mailbox, consumed)
 	if err != nil {
 		return err
 	}
@@ -303,12 +315,11 @@ func (s *Store) MailboxRound(ctx context.Context, id string, after, through int6
 		}
 		return out, rows.Err()
 	}
-	if round.Events, err = read(`SELECT data FROM events INDEXED BY events_task WHERE task_id = ? AND kind = ? AND seq > ? AND seq <= ? ORDER BY seq`,
+	if round.Events, err = read(mailboxRoundEventsQuery,
 		taskNum, tasks.Mailbox, after, through); err != nil {
 		return round, err
 	}
-	round.Latest, err = read(`SELECT data FROM events WHERE seq IN (SELECT MAX(seq) FROM events INDEXED BY events_task
-		WHERE task_id = ? AND kind = ? AND seq <= ? GROUP BY json_extract(data, '$.child')) ORDER BY seq`, taskNum, tasks.Mailbox, through)
+	round.Latest, err = read(mailboxRoundLatestQuery, taskNum, tasks.Mailbox, through)
 	return round, err
 }
 
@@ -334,7 +345,7 @@ func (s *Store) Wake(ctx context.Context, id string, throughSeq int64, limit int
 			return false, err
 		}
 		var used int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ? AND step = ?",
+		if err := tx.QueryRowContext(ctx, wakeCountQuery,
 			taskNum, tasks.CoordinatorWoken, task.Step).Scan(&used); err != nil {
 			return false, err
 		}

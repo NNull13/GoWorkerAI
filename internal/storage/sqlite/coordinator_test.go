@@ -496,3 +496,43 @@ func TestRejectedChildIsFinishedAndFailed(t *testing.T) {
 		t.Fatalf("waiting = %+v, %v", waiting, err)
 	}
 }
+
+func TestMilestoneQueriesUseTheMilestoneIndex(t *testing.T) {
+	t.Parallel()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "hub.db"))
+	tests := []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{"mailbox counts", mailboxCountsQuery, []any{1, tasks.CoordinatorWoken, 0}},
+		{"unread mailbox", mailboxUnreadQuery, []any{1, tasks.Mailbox, 0}},
+		{"mailbox round events", mailboxRoundEventsQuery, []any{1, tasks.Mailbox, 0, 10}},
+		{"mailbox round latest", mailboxRoundLatestQuery, []any{1, tasks.Mailbox, 10}},
+		{"wake count", wakeCountQuery, []any{1, tasks.CoordinatorWoken, 0}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rows, err := s.readDB.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tt.query, tt.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan strings.Builder
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan.WriteString(detail + "\n")
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(plan.String(), "events_milestones") || strings.Contains(plan.String(), "events_task") {
+				t.Errorf("plan does not use events_milestones only:\n%s", plan.String())
+			}
+		})
+	}
+}

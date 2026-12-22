@@ -20,6 +20,7 @@ const (
 	probeTimeout = time.Second
 	startTimeout = 5 * time.Second
 	pollInterval = 100 * time.Millisecond
+	shellTimeout = 3 * time.Second
 )
 
 // Launcher finds and starts the daemon for one state directory.
@@ -114,6 +115,13 @@ func (l Launcher) start(bin string) error {
 	}
 	defer log.Close()
 	cmd := exec.Command(bin, "--state-dir", l.stateDir, "serve")
+	if path := loginPath(os.Getenv("SHELL"), shellTimeout); path != "" {
+		// An empty PATH entry would mean the current directory.
+		if own := os.Getenv("PATH"); own != "" {
+			path += string(os.PathListSeparator) + own
+		}
+		cmd.Env = append(os.Environ(), "PATH="+path)
+	}
 	cmd.Stdin = nil // /dev/null
 	cmd.Stdout = log
 	cmd.Stderr = log
@@ -123,6 +131,35 @@ func (l Launcher) start(bin string) error {
 	}
 	go func() { _ = cmd.Wait() }() // reap the child if it exits while the app runs
 	return nil
+}
+
+// loginPath returns the PATH the user has in a terminal, or "" when shell does
+// not report one within timeout. An app opened from Finder or the Dock gets a
+// short PATH without the directories where agent CLIs are usually installed.
+func loginPath(shell string, timeout time.Duration) string {
+	if !filepath.IsAbs(shell) {
+		return ""
+	}
+	const marker = "goworker-path:"
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	// Installers extend PATH in login and in interactive startup files, which
+	// may print text of their own.
+	cmd := exec.CommandContext(ctx, shell, "-l", "-i", "-c", `printf '\n`+marker+`%s\n' "$PATH"`)
+	// Its own session keeps an interactive shell away from the app's terminal.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(out)) {
+		if path, ok := strings.CutPrefix(line, marker); ok {
+			return strings.TrimSpace(path)
+		}
+	}
+	return ""
 }
 
 // StartupHint explains how to recover when the daemon could not be started.

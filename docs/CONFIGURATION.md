@@ -440,7 +440,7 @@ The gate then decides in this order:
 | --- | --- | --- |
 | 1 | A block fact | Never approved automatically. While the approval allows revisions (`max_revisions`), the hub requests changes itself with the blocking facts as feedback. After that the approval waits for a person, marked `rail_blocked` in the inbox, and approving it needs a written reason. |
 | 2 | A require fact | A person decides. |
-| 3 | The judge sets `needs_human: true`, or its `verdict` is not `approve` | A person decides. Review rounds (`rework`) run before the approval, so a `changes` verdict reaches it only when the rounds are spent. |
+| 3 | The judge sets `needs_human: true`, or its `verdict` is not `approve`. Without a `judge`, the same holds for any step in `of` whose handoff says so. | A person decides. Review rounds (`rework`) run before the approval, so a `changes` verdict reaches it only when the rounds are spent. |
 | 4 | `policy: always` | A person decides. |
 | 4 | `policy: by_risk` | Approved automatically when there is no elevated fact, the last check step before the approval passed on the reviewed workspace, and either the judge approves or, without a judge, the run was confined. Otherwise a person decides. |
 | 4 | `policy: never` | Approved automatically. |
