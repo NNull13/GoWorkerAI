@@ -41,9 +41,6 @@ func (s *Hub) Report(ctx context.Context, id string) (client.TaskReport, error) 
 // "omitted_tasks" members a nested task adds to its parent's document.
 const reportOverhead = 64
 
-// maxReportText bounds the free text of a task row and of a choice.
-const maxReportText = client.MaxReportExcerptBytes
-
 // assembleReport turns the tasks of a tree, parents before children, into one
 // nested report. Totals always cover the whole tree. The serialized report
 // stays under client.MaxReportBytes: when it would not, the detail of the

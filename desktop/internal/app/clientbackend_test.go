@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/wailsapp/wails/v3/pkg/application"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +12,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/NNull13/GoWorkerAI/client"
 )
 
 // recorder remembers the requests a stub daemon received.
@@ -108,7 +110,7 @@ func stubMux(rec *recorder) *http.ServeMux {
 	return mux
 }
 
-func newStubBackend(t *testing.T) (*clientBackend, *recorder) {
+func newStubBackend(t *testing.T) (*ClientBackend, *recorder) {
 	t.Helper()
 	rec := &recorder{}
 	dir := stubDaemon(t, stubMux(rec))
@@ -662,7 +664,7 @@ func TestProvidersRouteMapsQuotaState(t *testing.T) {
 }
 
 func TestMapAuthorityChanges(t *testing.T) {
-	b := &clientBackend{}
+	b := &ClientBackend{}
 	err := b.mapError(&client.APIError{StatusCode: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}})
 	got := err.(*apiError)
 	if len(got.Changes) != 1 || got.Changes[0] != "profile/a" {

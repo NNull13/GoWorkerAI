@@ -13,8 +13,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/client"
 )
 
-// clientBackend serves the desktop view from the live daemon.
-type clientBackend struct {
+// ClientBackend serves the desktop view from the live daemon.
+type ClientBackend struct {
 	api      *client.Client
 	feed     *liveFeed
 	stateDir string
@@ -26,17 +26,17 @@ type clientBackend struct {
 	cachedForm activeCatalog
 }
 
-// NewClientBackend returns a clientBackend backed by api.
-func NewClientBackend(api *client.Client, stateDir, hint string) *clientBackend {
-	return &clientBackend{api: api, feed: newLiveFeed(api), stateDir: stateDir, hint: hint}
+// NewClientBackend returns a ClientBackend backed by api.
+func NewClientBackend(api *client.Client, stateDir, hint string) *ClientBackend {
+	return &ClientBackend{api: api, feed: newLiveFeed(api), stateDir: stateDir, hint: hint}
 }
 
 // RunFeed polls the daemon event stream until ctx is cancelled.
-func (b *clientBackend) RunFeed(ctx context.Context) {
+func (b *ClientBackend) RunFeed(ctx context.Context) {
 	b.feed.run(ctx)
 }
 
-func (b *clientBackend) Snapshot(ctx context.Context) (snapshot, error) {
+func (b *ClientBackend) Snapshot(ctx context.Context) (snapshot, error) {
 	tasks, err := b.api.ListTasks(ctx)
 	if err != nil {
 		return snapshot{}, b.mapError(err)
@@ -64,22 +64,22 @@ func (b *clientBackend) Snapshot(ctx context.Context) (snapshot, error) {
 	}, nil
 }
 
-func (b *clientBackend) Feed(ctx context.Context, after int64) (client.EventsPage, error) {
+func (b *ClientBackend) Feed(ctx context.Context, after int64) (client.EventsPage, error) {
 	page, err := b.feed.read(ctx, after)
 	return page, b.mapError(err)
 }
 
-func (b *clientBackend) Task(ctx context.Context, id string) (task, error) {
+func (b *ClientBackend) Task(ctx context.Context, id string) (task, error) {
 	value, err := b.api.GetTask(ctx, id)
 	return viewTask(value), b.mapError(err)
 }
 
-func (b *clientBackend) Submit(ctx context.Context, req client.SubmitTaskRequest) (task, error) {
+func (b *ClientBackend) Submit(ctx context.Context, req client.SubmitTaskRequest) (task, error) {
 	value, err := b.api.SubmitTask(ctx, req)
 	return viewTask(value), b.mapError(err)
 }
 
-func (b *clientBackend) DecideApproval(ctx context.Context, d approvalDecision) error {
+func (b *ClientBackend) DecideApproval(ctx context.Context, d approvalDecision) error {
 	reason := strings.TrimSpace(d.Reason)
 	if d.Approve && d.Hash == "" {
 		return &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "approving needs the full subject hash"}
@@ -93,7 +93,7 @@ func (b *clientBackend) DecideApproval(ctx context.Context, d approvalDecision) 
 
 const maxFeedbackLength = 8192
 
-func (b *clientBackend) RequestChanges(ctx context.Context, id, hash, feedback string) error {
+func (b *ClientBackend) RequestChanges(ctx context.Context, id, hash, feedback string) error {
 	if hash == "" {
 		return &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "requesting changes needs the full subject hash"}
 	}
@@ -109,12 +109,12 @@ func (b *clientBackend) RequestChanges(ctx context.Context, id, hash, feedback s
 	return b.mapError(err)
 }
 
-func (b *clientBackend) Recovery(ctx context.Context, id string) (client.Recovery, error) {
+func (b *ClientBackend) Recovery(ctx context.Context, id string) (client.Recovery, error) {
 	rec, err := b.api.Recovery(ctx, id)
 	return rec, b.mapError(err)
 }
 
-func (b *clientBackend) Recover(ctx context.Context, id, action string) (client.RecoveryResult, error) {
+func (b *ClientBackend) Recover(ctx context.Context, id, action string) (client.RecoveryResult, error) {
 	switch action {
 	case "discard", "keep", "retry":
 	default:
@@ -124,23 +124,23 @@ func (b *clientBackend) Recover(ctx context.Context, id, action string) (client.
 	return res, b.mapError(err)
 }
 
-func (b *clientBackend) ResumeForce(ctx context.Context) error {
+func (b *ClientBackend) ResumeForce(ctx context.Context) error {
 	_, err := b.api.ResumeForce(ctx)
 	return b.mapError(err)
 }
 
-func (b *clientBackend) Usage(ctx context.Context, days int) (client.UsageReport, error) {
+func (b *ClientBackend) Usage(ctx context.Context, days int) (client.UsageReport, error) {
 	report, err := b.api.Usage(ctx, days)
 	return report, b.mapError(err)
 }
 
 // Providers returns the cached provider checks and active quota pauses; it never forces a probe.
-func (b *clientBackend) Providers(ctx context.Context) (client.ProviderReport, error) {
+func (b *ClientBackend) Providers(ctx context.Context) (client.ProviderReport, error) {
 	report, err := b.api.Providers(ctx, false)
 	return report, b.mapError(err)
 }
 
-func (b *clientBackend) Team(ctx context.Context) (teamView, error) {
+func (b *ClientBackend) Team(ctx context.Context) (teamView, error) {
 	resp, err := b.api.Team(ctx)
 	if err != nil {
 		return teamView{}, b.mapError(err)
@@ -148,18 +148,18 @@ func (b *clientBackend) Team(ctx context.Context) (teamView, error) {
 	return viewTeam(resp), nil
 }
 
-func (b *clientBackend) CancelTask(ctx context.Context, id string) error {
+func (b *ClientBackend) CancelTask(ctx context.Context, id string) error {
 	_, err := b.api.CancelTask(ctx, id)
 	return b.mapError(err)
 }
 
-func (b *clientBackend) ResumeHub(ctx context.Context) error {
+func (b *ClientBackend) ResumeHub(ctx context.Context) error {
 	_, err := b.api.Resume(ctx)
 	return b.mapError(err)
 }
 
 // mapError turns client errors into the apiError the frontend understands.
-func (b *clientBackend) mapError(err error) error {
+func (b *ClientBackend) mapError(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -182,7 +182,7 @@ func (b *clientBackend) mapError(err error) error {
 }
 
 // Config returns the active configuration, or an empty view when none is published.
-func (b *clientBackend) Config(ctx context.Context) (configView, error) {
+func (b *ClientBackend) Config(ctx context.Context) (configView, error) {
 	rev, err := b.api.GetConfig(ctx)
 	// The daemon answers 404 NOT_FOUND when no revision is active yet.
 	if errors.Is(err, &client.APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND"}) || errors.Is(err, &client.APIError{Code: "NO_ACTIVE_CONFIG"}) {
@@ -195,7 +195,7 @@ func (b *clientBackend) Config(ctx context.Context) (configView, error) {
 }
 
 // PublishConfig publishes a configuration, forwarding the authority confirmation unchanged.
-func (b *clientBackend) PublishConfig(ctx context.Context, req client.PublishConfigRequest) (configView, error) {
+func (b *ClientBackend) PublishConfig(ctx context.Context, req client.PublishConfigRequest) (configView, error) {
 	rev, err := b.api.PublishConfig(ctx, req)
 	if err != nil {
 		return configView{}, b.mapError(err)

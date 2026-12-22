@@ -5,10 +5,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
@@ -29,19 +39,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/internal/tools/script"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/internal/workspaces"
-	"io"
-	"net"
-
-	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
-
-	"slices"
-	"strings"
-	"testing"
-	"time"
 )
 
 func TestAgentHelpGolden(t *testing.T) {
@@ -445,7 +442,7 @@ func writeCLIFixture(t *testing.T, path string, data []byte) {
 
 func TestCLIInvalidArguments(t *testing.T) {
 	dir := t.TempDir()
-	manifest := writeDoctorManifest(t, dir, "fake", nil)
+	doctorManifest := writeDoctorManifest(t, dir, "fake", nil)
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -453,8 +450,8 @@ func TestCLIInvalidArguments(t *testing.T) {
 	}{
 		{"serve", []string{"serve", "extra"}, "usage: goworker [--state-dir DIR] serve"},
 		{"init", []string{"init", "--unknown"}, "usage: goworker init"},
-		{"config_validate", []string{"config", "validate", manifest, "extra"}, "usage: goworker config validate FILE"},
-		{"config_apply", []string{"config", "apply", manifest}, "--expect REV|none|current"},
+		{"config_validate", []string{"config", "validate", doctorManifest, "extra"}, "usage: goworker config validate FILE"},
+		{"config_apply", []string{"config", "apply", doctorManifest}, "--expect REV|none|current"},
 		{"config_show", []string{"config", "show", "extra"}, "usage: goworker config"},
 		{"submit", []string{"submit", "demo", "--input", "-"}, "--project ID"},
 		{"resubmit_missing", []string{"resubmit"}, "usage: goworker resubmit"},
@@ -465,7 +462,7 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"watch", []string{"watch"}, "usage: goworker watch TASK"},
 		{"cancel", []string{"cancel"}, "invalid arguments for cancel"},
 		{"resume", []string{"resume", "extra"}, "invalid arguments for resume"},
-		{"doctor", []string{"doctor", manifest, "extra"}, "usage: goworker doctor [FILE]"},
+		{"doctor", []string{"doctor", doctorManifest, "extra"}, "usage: goworker doctor [FILE]"},
 		{"approvals_list", []string{"approvals", "list", "extra"}, "invalid arguments for approvals"},
 		{"approvals_show", []string{"approvals", "show"}, "invalid arguments for approvals"},
 		{"approve", []string{"approve", "a_0001"}, "--hash HASH"},
@@ -503,10 +500,10 @@ func TestCLIContractSmoke(t *testing.T) {
 		t.Fatalf("config validate: stdout = %q, stderr = %q", stdout, stderr)
 	}
 
-	manifest := filepath.Join(d.repo, "fixture.yaml")
+	manifestPath := filepath.Join(d.repo, "fixture.yaml")
 	d.check = []string{"/bin/sh", "-c", "echo 'Smoke test passed.' > smoke-result.txt"}
-	writeCLIFixture(t, manifest, d.manifest(t, "demo", "Implement the request."))
-	revision := cliJSON[map[string]string](t, append(state, "config", "apply", manifest, "--expect", "current")...)["revision"]
+	writeCLIFixture(t, manifestPath, d.manifest(t, "demo", "Implement the request."))
+	revision := cliJSON[map[string]string](t, append(state, "config", "apply", manifestPath, "--expect", "current")...)["revision"]
 	shown := cliJSON[struct {
 		Revision string `json:"revision"`
 		Config   struct {
@@ -518,9 +515,9 @@ func TestCLIContractSmoke(t *testing.T) {
 	if revision == "" || shown.Revision != revision || shown.Config.Projects["sandbox"].Root != d.repo {
 		t.Fatalf("config apply revision = %q, config show = %+v", revision, shown)
 	}
-	requireCLIFailure(t, 4, "REVISION_CONFLICT", append(state, "config", "apply", manifest, "--expect", "none")...)
+	requireCLIFailure(t, 4, "REVISION_CONFLICT", append(state, "config", "apply", manifestPath, "--expect", "none")...)
 
-	for _, args := range [][]string{append(state, "doctor"), append(offline, "doctor", manifest)} {
+	for _, args := range [][]string{append(state, "doctor"), append(offline, "doctor", manifestPath)} {
 		profile := cliJSON[map[string]string](t, args...)
 		flags, hasFlags := profile["flags"]
 		if profile["profile"] != "fake" || profile["adapter"] != "fake" || profile["version"] != "built-in" ||
@@ -622,7 +619,7 @@ func TestGeneratedManifestReachesApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkLine := regexp.MustCompile(`(?m)^    check: .*$`)
+	checkLine := regexp.MustCompile(`(?m)^ {4}check: .*$`)
 	if !checkLine.Match(data) {
 		t.Fatalf("generated manifest has no check line:\n%s", data)
 	}
@@ -804,8 +801,8 @@ func TestCLIWatchErrorExits(t *testing.T) {
 }
 func TestDoctorResolvesCodexExecutable(t *testing.T) {
 	executable := filepath.Join(t.TempDir(), "codex")
-	script := "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'codex-cli 9.9.9'\n"
-	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+	scriptBody := "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'codex-cli 9.9.9'\n"
+	if err := os.WriteFile(executable, []byte(scriptBody), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -876,9 +873,9 @@ func TestDoctorReportsCodexAuth(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			executable := filepath.Join(t.TempDir(), "codex")
-			script := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'codex-cli 9.9.9'; exit 0; }\n" +
+			scriptBody := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'codex-cli 9.9.9'; exit 0; }\n" +
 				"[ \"$1 $2\" = \"login status\" ] || exit 9\n" + tc.login + "\n"
-			if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+			if err := os.WriteFile(executable, []byte(scriptBody), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if got := codexAuth(context.Background(), executable); !strings.HasPrefix(`"auth":"`+got+`"`, tc.want) {
@@ -1009,8 +1006,8 @@ func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
 	root := t.TempDir()
 	counter := filepath.Join(root, "invocations")
 	exe := filepath.Join(root, "claude")
-	script := fmt.Sprintf("#!/bin/sh\necho x >> %q\nif [ \"$1\" = --version ]; then echo '2.1.0'; else echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'; fi\n", counter)
-	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+	scriptBody := fmt.Sprintf("#!/bin/sh\necho x >> %q\nif [ \"$1\" = --version ]; then echo '2.1.0'; else echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}'; fi\n", counter)
+	if err := os.WriteFile(exe, []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	manifestData := fmt.Appendf(nil, `{
@@ -1070,13 +1067,13 @@ func TestApplyExpectCurrent(t *testing.T) {
 	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(repo, cli.DefaultManifestName)
+	manifestPath := filepath.Join(repo, cli.DefaultManifestName)
 	ctx, c := startDaemon(t)
 
 	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != "none" {
 		t.Fatalf("currentRevision with no config = %q, %v", id, err)
 	}
-	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "current"}); err != nil {
+	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifestPath, "--expect", "current"}); err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
 	first, err := c.GetConfig(ctx)
@@ -1087,9 +1084,9 @@ func TestApplyExpectCurrent(t *testing.T) {
 		t.Fatalf("currentRevision = %q, %v; want %q", id, err, first.ID)
 	}
 
-	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "rev_stale"})
-	var api *client.APIError
-	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
+	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifestPath, "--expect", "rev_stale"})
+	var apiError *client.APIError
+	if !errors.As(err, &apiError) || apiError.Code != "REVISION_CONFLICT" {
 		t.Fatalf("stale expect err = %v, want REVISION_CONFLICT", err)
 	}
 }
@@ -1111,13 +1108,13 @@ func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
 	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(repo, cli.DefaultManifestName)
+	manifestPath := filepath.Join(repo, cli.DefaultManifestName)
 	ctx, c := startDaemon(t)
-	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "none"}); err != nil {
+	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifestPath, "--expect", "none"}); err != nil {
 		t.Fatal(err)
 	}
 
-	data, err := os.ReadFile(manifest)
+	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1137,9 +1134,9 @@ func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
 		}
 	}
 
-	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifest, "--expect", "current"})
-	var api *client.APIError
-	if !errors.As(err, &api) || api.Code != "REVISION_CONFLICT" {
+	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifestPath, "--expect", "current"})
+	var apiError *client.APIError
+	if !errors.As(err, &apiError) || apiError.Code != "REVISION_CONFLICT" {
 		t.Fatalf("err = %v, want REVISION_CONFLICT", err)
 	}
 	if got := cli.ExitStatus(err); got != 4 {

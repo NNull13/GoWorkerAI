@@ -55,11 +55,11 @@ type inputField struct {
 	Enum     []string `json:"enum,omitempty"`
 }
 
-func (b *clientBackend) config(ctx context.Context) (activeCatalog, error) {
+func (b *ClientBackend) config(ctx context.Context) (activeCatalog, error) {
 	return b.configForRevision(ctx, "")
 }
 
-func (b *clientBackend) configForRevision(ctx context.Context, expectedID string) (activeCatalog, error) {
+func (b *ClientBackend) configForRevision(ctx context.Context, expectedID string) (activeCatalog, error) {
 	if expectedID != "" {
 		b.catalogMu.Lock()
 		if b.cachedRev == expectedID {
@@ -113,7 +113,7 @@ func validationPath(err *client.APIError) string {
 	return ""
 }
 
-func (b *clientBackend) CheckoutCommand(ctx context.Context, id string) (string, error) {
+func (b *ClientBackend) CheckoutCommand(ctx context.Context, id string) (string, error) {
 	task, err := b.api.GetTask(ctx, id)
 	if err != nil {
 		return "", b.mapError(err)

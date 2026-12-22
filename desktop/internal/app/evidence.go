@@ -51,7 +51,7 @@ type stepEvidence struct {
 	Output string `json:"output"`
 }
 
-func (b *clientBackend) Approval(ctx context.Context, id string) (approvalDetail, error) {
+func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail, error) {
 	value, err := b.api.GetApproval(ctx, id)
 	if err != nil {
 		return approvalDetail{}, b.mapError(err)
@@ -130,7 +130,7 @@ func approvalObservations(events []client.Event, approval client.Approval) (stri
 	return summary, usage
 }
 
-func (b *clientBackend) TaskCheck(ctx context.Context, id string) (checkResult, error) {
+func (b *ClientBackend) TaskCheck(ctx context.Context, id string) (checkResult, error) {
 	task, err := b.api.GetTask(ctx, id)
 	if err != nil {
 		return checkResult{}, b.mapError(err)

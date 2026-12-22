@@ -113,15 +113,6 @@ func TestStreamingInputAndExplicitEnv(t *testing.T) {
 	}
 }
 
-func testBin(t *testing.T) string {
-	t.Helper()
-	bin, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return bin
-}
-
 func helperArgv(t *testing.T, mode string) []string {
 	t.Helper()
 	bin, err := os.Executable()
