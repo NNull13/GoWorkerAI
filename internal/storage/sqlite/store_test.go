@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func testHash(label string) string {
@@ -28,7 +29,7 @@ func TestPublishAndSubmitAcrossConnections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run store?#.sqlite")
 	left := openTestStore(t, path)
 	right := openTestStore(t, path)
-	initial := publishTestRevision(t, left, "none", `{"v":"initial"}`)
+	initial := publishTestRevision(t, left, `{"v":"initial"}`)
 	request := storage.Request{Workflow: "demo", Project: "sandbox", Key: "one", Signature: testHash("original")}
 	first, err := left.Submit(ctx, initial.ID, request)
 	if err != nil {
@@ -106,7 +107,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	s := openTestStore(t, path)
-	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
+	revision := publishTestRevision(t, s, `{"v":"initial"}`)
 	first := submitTestTask(t, s, revision)
 	second := submitTestTask(t, s, revision)
 	running, err := s.Claim(ctx)
@@ -143,7 +144,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 	if _, err := s.Decide(ctx, approval.ID, testHash("wrong-hash"), tasks.Approve, ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("wrong hash decision = %v", err)
 	}
-	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Decision("unknown"), ""); !errors.Is(err, storage.ErrConflict) {
+	if _, err := s.Decide(ctx, approval.ID, approval.Hash, "unknown", ""); !errors.Is(err, storage.ErrConflict) {
 		t.Fatalf("invalid decision error = %v", err)
 	}
 	if _, err := s.Decide(ctx, approval.ID, approval.Hash, tasks.Approve, "looks good"); err != nil {
@@ -196,7 +197,7 @@ func TestRecoveryAndApprovalTransitions(t *testing.T) {
 func TestCancelExpireAndSupersede(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
+	revision := publishTestRevision(t, s, `{"v":"initial"}`)
 	cancelled := submitTestTask(t, s, revision)
 	if err := s.Cancel(ctx, cancelled.ID); err != nil {
 		t.Fatal(err)
@@ -263,7 +264,7 @@ func TestCancelExpireAndSupersede(t *testing.T) {
 func TestInterruptedTransitionRollsBackWithoutAudit(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
+	revision := publishTestRevision(t, s, `{"v":"initial"}`)
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {
@@ -305,13 +306,14 @@ func openTestStore(t *testing.T, path string) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
 
-func publishTestRevision(t *testing.T, s *Store, expected, data string) tasks.Revision {
+// publishTestRevision publishes data as the first revision.
+func publishTestRevision(t *testing.T, s *Store, data string) tasks.Revision {
 	t.Helper()
-	revision, err := s.Publish(context.Background(), expected, []byte(data), storage.DispatchLimits{MaxSlots: 1})
+	revision, err := s.Publish(context.Background(), "none", []byte(data), storage.DispatchLimits{MaxSlots: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +353,7 @@ func TestNoOpOperationsDoNotNotifyCommitSubscribers(t *testing.T) {
 	var notifications int
 	s.SetCommitNotifier(func() { notifications++ })
 
-	revision := publishTestRevision(t, s, "none", `{"v":"initial"}`)
+	revision := publishTestRevision(t, s, `{"v":"initial"}`)
 	if notifications != 1 {
 		t.Fatalf("notifications after publish = %d, want 1", notifications)
 	}
@@ -400,14 +402,14 @@ func TestNoOpOperationsDoNotNotifyCommitSubscribers(t *testing.T) {
 func TestAuditFixesLimitsAndReadPool(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, filepath.Join(t.TempDir(), "db.sqlite"))
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	if _, err := s.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "p", Signature: testHash("x"), Inputs: make([]byte, (128<<10)+1)}); err == nil {
 		t.Fatal("oversized inputs accepted")
 	}
 	if _, err := s.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "p", Signature: testHash("x"), Key: string(make([]byte, 129))}); err == nil {
 		t.Fatal("oversized request_key accepted")
 	}
-	task := submitTestTask(t, s, rev)
+	submitTestTask(t, s, rev)
 	task, err := s.Claim(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -483,7 +485,7 @@ func TestAuditFixesQuotaFieldsAndClock(t *testing.T) {
 func TestAuditFixesRecoverAndExpireAll(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	a := submitProjectTask(t, s, rev, "a")
 	b := submitProjectTask(t, s, rev, "b")
 	if _, err := s.db.ExecContext(ctx, `UPDATE hub_state SET max_slots = 2`); err != nil {
@@ -540,7 +542,7 @@ func TestAuditFixesScopedNotificationsAndTaskStatuses(t *testing.T) {
 	s := openTestStore(t, ":memory:")
 	var notified []string
 	s.SetScopedCommitNotifier(func(ids []string) { notified = append(notified, ids...) })
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	task := submitTestTask(t, s, rev)
 	statuses, err := s.TaskStatuses(t.Context())
 	if err != nil || statuses[task.ID] != tasks.Queued {
@@ -554,7 +556,7 @@ func TestAuditFixesScopedNotificationsAndTaskStatuses(t *testing.T) {
 func TestConcurrentFollowUpLimit(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	parent := submitProjectTask(t, s, rev, "parent")
 	results := make(chan error, 2)
 	for range 2 {
@@ -582,7 +584,7 @@ func TestConcurrentFollowUpLimit(t *testing.T) {
 func TestTaskLineageAndChildKeys(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	parent := submitProjectTask(t, s, rev, "parent")
 	if parent.Source != "operator" || parent.ParentID != "" {
 		t.Fatalf("parent = %+v", parent)
@@ -817,7 +819,7 @@ func TestExplainQueryPlansUseADRIndexes(t *testing.T) {
 func TestSlotsAllocationAndProjectSerialization(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	a1 := submitProjectTask(t, s, rev, "proj-a")
 	a2 := submitProjectTask(t, s, rev, "proj-a")
 	b1 := submitProjectTask(t, s, rev, "proj-b")
@@ -868,7 +870,7 @@ func TestSlotsAllocationAndProjectSerialization(t *testing.T) {
 func TestCheckBackstops(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	task := submitTestTask(t, s, rev)
 
 	if _, err := s.db.ExecContext(ctx, "UPDATE tasks SET resume_at = 12345 WHERE id = ?", task.Seq); err == nil {
@@ -891,8 +893,8 @@ func TestIDCodecOrderingAndMalformed(t *testing.T) {
 		t.Fatalf("parseID(t_0001) = %d, %v", n1, err)
 	}
 	n2, err := parseID(taskPrefix, "t_10000")
-	if err != nil || n2 != 10000 || n1 >= n2 {
-		t.Fatalf("parseID(t_10000) = %d, %v (expected > %d)", n2, err, n1)
+	if err != nil || n2 != 10000 {
+		t.Fatalf("parseID(t_10000) = %d, %v", n2, err)
 	}
 	for _, bad := range []string{"", "t_", "t_0", "t_-1", "t_abc", "ap_0001", "t_0001x", " t_0001", "t_0001 "} {
 		if _, err := parseID(taskPrefix, bad); !errors.Is(err, storage.ErrNotFound) {
@@ -914,7 +916,7 @@ func TestEphemeralEventsAndReconciledAt(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	s := openTestStore(t, ":memory:")
 	s.SetClock(func() time.Time { return now })
-	rev := publishTestRevision(t, s, "none", "{}")
+	rev := publishTestRevision(t, s, "{}")
 	task := submitTestTask(t, s, rev)
 	claimed, err := s.Claim(ctx)
 	if err != nil {

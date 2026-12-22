@@ -36,8 +36,8 @@ type attemptBroker struct {
 }
 
 // CallTool invokes a tool with the exact live profile's pinned grants.
-func (s *Hub) CallTool(ctx context.Context, session AgentSession, tool string, input json.RawMessage) (tools.Result, error) {
-	ctx, active, release, err := s.agentOperation(ctx, session)
+func (h *Hub) CallTool(ctx context.Context, session AgentSession, tool string, input json.RawMessage) (tools.Result, error) {
+	ctx, active, release, err := h.agentOperation(ctx, session)
 	if err != nil {
 		return tools.Result{}, err
 	}

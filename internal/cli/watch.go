@@ -31,7 +31,7 @@ func watch(ctx context.Context, adapters manifest.Adapters, c *client.Client, id
 				if task.Status != client.TaskFailed && task.Status != client.TaskRejected {
 					printDelivery(ctx, adapters, c, task)
 				}
-				return watchResult(task)
+				return WatchResult(task)
 			}
 		}
 		after = page.Next
@@ -39,9 +39,7 @@ func watch(ctx context.Context, adapters manifest.Adapters, c *client.Client, id
 }
 
 // WatchResult maps a terminal task status to the watch exit code error.
-func WatchResult(task client.Task) error { return watchResult(task) }
-
-func watchResult(task client.Task) error {
+func WatchResult(task client.Task) error {
 	switch task.Status {
 	case client.TaskFailed:
 		return ExitError{Code: 10, Message: task.Reason}

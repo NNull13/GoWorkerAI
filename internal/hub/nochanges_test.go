@@ -11,7 +11,7 @@ import (
 )
 
 func TestEmptyEditFailsBeforeApproval(t *testing.T) {
-	c := startContinueHubDiff(t, continueConfig(0, ""), sequence(reply(doneReport, "s", 1)), "")
+	c := startContinueHubEmptyDiff(t, continueConfig(0, ""), sequence(reply(doneReport, "s", 1)))
 	task := c.submit(t, "repo")
 	failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
 	if !strings.HasPrefix(failed.Reason, "no_changes: the agent made no changes") {
@@ -22,7 +22,7 @@ func TestEmptyEditFailsBeforeApproval(t *testing.T) {
 
 func TestAllowEmptyLetsAnEmptyEditReachApproval(t *testing.T) {
 	config := strings.Replace(continueConfig(0, ""), `"prompt":"Implement.",`, `"prompt":"Implement.","allow_empty":true,`, 1)
-	c := startContinueHubDiff(t, config, sequence(reply(doneReport, "s", 1)), "")
+	c := startContinueHubEmptyDiff(t, config, sequence(reply(doneReport, "s", 1)))
 	task := c.submit(t, "repo")
 	waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval)
 }
@@ -69,7 +69,7 @@ func TestEmptyEditFailsWithDirectDelivery(t *testing.T) {
 	if config == continueConfig(0, "") {
 		t.Fatal("approval step not removed")
 	}
-	c := startContinueHubDiff(t, config, sequence(reply(doneReport, "s", 1)), "")
+	c := startContinueHubEmptyDiff(t, config, sequence(reply(doneReport, "s", 1)))
 	task := c.submit(t, "repo")
 	failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
 	if !strings.HasPrefix(failed.Reason, "no_changes:") {
@@ -111,7 +111,7 @@ func TestReadOnlyStepKeepsItsOwnIncompleteStatus(t *testing.T) {
 		"with_data": "Findings.\n```json\n{\"status\":\"incomplete\",\"summary\":\"half\"}\n```",
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := startContinueHubDiff(t, config, sequence(reply(report, "s", 1)), "")
+			c := startContinueHubEmptyDiff(t, config, sequence(reply(report, "s", 1)))
 			task := c.submit(t, "repo")
 			if name == "bare" {
 				// Without the completion protocol the schema still decides validity.

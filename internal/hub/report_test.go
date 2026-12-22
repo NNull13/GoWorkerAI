@@ -243,7 +243,7 @@ func TestReportOfAFakeRunWithAChildAndARevision(t *testing.T) {
 	if _, err := h.RequestChanges(ctx, first.ID, first.Hash, "rename the helper\nand its tests"); err != nil {
 		t.Fatal(err)
 	}
-	waitForMemberQueue(t, h, "ada", []string{parent.ID})
+	waitForMemberQueue(t, h, []string{parent.ID})
 	time.Sleep(30 * time.Millisecond)
 	agentsFor.release <- struct{}{} // the child finishes, the revision gets the member
 	receiveCall(t, agentsFor)

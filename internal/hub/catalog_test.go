@@ -3,7 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
-	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
@@ -89,7 +89,7 @@ func TestCatalogMemoEvictsOldestAndRetriesErrors(t *testing.T) {
 	s := Hub{catalogs: catalogMemo{parse: func(data []byte, _ manifest.Adapters) (workflows.Catalog, error) {
 		calls++
 		if len(data) == 0 {
-			return workflows.Catalog{}, fmt.Errorf("invalid revision")
+			return workflows.Catalog{}, errors.New("invalid revision")
 		}
 		return workflows.Catalog{}, nil
 	}}}
@@ -100,7 +100,7 @@ func TestCatalogMemoEvictsOldestAndRetriesErrors(t *testing.T) {
 		}
 	}
 	for i := range catalogMemoLimit + 1 {
-		rev := tasks.Revision{ID: fmt.Sprint(i), Data: []byte("valid")}
+		rev := tasks.Revision{ID: strconv.Itoa(i), Data: []byte("valid")}
 		if _, err := s.catalog(rev); err != nil {
 			t.Fatal(err)
 		}

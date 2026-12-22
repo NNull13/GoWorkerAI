@@ -12,7 +12,7 @@ import (
 func TestAdvanceKeepsOrClearsTheReviseSession(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {
@@ -41,7 +41,7 @@ func TestAdvanceKeepsOrClearsTheReviseSession(t *testing.T) {
 func TestApprovalClearsTheReviseSessionBeforeTheTaskFinishes(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(ctx)
 	if err != nil {

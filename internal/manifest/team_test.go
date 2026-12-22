@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -110,8 +111,8 @@ func TestTeamValidationErrors(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected error %s at %s, got nil", tc.wantCode, tc.wantPath)
 			}
-			errs, ok := err.(Errors)
-			if !ok {
+			var errs Errors
+			if !errors.As(err, &errs) {
 				t.Fatalf("unexpected error type %T: %v", err, err)
 			}
 			found := false

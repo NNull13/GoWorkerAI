@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -149,8 +150,8 @@ type MemberLoad struct {
 
 // MemberLoad returns the current load of every member with running or
 // waiting tasks, keyed by member name.
-func (s *Hub) MemberLoad() map[string]MemberLoad {
-	return s.members.snapshot()
+func (h *Hub) MemberLoad() map[string]MemberLoad {
+	return h.members.snapshot()
 }
 
 func (q *memberQueue) snapshot() map[string]MemberLoad {
@@ -197,12 +198,12 @@ type memberRun struct {
 	lease    *memberLease
 }
 
-func (s *Hub) newMemberRun(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow) (*memberRun, error) {
-	run := &memberRun{hub: s, task: task, cfg: cfg, workflow: workflow, assigned: make(map[int]string)}
+func (h *Hub) newMemberRun(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow) (*memberRun, error) {
+	run := &memberRun{hub: h, task: task, cfg: cfg, workflow: workflow, assigned: make(map[int]string)}
 	if !slices.ContainsFunc(workflow.Steps, func(step workflows.Step) bool { return step.Role != "" }) {
 		return run, nil
 	}
-	events, err := s.db.Events(ctx, task.ID, tasks.MemberAssigned)
+	events, err := h.db.Events(ctx, task.ID, tasks.MemberAssigned)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +352,7 @@ func (r *memberRun) editorAdapter(index int) (string, error) {
 		}
 		return r.cfg.Profiles[r.cfg.Team[name].Profile].Adapter, nil
 	}
-	return "", fmt.Errorf("cross_provider found no earlier edit step")
+	return "", errors.New("cross_provider found no earlier edit step")
 }
 
 func canEdit(access string) bool {

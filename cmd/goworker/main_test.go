@@ -22,14 +22,11 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
-
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
-
 	"github.com/NNull13/GoWorkerAI/internal/api"
 	"github.com/NNull13/GoWorkerAI/internal/cli"
 	"github.com/NNull13/GoWorkerAI/internal/eval"
-
 	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -126,6 +123,7 @@ func (testWS) Evidence(context.Context, string, string, string) ([]byte, error) 
 func (testWS) Deliver(context.Context, string, string, string, string, string, string) (string, error) {
 	return "", workspaces.ErrNoChanges
 }
+
 func (testWS) Remove(context.Context, string, string) error { return nil }
 
 type liveAgent struct {
@@ -139,16 +137,25 @@ func (a liveAgent) Run(_ context.Context, step agents.Step, _ func(agents.Event)
 	return agents.Result{ExitCode: 0, Output: "done"}, nil
 }
 
+// agentTestDaemon is a real Unix-socket daemon with a live agent session.
+type agentTestDaemon struct {
+	socketPath, tokenFile, taskID string
+	step                          agents.Step
+	db                            *sqlite.Store
+	// stop releases the agent and waits until the task finishes.
+	stop func()
+}
+
 // startAgentTestDaemon spins up a real Unix-socket daemon with a live agent session.
-func startAgentTestDaemon(t *testing.T) (socketPath, tokenFile, taskID string, step agents.Step, db *sqlite.Store, stop func()) {
+func startAgentTestDaemon(t *testing.T) agentTestDaemon {
 	t.Helper()
 	stateDir, err := os.MkdirTemp("/tmp", "gwa-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
-	socketPath = client.SocketPath(stateDir)
-	db, err = sqlite.Open(filepath.Join(stateDir, "state.sqlite"))
+	socketPath := client.SocketPath(stateDir)
+	db, err := sqlite.Open(filepath.Join(stateDir, "state.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +198,12 @@ func startAgentTestDaemon(t *testing.T) (socketPath, tokenFile, taskID string, s
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 	<-h.Ready()
 
 	manifestJSON := []byte(`{
@@ -212,23 +224,23 @@ func startAgentTestDaemon(t *testing.T) (socketPath, tokenFile, taskID string, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID = task.ID
-
+	var step agents.Step
 	select {
 	case step = <-agent.started:
 	case <-time.After(5 * time.Second):
 		t.Fatal("agent step did not start")
 	}
+	var tokenFile string
 	for _, entry := range step.Env {
 		if v, ok := strings.CutPrefix(entry, "GOWORKER_AGENT_TOKEN_FILE="); ok {
 			tokenFile = v
 		}
 	}
-	stop = func() {
+	stop := func() {
 		close(agent.release)
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			cur, err := db.Get(context.Background(), taskID)
+			cur, err := db.Get(context.Background(), task.ID)
 			if err == nil && cur.Status.Terminal() {
 				return
 			}
@@ -238,32 +250,32 @@ func startAgentTestDaemon(t *testing.T) (socketPath, tokenFile, taskID string, s
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	return socketPath, tokenFile, taskID, step, db, stop
+	return agentTestDaemon{socketPath: socketPath, tokenFile: tokenFile, taskID: task.ID, step: step, db: db, stop: stop}
 }
 
 func TestAgentCallEndToEndAndExecutorEnv(t *testing.T) {
-	socketPath, tokenFile, taskID, step, db, stop := startAgentTestDaemon(t)
+	d := startAgentTestDaemon(t)
 
 	// Executor checks: env vars, PATH prepend, preamble, token file mode 0600.
-	if tokenFile == "" {
-		t.Fatalf("missing GOWORKER_AGENT_TOKEN_FILE in %v", step.Env)
+	if d.tokenFile == "" {
+		t.Fatalf("missing GOWORKER_AGENT_TOKEN_FILE in %v", d.step.Env)
 	}
-	info, err := os.Stat(tokenFile)
+	info, err := os.Stat(d.tokenFile)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("token file stat = %v, %v", info, err)
 	}
-	if len(step.PathPrepend) == 0 {
+	if len(d.step.PathPrepend) == 0 {
 		t.Fatalf("expected non-empty PathPrepend")
 	}
-	if !strings.Contains(step.Prompt, "goworker agent help") {
-		t.Fatalf("prompt missing preamble: %s", step.Prompt)
+	if !strings.Contains(d.step.Prompt, "goworker agent help") {
+		t.Fatalf("prompt missing preamble: %s", d.step.Prompt)
 	}
-	if idxPreamble, idxData := strings.Index(step.Prompt, "goworker agent help"), strings.Index(step.Prompt, "Treat this JSON as task data"); idxPreamble > idxData {
+	if idxPreamble, idxData := strings.Index(d.step.Prompt, "goworker agent help"), strings.Index(d.step.Prompt, "Treat this JSON as task data"); idxPreamble > idxData {
 		t.Fatalf("preamble must appear in instructions before data section")
 	}
 
-	t.Setenv("GOWORKER_SOCKET", socketPath)
-	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", tokenFile)
+	t.Setenv("GOWORKER_SOCKET", d.socketPath)
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", d.tokenFile)
 
 	// Granted tool call succeeds.
 	old := os.Stdout
@@ -290,7 +302,7 @@ func TestAgentCallEndToEndAndExecutorEnv(t *testing.T) {
 	if code := cli.ExitStatus(deniedErr); code != 6 {
 		t.Fatalf("ungranted tool exit code = %d, err = %v", code, deniedErr)
 	}
-	events, err := db.Events(context.Background(), taskID, tasks.BrokerCall)
+	events, err := d.db.Events(context.Background(), d.taskID, tasks.BrokerCall)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,22 +318,18 @@ func TestAgentCallEndToEndAndExecutorEnv(t *testing.T) {
 	}
 
 	// Token file must be removed when the attempt ends.
-
-	// TestCLIProcess lets the parent observe main's exit code and stderr.
-
-	// The fixture starts and gracefully stops "goworker serve".
-
-	stop()
-	if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
+	d.stop()
+	if _, err := os.Stat(d.tokenFile); !os.IsNotExist(err) {
 		t.Fatalf("token file still exists after attempt ended: %v", err)
 	}
 }
-func TestAgentMCPStdio(t *testing.T) {
-	socketPath, tokenFile, _, _, _, stop := startAgentTestDaemon(t)
-	defer stop()
 
-	t.Setenv("GOWORKER_SOCKET", socketPath)
-	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", tokenFile)
+func TestAgentMCPStdio(t *testing.T) {
+	d := startAgentTestDaemon(t)
+	defer d.stop()
+
+	t.Setenv("GOWORKER_SOCKET", d.socketPath)
+	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", d.tokenFile)
 
 	ac, err := agentmcp.NewClientFromEnv()
 	if err != nil {
@@ -365,7 +373,8 @@ func TestAgentMCPStdio(t *testing.T) {
 	}
 }
 
-func TestCLIProcess(t *testing.T) {
+// TestCLIProcess lets the parent observe main's exit code and stderr.
+func TestCLIProcess(_ *testing.T) {
 	if len(os.Args) < 3 || os.Args[2] != "--" {
 		return
 	}
@@ -477,7 +486,7 @@ func TestCLIInvalidArguments(t *testing.T) {
 }
 
 func TestCLIContractSmoke(t *testing.T) {
-	d := startDaemonTest(t)
+	d := startDaemonTest(t) // The fixture starts and gracefully stops "goworker serve".
 	state := []string{"--state-dir", d.state}
 	offline := []string{"--state-dir", filepath.Join(d.state, "absent")}
 
@@ -528,7 +537,7 @@ func TestCLIContractSmoke(t *testing.T) {
 
 	input := filepath.Join(d.repo, "request.json")
 	writeCLIFixture(t, input, []byte(`{"issue":"Smoke test"}`))
-	submit := append(state, "submit", "demo", "--project", "sandbox", "--input", input)
+	submit := slices.Concat(state, []string{"submit", "demo", "--project", "sandbox", "--input", input})
 	task := cliJSON[client.Task](t, append(submit, "--key", "smoke")...)
 	if task.ID == "" || task.Workflow != "demo" || task.Project != "sandbox" || task.Revision != revision ||
 		decodeCLIJSON[map[string]string](t, string(task.Inputs))["issue"] != "Smoke test" {
@@ -693,46 +702,6 @@ func TestCLIErrorExitCodes(t *testing.T) {
 
 func TestCLIReservedPolicyExitCode(t *testing.T) {
 	// The daemon does not currently send HTTP 403.
-
-	// Doctor asks only the entry that has a Version. A fake profile must pass
-	// with no codex anywhere on PATH.
-
-	// Doctor with a claude profile prints the version and auth rows without
-	// failing on a logged-out CLI.
-
-	// Doctor prints the effective policy and the flags that enforce it.
-
-	// One --version probe + one auth status probe across all 3 claude profiles.
-
-	// A stale explicit revision still conflicts: compare-and-set is unchanged.
-
-	// A transport failure is not "no active revision".
-
-	// Another operator publishes a different revision after the CLI read the
-	// current one and before it writes.
-
-	// initAndLoad runs init in root and loads the manifest it wrote.
-
-	// currentUmask reads the process umask without leaving it changed.
-
-	// nextPending waits for a pending approval other than prior.
-
-	// Two revisions used: a third request is a conflict and the approval stays pending.
-
-	// Age the task's artifact files so --older-than matches them.
-
-	// Start agent step to run `goworker agent team`.
-
-	// The daemon trusts manifest.Parse for every timeout and keeps no defaults of
-	// its own: a manifest that omits them must come back with the config defaults.
-
-	// The fake agent reports tokens but no cost.
-
-	// An adapter that cannot report usage is simulated in the store while the daemon is down.
-
-	// TestWatchPrintsContinuationEvents serves a feed from a stand-in daemon: the
-	// fake adapter always reports done, so it cannot produce a continuation.
-
 	if got := cli.ExitStatus(&client.APIError{StatusCode: http.StatusForbidden}); got != 6 {
 		t.Fatalf("exit status for HTTP 403 = %d, want 6", got)
 	}
@@ -799,6 +768,7 @@ func TestCLIWatchErrorExits(t *testing.T) {
 		d.awaitTask(t, next.ID, client.TaskAwaitingApproval)
 	})
 }
+
 func TestDoctorResolvesCodexExecutable(t *testing.T) {
 	executable := filepath.Join(t.TempDir(), "codex")
 	scriptBody := "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'codex-cli 9.9.9'\n"
@@ -825,6 +795,8 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 	}
 }
 
+// Doctor asks only the entry that has a Version. A fake profile must pass
+// with no codex anywhere on PATH.
 func TestDoctorSkipsAdaptersWithoutVersion(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	root := t.TempDir()
@@ -915,6 +887,8 @@ func TestClaudeAuthRow(t *testing.T) {
 	}
 }
 
+// Doctor with a claude profile prints the version and auth rows without
+// failing on a logged-out CLI.
 func TestDoctorClaudeProfile(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "claude")
 	body := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.0 (Claude Code)'; else echo '{\"loggedIn\":false}'; exit 1; fi\n"
@@ -966,6 +940,7 @@ func captureCLIStream(t *testing.T, stream **os.File, fn func()) string {
 	return string(output.data)
 }
 
+// Doctor prints the effective policy and the flags that enforce it.
 func TestDoctorPrintsPolicyAndFlags(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tool")
 	body := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '1.0.0'; else exit 1; fi\n"
@@ -1038,6 +1013,7 @@ func TestDoctorProbesSharedAdapterOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// One --version probe + one auth status probe across all 3 claude profiles.
 	if got := strings.Count(string(calls), "x"); got != 2 {
 		t.Fatalf("claude subprocess invocations = %d, want 2", got)
 	}
@@ -1062,6 +1038,7 @@ func TestServeExtraArgsAndOfflineCommandsWithoutStateDir(t *testing.T) {
 		}
 	})
 }
+
 func TestApplyExpectCurrent(t *testing.T) {
 	repo := gitRepo(t, "go.mod")
 	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
@@ -1071,7 +1048,7 @@ func TestApplyExpectCurrent(t *testing.T) {
 	ctx, c := startDaemon(t)
 
 	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != "none" {
-		t.Fatalf("currentRevision with no config = %q, %v", id, err)
+		t.Fatalf("CurrentRevision with no config = %q, %v", id, err)
 	}
 	if err := cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifestPath, "--expect", "current"}); err != nil {
 		t.Fatalf("first apply: %v", err)
@@ -1081,9 +1058,10 @@ func TestApplyExpectCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != first.ID {
-		t.Fatalf("currentRevision = %q, %v; want %q", id, err, first.ID)
+		t.Fatalf("CurrentRevision = %q, %v; want %q", id, err, first.ID)
 	}
 
+	// A stale explicit revision still conflicts: compare-and-set is unchanged.
 	err = cli.ConfigCommand(ctx, manifestAdapters(), c, []string{"apply", manifestPath, "--expect", "rev_stale"})
 	var apiError *client.APIError
 	if !errors.As(err, &apiError) || apiError.Code != "REVISION_CONFLICT" {
@@ -1094,12 +1072,13 @@ func TestApplyExpectCurrent(t *testing.T) {
 func TestCurrentRevisionOnlyTreatsNotFoundAsNone(t *testing.T) {
 	ctx, c := startDaemon(t)
 
+	// A transport failure is not "no active revision".
 	broken := client.New(filepath.Join(t.TempDir(), "missing.sock"))
 	if id, err := cli.CurrentRevision(ctx, broken); err == nil {
-		t.Fatalf("currentRevision on a dead socket = %q, nil; want an error", id)
+		t.Fatalf("CurrentRevision on a dead socket = %q, nil; want an error", id)
 	}
 	if id, err := cli.CurrentRevision(ctx, c); err != nil || id != "none" {
-		t.Fatalf("currentRevision = %q, %v; want none", id, err)
+		t.Fatalf("CurrentRevision = %q, %v; want none", id, err)
 	}
 }
 
@@ -1114,6 +1093,8 @@ func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Another operator publishes a different revision after the CLI read the
+	// current one and before it writes.
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1146,11 +1127,11 @@ func TestApplyExpectCurrentKeepsCompareAndSet(t *testing.T) {
 
 func TestConfigDirectMCPWarnings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
-	data := `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":["server.read"]}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[{"name":"server","kind":"mcp","command":"/bin/server","protocol_version":"v1","mode":"direct","expose":["read"],"effect":false}]}`
+	data := `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":["docs.read"]}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[{"name":"docs","kind":"mcp","command":"/bin/docs","protocol_version":"v1","mode":"direct","expose":["read"],"effect":false}]}`
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	warning := "direct MCP server server bypasses the broker: calls are not checked or audited by GoWorkerAI"
+	warning := "direct MCP server docs bypasses the broker: calls are not checked or audited by GoWorkerAI"
 	ctx, c := startDaemon(t)
 	for _, args := range [][]string{{"validate", path}, {"apply", path, "--expect", "none"}} {
 		var stdout, stderr string
@@ -1177,6 +1158,7 @@ func TestConfigDirectMCPWarnings(t *testing.T) {
 		}
 	}
 }
+
 func TestEvalGoldenCasesFail(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs Go tests in fixtures")
@@ -1202,6 +1184,7 @@ func TestEvalGoldenCasesFail(t *testing.T) {
 		})
 	}
 }
+
 func TestEvalList(t *testing.T) {
 	var out bytes.Buffer
 	err := eval.Run(t.Context(), nil, "", manifestAdapters(), []string{"list", "--cases", "../../evals/cases"}, &out)
@@ -1213,6 +1196,7 @@ func TestEvalList(t *testing.T) {
 		t.Fatalf("got %q", out.String())
 	}
 }
+
 func TestEvalRejectsApproval(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Fix it")
@@ -1223,6 +1207,7 @@ func TestEvalRejectsApproval(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
 func TestEvalRefusesWhileWorkIsUnfinished(t *testing.T) {
 	d := startDaemonTest(t)
 	d.publish(t, "none", "demo", "Fix it")
@@ -1285,6 +1270,7 @@ func TestEvalRunFake(t *testing.T) {
 	}
 }
 
+// initAndLoad runs init in root and loads the manifest it wrote.
 func initAndLoad(t *testing.T, root string) workflows.Catalog {
 	t.Helper()
 	if err := cli.InitCommand(context.Background(), []string{"--dir", root}); err != nil {
@@ -1367,6 +1353,7 @@ func TestInitManifestMode(t *testing.T) {
 	}
 }
 
+// currentUmask reads the process umask without leaving it changed.
 func currentUmask(t *testing.T) os.FileMode {
 	t.Helper()
 	probe := filepath.Join(t.TempDir(), "probe")
@@ -1517,6 +1504,7 @@ func TestGitRootIncludesGitStderr(t *testing.T) {
 		t.Fatalf("err = %v, want git's own message", err)
 	}
 }
+
 func gitRepo(t *testing.T, files ...string) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -1558,7 +1546,7 @@ func TestDetectCheck(t *testing.T) {
 			}
 			argv, detected := cli.DetectCheck(dir)
 			if detected != tc.detected || !strings.HasPrefix(strings.Join(argv, " "), tc.want) {
-				t.Fatalf("detectCheck = %v, %v", argv, detected)
+				t.Fatalf("DetectCheck = %v, %v", argv, detected)
 			}
 		})
 	}
@@ -1697,6 +1685,7 @@ func TestGlobalArgs(t *testing.T) {
 		})
 	}
 }
+
 func TestRecoveryCLI(t *testing.T) {
 	state, err := os.MkdirTemp("", "gwr-")
 	if err != nil {
@@ -1748,6 +1737,7 @@ func TestRecoveryCLI(t *testing.T) {
 		}
 	}
 }
+
 func TestRequestChangesUsageErrors(t *testing.T) {
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.txt")
@@ -1798,6 +1788,7 @@ func TestPrintDecisionHintsShowsRevisions(t *testing.T) {
 	}
 }
 
+// nextPending waits for a pending approval other than prior.
 func (d *daemonTestClient) nextPending(t *testing.T, prior string) client.Approval {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -1853,6 +1844,7 @@ func TestCLIRequestChangesFlow(t *testing.T) {
 	third := d.nextPending(t, second.ID)
 	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 
+	// Two revisions used: a third request is a conflict and the approval stays pending.
 	requireCLIFailure(t, 4, "REVISION_LIMIT", append(state, "request-changes", third.ID, "--hash", third.Hash, "--feedback", "Once more")...)
 	if still := d.pendingApproval(t, task.ID); still.ID != third.ID || still.Revisions != 2 {
 		t.Fatalf("approval after the refusal = %+v", still)
@@ -1893,6 +1885,7 @@ func TestReadFeedbackFromStdin(t *testing.T) {
 		t.Fatalf("cli.ReadFeedback(-) = %q, %v", got, err)
 	}
 }
+
 func TestStorageInvalidArguments(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{
@@ -1921,6 +1914,7 @@ func TestStorageStatsAndPruneCLI(t *testing.T) {
 	cliJSON[client.Acceptance](t, append(state, "cancel", task.ID)...)
 	d.awaitTask(t, task.ID, client.TaskCancelled)
 
+	// Age the task's artifact files so --older-than matches them.
 	taskDir := filepath.Join(d.state, "artifacts", task.ID)
 	oldTime := time.Now().Add(-48 * time.Hour)
 	entries, err := os.ReadDir(taskDir)
@@ -1956,6 +1950,7 @@ func TestStorageStatsAndPruneCLI(t *testing.T) {
 		t.Fatalf("stats after prune = %+v", after)
 	}
 }
+
 func i64(v int64) *int64 { return &v }
 
 func TestTeamTableGolden(t *testing.T) {
@@ -2056,7 +2051,12 @@ func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 	<-h.Ready()
 
 	manifestJSON := []byte(`{
@@ -2082,6 +2082,7 @@ func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
 		t.Fatalf("unexpected team table:\n%s", tableBuf.String())
 	}
 
+	// Start agent step to run `goworker agent team`.
 	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "wf", Project: "proj", Inputs: json.RawMessage(`{}`), Signature: testSignature}); err != nil {
 		t.Fatal(err)
 	}
@@ -2138,6 +2139,8 @@ func TestTeamCommandAndAgentTeamOutput(t *testing.T) {
 	}
 }
 
+// The daemon trusts manifest.Parse for every timeout and keeps no defaults of
+// its own: a manifest that omits them must come back with the config defaults.
 func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
 	cfg, err := manifest.Parse([]byte(`{
   "apiVersion": "goworker/v1",
@@ -2158,6 +2161,7 @@ func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
 		}
 	}
 }
+
 func TestUsageInvalidArguments(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{{"usage", "extra"}, {"usage", "--days", "-1"}, {"usage", "--days", "x"}, {"usage", "--bogus"}} {
@@ -2171,11 +2175,13 @@ func TestUsageReportsAttemptsAndKeepsUnknownDistinct(t *testing.T) {
 	d.check = []string{"/bin/sh", "-c", "echo changed > result.txt"}
 	d.publish(t, "none", "demo", "Implement the request.")
 
+	// The fake agent reports tokens but no cost.
 	task := d.submit(t, "known", "Report usage")
 	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 	cliJSON[client.Acceptance](t, append(state, "cancel", task.ID)...)
 	d.awaitTask(t, task.ID, client.TaskCancelled)
 
+	// An adapter that cannot report usage is simulated in the store while the daemon is down.
 	d.stop()
 	store, err := sqlite.Open(filepath.Join(d.state, "state.sqlite"))
 	if err != nil {
@@ -2225,6 +2231,7 @@ func TestUsageReportsAttemptsAndKeepsUnknownDistinct(t *testing.T) {
 		t.Errorf("default report = %+v", def)
 	}
 }
+
 func TestWatchTerminalExitCodes(t *testing.T) {
 	for status, want := range map[client.TaskStatus]int{
 		client.TaskSucceeded:   0,
@@ -2246,6 +2253,8 @@ func TestWatchTerminalExitCodes(t *testing.T) {
 	}
 }
 
+// TestWatchPrintsContinuationEvents serves a feed from a stand-in daemon: the
+// fake adapter always reports done, so it cannot produce a continuation.
 func TestWatchPrintsContinuationEvents(t *testing.T) {
 	state, err := os.MkdirTemp("/tmp", "gw-")
 	if err != nil {

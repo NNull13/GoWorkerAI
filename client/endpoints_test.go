@@ -11,8 +11,8 @@ import (
 
 type deadlineTransport func(*http.Request) (*http.Response, error)
 
-func (f deadlineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	return f(r)
+func (t deadlineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return t(r)
 }
 
 func TestEventsUsesRequestSpecificTimeout(t *testing.T) {
@@ -108,7 +108,7 @@ func TestProvidersRequest(t *testing.T) {
 	var path string
 	c := &Client{http: &http.Client{Transport: deadlineTransport(func(r *http.Request) (*http.Response, error) {
 		path = r.URL.RequestURI()
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"checked_at":"2026-12-20T15:00:00Z","providers":[{"id":"fake","installed":true,"version":"built-in","auth":"signed_in","login_command":null,"quota":{"state":"available"}}]}`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"checked_at":"2026-12-20T15:00:00Z","providers":[{"id":"fake","installed":true,"version":"built-in","auth":"signed_in","login_command":null,"quota":{"state":"available"}}]}`))}, nil
 	})}}
 	for _, v := range []bool{false, true} {
 		report, err := c.Providers(t.Context(), v)

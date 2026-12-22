@@ -17,7 +17,7 @@ type grant struct {
 	err    error
 }
 
-func acquireAsync(q *memberQueue, ctx context.Context, seq int64, candidates ...memberCandidate) <-chan grant {
+func acquireAsync(ctx context.Context, q *memberQueue, seq int64, candidates ...memberCandidate) <-chan grant {
 	out := make(chan grant, 1)
 	task := fmt.Sprintf("t_%04d", seq)
 	go func() {
@@ -55,14 +55,14 @@ func receiveGrant(t *testing.T, ch <-chan grant) grant {
 func TestMemberQueueServesWaitersInSeqOrderWhateverTheJoinOrder(t *testing.T) {
 	var q memberQueue
 	ada := memberCandidate{name: "ada", limit: 1}
-	first := receiveGrant(t, acquireAsync(&q, t.Context(), 1, ada))
+	first := receiveGrant(t, acquireAsync(t.Context(), &q, 1, ada))
 	if first.member != "ada" || first.err != nil {
 		t.Fatalf("first = %+v", first)
 	}
 	// Tasks rejoining after a restart can arrive in any order.
-	third := acquireAsync(&q, t.Context(), 3, ada)
+	third := acquireAsync(t.Context(), &q, 3, ada)
 	waitQueued(t, &q, "ada", []string{"t_0003"})
-	second := acquireAsync(&q, t.Context(), 2, ada)
+	second := acquireAsync(t.Context(), &q, 2, ada)
 	waitQueued(t, &q, "ada", []string{"t_0002", "t_0003"})
 	if load := q.snapshot()["ada"]; !slices.Equal(load.Running, []string{"t_0001"}) {
 		t.Fatalf("running = %v", load.Running)
@@ -116,10 +116,10 @@ func TestMemberQueueReportsPositionWithinTheRole(t *testing.T) {
 func TestMemberQueueCancelRemovesTheWaiter(t *testing.T) {
 	var q memberQueue
 	ada := memberCandidate{name: "ada", limit: 1}
-	receiveGrant(t, acquireAsync(&q, t.Context(), 1, ada))
+	receiveGrant(t, acquireAsync(t.Context(), &q, 1, ada))
 	ctx, cancel := context.WithCancel(t.Context())
-	cancelled := acquireAsync(&q, ctx, 2, ada)
-	next := acquireAsync(&q, t.Context(), 3, ada)
+	cancelled := acquireAsync(ctx, &q, 2, ada)
+	next := acquireAsync(t.Context(), &q, 3, ada)
 	waitQueued(t, &q, "ada", []string{"t_0002", "t_0003"})
 	cancel()
 	if g := receiveGrant(t, cancelled); !errors.Is(g.err, context.Canceled) {
@@ -166,13 +166,13 @@ func TestMemberQueueHonorsLimitsAndPrefersTheLowestLoad(t *testing.T) {
 	pool := []memberCandidate{{name: "bob", limit: 1}, {name: "ada", limit: 2}}
 	var got []string
 	for seq := int64(1); seq <= 3; seq++ {
-		g := receiveGrant(t, acquireAsync(&q, t.Context(), seq, pool...))
+		g := receiveGrant(t, acquireAsync(t.Context(), &q, seq, pool...))
 		got = append(got, g.member)
 	}
 	if !slices.Equal(got, []string{"ada", "bob", "ada"}) {
 		t.Fatalf("grants = %v, want lowest load then name", got)
 	}
-	fourth := acquireAsync(&q, t.Context(), 4, pool...)
+	fourth := acquireAsync(t.Context(), &q, 4, pool...)
 	waitQueued(t, &q, "ada", []string{"t_0004"})
 	waitQueued(t, &q, "bob", []string{"t_0004"})
 	q.release("bob", "t_0002")

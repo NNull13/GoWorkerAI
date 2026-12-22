@@ -32,19 +32,19 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 	if err := os.Mkdir(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	git := func(args ...string) {
+	runGit := func(args ...string) {
 		runSmokeCommand(t, exec.CommandContext(ctx, "git", append([]string{"-C", project}, args...)...))
 	}
-	git("init", "-q")
-	git("-c", "user.name=Smoke Test", "-c", "user.email=smoke@example.invalid", "commit", "--allow-empty", "-qm", "Initial commit")
+	runGit("init", "-q")
+	runGit("-c", "user.name=Smoke Test", "-c", "user.email=smoke@example.invalid", "commit", "--allow-empty", "-qm", "Initial commit")
 
 	state := filepath.Join(dir, "state")
-	cli := func(args ...string) *exec.Cmd {
+	goworkerCommand := func(args ...string) *exec.Cmd {
 		return exec.CommandContext(ctx, binary, append([]string{"--state-dir", state}, args...)...)
 	}
-	runSmokeCommand(t, cli("init", "--dir", project))
-	manifest := filepath.Join(project, "goworker.yaml")
-	raw, err := os.ReadFile(manifest)
+	runSmokeCommand(t, goworkerCommand("init", "--dir", project))
+	manifestPath := filepath.Join(project, "goworker.yaml")
+	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,32 +55,32 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 			lines[i] = check
 		}
 	}
-	if err := os.WriteFile(manifest, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	daemon := cli("serve")
+	daemonCmd := goworkerCommand("serve")
 	log, err := os.Create(filepath.Join(dir, "daemon.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	daemon.Stdout, daemon.Stderr = log, log
-	if err := daemon.Start(); err != nil {
+	daemonCmd.Stdout, daemonCmd.Stderr = log, log
+	if err := daemonCmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_ = daemon.Process.Signal(os.Interrupt)
-		_ = daemon.Wait()
+		_ = daemonCmd.Process.Signal(os.Interrupt)
+		_ = daemonCmd.Wait()
 		if t.Failed() {
 			raw, _ := os.ReadFile(log.Name())
 			t.Logf("daemon output:\n%s", raw)
 		}
 	}()
-	api := client.New(client.SocketPath(state))
-	defer api.CloseIdleConnections()
+	daemonClient := client.New(client.SocketPath(state))
+	defer daemonClient.CloseIdleConnections()
 	for deadline := time.Now().Add(5 * time.Second); ; {
-		if _, err = api.Hub(ctx); err == nil {
+		if _, err = daemonClient.Hub(ctx); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -88,7 +88,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	backend := NewClientBackend(api, state, "")
+	backend := NewClientBackend(daemonClient, state, "")
 	// A fresh daemon with no published config must still serve a clean empty snapshot.
 	if emptySnap, err := backend.Snapshot(ctx); err != nil || emptySnap.Hub.Revision != nil || len(emptySnap.Workflows) != 0 {
 		t.Fatalf("fresh unconfigured snapshot = %+v, %v", emptySnap, err)
@@ -97,7 +97,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 		t.Fatalf("fresh unconfigured catalog = %+v, %v", emptyCfg, err)
 	}
 
-	runSmokeCommand(t, cli("config", "apply", manifest, "--expect", "current"))
+	runSmokeCommand(t, goworkerCommand("config", "apply", manifestPath, "--expect", "current"))
 	feedCtx, stopFeed := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -201,13 +201,13 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 	if copied != "git -C "+shellQuote(canonicalProject)+" switch "+shellQuote(branch) {
 		t.Fatalf("copied command = %q", copied)
 	}
-	git("show", branch+":smoke-result.txt")
+	runGit("show", branch+":smoke-result.txt")
 
 	if err := os.WriteFile(filepath.Join(project, "fail-check"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	git("add", "fail-check")
-	git("-c", "user.name=Smoke Test", "-c", "user.email=smoke@example.invalid", "commit", "-qm", "Enable check failure")
+	runGit("add", "fail-check")
+	runGit("-c", "user.name=Smoke Test", "-c", "user.email=smoke@example.invalid", "commit", "-qm", "Enable check failure")
 	var failing task
 	call("POST", "/tasks", strings.Replace(body, "smoke-1", "smoke-2", 1), &failing)
 	watch(failing.ID, "failed")

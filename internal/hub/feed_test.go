@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
@@ -91,11 +90,5 @@ func TestFeedSignalsOnlyMatchingTask(t *testing.T) {
 	case <-second:
 		t.Fatal("unrelated waiter signaled")
 	default:
-	}
-}
-
-func TestAgentFlushInterval(t *testing.T) {
-	if agentFlushInterval != 200*time.Millisecond {
-		t.Fatalf("agent flush interval = %s, want 200ms", agentFlushInterval)
 	}
 }

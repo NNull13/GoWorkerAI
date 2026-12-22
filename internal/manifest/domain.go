@@ -3,11 +3,10 @@ package manifest
 import (
 	"encoding/base64"
 	"fmt"
-
-	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"maps"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 

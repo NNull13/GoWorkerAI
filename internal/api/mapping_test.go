@@ -2,14 +2,15 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/NNull13/GoWorkerAI/internal/hub"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/internal/tools"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/internal/tools"
 )
 
 func TestStateWireFormat(t *testing.T) {

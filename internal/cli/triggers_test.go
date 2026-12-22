@@ -40,7 +40,7 @@ func startTriggerDaemon(t *testing.T) (*fakeTriggerDaemon, *client.Client) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.requests = append(d.requests, "list")
-		json.NewEncoder(w).Encode([]client.Trigger{
+		_ = json.NewEncoder(w).Encode([]client.Trigger{
 			{ID: "nightly", Source: "schedule", Paused: d.paused["nightly"], Events: []client.Event{{Seq: 3, Kind: "trigger_admitted"}}},
 			{ID: "manual", Source: "fire", Events: []client.Event{{Seq: 5, Kind: "trigger_fired"}, {Seq: 1, Kind: "trigger_paused"}}},
 		})
@@ -53,7 +53,7 @@ func startTriggerDaemon(t *testing.T) (*fakeTriggerDaemon, *client.Client) {
 		switch action {
 		case "pause", "resume":
 			d.paused[id] = action == "pause"
-			json.NewEncoder(w).Encode(client.Acceptance{Accepted: true})
+			_ = json.NewEncoder(w).Encode(client.Acceptance{Accepted: true})
 		case "fire":
 			var req client.FireTriggerRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -61,14 +61,14 @@ func startTriggerDaemon(t *testing.T) (*fakeTriggerDaemon, *client.Client) {
 				return
 			}
 			d.fired = append(d.fired, req)
-			json.NewEncoder(w).Encode(client.Task{ID: "t_0001", Source: "trigger/" + id})
+			_ = json.NewEncoder(w).Encode(client.Task{ID: "t_0001", Source: "trigger/" + id})
 		default:
 			http.NotFound(w, r)
 		}
 	})
 	srv := &http.Server{Handler: mux}
-	go srv.Serve(listener)
-	t.Cleanup(func() { srv.Close() })
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
 	return d, client.New(socket)
 }
 

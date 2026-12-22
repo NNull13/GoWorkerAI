@@ -104,8 +104,8 @@ func TestProbeArgv(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "cli")
 			record := filepath.Join(dir, "argv")
-			script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\ncase \"$*\" in\n--version) echo %q;;\n'login --help') echo --status;;\n'auth status --json') echo '{\"loggedIn\":true}';;\nesac\n", record, tc.version)
-			if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			scriptBody := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> %q\ncase \"$*\" in\n--version) echo %q;;\n'login --help') echo --status;;\n'auth status --json') echo '{\"loggedIn\":true}';;\nesac\n", record, tc.version)
+			if err := os.WriteFile(path, []byte(scriptBody), 0700); err != nil {
 				t.Fatal(err)
 			}
 			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tc.provider)
@@ -133,8 +133,8 @@ func TestProbeOverflow(t *testing.T) {
 	for _, provider := range []string{"codex", "claude", "antigravity"} {
 		t.Run(provider, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "cli")
-			script := "#!/bin/sh\nhead -c 17000 /dev/zero | tr '\\0' x\n"
-			if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			scriptBody := "#!/bin/sh\nhead -c 17000 /dev/zero | tr '\\0' x\n"
+			if err := os.WriteFile(path, []byte(scriptBody), 0700); err != nil {
 				t.Fatal(err)
 			}
 			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, provider)
@@ -147,8 +147,8 @@ func TestProbeOverflow(t *testing.T) {
 
 func TestProbeAntigravityHelpOnStderr(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agy")
-	script := "#!/bin/sh\ncase \"$*\" in\n--version) echo 1.6.1;;\n'login --help') echo '  --status  Check status' >&2;;\n'login --status') exit 0;;\nesac\n"
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+	scriptBody := "#!/bin/sh\ncase \"$*\" in\n--version) echo 1.6.1;;\n'login --help') echo '  --status  Check status' >&2;;\n'login --status') exit 0;;\nesac\n"
+	if err := os.WriteFile(path, []byte(scriptBody), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, "antigravity"); got.Auth != AuthSignedIn {

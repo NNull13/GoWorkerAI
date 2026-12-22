@@ -120,7 +120,7 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	repo, state := gitRepo(t), t.TempDir()
-	git := func(args ...string) string {
+	runGit := func(args ...string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo}, args...)...).CombinedOutput()
 		if err != nil {
@@ -128,9 +128,9 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 		}
 		return string(out)
 	}
-	git("config", "user.name", "Smoke Test")
-	git("config", "user.email", "smoke@example.test")
-	git("commit", "--allow-empty", "--no-gpg-sign", "-qm", "Initial fixture")
+	runGit("config", "user.name", "Smoke Test")
+	runGit("config", "user.email", "smoke@example.test")
+	runGit("commit", "--allow-empty", "--no-gpg-sign", "-qm", "Initial fixture")
 	deps := daemonDeps(state)
 	db, err := deps.OpenStore(filepath.Join(state, "state.sqlite"))
 	if err != nil {
@@ -186,7 +186,7 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 	if delivered.Delivery == nil || delivered.Delivery.Branch != "goworker/"+task.ID {
 		t.Fatalf("delivery = %+v", delivered.Delivery)
 	}
-	if got := git("show", delivered.Delivery.Branch+":smoke-result.txt"); got != "smoke passed\n" {
+	if got := runGit("show", delivered.Delivery.Branch+":smoke-result.txt"); got != "smoke passed\n" {
 		t.Fatalf("delivered file = %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(state, "workspaces", task.ID)); !os.IsNotExist(err) {

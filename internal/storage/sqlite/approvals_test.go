@@ -3,17 +3,18 @@ package sqlite
 import (
 	"encoding/json"
 	"errors"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func TestRequestChangesReadiesTheRevisedStep(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	h1 := testHash("h1")
 	task, approval := awaitGate(t, s, 2, storage.Gate{Hash: h1, Session: "sess-1", MaxRevisions: 1})
@@ -71,7 +72,7 @@ func TestRequestChangesReadiesTheRevisedStep(t *testing.T) {
 func TestRequestChangesStopsAtTheRevisionLimit(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	h1 := testHash("h1")
 	task, first := awaitGate(t, s, 1, storage.Gate{Hash: h1, MaxRevisions: 1})
@@ -109,7 +110,7 @@ func TestRequestChangesStopsAtTheRevisionLimit(t *testing.T) {
 func TestRequestChangesRefusesExpiredAndCancelledApprovals(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	submitTestTask(t, s, revision)
 	h1 := testHash("h1")
 	task, approval := awaitGate(t, s, 1, storage.Gate{Hash: h1, MaxRevisions: 2, Expires: time.Now().Add(20 * time.Millisecond)})

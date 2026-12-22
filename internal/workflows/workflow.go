@@ -199,13 +199,25 @@ func (s Step) RevisionLimit() int {
 	return s.MaxRevisions
 }
 
+// Workflow is an ordered list of steps that may run on the listed projects.
+type Workflow struct {
+	FreshSession bool
+	ID           string
+	Projects     []string
+	// Inputs are sorted by name.
+	Inputs []Input
+	Steps  []Step
+	// Rails are the workflow level of the rails; see EffectiveRails.
+	Rails Rails
+}
+
 // RevisedStep returns the position of the agent step that runs again when a
 // reviewer asks for changes at the approval step at position gate: the step
 // the gate names in Revise, else the last agent step before it. It reports
 // false if there is none. Execution continues forward from the returned step.
 func (w Workflow) RevisedStep(gate int) (int, bool) {
 	if gate >= 0 && gate < len(w.Steps) && w.Steps[gate].Revise != "" {
-		for i := 0; i < gate; i++ {
+		for i := range gate {
 			if w.Steps[i].ID == w.Steps[gate].Revise && w.Steps[i].Kind == StepAgent {
 				return i, true
 			}
@@ -218,18 +230,6 @@ func (w Workflow) RevisedStep(gate int) (int, bool) {
 		}
 	}
 	return 0, false
-}
-
-// Workflow is an ordered list of steps that may run on the listed projects.
-type Workflow struct {
-	FreshSession bool
-	ID           string
-	Projects     []string
-	// Inputs are sorted by name.
-	Inputs []Input
-	Steps  []Step
-	// Rails are the workflow level of the rails; see EffectiveRails.
-	Rails Rails
 }
 
 // Catalog is the complete operator configuration in domain terms. Projects,

@@ -2,17 +2,14 @@ package main
 
 import (
 	"context"
-
-	"github.com/NNull13/GoWorkerAI/client"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/client"
 )
 
 // startDaemon serves a daemon on a short state path and returns a client.
-
-// testSignature is a well-formed request signature for tests that call the store directly.
-
 func startDaemon(t *testing.T) (context.Context, *client.Client) {
 	t.Helper()
 	state, err := os.MkdirTemp("/tmp", "gws-")
@@ -23,7 +20,12 @@ func startDaemon(t *testing.T) (context.Context, *client.Client) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, daemonDeps(state)) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 	c := client.New(client.SocketPath(state))
 	t.Cleanup(c.CloseIdleConnections)
 	deadline := time.Now().Add(5 * time.Second)
@@ -38,4 +40,5 @@ func startDaemon(t *testing.T) (context.Context, *client.Client) {
 	}
 }
 
+// testSignature is a well-formed request signature for tests that call the store directly.
 const testSignature = "0000000000000000000000000000000000000000000000000000000000000000"

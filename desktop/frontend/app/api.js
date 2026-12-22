@@ -145,9 +145,9 @@ async function watchFeed() {
         if (page.events.some((event) => event.kind === "member_assigned" || event.kind === "member_queued")) refreshTeamLoad();
       }
       if (configPublished) {
-        checkHomeConfig(true);
-        if (activeTab === "team" && !$("team-drawer")?.open) loadTeam();
-        if (activeTab === "workflows" && !$("workflow-drawer")?.open) loadWorkflows();
+        void checkHomeConfig(true);
+        if (activeTab === "team" && !$("team-drawer")?.open) void loadTeam();
+        if (activeTab === "workflows" && !$("workflow-drawer")?.open) void loadWorkflows();
       }
     } catch (error) {
       connectionStatus(error);

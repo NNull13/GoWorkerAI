@@ -4,6 +4,7 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,7 +81,7 @@ func (b *Broker) Call(ctx context.Context, req Request) (result Result, err erro
 		result.Duration = time.Since(start)
 		if b.audit != nil {
 			sum := sha256.Sum256(req.Input)
-			aerr := b.audit.Record(context.WithoutCancel(ctx), req.TaskID, Call{Member: req.Member, Tool: req.Tool, InputSHA256: fmt.Sprintf("%x", sum), Result: status, DurationMS: result.Duration.Milliseconds(), Truncated: result.Truncated})
+			aerr := b.audit.Record(context.WithoutCancel(ctx), req.TaskID, Call{Member: req.Member, Tool: req.Tool, InputSHA256: hex.EncodeToString(sum[:]), Result: status, DurationMS: result.Duration.Milliseconds(), Truncated: result.Truncated})
 			if aerr != nil {
 				err = errors.Join(err, errors.New("tool audit failed"))
 			}
@@ -115,7 +116,7 @@ func (b *Broker) Call(ctx context.Context, req Request) (result Result, err erro
 	}
 	if err = Validate(def.InputSchema, req.Input); err != nil {
 		status = "invalid"
-		return result, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+		return result, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 	runner := b.runners[def.Kind]
 	if runner == nil {

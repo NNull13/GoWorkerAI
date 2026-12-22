@@ -3,11 +3,10 @@ package manifest
 import (
 	"bytes"
 	"encoding/base64"
-	"io/fs"
-
+	"errors"
 	"fmt"
-	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/NNull13/GoWorkerAI/internal/skills"
 	"github.com/NNull13/GoWorkerAI/internal/workflows"
 )
 
@@ -116,7 +116,7 @@ func (c configDTO) materialize(dir string) (configDTO, error) {
 	if err != nil {
 		return configDTO{}, newErrors(CodeIO, "", "open manifest directory: %v", err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	items := maps.Clone(c.Skills)
 	for _, id := range sortedKeys(items) {
@@ -238,7 +238,7 @@ func readSkill(root *os.Root, dir, name string) (skills.Skill, error) {
 			continue
 		}
 		if part == ".." || part == "" {
-			return value, fmt.Errorf("invalid skill path")
+			return value, errors.New("invalid skill path")
 		}
 		current = filepath.Join(current, part)
 		info, err := root.Lstat(current)
@@ -246,7 +246,7 @@ func readSkill(root *os.Root, dir, name string) (skills.Skill, error) {
 			return value, err
 		}
 		if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
-			return value, fmt.Errorf("skill path contains a non-directory or symlink")
+			return value, errors.New("skill path contains a non-directory or symlink")
 		}
 	}
 	total := 0
@@ -281,7 +281,7 @@ func readSkill(root *os.Root, dir, name string) (skills.Skill, error) {
 				return fmt.Errorf("%q is not a regular file", child)
 			}
 			if len(value.Files) >= skills.MaxFiles {
-				return fmt.Errorf("skill exceeds file limit")
+				return errors.New("skill exceeds file limit")
 			}
 			file, err := root.Open(full)
 			if err != nil {

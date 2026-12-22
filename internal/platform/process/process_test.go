@@ -32,10 +32,10 @@ func TestHelperProcess(t *testing.T) {
 	if len(args) < 2 {
 		return
 	}
-	os.Exit(helper(args[1], args[2:]))
+	os.Exit(helper(args[1]))
 }
 
-func helper(mode string, args []string) int {
+func helper(mode string) int {
 	switch mode {
 	case "echo":
 		fmt.Println("hello")
@@ -43,7 +43,7 @@ func helper(mode string, args []string) int {
 	case "exit3":
 		return 3
 	case "stdin":
-		io.Copy(os.Stdout, os.Stdin)
+		_, _ = io.Copy(os.Stdout, os.Stdin)
 	case "pwd":
 		wd, _ := os.Getwd()
 		fmt.Println("cwd=" + wd)
@@ -55,7 +55,9 @@ func helper(mode string, args []string) int {
 	case "env-value":
 		fmt.Print(os.Getenv("TOOL_SECRET"))
 	case "touch":
-		os.WriteFile("launched", nil, 0o600)
+		if err := os.WriteFile("launched", nil, 0o600); err != nil {
+			return 1
+		}
 	case "spam":
 		fmt.Print(strings.Repeat("x", 100_000))
 		fmt.Println("END")
@@ -88,7 +90,7 @@ func helper(mode string, args []string) int {
 func TestStreamingInputAndExplicitEnv(t *testing.T) {
 	s := spec(t, "stdin")
 	s.StdinReader = strings.NewReader("streamed")
-	r, err := run(t, context.Background(), s)
+	r, err := run(context.Background(), t, s)
 	if err != nil || r.out != "streamed" {
 		t.Fatalf("stream: %q, %v", r.out, err)
 	}
@@ -100,7 +102,7 @@ func TestStreamingInputAndExplicitEnv(t *testing.T) {
 	const secret = "sentinel-tool-secret"
 	s = spec(t, "env-value")
 	s.Env = []string{"TOOL_SECRET=" + secret}
-	r, err = run(t, context.Background(), s)
+	r, err = run(context.Background(), t, s)
 	if err != nil || r.out != secret || strings.Contains(r.o.Status(), secret) || r.o.Err() != nil {
 		t.Fatalf("explicit environment failed: %v, %s", err, r.o.Status())
 	}
@@ -127,7 +129,7 @@ type result struct {
 	out, errs string
 }
 
-func run(t *testing.T, ctx context.Context, s Spec) (result, error) {
+func run(ctx context.Context, t *testing.T, s Spec) (result, error) {
 	t.Helper()
 	if s.TermGrace == 0 {
 		s.TermGrace = 200 * time.Millisecond
@@ -159,14 +161,14 @@ func mustContain(t *testing.T, out string, subs ...string) {
 }
 
 func TestOutputAndExit(t *testing.T) {
-	r, err := run(t, context.Background(), spec(t, "echo"))
+	r, err := run(context.Background(), t, spec(t, "echo"))
 	if err != nil || r.o.ExitCode() != 0 || r.o.Err() != nil {
 		t.Fatalf("%+v, %v", r, err)
 	}
 	mustContain(t, r.out, "hello")
 	mustContain(t, r.errs, "warn")
 
-	r, err = run(t, context.Background(), spec(t, "exit3"))
+	r, err = run(context.Background(), t, spec(t, "exit3"))
 	if err != nil || r.o.ExitCode() != 3 || r.o.Err() != nil {
 		t.Fatalf("%+v, %v", r, err)
 	}
@@ -176,7 +178,7 @@ func TestOutputAndExit(t *testing.T) {
 func TestStdinAndDir(t *testing.T) {
 	s := spec(t, "stdin")
 	s.Stdin = "ping-123"
-	r, err := run(t, context.Background(), s)
+	r, err := run(context.Background(), t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +189,7 @@ func TestStdinAndDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err = run(t, context.Background(), s)
+	r, err = run(context.Background(), t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +205,7 @@ func TestEnvAllowlist(t *testing.T) {
 	t.Setenv("GOWORKER_STATE_DIR", t.TempDir())
 	sp := spec(t, "env")
 	sp.EnvKeys = []string{"ADAPTER_HOME", "GOWORKER_STATE_DIR"}
-	r, err := run(t, context.Background(), sp)
+	r, err := run(context.Background(), t, sp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +229,9 @@ func TestEnvAllowlist(t *testing.T) {
 	}
 
 	t.Setenv("PATH", "unused")
-	os.Unsetenv("PATH")
+	if err := os.Unsetenv("PATH"); err != nil {
+		t.Fatal(err)
+	}
 	if env := strings.Join(Environ(), "\n"); !strings.Contains(env, "PATH="+defaultPath) {
 		t.Errorf("no default PATH: %s", env)
 	}
@@ -254,7 +258,9 @@ func TestResolveEnvWithholdsStateDir(t *testing.T) {
 
 	const missing = "GOWORKER_TEST_MISSING_SOURCE"
 	t.Setenv(missing, "secret")
-	os.Unsetenv(missing)
+	if err := os.Unsetenv(missing); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := ResolveEnv(map[string]string{"X": "env:" + missing}); err == nil || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("missing source: %v", err)
 	}
@@ -265,14 +271,14 @@ func TestNotStartedWhenCanceled(t *testing.T) {
 	marker := filepath.Join(s.Dir, "launched")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	r, err := run(t, ctx, s)
+	r, err := run(ctx, t, s)
 	if !errors.Is(err, context.Canceled) || r.o.ExitCode() != -1 {
 		t.Fatalf("%+v, %v", r, err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("process launched despite canceled context")
 	}
-	if _, err := run(t, context.Background(), s); err != nil {
+	if _, err := run(context.Background(), t, s); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -293,7 +299,7 @@ func TestTimeoutEscalatesToKill(t *testing.T) {
 	s := spec(t, "stubborn")
 	s.Timeout = time.Second
 	start := time.Now()
-	r, err := run(t, context.Background(), s)
+	r, err := run(context.Background(), t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +319,7 @@ func TestTimeoutEscalatesToKill(t *testing.T) {
 func TestCancelTerminatesGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(300*time.Millisecond, cancel)
-	r, err := run(t, ctx, spec(t, "sleep"))
+	r, err := run(ctx, t, spec(t, "sleep"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +333,7 @@ func TestDescendantsHoldingPipes(t *testing.T) {
 	for _, mode := range []string{"orphan", "orphan-stubborn"} {
 		t.Run(mode, func(t *testing.T) {
 			start := time.Now()
-			r, err := run(t, context.Background(), spec(t, mode))
+			r, err := run(context.Background(), t, spec(t, mode))
 			if err != nil || r.o.ExitCode() != 0 {
 				t.Fatalf("%+v, %v", r, err)
 			}
@@ -355,7 +361,7 @@ func TestUncertainWhenGroupPersists(t *testing.T) {
 
 	s := spec(t, "echo")
 	s.KillWait = 300 * time.Millisecond
-	r, err := run(t, context.Background(), s)
+	r, err := run(context.Background(), t, s)
 	if err != nil || !errors.Is(r.o.Err(), ErrUncertain) {
 		t.Fatalf("err = %v, %v", err, r.o.Err())
 	}
@@ -370,7 +376,9 @@ func TestWithTimeoutAndCheckDir(t *testing.T) {
 	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "f")
-	os.WriteFile(file, nil, 0o600)
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range []string{"rel", filepath.Join(dir, "nope"), file} {
 		if CheckDir(bad) == nil {
 			t.Errorf("CheckDir(%q) accepted", bad)

@@ -282,7 +282,7 @@ func validateSchema(errs *Errors, path string, schema map[string]any) {
 			}
 		case "maxLength":
 			n := fmt.Sprint(v)
-			if !regexp.MustCompile(`^[0-9]+$`).MatchString(n) {
+			if !regexp.MustCompile(`^\d+$`).MatchString(n) {
 				errs.add(CodeInvalidValue, p, "expected non-negative integer")
 			}
 		default:

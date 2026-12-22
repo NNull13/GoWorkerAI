@@ -20,7 +20,7 @@ func TestFromProcess(t *testing.T) {
 		t.Fatalf("message changed: %q", got)
 	}
 	plain := errors.New("plain")
-	if FromProcess(plain) != plain || FromProcess(nil) != nil {
+	if !errors.Is(FromProcess(plain), plain) || FromProcess(nil) != nil {
 		t.Fatal("non-uncertain errors must pass through")
 	}
 }

@@ -15,10 +15,10 @@
 // Event mapping: thread.started becomes a session event, a completed
 // agent_message item becomes a message event, a started command_execution item
 // a tool_call and its completion a tool_result, a completed file_change item a
-// file_change, turn.completed with usage a usage event, turn.failed and error
-// error events. Other well-formed events and lines that are not JSON become
-// message events carrying the raw line. A transient error followed by
-// turn.completed does not fail the run. Usage covers input, cached input,
+// file_change, and turn.completed with usage a usage event; turn.failed and
+// error events become error events. Other well-formed events and lines that
+// are not JSON become message events carrying the raw line. A transient error
+// followed by turn.completed does not fail the run. Usage covers input, cached input,
 // output and reasoning tokens; Codex reports no cost, so cost is unknown.
 package codex
 
@@ -273,7 +273,7 @@ func Auth(ctx context.Context, executable string) (string, error) {
 		return "", err
 	}
 	_, errs := c.Finish(o.Status(), nil)
-	if err = agents.FromProcess(o.Err()); err != nil {
+	if err := agents.FromProcess(o.Err()); err != nil {
 		return "", err
 	}
 	switch o.ExitCode() {
@@ -304,7 +304,7 @@ func Version(ctx context.Context, executable string) (v string, err error) {
 		return "", err
 	}
 	out, errs := c.Finish(o.Status(), nil)
-	if err = agents.FromProcess(o.Err()); err != nil {
+	if err := agents.FromProcess(o.Err()); err != nil {
 		return "", err
 	}
 	if o.ExitCode() != 0 {

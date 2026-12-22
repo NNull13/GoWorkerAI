@@ -20,14 +20,14 @@ func reviseConfig(base string) string {
 		{"id":"gate","type":"approval","of":["implement","review"],"revise":"implement"}`, 1)
 }
 
-// requestRevision asks for changes at the only pending approval and returns the next one.
-func requestRevision(t *testing.T, c *continueHub, feedback string) tasks.Approval {
+// requestRevision asks for changes at the only pending approval and waits for the next one.
+func requestRevision(t *testing.T, c *continueHub, feedback string) {
 	t.Helper()
 	approval := soleApproval(t, c.db)
 	if _, err := c.RequestChanges(t.Context(), approval.ID, approval.Hash, feedback); err != nil {
 		t.Fatal(err)
 	}
-	return nextApproval(t, c.db, approval.ID)
+	nextApproval(t, c.db, approval.ID)
 }
 
 func assertNeverReviewerSession(t *testing.T, calls []agents.Step) {

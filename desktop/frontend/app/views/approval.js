@@ -46,7 +46,7 @@ function renderApproval(approval, task) {
   }
   const review = element("div", "review-detail");
   detail.append(review);
-  loadApprovalReview(approval.id, review);
+  void loadApprovalReview(approval.id, review);
 }
 
 // The decision panel sits at the top of the task and stays in view: who produced the work,
@@ -118,7 +118,7 @@ function buildDecisionPanel(panel, approval, task) {
       closeDecisionMode();
     } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      submitDecision(approval);
+      void submitDecision(approval);
     }
   });
   panel.append(head, actions, form);

@@ -42,7 +42,7 @@ func ServeMCP(ctx context.Context, ac *Client, in io.Reader, out io.Writer) erro
 	return serveAgentMCP(ctx, ac, in, out)
 }
 
-func serveAgentMCP(ctx context.Context, ac *agentClient, in io.Reader, out io.Writer) error {
+func serveAgentMCP(ctx context.Context, ac *Client, in io.Reader, out io.Writer) error {
 	return serve(ctx, in, out, func(ctx context.Context, req mcpRequest) mcpResponse {
 		return handleAgentMCP(ctx, ac, req)
 	})
@@ -81,7 +81,7 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, handle func(context
 	return nil
 }
 
-func handleAgentMCP(ctx context.Context, ac *agentClient, req mcpRequest) mcpResponse {
+func handleAgentMCP(ctx context.Context, ac *Client, req mcpRequest) mcpResponse {
 	resp := mcpResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
 	case "initialize":

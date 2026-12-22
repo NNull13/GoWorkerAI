@@ -987,8 +987,7 @@ function openWorkflowYamlPreview() {
       steps: payload.steps,
     };
   }
-  const yamlText = GoWorkerLogic.toYAML({ [payload.name]: wfObj });
-  $("workflow-yaml-code").textContent = yamlText;
+  $("workflow-yaml-code").textContent = GoWorkerLogic.toYAML({ [payload.name]: wfObj });
   $("workflow-yaml-copied").textContent = "";
   const dialog = $("workflow-yaml-dialog");
   if (!dialog.open) dialog.showModal();

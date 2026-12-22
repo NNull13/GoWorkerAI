@@ -2,19 +2,20 @@ package sqlite
 
 import (
 	"errors"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func claimTestTask(t *testing.T, s *Store) tasks.Task {
 	t.Helper()
 	revision, err := s.Active(t.Context())
 	if err != nil {
-		revision = publishTestRevision(t, s, "none", "{}")
+		revision = publishTestRevision(t, s, "{}")
 	}
 	submitTestTask(t, s, revision)
 	task, err := s.Claim(t.Context())
@@ -464,7 +465,7 @@ func TestActiveProviderQuotasReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	got, err := s.Get(t.Context(), task.ID)
 	if err != nil || got.Status != tasks.PausedQuota || got.SessionID != "session" || !got.ResumeAt.Equal(deadline) {
 		t.Fatalf("reopened task = %+v, %v", got, err)
@@ -483,10 +484,10 @@ func continuationRecord() storage.Continuation {
 	return storage.Continuation{StepID: "implement", Profile: "dev", Provider: "fake", PreviousLog: "artifacts/t_0001/implement.log"}
 }
 
-func countRows(t *testing.T, s *Store, query string, args ...any) int {
+func countRows(t *testing.T, s *Store, query string) int {
 	t.Helper()
 	var n int
-	if err := s.readDB.QueryRowContext(t.Context(), query, args...).Scan(&n); err != nil {
+	if err := s.readDB.QueryRowContext(t.Context(), query).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

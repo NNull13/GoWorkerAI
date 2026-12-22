@@ -23,6 +23,7 @@ type Runner struct {
 	mu      sync.Mutex
 	servers map[string]*server
 }
+
 type server struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -62,8 +63,10 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool 
 		r.servers[key] = s
 		go func() {
 			defer close(s.done)
-			defer outW.Close()
-			defer inR.Close()
+			defer func() {
+				_ = inR.Close()
+				_ = outW.Close()
+			}()
 			_, _ = process.Run(procCtx, process.Spec{Argv: append([]string{def.Command}, def.Args...), Env: env, StdinReader: inR, Stdout: outW})
 		}()
 		s.mu.Lock()
@@ -89,6 +92,7 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool 
 	}
 	return result, false, nil
 }
+
 func (s *server) start(ctx context.Context, def workflows.Tool) error {
 	var init json.RawMessage
 	if err := s.call(ctx, "initialize", map[string]any{"protocolVersion": def.ProtocolVersion, "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "goworker", "version": "1"}}, &init); err != nil {
@@ -119,6 +123,7 @@ func (s *server) start(ctx context.Context, def workflows.Tool) error {
 	}
 	return nil
 }
+
 func (s *server) send(ctx context.Context, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -137,6 +142,7 @@ func (s *server) send(ctx context.Context, v any) error {
 		return ctx.Err()
 	}
 }
+
 func (s *server) call(ctx context.Context, method string, params any, result any) error {
 	s.id++
 	id := s.id
@@ -196,6 +202,7 @@ func (s *server) call(ctx context.Context, method string, params any, result any
 		return ctx.Err()
 	}
 }
+
 func (r *Runner) remove(key string, s *server) {
 	r.mu.Lock()
 	if r.servers[key] == s {

@@ -8,8 +8,8 @@ function setTab(next) {
     $("tab-" + name).setAttribute("aria-selected", String(activeTab === name));
     $("panel-" + name).hidden = activeTab !== name;
   }
-  if (activeTab === "team") loadTeam();
-  if (activeTab === "workflows") loadWorkflows();
+  if (activeTab === "team") void loadTeam();
+  if (activeTab === "workflows") void loadWorkflows();
   if (activeTab === "work" && currentSnapshot) renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
 }
 
@@ -51,7 +51,7 @@ for (const [idx, name] of tabNames.entries()) {
 let newTaskOpener = null;
 $("new-task-button").onclick = () => {
   newTaskOpener = $("new-task-button");
-  openNewTask();
+  void openNewTask();
 };
 $("dialog-close").onclick = () => $("new-task-dialog").close();
 $("new-task-dialog").addEventListener("close", () => {
@@ -90,4 +90,4 @@ onLanguageChange(() => {
 });
 
 startCockpitTimer();
-watchFeed();
+void watchFeed();

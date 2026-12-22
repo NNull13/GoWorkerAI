@@ -17,8 +17,8 @@ func TestFeedResumesAfterDaemonRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
 	defer cancel()
 	socket := client.SocketPath(shortDir(t))
-	api := client.New(socket)
-	t.Cleanup(api.CloseIdleConnections)
+	daemonClient := client.New(socket)
+	t.Cleanup(daemonClient.CloseIdleConnections)
 	var requests []string
 	var mu sync.Mutex
 	handler := func(events []client.Event) http.HandlerFunc {
@@ -50,7 +50,7 @@ func TestFeedResumesAfterDaemonRestart(t *testing.T) {
 		return server
 	}
 	original := start(handler([]client.Event{{Seq: 1}, {Seq: 2}}))
-	feed := newLiveFeed(api)
+	feed := newLiveFeed(daemonClient)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

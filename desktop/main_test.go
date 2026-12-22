@@ -18,7 +18,7 @@ func TestFrontendLogicHelpers(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not on PATH")
 	}
-	script := `
+	scriptBody := `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 
@@ -727,7 +727,7 @@ assert.equal(logic.chooseTask([], null, {}, {tasks: []}), undefined);
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("logic.js test failed: %v\n%s", err, out)
 	}
@@ -738,7 +738,7 @@ func TestCockpitLogicHelpers(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not on PATH")
 	}
-	script := `
+	scriptBody := `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const base = Date.parse("2026-12-21T12:00:00Z");
@@ -866,7 +866,7 @@ assert.equal(logic.cockpitKpis({tasks: [{...t7, status: "failed", handled: false
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("cockpit logic test failed: %v\n%s", err, out)
 	}
@@ -930,11 +930,11 @@ func TestHomeFailureCopyAndCatalogUsage(t *testing.T) {
 		}
 	}
 
-	app := readFrontendApp(t)
-	sources := readFrontend(t, "index.html") + "\n" + readFrontend(t, "logic.js") + "\n" + app
+	appJS := readFrontendApp(t)
+	sources := readFrontend(t, "index.html") + "\n" + readFrontend(t, "logic.js") + "\n" + appJS
 	dyn := regexp.MustCompile("\\b(?:t|has)\\(\\s*`([^`$]+)\\$\\{")
 	var prefixes []string
-	for _, m := range dyn.FindAllStringSubmatch(app, -1) {
+	for _, m := range dyn.FindAllStringSubmatch(appJS, -1) {
 		prefixes = append(prefixes, m[1])
 	}
 	for _, key := range keys(c["en"]) {
@@ -1071,22 +1071,22 @@ func readFrontendApp(t *testing.T) string {
 
 func TestFrontendUsesOnlyCatalogKeys(t *testing.T) {
 	en := catalogs(t)["en"]
-	app := readFrontendApp(t)
+	appJS := readFrontendApp(t)
 	html := readFrontend(t, "index.html")
 
-	for _, m := range literalCall.FindAllStringSubmatch(app, -1) {
+	for _, m := range literalCall.FindAllStringSubmatch(appJS, -1) {
 		if _, ok := en[m[1]]; !ok {
 			t.Errorf("app.js uses t(%q), which is not in the catalog", m[1])
 		}
 	}
-	for _, m := range pluralCall.FindAllStringSubmatch(app, -1) {
+	for _, m := range pluralCall.FindAllStringSubmatch(appJS, -1) {
 		for _, form := range []string{".one", ".other"} {
 			if _, ok := en[m[1]+form]; !ok {
 				t.Errorf("app.js uses tn(%q), but %q is not in the catalog", m[1], m[1]+form)
 			}
 		}
 	}
-	for _, m := range dynamicCall.FindAllStringSubmatch(app, -1) {
+	for _, m := range dynamicCall.FindAllStringSubmatch(appJS, -1) {
 		if !slices.ContainsFunc(keys(en), func(k string) bool { return strings.HasPrefix(k, m[1]) }) {
 			t.Errorf("app.js builds keys with prefix %q, which no catalog key has", m[1])
 		}
@@ -1096,7 +1096,7 @@ func TestFrontendUsesOnlyCatalogKeys(t *testing.T) {
 			t.Errorf("index.html uses key %q, which is not in the catalog", m[1])
 		}
 	}
-	if bareLocaleUse.MatchString(app) {
+	if bareLocaleUse.MatchString(appJS) {
 		t.Error("app.js formats with the system locale; use formatNumber or formatDate")
 	}
 }
@@ -1173,7 +1173,7 @@ func TestWorkbenchLogicHelpers(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not on PATH")
 	}
-	script := `
+	scriptBody := `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const base = Date.parse("2026-12-21T12:00:00Z");
@@ -1254,7 +1254,7 @@ assert.deepEqual(usage.workflows.map((row) => [row.key, row.tokens_in + row.toke
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("workbench logic test failed: %v\n%s", err, out)
 	}
@@ -1325,7 +1325,7 @@ func TestSubtaskHierarchyHelpers(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not on PATH")
 	}
-	script := `
+	scriptBody := `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const ids = (rows) => rows.map((row) => [row.task.id, ids(row.children)]);
@@ -1366,7 +1366,7 @@ assert.deepEqual(logic.childProgress(undefined), {done: 0, total: 0});
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("logic.js test failed: %v\n%s", err, out)
 	}
@@ -1398,7 +1398,7 @@ func TestMemberActivityHelpers(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not on PATH")
 	}
-	script := `
+	scriptBody := `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const now = Date.parse("2026-12-21T12:00:00Z");
@@ -1458,7 +1458,7 @@ assert.equal(logic.memberActivity({nowMs: now}).size, 0);
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), node, "-e", script, logicPath)
+	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, logicPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("logic.js test failed: %v\n%s", err, out)
 	}
@@ -1471,7 +1471,7 @@ func TestMemberActivityIsWired(t *testing.T) {
 			t.Errorf("team.js lacks %s", want)
 		}
 	}
-	if api := readFrontend(t, "app/api.js"); !strings.Contains(api, "refreshTeamActivity()") || !strings.Contains(api, "refreshTeamLoad()") {
+	if apiJS := readFrontend(t, "app/api.js"); !strings.Contains(apiJS, "refreshTeamActivity()") || !strings.Contains(apiJS, "refreshTeamLoad()") {
 		t.Error("the feed does not refresh the Team cards")
 	}
 	css := readFrontend(t, "style.css")

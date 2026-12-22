@@ -162,7 +162,7 @@ func TestDependencyRules(t *testing.T) {
 		}
 
 		// Keep one entry per existing violation, with a reason for retaining it.
-		allowed := []struct{ from, to, reason string }{}
+		var allowed []struct{ from, to, reason string }
 		unused := make(map[importEdge]bool)
 		for _, entry := range allowed {
 			unused[importEdge{entry.from, entry.to}] = true

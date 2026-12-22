@@ -17,11 +17,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+	_ "modernc.org/sqlite"
+
 	"github.com/NNull13/GoWorkerAI/internal/storage"
 	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	"github.com/google/uuid"
-
-	_ "modernc.org/sqlite"
 )
 
 const (

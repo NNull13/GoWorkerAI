@@ -2,8 +2,9 @@ package codex
 
 import (
 	"context"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/agents"
 )
 
 func TestConnectionMissing(t *testing.T) {

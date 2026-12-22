@@ -173,8 +173,8 @@ func TestEnsureReportsAMissingBinary(t *testing.T) {
 func TestEnsureTimesOutWhenTheDaemonNeverAnswers(t *testing.T) {
 	state := shortDir(t)
 	exeDir := t.TempDir()
-	script := "#!/bin/sh\nexit 0\n"
-	if err := os.WriteFile(filepath.Join(exeDir, "goworker"), []byte(script), 0o755); err != nil {
+	scriptBody := "#!/bin/sh\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(exeDir, "goworker"), []byte(scriptBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	l := Launcher{stateDir: state, exeDir: exeDir, wait: 400 * time.Millisecond}
@@ -199,9 +199,9 @@ func TestEnsureHonorsCancellation(t *testing.T) {
 
 func TestReachableTreatsAPIErrorsAsUp(t *testing.T) {
 	dir := stubDaemon(t, nil)
-	api := client.New(client.SocketPath(dir))
+	daemonClient := client.New(client.SocketPath(dir))
 	// A nil handler serves 404, which the client reports as an HTTP error, not a transport failure.
-	if !reachable(t.Context(), api) {
+	if !reachable(t.Context(), daemonClient) {
 		t.Fatal("a daemon that answers with an error should count as reachable")
 	}
 }

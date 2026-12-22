@@ -39,6 +39,7 @@ type streamEvent struct {
 		Usage    *tokenUsage     `json:"usage"`
 	} `json:"result"`
 }
+
 type stepUpdate struct {
 	Index     int    `json:"step_index"`
 	StepType  string `json:"step_type"`
@@ -51,10 +52,12 @@ type stepUpdate struct {
 		Error      json.RawMessage `json:"error"`
 	} `json:"tool_info"`
 }
+
 type deniedAction struct {
 	Action  string `json:"action"`
 	Display string `json:"display_name"`
 }
+
 type tokenUsage struct {
 	In       int64 `json:"input_tokens"`
 	Out      int64 `json:"output_tokens"`
@@ -67,11 +70,13 @@ func newParser(ws string, sink func(agents.Event)) *parser {
 	p.lines = process.NewLines(p.line)
 	return p
 }
+
 func (p *parser) emit(e agents.Event) {
 	if p.sink != nil {
 		p.sink(e)
 	}
 }
+
 func (p *parser) line(b []byte, long bool) {
 	if long {
 		return
@@ -100,6 +105,7 @@ func (p *parser) line(b []byte, long bool) {
 		p.emit(agents.Event{Kind: agents.EventMessage, Text: process.Clip(string(b), process.TailLimit)})
 	}
 }
+
 func (p *parser) step(u stepUpdate) {
 	switch u.StepType {
 	case "agent_response":
@@ -134,9 +140,11 @@ func (p *parser) step(u stepUpdate) {
 		}
 	}
 }
+
 func isWrite(tool string) bool {
 	return strings.Contains(tool, "write") || strings.Contains(tool, "edit") || strings.Contains(tool, "replace")
 }
+
 func isRead(tool string) bool {
 	switch strings.ToLower(tool) {
 	case "read_file", "list_dir", "list_directory", "glob", "grep", "grep_search", "find_by_name", "search_file_content":
@@ -144,6 +152,7 @@ func isRead(tool string) bool {
 	}
 	return false
 }
+
 func (p *parser) finish(e streamEvent) {
 	r := e.Result
 	p.result = true
@@ -182,12 +191,14 @@ func (p *parser) finish(e streamEvent) {
 		p.emit(agents.Event{Kind: agents.EventUsage, Usage: p.usage})
 	}
 }
+
 func cmpText(a, b string) string {
 	if a != "" {
 		return a
 	}
 	return b
 }
+
 func jsonText(b json.RawMessage) string {
 	var s string
 	if json.Unmarshal(b, &s) == nil {

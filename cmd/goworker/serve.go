@@ -119,7 +119,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		_ = httpServer.Close()
 	}
-	<-workerDone
+	err = errors.Join(err, <-workerDone)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

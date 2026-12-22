@@ -88,12 +88,12 @@ func TestToolDecodeSnapshot(t *testing.T) {
 
 func TestDirectMCPWarnings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
-	data := `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":["server.read"]}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[{"name":"server","kind":"mcp","command":"/bin/server","protocol_version":"v1","mode":"direct","expose":["read"],"effect":false}]}`
+	data := `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":["docs.read"]}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[{"name":"docs","kind":"mcp","command":"/bin/docs","protocol_version":"v1","mode":"direct","expose":["read"],"effect":false}]}`
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	warnings, err := LoadWarnings(path, testAdapters)
-	if err != nil || len(warnings) != 1 || warnings[0] != "direct MCP server server bypasses the broker: calls are not checked or audited by GoWorkerAI" {
+	if err != nil || len(warnings) != 1 || warnings[0] != "direct MCP server docs bypasses the broker: calls are not checked or audited by GoWorkerAI" {
 		t.Fatalf("warnings %v, error %v", warnings, err)
 	}
 }

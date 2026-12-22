@@ -4,15 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/NNull13/GoWorkerAI/internal/hub"
-	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/internal/hub"
+	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 func TestHandlerRejectsInvalidRequests(t *testing.T) {
@@ -61,7 +62,7 @@ func TestUsageDaysQuery(t *testing.T) {
 		}
 	}
 	response := httptest.NewRecorder()
-	NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/usage?days=0", nil))
+	NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/usage?days=0", http.NoBody))
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_REQUEST") {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
@@ -80,7 +81,7 @@ func TestOperatorMutationsRequireOperatorToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	for _, route := range operatorMutations {
 		for _, tc := range []struct {
@@ -121,7 +122,7 @@ func TestOperatorMutationsRequireOperatorToken(t *testing.T) {
 func TestEmptyOperatorTokenRefusesMutations(t *testing.T) {
 	handler := NewHandler(nil, nil, "")
 	for _, auth := range []string{"", "Bearer ", "Bearer x"} {
-		r := httptest.NewRequest(http.MethodPost, "/resume", nil)
+		r := httptest.NewRequest(http.MethodPost, "/resume", http.NoBody)
 		if auth != "" {
 			r.Header.Set("Authorization", auth)
 		}
@@ -136,7 +137,7 @@ func TestEmptyOperatorTokenRefusesMutations(t *testing.T) {
 func TestOperatorReadsStayOpen(t *testing.T) {
 	handler := NewHandler(nil, nil, testOperatorToken)
 	for _, r := range []*http.Request{
-		httptest.NewRequest(http.MethodGet, "/usage?days=0", nil),
+		httptest.NewRequest(http.MethodGet, "/usage?days=0", http.NoBody),
 		operatorRequest(http.MethodGet, "/usage?days=0", nil),
 	} {
 		w := httptest.NewRecorder()
@@ -156,7 +157,7 @@ func TestOperatorRoutesRejectForeignBearer(t *testing.T) {
 	handler := NewHandler(nil, nil, testOperatorToken)
 	for _, route := range append(routes, operatorMutations...) {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
-			r := httptest.NewRequest(route.method, route.path, nil)
+			r := httptest.NewRequest(route.method, route.path, http.NoBody)
 			r.Header.Set("Authorization", "Bearer token")
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
@@ -174,7 +175,7 @@ func TestOperatorGuardFollowsTheMatchedRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	// Encoded separators decode to an agent path, but the mux matches the
 	// escaped segments and dispatches to the operator handler.
@@ -202,7 +203,7 @@ func TestOperatorGuardFollowsTheMatchedRoute(t *testing.T) {
 		}
 	}
 	for _, target := range []string{"/agent/v1/../approvals", "/agent/v1/x/../../tasks"} {
-		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r := httptest.NewRequest(http.MethodGet, target, http.NoBody)
 		r.Header.Set("Authorization", "Bearer token")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

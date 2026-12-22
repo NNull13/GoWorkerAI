@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestNotifierStopsOnlyTheActiveTask(t *testing.T) {
 		t.Fatal("cancelled another task")
 	}
 	n.stopTask("active")
-	if ctx.Err() != context.Canceled {
+	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("active task was not cancelled")
 	}
 
@@ -33,7 +34,7 @@ func TestNotifierStopsOnlyTheActiveTask(t *testing.T) {
 	n.start("active", "attempt", cancel)
 	n.clear("active", "old-attempt")
 	n.stopTask("active")
-	if ctx.Err() != context.Canceled {
+	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("stale cleanup removed the current cancellation registration")
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -319,17 +320,9 @@ func TestOperatorRefusedInsideAgentStep(t *testing.T) {
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "/tmp/token")
 	err := RunOperator(context.Background(), client.New("/nonexistent"), strings.NewReader(""), io.Discard)
 	var exit exitError
-	if err == nil || !asExit(err, &exit) || exit.code != 2 || !strings.Contains(err.Error(), "not available inside agent steps") {
+	if err == nil || !errors.As(err, &exit) || exit.code != 2 || !strings.Contains(err.Error(), "not available inside agent steps") {
 		t.Fatalf("err = %v", err)
 	}
-}
-
-func asExit(err error, target *exitError) bool {
-	e, ok := err.(exitError)
-	if ok {
-		*target = e
-	}
-	return ok
 }
 
 func TestOperatorTaskWait(t *testing.T) {

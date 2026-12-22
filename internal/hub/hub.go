@@ -107,8 +107,8 @@ func New(deps Deps) *Hub {
 }
 
 // Status returns the durable dispatch state and active configuration.
-func (s *Hub) Status(ctx context.Context) (storage.HubStatus, error) {
-	return s.db.HubStatus(ctx)
+func (h *Hub) Status(ctx context.Context) (storage.HubStatus, error) {
+	return h.db.HubStatus(ctx)
 }
 
 // ErrorKind identifies use-case failures that require specific handling by callers.
@@ -142,28 +142,28 @@ func (e *Error) Error() string { return e.Err.Error() }
 func (e *Error) Unwrap() error { return e.Err }
 
 // Publish validates and activates an immutable revision after checking authority.
-func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm bool) (tasks.Revision, error) {
+func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm bool) (tasks.Revision, error) {
 	if expect == "" {
 		return tasks.Revision{}, &Error{Kind: ExpectRequired, Err: errors.New("provide the expected active revision or none")}
 	}
-	next, data, err := manifest.ParseSnapshot(data, s.specs)
+	next, data, err := manifest.ParseSnapshot(data, h.specs)
 	if err != nil {
 		return tasks.Revision{}, &Error{Kind: ConfigInvalid, Err: err}
 	}
-	if err := checkSchedules(next, s.now()); err != nil {
+	if err := checkSchedules(next, h.now()); err != nil {
 		return tasks.Revision{}, &Error{Kind: ConfigInvalid, Err: err}
 	}
-	s.policy.Lock()
-	defer s.policy.Unlock()
+	h.policy.Lock()
+	defer h.policy.Unlock()
 	var prior workflows.Catalog
 	var changed []string
-	active, err := s.db.Active(ctx)
+	active, err := h.db.Active(ctx)
 	switch {
 	case err == nil:
 		if active.ID != expect {
 			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
 		}
-		prior, err = s.catalog(active)
+		prior, err = h.catalog(active)
 		if err != nil {
 			return tasks.Revision{}, err
 		}
@@ -186,12 +186,12 @@ func (s *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("authority changed in %s; review the manifest and apply with --yes", strings.Join(changed, ", ")), Changes: changed}
 		}
 	}
-	revision, err := s.publishCatalog(ctx, expect, data, next)
+	revision, err := h.publishCatalog(ctx, expect, data, next)
 	if errors.Is(err, storage.ErrConflict) {
 		return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: err}
 	}
 	if err == nil {
-		s.notify.signal()
+		h.notify.signal()
 	}
 	return revision, err
 }
@@ -211,7 +211,7 @@ func dispatchIncreases(prior, next workflows.Catalog) []string {
 }
 
 // Submit validates a request against the active catalog or returns its prior admission.
-func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
+func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
 	if req.Workflow == "" || req.Project == "" || len(req.Key) > 128 {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: errors.New("workflow and project are required and key must be at most 128 bytes")}
 	}
@@ -228,7 +228,7 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
 	}
 	if req.Key != "" {
-		value, err := s.db.Existing(ctx, req.Key, req.Signature)
+		value, err := h.db.Existing(ctx, req.Key, req.Signature)
 		if err == nil {
 			return value, true, nil
 		}
@@ -239,14 +239,14 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 			return tasks.Task{}, false, err
 		}
 	}
-	active, err := s.db.Active(ctx)
+	active, err := h.db.Active(ctx)
 	if errors.Is(err, storage.ErrNotFound) {
 		return tasks.Task{}, false, &Error{Kind: NoActiveConfig, Err: err}
 	}
 	if err != nil {
 		return tasks.Task{}, false, err
 	}
-	cfg, err := s.catalog(active)
+	cfg, err := h.catalog(active)
 	if err != nil {
 		return tasks.Task{}, false, err
 	}
@@ -258,55 +258,55 @@ func (s *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
-	value, err := s.db.Submit(ctx, active.ID, req)
+	value, err := h.db.Submit(ctx, active.ID, req)
 	if err == nil {
-		s.notify.signal()
+		h.notify.signal()
 	}
 	return value, value.Deduplicated, err
 }
 
 // Decide commits an approval or rejection and returns the decided approval.
 // For tasks.RequestChanges, reason carries the feedback.
-func (s *Hub) Decide(ctx context.Context, approvalID, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
+func (h *Hub) Decide(ctx context.Context, approvalID, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
 	if decision == tasks.Reject && strings.TrimSpace(reason) == "" {
 		return tasks.Approval{}, &Error{Kind: ReasonRequired, Err: errors.New("give a reason to reject an approval")}
 	}
 	if decision == tasks.Approve {
-		return s.approve(ctx, approvalID, hash, reason)
+		return h.approve(ctx, approvalID, hash, reason)
 	}
 	if decision == tasks.RequestChanges {
-		return s.RequestChanges(ctx, approvalID, hash, reason)
+		return h.RequestChanges(ctx, approvalID, hash, reason)
 	}
-	return s.recordDecision(ctx, approvalID, hash, decision, reason)
+	return h.recordDecision(ctx, approvalID, hash, decision, reason)
 }
 
 // RequestChanges ends a pending approval and runs the agent step it reviews
 // again with the reviewer's feedback. A new approval follows the revision. It
 // fails with RevisionLimit, leaving the approval pending, once the gate allows
 // no more revisions.
-func (s *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (tasks.Approval, error) {
+func (h *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (tasks.Approval, error) {
 	if strings.TrimSpace(feedback) == "" {
 		return tasks.Approval{}, &Error{Kind: FeedbackInvalid, Err: errors.New("give feedback to request changes")}
 	}
 	if len(feedback) > tasks.MaxFeedbackBytes {
 		return tasks.Approval{}, &Error{Kind: FeedbackInvalid, Err: fmt.Errorf("feedback is longer than %d bytes", tasks.MaxFeedbackBytes)}
 	}
-	item, err := s.db.Approval(ctx, id)
+	item, err := h.db.Approval(ctx, id)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
 	if item.Hash != hash {
 		return tasks.Approval{}, &Error{Kind: EvidenceChanged, Err: storage.ErrConflict}
 	}
-	task, err := s.db.Get(ctx, item.TaskID)
+	task, err := h.db.Get(ctx, item.TaskID)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
-	revision, err := s.db.Revision(ctx, task.Revision)
+	revision, err := h.db.Revision(ctx, task.Revision)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
-	cfg, err := s.catalog(revision)
+	cfg, err := h.catalog(revision)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
@@ -315,18 +315,18 @@ func (s *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (ta
 	if !ok {
 		return tasks.Approval{}, &Error{Kind: InputInvalid, Err: errors.New("no agent step runs before this approval")}
 	}
-	approval, err := s.db.RequestChanges(ctx, id, hash, feedback, step)
+	approval, err := h.db.RequestChanges(ctx, id, hash, feedback, step)
 	switch {
 	case errors.Is(err, storage.ErrRevisionLimit):
 		return tasks.Approval{}, &Error{Kind: RevisionLimit, Err: err}
 	case err == nil:
-		s.notify.signal()
+		h.notify.signal()
 	}
 	return approval, err
 }
 
-func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {
-	item, err := s.db.Approval(ctx, id)
+func (h *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Approval, error) {
+	item, err := h.db.Approval(ctx, id)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
@@ -337,65 +337,65 @@ func (s *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 	if err := json.Unmarshal(item.Subject, &subject); err != nil {
 		return tasks.Approval{}, err
 	}
-	task, err := s.db.Get(ctx, item.TaskID)
+	task, err := h.db.Get(ctx, item.TaskID)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
 
-	workspace := filepath.Join(s.stateDir, "workspaces", task.ID)
-	artifacts := filepath.Join(s.artifactsDir, task.ID)
-	base, baseErr := s.ws.Base(ctx, workspace, artifacts, false)
-	snapshotMatches := baseErr == nil && s.checkSnapshot(ctx, workspace, artifacts, base, subject.Snapshot)
+	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	artifacts := filepath.Join(h.artifactsDir, task.ID)
+	base, baseErr := h.ws.Base(ctx, workspace, artifacts, false)
+	snapshotMatches := baseErr == nil && h.checkSnapshot(ctx, workspace, artifacts, base, subject.Snapshot)
 
 	// Keep publication out of the policy check and decision transaction.
 	// Workspace I/O finishes first, but a changed policy still takes precedence.
-	s.policy.Lock()
-	defer s.policy.Unlock()
-	ok, err := s.policyMatches(ctx, task, subject.Policy)
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	ok, err := h.policyMatches(ctx, task, subject.Policy)
 	if err != nil {
 		return tasks.Approval{}, err
 	}
 	if !ok {
-		if err := s.db.Supersede(ctx, id, item.Hash); err != nil {
+		if err := h.db.Supersede(ctx, id, item.Hash); err != nil {
 			return tasks.Approval{}, err
 		}
-		s.notify.signal()
+		h.notify.signal()
 		return tasks.Approval{}, &Error{Kind: PolicyChanged, Err: errors.New("approval superseded because authority changed")}
 	}
 	if baseErr != nil {
 		return tasks.Approval{}, baseErr
 	}
 	if !snapshotMatches {
-		if err := s.db.Supersede(ctx, id, item.Hash); err != nil {
+		if err := h.db.Supersede(ctx, id, item.Hash); err != nil {
 			return tasks.Approval{}, err
 		}
-		s.notify.signal()
+		h.notify.signal()
 		return tasks.Approval{}, &Error{Kind: EvidenceChanged, Err: errors.New("approval superseded because workspace evidence changed")}
 	}
-	return s.recordDecision(ctx, id, hash, tasks.Approve, reason)
+	return h.recordDecision(ctx, id, hash, tasks.Approve, reason)
 }
 
-func (s *Hub) recordDecision(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
-	approval, err := s.db.Decide(ctx, id, hash, decision, reason)
+func (h *Hub) recordDecision(ctx context.Context, id, hash string, decision tasks.Decision, reason string) (tasks.Approval, error) {
+	approval, err := h.db.Decide(ctx, id, hash, decision, reason)
 	if err == nil {
-		s.notify.signal()
+		h.notify.signal()
 	}
 	return approval, err
 }
 
 // Cancel durably requests cancellation and signals the owning attempt, if any.
-func (s *Hub) Cancel(ctx context.Context, taskID string) error {
-	if err := s.db.Cancel(ctx, taskID); err != nil {
+func (h *Hub) Cancel(ctx context.Context, taskID string) error {
+	if err := h.db.Cancel(ctx, taskID); err != nil {
 		return err
 	}
-	s.notify.stopTask(taskID)
-	s.notify.signal()
+	h.notify.stopTask(taskID)
+	h.notify.signal()
 	return nil
 }
 
 // Handle marks a failed, interrupted, or cancelled task handled. It
 // fails with NoteInvalid unless note holds 1 to tasks.MaxHandledNoteBytes bytes.
-func (s *Hub) Handle(ctx context.Context, taskID, note string) error {
+func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 	if len(note) > tasks.MaxHandledNoteBytes {
 		return &Error{Kind: NoteInvalid, Err: fmt.Errorf("note is longer than %d bytes", tasks.MaxHandledNoteBytes)}
 	}
@@ -403,22 +403,22 @@ func (s *Hub) Handle(ctx context.Context, taskID, note string) error {
 	if note == "" {
 		return &Error{Kind: NoteInvalid, Err: errors.New("give a note to mark a task handled")}
 	}
-	return s.db.Handle(ctx, taskID, note)
+	return h.db.Handle(ctx, taskID, note)
 }
 
 // Resume lifts the durable pause on dispatch.
-func (s *Hub) Resume(ctx context.Context) error {
-	return s.ResumeRecovery(ctx, false)
+func (h *Hub) Resume(ctx context.Context) error {
+	return h.ResumeRecovery(ctx, false)
 }
 
 // ResumeRecovery resumes dispatch, optionally overriding unresolved interruptions.
-func (s *Hub) ResumeRecovery(ctx context.Context, force bool) error {
-	s.recovery.Lock()
-	defer s.recovery.Unlock()
-	if err := s.db.ResumeRecovery(ctx, force); err != nil {
+func (h *Hub) ResumeRecovery(ctx context.Context, force bool) error {
+	h.recovery.Lock()
+	defer h.recovery.Unlock()
+	if err := h.db.ResumeRecovery(ctx, force); err != nil {
 		return err
 	}
-	s.notify.signal()
+	h.notify.signal()
 	return nil
 }
 

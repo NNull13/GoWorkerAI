@@ -436,9 +436,7 @@ button.member-activity:focus-visible { outline: 2px solid var(--green); outline-
 }
 
 main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 42px) 32px; }
-.overview-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 18px; flex-wrap: wrap; margin-bottom: 16px; }
-.overview-heading h1 { font-size: 28px; line-height: 1.15; letter-spacing: -.035em; }
-.overview-heading p, .load-status { color: var(--muted); font-size: 12px; }
+.load-status { color: var(--muted); font-size: 12px; }
 
 
 .stat { min-width: 0; padding: 13px 17px; }

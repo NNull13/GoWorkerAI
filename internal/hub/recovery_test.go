@@ -44,11 +44,10 @@ func recoveryFixture(t *testing.T) (*Hub, tasks.Task, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(`{"issue":"recover"}`), Signature: testSignature})
-	if err != nil {
+	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(`{"issue":"recover"}`), Signature: testSignature}); err != nil {
 		t.Fatal(err)
 	}
-	task, err = db.Claim(ctx)
+	task, err := db.Claim(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

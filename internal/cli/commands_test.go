@@ -33,14 +33,14 @@ func TestConfigValidateJSONShowsEffectiveRails(t *testing.T) {
 	}
 	adapters := manifest.Adapters{{Name: "fake"}}
 
-	plain := captureRunStdout(t, func() error { return configCommand(t.Context(), adapters, nil, []string{"validate", path}) })
+	plain := captureRunStdout(t, func() error { return ConfigCommand(t.Context(), adapters, nil, []string{"validate", path}) })
 	var basic map[string]any
 	if err := json.Unmarshal(plain, &basic); err != nil || basic["valid"] != true || basic["rails"] != nil {
 		t.Fatalf("validate output = %s, %v", plain, err)
 	}
 
 	out := captureRunStdout(t, func() error {
-		return configCommand(t.Context(), adapters, nil, []string{"validate", path, "--json"})
+		return ConfigCommand(t.Context(), adapters, nil, []string{"validate", path, "--json"})
 	})
 	var result struct {
 		Valid bool `json:"valid"`
@@ -65,7 +65,7 @@ func TestConfigValidateJSONShowsEffectiveRails(t *testing.T) {
 		t.Fatalf("strict rails = %+v in %s", strict, out)
 	}
 
-	if err := configCommand(t.Context(), adapters, nil, []string{"validate", path, "--yaml"}); err == nil {
+	if err := ConfigCommand(t.Context(), adapters, nil, []string{"validate", path, "--yaml"}); err == nil {
 		t.Fatal("unknown flag accepted")
 	}
 }

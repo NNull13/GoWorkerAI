@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -67,16 +68,16 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 		Inputs: maps.Clone(t.Target.Inputs), Limits: t.Limits,
 	}
 	if t.Limits.MaxPerHour < 0 || t.Limits.MaxPerDay < 0 || t.Limits.MaxOpen < 0 {
-		return workflows.Trigger{}, fmt.Errorf("limits must be nonnegative")
+		return workflows.Trigger{}, errors.New("limits must be nonnegative")
 	}
 	var sample map[string]any
 	switch t.Source {
 	case triggers.ScheduleSource:
 		if t.Sample != nil {
-			return result, fmt.Errorf("sample is only supported for fire triggers")
+			return result, errors.New("sample is only supported for fire triggers")
 		}
 		if t.Timezone == "" {
-			return result, fmt.Errorf("timezone is required")
+			return result, errors.New("timezone is required")
 		}
 		schedule, err := triggers.ParseSchedule(t.Cron, t.Timezone, t.CatchUp)
 		if err != nil {
@@ -90,7 +91,7 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 		sample = item.Fields
 	case triggers.FireSource:
 		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" {
-			return result, fmt.Errorf("cron, timezone, and catch_up are only supported for schedule triggers")
+			return result, errors.New("cron, timezone, and catch_up are only supported for schedule triggers")
 		}
 		data, err := json.Marshal(t.Sample)
 		if err != nil {
@@ -104,7 +105,7 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 			return result, fmt.Errorf("sample: %w", err)
 		}
 	default:
-		return result, fmt.Errorf("source must be schedule or fire")
+		return result, errors.New("source must be schedule or fire")
 	}
 	fields := make(map[string]triggers.Field, len(w.Inputs))
 	for _, in := range w.Inputs {

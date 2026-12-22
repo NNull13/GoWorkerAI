@@ -24,7 +24,7 @@ function appendEvents(events, reset = false) {
     const active = currentSnapshot?.tasks?.find((item) => item.id === shownTaskId);
     if (active && !Array.isArray(active.steps)) {
       shownStepsKey = `${active.id}/${active.step}/${active.status}/${active.attempt_id ?? ""}/${usageEventRevision(active.id)}`;
-      loadTaskSteps(active.id);
+      void loadTaskSteps(active.id);
     }
   }
 }
@@ -298,7 +298,7 @@ function renderTask(task, approval) {
   if (stepsKey !== shownStepsKey) {
     shownStepsKey = stepsKey;
     if (!Array.isArray(task.steps)) {
-      loadTaskSteps(task.id);
+      void loadTaskSteps(task.id);
     }
   }
 
@@ -365,7 +365,7 @@ function renderTask(task, approval) {
     if (failedKey) {
       const output = element("div");
       detail.append(output);
-      loadFailedStep(task.id, output);
+      void loadFailedStep(task.id, output);
     }
   }
   if (shownTaskId !== task.id) {

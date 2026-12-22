@@ -30,7 +30,7 @@ func TestRecoveryRoutes(t *testing.T) {
 	}
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	get := httptest.NewRecorder()
-	handler.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/recovery", nil))
+	handler.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/recovery", http.NoBody))
 	view := decodeFeedJSON[client.Recovery](t, get)
 	if view.ProcessGroup != "unknown" || len(view.Actions) != 3 || len(view.Events) == 0 {
 		t.Fatalf("view = %+v", view)

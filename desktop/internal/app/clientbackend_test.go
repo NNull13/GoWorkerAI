@@ -114,9 +114,9 @@ func newStubBackend(t *testing.T) (*ClientBackend, *recorder) {
 	t.Helper()
 	rec := &recorder{}
 	dir := stubDaemon(t, stubMux(rec))
-	api := client.New(client.SocketPath(dir))
-	t.Cleanup(api.CloseIdleConnections)
-	return NewClientBackend(api, dir, "Run: goworker serve"), rec
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	return NewClientBackend(daemonClient, dir, "Run: goworker serve"), rec
 }
 
 func TestSnapshotReadsTheDaemon(t *testing.T) {
@@ -373,9 +373,9 @@ func TestRequestChangesValidationAndHappyPath(t *testing.T) {
 	rec := &recorder{}
 	mux := stubMux(rec)
 	dir := stubDaemon(t, mux)
-	api := client.New(client.SocketPath(dir))
-	t.Cleanup(api.CloseIdleConnections)
-	b := NewClientBackend(api, dir, "")
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	b := NewClientBackend(daemonClient, dir, "")
 
 	for name, tc := range map[string]struct {
 		hash     string
@@ -461,9 +461,9 @@ func TestRecoveryRecoverAndResumeForce(t *testing.T) {
 	})
 
 	dir := stubDaemon(t, mux)
-	api := client.New(client.SocketPath(dir))
-	t.Cleanup(api.CloseIdleConnections)
-	b := NewClientBackend(api, dir, "")
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	b := NewClientBackend(daemonClient, dir, "")
 
 	info, err := b.Recovery(t.Context(), "t_1")
 	if err != nil {
@@ -522,17 +522,17 @@ func TestRecoveryRecoverAndResumeForce(t *testing.T) {
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_1/recovery", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_1/recovery", http.NoBody))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"process_group":"dead"`) {
 		t.Fatalf("GET recovery route = %d %s", w.Code, w.Body)
 	}
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tasks/t_1/recovery/retry", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tasks/t_1/recovery/retry", http.NoBody))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"task_id":"t_retry"`) {
 		t.Fatalf("POST recovery route = %d %s", w.Code, w.Body)
 	}
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/resume?force=true", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/resume?force=true", http.NoBody))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"resumed":true`) {
 		t.Fatalf("POST resume force route = %d %s", w.Code, w.Body)
 	}
@@ -590,9 +590,9 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 	})
 
 	dir := stubDaemon(t, mux)
-	api := client.New(client.SocketPath(dir))
-	t.Cleanup(api.CloseIdleConnections)
-	b := NewClientBackend(api, dir, "")
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	b := NewClientBackend(daemonClient, dir, "")
 
 	report, err := b.Usage(t.Context(), 14)
 	if err != nil {
@@ -610,7 +610,7 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/usage?days=7", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/usage?days=7", http.NoBody))
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /usage = %d %s", w.Code, w.Body)
 	}
@@ -625,7 +625,7 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/usage?days=999", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/usage?days=999", http.NoBody))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INVALID_REQUEST") {
 		t.Fatalf("invalid days = %d %s", w.Code, w.Body)
 	}
@@ -646,11 +646,11 @@ func TestProvidersRouteMapsQuotaState(t *testing.T) {
 		}})
 	})
 	dir := stubDaemon(t, mux)
-	api := client.New(client.SocketPath(dir))
-	t.Cleanup(api.CloseIdleConnections)
-	h := newTestHandler(t, NewClientBackend(api, dir, ""))
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	h := newTestHandler(t, NewClientBackend(daemonClient, dir, ""))
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers", http.NoBody))
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /providers = %d %s", w.Code, w.Body)
 	}
@@ -666,9 +666,9 @@ func TestProvidersRouteMapsQuotaState(t *testing.T) {
 func TestMapAuthorityChanges(t *testing.T) {
 	b := &ClientBackend{}
 	err := b.mapError(&client.APIError{StatusCode: 409, Code: "AUTHORITY_CONFIRMATION", Changes: []string{"profile/a"}})
-	got := err.(*apiError)
-	if len(got.Changes) != 1 || got.Changes[0] != "profile/a" {
-		t.Fatalf("changes: %v", got.Changes)
+	var got *apiError
+	if !errors.As(err, &got) || len(got.Changes) != 1 || got.Changes[0] != "profile/a" {
+		t.Fatalf("mapped error = %v, want authority changes [profile/a]", err)
 	}
 }
 
@@ -693,13 +693,13 @@ func TestTaskDetailCarriesStepsAndResumeAt(t *testing.T) {
 		})
 	})
 	dir := stubDaemon(t, mux)
-	api := client.New(client.SocketPath(dir))
-	t.Cleanup(api.CloseIdleConnections)
-	b := NewClientBackend(api, dir, "")
+	daemonClient := client.New(client.SocketPath(dir))
+	t.Cleanup(daemonClient.CloseIdleConnections)
+	b := NewClientBackend(daemonClient, dir, "")
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_1", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_1", http.NoBody))
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /tasks/t_1 = %d %s", w.Code, w.Body)
 	}
@@ -713,7 +713,7 @@ func TestTaskDetailCarriesStepsAndResumeAt(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_missing", nil))
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_missing", http.NoBody))
 	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "NOT_FOUND") {
 		t.Fatalf("missing task = %d %s", w.Code, w.Body)
 	}

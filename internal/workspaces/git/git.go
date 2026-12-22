@@ -350,7 +350,7 @@ func runGit(ctx context.Context, dir, index string, serviceIdentity bool, args .
 		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.buf.String()))
 	}
 	if stdout.exceeded {
-		return nil, errors.New("Git evidence exceeds capture limit")
+		return nil, errors.New("git evidence exceeds capture limit")
 	}
 	return stdout.buf.Bytes(), nil
 }

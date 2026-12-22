@@ -138,8 +138,8 @@ func TestAdaptersComeFromTheCaller(t *testing.T) {
 
 	err := c.Validate(limited)
 	requireCode(t, err, CodeUnknownAdapter)
-	errs, _ := err.(Errors)
-	if len(errs) != 1 || errs[0].Path != "profiles.dev.adapter" {
+	var errs Errors
+	if !errors.As(err, &errs) || len(errs) != 1 || errs[0].Path != "profiles.dev.adapter" {
 		t.Errorf("errors = %v", err)
 	}
 

@@ -60,7 +60,7 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 		if err := recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind("recovery_"+map[string]string{"discard": "discarded", "keep": "kept", "retry": "retried"}[action]), fields, now); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind("reconciled"), map[string]string{"action": action}, now)
+		return recordFields(ctx, tx, taskNum, 0, task.Step, "reconciled", map[string]string{"action": action}, now)
 	})
 	return replacement, err
 }
@@ -79,7 +79,7 @@ func (s *Store) ResumeRecovery(ctx context.Context, force bool) error {
 		}
 		now := s.nowMillis()
 		if force {
-			if err := record(ctx, tx, 0, 0, 0, tasks.EventKind("resume_forced"), nil, now); err != nil {
+			if err := record(ctx, tx, 0, 0, 0, "resume_forced", nil, now); err != nil {
 				return err
 			}
 		}

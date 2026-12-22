@@ -12,14 +12,14 @@ import (
 // relState converts an absolute path inside the hub's state directory into a
 // slash-separated path relative to the state directory. Paths outside the state
 // directory (or equal to it) are refused.
-func (s *Hub) relState(abs string) (string, error) {
-	if s.stateDir == "" {
+func (h *Hub) relState(abs string) (string, error) {
+	if h.stateDir == "" {
 		return "", errors.New("state directory is not set")
 	}
 	if abs == "" {
 		return "", errors.New("state path is empty")
 	}
-	base, err := filepath.Abs(s.stateDir)
+	base, err := filepath.Abs(h.stateDir)
 	if err != nil {
 		return "", err
 	}
@@ -40,8 +40,8 @@ func (s *Hub) relState(abs string) (string, error) {
 // absState resolves a slash-separated path relative to the hub's state
 // directory back to an absolute filesystem path. Empty paths, absolute paths,
 // and any path containing a ".." segment are refused.
-func (s *Hub) absState(rel string) (string, error) {
-	if s.stateDir == "" {
+func (h *Hub) absState(rel string) (string, error) {
+	if h.stateDir == "" {
 		return "", errors.New("state directory is not set")
 	}
 	if rel == "" {
@@ -58,7 +58,7 @@ func (s *Hub) absState(rel string) (string, error) {
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return "", fmt.Errorf("state-relative path %q escapes state directory", rel)
 	}
-	base, err := filepath.Abs(s.stateDir)
+	base, err := filepath.Abs(h.stateDir)
 	if err != nil {
 		return "", err
 	}

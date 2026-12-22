@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -37,7 +36,7 @@ func (b *ClientBackend) RunFeed(ctx context.Context) {
 }
 
 func (b *ClientBackend) Snapshot(ctx context.Context) (snapshot, error) {
-	tasks, err := b.api.ListTasks(ctx)
+	taskList, err := b.api.ListTasks(ctx)
 	if err != nil {
 		return snapshot{}, b.mapError(err)
 	}
@@ -60,7 +59,7 @@ func (b *ClientBackend) Snapshot(ctx context.Context) (snapshot, error) {
 	slices.SortStableFunc(approvals, func(a, b client.Approval) int { return a.Expires.Compare(b.Expires) })
 	return snapshot{
 		Mode: "live", At: time.Now().UTC(), Hub: status,
-		Tasks: viewTasks(tasks), Approvals: viewApprovals(approvals), Workflows: cfg.Workflows,
+		Tasks: viewTasks(taskList), Approvals: viewApprovals(approvals), Workflows: cfg.Workflows,
 	}, nil
 }
 
@@ -191,7 +190,7 @@ func (b *ClientBackend) Config(ctx context.Context) (configView, error) {
 	if err != nil {
 		return configView{}, b.mapError(err)
 	}
-	return configView{Revision: rev.ID, Config: json.RawMessage(rev.Data)}, nil
+	return configView{Revision: rev.ID, Config: rev.Data}, nil
 }
 
 // PublishConfig publishes a configuration, forwarding the authority confirmation unchanged.
@@ -200,5 +199,5 @@ func (b *ClientBackend) PublishConfig(ctx context.Context, req client.PublishCon
 	if err != nil {
 		return configView{}, b.mapError(err)
 	}
-	return configView{Revision: rev.ID, Config: json.RawMessage(rev.Data)}, nil
+	return configView{Revision: rev.ID, Config: rev.Data}, nil
 }

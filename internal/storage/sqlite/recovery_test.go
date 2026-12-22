@@ -10,7 +10,7 @@ import (
 func TestRecoveryRetryRollback(t *testing.T) {
 	s := openTestStore(t, ":memory:")
 	ctx := t.Context()
-	revision := publishTestRevision(t, s, "none", "{}")
+	revision := publishTestRevision(t, s, "{}")
 	task := submitTestTask(t, s, revision)
 	if _, err := s.Claim(ctx); err != nil {
 		t.Fatal(err)

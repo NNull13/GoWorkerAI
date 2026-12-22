@@ -90,8 +90,8 @@ func isPrunableStatus(status tasks.Status) bool {
 
 // StorageStats scans per-attempt artifact files under ArtifactsDir and classifies
 // their bytes as eligible (terminal succeeded/failed/cancelled tasks) or protected.
-func (s *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
-	files, err := s.scanArtifacts(ctx)
+func (h *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
+	files, err := h.scanArtifacts(ctx)
 	if err != nil {
 		return StorageStats{}, err
 	}
@@ -113,14 +113,14 @@ func (s *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
 // bytes do not exceed opts.MaxBytes. Zero limits are not applied.
 // Every deleted file records an artifact_pruned audit event on its task with
 // the file's SHA-256 digest computed before deletion.
-func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
+func (h *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
 	if opts.OlderThan < 0 {
 		return PruneResult{}, &Error{Kind: InputInvalid, Err: errors.New("older_than must not be negative")}
 	}
 	if opts.MaxBytes < 0 {
 		return PruneResult{}, &Error{Kind: InputInvalid, Err: errors.New("max_bytes must not be negative")}
 	}
-	files, err := s.scanArtifacts(ctx)
+	files, err := h.scanArtifacts(ctx)
 	if err != nil {
 		return PruneResult{}, err
 	}
@@ -137,7 +137,7 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 	})
 
 	result := PruneResult{DryRun: opts.DryRun, Pruned: []PrunedFile{}}
-	now := s.now()
+	now := h.now()
 	var selected []struct {
 		file   artifactFile
 		reason string
@@ -173,7 +173,7 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 			return result, err
 		}
 		absPath := item.file.absPath
-		if resolved, err := s.absState(item.file.relPath); err == nil {
+		if resolved, err := h.absState(item.file.relPath); err == nil {
 			absPath = resolved
 		} else if absPath == "" {
 			return result, fmt.Errorf("resolve artifact %s: %w", item.file.relPath, err)
@@ -184,7 +184,7 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		}
 		if !opts.DryRun {
 			item.file.absPath = absPath
-			if err := s.removeArtifact(ctx, item.file, digest, item.reason); err != nil {
+			if err := h.removeArtifact(ctx, item.file, digest, item.reason); err != nil {
 				return result, err
 			}
 		}
@@ -198,7 +198,7 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		result.PrunedBytes += item.file.size
 		result.PrunedCount++
 	}
-	eventsDeleted, err := s.db.PruneEvents(ctx, storage.EventPruneOptions{
+	eventsDeleted, err := h.db.PruneEvents(ctx, storage.EventPruneOptions{
 		OlderThan: opts.OlderThan,
 		MaxBytes:  opts.MaxBytes,
 		DryRun:    opts.DryRun,
@@ -211,7 +211,7 @@ func (s *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 	return result, nil
 }
 
-func (s *Hub) removeArtifact(ctx context.Context, file artifactFile, digest, reason string) error {
+func (h *Hub) removeArtifact(ctx context.Context, file artifactFile, digest, reason string) error {
 	payload, err := json.Marshal(artifactPrunedData{Path: file.relPath, Size: file.size, SHA256: digest, Reason: reason})
 	if err != nil {
 		return err
@@ -219,21 +219,21 @@ func (s *Hub) removeArtifact(ctx context.Context, file artifactFile, digest, rea
 	if err := os.Remove(file.absPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove artifact %s: %w", file.relPath, err)
 	}
-	if err := s.db.RecordTaskEvent(ctx, file.taskID, tasks.Event{Kind: tasks.ArtifactPruned, Data: payload}); err != nil {
+	if err := h.db.RecordTaskEvent(ctx, file.taskID, tasks.Event{Kind: tasks.ArtifactPruned, Data: payload}); err != nil {
 		return fmt.Errorf("record artifact_pruned for %s: %w", file.relPath, err)
 	}
 	return nil
 }
 
-func (s *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
-	entries, err := os.ReadDir(s.artifactsDir)
+func (h *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
+	entries, err := os.ReadDir(h.artifactsDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	statuses, err := s.db.TaskStatuses(ctx)
+	statuses, err := h.db.TaskStatuses(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +246,7 @@ func (s *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
 		taskID := entry.Name()
 		status, known := statuses[taskID]
 		eligible := known && isPrunableStatus(status)
-		taskDir := filepath.Join(s.artifactsDir, taskID)
+		taskDir := filepath.Join(h.artifactsDir, taskID)
 		err := filepath.WalkDir(taskDir, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -271,9 +271,9 @@ func (s *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
 			if err != nil {
 				return err
 			}
-			rel, err := s.relState(path)
+			rel, err := h.relState(path)
 			if err != nil {
-				rel, err = filepath.Rel(s.artifactsDir, path)
+				rel, err = filepath.Rel(h.artifactsDir, path)
 				if err != nil {
 					return err
 				}

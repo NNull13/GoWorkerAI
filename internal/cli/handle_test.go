@@ -46,7 +46,7 @@ func TestHandleCommandRequiresATaskAndANote(t *testing.T) {
 }
 
 func TestWatchResultCoversRejected(t *testing.T) {
-	if got := ExitStatus(watchResult(client.Task{Status: client.TaskRejected, Reason: "no"})); got != 13 {
+	if got := ExitStatus(WatchResult(client.Task{Status: client.TaskRejected, Reason: "no"})); got != 13 {
 		t.Fatalf("rejected exit code = %d, want 13", got)
 	}
 }
@@ -88,7 +88,7 @@ func TestRunHandleThenListHidesAndAllIncludes(t *testing.T) {
 		for i := range list {
 			_, list[i].Handled = handled[list[i].ID]
 		}
-		json.NewEncoder(w).Encode(list)
+		_ = json.NewEncoder(w).Encode(list)
 	})
 	mux.HandleFunc("POST /tasks/{id}/handle", func(w http.ResponseWriter, r *http.Request) {
 		var body client.HandleTaskRequest
@@ -99,11 +99,11 @@ func TestRunHandleThenListHidesAndAllIncludes(t *testing.T) {
 		mu.Lock()
 		handled[r.PathValue("id")] = body.Note
 		mu.Unlock()
-		json.NewEncoder(w).Encode(client.Acceptance{Accepted: true})
+		_ = json.NewEncoder(w).Encode(client.Acceptance{Accepted: true})
 	})
 	srv := &http.Server{Handler: mux}
-	go srv.Serve(listener)
-	defer srv.Close()
+	go func() { _ = srv.Serve(listener) }()
+	defer func() { _ = srv.Close() }()
 	c := client.New(socket)
 	ids := func(args ...string) []string {
 		var list []client.Task

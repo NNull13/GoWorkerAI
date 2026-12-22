@@ -2,15 +2,15 @@ package manifest
 
 import (
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 func TestValidateDispatchLimits(t *testing.T) {
 	for _, limit := range []int{-1, 0, 65} {
-		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
 			c := validConfig()
 			c.MaxSlots = &limit
 			var e *Error
@@ -82,7 +82,8 @@ func TestValidateImplicitCheck(t *testing.T) {
 
 func requireManifestProblem(t *testing.T, err error, path, code, message string) {
 	t.Helper()
-	if problems, ok := err.(Errors); ok {
+	var problems Errors
+	if errors.As(err, &problems) {
 		for _, problem := range problems {
 			if problem.Path == path && problem.Code == code && strings.Contains(problem.Message, message) {
 				return

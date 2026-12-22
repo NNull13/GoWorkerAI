@@ -62,6 +62,7 @@ func TestReplay(t *testing.T) {
 		})
 	}
 }
+
 func want(t *testing.T, events []agents.Event, kind agents.EventKind, match func(agents.Event) bool) {
 	t.Helper()
 	for _, e := range events {
@@ -71,6 +72,7 @@ func want(t *testing.T, events []agents.Event, kind agents.EventKind, match func
 	}
 	t.Fatalf("no %s event matched in %+v", kind, events)
 }
+
 func TestQuota(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	q := quota("RESOURCE_EXHAUSTED Resets in 2h 42m", now)
@@ -84,6 +86,7 @@ func TestQuota(t *testing.T) {
 		t.Fatal(q)
 	}
 }
+
 func TestUnknown(t *testing.T) {
 	var got string
 	p := newParser("/workspace", func(e agents.Event) { got = e.Text })

@@ -31,7 +31,7 @@ func TestTeamOperatorAndAgentRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	skillDir := filepath.Join(t.TempDir(), "skills", "review")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
@@ -128,7 +128,7 @@ workflows:
 	}
 
 	// Operator route: GET /team returns members sorted by name without MCP env/args.
-	req := httptest.NewRequest(http.MethodGet, "/team", nil)
+	req := httptest.NewRequest(http.MethodGet, "/team", http.NoBody)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -172,7 +172,7 @@ workflows:
 
 	// Unauthenticated agent route returns 401.
 	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agent/v1/team", nil))
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agent/v1/team", http.NoBody))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth GET /agent/v1/team = %d %s", w.Code, w.Body.String())
 	}
@@ -183,7 +183,12 @@ workflows:
 	}
 	done := make(chan error, 1)
 	go func() { done <- h.Run(ctx) }()
-	defer func() { cancel(); <-done }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
 	<-h.Ready()
 
 	var step agents.Step
@@ -196,7 +201,7 @@ workflows:
 
 	// The role step holds a place on its member while it runs.
 	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/team", nil))
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/team", http.NoBody))
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +222,7 @@ workflows:
 	token := string(rawToken)
 
 	// Agent bearer token is rejected on operator /team.
-	opReq := httptest.NewRequest(http.MethodGet, "/team", nil)
+	opReq := httptest.NewRequest(http.MethodGet, "/team", http.NoBody)
 	opReq.Header.Set("Authorization", "Bearer "+token)
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, opReq)
@@ -226,7 +231,7 @@ workflows:
 	}
 
 	// Agent route returns exactly {name, role, description} per member.
-	agReq := httptest.NewRequest(http.MethodGet, "/agent/v1/team", nil)
+	agReq := httptest.NewRequest(http.MethodGet, "/agent/v1/team", http.NoBody)
 	agReq.Header.Set("Authorization", "Bearer "+token)
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, agReq)
