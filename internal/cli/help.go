@@ -22,7 +22,7 @@ var commandUsage = map[string]string{
 	"config":          usagePrefix + "config validate FILE [--json] | apply FILE --expect REV|none|current [--yes] | show",
 	"submit":          usagePrefix + "submit WORKFLOW --project ID [--input FILE|-] [--key KEY]",
 	"resubmit":        usagePrefix + "resubmit TASK [--cancel]",
-	"list":            usagePrefix + "list [--all] [--before TASK]",
+	"list":            usagePrefix + "list [--all] [--before TASK] | --commit COMMIT",
 	"status":          usagePrefix + "status [TASK]",
 	"diff":            usagePrefix + "diff TASK",
 	"autonomy":        usagePrefix + "autonomy pause [--reason REASON] | resume",

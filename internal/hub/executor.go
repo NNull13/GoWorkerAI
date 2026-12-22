@@ -1089,33 +1089,27 @@ func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Deliver
 	if err := h.checkCancellation(ctx, task.ID); err != nil {
 		return tasks.Delivery{}, err
 	}
-	commit, err := h.ws.Deliver(ctx, project, workspace, artifacts, base, branch, deliveryMessage(task))
+	commit, err := h.ws.Deliver(ctx, project, workspace, artifacts, base, branch, deliverySubject(task))
 	if err != nil {
 		return tasks.Delivery{}, err
 	}
 	return tasks.Delivery{Branch: branch, Commit: commit}, nil
 }
 
-func deliveryMessage(task tasks.Task) string {
-	return deliverySubject(task) + "\n\nTask: " + task.ID + "\nWorkflow: " + task.Workflow
-}
-
-// deliverySubject names the work of task in at most 72 characters.
+// deliverySubject names the work of task in at most 72 characters: by its
+// summary, else by its main text. It is the whole commit message, so the
+// shared history shows no board or task ID; the events link both ways.
 func deliverySubject(task tasks.Task) string {
 	var inputs map[string]any
 	_ = json.Unmarshal(task.Inputs, &inputs)
-	summary, _ := inputs["summary"].(string)
-	subject := strings.TrimSpace(strings.SplitN(strings.ReplaceAll(strings.TrimSpace(summary), "\r", "\n"), "\n", 2)[0])
+	subject := tasks.FirstLine(inputs["summary"])
+	if subject == "" {
+		_, subject = tasks.MainText(inputs)
+	}
 	if subject == "" {
 		subject = task.Workflow + ": task " + task.ID
 	}
-	board, _ := inputs["board_id"].(string)
-	board = strings.TrimSpace(strings.SplitN(strings.ReplaceAll(board, "\r", "\n"), "\n", 2)[0])
-	if board != "" && !strings.HasPrefix(subject, board) {
-		subject = board + " · " + subject
-	}
-	runes := []rune(subject)
-	if len(runes) > 72 {
+	if runes := []rune(subject); len(runes) > 72 {
 		subject = strings.TrimSpace(string(runes[:72]))
 	}
 	return subject

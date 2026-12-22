@@ -247,8 +247,12 @@ func listTasks(ctx context.Context, c *client.Client, args []string) ([]client.T
 	flags.SetOutput(io.Discard)
 	all := flags.Bool("all", false, "include handled tasks")
 	before := flags.String("before", "", "list finished tasks older than TASK")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+	commit := flags.String("commit", "", "find the task whose work a commit brought")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *commit != "" && (*all || *before != "") {
 		return nil, usage(Usage("list"))
+	}
+	if *commit != "" {
+		return tasksOfCommit(ctx, c, *commit)
 	}
 	page, err := c.ListTasks(ctx, client.ListTasksOptions{Before: *before})
 	if err != nil {
@@ -258,6 +262,41 @@ func listTasks(ctx context.Context, c *client.Client, args []string) ([]client.T
 		fmt.Fprintf(os.Stderr, "older finished tasks: goworker list --before %s\n", page.Next)
 	}
 	return visibleTasks(page.Tasks, *all), nil
+}
+
+// minCommitPrefix is the shortest commit ID that tasksOfCommit looks for, as
+// long as the ones git abbreviates.
+const minCommitPrefix = 7
+
+// tasksOfCommit finds, in the whole history, the task that commit belongs to:
+// it is the commit of the task's branch or the one that brought the work into
+// another branch. commit may be a prefix of the ID.
+func tasksOfCommit(ctx context.Context, c *client.Client, commit string) ([]client.Task, error) {
+	if len(commit) < minCommitPrefix {
+		return nil, usage(fmt.Sprintf("--commit needs at least %d characters", minCommitPrefix))
+	}
+	var found []client.Task
+	opts := client.ListTasksOptions{Limit: 1000}
+	for {
+		page, err := c.ListTasks(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range page.Tasks {
+			if task.Delivery != nil && strings.HasPrefix(task.Delivery.Commit, commit) ||
+				task.Integration != nil && strings.HasPrefix(task.Integration.Commit, commit) {
+				found = append(found, task)
+			}
+		}
+		if page.Next == "" {
+			break
+		}
+		opts.Before = page.Next
+	}
+	if len(found) == 0 {
+		return nil, ExitError{Code: 3, Message: "no task has commit " + commit}
+	}
+	return found, nil
 }
 
 func handleTask(ctx context.Context, c *client.Client, args []string) error {

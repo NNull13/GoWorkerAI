@@ -6,22 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/internal/hub"
 	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/internal/tasks"
 )
 
 // maxListedText bounds each text a list keeps from a task's inputs.
 const maxListedText = 256
-
-// mainTextKeys are the inputs a task is named by when it has no summary, in
-// the order clients try them. Without a summary, any other text input follows
-// in name order.
-var mainTextKeys = []string{"brief", "issue", "title", "goal", "prompt", "request"}
 
 func (s *server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	limit, before, err := taskListQuery(r.URL.RawQuery)
@@ -30,7 +26,17 @@ func (s *server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.reader.ListPage(r.Context(), limit, before)
-	respond(w, wireTaskPage(page), err)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	deliveries, err := s.reader.Deliveries(r.Context())
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	value, err := wireTaskPage(page, deliveries)
+	respond(w, value, err)
 }
 
 func taskListQuery(rawQuery string) (limit int, before string, err error) {
@@ -59,15 +65,23 @@ func taskListQuery(rawQuery string) (limit int, before string, err error) {
 	return limit, query.Get("before"), nil
 }
 
-func wireTaskPage(page storage.TaskPage) client.TaskPage {
+// wireTaskPage lists a page of tasks. deliveries holds the last delivery event
+// by task; only a finished one is listed.
+func wireTaskPage(page storage.TaskPage, deliveries map[string]tasks.Event) (client.TaskPage, error) {
 	result := client.TaskPage{Tasks: make([]client.Task, len(page.Tasks)), Next: page.Next}
 	for i, value := range page.Tasks {
 		item := wireTask(value)
 		item.Inputs = listedInputs(value.Inputs)
 		item.Superseded = value.Superseded
+		if event := deliveries[value.ID]; event.Kind == tasks.Delivered {
+			var err error
+			if item.Integration, err = hub.ReadIntegration(event); err != nil {
+				return client.TaskPage{}, err
+			}
+		}
 		result.Tasks[i] = item
 	}
-	return result
+	return result, nil
 }
 
 // listedInputs keeps the inputs a list names a task by: board_id, summary,
@@ -83,33 +97,11 @@ func listedInputs(raw json.RawMessage) json.RawMessage {
 			kept[key] = clipText(text)
 		}
 	}
-	others := make([]string, 0, len(inputs))
-	for key := range inputs {
-		if kept["summary"] == "" && key != "board_id" && !slices.Contains(mainTextKeys, key) {
-			others = append(others, key)
-		}
-	}
-	slices.Sort(others)
-	for _, key := range slices.Concat(mainTextKeys, others) {
-		if line := firstLine(inputs[key]); line != "" {
-			kept[key] = clipText(line)
-			break
-		}
+	if key, line := tasks.MainText(inputs); line != "" {
+		kept[key] = clipText(line)
 	}
 	out, _ := json.Marshal(kept)
 	return out
-}
-
-// firstLine returns the first non-blank line of a text input, or "" for any
-// other value.
-func firstLine(value any) string {
-	text, _ := value.(string)
-	for line := range strings.SplitSeq(text, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return line
-		}
-	}
-	return ""
 }
 
 // clipText cuts text to maxListedText bytes on a character boundary and marks the cut.

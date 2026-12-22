@@ -100,7 +100,7 @@ type Task struct {
 	ResumeAt  *time.Time      `json:"resume_at,omitempty"` // paused: when the daemon queues the task again
 	Delivery  *Delivery       `json:"delivery,omitempty"`
 	// Integration says where the work of a succeeded task stands on its way
-	// into a branch. Only GET /tasks/{id} sets it.
+	// into a branch. A list sets it only once the work was delivered.
 	Integration  *Integration `json:"integration,omitempty"`
 	Steps        []TaskStep   `json:"steps,omitempty"`
 	Deduplicated bool         `json:"deduplicated"`

@@ -414,7 +414,7 @@ func (h *Hub) integrate(ctx context.Context, d *delivery) error {
 func (h *Hub) mergeTask(ctx context.Context, d delivery) (tip, merged string, err error) {
 	message := deliverySubject(d.task)
 	if d.Method == workflows.IntegrateMerge {
-		message = "Merge: " + message
+		message = `Merge "` + message + `"`
 	}
 	h.gitMu.Lock()
 	defer h.gitMu.Unlock()

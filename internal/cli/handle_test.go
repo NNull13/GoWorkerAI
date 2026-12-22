@@ -188,3 +188,50 @@ func TestRunHandleThenListHidesAndAllIncludes(t *testing.T) {
 		t.Fatalf("list --before asked for tasks before %q", before)
 	}
 }
+
+func TestListFindsTheTaskOfACommit(t *testing.T) {
+	branch, squashed := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	pages := map[string]client.TaskPage{
+		"": {Tasks: []client.Task{{ID: "t_0003", Delivery: &client.Delivery{Commit: strings.Repeat("c", 40)}}, {ID: "t_0004"}}, Next: "t_0003"},
+		"t_0003": {Tasks: []client.Task{{ID: "t_0001", Delivery: &client.Delivery{Commit: branch},
+			Integration: &client.Integration{State: client.IntegrationDelivered, Commit: squashed}}, {ID: "t_0004"}}},
+	}
+	dir, err := os.MkdirTemp("", "gw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(pages[r.URL.Query().Get("before")])
+	})}
+	go func() { _ = srv.Serve(listener) }()
+	defer func() { _ = srv.Close() }()
+	for _, tt := range []struct {
+		name     string
+		args     []string
+		wantExit int
+		want     string
+	}{
+		{"commit of the task branch", []string{"--commit", branch}, 0, "t_0001"},
+		{"delivered commit, abbreviated", []string{"--commit", squashed[:7]}, 0, "t_0001"},
+		{"newest page", []string{"--commit", "ccccccc"}, 0, "t_0003"},
+		{"unknown commit", []string{"--commit", "ddddddd"}, 3, ""},
+		{"too short", []string{"--commit", "aaaaaa"}, 2, ""},
+		{"with another flag", []string{"--commit", branch, "--all"}, 2, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			list, err := listTasks(t.Context(), client.New(socket), tt.args)
+			if got := exitCode(err); got != tt.wantExit {
+				t.Fatalf("exit = %d (%v), want %d", got, err, tt.wantExit)
+			}
+			if tt.want != "" && (len(list) != 1 || list[0].ID != tt.want) {
+				t.Errorf("tasks = %+v, want only %s", list, tt.want)
+			}
+		})
+	}
+}

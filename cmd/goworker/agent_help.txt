@@ -47,7 +47,8 @@ LOOP
      checkout with uncommitted changes. Into a protected branch (main and master by
      default) a person types the branch name on a terminal; without one it exits 4
      unless --confirm-protected BRANCH repeats it. Pass that only when a person
-     named the branch.
+     named the branch. Commits carry no task ID; to find the task of one:
+       goworker list --commit COMMIT
 
 PAUSED TASKS
   status and inbox show the reason of a paused task:

@@ -645,7 +645,7 @@ A task that succeeds leaves its work on the local branch `goworker/TASK`. A deli
 
 A delivery merges first and touches the target last:
 
-1. It builds the merge commit without any checkout. `merge` keeps the task's commit as a parent; `squash` adds the work as one commit. The commit uses the project's Git identity and the task's summary as its subject.
+1. It builds the merge commit without any checkout. `merge` keeps the task's commit as a parent; `squash` adds the work as one commit. The commit uses the project's Git identity. See [Commit messages](#commit-messages).
 2. It runs the project check, then `check.lint`, on the merged work in a temporary worktree. With `git.integrate`, `require_check` decides whether it runs; without the rule, or into a protected branch, it runs when the project has a check. The check counts toward `check.max_parallel`.
 3. It moves the branch only if the branch is still where the merge started. If it moved meanwhile, the delivery merges and checks again, up to three times.
 
@@ -658,6 +658,10 @@ These limits always hold:
 When a delivery fails, for example on a conflict or a failed check, the target and the task branch stay as they were and the task stays `succeeded`. The failure is recorded as `delivery_failed` with its reason and conflicting files, and the inbox lists it with the command to try again. `goworker handle TASK --note "..."` dismisses it. Repeating a finished delivery returns the recorded result. Work that the target already contains counts as delivered.
 
 `--dry-run` only says whether the work merges and the target can move. It does not run the check, records nothing, and needs no confirmation. Deliveries need Git 2.38 or later.
+
+##### Commit messages
+
+The task's commit, and the one a `squash` adds, has one line: the task's summary or, without one, the first line of its main text input, cut to 72 characters. A merge commit reads `Merge "Fix the login form"`. There is no body and no board or task ID, so the shared history shows nothing internal; only a task without any text input falls back to its workflow and ID. The daemon's events keep the link: `goworker list --commit COMMIT` finds the task of a delivered commit or of the commit on its task branch, by full or abbreviated ID.
 
 ##### Protected branches
 

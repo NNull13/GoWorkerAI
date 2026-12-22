@@ -45,7 +45,7 @@ type task struct {
 	Reason    string           `json:"reason,omitempty"`
 	ResumeAt  *time.Time       `json:"resume_at,omitempty"`
 	Delivery  *client.Delivery `json:"delivery,omitempty"`
-	// Integration is set only on the detail of one task.
+	// Integration is set on the detail of one task and, once delivered, in a list.
 	Integration  *client.Integration `json:"integration,omitempty"`
 	Steps        []client.TaskStep   `json:"steps,omitempty"`
 	Deduplicated bool                `json:"deduplicated"`

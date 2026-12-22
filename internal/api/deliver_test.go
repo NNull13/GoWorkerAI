@@ -90,11 +90,28 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 		}
 	}
 
+	// A list says only where finished deliveries went, so a commit leads to its task.
+	listed := func() *client.Integration {
+		var page client.TaskPage
+		get("/tasks", &page)
+		return page.Tasks[len(page.Tasks)-1].Integration
+	}
+	if got := listed(); got != nil {
+		t.Errorf("listed integration of a failed delivery = %+v", got)
+	}
+
 	if w := postJSON(handler, "/tasks/"+task.ID+"/handle", `{"note":"merged by hand"}`, testOperatorToken); w.Code != http.StatusOK {
 		t.Fatalf("handle = %d %s", w.Code, w.Body)
 	}
 	get("/inbox", &inbox)
 	if len(inbox.Items) != 0 {
 		t.Errorf("inbox after handle = %+v", inbox)
+	}
+
+	if err := db.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.Delivered, Data: json.RawMessage(`{"into":"develop","commit":"abc"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(); got == nil || got.State != client.IntegrationDelivered || got.Into != "develop" || got.Commit != "abc" {
+		t.Errorf("listed integration = %+v", got)
 	}
 }

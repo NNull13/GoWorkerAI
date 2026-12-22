@@ -249,12 +249,19 @@ func TestDeliver(t *testing.T) {
 			if parents := strings.Fields(recoveryGit(t, f.root, "log", "-1", "--format=%P", tt.into)); len(parents) != tt.parents {
 				t.Errorf("parents = %q, want %d", parents, tt.parents)
 			}
-			want := "Improve it|Deliver Test"
+			// The whole history of the branch, bodies included, names no task.
+			want := []string{"Improve it|Deliver Test"}
 			if tt.parents == 2 {
-				want = "Merge: " + want
+				want = []string{`Merge "Improve it"|Deliver Test`, "Improve it|Deliver Test"}
 			}
-			if subject := recoveryGit(t, f.root, "log", "-1", "--format=%B|%an", tt.into); strings.ReplaceAll(subject, "\n", "") != want {
-				t.Errorf("commit = %q, want %q", subject, want)
+			history := recoveryGit(t, f.root, "log", "--topo-order", "--format=%B|%an%x00", "main.."+tt.into)
+			for i, message := range want {
+				if got := strings.ReplaceAll(strings.Split(history, "\x00")[i], "\n", ""); got != message {
+					t.Errorf("commit %d = %q, want %q", i, got, message)
+				}
+			}
+			if strings.Contains(history, task.ID) {
+				t.Errorf("history names the task: %q", history)
 			}
 			if status := recoveryGit(t, f.root, "status", "--porcelain"); status != "" {
 				t.Errorf("project folder is dirty: %q", status)
