@@ -97,6 +97,7 @@ function renderSnapshot(snapshot) {
   renderSubmitForm(snapshot);
   renderQueue(tasks, approvals);
   renderCockpit();
+  refreshTeamActivity();
   loadCockpitSources(false);
   loadUsage(false);
   if (tasks.length) {

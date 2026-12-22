@@ -142,6 +142,31 @@ button:focus-visible, summary:focus-visible {
 .member-name { font-size: 15px; font-weight: 680; color: var(--text); overflow-wrap: anywhere; }
 .member-role { margin-top: 1px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
 .member-description { color: #c7d2de; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.member-activity {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  background: #121a23;
+  border: 1px solid #24303d;
+  border-radius: 7px;
+}
+button.member-activity { cursor: pointer; }
+button.member-activity:hover { border-color: #425369; }
+button.member-activity:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.member-activity-text { min-width: 0; overflow-wrap: anywhere; }
+.member-activity-glyph { flex: 0 0 auto; font-size: 11px; }
+.member-activity.tone-blue .member-activity-glyph { color: var(--blue); }
+.member-activity.tone-amber .member-activity-glyph { color: var(--amber); }
+.member-activity.tone-neutral { color: var(--muted); }
+.member-avatar[data-state="working"] { box-shadow: 0 0 0 2px var(--blue); }
+.member-avatar[data-state="waiting"], .member-avatar[data-state="paused"] { box-shadow: 0 0 0 2px var(--amber); }
 .member-facts {
   display: grid;
   gap: 7px;
