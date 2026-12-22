@@ -71,6 +71,8 @@ type Project struct {
 	Root string
 	// Check is the command run by check steps; zero if the project has none.
 	Check Command
+	// Rails are the project level of the rails; see EffectiveRails.
+	Rails Rails
 }
 
 // Model selection strategies for profiles with multiple models.
@@ -226,21 +228,25 @@ type Workflow struct {
 	// Inputs are sorted by name.
 	Inputs []Input
 	Steps  []Step
+	// Rails are the workflow level of the rails; see EffectiveRails.
+	Rails Rails
 }
 
 // Catalog is the complete operator configuration in domain terms. Projects,
 // Profiles and Workflows are keyed by ID.
 type Catalog struct {
 	// MaxSlots is the maximum number of dispatch slots.
-	MaxSlots        int
-	Tools           []Tool
-	Executables     map[string]string
-	Projects        map[string]Project
-	Profiles        map[string]Profile
-	Workflows       map[string]Workflow
-	Team            map[string]TeamMember
-	Triggers        map[string]Trigger
-	ApprovalTimeout time.Duration
+	MaxSlots    int
+	Tools       []Tool
+	Executables map[string]string
+	Projects    map[string]Project
+	Profiles    map[string]Profile
+	Workflows   map[string]Workflow
+	Team        map[string]TeamMember
+	Triggers    map[string]Trigger
+	// Rails are the top level of the rails; see EffectiveRails. They are not
+	// part of workflow authority.
+	Rails Rails
 	// Language is the language of agent replies, en or es. Empty means en. It
 	// does not grant authority, so Authority ignores it.
 	Language string

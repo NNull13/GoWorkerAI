@@ -152,7 +152,17 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	}
 	c.validateTriggers(errs)
 
-	checkDuration(errs, "approvals.timeout", c.Approvals.Timeout, MaxApprovalTimeout)
+	if c.Approvals.Timeout != "" {
+		if c.Rails != nil && c.Rails.Approval != nil && c.Rails.Approval.Timeout != "" {
+			errs.add(CodeConflict, "approvals.timeout", "approvals.timeout is an alias of rails.approval.timeout; set only one")
+		} else {
+			checkDuration(errs, "approvals.timeout", c.Approvals.Timeout, MaxApprovalTimeout)
+		}
+	}
+	c.Rails.validate(errs, "rails")
+	if publishing {
+		c.validateRailsCeilings(errs)
+	}
 }
 
 func validateDispatchLimit(errs *Errors, path string, limit *int) {
@@ -169,6 +179,7 @@ func (p Project) validate(errs *Errors, path string) {
 		errs.add(CodeInvalidPath, rootPath, "project root must not be the file system root")
 	}
 	p.Check.validate(errs, joinPath(path, "check"))
+	p.Rails.validate(errs, joinPath(path, "rails"))
 }
 
 func (cmd Command) validate(errs *Errors, path string) {
@@ -291,6 +302,8 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 		}
 		seen[id] = true
 	}
+
+	w.Rails.validate(errs, joinPath(path, "rails"))
 
 	inputsPath := joinPath(path, "inputs")
 	if len(w.Inputs) > MaxInputs {

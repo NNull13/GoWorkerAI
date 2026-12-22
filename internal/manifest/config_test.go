@@ -219,8 +219,8 @@ func TestNormalizationDefaults(t *testing.T) {
 	if got := c.Projects["docs"].Check; !reflect.DeepEqual(got, Command{}) {
 		t.Errorf("docs check = %+v, want zero", got)
 	}
-	if got := c.Approvals.Timeout; got != DefaultApprovalTimeout.String() {
-		t.Errorf("approvals timeout = %q, want %q", got, DefaultApprovalTimeout)
+	if c.Approvals.Timeout != "" || c.Rails != nil {
+		t.Errorf("approval timeout default was written: %q %+v", c.Approvals.Timeout, c.Rails)
 	}
 }
 
@@ -245,7 +245,8 @@ func TestCanonicalIgnoresSpelling(t *testing.T) {
 	editProfile(&b, "dev", func(p *Profile) {
 		p.Isolation, p.Access, p.Native.MCP, p.Timeout = IsolationNone, AccessReadOnly, []string{}, "1800s"
 	})
-	b.Approvals.Timeout = "1440m"
+	a.Approvals.Timeout = "24h"
+	b.Rails = &Rails{Approval: &RailsApproval{Timeout: "1440m"}}
 	if x, y := mustCanonical(t, a), mustCanonical(t, b); !bytes.Equal(x, y) {
 		t.Errorf("equivalent configs differ:\n%s\n%s", x, y)
 	}

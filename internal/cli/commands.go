@@ -91,7 +91,7 @@ func configCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 		return printJSON(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)})
 	}
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
-		return usage("usage: goworker config validate FILE | apply FILE --expect REV|none|current [--yes] | show")
+		return usage("usage: goworker config validate FILE [--json] | apply FILE --expect REV|none|current [--yes] | show")
 	}
 	payload, err := manifest.LoadSnapshot(args[1], adapters)
 	if err != nil {
@@ -103,13 +103,17 @@ func configCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 	warnings := manifest.Warnings(catalog)
 	if args[0] == "validate" {
-		if len(args) != 2 {
-			return usage("usage: goworker config validate FILE")
+		withRails := len(args) == 3 && args[2] == "--json"
+		if len(args) != 2 && !withRails {
+			return usage("usage: goworker config validate FILE [--json]")
 		}
 		printWarnings(warnings)
 		result := map[string]any{"valid": true}
 		if len(warnings) > 0 {
 			result["warnings"] = warnings
+		}
+		if withRails {
+			result["rails"] = effectiveRails(catalog)
 		}
 		return printJSON(result)
 	}
@@ -138,6 +142,19 @@ func configCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 		result["warnings"] = warnings
 	}
 	return printJSON(result)
+}
+
+// effectiveRails maps each workflow to the effective rails on each of its
+// projects.
+func effectiveRails(cat workflows.Catalog) map[string]map[string]workflows.Rails {
+	out := make(map[string]map[string]workflows.Rails, len(cat.Workflows))
+	for id, w := range cat.Workflows {
+		out[id] = make(map[string]workflows.Rails, len(w.Projects))
+		for _, project := range w.Projects {
+			out[id][project] = workflows.EffectiveRails(cat, project, id)
+		}
+	}
+	return out
 }
 
 func printWarnings(warnings []string) {

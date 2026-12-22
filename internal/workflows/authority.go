@@ -19,10 +19,9 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 	if !ok || !w.AllowsProject(project) {
 		return "", false
 	}
-	// JSON tags define the canonical bytes of the approval timeout; changing them changes the workflow authority hash.
+	// Rails, including the approval timeout, stay out of this digest so that
+	// narrowing them never invalidates admitted tasks; see RailsWidened.
 	fields := []any{projectAuthority(p), struct {
-		Timeout string `json:"timeout,omitempty"`
-	}{cat.ApprovalTimeout.String()}, struct {
 		Digest string `json:"tools_digest"`
 	}{ToolsDigest(cat.Tools)}}
 	for _, step := range w.Steps {

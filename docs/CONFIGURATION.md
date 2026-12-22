@@ -32,7 +32,8 @@ This document defines the operator manifest, the task request, and the publish a
 | `profiles` | for agent steps | Map from profile ID to agent profile. |
 | `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. A non-empty team needs a member with a configured `task.submit` grant. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
-| `approvals` | no | `timeout` for pending approvals. Default: `24h`. |
+| `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
+| `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. Default: `24h`. |
 | `triggers` | no | Map from trigger ID to a scheduled or manual workflow launch. |
 
 ### Triggers
@@ -187,6 +188,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
 | `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
 | `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
+| `rails` | no | Rails for workflows on this project. See [Rails](#rails). |
 
 ### `profiles`
 
@@ -297,6 +299,7 @@ Each workflow has:
 - `projects`: list of project IDs the workflow may run against.
 - `inputs`: optional map of input names to definitions (see below).
 - `steps`: ordered list.
+- `rails`: optional rails for this workflow. See [Rails](#rails).
 
 Step types:
 
@@ -430,7 +433,54 @@ Codex and Claude Code keep opted-in conversations in their usual local session s
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `timeout` | no | Duration after which a pending approval expires and counts as a rejection. |
+| `timeout` | no | Duration after which a pending approval expires and counts as a rejection. It is an alias of `rails.approval.timeout`; setting both fails with `CONFLICT` at `approvals.timeout`, and an invalid duration is reported at `approvals.timeout`. |
+
+### Rails
+
+Rails are the guardrails of a workflow on a project. Set them at the top level (`rails`), on a project (`projects.ID.rails`), or on a workflow (`workflows.ID.rails`). All fields are optional.
+
+```yaml
+rails:
+  approval: {policy: by_risk, timeout: 72h}
+  git:
+    protected_branches: [master]
+    integrate: {into: [develop], method: merge, require_check: true}
+    push: deny
+    force_push: deny
+  paths: {deny: [".github/workflows/**", "**/*.pem", ".env*"], require_approval: ["internal/storage/**", "go.mod"]}
+  diff: {max_lines: 3000, require_approval_over_lines: 600, max_deleted_files: 10}
+  secrets: {patterns: [builtin]}
+  ceilings: {access: edit_and_run, network: false, effects: deny}
+  commands: {deny: ["git push*", "git reset --hard*", "rm -rf*"]}
+  budgets: {tokens_per_day: 8000000, tasks_per_day: 40, children_per_objective: 20, wakes_per_objective: 12}
+  criteria: "Ask a human for schema, auth, security, public API or dependency changes."
+```
+
+| Field | Values |
+| --- | --- |
+| `approval.policy` | `always`, `by_risk`, or `never`. Default: `by_risk`. |
+| `approval.timeout` | Duration from `1s` to `720h` after which a pending approval expires and counts as a rejection. Default: `24h`. |
+| `git.protected_branches` | Branch names that `git check-ref-format --branch` accepts, using letters, digits, `.`, `_`, `/`, and `-`. Always includes the built-in `main` and `master`. |
+| `git.integrate` | `into` (required, branch names), `method` (`merge` or `squash`, default `merge`), and `require_check` (default `true`). Without it, approved work stays on the task branch. `into` must not name a protected branch. |
+| `git.push`, `git.force_push` | `allow` or `deny`. Default: `deny`. |
+| `paths.deny`, `paths.require_approval` | Repository-relative glob patterns, without a leading `/` or `..`. `deny` always includes the built-in `.github/workflows/**`, `.env*`, and `**/*.pem`. |
+| `diff.max_lines`, `diff.require_approval_over_lines`, `diff.max_deleted_files` | Positive integers. No limit by default. |
+| `secrets.patterns` | `builtin` or regular expressions. Always includes `builtin`. |
+| `ceilings.access` | Highest profile `access` a workflow may use: `read_only`, `edit`, or `edit_and_run`. |
+| `ceilings.network` | `false` forbids profiles with `network: true`. |
+| `ceilings.effects` | `deny` forbids profiles granted a tool with `effect: true`. |
+| `commands.deny` | Command prefixes, such as `git push*`. |
+| `budgets.tokens_per_day`, `budgets.tasks_per_day`, `budgets.children_per_objective`, `budgets.wakes_per_objective` | Positive integers; `wakes_per_objective` is at most 50. No limit by default. |
+| `criteria` | Guidance text of at most 4 KiB. It grants nothing. |
+| `inherit_defaults` | `false` drops the built-in entries of `git.protected_branches`, `paths.deny`, and `secrets.patterns`. Default: `true`. Built-in scalar defaults still apply. |
+
+**Inheritance.** The effective rails of a workflow on a project merge the top level, the project, and the workflow, in that order. Lists (`protected_branches`, `paths`, `secrets.patterns`, `commands.deny`) are the union of every level, so lower levels can only add entries. A scalar, such as a limit, a ceiling, `approval.policy`, or the whole `git.integrate` rule, takes the value of the lowest level that sets it. The built-in entries of `git.protected_branches`, `paths.deny`, and `secrets.patterns` are added to the configured entries, so setting `paths: {deny: [x]}` keeps `.env*` and the other built-in patterns. Only `inherit_defaults: false` drops them; like a scalar, the lowest level that sets it wins. A scalar that no level sets takes its built-in default.
+
+**Checks at publication.** Validation rejects, with `RAIL_CEILING`, a workflow whose effective rails forbid a profile one of its agent steps uses, directly or through a role member: `access` above `ceilings.access`, `network: true` under `ceilings.network: false`, or an effect tool under `ceilings.effects: deny`. It also rejects `git.integrate.into` naming a protected branch. Revisions already stored stay loadable.
+
+**Confirmation.** Rails are not part of workflow authority, so changing them never fails or supersedes admitted tasks. A publication that widens the effective rails of an existing workflow on a project needs `--yes` and reports `rails/WORKFLOW/PROJECT/FIELD`, for example `rails/fix/backend/paths.deny`. Widening means removing a list entry, setting `inherit_defaults: false` (reported as `inherit_defaults` together with the lists that lose built-in entries), raising or removing a limit or ceiling, changing `approval.policy` from `always` toward `never`, lengthening `approval.timeout`, allowing `push` or `force_push`, setting `network` from `false` to `true` or unset, or adding integration targets or dropping `require_check`. Narrowing publishes without `--yes`. Changing `criteria` needs no confirmation.
+
+**Runtime.** Today the hub uses `approval.timeout` for each workflow's approvals. The other rails are validated, inherited, reported by `config validate --json`, and covered by the confirmation rules; approvals still always wait for a person, and the hub still delivers only to the task branch.
 
 
 ## Example: fake smoke
@@ -572,6 +622,9 @@ Both templates pass `goworker config validate`. The coordinator template starts 
 - Input definitions and `max_bytes`.
 - Path containment for `instructions_file`.
 - Supported manifest values for adapter controls. Runtime checks also verify that the adapter accepts the settings and can find the configured executable.
+- Rails values and ceilings (see [Rails](#rails)).
+
+`goworker config validate FILE --json` adds `rails`, the effective rails of each workflow on each of its projects, keyed by workflow ID and then project ID, with defaults filled in.
 
 A failed validation stores nothing.
 
@@ -588,7 +641,7 @@ A failed validation stores nothing.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
-After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, role step settings and matching members, evidence references, fix attempt limits, revision limits, and approval timeout. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, role step settings and matching members, evidence references, fix attempt limits, and revision limits. [Rails](#rails), including the approval timeout, are not part of workflow authority; widening them needs `--yes` as described there. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
 
 
 An increase in `max_slots` or a project's `max_parallel` requires `--yes`. For a first publication or a newly added project, the comparison starts from the default of 1. Review the reported entries `dispatch/max_slots` and `dispatch/project/<id>` before confirming.
@@ -666,6 +719,7 @@ Task and approval IDs in examples are illustrative.
 | `UNKNOWN_STEP` | A step references a step ID that does not exist. |
 | `DUPLICATE_STEP` | Two steps in one workflow share an ID. |
 | `FORWARD_REF` | A step refers to itself or to a later step. |
+| `RAIL_CEILING` | A workflow's effective rails forbid a profile it uses, or `git.integrate.into` names a protected branch. |
 | `INPUT_INVALID` | An input is missing, has the wrong type, or exceeds `max_bytes`. |
 
 ### Daemon

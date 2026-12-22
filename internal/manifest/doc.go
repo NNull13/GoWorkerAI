@@ -29,11 +29,15 @@
 //
 //   - durations are rewritten with time.Duration.String, so "5m" and "300s"
 //     both become "5m0s";
-//   - missing timeouts take DefaultProfileTimeout, DefaultCheckTimeout (only
-//     when a check command is set) and DefaultApprovalTimeout;
+//   - missing timeouts take DefaultProfileTimeout and DefaultCheckTimeout (only
+//     when a check command is set); a valid approvals.timeout moves to
+//     rails.approval.timeout, whose default comes from the built-in rails, and
+//     an invalid one stays where it is so that validation reports it there;
 //   - an empty isolation becomes "none" and an empty access becomes "read_only";
 //   - paths are cleaned with filepath.Clean;
-//   - empty lists and maps are dropped.
+//   - empty lists and maps are dropped, except rails lists, which are kept as
+//     written; the built-in rails lists are added to them unless
+//     inherit_defaults is false.
 //
 // # Canonical JSON
 //

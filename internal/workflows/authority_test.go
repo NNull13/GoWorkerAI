@@ -12,9 +12,9 @@ import (
 
 func authorityFixture() Catalog {
 	return Catalog{
-		Projects:        map[string]Project{"repo": {Root: "/repo"}},
-		ApprovalTimeout: time.Hour,
-		Profiles:        map[string]Profile{"agent": {Adapter: "fake", Access: AccessReadOnly}},
+		Projects: map[string]Project{"repo": {Root: "/repo"}},
+		Rails:    Rails{Approval: ApprovalRails{Timeout: time.Hour}},
+		Profiles: map[string]Profile{"agent": {Adapter: "fake", Access: AccessReadOnly}},
 		Workflows: map[string]Workflow{
 			"flow": {Projects: []string{"repo"}, Steps: []Step{
 				{ID: "agent", Kind: StepAgent, Profile: "agent"},
@@ -112,8 +112,9 @@ func TestAuthorityCheckFormat(t *testing.T) {
 	project := prior.Projects["repo"]
 	project.Check = Command{Argv: []string{"go", "test", "./..."}, Timeout: time.Minute}
 	prior.Projects["repo"] = project
-	// This digest uses the canonical check encoding before Format was added.
-	const want = "cc41ac3c429c82516ab92d98210c09295a26e39fd14c15103c51a34af5cc3ffd"
+	// This digest uses the canonical check encoding before Format was added,
+	// without the approval timeout, which moved to rails.
+	const want = "c25098d89502c6b232fbc5266c79e7b0bb50f0dc54f629fa5a9a527195383337"
 	if got, ok := Authority(prior, "repo", "flow"); !ok || got != want {
 		t.Fatalf("authority with omitted format = %q, %t, want %s", got, ok, want)
 	}
