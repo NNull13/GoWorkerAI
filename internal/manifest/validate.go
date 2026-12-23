@@ -697,7 +697,7 @@ func (o Output) validate(errs *Errors, path string) {
 		f.input().validate(errs, fieldPath)
 	}
 	if o.MaxBytes < 0 || o.MaxBytes > MaxHandoffBytes {
-		errs.add(CodeTooLarge, joinPath(path, "max_bytes"), "max_bytes %d must be from 1 to %d", o.MaxBytes, MaxHandoffBytes)
+		errs.add(CodeTooLarge, joinPath(path, "max_bytes"), "max_bytes %d must be from 1 to %d, or 0 for the default", o.MaxBytes, MaxHandoffBytes)
 	}
 }
 

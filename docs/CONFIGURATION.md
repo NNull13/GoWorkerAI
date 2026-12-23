@@ -14,9 +14,13 @@ This document defines the operator manifest, the task request, and the publish a
 
 - YAML and JSON decode into the same strict Go model.
 - Unknown keys are rejected. Duplicate keys are rejected, including duplicate map keys.
-- Map keys are IDs for projects, profiles, workflows, and triggers. Step IDs must be unique within a workflow.
+- YAML anchors, aliases, merge keys, explicit tags, and several documents in one file are rejected (`UNSUPPORTED_YAML`). So are map keys that are not plain strings and scalars that are not strings, booleans, integers, or null, such as floats and timestamps.
+- A manifest file ends in `.yaml`, `.yml`, or `.json` and is at most 1 MiB. The text must be valid UTF-8. Nesting is at most 32 levels deep.
+- Map keys are IDs for projects, profiles, workflows, and triggers. Input names, output field names, and step IDs are IDs too, and step IDs are unique within a workflow. An ID matches `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`.
 - References may point only to earlier steps.
 - Comments and key order do not affect the digest.
+- Each of `projects`, `profiles`, `workflows`, `skills`, `triggers`, and `team` has at most 128 entries. A workflow has at most 64 steps and 64 inputs, an `output` at most 64 fields, and an `enum` at most 256 values.
+- Durations use Go syntax and are at least `1s`, except `retention.max_age`, which can be `0`. Profile, check, lint, and wake `batch` durations are at most `24h`. Other maximums are in the sections below.
 
 ### Top-level keys
 
@@ -34,13 +38,13 @@ This document defines the operator manifest, the task request, and the publish a
 | `team` | no | Map from member name to `{profile, role, description, max_parallel}`. Members of roles used by workflow steps contribute to workflow authority. A non-empty team needs a member with a configured `task.submit` grant. |
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
-| `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. Default: `24h`. |
+| `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. See [`approvals`](#approvals). |
 | `triggers` | no | Map from trigger ID to a scheduled, GitHub-labeled, or manual workflow launch. |
 | `retention` | no | `{max_age, max_bytes}` limits for the automatic prune of old run data. See [Retention](#retention). |
 
 ### Triggers
 
-Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
 
 ```yaml
 triggers:
@@ -74,12 +78,12 @@ triggers:
         brief: "{{.data.title}}"
 ```
 
-- `schedule` uses five numeric cron fields in minute, hour, day of month, month, and weekday order. The fields support `*`, comma-separated lists, inclusive ranges, and steps such as `*/15`. Sunday is 0 or 7. When both day fields are restricted, either can match. `timezone` defaults to `UTC` and accepts IANA names. Templates can use `.slot` for the UTC timestamp and `.local_slot` for the scheduled time with its local offset. Repeated local times at a daylight-saving transition have distinct UTC keys, and a local time skipped by a daylight-saving gap does not fire that day. Publication rejects a cron with no slot in the next 5 years, such as `0 0 31 2 *`. The timezone database is built in, so IANA names resolve on hosts without one.
+- `schedule` uses five numeric cron fields in minute, hour, day of month, month, and weekday order. The fields support `*`, comma-separated lists, inclusive ranges, and steps such as `*/15`. Sunday is 0 or 7. When both day fields are restricted, either can match. `timezone` defaults to `UTC` and accepts IANA names. Templates can use `.slot` for the UTC timestamp and `.local_slot` for the scheduled time with its local offset. Repeated local times at a daylight-saving transition have distinct UTC keys. A local time skipped by a daylight-saving gap does not fire that day. Publication rejects a cron with no slot in the next 5 years, such as `0 0 31 2 *`. The timezone database is built in, so IANA names resolve on hosts without one.
 - Schedules start with the next minute after publication. `catch_up: skip` (the default) considers the current minute and discards earlier missed slots. `once` takes the most recent due slot and `all` replays due slots in order. Under `skip` and `once`, one `trigger_skipped` event names the latest slot passed over. A slot already deferred by a limit stays pending in every mode. Changing the cron or timezone restarts the schedule from the next minute and records a skip for a pending slot it drops.
-- `github` polls the label events of `repository` (`OWNER/NAME`) once a minute and starts the workflow when a user with write or admin permission puts `label` on an open issue, which includes opening the issue with that label. The label match ignores case. Events from users without write access, closed issues, pull requests, and other labels are passed over silently. Only events after publication count, and each event starts one task, so removing and adding the label again starts another; use `limits` to bound that. The source only reads: it never comments on, labels, or closes an issue. It reads through the `gh` command line, so run `gh auth login` for the account that runs the daemon; the manifest holds no token, and a failed read keeps the trigger retrying with a backoff and shows in `last_error`. Templates can use `.repository`, `.number`, `.title`, `.body` (cut to 16 KiB), `.url`, `.author` (who opened the issue), and `.actor` (who added the label). The issue title and body can be written by anyone who can open issues; adding the label is the collaborator's decision to run the workflow on that text, so treat them as untrusted input in the prompt and keep the workflow's rails and approval gate. `cron`, `timezone`, `catch_up`, and `sample` are not allowed. Changing `repository` or `label` restarts the trigger from the next minute.
+- `github` polls the label events of `repository` (`OWNER/NAME`) once a minute and starts the workflow when a user with write or admin permission puts `label` (1 to 100 characters) on an open issue, which includes opening the issue with that label. The label match ignores case. Events from users without write access, closed issues, pull requests, and other labels are passed over silently. Only events after publication count, and each event starts one task, so removing and adding the label again starts another. Use `limits` to bound that. The source only reads: it never comments on, labels, or closes an issue. It reads through the `gh` command line, so run `gh auth login` for the account that runs the daemon. The manifest holds no token. A failed read keeps the trigger retrying with a backoff and shows in `last_error`. Templates can use `.repository`, `.number`, `.title` (cut to 512 bytes), `.body` (cut to 16 KiB), `.url`, `.author` (who opened the issue), and `.actor` (who added the label). The issue title and body can be written by anyone who can open issues. Adding the label is the collaborator's decision to run the workflow on that text. Treat them as untrusted input in the prompt and keep the workflow's rails and approval gate. `cron`, `timezone`, `catch_up`, and `sample` are not allowed. Changing `repository` or `label` restarts the trigger from the next minute.
 - `fire` takes a manual request with a stable `request_id` and optional JSON object `data`. Templates can access `.request_id` and fields such as `.data.title`. Absent `data` and `"data": null` both give an empty object. Supply `sample` with representative data when templates read payload fields. The sample defaults to an empty object.
 - Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`.
-- `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.
+- `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited, and negative limits are rejected. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.
 - A slot whose rendered inputs fail validation can never be admitted, so it records `trigger_error` and the schedule moves on. A transient admission or store error keeps the slot pending and retries it with a backoff that grows to 30 minutes. Error reasons and `last_error` are one line of at most 300 bytes and name the input and the problem, not input values.
 - Adding a trigger, changing its source, schedule, or target, increasing catch-up, or raising a limit requires `config apply --yes`. Runtime pause survives a daemon restart and records `trigger_paused` or `trigger_resumed`. Pausing keeps the cursor and any pending slot and stops admission. Removing a trigger deletes its runtime state, so adding it back later starts unpaused with a fresh schedule. Resuming applies the configured catch-up mode to slots missed during the pause. To stop every trigger at once, see [autonomy pause](#autonomy-pause).
 
@@ -114,7 +118,13 @@ profiles:
     tools: [task.status, inspect, server.*, server.read]
 ```
 
-Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters. Hub names are `task.submit`, `task.status`, and `task.note`. `task.status` and `task.note` run when granted. `task.submit` is refused, even when granted, unless its definition lists `workflows` (see [Launching tasks from an agent](#launching-tasks-from-an-agent)). Scripts require an absolute executable, an object input schema, and an explicit `effect`; timeout defaults to 30 seconds and cannot exceed 10 minutes. Environment values must be `env:VAR` references, and publishing refuses `GOWORKER_STATE_DIR` and `GOWORKER_OPERATOR_TOKEN_FILE` both as a name and as a source. A revision published before that rule stays loadable, and the tool runs without those entries. MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. A brokered server must reply with newline-delimited JSON-RPC messages of at most 4 MiB each; a longer message fails the call and stops the server, and the next call starts it again. Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
+Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters, and are unique. Hub names are `task.submit`, `task.status`, and `task.note`. `task.status` and `task.note` run when granted. `task.submit` is refused, even when granted, unless its definition lists `workflows` (see [Launching tasks from an agent](#launching-tasks-from-an-agent)).
+
+Scripts require an absolute executable, an object input schema, and an explicit `effect`. The timeout defaults to 30 seconds, is at least 1 second, and cannot exceed 10 minutes. Schemas support `type` (object, string, number, integer, boolean, array), `properties`, `required`, `additionalProperties: false`, `enum`, `items`, and `maxLength`. Other keywords are rejected. Environment values must be `env:VAR` references. Publishing refuses `GOWORKER_STATE_DIR` and `GOWORKER_OPERATOR_TOKEN_FILE` both as a name and as a source. A revision published before that rule stays loadable, and the tool runs without those entries.
+
+MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. A brokered server must reply with newline-delimited JSON-RPC messages of at most 4 MiB each. A longer message fails the call and stops the server, and the next call starts it again.
+
+Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
 
 ### Launching tasks from an agent
 
@@ -135,13 +145,13 @@ profiles:
     tools: [task.submit, task.status, task.note]
 ```
 
-The profile calls `goworker agent task submit --workflow W --inputs <json> [--base TASK]` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows and `inputs` is an object checked against that workflow's inputs. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
+The profile calls `goworker agent task submit --workflow W --inputs <json> [--base TASK]` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows, `inputs` is an object checked against that workflow's inputs, and `base_task` is optional. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
 
 - `workflows` is only valid on `task.submit`. It lists 1 to 16 unique, existing workflows.
 - Every listed workflow must end with an approval step, so each launched task stops for a person before it is delivered.
 - A listed workflow may only reference profiles and role members without the `task.submit` grant, so launched tasks cannot launch tasks themselves.
 - `input_schema` cannot be combined with `workflows`.
-- When a task builds on the work of an earlier one of the mission, the coordinator passes `base_task` once that one has succeeded. See [Building on another task](#building-on-another-task).
+- To build on the work of an earlier task of the mission, the coordinator passes `base_task` once that task has succeeded. See [Building on another task](#building-on-another-task).
 - `max_children` limits how many tasks one parent may launch, from 1 to 20. It defaults to 3 and requires `workflows`.
 - An identical submission from the same parent (same workflow and inputs) returns the existing child with `deduplicated: true`, before the limit is counted, so a retried call never queues a duplicate.
 - `workflows` and `max_children` are part of the tool definition, so changing them changes workflow authority. Definitions without them hash as before.
@@ -176,8 +186,10 @@ description: Review the proposed change
 Check the change for correctness and report findings.
 ```
 
-The CLI copies the files into the revision when applying the manifest. Later
-edits take effect only after the next apply and change workflow authority for
+The CLI copies the files into the revision when applying the manifest. The
+stored form of an entry has `description` and `files` (each with a `path` and
+base64 `data`) in place of `path`, and an entry cannot have both. Later edits
+take effect only after the next apply and change workflow authority for
 profiles that use the skill. Claude Code receives a temporary plugin outside
 the workspace; Codex receives temporary files under `.agents/skills` in the
 workspace. These files are removed after the step and omitted from Git evidence,
@@ -191,18 +203,16 @@ A profile grant for a `direct` MCP server configures the server in Codex or Clau
 
 Claude Code receives a temporary mode-0600 configuration in the attempt artifacts directory, removed after the run. Server environment references are resolved when the step starts. Codex direct servers cannot declare `env`: validation rejects such grants because safe environment forwarding is unavailable. Codex may also load servers from its own configuration.
 
-Script schemas support `type` (object, string, number, integer, boolean, array), `properties`, `required`, `additionalProperties: false`, `enum`, `items`, and `maxLength`; other keywords are rejected.
-
 ### `projects`
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `root` | yes | Absolute path to the repository. |
-| `base_branch` | no | Local branch that task workspaces start from. By default they start from the branch checked out in `root` at that moment. Either way the task records the branch, and `goworker deliver` uses it by default. Part of project and workflow authority; omitting it leaves the project's authority unchanged. A change does not hold tasks that already run. |
+| `root` | yes | Absolute path to the repository. It cannot be `/`. |
+| `base_branch` | no | Local branch (at most 200 characters, valid as a Git branch name) that task workspaces start from. By default they start from the branch checked out in `root` at that moment. Either way the task records the branch, and `goworker deliver` uses it by default. Part of project and workflow authority; omitting it leaves the project's authority unchanged. A change does not hold tasks that already run. |
 | `max_parallel` | no | Project reservation limit, from 1 to 64. Defaults to 1. |
-| `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. Run a script of the project with its interpreter, such as `["sh", "check.sh"]`. |
-| `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
-| `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
+| `check.argv` | for check steps | Fixed command as an argv array of at most 256 nonempty entries of at most 4 KiB each. The program must be an absolute path or a name on `PATH`. Run a script of the project with its interpreter, such as `["sh", "check.sh"]`. |
+| `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Needs `check.argv`. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
+| `check.timeout` | no | Timeout for the check process group, from `1s` to `24h`. Defaults to `10m` when a check command is configured. Needs `check.argv`. |
 | `check.max_parallel` | no | How many tasks of the project may run this check at once, from `1` to the project's `max_parallel`. Defaults to `1`. A check that finds every slot taken waits: the task stays `running` at the check, records `check_queued`, and neither fails nor uses a fix attempt. Cancelling the task ends the wait. The slot is held through `check.lint` and freed when the check passes or fails. Needs `check.argv`. Part of project and workflow authority; omitting it leaves the project's authority unchanged. |
 | `check.lint` | no | Optional second command, `{argv, timeout}`, run in the same check step after `check.argv` passes. Needs `check.argv`, takes no `format`, and `timeout` defaults to `10m`. A nonzero exit fails the check with the lint output and its own log, and the failure is always in scope: it is never classified as out of scope, and retries follow `max_fix_attempts`. Part of project and workflow authority. |
 | `rails` | no | Rails for workflows on this project. See [Rails](#rails). |
@@ -211,15 +221,15 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `adapter` | yes | `fake`, `codex`, `claude`, or `antigravity`. The daemon supplies the accepted adapter names; the manifest format does not list them. |
-| `model` | no | One explicit model for the adapter. Omit both model fields to use the adapter's default. |
-| `models` | no | One to four distinct model names for the same adapter, in preference order. Mutually exclusive with `model`. |
+| `adapter` | yes | `fake`, `codex`, `claude`, or `antigravity`. |
+| `model` | no | One explicit model for the adapter, on one line of at most 256 bytes. Omit both model fields to use the adapter's default. |
+| `models` | no | One to four distinct model names for the same adapter, in preference order, each valid as `model`. Mutually exclusive with `model`. |
 | `model_strategy` | no | `fallback` (default) or `rotate`. Requires at least two entries in `models`. |
 | `skills` | no | Names of top-level skills granted to this profile. |
-| `instructions` | no | Inline text. Mutually exclusive with `instructions_file`. |
+| `instructions` | no | Inline text of at most 64 KiB. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
-| `isolation` | no | Defaults to `none`, for manual, trusted runs. |
-| `timeout` | no | Duration for the agent process. Defaults to `30m`. |
+| `isolation` | no | `none`, the default and the only value, for manual, trusted runs. |
+| `timeout` | no | Duration for the agent process, from `1s` to `24h`. Defaults to `30m`. |
 | `max_turns` | no | Maximum turns for one agent step (`1` to `500`). Part of the workflow authority hash. Supported only on `claude` (passes `--max-turns N` and fails the step with `turn limit reached (N)` when exceeded); rejected on `codex`, `antigravity`, and `fake` with `UNSUPPORTED` at `profiles.ID.max_turns`. |
 | `max_continues` | no | Additional invocations allowed for an unfinished agent step, from `0` to `4`. Default: `0`. Supported by `fake`, `codex`, `claude`, and `antigravity`. A positive value is part of the workflow authority hash. See [Step continuation](#step-continuation). |
 | `max_output_bytes` | no | Agent output one step may produce, from `1024` to `16777216` bytes. Default: 4 MiB. Part of the workflow authority hash. Enforced by the hub for every adapter: past the limit the step fails with `output limit reached (N bytes)` and its process group is stopped; nothing is truncated silently. |
@@ -227,9 +237,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `network` | no | `false` (default) gives the agent's own tools and commands no network. `true` allows it. |
 | `native.mcp` | no | Reserved list of MCP servers. Omit it or leave it empty. |
 
-`native.shell` no longer exists. A manifest that sets it fails validation with `UNSUPPORTED` at `profiles.ID.native.shell` and a message that names `access`. Publishing an existing manifest therefore needs the new fields, and the authority hash of every workflow that runs an agent step changes once: `config apply` asks for `--yes`.
-
-The hub enforces a default 4 MiB output cap per agent step across all adapters. When a step's captured event stream exceeds the cap, capture stops, the process group is terminated, and the step fails with `output limit reached (N bytes)`.
+`native.shell` no longer exists. A manifest that sets it fails validation with `UNSUPPORTED` at `profiles.ID.native.shell` and a message that names `access`.
 
 ### Model selection and usage limits
 
@@ -329,22 +337,23 @@ Limits to know: Codex and the Claude Code command sandbox confine writes and net
 
 Each workflow has:
 
-- `projects`: list of project IDs the workflow may run against.
+- `projects`: required list of unique project IDs the workflow may run against.
 - `inputs`: optional map of input names to definitions (see below).
-- `steps`: ordered list.
+- `steps`: required ordered list.
+- `fresh_session`: optional boolean, default `false`. `true` turns off provider session continuation for every agent step. See [Secrets](#secrets).
 - `rails`: optional rails for this workflow. See [Rails](#rails).
 
 Step types:
 
 | Type | Fields | Behavior |
 | --- | --- | --- |
-| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt`, `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, and `rework` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
+| `agent` | `id`, exactly one of `profile` or `role`, optional `prompt` (at most 16 KiB), `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, `rework`, `fresh_session`, and `allow_empty` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
 
 `check: true` inserts a check step immediately after the agent step when the manifest is loaded. The inserted ID is the agent ID followed by `.check` and must be valid and unique in the workflow. Each approval's `of` list automatically includes the inserted check immediately after any reference to the agent step. The agent profile or every member of the agent role must have `edit` or `edit_and_run` access, every workflow project must configure `check.argv`, and the next declared step cannot be an explicit check. The default is `false`.
 
-`max_fix_attempts` accepts an integer from 1 through 5 on an agent step with `check: true` or an immediately following explicit check. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output (its end and, when it is long, up to 8 KiB of the lines before that report a failure), then runs the same check again. Each run uses its configured timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output: the last 4 KiB or, when the output is longer and lines in the part left out report a failure, up to 2 KiB of those lines under `Lines that report a failure:` followed by the end under `End of the output:`. The same holds for a failed `check.lint`. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
+`max_fix_attempts` accepts an integer from 1 through 5 on an agent step with `check: true` or an immediately following explicit check. Omit it to disable retries. When the check exits with a nonzero status, each retry starts a new turn with the original prompt and a bounded excerpt of the latest check output (its end and, when it is long, up to 8 KiB of the lines before that report a failure), then runs the same check again. Each run uses the check timeout. If the check still fails when the retries are exhausted, the task fails with `check_failed` and the last check output: the last 4 KiB or, when the output is longer and lines in the part left out report a failure, up to 2 KiB of those lines under `Lines that report a failure:` followed by the end under `End of the output:`. The same holds for a failed `check.lint`. An approval that references either step of a retried pair includes both steps' full attempt history in execution order.
 
 `role` matches the role of one or more team members exactly. On a role step, `cross_provider: true` requires an earlier edit-capable agent step. For each member of that step's role, or its fixed profile, the reviewer role must have at least one member on a different adapter. Validation uses the nearest earlier agent step with an edit-capable profile or member.
 
@@ -357,7 +366,9 @@ A role step runs on one team member of its role, with that member's profile: its
 
 With `cross_provider: true`, members on the adapter that ran the task's nearest earlier edit-capable agent step are not eligible. A role step whose role has several adapters can therefore pair, for example, a Codex implementer with a Claude reviewer and the reverse.
 
-Each member runs at most `max_parallel` role steps at once. When every eligible member is busy, the task waits in an in-memory queue. Waiting tasks are served in submission order. A waiting task stays `running` at the step, keeps its dispatch slot and project reservation, and records `member_queued`. The step timeout starts only when the agent runs. The member's place lasts through the agent run, the check that immediately follows the step (including `check: true`), and its repairs. The place is freed when the task moves on, pauses for an approval or a usage limit, or ends. Cancelling a waiting task removes it from the queue. Tasks that resume after a daemon restart join the queues again in submission order. Members are identified by name across revisions. When several members are eligible for a role step, the hub skips the members whose provider (and model, when the profile names one) has an active quota pause, as long as at least one eligible member still has quota; if every eligible member is exhausted, the step waits as before. The choice is made when the step starts, so a member is eligible again once its quota resumes; a step that runs again in the same task stays on the member that ran it before.
+Each member runs at most `max_parallel` role steps at once. When every eligible member is busy, the task waits in an in-memory queue. Waiting tasks are served in submission order. A waiting task stays `running` at the step, keeps its dispatch slot and project reservation, and records `member_queued`. The step timeout starts only when the agent runs.
+
+The member's place lasts through the agent run, the check that immediately follows the step (including `check: true`), and its repairs. The place is freed when the task moves on, pauses for an approval or a usage limit, or ends. Cancelling a waiting task removes it from the queue. Tasks that resume after a daemon restart join the queues again in submission order. Members are identified by name across revisions. When several members are eligible for a role step, the hub skips the members whose provider (and model, when the profile names one) has an active quota pause, as long as at least one eligible member still has quota; if every eligible member is exhausted, the step waits as before. A member is eligible again once its quota resumes.
 
 Size dispatch limits for the queues. A waiting task holds a slot, so `max_slots` and each project's `max_parallel` should be at least the sum of `max_parallel` of the members whose roles the workflows use. Otherwise members can stay idle while waiting tasks fill the slots. `goworker config validate` and `config apply` print a warning in that case. To review more work in parallel, add `role: reviewer` members or raise their `max_parallel`.
 
@@ -395,7 +406,7 @@ Scope classification requires a direct `go test` command with simple package sel
 
 Go skips packages whose code and test inputs did not change, so a check without `-count=1` repeats only the packages a repair touched or that failed. Add `-trimpath` to share those results between task workspaces, whose paths differ: `argv: [go, test, -race, -trimpath, ./...]`. In a new workspace, packages whose tests read repository files still run once, because Go compares modification times. Go tracks only what the test process itself reads inside its module. Keep `-count=1` for a project whose tests depend on something else, such as a network service, a database, another module, or files read only by a program they start.
 
-With `check.format: go_test`, a wrapper can supply parsed test diagnostics for a repair. Wrapper build flags, working directories, and other checks cannot be determined from Go test output, so the wrapper retains the configured retry policy with `scope_result: unknown`. Use this format for wrappers whose failing exit status represents Go test failures. A wrapper that continues after a Go test failure to run linters or other checks may produce diagnostics that describe only the Go tests. The result also stays `unknown` when retries are disabled with `max_fix_attempts: 0` or when the retry budget is exhausted.
+With `check.format: go_test`, a wrapper can supply parsed test diagnostics for a repair. Wrapper build flags, working directories, and other checks cannot be determined from Go test output, so the wrapper retains the configured retry policy with `scope_result: unknown`. Use this format for wrappers whose failing exit status represents Go test failures. A wrapper that continues after a Go test failure to run linters or other checks may produce diagnostics that describe only the Go tests. The result also stays `unknown` when `max_fix_attempts` is omitted or the retry budget is exhausted.
 
 ### Approval steps and revisions
 
@@ -490,8 +501,8 @@ The rounds used are counted for the task and step, across attempts, pauses, rest
 | --- | --- | --- |
 | `type` | yes | `string`, signed 64-bit `integer`, or `boolean`. |
 | `required` | no | Default `false`. |
-| `max_bytes` | for `string` | Maximum UTF-8 size of the value. |
-| `enum` | no | Allowed values for strings or integers. Write integer entries as decimal strings such as `"42"`. |
+| `max_bytes` | for `string` | Maximum UTF-8 size of the value, from 1 to 65536. Not allowed on other types. |
+| `enum` | no | Up to 256 distinct allowed values for strings or integers. A string value is at most `max_bytes` long. Write integer entries as decimal strings such as `"42"`. Not allowed on booleans. |
 
 Inputs are data. They are serialized as JSON values and never interpolated into commands, flags, paths, or environment variables. Input values do not change the profile, workspace, executable, tools, or approval rules.
 
@@ -572,7 +583,7 @@ Each wake runs the step again in a new attempt and a fresh provider conversation
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `timeout` | no | Duration after which a pending approval expires and counts as a rejection. It is an alias of `rails.approval.timeout`; setting both fails with `CONFLICT` at `approvals.timeout`, and an invalid duration is reported at `approvals.timeout`. |
+| `timeout` | no | Duration from `1s` to `720h` after which a pending approval expires and counts as a rejection. Default: `24h`. It is an alias of `rails.approval.timeout`. Setting both fails with `CONFLICT` at `approvals.timeout`. An invalid duration is reported at `approvals.timeout`. |
 
 ### Retention
 
@@ -615,20 +626,22 @@ rails:
 | Field | Values |
 | --- | --- |
 | `approval.policy` | `always`, `by_risk`, or `never`. Default: `by_risk`. An approval step's own `policy` replaces it; see [risk-based approval](#risk-based-approval). |
-| `approval.timeout` | Duration from `1s` to `720h` after which a pending approval expires and counts as a rejection. Default: `24h`. |
+| `approval.timeout` | Duration from `1s` to `720h` after which a pending approval expires and counts as a rejection. Default: `24h`. `approvals.timeout` is an alias. |
 | `git.protected_branches` | Branch names that `git check-ref-format --branch` accepts, using letters, digits, `.`, `_`, `/`, and `-`. Always includes the built-in `main` and `master`. |
-| `git.integrate` | `into` (required, branch names), `method` (`merge` or `squash`, default `merge`), and `require_check` (default `true`). Work of succeeded tasks is delivered into the first branch of `into`; see [delivery into a branch](#delivery-into-a-branch). Without it, the work stays on the task branch. `into` must not name a protected branch. |
+| `git.integrate` | `into` (required, branch names), `method` (`merge` or `squash`, default `merge`), and `require_check` (default `true`). Work of succeeded tasks is delivered into the first branch of `into`; see [delivery into a branch](#delivery-into-a-branch). Without it, the work stays on the task branch. |
 | `git.push`, `git.force_push` | `allow` or `deny`. Default: `deny`. |
 | `paths.deny`, `paths.require_approval` | Repository-relative glob patterns, without a leading `/` or `..`. `deny` always includes the built-in `.github/workflows/**`, `.env*`, and `**/*.pem`. |
-| `diff.max_lines`, `diff.require_approval_over_lines`, `diff.max_deleted_files` | Positive integers. No limit by default. |
+| `diff.max_lines`, `diff.require_approval_over_lines`, `diff.max_deleted_files` | Integers from 1 to 1000000. No limit by default. |
 | `secrets.patterns` | `builtin` or regular expressions. Always includes `builtin`. |
 | `ceilings.access` | Highest profile `access` a workflow may use: `read_only`, `edit`, or `edit_and_run`. |
 | `ceilings.network` | `false` forbids profiles with `network: true`. |
-| `ceilings.effects` | `deny` forbids profiles granted a tool with `effect: true`. |
-| `commands.deny` | Command prefixes, such as `git push*`. |
-| `budgets.tokens_per_day`, `budgets.tasks_per_day`, `budgets.children_per_objective`, `budgets.wakes_per_objective` | Positive integers; `wakes_per_objective` is at most 50. No limit by default. The two daily budgets do not replace each other across levels; see [daily budgets](#daily-budgets). |
+| `ceilings.effects` | `deny` forbids profiles granted a tool with `effect: true`. `allow` is accepted and sets no limit. |
+| `commands.deny` | Command prefixes, such as `git push*`. An entry is not blank and has no leading or trailing space. |
+| `budgets.tokens_per_day`, `budgets.tasks_per_day`, `budgets.children_per_objective`, `budgets.wakes_per_objective` | Positive integers, at most 1000000000 for `tokens_per_day`, 10000 for `tasks_per_day`, 1000 for `children_per_objective`, and 50 for `wakes_per_objective`. No limit by default. The last two lower `max_children` of the tool and `max_wakes` of the step; they never raise them. The two daily budgets do not replace each other across levels; see [daily budgets](#daily-budgets). |
 | `criteria` | Guidance text of at most 4 KiB. It grants nothing. |
 | `inherit_defaults` | `false` drops the built-in entries of `git.protected_branches`, `paths.deny`, and `secrets.patterns`. Default: `true`. Built-in scalar defaults still apply. |
+
+Each rails list (`protected_branches`, `into`, `paths`, `secrets.patterns`, `commands.deny`) has at most 128 entries. An entry is a nonempty single line of at most 512 bytes, and it appears once in its list.
 
 **Inheritance.** The effective rails of a workflow on a project merge the top level, the project, and the workflow, in that order. Lists (`protected_branches`, `paths`, `secrets.patterns`, `commands.deny`) are the union of every level, so lower levels can only add entries. A scalar, such as a limit, a ceiling, `approval.policy`, or the whole `git.integrate` rule, takes the value of the lowest level that sets it. The built-in entries of `git.protected_branches`, `paths.deny`, and `secrets.patterns` are added to the configured entries, so setting `paths: {deny: [x]}` keeps `.env*` and the other built-in patterns. Only `inherit_defaults: false` drops them; like a scalar, the lowest level that sets it wins. A scalar that no level sets takes its built-in default. The daily budgets are the exception: every level's limit holds.
 
@@ -827,9 +840,7 @@ Both templates pass `goworker config validate` without warnings. The coordinator
 
 `goworker config validate FILE` runs offline and reports errors with a code and a path. It checks:
 
-- Structure and types (strict decoding).
-- Unique keys and step IDs.
-- Step references point to earlier steps in the same workflow.
+- Structure, types, unique keys and step IDs, and step references to earlier steps (see [Decoding rules](#decoding-rules)).
 - Referenced profiles and projects exist.
 - Input definitions and `max_bytes`.
 - Path containment for `instructions_file`.
@@ -919,9 +930,9 @@ Task and approval IDs in examples are illustrative.
 
 | Code | Meaning |
 | --- | --- |
-| `IO` | The manifest or a referenced file cannot be read. |
-| `SYNTAX` | The document is not valid YAML or JSON. |
-| `UNSUPPORTED_YAML` | Multiple YAML documents, anchors, or explicit tags. |
+| `IO` | The manifest or a referenced file cannot be read, or an `instructions_file` is not a regular file. |
+| `SYNTAX` | The document is not valid UTF-8, YAML, or JSON, or it is empty. |
+| `UNSUPPORTED_YAML` | Multiple YAML documents, anchors, aliases, merge keys, explicit tags, keys that are not plain strings, or scalars other than strings, booleans, integers, and null. |
 | `DUPLICATE_KEY` | A key appears twice in one object. |
 | `UNKNOWN_FIELD` | A field that the schema does not define. |
 | `INVALID_TYPE` | A value has the wrong type, for example `[true]` where strings are expected. |
@@ -932,7 +943,7 @@ Task and approval IDs in examples are illustrative.
 | `INVALID_PATH` | A path is not allowed: wrong manifest extension, a relative path as the program of a check, a project root at `/`, or an `instructions_file` outside the manifest directory. |
 | `INVALID_DURATION` | A duration cannot be parsed or is out of range. |
 | `CONFLICT` | Mutually exclusive fields, such as `instructions` and `instructions_file`. |
-| `UNSUPPORTED` | A setting the MVP does not support, such as native MCP or `container` isolation. |
+| `UNSUPPORTED` | A setting that is not supported or that the adapter cannot enforce, such as native MCP, `container` isolation, `max_turns` on an adapter without turn limits, or an `access` and `network` pair the adapter rejects. |
 | `UNSUPPORTED_API_VERSION` | `apiVersion` is not `goworker/v1`. |
 | `UNKNOWN_ADAPTER` | A profile names an adapter the daemon does not support (`fake`, `codex`, `claude`, and `antigravity` today), or an executable override targets an adapter that takes none. |
 | `UNKNOWN_PROJECT` | A workflow references a project that does not exist. |
