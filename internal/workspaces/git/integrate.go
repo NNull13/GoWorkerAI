@@ -114,9 +114,10 @@ func (w *Workspace) Checkout(ctx context.Context, project, path, commit, branch 
 }
 
 // CheckTarget returns the path of the checkout that has branch checked out,
-// or "" if none has. It fails when moving the branch would disturb that
-// checkout: it has uncommitted changes, or a rebase of the branch is going on.
-func (*Workspace) CheckTarget(ctx context.Context, project, branch string) (string, error) {
+// or "" if none has. It fails when moving the branch to commit would disturb
+// that checkout: a tracked file has uncommitted changes, a file that Git does
+// not track is in the way of commit, or a rebase of the branch is going on.
+func (*Workspace) CheckTarget(ctx context.Context, project, branch, commit string) (string, error) {
 	paths, err := checkouts(ctx, project, branch)
 	if err != nil {
 		return "", err
@@ -133,13 +134,17 @@ func (*Workspace) CheckTarget(ctx context.Context, project, branch string) (stri
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	status, err := run(statusCtx, paths[0], nil, "status", "--porcelain=v1", "--untracked-files=normal")
+	status, err := run(statusCtx, paths[0], nil, "status", "--porcelain=v1", "--untracked-files=no")
 	if err != nil {
 		return "", fmt.Errorf("branch %s is checked out in %s: %w", branch, paths[0], err)
 	}
 	if len(status) != 0 {
-		return "", fmt.Errorf("branch %s is checked out in %s with uncommitted changes (%s); commit, ignore or remove them first",
+		return "", fmt.Errorf("branch %s is checked out in %s with uncommitted changes (%s); commit or undo them first",
 			branch, paths[0], changedFiles(string(status)))
+	}
+	// Git applies its own rules here, without touching any file.
+	if _, err := run(statusCtx, paths[0], nil, "read-tree", "--dry-run", "-m", "-u", "HEAD", commit); err != nil {
+		return "", fmt.Errorf("branch %s is checked out in %s, where the work does not fit; move the file away first: %w", branch, paths[0], err)
 	}
 	return paths[0], nil
 }
@@ -209,17 +214,17 @@ func checkRebase(ctx context.Context, project, branch string) error {
 }
 
 // Land moves branch from tip to commit, a descendant of tip. A checkout of the
-// branch must be clean and is fast-forwarded with it, never reset. It returns
+// branch must pass CheckTarget and is fast-forwarded with it, never reset. It returns
 // workspaces.ErrMoved, changing nothing, when the branch is no longer at tip.
 func (w *Workspace) Land(ctx context.Context, project, branch, tip, commit string) error {
-	path, err := w.CheckTarget(ctx, project, branch)
-	if err != nil {
-		return err
-	}
 	if current, err := w.BranchTip(ctx, project, branch); err != nil {
 		return err
 	} else if current != tip {
 		return workspaces.ErrMoved
+	}
+	path, err := w.CheckTarget(ctx, project, branch, commit)
+	if err != nil {
+		return err
 	}
 	moveCtx, cancel := context.WithTimeout(ctx, landTimeout)
 	defer cancel()

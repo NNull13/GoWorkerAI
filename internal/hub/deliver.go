@@ -41,7 +41,7 @@ type integrator interface {
 	BranchTip(ctx context.Context, project, branch string) (string, error)
 	Contains(ctx context.Context, project, branch, commit string) (bool, error)
 	Merge(ctx context.Context, project, branch, commit, message string, squash bool) (tip, merged string, err error)
-	CheckTarget(ctx context.Context, project, branch string) (string, error)
+	CheckTarget(ctx context.Context, project, branch, commit string) (string, error)
 	Checkout(ctx context.Context, project, path, commit, branch string) error
 	Land(ctx context.Context, project, branch, tip, commit string) error
 	DeleteBranch(ctx context.Context, project, branch, commit string) error
@@ -466,7 +466,7 @@ func (h *Hub) mergeTask(ctx context.Context, d delivery) (tip, merged string, er
 	defer h.gitMu.Unlock()
 	tip, merged, err = d.git.Merge(ctx, d.project.Root, d.Into, d.task.Delivery.Commit, message, d.Method == workflows.IntegrateSquash)
 	if err == nil && merged != tip {
-		_, err = d.git.CheckTarget(ctx, d.project.Root, d.Into)
+		_, err = d.git.CheckTarget(ctx, d.project.Root, d.Into, merged)
 	}
 	return tip, merged, err
 }

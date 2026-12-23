@@ -151,9 +151,9 @@ func TestDeliver(t *testing.T) {
 			prepare: func(t *testing.T, f *deliverFixture) { f.commit(t, "shared", "theirs") }},
 		{name: "conflict in a dry run", req: client.DeliverTaskRequest{DryRun: true}, kind: DeliveryFailed, wantErr: "conflicts in shared",
 			prepare: func(t *testing.T, f *deliverFixture) { f.commit(t, "shared", "theirs") }},
-		{name: "dirty checkout", kind: DeliveryFailed, wantErr: "uncommitted changes", recorded: true,
+		{name: "dirty checkout", kind: DeliveryFailed, wantErr: "uncommitted changes (shared)", recorded: true,
 			prepare: func(t *testing.T, f *deliverFixture) {
-				if err := os.WriteFile(filepath.Join(f.root, "mine"), []byte("mine"), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(f.root, "shared"), []byte("mine"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}},
@@ -288,10 +288,11 @@ func TestDeliverIntoAProtectedBranch(t *testing.T) {
 		name, project, rails string
 		noCheck              bool
 		checkExit            int
-		// dirty checks main out with an untracked file.
-		dirty bool
-		req   client.DeliverTaskRequest
-		auto  bool
+		// dirty checks main out with a changed file, notes with a new one that
+		// the work does not touch.
+		dirty, notes bool
+		req          client.DeliverTaskRequest
+		auto         bool
 		// kind and wantErr describe the failure; without one main has the work.
 		kind    ErrorKind
 		wantErr string
@@ -309,7 +310,8 @@ func TestDeliverIntoAProtectedBranch(t *testing.T) {
 		{name: "forced check fails", rails: `"git":{"integrate":{"into":["release"],"require_check":false}}`, checkExit: 1, req: confirmed,
 			kind: DeliveryFailed, wantErr: "check failed", checks: 1},
 		{name: "no check", noCheck: true, req: confirmed},
-		{name: "dirty checkout", dirty: true, req: confirmed, kind: DeliveryFailed, wantErr: "uncommitted changes"},
+		{name: "dirty checkout", dirty: true, req: confirmed, kind: DeliveryFailed, wantErr: "uncommitted changes (shared)"},
+		{name: "new file beside the work", notes: true, req: confirmed, checks: 1},
 		{name: "automatic with a confirmation", auto: true, req: confirmed, kind: DeliveryFailed, wantErr: "main is protected"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -331,9 +333,13 @@ func TestDeliverIntoAProtectedBranch(t *testing.T) {
 				t.Fatal(err)
 			}
 			task := f.succeed(t)
-			if tt.dirty {
+			if tt.dirty || tt.notes {
 				recoveryGit(t, f.root, "switch", "-q", "main")
-				if err := os.WriteFile(filepath.Join(f.root, "mine"), []byte("mine"), 0o600); err != nil {
+				name := "shared"
+				if tt.notes {
+					name = "notes"
+				}
+				if err := os.WriteFile(filepath.Join(f.root, name), []byte("mine"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

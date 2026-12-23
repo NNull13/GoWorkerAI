@@ -158,6 +158,8 @@ func TestLand(t *testing.T) {
 		prepare func(t *testing.T, project string) string
 		moved   bool
 		wantErr string
+		// untracked is what git status shows of the checkout afterwards.
+		untracked string
 	}{
 		{name: "not checked out", prepare: func(*testing.T, string) string { return "" }},
 		{name: "clean checkout", prepare: func(t *testing.T, project string) string {
@@ -174,7 +176,12 @@ func TestLand(t *testing.T) {
 			write(t, project, "develop.txt", "edited\n")
 			return project
 		}},
-		{name: "untracked file", wantErr: "uncommitted changes (work.txt);", prepare: func(t *testing.T, project string) string {
+		{name: "untracked file that the work does not touch", untracked: "?? notes.txt", prepare: func(t *testing.T, project string) string {
+			gitIn(t, project, "switch", "-q", "develop")
+			write(t, project, "notes.txt", "mine\n")
+			return project
+		}},
+		{name: "untracked file in the way", wantErr: "'work.txt'", prepare: func(t *testing.T, project string) string {
 			gitIn(t, project, "switch", "-q", "develop")
 			write(t, project, "work.txt", "mine\n")
 			return project
@@ -240,8 +247,8 @@ func TestLand(t *testing.T) {
 				t.Fatalf("Land = %v, develop at %s, want %s", err, after, merged)
 			}
 			if checkout != "" {
-				if status := gitIn(t, checkout, "status", "--porcelain"); status != "" {
-					t.Errorf("checkout is dirty after Land: %q", status)
+				if status := gitIn(t, checkout, "status", "--porcelain"); status != tt.untracked {
+					t.Errorf("checkout after Land has %q, want %q", status, tt.untracked)
 				}
 				if data, err := os.ReadFile(filepath.Join(checkout, "work.txt")); err != nil || string(data) != "work\n" {
 					t.Errorf("work.txt = %q, %v", data, err)
