@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
@@ -146,5 +148,54 @@ func TestInitBasicTemplateAndInvalidSelection(t *testing.T) {
 	requireCLIFailure(t, 2, `unknown init template "missing"`, "init", "--dir", root, "--force", "--template", "missing")
 	if !bytes.Equal(defaultManifest, readManifest()) {
 		t.Fatal("unknown template overwrote the manifest")
+	}
+}
+
+// TestInitStarterTemplate checks that the team fits the agent CLIs of the
+// machine: with two, nobody reviews the work of its own provider.
+func TestInitStarterTemplate(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, implementer, reviewer string
+		installed                   []string
+	}{
+		{"both", "claude", "codex", []string{"claude", "codex"}},
+		{"only claude", "claude", "claude", []string{"claude"}},
+		{"only codex", "codex", "codex", []string{"codex"}},
+		{"none", "claude", "claude", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Git alone: its folder may hold real agent CLIs.
+			bin := t.TempDir()
+			if err := os.Symlink(git, filepath.Join(bin, "git")); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range tt.installed {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := gitRepo(t, "go.mod")
+			t.Setenv("PATH", bin)
+			_, stderr := cliSuccess(t, "init", "--dir", root, "--template", "starter")
+			if warned := strings.Contains(stderr, "no agent CLI"); warned != (tt.installed == nil) {
+				t.Errorf("init stderr = %q", stderr)
+			}
+			path := filepath.Join(root, "goworker.yaml")
+			if stdout, stderr := cliSuccess(t, "config", "validate", path); strings.Contains(stdout+stderr, "warning") {
+				t.Errorf("config validate = %s%s", stdout, stderr)
+			}
+			catalog, err := manifest.Load(path, manifestAdapters())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := []string{catalog.Profiles["implementer"].Adapter, catalog.Profiles["reviewer"].Adapter, catalog.Profiles["coordinator"].Adapter}
+			if want := []string{tt.implementer, tt.reviewer, tt.reviewer}; !slices.Equal(got, want) {
+				t.Errorf("implementer, reviewer and coordinator run on %v, want %v", got, want)
+			}
+		})
 	}
 }

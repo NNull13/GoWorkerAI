@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- `goworker init --template starter` writes the team that the window proposes: a coordinator, an implementer and a reviewer, on the agent CLIs it finds. Until now the terminal offered only a simulated agent or the large team.
 - A YAML configuration indented with a tab now fails with the line and says to use spaces.
 - A task of a project whose folder was moved, cannot be read by the daemon, is not a Git repository, has no commit, or lacks its base branch now says exactly that. It used to fail with an error of Git, for a moved folder even one that said `git` was missing.
 - A moved or renamed file no longer counts as deleted for `diff.max_deleted_files`, so moving many files does not block a task. Both of its paths are still checked against the path rules.

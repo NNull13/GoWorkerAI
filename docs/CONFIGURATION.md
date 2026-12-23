@@ -2,6 +2,20 @@
 
 This document defines the operator manifest, the task request, and the publish and submit rules.
 
+## Common changes
+
+`goworker init` and the window write a complete configuration, so you rarely start from nothing. Edit `goworker.yaml` and run `goworker config apply goworker.yaml`, or use the **Team** and **Flows** tabs. These are the usual changes:
+
+| To | Write |
+| --- | --- |
+| Decide on every change yourself | `rails: {approval: {policy: always}}` at the top level |
+| Choose a model | `model: sonnet` in a profile |
+| Change the tests that run | `check: {argv: ["make", "test"], timeout: 10m}` in the project |
+| Add a project | Another entry in `projects`, and its name in the `projects` list of each workflow it uses |
+| Work on more tasks at once | Raise `max_slots` and the `max_parallel` of the project and of the team member |
+
+The rest of this page is the reference.
+
 ## Three contracts
 
 1. **Manifest** (operator, published with `config apply`). Executables, projects, profiles, workflows, approvals, and triggers. Versioned with `apiVersion: goworker/v1`, independent of the binary version.
@@ -810,9 +824,9 @@ approvals:
 
 ## Generated manifest: `goworker init`
 
-`goworker init [--dir DIR] [--template basic|coordinator] [--force]` writes `goworker.yaml` at the Git root that contains `--dir` (default: the current directory). It fails with Git's own message outside a Git repository, and it names a missing `--dir` separately. It fails if the file exists unless `--force` is set. `--force` replaces the file atomically (new file, then rename) and refuses a symbolic link or any non-regular file. It needs no daemon.
+`goworker init [--dir DIR] [--template basic|starter|coordinator] [--force]` writes `goworker.yaml` at the Git root that contains `--dir` (default: the current directory). It fails with Git's own message outside a Git repository, and it names a missing `--dir` separately. It fails if the file exists unless `--force` is set. `--force` replaces the file atomically (new file, then rename) and refuses a symbolic link or any non-regular file. It needs no daemon.
 
-Both templates set the project and the check the same way:
+Every template sets the project and the check the same way:
 
 - **Project.** The ID is the repository directory name, sanitized to the ID pattern, with a `project-` prefix when it starts with a digit or looks like a YAML scalar. `root` is the Git root.
 - **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
@@ -820,6 +834,15 @@ Both templates set the project and the check the same way:
 ### Basic template
 
 The default, `--template basic`, uses a `fake` profile for all three workflows. `fix-issue` (input `issue`) and `write-tests` (input `target`) run an agent, a check, and an approval. `review-only` (input `focus`) runs an agent and an approval. To run with Codex, uncomment the `codex` profile and change the workflow's `profile: fake` to `profile: codex`. Standalone manifests are available in [examples](../examples/README.md).
+
+### Starter template
+
+`--template starter` writes the team that the window proposes on its first run: a coordinator, an implementer and a reviewer. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
+
+| Workflow | Input | Steps |
+| --- | --- | --- |
+| `implement` | `task`, and an optional `summary` as its title | Implementer with the project check, reviewer, approval. The reviewer can send the work back twice, and [judges](#risk-based-approval) the approval. |
+| `big-goal` | `goal` | The coordinator launches up to three `implement` tasks and [wakes](#coordinator-wakes) as they finish, until it returns `next: done`. |
 
 ### Coordinator template
 
@@ -834,7 +857,7 @@ Use `--template coordinator` to generate a role-based team that fits the machine
 | `review` | `diff` | Read-only review of the supplied diff. |
 | `coordinate` | `brief` | Read-only coordinator that queues up to five `implement` or `frontend` child tasks in the same project, passing `base_task` when one builds on another, and [wakes](#coordinator-wakes) as they finish until it returns `next: done`. It holds no slot while it waits. |
 
-Both templates pass `goworker config validate` without warnings. The coordinator template sizes its dispatch limits to the team (see [team sizing](#role-steps-and-member-queues)); lower them if you want fewer tasks at once.
+Every template passes `goworker config validate` without warnings. The coordinator template sizes its dispatch limits to the team (see [team sizing](#role-steps-and-member-queues)); lower them if you want fewer tasks at once.
 
 ## Validation
 

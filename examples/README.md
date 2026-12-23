@@ -1,6 +1,6 @@
 # Example workflows
 
-Three starter workflows. Each file is a complete manifest that passes `goworker config validate`. `goworker init` writes the same three workflows into a manifest for your own repository, so most people never copy these files by hand.
+Three starter workflows. Each file is a complete manifest that passes `goworker config validate`. `goworker init` writes the same three workflows into a manifest for your own repository, so most people never copy these files by hand. To begin with real agents, use a [ready-made team](../README.md#ready-made-teams) instead.
 
 | File | Workflow | Inputs | Steps |
 | --- | --- | --- | --- |

@@ -16,7 +16,7 @@ const usagePrefix = "usage: goworker "
 // commandUsage is the single source of every command's usage line. It is
 // printed on -h/--help and after an argument error.
 var commandUsage = map[string]string{
-	"init":            usagePrefix + "init [--dir DIR] [--template basic|coordinator] [--force]",
+	"init":            usagePrefix + "init [--dir DIR] [--template basic|starter|coordinator] [--force]",
 	"serve":           usagePrefix + "[--state-dir DIR] serve",
 	"service":         usagePrefix + "[--state-dir DIR] service install|uninstall|status",
 	"stop":            usagePrefix + "[--state-dir DIR] stop [--force]",

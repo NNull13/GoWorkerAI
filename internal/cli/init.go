@@ -39,8 +39,8 @@ type initManifest struct {
 	starterTeam
 }
 
-// starterTeam fits the team of the coordinator template to the agent CLIs of
-// the machine. The basic template has none.
+// starterTeam fits the team of a template to the agent CLIs of the machine. The
+// basic template has none.
 type starterTeam struct {
 	Parallel int    // one place per member, so that none waits idle
 	Both     bool   // Claude Code and Codex each have an implementer and a reviewer
@@ -57,6 +57,15 @@ func newStarterTeam(claude, codex bool) starterTeam {
 	default:
 		return starterTeam{Parallel: 6, Adapter: "claude", Provider: "Claude Code"}
 	}
+}
+
+// Reviewer is the CLI of the reviewer in the starter template: the other one when both
+// are installed, because a second model finds what the first one missed.
+func (t starterTeam) Reviewer() string {
+	if t.Both {
+		return "codex"
+	}
+	return t.Adapter
 }
 
 // Model returns the suggested model of a member for the CLI that runs it.
@@ -157,13 +166,96 @@ workflows:
       - {id: review, type: approval, of: [review-code]}
 `
 
-var initTemplates = map[string]struct {
+const starterInitManifest = `# Tasks that run at once: one place per team member.
+max_slots: {{.Parallel}}
+
+# The coordinator can launch implement tasks, and nothing else.
+tools:
+  - {name: task.submit, kind: hub, workflows: [implement], max_children: 3}
+
+# To choose a model, add for example "model: sonnet" to a profile. Without it the
+# agent CLI uses its own default.
+profiles:
+  coordinator:
+    adapter: {{.Reviewer}}
+    access: read_only
+    tools: [task.submit]
+  implementer:
+    adapter: {{.Adapter}}
+    access: edit_and_run
+  reviewer:
+    adapter: {{.Reviewer}}
+    access: read_only
+
+team:
+  coordinator: {profile: coordinator, role: Coordinator, description: Splits big goals into tasks and follows them.}
+  implementer: {profile: implementer, role: Implementer, description: Makes the change for each task.}
+  reviewer: {profile: reviewer, role: Reviewer, description: Reads the change and reports problems.}
+
+workflows:
+  # One change: the agent does it, your tests run, the reviewer reads it.
+  implement:
+    projects: [{{.Project}}]
+    inputs:
+      task: {type: string, required: true, max_bytes: 8000}
+      summary: {type: string, max_bytes: 200}
+    steps:
+      # The check runs after the agent, which gets two more tries to make it pass.
+      - {id: implement, type: agent, role: Implementer, check: true, max_fix_attempts: 2, prompt: "Do the task with the smallest correct change. Say which files you changed."}
+      - id: review
+        type: agent
+        role: Reviewer
+        prompt: "Review the change made for the task. Do not edit files. git diff HEAD leaves out new files, so also find and read the untracked ones. Set verdict to changes only for problems that must be fixed, and list them in findings. Set needs_human to true when a person should decide, and say why in risk_reasons."
+        output:
+          fields:
+            - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+            - {name: findings, type: string, max_bytes: 4000}
+            - {name: needs_human, type: boolean}
+            - {name: risk_reasons, type: string, max_bytes: 1000}
+        # The reviewer can send the work back twice.
+        rework: {step: implement, when: {field: verdict, equals: changes}, max_rounds: 2}
+      # Low-risk work that the reviewer approves needs no person. To decide every
+      # time, add "policy: always".
+      - {id: approval, type: approval, of: [implement, review], revise: implement, judge: review}
+
+  # A big goal: the coordinator splits it into implement tasks and follows them.
+  big-goal:
+    projects: [{{.Project}}]
+    inputs:
+      goal: {type: string, required: true, max_bytes: 8000}
+    steps:
+      - id: coordinate
+        type: agent
+        role: Coordinator
+        prompt: |
+          Reach the goal by launching implement tasks. Split it only when that helps: one focused change is one task.
+          Write each task so it stands alone, because whoever does it sees nothing else. Launch with the task.submit tool:
+          goworker agent call task.submit --json '{"workflow":"implement","inputs":{"task":"...","summary":"..."}}'
+          When a task builds on the work of an earlier one, pass its ID as base_task, next to workflow, once that one has succeeded.
+          Never approve or reject anything, and do not edit files. Return next wait while tasks are open.
+          When the goal is met or cannot be, return next done with a short summary of what was done and what is left.
+        wake: {on: [child_finished, child_failed, out_of_scope, approval_decided], batch: 2m, max_wakes: 12}
+        output:
+          fields:
+            - {name: next, type: string, required: true, max_bytes: 8, enum: [wait, done]}
+            - {name: notes, type: string, max_bytes: 8000}
+            - {name: summary, type: string, max_bytes: 4000}
+`
+
+type initTemplate struct {
 	manifest  *template.Template
 	workflows []string
-}{
+}
+
+var initTemplates = map[string]initTemplate{
 	"basic": {
 		manifest:  template.Must(template.New("basic").Parse(initManifestHeader + basicInitManifest + initManifestApprovals)),
 		workflows: []string{"fix-issue", "write-tests", "review-only"},
+	},
+	// The same team that the window proposes on its first run.
+	"starter": {
+		manifest:  template.Must(template.New("starter").Parse(initManifestHeader + starterInitManifest + initManifestApprovals)),
+		workflows: []string{"implement", "big-goal"},
 	},
 	"coordinator": {
 		manifest:  template.Must(template.New("coordinator").Parse(initManifestHeader + coordinatorInitManifest + initManifestApprovals)),
@@ -200,14 +292,14 @@ func InitCommand(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("init", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	dir := flags.String("dir", ".", "directory inside the Git repository")
-	templateName := flags.String("template", "basic", "manifest template (basic or coordinator)")
+	templateName := flags.String("template", "basic", "manifest template (basic, starter or coordinator)")
 	force := flags.Bool("force", false, "overwrite an existing manifest")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return usage(Usage("init"))
 	}
 	selected, ok := initTemplates[*templateName]
 	if !ok {
-		return usage(fmt.Sprintf("unknown init template %q", *templateName))
+		return usage(fmt.Sprintf("unknown init template %q; use basic, starter or coordinator", *templateName))
 	}
 	abs, err := filepath.Abs(*dir)
 	if err != nil {
@@ -219,12 +311,15 @@ func InitCommand(ctx context.Context, args []string) error {
 	}
 	path := filepath.Join(root, defaultManifestName)
 	var team starterTeam
-	if *templateName == "coordinator" {
+	if *templateName != "basic" {
 		claude, codex := installed("claude"), installed("codex")
 		if !claude && !codex {
 			fmt.Fprintln(os.Stderr, "warning: no agent CLI (claude or codex) was found on PATH; install one and sign in before the first task")
 		}
 		team = newStarterTeam(claude, codex)
+		if *templateName == "starter" {
+			team.Parallel = 3
+		}
 	}
 	data, err := renderManifest(selected.manifest, root, defaultManifestName, team)
 	if err != nil {
