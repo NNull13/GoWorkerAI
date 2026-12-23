@@ -443,6 +443,10 @@ func (r *runner) runHidden(ctx context.Context, c Case, repo scratchRepo, timeou
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
+	// The tests print the real path, and macOS keeps temporary files behind a link.
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return nil, err
+	}
 	work := filepath.Join(dir, "repo")
 	if _, err := git(ctx, dir, "clone", "--quiet", "--single-branch", "--branch", repo.branch, repo.dir, work); err != nil {
 		return nil, err
