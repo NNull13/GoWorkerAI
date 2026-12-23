@@ -327,6 +327,11 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 			if diff := runGit("diff", "HEAD", branch, "--binary"); !bytes.Equal(diff, evidence) {
 				t.Fatalf("branch diff = %q; approved evidence = %q", diff, evidence)
 			}
+			var served client.TaskDiff
+			d.call(t, http.MethodGet, "/tasks/"+task.ID+"/diff?snapshot="+subject.Snapshot, nil, http.StatusOK, &served)
+			if !bytes.Equal(served.Patch, evidence) || served.Snapshot != subject.Snapshot {
+				t.Fatalf("served diff = %+v; approved evidence = %q", served, evidence)
+			}
 		})
 	}
 }

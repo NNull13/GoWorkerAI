@@ -380,6 +380,10 @@ type Task.Step int json:"step"
 type Task.Steps []TaskStep json:"steps,omitempty"
 type Task.Superseded bool json:"superseded,omitempty"
 type Task.Workflow string json:"workflow"
+type TaskDiff struct
+type TaskDiff.Patch []byte json:"patch"
+type TaskDiff.Snapshot string json:"snapshot"
+type TaskDiff.Step string json:"step"
 type TaskLog struct
 type TaskLog.Kind string json:"kind"
 type TaskLog.Repair int json:"repair,omitempty"

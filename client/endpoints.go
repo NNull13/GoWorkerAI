@@ -90,6 +90,20 @@ func (c *Client) TaskEvents(ctx context.Context, id string) ([]Event, error) {
 	return call[[]Event](ctx, c, http.MethodGet, path+"/events", nil, 0)
 }
 
+// TaskDiff returns the diff of a task with the given snapshot, or the latest
+// that a step stored when snapshot is empty.
+func (c *Client) TaskDiff(ctx context.Context, id, snapshot string) (TaskDiff, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return TaskDiff{}, err
+	}
+	path += "/diff"
+	if snapshot != "" {
+		path += "?" + url.Values{"snapshot": {snapshot}}.Encode()
+	}
+	return call[TaskDiff](ctx, c, http.MethodGet, path, nil, 0)
+}
+
 // TaskLogs lists the logs of a task in the order they were written.
 func (c *Client) TaskLogs(ctx context.Context, id string) (TaskLogList, error) {
 	path, err := resourcePath("tasks", id)

@@ -190,33 +190,19 @@ func parseLogName(name string) (step string, round int, ok bool) {
 // of a line, and whether the file was longer. It refuses a symbolic link, and
 // a file that is replaced by one between the check and the open.
 func readLogTail(path string, limit int) (text string, truncated bool, err error) {
-	linked, err := os.Lstat(path)
-	if err != nil {
-		return "", false, err
-	}
-	if !linked.Mode().IsRegular() {
-		return "", false, fmt.Errorf("%s is not a regular file", filepath.Base(path))
-	}
-	file, err := os.Open(path)
+	file, size, err := openRegular(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return "", false, err
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return "", false, err
-	}
-	if !os.SameFile(linked, opened) {
-		return "", false, fmt.Errorf("%s changed while it was read", filepath.Base(path))
-	}
 	if limit < 1 || limit > client.MaxLogTail {
 		limit = client.MaxLogTail
 	}
-	start := max(opened.Size()-int64(limit), 0)
+	start := max(size-int64(limit), 0)
 	if start > 0 {
 		start-- // the byte before the window tells whether it begins on a line
 	}
-	window := make([]byte, opened.Size()-start)
+	window := make([]byte, size-start)
 	n, err := file.ReadAt(window, start)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", false, err
@@ -241,4 +227,34 @@ func readLogTail(path string, limit int) (text string, truncated bool, err error
 		rest = rest[1:]
 	}
 	return string(rest), true, nil
+}
+
+// openRegular opens the regular file name in dir and returns its size. It
+// refuses a symbolic link, a name that leads outside dir, and a file that is
+// replaced between the check and the open.
+func openRegular(dir, name string) (file *os.File, size int64, err error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = root.Close() }()
+	linked, err := root.Lstat(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !linked.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("%s is not a regular file", filepath.Base(name))
+	}
+	file, err = root.Open(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	opened, err := file.Stat()
+	if err == nil && !os.SameFile(linked, opened) {
+		err = fmt.Errorf("%s changed while it was read", filepath.Base(name))
+	}
+	if err != nil {
+		return nil, 0, errors.Join(err, file.Close())
+	}
+	return file, opened.Size(), nil
 }

@@ -59,7 +59,7 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 	case "autonomy":
 		return autonomyCommand(ctx, c, args[1:])
 	case "diff":
-		return diffCommand(ctx, c, deps.StateDir, args[1:])
+		return diffCommand(ctx, c, args[1:])
 	case "handle":
 		return handleTask(ctx, c, args[1:])
 	case "deliver":

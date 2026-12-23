@@ -25,6 +25,7 @@ var parityRoutes = map[string][]string{
 	"POST /tasks":                        {"SubmitTask"},
 	"GET /tasks/{id}":                    {"GetTask"},
 	"GET /tasks/{id}/events":             {"TaskEvents"},
+	"GET /tasks/{id}/diff":               {"TaskDiff"},
 	"GET /tasks/{id}/logs":               {"TaskLogs", "TaskLog"},
 	"GET /tasks/{id}/report":             {"TaskReport"},
 	"POST /tasks/{id}/cancel":            {"CancelTask", "CancelTaskTree"},
@@ -72,6 +73,7 @@ var parityGaps = map[string]map[string]string{
 		"GET /config":                        "Not offered yet: an external coordinator cannot read the active configuration.",
 		"POST /config":                       humanOnly,
 		"GET /events":                        "task_wait and task_status return what a coordinator follows; the raw feed is for the CLI and the window.",
+		"GET /tasks/{id}/diff":               "Not offered yet: a coordinator reviews the delivered branch, and a diff of up to 4 MiB does not fit its context.",
 		"POST /tasks/{id}/cancel":            "Not offered yet: operatorHumanOnly keeps cancel from external coordinators, but the API lets a scoped token cancel what it submitted.",
 		"POST /tasks/{id}/handle":            "Not offered yet: the API lets a scoped token mark a task handled.",
 		"POST /tasks/{id}/deliver":           humanOnly,
@@ -91,6 +93,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"GET /tasks/{id}/diff":       "Not offered yet: the window reads diffs from the local state directory, which a remote daemon would not have.",
 		"GET /tasks/{id}/logs":       "Not offered yet: the window reads step logs from the local state directory, which a remote daemon would not have.",
 		"POST /tasks/{id}/handle":    "Not offered yet: the window cannot mark a task handled.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",

@@ -130,6 +130,7 @@ In the **Token** column, `Required` is the operator token and `operate` also acc
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?, base_task?}`. Omitted inputs default to an empty object. `base_task` is the ID of the task to [build on](CONFIGURATION.md#building-on-another-task); one that cannot be built on returns `INPUT_INVALID` with the reason. Replies after commit. Body limit 128 KiB. | `operate` | Implemented |
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded the tasks it launched in `children`, and `integration` when it left work to deliver. | None | Implemented |
 | `GET /tasks/{id}/events` | Events of one task, in order. | None | Implemented |
+| `GET /tasks/{id}/diff` | The latest diff a step of the task stored, or with `?snapshot=DIGEST` the one an approval or step names. See [Stored diffs](#stored-diffs). Query `snapshot`. | None | Implemented |
 | `GET /tasks/{id}/logs` | The logs of a task, or with `?step=ID` the end of one. See [Task logs](#task-logs). Query `step`, `round`, `repair`, `tail`. | None | Implemented |
 | `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | None | Implemented |
 | `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). A scoped token can only cancel a task it submitted, without `tree`. | `operate` | Implemented |
@@ -282,9 +283,15 @@ The daemon reads only the task's own artifacts directory and the `.fix-<n>` dire
 
 Text is returned as stored. The log of an agent step is the raw output of its provider, one JSON event per line, and the API does not turn it into readable text. A check or lint log is the plain output of the command.
 
-### Review verdicts and stored diffs
+### Stored diffs
 
-`goworker status TASK` and `goworker diff TASK` read `GET /tasks/{id}/events`. A `step_completed` event whose `handoff` is true carries the step's typed handoff as `output`; `status` copies its `verdict` and `findings` into `reviews`. `status` also lists each `approval_auto` and `approval_forced` event in `gate_decisions` (`kind`, `approval_id`, `policy`, `outcome`, `facts`, `reason`) and prints them with their facts on stderr. A `step_completed` event of an agent step also names its diff in `report`, a state-relative path `artifacts/<task>/<step>.diff`; `diff` prints the latest one from the state directory and exits with code 3 when no event names one or the file is missing.
+`GET /tasks/{id}/diff` returns the diff that the latest step or repair of the task stored, as `{step, snapshot, patch}`. `patch` is the patch from the commit the task started from to its workspace at that point, as base64 of its raw bytes, at most 4 MiB. `snapshot` is the digest of that commit and the patch. `?snapshot=DIGEST` returns the diff with that digest instead: the `snapshot` of an approval's `subject` names the diff to review, and each `step_completed` event has its own.
+
+A later round of a step replaces its diff, so the daemon checks the stored content against the digest and returns `NOT_FOUND` when none matches, as it does for a pruned diff and for a task that stored none. Any other parameter, a repeated one or an empty `snapshot` returns `INVALID_REQUEST`. The daemon reads only a regular file inside the task's own artifacts directory, at the path the step recorded, and refuses links that lead out of it.
+
+### Review verdicts
+
+`goworker status TASK` reads `GET /tasks/{id}/events`. A `step_completed` event whose `handoff` is true carries the step's typed handoff as `output`; the command copies its `verdict` and `findings` into `reviews`. It also lists each `approval_auto` and `approval_forced` event in `gate_decisions` (`kind`, `approval_id`, `policy`, `outcome`, `facts`, `reason`) and prints them with their facts on stderr.
 
 ### Usage
 

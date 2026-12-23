@@ -449,6 +449,15 @@ type PruneResult struct {
 	RemainingBytes int64        `json:"remaining_bytes"`
 }
 
+// TaskDiff is the workspace diff that Step stored, a patch from the commit the
+// task started from. Snapshot is the digest of both, the one an approval
+// subject and its evidence name.
+type TaskDiff struct {
+	Step     string `json:"step"`
+	Snapshot string `json:"snapshot"`
+	Patch    []byte `json:"patch"` // raw bytes, base64 in JSON; at most 4 MiB
+}
+
 // TaskLog kinds.
 const (
 	LogAgent   = "agent"

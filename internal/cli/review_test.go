@@ -3,9 +3,6 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -58,59 +55,6 @@ func TestPrintReviews(t *testing.T) {
 			printReviews(&out, tt.reviews)
 			if out.String() != tt.want {
 				t.Fatalf("printReviews = %q, want %q", out.String(), tt.want)
-			}
-		})
-	}
-}
-
-func TestLatestDiff(t *testing.T) {
-	t.Parallel()
-	state := t.TempDir()
-	dir := filepath.Join(state, "artifacts", "t_0001")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for name, body := range map[string]string{"dev.diff": "first\n", "fix.diff": "second\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(dir, ".fix-1"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".fix-1", "dev.diff"), []byte("repaired\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	report := func(step string) string { return "artifacts/t_0001/" + step + ".diff" }
-	for _, tt := range []struct {
-		name     string
-		steps    []workflows.StepEvidence
-		want     string
-		wantCode int
-	}{
-		{"latest wins", []workflows.StepEvidence{{Step: "dev", Report: report("dev")}, {Step: "fix", Report: report("fix")}}, "second\n", 0},
-		{"skips steps without a diff", []workflows.StepEvidence{{Step: "dev", Report: report("dev")}, {Step: "check"}}, "first\n", 0},
-		{"repair round", []workflows.StepEvidence{{Step: "dev", Report: "artifacts/t_0001/.fix-1/dev.diff"}}, "repaired\n", 0},
-		{"no steps", nil, "", 3},
-		{"no diff recorded", []workflows.StepEvidence{{Step: "check"}}, "", 3},
-		{"file missing", []workflows.StepEvidence{{Step: "gone", Report: report("gone")}}, "", 3},
-		{"other task", []workflows.StepEvidence{{Step: "dev", Report: "artifacts/t_0002/dev.diff"}}, "", 1},
-		{"not a diff", []workflows.StepEvidence{{Step: "dev", Report: "artifacts/t_0001/dev.log"}}, "", 1},
-		{"parent step inside", []workflows.StepEvidence{{Step: "dev", Report: "artifacts/t_0001/../t_0002/dev.diff"}}, "", 1},
-		{"foreign path", []workflows.StepEvidence{{Step: "dev", Report: "../outside.diff"}}, "", 1},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := latestDiff(state, "t_0001", tt.steps)
-			if tt.wantCode == 0 {
-				if err != nil || string(got) != tt.want {
-					t.Fatalf("latestDiff = %q, %v, want %q", got, err, tt.want)
-				}
-				return
-			}
-			var exit ExitError
-			if err == nil || ExitStatus(err) != tt.wantCode || (tt.wantCode == 3 && !errors.As(err, &exit)) {
-				t.Fatalf("latestDiff error = %v (exit %d), want exit %d", err, ExitStatus(err), tt.wantCode)
 			}
 		})
 	}

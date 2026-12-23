@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -42,16 +39,8 @@ type gateDecision struct {
 	Reason     string   `json:"reason,omitempty"`
 }
 
-// stepEvidence returns the evidence of every completed step of a task, oldest
+// evidenceOf returns the evidence of every completed step in events, oldest
 // first. Events that do not decode as step evidence are skipped.
-func stepEvidence(ctx context.Context, c *client.Client, id string) ([]workflows.StepEvidence, error) {
-	events, err := c.TaskEvents(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return evidenceOf(events), nil
-}
-
 func evidenceOf(events []client.Event) []workflows.StepEvidence {
 	var steps []workflows.StepEvidence
 	for _, event := range events {
@@ -147,45 +136,14 @@ func statusTask(ctx context.Context, c *client.Client, id string, printHints fun
 }
 
 // diffCommand prints the latest diff a step of a task stored.
-func diffCommand(ctx context.Context, c *client.Client, stateDir string, args []string) error {
+func diffCommand(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return usage(Usage("diff"))
 	}
-	steps, err := stepEvidence(ctx, c, args[0])
+	diff, err := c.TaskDiff(ctx, args[0], "")
 	if err != nil {
 		return err
 	}
-	diff, err := latestDiff(stateDir, args[0], steps)
-	if err != nil {
-		return err
-	}
-	_, err = os.Stdout.Write(diff)
+	_, err = os.Stdout.Write(diff.Patch)
 	return err
-}
-
-// latestDiff reads the diff of the last step that stored one; agent and check
-// steps both record the workspace diff, so the latest is the most current. A
-// task without a readable diff is a missing resource (exit 3).
-func latestDiff(stateDir, id string, steps []workflows.StepEvidence) ([]byte, error) {
-	for _, step := range slices.Backward(steps) {
-		if step.Report == "" {
-			continue
-		}
-		if !ownDiffPath(id, step.Report) {
-			return nil, fmt.Errorf("step %s has an unexpected diff path", step.Step)
-		}
-		diff, err := os.ReadFile(filepath.Join(stateDir, filepath.FromSlash(step.Report)))
-		if err != nil {
-			return nil, ExitError{Code: 3, Message: fmt.Sprintf("diff of task %s is not available: %v", id, err)}
-		}
-		return diff, nil
-	}
-	return nil, ExitError{Code: 3, Message: "task " + id + " has no stored diff"}
-}
-
-// ownDiffPath reports whether report is a clean relative .diff path under the
-// task's artifact folder, which includes repair rounds in .fix-N folders.
-func ownDiffPath(id, report string) bool {
-	return path.Clean(report) == report && !strings.Contains(report, `\`) &&
-		strings.HasPrefix(report, path.Join("artifacts", id)+"/") && strings.HasSuffix(report, ".diff")
 }

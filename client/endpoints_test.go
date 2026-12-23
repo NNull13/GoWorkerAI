@@ -208,7 +208,7 @@ func TestDeliverTaskHasNoTimeoutAndSendsTheToken(t *testing.T) {
 	}
 }
 
-func TestTaskLogRequests(t *testing.T) {
+func TestTaskArtifactRequests(t *testing.T) {
 	t.Parallel()
 	one := 1
 	tests := []struct {
@@ -217,6 +217,10 @@ func TestTaskLogRequests(t *testing.T) {
 		wantURI string
 		body    string
 	}{
+		{"latest diff", func(c *Client) (any, error) { return c.TaskDiff(t.Context(), "t_0001", "") }, "/tasks/t_0001/diff",
+			`{"step":"implement","snapshot":"ab","patch":"K3gK"}`},
+		{"diff by snapshot", func(c *Client) (any, error) { return c.TaskDiff(t.Context(), "t_0001", "a&b") }, "/tasks/t_0001/diff?snapshot=a%26b",
+			`{"step":"implement","snapshot":"a&b","patch":"K3gK"}`},
 		{"list", func(c *Client) (any, error) { return c.TaskLogs(t.Context(), "t_0001") }, "/tasks/t_0001/logs",
 			`{"logs":[{"step":"implement","round":2,"repair":1,"kind":"check","size":5,"time":"2026-12-19T12:30:00Z"}]}`},
 		{"one log", func(c *Client) (any, error) {

@@ -76,6 +76,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 			value, err := s.reader.Events(r.Context(), id)
 			respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
 		}},
+		{"GET /tasks/{id}/diff", open, s.handleTaskDiff},
 		{"GET /tasks/{id}/logs", open, s.handleTaskLogs},
 		{"GET /tasks/{id}/report", open, s.handleReport},
 		{"POST /tasks/{id}/cancel", operate, s.handleCancel}, // only a task the token submitted, without its tree

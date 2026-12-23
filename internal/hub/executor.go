@@ -1276,7 +1276,12 @@ func workspaceEvidence(ctx context.Context, ws workspaces.Workspace, project, wo
 	if err != nil {
 		return "", nil, err
 	}
-	return hashJSON([]string{base, string(diff)}), diff, nil
+	return snapshotOf(base, diff), diff, nil
+}
+
+// snapshotOf is the digest that binds a diff to the commit it starts from.
+func snapshotOf(base string, diff []byte) string {
+	return hashJSON([]string{base, string(diff)})
 }
 
 func (h *Hub) checkSnapshot(ctx context.Context, project, workspace, artifacts, base, expected string) bool {
