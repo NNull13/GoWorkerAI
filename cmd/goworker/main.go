@@ -40,13 +40,13 @@ func run(ctx context.Context, args []string) error {
 	state := flags.String("state-dir", "", "private daemon state directory")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return cli.PrintUsage(os.Stdout, "")
+			return printHelp(cli.Help)
 		}
 		return usage(err.Error() + "\n" + cli.Usage(""))
 	}
 	args = flags.Args()
 	if len(args) == 0 {
-		return usage(cli.Usage(""))
+		return usage(cli.Welcome())
 	}
 	if args[0] == "agent" {
 		return agentmcp.Run(ctx, args[1:])
@@ -55,11 +55,13 @@ func run(ctx context.Context, args []string) error {
 		return cli.PrintUsage(os.Stdout, args[0])
 	}
 	if args[0] == "help" {
+		if len(args) == 1 {
+			return printHelp(cli.Help)
+		}
 		if len(args) != 2 || args[1] != "--agent" {
 			return usage(cli.Usage("help"))
 		}
-		_, err := io.WriteString(os.Stdout, agentHelp)
-		return err
+		return printHelp(agentHelp)
 	}
 	if args[0] == "eval" && eval.Offline(args[1:]) {
 		return eval.Run(ctx, eval.Deps{}, args[1:], os.Stdout)
@@ -108,6 +110,11 @@ func run(ctx context.Context, args []string) error {
 	deps := cliDeps()
 	deps.StateDir = stateDir
 	return cli.DaemonDown(cli.Run(ctx, deps, connection, args, globalArgs(flags, stateDir)), stateDir)
+}
+
+func printHelp(text string) error {
+	_, err := io.WriteString(os.Stdout, text)
+	return err
 }
 
 func isOfflineCommand(args []string) bool {

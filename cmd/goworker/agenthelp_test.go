@@ -27,7 +27,7 @@ func TestHelpAgentPrintsTheEmbeddedText(t *testing.T) {
 	if strings.Contains(stdout, "```") {
 		t.Fatal("help --agent must be plain text, not Markdown")
 	}
-	for _, args := range [][]string{{"help"}, {"help", "--agents"}, {"help", "--agent", "extra"}} {
+	for _, args := range [][]string{{"help", "--agents"}, {"help", "--agent", "extra"}} {
 		requireCLIFailure(t, 2, cli.Usage("help"), append([]string{"--state-dir", t.TempDir()}, args...)...)
 	}
 }
@@ -215,4 +215,15 @@ func TestDocManifestsValidate(t *testing.T) {
 	if found < 2 {
 		t.Fatalf("found only %d complete manifests", found)
 	}
+}
+
+func TestOverviewHelp(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}} {
+		stdout, stderr := cliSuccess(t, append([]string{"--state-dir", dir}, args...)...)
+		if stdout != cli.Help || stderr != "" {
+			t.Errorf("%q: stdout = %q, stderr = %q, want the overview on stdout", args, stdout, stderr)
+		}
+	}
+	requireCLIFailure(t, 2, cli.Welcome(), "--state-dir", dir)
 }

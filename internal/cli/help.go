@@ -1,6 +1,7 @@
 package cli
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -54,16 +55,32 @@ var commandUsage = map[string]string{
 	"eval":            usagePrefix + "eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]",
 	"agent":           usagePrefix + "agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--base TASK]|task status <id>|note <text|->|mcp|skill|team",
 	"version":         usagePrefix + "version",
-	"help":            usagePrefix + "help --agent",
+	"help":            usagePrefix + "help [--agent]",
 }
 
-// Usage returns the usage line of command. An unknown command gets the list
-// of all commands.
+// generalUsage is the usage line of goworker itself.
+const generalUsage = usagePrefix + "[--state-dir DIR] COMMAND [ARGUMENTS]"
+
+// Help is the text of goworker --help: the first steps and every command with
+// what it does.
+//
+//go:embed help.txt
+var Help string
+
+// Welcome returns the part of Help that goworker prints without a command: how
+// to call it and the first steps.
+func Welcome() string {
+	steps, _, _ := strings.Cut(Help, "\n\nSet up\n")
+	return steps + "\n\nRun goworker --help to list every command."
+}
+
+// Usage returns the usage line of command. An unknown command, and the empty
+// one, get the usage line of goworker itself.
 func Usage(command string) string {
 	if line, ok := commandUsage[command]; ok {
 		return line
 	}
-	return usagePrefix + "[--state-dir DIR] " + strings.Join(slices.Sorted(maps.Keys(commandUsage)), "|")
+	return generalUsage
 }
 
 // WantsHelp reports whether args, the arguments after the command name, ask

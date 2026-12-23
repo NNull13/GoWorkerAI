@@ -110,3 +110,34 @@ func TestEveryCommandHasUsage(t *testing.T) {
 		})
 	}
 }
+
+// The overview names every command once, on lines that fit a terminal.
+func TestHelpDescribesEveryCommand(t *testing.T) {
+	t.Parallel()
+	described := map[string]int{}
+	_, commands, _ := strings.Cut(Help, "\n\nSet up\n")
+	for line := range strings.Lines(commands) {
+		if len(line) > 80 {
+			t.Errorf("line has %d columns: %q", len(line), line)
+		}
+		if fields := strings.Fields(line); strings.HasPrefix(line, "  ") {
+			described[fields[0]]++
+			if _, ok := commandUsage[fields[0]]; !ok || len(fields) < 2 {
+				t.Errorf("%q does not describe a command", line)
+			}
+		}
+	}
+	for name := range commandUsage {
+		if described[name] != 1 {
+			t.Errorf("%s has %d descriptions, want 1", name, described[name])
+		}
+	}
+}
+
+func TestWelcome(t *testing.T) {
+	t.Parallel()
+	text := Welcome()
+	if !strings.HasPrefix(text, Usage("")+"\n\nFirst steps\n") || !strings.HasSuffix(text, "\n  then goworker next (what needs you)\n\nRun goworker --help to list every command.") {
+		t.Errorf("welcome = %q", text)
+	}
+}
