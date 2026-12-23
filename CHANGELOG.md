@@ -17,6 +17,7 @@ User-visible changes on `develop`.
 - On the board of the desktop app, a queued task that has not started no longer says "Step 1".
 - `goworker config validate` and `goworker config apply` no longer print their usage after the errors of the file.
 - A delivery into a branch that is checked out no longer fails because of new files that Git does not track, such as the `goworker.yaml` that `goworker init` writes, unless the work brings a file of the same name. Changed files still stop it, and the message now names them. Nothing is overwritten.
+- On macOS, `goworker service install` over a running daemon that takes a while to stop, as one with agents at work, no longer fails with `Bootstrap failed: 5: Input/output error` and leaves no service. `install` and `uninstall` now wait until the old daemon has gone.
 - `goworker service install` returns when the daemon answers, so `goworker service status` right after it no longer says `reachable: no`. If the daemon does not answer in 30 seconds it exits 1 and names the log with the reason.
 - On Linux, `goworker service install` and `goworker service status` say when the system will stop the daemon at the end of your last session, and the command that prevents it.
 - When the disk is full, the daemon says so at startup instead of only `disk I/O error (4874)`.

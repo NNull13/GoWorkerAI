@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type commandReply struct {
@@ -45,6 +46,8 @@ func testManager(t *testing.T, goos string) (Manager, func(...commandReply)) {
 }
 
 func TestManagerLaunchd(t *testing.T) {
+	unloadPoll = time.Millisecond
+	t.Cleanup(func() { unloadPoll = 100 * time.Millisecond })
 	ctx := t.Context()
 	m, expect := testManager(t, "darwin")
 	path := filepath.Join(m.Home, "Library", "LaunchAgents", Label+".plist")
@@ -70,7 +73,8 @@ func TestManagerLaunchd(t *testing.T) {
 
 	u.StateDir += "-updated"
 	expect(commandReply{printJob, "\tstate = waiting\n", nil},
-		commandReply{call: bootout}, commandReply{call: bootstrap})
+		commandReply{call: bootout}, commandReply{printJob, "\tstate = running\n", nil}, missing, // still stopping
+		commandReply{call: bootstrap})
 	if err := m.Install(ctx, u); err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +92,26 @@ func TestManagerLaunchd(t *testing.T) {
 	}
 	expect(missing)
 	checkStatus(t, m, path, false, false)
+}
+
+// A daemon that does not stop must not be loaded again, nor its plist removed.
+func TestManagerLaunchdWaitsForTheDaemonToStop(t *testing.T) {
+	unloadTimeout, unloadPoll = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { unloadTimeout, unloadPoll = 40*time.Second, 100*time.Millisecond })
+	m := Manager{Home: t.TempDir(), UID: 501, GOOS: "darwin", Run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "bootstrap" {
+			t.Error("loaded the job while the old daemon was stopping")
+		}
+		return []byte("\tstate = running\n"), nil
+	}}
+	const want = "the daemon did not stop within 20ms"
+	if err := m.Install(t.Context(), exampleUnit()); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Install = %v, want %q", err, want)
+	}
+	if err := m.Uninstall(t.Context()); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Uninstall = %v, want %q", err, want)
+	}
+	checkStatus(t, m, filepath.Join(m.Home, "Library", "LaunchAgents", Label+".plist"), true, true)
 }
 
 // Without a Path the service gets the one of the installing process, where the

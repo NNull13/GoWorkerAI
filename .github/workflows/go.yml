@@ -87,6 +87,12 @@ jobs:
         working-directory: .
         run: go vet ./... && go test -race ./...
 
+      - name: Run as a launchd service
+        working-directory: .
+        run: |
+          go build -o "$RUNNER_TEMP/goworker" ./cmd/goworker
+          scripts/service-smoke.sh "$RUNNER_TEMP/goworker"
+
       - name: Build
         run: go build -tags production -v ./...
 

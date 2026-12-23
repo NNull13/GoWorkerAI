@@ -8,9 +8,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const systemdUnit = "goworker.service"
+
+// unloadTimeout is how long to wait for launchd to unload the job: it kills a
+// daemon that has not stopped after 20 seconds. unloadPoll is how often to
+// ask. Tests shorten both.
+var (
+	unloadTimeout = 40 * time.Second
+	unloadPoll    = 100 * time.Millisecond
+)
 
 // Manager controls the goworker service in a user's service manager.
 type Manager struct {
@@ -188,19 +197,37 @@ func (m Manager) launchdState(ctx context.Context) (running, loaded bool, err er
 	return false, true, nil
 }
 
+// bootout unloads the job and returns when it has gone. launchctl returns while
+// the daemon is still stopping, and until it ends the job cannot be loaded
+// again and its state is not safe to copy.
 func (m Manager) bootout(ctx context.Context) error {
 	out, err := m.command(ctx, "launchctl", "bootout", m.target())
-	if err == nil || (ctx.Err() == nil && launchdServiceMissing(out)) {
-		return nil
-	}
-	// Some launchctl versions report only an I/O error for an unloaded job.
-	// Confirm absence before ignoring an ambiguous bootout failure.
-	if ctx.Err() == nil && strings.Contains(string(out), "Input/output error") {
-		if _, loaded, queryErr := m.launchdState(ctx); queryErr == nil && !loaded {
+	if err != nil {
+		if ctx.Err() == nil && launchdServiceMissing(out) {
 			return nil
 		}
+		// Some launchctl versions report only an I/O error for an unloaded job.
+		// Confirm absence before ignoring an ambiguous bootout failure.
+		if ctx.Err() == nil && strings.Contains(string(out), "Input/output error") {
+			if _, loaded, queryErr := m.launchdState(ctx); queryErr == nil && !loaded {
+				return nil
+			}
+		}
+		return err
 	}
-	return err
+	timeout := time.After(unloadTimeout)
+	for {
+		if _, loaded, err := m.launchdState(ctx); err != nil || !loaded {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout:
+			return fmt.Errorf("the daemon did not stop within %s; try again when it has", unloadTimeout)
+		case <-time.After(unloadPoll):
+		}
+	}
 }
 
 func launchdServiceMissing(out []byte) bool {
