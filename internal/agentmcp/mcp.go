@@ -90,6 +90,8 @@ func handleAgentMCP(ctx context.Context, ac *Client, req mcpRequest) mcpResponse
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]string{"name": "goworker-agent", "version": "1"},
 		}
+	case "ping":
+		resp.Result = struct{}{}
 	case "tools/list":
 		var list struct {
 			Tools []struct {

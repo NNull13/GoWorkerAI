@@ -388,6 +388,52 @@ func TestOperatorHumanOnlyTools(t *testing.T) {
 	}
 }
 
+// TestOperatorExposesNoHumanDecision lists the operator tools and fails if one
+// is named, or reaches the daemon, as a decision that belongs to a person:
+// approving, rejecting, cancelling, delivering, tokens or configuration.
+func TestOperatorExposesNoHumanDecision(t *testing.T) {
+	forbidden := []string{"approve", "reject", "cancel", "deliver", "token", "config", "publish", "pause", "resume", "recover", "prune", "service"}
+	args := map[string]string{
+		"trigger_run":              `{"id":"intake","request_id":"r1"}`,
+		"task_submit":              `{"workflow":"w","project":"p"}`,
+		"task_wait":                `{"ids":["t_1"],"timeout_seconds":1}`,
+		"task_logs":                `{"id":"t_1"}`,
+		"approval_request_changes": `{"id":"ap1","hash":"H","feedback":"change it"}`,
+	}
+	f := newOperatorFixture(t)
+	for _, tool := range operatorTools() {
+		name := tool.def.Name
+		for _, word := range forbidden {
+			if strings.Contains(strings.ToLower(name), word) {
+				t.Errorf("operator tool %q is named like a human decision (%s)", name, word)
+			}
+		}
+		raw, ok := args[name]
+		if !ok {
+			raw = `{"id":"t_1"}`
+		}
+		f.call(t, name, raw)
+	}
+	for _, c := range f.seen() {
+		path := strings.ToLower(c)
+		for _, word := range forbidden {
+			if strings.Contains(path, word) {
+				t.Errorf("an operator tool reached %q (%s)", c, word)
+			}
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if body := f.bodies["POST /approvals/ap1"]; !strings.Contains(body, `"request_changes"`) || strings.Contains(body, `"approve"`) || strings.Contains(body, `"reject"`) {
+		t.Errorf("approval_request_changes sent %q, want only a request for changes", body)
+	}
+	for key := range f.bodies {
+		if strings.HasPrefix(key, "POST ") && key != "POST /approvals/ap1" && key != "POST /tasks" && key != "POST /triggers/intake/fire" && key != "POST /tasks/t_1/repin" {
+			t.Errorf("an operator tool sent %s", key)
+		}
+	}
+}
+
 func TestOperatorRefusedInsideAgentStep(t *testing.T) {
 	t.Setenv("GOWORKER_AGENT_TOKEN_FILE", "/tmp/token")
 	err := RunOperator(context.Background(), client.New("/nonexistent"), "", strings.NewReader(""), io.Discard)
