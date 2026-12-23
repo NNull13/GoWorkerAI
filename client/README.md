@@ -1,9 +1,13 @@
 # Go control socket client
 
-Import `github.com/NNull13/GoWorkerAI/v2/client` to call a running GoWorkerAI daemon from Go. Create
-a client with the daemon's Unix socket path, typically `STATE_DIR/hub.sock`,
-and reuse it across requests. `client.DefaultStateDir` returns the default state directory (`GOWORKER_STATE_DIR`, else `goworker` in the user config directory) and `client.SocketPath` maps a state directory to its socket. Every request sends the operator token from `client.OperatorTokenPath`, the `operator.token` file next to the socket, which the client reads each time; without that file the daemon refuses the request with `OPERATOR_TOKEN_REQUIRED`. `client.NewWithTokenFile` uses another token file, such as one that `CreateToken` returned for an agent, and `WhoAmI` says what the token allows. The client is safe for concurrent use and uses
-only the Go standard library.
+Import `github.com/NNull13/GoWorkerAI/v2/client` to call a running GoWorkerAI daemon from Go. The client is safe for concurrent use and uses only the Go standard library.
+
+Create a client with the Unix socket path of the daemon, typically `STATE_DIR/hub.sock`. Reuse it across requests.
+
+- `client.DefaultStateDir` returns the default state directory: `GOWORKER_STATE_DIR`, or else `goworker` in the user config directory.
+- `client.SocketPath` maps a state directory to its socket.
+- Every request sends the operator token. The client reads it from `client.OperatorTokenPath`, the `operator.token` file next to the socket, on each request. Without that file, the daemon refuses the request with `OPERATOR_TOKEN_REQUIRED`.
+- `client.NewWithTokenFile` reads another token file, such as the file that `CreateToken` wrote for an agent. It never falls back to the operator token. `WhoAmI` says what the token allows.
 
 ```go
 package operator
@@ -25,19 +29,14 @@ func inspectTask(ctx context.Context, c *client.Client, id string) (client.TaskS
 }
 ```
 
-Use `errors.As` with `*client.APIError` to inspect the daemon's HTTP status,
-error code, and message. An `APIError` target passed to `errors.Is` can match by
-status, code, or both. A `*client.TransportError` wraps failures to obtain a
-response. Context cancellation and deadline errors remain accessible through
-`errors.Is`.
+Use `errors.As` with `*client.APIError` to read the HTTP status, the error code and the message of the daemon. An `APIError` target passed to `errors.Is` can match by status, by code or by both. A `*client.TransportError` wraps a failure to get a response. Context cancellation and deadline errors stay visible to `errors.Is`.
 
 The package covers the routes in the [control socket API](../docs/API.md).
-Request methods enforce the daemon's JSON size limits. The client accepts
-response bodies of up to 8 MiB. Requests have a 12-second timeout and honor
-earlier context deadlines.
 
-`Events` reads pages from the daemon's durable event feed. After processing a page,
-pass its `Next` cursor to the next call. `EventsOptions` controls the task filter,
-page size, and long-poll wait. The timeout for this call allows up to five seconds
-beyond the requested server wait, which is capped at 60 seconds. `Hub` returns the
-current pause, active tasks, queue size, and configuration revision.
+- Request methods enforce the JSON size limits of the daemon.
+- The client reads response bodies of up to 8 MiB.
+- Requests time out after 12 seconds. They also honor an earlier context deadline.
+
+`Events` reads pages from the durable event feed of the daemon. After it processes a page, pass the `Next` cursor of the page to the next call. `EventsOptions` sets the task filter, the page size and the long-poll wait. The wait is capped at 60 seconds. The timeout of the call is the wait plus five seconds, and never less than the usual 12 seconds.
+
+`Hub` returns the current pause, the active tasks, the queue size and the configuration revision.
