@@ -1,18 +1,21 @@
 # Operating GoWorkerAI
 
-From submission to delivery with the `goworker` command. `goworker help --agent` prints a condensed copy for an agent, and `goworker mcp` sends the same text to its clients.
+How to follow a task from submission to delivery in the terminal. If you have not run one yet, start with the [first task](../README.md#first-task-in-the-terminal).
 
-## The daemon
+## Every day
 
-One daemon per state directory owns the queue, the workspaces and a SQLite log. Every other command is a client of it.
+| To | Run |
+| --- | --- |
+| Give it work | `echo '{"task": "..."}' \| goworker submit implement --project PROJECT --input -` |
+| See what needs you, with the command that resolves it | `goworker next`, or `goworker inbox` for the whole list |
+| See the tasks | `goworker list` |
+| Read a change before you decide | `goworker diff TASK` |
+| Decide | `goworker approve TASK`, `goworker request-changes TASK --feedback "..."` or `goworker reject TASK --reason "..."` |
+| Merge finished work into your branch | `goworker deliver TASK` |
+| Know why a task failed | `goworker report TASK` |
+| Stop starting work, and go on | `goworker pause`, `goworker resume` |
 
-- **State directory.** `--state-dir DIR` before the command, else `GOWORKER_STATE_DIR`, else `goworker` in your user configuration directory. The path of `DIR/hub.sock` can have at most 103 bytes on macOS and 107 on Linux. The daemon refuses a longer one, so use a short path.
-- **Start.** `goworker serve` runs in the foreground. `goworker service install` runs it as a user service.
-- **Stop.** `goworker stop` waits up to 30 seconds for the daemon to go. With tasks running it changes nothing, lists them and exits 4. `goworker stop --force` stops anyway, and each task repeats the step it was in when the daemon starts again. The service does not restart a daemon that you stopped. It starts again at the next login.
-- **Operator token.** At each start the daemon writes a new token to `operator.token` in the state directory, and the commands read it from there. Never put it in a prompt, a log or an agent's environment. See [Operator token](SECURITY.md#operator-token).
-- **External agents.** `goworker token create NAME` prints the path of a file with a token that cannot decide for you. Start the agent with `GOWORKER_OPERATOR_TOKEN_FILE` set to that path. See [Scoped tokens](SECURITY.md#scoped-tokens).
-
-By default the daemon runs one task at a time, and a project has one unfinished task at a time. `max_slots` and the project's `max_parallel` raise both.
+The workflow and its inputs, here `implement` and `task`, are those of the [starter team](../README.md#ready-made-teams). The rest of this page explains each step. `goworker help --agent` prints a condensed copy for an agent, and `goworker mcp` sends the same text to its clients.
 
 ## The loop
 
@@ -55,6 +58,18 @@ By default the daemon runs one task at a time, and a project has one unfinished 
 After a stop, a crash or a power cut, start the daemon and the work goes on by itself. The daemon first ends the agents it had left running. Then each task that was running repeats the step it was in, on the changes already in its workspace. The steps before it do not run again.
 
 If one of those agents cannot be ended, it could still write. The daemon then marks the tasks `interrupted` and pauses all dispatch. Recover them, then run `goworker resume`.
+
+## The daemon
+
+One daemon per state directory owns the queue, the workspaces and a SQLite log. Every other command is a client of it.
+
+- **State directory.** `--state-dir DIR` before the command, else `GOWORKER_STATE_DIR`, else `goworker` in your user configuration directory. The path of `DIR/hub.sock` can have at most 103 bytes on macOS and 107 on Linux. The daemon refuses a longer one, so use a short path.
+- **Start.** `goworker serve` runs in the foreground. `goworker service install` runs it as a user service.
+- **Stop.** `goworker stop` waits up to 30 seconds for the daemon to go. With tasks running it changes nothing, lists them and exits 4. `goworker stop --force` stops anyway, and each task repeats the step it was in when the daemon starts again. The service does not restart a daemon that you stopped. It starts again at the next login.
+- **Operator token.** At each start the daemon writes a new token to `operator.token` in the state directory, and the commands read it from there. Never put it in a prompt, a log or an agent's environment. See [Operator token](SECURITY.md#operator-token).
+- **External agents.** `goworker token create NAME` prints the path of a file with a token that cannot decide for you. Start the agent with `GOWORKER_OPERATOR_TOKEN_FILE` set to that path. See [Scoped tokens](SECURITY.md#scoped-tokens).
+
+By default the daemon runs one task at a time, and a project has one unfinished task at a time. `max_slots` and the project's `max_parallel` raise both.
 
 ## Brakes
 
