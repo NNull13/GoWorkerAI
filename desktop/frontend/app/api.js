@@ -20,9 +20,16 @@ function post(body) {
   return { method: "POST", headers: { "Content-Type": "application/json" }, body };
 }
 
+// The actions sent and not answered yet. The same button pressed again, with the mouse and the
+// keyboard, must not send its action twice: the second one would answer with a conflict and hide
+// the success of the first.
+const actionsSending = new Set();
+
 // sendAction runs an action, says how it went, and answers whether it worked. The message can be a
 // function of the answer.
 async function sendAction(url, body, successMessage) {
+  if (actionsSending.has(url)) return false;
+  actionsSending.add(url);
   setFeedback("");
   try {
     const answer = await request(url, post(body === undefined ? undefined : JSON.stringify(body)));
@@ -31,6 +38,8 @@ async function sendAction(url, body, successMessage) {
   } catch (error) {
     setFeedback(errorText(error), "red");
     return false;
+  } finally {
+    actionsSending.delete(url);
   }
 }
 

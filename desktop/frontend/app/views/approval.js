@@ -9,10 +9,14 @@ const maxFeedbackLength = 8192;
 let decisionMode = null;
 
 function renderApproval(approval) {
+  const previous = activeApproval;
   activeApproval = approval ?? null;
   const key = approval ? `${approval.id}/${approval.hash}/${approval.state}/${approval.revisions ?? 0}/${approval.max_revisions ?? 0}` : "";
   if (key === shownApprovalKey) return;
   shownApprovalKey = key;
+  // A change of language draws the panel again: the decision the person began and what they typed stay.
+  const sameApproval = previous?.id === approval?.id && previous?.hash === approval?.hash && previous?.state === approval?.state;
+  const draft = decisionMode && sameApproval ? { mode: decisionMode, text: $("decision-text")?.value ?? "" } : null;
   decisionMode = null;
   const detail = $("approval-detail");
   const panel = $("decision-panel");
@@ -45,6 +49,10 @@ function renderApproval(approval) {
   if (approval.state === "pending") {
     panel.hidden = false;
     buildDecisionPanel(panel, approval);
+    if (draft) {
+      openDecisionMode(draft.mode, false);
+      $("decision-text").value = draft.text;
+    }
   }
   const review = element("div", "review-detail");
   detail.append(review);
@@ -173,7 +181,7 @@ function closeDecisionMode() {
 
 // openDecisionMode is the one entry for the buttons and the a / c / r shortcuts. Every decision,
 // approving included, asks for a second click, and reject and request changes need a written reason.
-function openDecisionMode(mode) {
+function openDecisionMode(mode, focus = true) {
   const config = decisionModes[mode];
   const form = $("decision-form");
   if (!config || !form || activeApproval?.state !== "pending") return;
@@ -189,6 +197,7 @@ function openDecisionMode(mode) {
   for (const button of document.querySelectorAll("#decision-panel .decision-actions button")) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   }
+  if (!focus) return;
   if (config.required) $("decision-text").focus();
   else confirm.focus();
 }

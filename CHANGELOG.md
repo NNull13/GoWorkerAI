@@ -5,6 +5,9 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - `goworker init --template starter` writes the team that the window proposes: a coordinator, an implementer and a reviewer, on the agent CLIs it finds. Until now the terminal offered only a simulated agent or the large team.
+- Pressing the same action of the window twice, such as Cancel by mouse and keyboard, no longer sends it twice. The second request failed with a conflict and the window showed that error instead of the success of the first.
+- A decision started in the window, with the reason or feedback typed so far, now stays when the language changes. The change of language closed the form and emptied the text.
+- The advanced form of a new task no longer sends a text made only of spaces: a required field asks for text, and an optional one is left out. It also empties its fields after the task is sent, as the brief of "Ask the team" did.
 - A YAML configuration indented with a tab now fails with the line and says to use spaces.
 - A task of a project whose folder was moved, cannot be read by the daemon, is not a Git repository, has no commit, or lacks its base branch now says exactly that. It used to fail with an error of Git, for a moved folder even one that said `git` was missing.
 - A moved or renamed file no longer counts as deleted for `diff.max_deleted_files`, so moving many files does not block a task. Both of its paths are still checked against the path rules.
@@ -196,21 +199,16 @@ User-visible changes on `develop`.
 - Added `goworker mcp`, an operator MCP server that lets an external coordinator submit and follow tasks and request changes, while approving, rejecting and cancelling stay human-only.
 - Added `goworker report TASK [--json]`, `GET /tasks/{id}/report` and the `task_report` MCP tool: an audit report of a task and the tasks it launched, with per-step member, wait, duration and tokens, checks and repairs, handoff excerpts, approvals and revisions, out-of-scope notes, and totals for the task tree.
 - Added `goworker resubmit` to submit a terminal or quota-paused task under the current configuration.
-
 - Added an optional `revise` field on approval steps that names which earlier editing agent step reruns, with the steps after it, when changes are requested.
 - Fixed named approval revisions to resume the implementer's provider conversation when its profile has a positive `max_continues` and the step declares a handoff `output`.
 - Skipped automated repairs for confidently out-of-scope failures in direct Go test checks. Wrapper checks can report Go test diagnostics and retain their configured retries.
 - Recorded per-invocation prompt sizes and fresh versus cached input telemetry when available.
-
 - Retried empty Antigravity reports once in the same conversation after a denied read and added Git metadata guidance for read-only reviews.
 - Fixed Antigravity reviews to continue after a denied read while reporting a warning.
 - Added agent-step reading lists and a reference mode for prior evidence in prompts.
-
 - Added typed placeholder handoffs to fake agent reports for dry runs.
 - Used the project Git identity and descriptive task metadata for delivery commits.
-
 - Fixed tasks to pause when Codex, Claude Code, or Antigravity reported a usage limit, using the provider’s reset time when available.
-
 - Updated the desktop Home status banner to flag failed and interrupted tasks instead of showing "All good", and separated failed, cancelled, and interrupted tasks into a "Needs a look" group above completed tasks (EN/ES).
 - Replaced the CLI wording in desktop permission confirmations with a plain-language list of what changes, and made the Home task list use the full width when no task is selected.
 - Added step continuation: an agent step that reports `incomplete` runs again in the same session within the profile's `max_continues`, recorded as `step_continued` events in the feed, `goworker watch` and the desktop timeline (EN/ES).
@@ -220,14 +218,12 @@ User-visible changes on `develop`.
 - Added a desktop Workflows tab with starter templates, a visual step-and-input builder, a copyable YAML preview, and two-step first-run onboarding on Home when no configuration is published (EN/ES).
 - Added manifest settings for global dispatch slots and per-project reservations, with confirmation for increases and conflict checks for limits below current usage.
 - Added `active_tasks` and `max_slots` to `GET /hub`, `goworker status` without arguments for the hub snapshot, and a desktop Home strip that shows every running task with "{used} of {max} running" (EN/ES).
-
 - Added desktop routes to read and publish the configuration.
 - Replaced the read-only desktop Team table with editable member cards and a side drawer for adding and editing team members and profiles, including authority confirmation, revision conflict reload, and inline validation errors (EN/ES).
 - Reorganized the desktop home into Home, Team and Usage & Settings, with a New task dialog and tasks grouped by what needs attention; task detail now shows step progress, a plain summary in local time, a colored diff, and collapsed technical details.
 - Added `fresh_session` to workflows and agent steps so a step starts a fresh provider session.
 - Fixed a requested change continuing another profile's provider session.
 - Disabled saved conversation memory for Codex and Claude Code steps.
-
 - Removed direct MCP tools from broker discovery so agents use the provider-native server for direct calls.
 - Exposed per-step measurement rows in `GET /tasks/{id}` as `steps` (`step`, `step_id`, `profile`, `provider`, `duration_ms`, `tokens_in`, `tokens_out`, `cost_micro_usd`, preserving `null` for unknown values) and added `TaskStep` / `Task.Steps` to the Go client.
 - Added the `max_output_bytes` profile key: a step that writes more agent output than allowed fails instead of being truncated.
@@ -236,35 +232,25 @@ User-visible changes on `develop`.
 - Enforced a default 4 MiB per-step output cap across all adapters in the hub, stopping capture, terminating the process group, and failing the step with `output limit reached (N bytes)` when exceeded.
 - Added the informational `team:` manifest section, operator `GET /team` and `goworker team [--json]`, minimal agent `GET /agent/v1/team` and `goworker agent team` (`{name, role, description}` only), and a read-only Team tab in the desktop app (EN/ES).
 - `POST /storage/prune` and `goworker storage prune` now also delete ephemeral stream events of terminal tasks (`succeeded`, `failed`, `cancelled`) using the same age and byte-budget limits, run `PRAGMA incremental_vacuum`, record one summary `artifact_pruned` milestone event per prune, and report `events_deleted`.
-
 - Store step log and diff paths in events, evidence, approval subjects, and failure reasons as slash-separated paths relative to the state directory.
-
 - Enforce agent follow-up limits atomically when admitting tasks.
-
 - Batch streamed agent observations at 200 ms intervals.
-
 - Baseline SQLite schema v1 (ADR 0007): `STRICT` tables, integer primary keys formatted as `t_%04d`/`ap_%04d`/`at_%04d` at the boundary, UTC Unix millisecond timestamps, `slots`-based execution leases, `step_usage` rows, ephemeral event classification, `0600` database creation, and `application_id = 0x47574149` / `user_version = 1` with no migrations from older schemas.
 - Deliver manifest-defined skills to Codex and Claude Code from revision snapshots.
 - Add workflow evaluation against local golden Go repositories.
 - Agent steps can declare `output:` with typed `fields` and `max_bytes` (default 16384, at most 65536). The step returns the fields as a final ```json block, the daemon validates them, and later steps that list the step in `from` receive them as a `handoff` object. An invalid or oversized handoff fails the step. See [Typed handoffs](docs/CONFIGURATION.md#typed-handoffs).
-
 - Clear stale quota resume times and provider sessions when tasks leave their applicable states, and record artifact pruning after file removal.
-
 - Added `goworker agent` (including `help`, `tools`, `describe`, `call`, `task submit/status`, `note`, and `mcp`) backed by per-attempt bearer tokens and `/agent/v1/` routes, wired `kind: hub` tools, and isolated operator routes from agent tokens with `403 FORBIDDEN_AGENT`. See [Agent CLI](docs/AGENT_CLI.md).
 - Added recovery inspection and discard, keep, and retry actions for interrupted tasks. Resume now requires reconciliation unless `--force` is supplied.
-
 - A task waiting for approval no longer holds the execution slot. Tasks on other projects run while it waits, and a project has at most one unfinished task, so later tasks for it stay queued. Approvals still expire and paused tasks still resume while another task runs.
 - Reviewers can request changes at an approval. `goworker request-changes ID --hash HASH --feedback TEXT` (or `--feedback-file`) and `POST /approvals/{id}` with `decision: request_changes` run the reviewed agent step again with the feedback and open a new approval. Approval steps accept `max_revisions` (1 to 5, default 2). The desktop app labels the new `changes_requested` state.
 - Profiles can grant direct MCP servers to Codex and Claude Code, bypassing broker checks.
 - Added a macOS Antigravity adapter with sandboxed workspace access and quota reporting.
-
 - Approving after workspace evidence changes now supersedes the pending approval and reports stale evidence.
-
 - A provider usage limit now pauses a task as `paused_quota` instead of failing it. The task frees the slot, queues again at the provider's resume time (15 minutes if unknown), and ends `failed` with `policy_changed` if its authority changed meanwhile.
 - Added `goworker usage [--days N]` and `GET /usage`. They report what each attempt consumed (tokens, duration, cost) and per-day totals. Figures an adapter did not report stay unknown (`null`) and are counted separately instead of as zero.
 - Added `goworker storage stats`, `goworker storage prune [--older-than DURATION] [--max-bytes N] [--dry-run]`, `GET /storage`, and `POST /storage/prune` to report and prune eligible terminal-task artifact files while recording `artifact_pruned` audit events with SHA-256 digests.
 - Manifests can record tool definitions and profile grants; changes to them alter workflow authority. The daemon prepares a broker for script and MCP tools, with audited calls; an agent-facing interface is not yet available.
-
 - The desktop app is now in English by default and has an EN | ES switch in the header that changes the whole interface without a reload. The choice is remembered, and dates and numbers follow it. Agent output, diffs, and check output are shown as written.
 - Manifests accept an optional top-level `language` (`en` or `es`, default `en`). Agent prompts ask for replies in that language. `goworker init` writes a commented `language` line.
 - The desktop app now loads cleanly before a configuration is published (`404 NOT_FOUND` on `/config`) and caches parsed workflow forms per immutable revision.

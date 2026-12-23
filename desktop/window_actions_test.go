@@ -1,0 +1,201 @@
+package main
+
+import "testing"
+
+// fakeWindow is a small stand-in for the page: elements that keep their children, their
+// text and their listeners, found by id, and the stubs that the views call around them.
+const fakeWindow = `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+function makeWindow() {
+  const registry = {};
+  const focused = [];
+  class FakeNode {
+    constructor(tag) {
+      this.tag = tag;
+      this.children = [];
+      this.dataset = {};
+      this.listeners = {};
+      this.attributes = {};
+      this.value = "";
+      this.className = "";
+      this.textContent = "";
+      this.hidden = false;
+    }
+    set id(value) {
+      this._id = value;
+      registry[value] = this;
+    }
+    get id() { return this._id; }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    hasChildNodes() { return this.children.length > 0; }
+    setAttribute(name, value) { this.attributes[name] = value; }
+    removeAttribute(name) { delete this.attributes[name]; }
+    addEventListener(name, listener) { this.listeners[name] = listener; }
+    dispatchEvent(event) { this.listeners[event.type]?.(event); }
+    focus() { focused.push(this); }
+    close() {}
+  }
+  const $ = (id) => registry[id] ??= new FakeNode(id);
+  const calls = [];
+  const context = vm.createContext({
+    document: { createElement: (tag) => new FakeNode(tag), querySelectorAll: () => [] },
+    $, calls, focused, FakeNode,
+    t: (key, params) => key + (params ? JSON.stringify(params) : ""),
+    tn: (key) => key,
+    has: () => false,
+    formatNumber: String, formatDate: String, formatUTC: String,
+    statusTones: {},
+    setFeedback: () => {},
+    errorText: () => "failed",
+    inputLabelText: (name) => name,
+    taskEvents: new Map(),
+  });
+  return { context, $, calls, focused };
+}
+
+function load(context, ...files) {
+  for (const file of files) vm.runInContext(fs.readFileSync(file, "utf8"), context);
+}
+`
+
+// Pressing an action twice, with the mouse and the keyboard, sends it once: the second
+// request would answer with a conflict that hides the success of the first.
+func TestSameActionIsNotSentTwiceWhileItRuns(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const cases = [
+  ["the same address twice", ["./tasks/t_1/cancel", "./tasks/t_1/cancel"], 1],
+  ["two tasks", ["./tasks/t_1/cancel", "./tasks/t_2/cancel"], 2],
+  ["a cancel and a resume", ["./tasks/t_1/cancel", "./resume"], 2],
+];
+(async () => {
+  for (const [name, urls, want] of cases) {
+    const { context, calls } = makeWindow();
+    const feedback = [];
+    context.setFeedback = (text, tone) => feedback.push([text, tone]);
+    const waiting = [];
+    // The daemon refuses a second cancel of a task that is already cancelling.
+    context.fetch = (url) => new Promise((resolve) => {
+      const first = !calls.includes(url);
+      calls.push(url);
+      waiting.push(() => resolve(first
+        ? {ok: true, json: async () => ({accepted: true})}
+        : {ok: false, status: 409, json: async () => ({code: "CONFLICT"})}));
+    });
+    load(context, process.argv[1]);
+    const sent = urls.map((url) => vm.runInContext("sendAction", context)(url, undefined, "done"));
+    for (const answer of waiting) answer();
+    const results = await Promise.all(sent);
+    assert.equal(calls.length, want, name + ": requests");
+    assert.equal(results[0], true, name + ": the first one worked");
+    assert.deepEqual(feedback.at(-1), ["done", "green"], name + ": the last word is the success");
+  }
+  // Once the answer is in, the same action can be sent again.
+  const { context, calls } = makeWindow();
+  context.fetch = (url) => { calls.push(url); return Promise.resolve({ok: true, json: async () => ({})}); };
+  load(context, process.argv[1]);
+  const send = vm.runInContext("sendAction", context);
+  await send("./resume", undefined, "ok");
+  await send("./resume", undefined, "ok");
+  assert.equal(calls.length, 2, "after the answer");
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "app/api.js")
+}
+
+// The advanced form reads spaces as no text, and a task sent leaves the form empty for the next one.
+func TestAdvancedFormRefusesSpacesAndClearsAfterSending(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+const workflows = {w: {projects: ["p"], inputs: {
+  brief: {type: "string", required: true, max_bytes: 100},
+  note: {type: "string", max_bytes: 100},
+  count: {type: "integer"},
+}}};
+
+function openForm() {
+  const win = makeWindow();
+  const {context} = win;
+  win.$("submit-workflow").value = "w";
+  context.GoWorkerLogic = logic;
+  context.crypto = require("node:crypto").webcrypto;
+  context.Event = Event;
+  context.TextEncoder = TextEncoder;
+  context.setTab = () => {};
+  context.post = (body) => ({method: "POST", body});
+  context.selectTask = () => {};
+  context.formatNumber = String;
+  context.request = async (url, options) => { win.calls.push(options.body); return {id: "t_9"}; };
+  load(context, process.argv[2], process.argv[3]);
+  vm.runInContext('let currentSnapshot = {tasks: [], workflows: ' + JSON.stringify(workflows) + '}, currentMembers = [], catalogKey = "", submittedTaskId = null', context);
+  vm.runInContext("renderSubmitForm(currentSnapshot)", context);
+  const fields = Object.fromEntries(win.$("submit-inputs").children.map((label) => {
+    const control = label.children[1];
+    return [control.dataset.input, control];
+  }));
+  return {win, fields};
+}
+const submit = (win) => win.$("submit-form").onsubmit({preventDefault() {}});
+
+(async () => {
+  const blank = openForm();
+  blank.fields.brief.value = "   \n ";
+  await submit(blank.win);
+  assert.equal(blank.win.calls.length, 0, "spaces alone are not a brief");
+  assert.equal(blank.win.$("submit-feedback").textContent, 'submit.field_required{"name":"brief"}');
+  assert.equal(blank.win.focused.at(-1), blank.fields.brief, "focus goes to the empty field");
+  assert.equal(blank.fields.brief.value, "   \n ", "what was typed stays after the error");
+
+  const sent = openForm();
+  sent.fields.brief.value = "fix the login";
+  sent.fields.note.value = "  \t";
+  await submit(sent.win);
+  assert.equal(sent.win.calls.length, 1, "one request: " + sent.win.$("submit-feedback").textContent);
+  assert.deepEqual(JSON.parse(sent.win.calls[0]).inputs, {brief: "fix the login"}, "a note of spaces is left out");
+  for (const [name, control] of Object.entries(sent.fields)) assert.equal(control.value, "", name + " is empty after success");
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "logic.js", "app/ui.js", "app/views/submit.js")
+}
+
+// A language change draws the decision panel again. The decision that the person began,
+// with its text, stays; another approval, or one that changed, starts clean.
+func TestDecisionDraftSurvivesALanguageChange(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+const approval = {id: "ap_1", task_id: "t_1", hash: "h1", state: "pending", revisions: 0, max_revisions: 3, expires_at: "2030-01-01T00:00:00Z"};
+const cases = [
+  ["same approval", "reject", "no tests, ¡no! 😀 مرحبا", approval, "reject", "no tests, ¡no! 😀 مرحبا"],
+  ["request changes", "changes", "x".repeat(300), approval, "changes", "x".repeat(300)],
+  ["another approval", "reject", "text", {...approval, id: "ap_2"}, null, ""],
+  ["the subject changed", "reject", "text", {...approval, hash: "h2"}, null, ""],
+  ["decided meanwhile", "reject", "text", {...approval, state: "approved"}, null, ""],
+];
+for (const [name, mode, text, next, wantMode, wantText] of cases) {
+  const {context, $, focused} = makeWindow();
+  context.GoWorkerLogic = logic;
+  context.request = () => new Promise(() => {});
+  load(context, process.argv[2], process.argv[3]);
+  vm.runInContext('let activeApproval = null, shownApprovalKey = null', context);
+  vm.runInContext("renderApproval(" + JSON.stringify(approval) + ")", context);
+  vm.runInContext('openDecisionMode("' + mode + '")', context);
+  $("decision-text").value = text;
+  const before = focused.length;
+  // The language switch forgets the key and draws the same data again.
+  vm.runInContext("shownApprovalKey = null; renderApproval(" + JSON.stringify(next) + ")", context);
+  assert.equal(vm.runInContext("decisionMode", context), wantMode, name + ": mode");
+  if (wantMode) {
+    assert.equal($("decision-form").hidden, false, name + ": form open");
+    assert.equal($("decision-text").value, wantText, name + ": text");
+    assert.equal(focused.length, before, name + ": focus stays where it was");
+  } else if (next.state === "pending") {
+    assert.equal($("decision-form").hidden, true, name + ": form closed");
+    assert.equal($("decision-text").value, "", name + ": text empty");
+  }
+}
+`, "logic.js", "app/ui.js", "app/views/approval.js")
+}

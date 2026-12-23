@@ -87,6 +87,15 @@ function renderSubmitForm(snapshot) {
     const entries = [];
     for (const { name, schema, control } of fields) {
       const value = control.value;
+      // Spaces alone are no text: the daemon would take them for a value.
+      if (schema.type === "string" && !value.trim()) {
+        if (schema.required) {
+          feedback.textContent = t("submit.field_required", { name: inputLabelText(name) });
+          control.focus();
+          return;
+        }
+        continue;
+      }
       if (!value && !schema.required) continue;
       try {
         entries.push(`${JSON.stringify(name)}:${inputJSON(schema, value)}`);
@@ -97,7 +106,13 @@ function renderSubmitForm(snapshot) {
       }
     }
     await postTask({ workflow: workflow.value, project: project.value, key: idempotency.value, entries, feedback, button, fields,
-      renewKey: () => { idempotency.value = randomKey(); } });
+      renewKey: () => {
+        idempotency.value = randomKey();
+        for (const { control } of fields) {
+          control.value = "";
+          control.dispatchEvent(new Event("input"));
+        }
+      } });
   };
 }
 
