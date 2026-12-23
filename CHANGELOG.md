@@ -12,6 +12,7 @@ User-visible changes on `develop`.
 - `goworker config validate` says how much to raise `max_slots` and `max_parallel` when the team is larger than they allow.
 - Added `goworker version`, which prints the version, the commit and the platform of the binary.
 - `goworker agent mcp` and `goworker mcp` answer the `ping` of the protocol instead of failing it.
+- If the daemon stops or dies while it delivers work on its own (`rails.git.integrate`), the next start delivers it. Until now the delivery ended as failed and a person had to repeat it. The merge is built again from the current tip of the branch, and the next task of the project waits for it. It tries at most three times after a stop. A delivery that a person asked for still fails, and the person repeats it.
 - On the board of the desktop app, a queued task that has not started no longer says "Step 1".
 - `goworker config validate` and `goworker config apply` no longer print their usage after the errors of the file.
 - On Linux, `goworker service install` and `goworker service status` say when the system will stop the daemon at the end of your last session, and the command that prevents it.

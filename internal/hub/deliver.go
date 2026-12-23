@@ -31,6 +31,10 @@ const (
 // branch moved meanwhile.
 const deliveryAttempts = 3
 
+// deliveryResumes is how often a start resumes the same automatic delivery
+// that the daemon stopped. A check that kills the daemon would repeat forever.
+const deliveryResumes = 3
+
 // integrator is the workspace support for delivering work into a branch. None
 // of its methods pushes, resets or stashes anything.
 type integrator interface {
@@ -188,7 +192,7 @@ func (h *Hub) autoDeliver(ctx context.Context, id string) {
 // startAutoDelivery reports whether it started a delivery in the background,
 // which then ends the task's pending mark itself.
 func (h *Hub) startAutoDelivery(ctx context.Context, id string) bool {
-	// The daemon may already be stopping: the delivery then fails on record.
+	// The daemon may already be stopping, and these reads must still work.
 	readCtx := context.WithoutCancel(ctx)
 	task, err := h.db.Get(readCtx, id)
 	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil {
@@ -232,14 +236,14 @@ func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.Deliv
 	d, err := h.planDelivery(ctx, task, req, actor)
 	if err != nil {
 		if actor == deliveredAuto {
-			return client.Integration{}, h.failDelivery(ctx, d, err)
+			return client.Integration{}, h.failAuto(ctx, d, err)
 		}
 		return client.Integration{}, err
 	}
 	release, err := h.deliveries.acquire(ctx, d.project.Root, 1, func() error { return nil })
 	if err != nil {
 		if actor == deliveredAuto {
-			err = h.failDelivery(ctx, d, err)
+			err = h.failAuto(ctx, d, err)
 		}
 		return client.Integration{}, err
 	}
@@ -281,9 +285,22 @@ func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.Deliv
 		}
 	}
 	if err := h.integrate(ctx, &d); err != nil {
+		if actor == deliveredAuto {
+			return client.Integration{}, h.failAuto(ctx, d, err)
+		}
 		return client.Integration{}, h.failDelivery(ctx, d, err)
 	}
 	return h.finishDelivery(ctx, d)
+}
+
+// failAuto ends an automatic delivery with cause. While the daemon stops, ctx
+// is done and cause may be only the stop, such as a check that was killed: the
+// delivery then stays started, and the next start resumes it.
+func (h *Hub) failAuto(ctx context.Context, d delivery, cause error) error {
+	if ctx.Err() != nil {
+		return &Error{Kind: DeliveryFailed, Err: cause}
+	}
+	return h.failDelivery(ctx, d, cause)
 }
 
 // deliveryRails returns the task's pinned catalog and the stricter of its
@@ -658,47 +675,92 @@ func (h *Hub) Integration(ctx context.Context, task tasks.Task) (*client.Integra
 }
 
 // recoverDeliveries settles the deliveries that a stopped daemon left
-// halfway: the ones whose branch moved are finished, the others failed.
-func (h *Hub) recoverDeliveries(ctx context.Context) {
+// halfway: the ones whose branch moved are finished, the automatic ones that
+// did not land are marked to resume, and the others fail. It returns the tasks
+// to resume, which hold their project until autoDeliver ends the mark.
+func (h *Hub) recoverDeliveries(ctx context.Context) (resume []string) {
 	last, err := h.db.Deliveries(ctx)
 	if err != nil {
 		log.Printf("recover deliveries: %v", err)
-		return
+		return nil
 	}
 	for id, event := range last {
 		if event.Kind != tasks.DeliveryStarted {
 			continue
 		}
-		if err := h.recoverDelivery(ctx, id, event); err != nil {
+		again, err := h.recoverDelivery(ctx, id, event)
+		if err != nil {
 			log.Printf("task %s: recover its delivery: %v", id, err)
 		}
+		if again {
+			resume = append(resume, id)
+		}
 	}
+	return resume
 }
 
-func (h *Hub) recoverDelivery(ctx context.Context, id string, event tasks.Event) error {
+func (h *Hub) recoverDelivery(ctx context.Context, id string, event tasks.Event) (resume bool, err error) {
 	stopped, err := ReadIntegration(event)
 	if err != nil {
-		return err
+		return false, err
 	}
 	task, err := h.db.Get(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	pinned, _, err := h.deliveryRails(ctx, task)
 	if err != nil {
-		return err
+		return false, err
 	}
 	d := delivery{Integration: *stopped, task: task, project: pinned.Projects[task.Project]}
 	git, ok := h.ws.(integrator)
 	if !ok {
-		return errors.New("workspace does not support delivery into a branch")
+		return false, errors.New("workspace does not support delivery into a branch")
 	}
 	d.git = git
 	removeErr := h.removeWorkspace(ctx, d.project.Root, h.deliveryPath(id))
 	landed, err := h.finishLanded(ctx, d)
 	if landed {
-		return removeErr
+		return false, removeErr
 	}
-	_ = h.failDelivery(ctx, d, errors.Join(errors.New("the daemon stopped before the delivery finished"), err))
-	return removeErr
+	cause := errors.New("the daemon stopped before the delivery finished")
+	if err == nil && removeErr == nil && d.Actor.Kind == deliveredAuto {
+		if cause = h.resumeDelivery(ctx, d); cause == nil {
+			return true, nil
+		}
+	}
+	_ = h.failDelivery(ctx, d, errors.Join(cause, err))
+	return false, removeErr
+}
+
+// resumeDelivery records that the automatic delivery of d starts again and
+// holds its project. The commit of the cut attempt is not kept: integrate
+// builds the merge again from the tip of the target.
+func (h *Hub) resumeDelivery(ctx context.Context, d delivery) error {
+	events, err := h.db.Events(ctx, d.task.ID, tasks.DeliveryStarted, tasks.DeliveryFailed)
+	if err != nil {
+		return fmt.Errorf("read the delivery events: %w", err)
+	}
+	// The announcement and each resume start without a commit.
+	stops := 0
+	for _, event := range events {
+		value, err := ReadIntegration(event)
+		switch {
+		case err != nil:
+			return fmt.Errorf("read the delivery events: %w", err)
+		case event.Kind == tasks.DeliveryFailed:
+			stops = 0
+		case value.Commit == "":
+			stops++
+		}
+	}
+	if stops > deliveryResumes {
+		return fmt.Errorf("the daemon stopped %d times during this delivery", stops)
+	}
+	d.Commit, d.Log = "", ""
+	if err := h.recordDelivery(ctx, d, tasks.DeliveryStarted); err != nil {
+		return fmt.Errorf("record the new start: %w", err)
+	}
+	h.pending.begin(d.task.ID, d.project.Root)
+	return nil
 }

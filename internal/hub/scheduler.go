@@ -29,28 +29,32 @@ func (h *Hub) Run(ctx context.Context) error {
 		return fmt.Errorf("recover task state: %w", err)
 	}
 	defer context.AfterFunc(ctx, h.stop)()
-	h.recoverDeliveries(ctx)
+	resume := h.recoverDeliveries(ctx)
 	h.clearRetriedWorkspaces(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	var poller sync.WaitGroup
 	poller.Go(func() { h.runTriggers(ctx) })
 	poller.Go(func() { h.runRetention(ctx) })
 	close(h.ready)
-	h.schedule(ctx)
+	h.schedule(ctx, resume)
 	cancel()
 	poller.Wait()
 	return nil
 }
 
 // schedule retains a worker until local teardown has finished, even when the
-// durable slot has already been released by an approval or quota pause.
-func (h *Hub) schedule(parent context.Context) {
+// durable slot has already been released by an approval or quota pause. It
+// first starts the automatic deliveries that recovery marked to resume.
+func (h *Hub) schedule(parent context.Context, resume []string) {
 	const maxWorkers = 64
 	ctx, cancel := context.WithCancel(parent)
 	tick := time.NewTicker(h.maintenanceEvery)
 	defer tick.Stop()
 	var running sync.WaitGroup
 	defer func() { cancel(); running.Wait(); h.background.Wait() }()
+	for _, id := range resume {
+		h.autoDeliver(ctx, id)
+	}
 	finished := make(chan tasks.Task, maxWorkers)
 	workers := make(map[string]string)
 	retire := func(task tasks.Task) {

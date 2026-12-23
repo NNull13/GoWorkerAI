@@ -516,7 +516,8 @@ func TestAutomaticDeliveryNeedsAutonomyAndTheActiveRule(t *testing.T) {
 	}
 }
 
-// The daemon can stop after a task succeeded and before its delivery starts.
+// The rules and autonomy can change after a task succeeded and before its
+// delivery starts. A stopped daemon resumes it: TestStartResumesAnAutomaticDelivery.
 func TestAnnouncedDeliveryIsNotForgotten(t *testing.T) {
 	t.Parallel()
 	const integrate = `"git":{"integrate":{"into":["develop"]}}`
@@ -526,9 +527,6 @@ func TestAnnouncedDeliveryIsNotForgotten(t *testing.T) {
 		meanwhile func(t *testing.T, f *deliverFixture, id string)
 		reason    string
 	}{
-		{"daemon stopped", func(t *testing.T, f *deliverFixture, _ string) {
-			startHub(t, New(Deps{Store: f.db, StateDir: f.stateDir, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: fakeFactory}))
-		}, "the daemon stopped"},
 		{"autonomy paused", func(t *testing.T, f *deliverFixture, id string) {
 			if err := f.PauseAutonomy(t.Context(), "stop"); err != nil {
 				t.Fatal(err)
@@ -692,5 +690,268 @@ func TestStoppingTheHubEndsADelivery(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// restart returns a new hub on the state of f, as after the daemon started
+// again.
+func (f *deliverFixture) restart() *Hub {
+	return New(Deps{Store: f.db, StateDir: f.stateDir, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: f.newAgent})
+}
+
+// cutDelivery leaves the delivery of a new succeeded task as a crash would. An
+// automatic one is announced; if merged, or if a person asked for it, the
+// commit of its merge is recorded too, with the delivery workspace of its check.
+func (f *deliverFixture) cutDelivery(t *testing.T, actor string, merged bool) (task tasks.Task, commit string) {
+	t.Helper()
+	submitted, _, err := f.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := f.db.Claim(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run(t.Context(), claimed)
+	if task, err = f.db.Get(t.Context(), submitted.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !merged && actor == deliveredAuto {
+		return task, ""
+	}
+	d, err := f.planDelivery(t.Context(), task, client.DeliverTaskRequest{}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, d.Commit, err = f.mergeTask(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.recordDelivery(t.Context(), d, tasks.DeliveryStarted); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.git.Checkout(t.Context(), f.root, f.deliveryPath(task.ID), d.Commit, d.Into); err != nil {
+		t.Fatal(err)
+	}
+	return task, d.Commit
+}
+
+func TestStartResumesAnAutomaticDelivery(t *testing.T) {
+	t.Parallel()
+	const integrate = `"git":{"integrate":{"into":["develop"]}}`
+	for _, tt := range []struct {
+		name   string
+		actor  string
+		merged bool
+		// before runs between the two runs of the daemon; a delivery that
+		// succeeds after it is on the moved target.
+		before func(t *testing.T, f *deliverFixture)
+		state  string
+		// reason is part of the reason of a failure.
+		reason string
+	}{
+		{name: "cut after the success", actor: deliveredAuto, state: client.IntegrationDelivered},
+		{name: "cut after the merge", actor: deliveredAuto, merged: true, state: client.IntegrationDelivered},
+		{name: "cut and the target moved", actor: deliveredAuto, merged: true, state: client.IntegrationDelivered,
+			before: func(t *testing.T, f *deliverFixture) { f.commit(t, "other", "moved") }},
+		{name: "asked by a person", actor: deliveredByOperator, state: client.IntegrationFailed, reason: "the daemon stopped"},
+		{name: "rule removed meanwhile", actor: deliveredAuto, merged: true, state: client.IntegrationFailed, reason: "integrate was removed",
+			before: func(t *testing.T, f *deliverFixture) { f.publish(t, "", "") }},
+		{name: "autonomy paused meanwhile", actor: deliveredAuto, merged: true, state: client.IntegrationFailed, reason: "autonomy was paused",
+			before: func(t *testing.T, f *deliverFixture) {
+				if err := f.PauseAutonomy(t.Context(), "stop"); err != nil {
+					t.Fatal(err)
+				}
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDeliverFixture(t, "", integrate)
+			task, cut := f.cutDelivery(t, tt.actor, tt.merged)
+			if tt.before != nil {
+				tt.before(t, f)
+			}
+			tip := recoveryGit(t, f.root, "rev-parse", "develop")
+			recorded := len(f.deliveryEvents(t, task.ID))
+			startHub(t, f.restart())
+			last := f.settled(t, task.ID)
+			if last.State != tt.state || !strings.Contains(last.Reason, tt.reason) {
+				t.Fatalf("delivery = %+v; want %s because %q", last, tt.state, tt.reason)
+			}
+			if tt.state == client.IntegrationFailed {
+				if got := recoveryGit(t, f.root, "rev-parse", "develop"); got != tip {
+					t.Errorf("develop = %s, want it untouched at %s", got, tip)
+				}
+				return
+			}
+			if got := recoveryGit(t, f.root, "show", "develop:shared"); got != "work" {
+				t.Errorf("develop:shared = %q, want the work", got)
+			}
+			if got := recoveryGit(t, f.root, "rev-list", "--merges", "--count", "develop"); got != "1" {
+				t.Errorf("develop has %s merge commits, want 1", got)
+			}
+			events := f.deliveryEvents(t, task.ID)
+			if resumed := events[recorded]; resumed.Kind != tasks.DeliveryStarted {
+				t.Errorf("event after the cut = %s, want a new start", resumed.Kind)
+			} else if value, err := ReadIntegration(resumed); err != nil || value.Commit != "" {
+				t.Errorf("new start = %+v, %v; want no commit", value, err)
+			}
+			if tt.before != nil {
+				if last.Commit == cut || recoveryGit(t, f.root, "rev-parse", "develop^1") != tip {
+					t.Errorf("merge %s on %s, want a new merge on the moved tip %s", last.Commit, cut, tip)
+				}
+			}
+		})
+	}
+}
+
+// stuckWorkspace cannot remove a workspace.
+type stuckWorkspace struct{ *gitws.Workspace }
+
+func (stuckWorkspace) Remove(context.Context, string, string) error { return errors.New("busy") }
+
+func TestDeliveryWithAStuckWorkspaceIsNotResumed(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", `"git":{"integrate":{"into":["develop"]}}`)
+	task, _ := f.cutDelivery(t, deliveredAuto, true)
+	h := f.restart()
+	h.ws = stuckWorkspace{gitws.New()}
+	if resume := h.recoverDeliveries(t.Context()); len(resume) != 0 {
+		t.Fatalf("resume = %v, want none", resume)
+	}
+	if last := f.settled(t, task.ID); last.State != client.IntegrationFailed || !strings.Contains(last.Reason, "the daemon stopped") {
+		t.Fatalf("delivery = %+v, want it failed", last)
+	}
+}
+
+// runCut runs h until the check of its automatic delivery stops it, which is
+// an orderly stop in the middle of the delivery. afterReady runs once h is
+// ready.
+func (f *deliverFixture) runCut(t *testing.T, h *Hub, afterReady func()) {
+	t.Helper()
+	ctx, stop := context.WithCancel(t.Context())
+	f.check = func(string) int {
+		stop()
+		<-h.stopping.Done()
+		return 0
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	<-h.Ready()
+	if afterReady != nil {
+		afterReady()
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(testWait):
+		t.Fatal("the check did not stop the hub")
+	}
+}
+
+func TestOrderlyStopLeavesAnAutomaticDeliveryToTheNextStart(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", `"git":{"integrate":{"into":["develop"]}}`)
+	var task tasks.Task
+	f.runCut(t, f.Hub, func() { task = f.succeed(t) })
+	events := f.deliveryEvents(t, task.ID)
+	if last := events[len(events)-1]; last.Kind != tasks.DeliveryStarted {
+		t.Fatalf("last event after the stop = %s, want %s", last.Kind, tasks.DeliveryStarted)
+	}
+	if got := recoveryGit(t, f.root, "show", "develop:shared"); got != "base" {
+		t.Fatalf("develop:shared = %q after the stop", got)
+	}
+	f.check = func(string) int { return 0 }
+	startHub(t, f.restart())
+	if last := f.settled(t, task.ID); last.State != client.IntegrationDelivered {
+		t.Fatalf("delivery = %+v, want it delivered by the next start", last)
+	}
+	for _, event := range f.deliveryEvents(t, task.ID) {
+		if event.Kind == tasks.DeliveryFailed {
+			t.Errorf("a %s event was recorded", event.Kind)
+		}
+	}
+	if got := recoveryGit(t, f.root, "show", "develop:shared"); got != "work" {
+		t.Errorf("develop:shared = %q, want the work", got)
+	}
+}
+
+func TestAnAutomaticDeliveryIsResumedThreeTimes(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", `"git":{"integrate":{"into":["develop"]}}`)
+	var task tasks.Task
+	f.runCut(t, f.Hub, func() { task = f.succeed(t) })
+	// The check stops the daemon each time: three more starts resume it.
+	for range deliveryResumes {
+		f.runCut(t, f.restart(), nil)
+		if last, err := f.lastDelivery(t.Context(), task.ID); err != nil || last.State != client.IntegrationRunning {
+			t.Fatalf("delivery = %+v, %v; want it still started", last, err)
+		}
+	}
+	f.check = func(string) int { return 0 }
+	startHub(t, f.restart())
+	last := f.settled(t, task.ID)
+	if want := "the daemon stopped 4 times during this delivery"; last.State != client.IntegrationFailed || !strings.Contains(last.Reason, want) {
+		t.Fatalf("delivery = %+v, want it failed with %q", last, want)
+	}
+	if got := recoveryGit(t, f.root, "show", "develop:shared"); got != "base" {
+		t.Errorf("develop:shared = %q, want it untouched", got)
+	}
+}
+
+// The next task of a project starts from the tip that the resumed delivery
+// leaves.
+func TestNextTaskWaitsForAResumedDelivery(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", `"git":{"integrate":{"into":["develop"]}}`)
+	task, _ := f.cutDelivery(t, deliveredAuto, false)
+	entered, release, started := make(chan struct{}), make(chan struct{}), make(chan string, 1)
+	f.check = func(string) int {
+		close(entered)
+		<-release
+		return 0
+	}
+	restarted := f.restart()
+	restarted.newAgent = func(name string, options agents.Options) (agents.Agent, error) {
+		if name == checkAdapter {
+			return f.newAgent(name, options)
+		}
+		return funcAgent(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+			data, err := os.ReadFile(filepath.Join(step.Workspace, "shared"))
+			started <- string(data)
+			return agents.Result{}, err
+		}), nil
+	}
+	startHub(t, restarted)
+	<-restarted.Ready()
+	receiveParallel(t, entered)
+	// The root is held while the delivery runs, and a new workspace waits.
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := restarted.waitForDelivery(stopped, filepath.Join(t.TempDir(), "new"), f.root); err == nil {
+		t.Error("a new workspace would start while the resumed delivery runs")
+	}
+	if _, _, err := restarted.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if got := receiveParallel(t, started); got != "work" {
+		t.Errorf("the next task started from %q, want the delivered work", got)
+	}
+	if last := f.settled(t, task.ID); last.State != client.IntegrationDelivered {
+		t.Errorf("delivery = %+v", last)
+	}
+}
+
+// deliverInto builds a new merge when the commit of a cut attempt did not land.
+func TestDeliveryDoesNotReuseTheCommitOfACutAttempt(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", `"git":{"integrate":{"into":["develop"]}}`)
+	task, cut := f.cutDelivery(t, deliveredAuto, true)
+	f.commit(t, "other", "moved")
+	got, err := f.deliverInto(t.Context(), task, client.DeliverTaskRequest{}, deliveredAuto)
+	if err != nil || got.State != client.IntegrationDelivered || got.Commit == cut {
+		t.Fatalf("deliverInto = %+v, %v; want a new merge instead of %s", got, err, cut)
 	}
 }
