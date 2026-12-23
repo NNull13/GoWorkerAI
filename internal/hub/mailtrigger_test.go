@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +119,50 @@ func TestMailTriggerKeepsAWaitingMailWithoutNetwork(t *testing.T) {
 	f.now = f.now.Add(2 * time.Hour)
 	if got := f.nextPoll(); len(got) != 2 {
 		t.Fatalf("the waiting mail was lost: %q", got)
+	}
+}
+
+func TestMailTriggerStartsOverInAnotherMailbox(t *testing.T) {
+	first, second := imaptest.New(), imaptest.New()
+	for _, title := range []string{"one", "two", "three"} {
+		second.Deliver(exampleMail + "Subject: old " + title + "\n\nText.")
+	}
+	f := newMailFixture(t, mailTrigger)
+	f.mailDialer = func(ctx context.Context, server string) (net.Conn, error) {
+		if server == "imap.example.com:993" {
+			return second.Dial(ctx, server)
+		}
+		return first.Dial(ctx, server)
+	}
+	signIn := func() {
+		t.Helper()
+		if err := f.SetTriggerPassword(t.Context(), "intake", imaptest.Password); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signIn()
+	f.nextPoll()
+	first.Deliver(exampleMail + "Subject: new\n\nText.")
+	if got := f.nextPoll(); len(got) != 1 {
+		t.Fatalf("tasks = %q, want one for the new mail", got)
+	}
+
+	// Both servers number their mail alike, so the cursor of one looks good in the other.
+	active, err := f.db.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := strings.Replace(mailTrigger, `"from"`, `"server":"imap.example.com","verifier":"mx.google.com","from"`, 1)
+	if _, err := f.Publish(t.Context(), triggerConfig(moved), active.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	signIn()
+	if got := f.nextPoll(); len(got) != 1 {
+		t.Fatalf("tasks = %q, want none for the mail that was there before", got)
+	}
+	second.Deliver(exampleMail + "Subject: arrived\n\nText.")
+	if got := f.nextPoll(); len(got) != 2 || !strings.Contains(got[1], "arrived") {
+		t.Fatalf("tasks = %q, want one more for the mail that arrived", got)
 	}
 }
 

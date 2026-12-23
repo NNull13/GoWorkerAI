@@ -49,3 +49,32 @@ func TestTriggerAuthorityChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestTriggerSourceKey(t *testing.T) {
+	schedule, err := triggers.ParseSchedule("0 9 * * *", "UTC", triggers.Skip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues, err := triggers.NewGitHub("octo/widgets", "ready", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := triggers.NewMail(triggers.MailConfig{Address: "Me@gmail.com", From: []string{"ana@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		trigger Trigger
+		want    string
+	}{
+		{Trigger{Source: triggers.ScheduleSource, Schedule: schedule, Cron: "0 9 * * *", Timezone: "UTC"}, "schedule/UTC/0 9 * * *"},
+		{Trigger{Source: triggers.GitSource, Git: triggers.NewGit("repo", "main")}, "git/repo/main"},
+		{Trigger{Source: triggers.GitHubSource, GitHub: issues}, "github/octo/widgets/ready"},
+		{Trigger{Source: triggers.MailSource, Mail: mailbox}, "mail/me@gmail.com imap.gmail.com:993/INBOX"},
+		{Trigger{Source: triggers.FireSource}, "fire"},
+	} {
+		if got := tt.trigger.SourceKey(); got != tt.want {
+			t.Errorf("source key of %s = %q, want %q", tt.trigger.Source, got, tt.want)
+		}
+	}
+}

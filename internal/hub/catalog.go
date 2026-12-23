@@ -74,16 +74,7 @@ func (h *Hub) publishCatalog(ctx context.Context, expected string, data []byte, 
 		limits.MaxParallel[id] = project.MaxParallel
 	}
 	for id, trigger := range cat.Triggers {
-		limits.Triggers[id] = trigger.Source
-		if trigger.Schedule != nil {
-			limits.Triggers[id] = trigger.Source + "/" + trigger.Timezone + "/" + trigger.Cron
-		}
-		if trigger.GitHub != nil {
-			limits.Triggers[id] = trigger.GitHub.SourceKey()
-		}
-		if trigger.Git != nil {
-			limits.Triggers[id] = trigger.Git.SourceKey()
-		}
+		limits.Triggers[id] = trigger.SourceKey()
 	}
 	revision, err := h.db.Publish(ctx, expected, data, limits)
 	if err == nil {

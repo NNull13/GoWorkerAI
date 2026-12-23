@@ -38,6 +38,23 @@ type TriggerLimits struct {
 	MaxOpen    int `json:"max_open,omitempty" yaml:"max_open,omitempty"`
 }
 
+// SourceKey identifies what the trigger reads. A change of it starts the
+// trigger over, because its cursor means nothing in another place.
+func (t Trigger) SourceKey() string {
+	switch {
+	case t.Schedule != nil:
+		return t.Source + "/" + t.Timezone + "/" + t.Cron
+	case t.GitHub != nil:
+		return t.GitHub.SourceKey()
+	case t.Git != nil:
+		return t.Git.SourceKey()
+	case t.Mail != nil:
+		return t.Mail.SourceKey()
+	default:
+		return t.Source
+	}
+}
+
 func (t Trigger) widens(prior Trigger) bool {
 	return prior.Source != t.Source || prior.Project != t.Project || prior.Workflow != t.Workflow ||
 		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch || !prior.MailConfig.Equal(t.MailConfig) ||
