@@ -94,6 +94,7 @@ func TestRailFactsAtTheLimits(t *testing.T) {
 			"block diff.max_lines: 5 changed lines, more than 4",
 			"require diff.require_approval_over_lines: 5 changed lines, more than 2"}},
 		{"at the deleted files limit", deleted("a.go"), nil},
+		{"moved files are not deleted", renamePatch("a.go", "x/a.go") + renamePatch("b.go", "x/b.go") + deleted("c.go"), nil},
 		{"over the deleted files limit", deleted("a.go", "b.go"), []string{"block diff.max_deleted_files: 2 deleted files, more than 1"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -520,18 +520,26 @@ func TestEvidenceIgnoresProjectDiffSettings(t *testing.T) {
 		{"mnemonic prefix", "diff.mnemonicPrefix", "true"},
 		{"source prefix", "diff.srcPrefix", "x/"},
 		{"color always", "color.ui", "always"},
+		{"no renames", "diff.renames", "false"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			project := repo(t)
 			gitIn(t, project, "config", tt.key, tt.value)
+			write(t, project, "old.txt", "moved\n")
+			gitIn(t, project, "add", ".")
+			gitIn(t, project, "commit", "-q", "-m", "more")
 			base := gitIn(t, project, "rev-parse", "HEAD")
 			write(t, project, "a.txt", "two\n")
+			if err := os.Rename(filepath.Join(project, "old.txt"), filepath.Join(project, "new.txt")); err != nil {
+				t.Fatal(err)
+			}
 			got, err := New().Evidence(t.Context(), project, project, t.TempDir(), base)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasPrefix(string(got), "diff --git a/a.txt b/a.txt\n") || !strings.Contains(string(got), "\n--- a/a.txt\n+++ b/a.txt\n") || strings.Contains(string(got), "\x1b") {
+			if !strings.HasPrefix(string(got), "diff --git a/a.txt b/a.txt\n") || !strings.Contains(string(got), "\n--- a/a.txt\n+++ b/a.txt\n") || strings.Contains(string(got), "\x1b") ||
+				!strings.Contains(string(got), "\nrename from old.txt\nrename to new.txt\n") {
 				t.Errorf("evidence follows the project's setting:\n%q", got)
 			}
 		})

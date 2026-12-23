@@ -145,7 +145,7 @@ func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base s
 		return nil, err
 	}
 	defer cleanup()
-	return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
+	return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
 }
 
 // ChangedPaths lists paths that differ from base using the evidence index.

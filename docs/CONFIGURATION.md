@@ -631,7 +631,7 @@ rails:
 | `git.integrate` | `into` (required, branch names), `method` (`merge` or `squash`, default `merge`), and `require_check` (default `true`). Work of succeeded tasks is delivered into the first branch of `into`; see [delivery into a branch](#delivery-into-a-branch). Without it, the work stays on the task branch. |
 | `git.push`, `git.force_push` | `allow` or `deny`. Default: `deny`. |
 | `paths.deny`, `paths.require_approval` | Repository-relative glob patterns, without a leading `/` or `./`, `..`, or a trailing `/`: a directory is `secrets/**`. `deny` always includes the built-in `.github/workflows/**`, `.env*`, and `**/*.pem`. |
-| `diff.max_lines`, `diff.require_approval_over_lines`, `diff.max_deleted_files` | Integers from 1 to 1000000. No limit by default. |
+| `diff.max_lines`, `diff.require_approval_over_lines`, `diff.max_deleted_files` | Integers from 1 to 1000000. No limit by default. A moved or renamed file does not count as deleted. |
 | `secrets.patterns` | `builtin` or regular expressions. Always includes `builtin`. |
 | `ceilings.access` | Highest profile `access` a workflow may use: `read_only`, `edit`, or `edit_and_run`. |
 | `ceilings.network` | `false` forbids profiles with `network: true`. |

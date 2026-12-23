@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A moved or renamed file no longer counts as deleted for `diff.max_deleted_files`, so moving many files does not block a task. Both of its paths are still checked against the path rules.
 - A call to an external MCP server no longer fails when the server prints a log line or a blank line in its standard output, sends a request of its own, or answers with `"error": null`. Each of these made the call fail and the server restart.
 - A call that waited for an MCP server no longer fails when the call before it timed out and stopped that server. It starts the server again.
 - `goworker config validate` and `config apply` accept a JSON manifest saved with a byte order mark, as some Windows editors do. They said the file had an invalid character `\ufeff`; a YAML manifest already worked.

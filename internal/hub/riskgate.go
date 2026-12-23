@@ -357,7 +357,7 @@ func railFacts(rails workflows.Rails, change patchChange) []workflows.RiskFact {
 	secrets := secretPatterns(rails.Secrets.Patterns)
 	deleted := 0
 	for _, f := range change.files {
-		if f.deleted {
+		if f.deleted && !f.moved {
 			deleted++
 		}
 		if pattern, ok := firstMatch(rails.Paths.Deny, f.path); ok {
