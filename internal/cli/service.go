@@ -17,6 +17,13 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/service"
 )
 
+// startTimeout is how long goworker service install waits for the daemon to
+// answer, and startPoll is how often it asks. Tests shorten both.
+var (
+	startTimeout = 30 * time.Second
+	startPoll    = 100 * time.Millisecond
+)
+
 type serviceTaskLister interface {
 	ListTasks(context.Context, client.ListTasksOptions) (client.TaskPage, error)
 }
@@ -33,6 +40,12 @@ func RunService(ctx context.Context, c serviceTaskLister, args []string, stateDi
 	switch args[0] {
 	case "install":
 		if err := installService(ctx, manager, stateDir); err != nil {
+			return err
+		}
+		if err := waitForDaemonToAnswer(ctx, c, serviceLog(stateDir)); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(w, "the service is installed and its daemon is running"); err != nil {
 			return err
 		}
 		return printLogoutNote(ctx, w, manager)
@@ -58,14 +71,38 @@ func installService(ctx context.Context, manager service.Manager, stateDir strin
 	if err != nil {
 		return fmt.Errorf("resolve goworker executable: %w", err)
 	}
-	logDir := filepath.Join(stateDir, "logs")
-	if err := os.MkdirAll(logDir, 0o700); err != nil {
+	logPath := serviceLog(stateDir)
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 		return fmt.Errorf("create service log directory: %w", err)
 	}
 	return manager.Install(ctx, service.Unit{
 		Label: service.Label, Executable: exe, StateDir: stateDir,
-		LogPath: filepath.Join(logDir, "daemon.log"),
+		LogPath: logPath,
 	})
+}
+
+func serviceLog(stateDir string) string { return filepath.Join(stateDir, "logs", "daemon.log") }
+
+// waitForDaemonToAnswer returns when the daemon of a service that was just
+// installed answers. The service manager returns before the daemon is ready,
+// and a daemon that cannot start would otherwise go unnoticed.
+func waitForDaemonToAnswer(ctx context.Context, c serviceTaskLister, logPath string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	for {
+		_, err := c.ListTasks(waitCtx, client.ListTasksOptions{Limit: 1})
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("the service is installed, but its daemon does not answer after %s; it keeps trying, and the reason is in %s", startTimeout, logPath)
+		case <-time.After(startPoll):
+		}
+	}
 }
 
 func printServiceStatus(ctx context.Context, w io.Writer, manager service.Manager, c serviceTaskLister) error {

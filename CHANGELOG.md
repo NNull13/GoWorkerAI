@@ -16,6 +16,7 @@ User-visible changes on `develop`.
 - If the daemon stops or dies while it delivers work on its own (`rails.git.integrate`), the next start delivers it. Until now the delivery ended as failed and a person had to repeat it. The merge is built again from the current tip of the branch, and the next task of the project waits for it. It tries at most three times after a stop. A delivery that a person asked for still fails, and the person repeats it.
 - On the board of the desktop app, a queued task that has not started no longer says "Step 1".
 - `goworker config validate` and `goworker config apply` no longer print their usage after the errors of the file.
+- `goworker service install` returns when the daemon answers, so `goworker service status` right after it no longer says `reachable: no`. If the daemon does not answer in 30 seconds it exits 1 and names the log with the reason.
 - On Linux, `goworker service install` and `goworker service status` say when the system will stop the daemon at the end of your last session, and the command that prevents it.
 - When the disk is full, the daemon says so at startup instead of only `disk I/O error (4874)`.
 - After a crash or a `kill -9`, the daemon ends the agents and checks that the previous one left running before it starts to work. Until now they went on using quota and writing to their workspaces. It recognises each process by its number and its start time, so it never touches another one.

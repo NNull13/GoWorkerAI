@@ -91,8 +91,22 @@ func TestServiceInstall(t *testing.T) {
 			return nil, nil
 		}}, nil
 	}
-	if err := RunService(t.Context(), nil, []string{"install"}, stateDir, io.Discard, makeManager); err != nil {
+	startPoll = time.Millisecond
+	t.Cleanup(func() { startPoll = 100 * time.Millisecond })
+	probes := 0
+	starting := serviceProbe(func(context.Context) (client.TaskPage, error) {
+		probes++
+		if probes < 3 {
+			return client.TaskPage{}, errors.New("connection refused")
+		}
+		return client.TaskPage{}, nil
+	})
+	var out strings.Builder
+	if err := RunService(t.Context(), starting, []string{"install"}, stateDir, &out, makeManager); err != nil {
 		t.Fatal(err)
+	}
+	if want := "the service is installed and its daemon is running\n"; probes != 3 || out.String() != want {
+		t.Errorf("install asked %d times and printed %q, want 3 and %q", probes, out.String(), want)
 	}
 	wantCalls := []string{"systemctl --user daemon-reload", "systemctl --user enable --now goworker.service", "loginctl show-user 0 --property=Linger --value"}
 	if !slices.Equal(calls, wantCalls) {
@@ -113,6 +127,28 @@ func TestServiceInstall(t *testing.T) {
 	if !strings.Contains(string(unit), "--state-dir \""+stateDir+"\" serve") ||
 		!strings.Contains(string(unit), "StandardOutput=append:"+filepath.Join(logDir, "daemon.log")) {
 		t.Errorf("unit does not point to the selected state directory and log:\n%s", unit)
+	}
+}
+
+func TestServiceInstallReportsADaemonThatDoesNotStart(t *testing.T) {
+	startTimeout, startPoll = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { startTimeout, startPoll = 30*time.Second, 100*time.Millisecond })
+	stateDir := t.TempDir()
+	manager, _ := lingerManager(t, false, "active", "yes")
+	refused := serviceProbe(func(context.Context) (client.TaskPage, error) {
+		return client.TaskPage{}, errors.New("connection refused")
+	})
+	var out strings.Builder
+	err := RunService(t.Context(), refused, []string{"install"}, stateDir, &out, func() (service.Manager, error) { return manager, nil })
+	want := "the service is installed, but its daemon does not answer after 20ms; it keeps trying, and the reason is in " + filepath.Join(stateDir, "logs", "daemon.log")
+	if err == nil || err.Error() != want || ExitStatus(err) != 1 || out.String() != "" {
+		t.Errorf("install = %v (exit %d), printed %q, want %q", err, ExitStatus(err), out.String(), want)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := waitForDaemonToAnswer(ctx, refused, ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled wait = %v, want context.Canceled", err)
 	}
 }
 
