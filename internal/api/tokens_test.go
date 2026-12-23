@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/hub"
-	"github.com/NNull13/GoWorkerAI/internal/manifest"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 // tokenFixture is an API over a published configuration with one fire trigger

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // ExitError carries an explicit process exit code for CLI failures.

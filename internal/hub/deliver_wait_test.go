@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	gitws "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
 func TestPendingDeliveriesWait(t *testing.T) {

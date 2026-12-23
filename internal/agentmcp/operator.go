@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 const (

@@ -8,9 +8,9 @@ import (
 	"log"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
-	"github.com/NNull13/GoWorkerAI/internal/tools"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Runner runs scripts using process supervision.

@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 func recoverCommand(ctx context.Context, c *client.Client, args []string) error {

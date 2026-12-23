@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
 func TestRunKeepAwakeLifecycle(t *testing.T) {

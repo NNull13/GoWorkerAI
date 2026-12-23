@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	gitws "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
 func TestRunRecoversOrphanBeforeReady(t *testing.T) {

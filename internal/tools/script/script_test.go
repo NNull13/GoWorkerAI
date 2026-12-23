@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/tools"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 func TestScriptTimeoutAndTruncation(t *testing.T) {

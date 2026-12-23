@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 // landTimeout bounds the update of a user's checkout. It is long because

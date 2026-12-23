@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/internal/tools"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 type brokerAuditor struct {

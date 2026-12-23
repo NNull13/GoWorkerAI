@@ -9,9 +9,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	"github.com/NNull13/GoWorkerAI/client"
 	"github.com/NNull13/GoWorkerAI/desktop/internal/app"
 	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 //go:embed frontend

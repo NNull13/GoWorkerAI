@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"text/template"
 
-	"github.com/NNull13/GoWorkerAI/client/repository"
+	"github.com/NNull13/GoWorkerAI/v2/client/repository"
 )
 
 // DefaultManifestName is the file that init writes inside the chosen directory.

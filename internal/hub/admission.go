@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // reasonPathsDeny is the stable code of a submission refused for declaring a

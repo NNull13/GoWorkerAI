@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
 // ErrUncertain means termination of an agent process group could not be verified.

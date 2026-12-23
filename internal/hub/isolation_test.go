@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	gitws "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
 // isolationHub runs script in the workspace as the only agent step of a

@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 func storageCommand(ctx context.Context, c *client.Client, args []string) error {

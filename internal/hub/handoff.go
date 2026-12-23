@@ -8,8 +8,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // reportRecorder keeps the full text of the agent's last message. Adapters

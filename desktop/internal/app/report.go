@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // TaskReport returns the daemon's audit report of a task and the tasks it

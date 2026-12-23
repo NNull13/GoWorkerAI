@@ -3,7 +3,7 @@ package manifest
 import (
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 func TestValidateApprovalPolicyAndJudge(t *testing.T) {

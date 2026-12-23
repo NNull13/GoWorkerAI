@@ -9,7 +9,7 @@ CHECK FAILED: go test -race
     --- FAIL: TestProbeArgv/antigravity (3.01s)
 --- FAIL: TestProbeAntigravityHelpOnStderr (3.01s)
 FAIL
-FAIL	github.com/NNull13/GoWorkerAI/internal/agents	57.409s
+FAIL	github.com/NNull13/GoWorkerAI/v2/internal/agents	57.409s
 FAIL
 
 ---

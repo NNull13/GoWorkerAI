@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 )
 
 //go:embed testdata

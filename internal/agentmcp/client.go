@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 const agentUsage = "usage: goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--base TASK]|task status <id>|note <text|->|mcp|skill|team"

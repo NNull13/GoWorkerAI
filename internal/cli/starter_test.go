@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/examples"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/manifest"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/examples"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // The simulated agent never edits files, so every starter step that uses it

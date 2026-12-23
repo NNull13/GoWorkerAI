@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
-	"github.com/NNull13/GoWorkerAI/internal/platform/service"
+	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/service"
 )
 
 type serviceTaskLister interface {

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/manifest"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 func TestInitCoordinatorTemplate(t *testing.T) {

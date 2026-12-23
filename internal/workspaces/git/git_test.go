@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 //go:embed testdata/preserve.golden

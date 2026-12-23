@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // APIVersion is the only manifest version this package understands.

@@ -1,6 +1,6 @@
 package app
 
-import "github.com/NNull13/GoWorkerAI/client"
+import "github.com/NNull13/GoWorkerAI/v2/client"
 
 func viewTask(t client.Task) task {
 	return task{

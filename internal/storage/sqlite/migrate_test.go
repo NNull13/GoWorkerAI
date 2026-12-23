@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 )
 
 // schemaV8 is the schema of version 8, the baseline that migrations upgrade.

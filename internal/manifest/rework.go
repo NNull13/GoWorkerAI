@@ -3,7 +3,7 @@ package manifest
 import (
 	"slices"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // StepRework sends an earlier agent step back for another round when the

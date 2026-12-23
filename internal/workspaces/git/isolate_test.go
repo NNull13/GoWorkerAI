@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 // task is a workspace with the paths every method needs.

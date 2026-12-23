@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // MaxWakeBatch bounds the batch window of a wake step.

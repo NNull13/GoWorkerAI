@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/eval"
+	"github.com/NNull13/GoWorkerAI/v2/internal/eval"
 )
 
 // The eval cases are nested modules, which cannot be embedded: these tests read

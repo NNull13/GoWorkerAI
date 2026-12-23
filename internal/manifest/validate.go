@@ -11,8 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/NNull13/GoWorkerAI/internal/skills"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // idPattern restricts project, profile, workflow, step and input IDs.

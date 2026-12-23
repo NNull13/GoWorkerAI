@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	gitws "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
+	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
 // deliverFixture is a project with branches main and develop, develop checked

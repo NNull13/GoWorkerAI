@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/internal/hub"
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/tools"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 )
 
 const (

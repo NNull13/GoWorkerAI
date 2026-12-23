@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 func (s *server) handleRecovery(w http.ResponseWriter, r *http.Request) {

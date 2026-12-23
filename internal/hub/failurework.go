@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 // partialWorkFile is the artifact that holds the partial work of a failed task.

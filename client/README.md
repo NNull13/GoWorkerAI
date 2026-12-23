@@ -1,6 +1,6 @@
 # Go control socket client
 
-Import `github.com/NNull13/GoWorkerAI/client` to call a running GoWorkerAI daemon from Go. Create
+Import `github.com/NNull13/GoWorkerAI/v2/client` to call a running GoWorkerAI daemon from Go. Create
 a client with the daemon's Unix socket path, typically `STATE_DIR/hub.sock`,
 and reuse it across requests. `client.DefaultStateDir` returns the default state directory (`GOWORKER_STATE_DIR`, else `goworker` in the user config directory) and `client.SocketPath` maps a state directory to its socket. Requests that change state send the operator token from `client.OperatorTokenPath`, the `operator.token` file next to the socket, which the client reads on each such request; without that file the daemon refuses them with `OPERATOR_TOKEN_REQUIRED`. `client.NewWithTokenFile` uses another token file, such as one that `CreateToken` returned for an agent, and `WhoAmI` says what the token allows. The client is safe for concurrent use and uses
 only the Go standard library.
@@ -13,7 +13,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 func inspectTask(ctx context.Context, c *client.Client, id string) (client.TaskStatus, error) {

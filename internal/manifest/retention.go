@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Retention bounds the run data the hub prunes automatically. A field left

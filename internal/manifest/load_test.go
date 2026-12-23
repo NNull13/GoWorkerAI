@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // specYAML is the example manifest from spec/CONFIG_V2.md.

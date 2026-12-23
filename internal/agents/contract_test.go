@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/agents/claude"
-	"github.com/NNull13/GoWorkerAI/internal/agents/codex"
-	"github.com/NNull13/GoWorkerAI/internal/agents/command"
-	"github.com/NNull13/GoWorkerAI/internal/agents/fake"
-	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
-	"github.com/NNull13/GoWorkerAI/internal/clitest"
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/claude"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/codex"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/command"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/internal/agenttest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/clitest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
 func TestHelperProcess(t *testing.T) { agenttest.Main() }

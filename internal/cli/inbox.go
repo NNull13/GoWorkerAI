@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // inboxCommand prints what needs the operator (inbox) or its first item

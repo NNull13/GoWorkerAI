@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/client/repository"
+	"github.com/NNull13/GoWorkerAI/v2/client/repository"
 )
 
 func TestRootIncludesGitStderr(t *testing.T) {

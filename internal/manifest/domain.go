@@ -6,8 +6,8 @@ import (
 	"maps"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/skills"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Catalog maps c to domain types. The configDTO must come from Load or Parse,

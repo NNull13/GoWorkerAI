@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
 // startKeepAwake starts the macOS-only poller and returns its shutdown function.

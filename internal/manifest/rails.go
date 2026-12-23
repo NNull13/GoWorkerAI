@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Rails bounds the work at one level: the top level of the manifest, a

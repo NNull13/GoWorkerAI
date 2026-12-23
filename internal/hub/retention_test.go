@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/storage"
-	"github.com/NNull13/GoWorkerAI/internal/storage/sqlite"
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 func newRetentionHub(t *testing.T, now time.Time) (*Hub, *sqlite.Store, string) {

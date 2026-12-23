@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 func TestStatusTransitions(t *testing.T) {

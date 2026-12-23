@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 func TestPoliciesAndArgv(t *testing.T) {

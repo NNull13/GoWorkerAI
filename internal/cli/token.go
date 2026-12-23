@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // tokenCommand manages the scoped tokens of external agents. Creating one

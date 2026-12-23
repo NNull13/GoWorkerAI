@@ -34,7 +34,7 @@ Follow [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comme
 - Use named returns when the names clarify the contract. Use naked returns only in short, linear functions.
 - Pass dependencies explicitly, add context to errors, and honor cancellation, deadlines, and cleanup.
 - Write comments in English. Use GoDoc for meaningful exported contracts and explain invariants that the code alone cannot convey. Doc comments start with the identifier's name.
-- Group imports in three blocks separated by a blank line: standard library, third-party modules, then this repository (`github.com/NNull13/GoWorkerAI/...`).
+- Group imports in three blocks separated by a blank line: standard library, third-party modules, then this repository (`github.com/NNull13/GoWorkerAI/v2/...`).
 - Name receivers with a short abbreviation of the type, the same in every method (`h *Hub`, `b *ClientBackend`), and keep a type's receivers all pointers or all values.
 - Never shadow an imported package, a builtin (`max`, `len`, `new`), or a wider variable with a local name. Choose a name that says what the value is (`manifestPath`, `scriptBody`).
 - Wrap errors with context using `fmt.Errorf("...: %w", err)`, test them with `errors.Is` and `errors.As` (never `==` or a type assertion), and combine several with `errors.Join`. Error strings are lowercase without trailing punctuation. Exported sentinels are named `ErrX`.

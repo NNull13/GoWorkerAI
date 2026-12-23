@@ -8,7 +8,7 @@ Read [AGENTS.md](../AGENTS.md) for repository rules, Go style, and commit author
 - Install the agent CLI you want to test when testing Codex. The fake adapter needs only Go and Git.
 - Never place credentials in the repository or in example manifests. Manifests do not hold secrets and have no secret references. Provider CLIs keep their own authentication, so sign in with the provider's tool.
 
-The core module path is `github.com/NNull13/GoWorkerAI`. Build the CLI with `go build ./cmd/goworker` from a checkout. The module path also lets independent clients import public packages from this repository.
+The core module path is `github.com/NNull13/GoWorkerAI/v2`. Build the CLI with `go build ./cmd/goworker` from a checkout. The module path also lets independent clients import public packages from this repository.
 
 `client/testdata/contract.golden` lists the exported types, JSON field names and constants of the `client` package, which are the public contract. A change to them fails `go test ./client` until you review it and run `go test ./client -run Contract -update-contract`.
 

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // exitWaitTimeout is the exit code of a wait that ran out of time.

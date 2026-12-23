@@ -4,7 +4,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 // ErrTriggerLimit reports that admitting a new task would exceed a trigger limit.

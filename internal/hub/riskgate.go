@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Bounds of the risk report kept in an approval subject and its event.

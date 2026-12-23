@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
 // AuthState describes the authentication state reported by a provider.

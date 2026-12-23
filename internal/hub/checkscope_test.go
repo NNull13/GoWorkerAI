@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 func TestParseCheckOutput(t *testing.T) {
@@ -98,13 +98,13 @@ func (w scopeTestWorkspace) ChangedPaths(context.Context, string, string, string
 
 func (scopeTestWorkspace) Ensure(_ context.Context, _, root, _, _ string) (string, error) {
 	files := map[string]string{
-		"go.mod":                         "module github.com/NNull13/GoWorkerAI\n\ngo 1.27.0\n\ntoolchain go1.27.5\n",
+		"go.mod":                         "module github.com/NNull13/GoWorkerAI/v2\n\ngo 1.27.0\n\ntoolchain go1.27.5\n",
 		"root_test.go":                   "package root\nimport \"testing\"\nfunc TestRoot(*testing.T) {}\n",
 		"root.go":                        "package root\n",
 		"internal/agents/agents.go":      "package agents\n",
-		"internal/agents/agents_test.go": "package agents_test\nimport (\n\"testing\"\n_ \"github.com/NNull13/GoWorkerAI/helper\"\n)\nfunc TestOne(*testing.T) {}\n",
+		"internal/agents/agents_test.go": "package agents_test\nimport (\n\"testing\"\n_ \"github.com/NNull13/GoWorkerAI/v2/helper\"\n)\nfunc TestOne(*testing.T) {}\n",
 		"helper/helper.go":               "package helper\n",
-		"internal/agents/race_test.go":   "//go:build race\n\npackage agents_test\nimport _ \"github.com/NNull13/GoWorkerAI/racehelper\"\n",
+		"internal/agents/race_test.go":   "//go:build race\n\npackage agents_test\nimport _ \"github.com/NNull13/GoWorkerAI/v2/racehelper\"\n",
 		"racehelper/helper.go":           "package racehelper\n",
 		"internal/hub/hub.go":            "package hub\n",
 	}
@@ -131,8 +131,8 @@ func TestClassifyCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv := []string{"go", "test", "./..."}
-	const agentFail = "--- FAIL: TestOne (0.00s)\nFAIL github.com/NNull13/GoWorkerAI/internal/agents 0.01s\n"
-	const rootFail = "--- FAIL: TestRoot (0.00s)\nFAIL github.com/NNull13/GoWorkerAI 0.01s\n"
+	const agentFail = "--- FAIL: TestOne (0.00s)\nFAIL github.com/NNull13/GoWorkerAI/v2/internal/agents 0.01s\n"
+	const rootFail = "--- FAIL: TestRoot (0.00s)\nFAIL github.com/NNull13/GoWorkerAI/v2 0.01s\n"
 	for _, tc := range []struct {
 		name, output, want string
 		touches, paths     []string
@@ -222,7 +222,7 @@ func TestCheckPackageDirsRaceDependency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failures := []workflows.CheckTestFailure{{Package: "github.com/NNull13/GoWorkerAI/internal/agents", Tests: []string{"TestOne"}}}
+	failures := []workflows.CheckTestFailure{{Package: "github.com/NNull13/GoWorkerAI/v2/internal/agents", Tests: []string{"TestOne"}}}
 	for _, race := range []bool{false, true} {
 		dirs, err := checkPackageDirs(t.Context(), goPath, root, []string{"./internal/agents"}, race, failures)
 		if err != nil || dirs["racehelper"] != race {

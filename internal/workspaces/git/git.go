@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
-	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 var _ workspaces.Workspace = (*Workspace)(nil)

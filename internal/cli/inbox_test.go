@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 const testHash = "0123456789abcdef0123456789abcdef"

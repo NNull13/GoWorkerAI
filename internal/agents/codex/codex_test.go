@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/agents/internal/agenttest"
-	"github.com/NNull13/GoWorkerAI/internal/clitest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/internal/agenttest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/clitest"
 )
 
 //go:embed testdata

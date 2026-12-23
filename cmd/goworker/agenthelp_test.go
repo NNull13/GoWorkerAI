@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/cli"
+	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 )
 
 const (

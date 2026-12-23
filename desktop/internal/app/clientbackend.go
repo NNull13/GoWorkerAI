@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // ClientBackend serves the desktop view from the live daemon.

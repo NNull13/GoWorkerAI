@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // Notice is one operating-system notification about a task.

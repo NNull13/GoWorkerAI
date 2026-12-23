@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/workspaces"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 func write(t *testing.T, dir, name, data string) {

@@ -5,7 +5,7 @@ import (
 	"flag"
 	"io"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // usageReport prints what attempts consumed. The daemon defaults to 7 days

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 func TestVisibleTasksHidesHandledUnlessAll(t *testing.T) {

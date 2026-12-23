@@ -14,8 +14,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/NNull13/GoWorkerAI/internal/skills"
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Load reads the trusted operator manifest at path and returns its

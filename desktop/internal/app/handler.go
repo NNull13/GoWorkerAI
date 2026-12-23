@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // A snapshot holds current state. Event history is served by the feed.

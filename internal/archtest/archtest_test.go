@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const modulePrefix = "github.com/NNull13/GoWorkerAI/"
+const modulePrefix = "github.com/NNull13/GoWorkerAI/v2/"
 
 type packageClass string
 

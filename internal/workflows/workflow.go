@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/skills"
+	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
 )
 
 // IsolationNone runs agents directly in the task workspace.

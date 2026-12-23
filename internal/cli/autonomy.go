@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // autonomyCommand turns the autonomy kill switch on or off.

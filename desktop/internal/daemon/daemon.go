@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 const (

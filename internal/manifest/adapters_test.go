@@ -1,6 +1,6 @@
 package manifest
 
-import "github.com/NNull13/GoWorkerAI/internal/workflows"
+import "github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 
 // Test adapter names. The package itself knows none.
 const (

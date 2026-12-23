@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Adapter names.

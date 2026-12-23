@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/NNull13/GoWorkerAI/client"
-	"github.com/NNull13/GoWorkerAI/internal/agentmcp"
-	"github.com/NNull13/GoWorkerAI/internal/cli"
-	"github.com/NNull13/GoWorkerAI/internal/eval"
+	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agentmcp"
+	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
+	"github.com/NNull13/GoWorkerAI/v2/internal/eval"
 )
 
 // agentHelp is the condensed operating guide. `goworker help --agent` prints it

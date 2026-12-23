@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // Adapter describes an agent adapter the caller can run. The package knows

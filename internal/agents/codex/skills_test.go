@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/internal/agents"
-	"github.com/NNull13/GoWorkerAI/internal/skills"
-	gitworkspace "github.com/NNull13/GoWorkerAI/internal/workspaces/git"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
+	gitworkspace "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
 func testGit(t *testing.T, dir string, args ...string) string {

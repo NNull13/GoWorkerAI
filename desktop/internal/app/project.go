@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/client/repository"
+	"github.com/NNull13/GoWorkerAI/v2/client/repository"
 )
 
 // projectInfo is what the first run proposes for a chosen folder.

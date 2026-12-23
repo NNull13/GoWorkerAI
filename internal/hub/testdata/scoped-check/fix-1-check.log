@@ -9,7 +9,7 @@ CHECK FAILED: go test -race
     --- FAIL: TestProbeArgv/codex (3.01s)
     --- FAIL: TestProbeArgv/claude (3.01s)
 FAIL
-FAIL	github.com/NNull13/GoWorkerAI/internal/agents	72.069s
+FAIL	github.com/NNull13/GoWorkerAI/v2/internal/agents	72.069s
 FAIL
 
 ---

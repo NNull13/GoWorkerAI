@@ -17,8 +17,8 @@ require (
 )
 
 require (
-	github.com/NNull13/GoWorkerAI v0.0.0
+	github.com/NNull13/GoWorkerAI/v2 v2.0.0
 	github.com/wailsapp/wails/v3 v3.1.0
 )
 
-replace github.com/NNull13/GoWorkerAI => ../
+replace github.com/NNull13/GoWorkerAI/v2 => ../

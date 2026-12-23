@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 func int64Ptr(v int64) *int64 { return &v }

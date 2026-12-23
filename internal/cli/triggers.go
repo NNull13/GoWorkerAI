@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 func triggersCommand(ctx context.Context, c *client.Client, args []string) error {

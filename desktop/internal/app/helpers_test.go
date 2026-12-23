@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/client"
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // shortDir returns a short temp directory. Unix socket paths are limited to

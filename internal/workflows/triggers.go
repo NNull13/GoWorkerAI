@@ -3,7 +3,7 @@ package workflows
 import (
 	"maps"
 
-	"github.com/NNull13/GoWorkerAI/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
 )
 
 // Trigger is an admission rule in the active catalog.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
 func TestFromProcess(t *testing.T) {
