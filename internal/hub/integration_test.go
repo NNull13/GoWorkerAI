@@ -2078,10 +2078,10 @@ func TestParallelShutdownJoinsEveryWorker(t *testing.T) {
 	for range 3 {
 		task := receiveParallel(t, closing)
 		ids[task.ID] = true
-		waitForStatus(t, db, task.ID, tasks.Cancelled)
+		waitForStatus(t, db, task.ID, tasks.Interrupted)
 	}
 	if len(ids) != 3 {
-		t.Fatalf("workers cancelled = %v", ids)
+		t.Fatalf("workers interrupted = %v", ids)
 	}
 	select {
 	case err := <-done:

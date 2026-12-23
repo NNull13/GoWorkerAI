@@ -365,6 +365,40 @@ func TestDaemonInterruptsTaskWhenEvidenceExceedsCaptureLimit(t *testing.T) {
 	}
 }
 
+// Stopping the daemon, as a reboot or an upgrade does, must keep the work of a
+// running task and leave it for a person to recover, not cancel it.
+func TestDaemonStopKeepsTheWorkOfARunningTask(t *testing.T) {
+	d := startDaemonTest(t)
+	started := filepath.Join(t.TempDir(), "started")
+	d.check = []string{"/bin/sh", "-c", `echo result > result.txt; [ -f "$0" ] || { touch "$0"; sleep 20; }`, started}
+	d.publish(t, "none", "demo", "Implement the request.")
+	task := d.submit(t, "stop", "stopped halfway")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the check never started")
+		}
+	}
+	d.restart(t)
+
+	stopped := d.awaitTask(t, task.ID, client.TaskInterrupted)
+	if !strings.HasPrefix(stopped.Reason, "daemon stopped") {
+		t.Errorf("reason = %q, want it to say that the daemon stopped", stopped.Reason)
+	}
+	if _, err := os.Stat(filepath.Join(d.state, "workspaces", task.ID, "result.txt")); err != nil {
+		t.Errorf("the work was not kept: %v", err)
+	}
+	var hub client.HubStatus
+	d.call(t, http.MethodGet, "/hub", nil, http.StatusOK, &hub)
+	if hub.Paused || len(hub.Held) != 1 || !slices.Equal(hub.Held[0].Tasks, []string{task.ID}) {
+		t.Errorf("hub = %+v, want only the project held by the task", hub)
+	}
+	d.call(t, http.MethodPost, "/tasks/"+task.ID+"/recovery/retry", nil, http.StatusOK, nil)
+	d.awaitTask(t, "t_0002", client.TaskAwaitingApproval)
+}
+
 func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 	d := startDaemonTest(t)
 	revision := d.publish(t, "none", "demo", "Implement the request.")
