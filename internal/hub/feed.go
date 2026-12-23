@@ -78,7 +78,8 @@ func (f *Feed) signal() {
 	}
 }
 
-// Events returns the next page of the audit feed, waiting for matching events if requested.
+// Events returns the next page of the audit feed, waiting for matching events if
+// requested. A hub that stops ends the wait, so readers do not hold up the daemon.
 func (h *Hub) Events(ctx context.Context, after int64, limit int, wait time.Duration, taskID string) ([]storage.FeedEvent, error) {
 	if taskID != "" {
 		if _, err := h.db.Get(ctx, taskID); err != nil {
@@ -102,6 +103,8 @@ func (h *Hub) Events(ctx context.Context, after int64, limit int, wait time.Dura
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-timer.C:
+			return events, nil
+		case <-h.stopping.Done():
 			return events, nil
 		case <-changed:
 		}

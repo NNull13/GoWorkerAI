@@ -218,6 +218,8 @@ async function watchFeed() {
       }
     } catch (error) {
       connectionStatus(error);
+      // A snapshot tells at once when the daemon is back; the feed answers only with news.
+      refresh = true;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }

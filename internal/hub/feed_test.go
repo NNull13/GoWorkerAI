@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -90,5 +91,30 @@ func TestFeedSignalsOnlyMatchingTask(t *testing.T) {
 	case <-second:
 		t.Fatal("unrelated waiter signaled")
 	default:
+	}
+}
+
+// A window keeps a long read open all the time. It must not hold up a daemon
+// that stops.
+func TestEventsStopWaitingWhenTheHubStops(t *testing.T) {
+	h := New(Deps{Store: openTestStore(t), StateDir: t.TempDir(), Specs: testAdapters()})
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.Events(t.Context(), 0, 10, time.Minute, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("events answered before the stop: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("events kept waiting after the stop")
 	}
 }

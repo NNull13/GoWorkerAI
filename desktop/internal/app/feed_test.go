@@ -2,10 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -51,9 +51,7 @@ func TestFeedResumesAfterDaemonRestart(t *testing.T) {
 	}
 	original := start(handler([]client.Event{{Seq: 1}, {Seq: 2}}))
 	feed := newLiveFeed(daemonClient)
-	// A loaded machine can fail several reads before the new daemon listens;
-	// with the default one second doubling, that used up the deadline.
-	feed.firstRetry = 10 * time.Millisecond
+	feed.retry = 10 * time.Millisecond
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -103,13 +101,29 @@ func TestFeedResumesAfterDaemonRestart(t *testing.T) {
 	}
 }
 
-func TestFeedBackoffIsBounded(t *testing.T) {
-	var delays []time.Duration
-	for delay := time.Second; len(delays) < 7; delay = nextBackoff(delay) {
-		delays = append(delays, delay/time.Second)
+// A window that asks right after the daemon came back must not get the error
+// of the last failed try.
+func TestFeedReadWaitsForTheNextTryAfterAnError(t *testing.T) {
+	feed := newLiveFeed(nil)
+	feed.publish(nil, errors.New("connection refused"))
+	type result struct {
+		page client.EventsPage
+		err  error
 	}
-	if !reflect.DeepEqual(delays, []time.Duration{1, 2, 4, 8, 10, 10, 10}) {
-		t.Fatalf("backoff sequence = %v", delays)
+	results := make(chan result, 1)
+	read := func() {
+		page, err := feed.read(t.Context(), 0)
+		results <- result{page, err}
+	}
+	go read()
+	select {
+	case got := <-results:
+		t.Fatalf("read answered with the old state: %+v", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	feed.publish([]client.Event{{Seq: 1}}, nil)
+	if got := <-results; got.err != nil || got.page.Next != 1 {
+		t.Fatalf("read after the reconnection = %+v", got)
 	}
 }
 

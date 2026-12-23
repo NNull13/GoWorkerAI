@@ -22,21 +22,17 @@ type liveFeed struct {
 	err                     error
 	// observe sees every page the loop reads, before the next read. Set it before run.
 	observe func(context.Context, []client.Event)
-	// firstRetry is the wait after the first failed read; it doubles up to
-	// nextBackoff's bound. Set it before run.
-	firstRetry time.Duration
+	// retry is the wait after a failed read. It stays short, because a try on a
+	// local socket costs nothing and the window shows the daemon as gone until
+	// one works. Set it before run.
+	retry time.Duration
 }
 
 func newLiveFeed(api *client.Client) *liveFeed {
-	return &liveFeed{api: api, changed: make(chan struct{}), firstRetry: time.Second}
-}
-
-func nextBackoff(delay time.Duration) time.Duration {
-	return min(2*delay, 10*time.Second)
+	return &liveFeed{api: api, changed: make(chan struct{}), retry: time.Second}
 }
 
 func (f *liveFeed) run(ctx context.Context) {
-	delay := f.firstRetry
 	var lastSeq int64
 	for ctx.Err() == nil {
 		page, err := f.api.Events(ctx, lastSeq, client.EventsOptions{Wait: feedWait, Limit: feedPageSize})
@@ -48,16 +44,14 @@ func (f *liveFeed) run(ctx context.Context) {
 			if f.observe != nil {
 				f.observe(ctx, page.Events)
 			}
-			delay = f.firstRetry
 			continue
 		}
-		timer := time.NewTimer(delay)
+		timer := time.NewTimer(f.retry)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
-			delay = nextBackoff(delay)
 		}
 	}
 }
@@ -87,7 +81,7 @@ func (f *liveFeed) publish(events []client.Event, err error) int64 {
 func (f *liveFeed) read(parent context.Context, after int64) (client.EventsPage, error) {
 	ctx, cancel := context.WithTimeout(parent, feedWait)
 	defer cancel()
-	for {
+	for waited := false; ; waited = true {
 		f.mu.Lock()
 		if after < f.discardedThrough {
 			// A slow or newly opened view can replay history from the durable feed.
@@ -101,7 +95,8 @@ func (f *liveFeed) read(parent context.Context, after int64) (client.EventsPage,
 		if len(events) > 0 {
 			return client.EventsPage{Events: events, Next: events[len(events)-1].Seq}, nil
 		}
-		if err != nil {
+		// The stored error may be old: report it only if the next try fails too.
+		if err != nil && waited {
 			return client.EventsPage{}, err
 		}
 		select {
