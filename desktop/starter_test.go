@@ -20,12 +20,7 @@ func TestStarterManifestPassesValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(t.TempDir(), "goworker")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/goworker")
-	build.Dir = ".."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v: %s", err, out)
-	}
+	binary := buildGoworker(t)
 
 	const script = `
 const logic = require(process.argv[1]);
@@ -60,4 +55,16 @@ process.stdout.write(JSON.stringify(logic.starterManifest({
 			}
 		})
 	}
+}
+
+// buildGoworker builds the daemon binary so a test can run its manifest validation.
+func buildGoworker(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "goworker")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/goworker")
+	build.Dir = ".."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v: %s", err, out)
+	}
+	return binary
 }

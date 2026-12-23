@@ -1343,7 +1343,7 @@
   }
 
   const stepKnownKeys = new Set([
-    "id", "type", "profile", "member", "prompt", "from", "of",
+    "id", "type", "profile", "role", "member", "prompt", "from", "of",
     "output", "max_fix_attempts", "maxFixAttempts",
     "max_revisions", "maxRevisions", "fresh_session", "freshSession",
   ]);
@@ -1385,6 +1385,8 @@
       const step = { id, type };
 
       if (type === "agent") {
+        const chosen = item.role !== undefined || String(item.profile ?? item.member ?? "").trim() !== "";
+        const role = chosen ? String(item.role ?? "").trim() : String(prev?.role ?? "");
         let profile = "";
         if (item.profile !== undefined) {
           profile = String(item.profile ?? "").trim();
@@ -1394,8 +1396,14 @@
         } else if (typeof prev?.profile === "string") {
           profile = prev.profile;
         }
-        // A role step keeps its role (an unmodeled key) and gets no empty profile.
-        if (profile || !extra.role) step.profile = profile;
+        // A step has a role or a profile, never both. cross_provider only
+        // makes sense with a role, so the daemon refuses it on a profile.
+        if (role) {
+          step.role = role;
+        } else {
+          step.profile = profile;
+          if (extra.cross_provider === true) delete extra.cross_provider;
+        }
 
         const prompt = item.prompt !== undefined ? item.prompt : prev?.prompt;
         if (prompt !== undefined && prompt !== null && String(prompt) !== "") {

@@ -1,0 +1,259 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// editorScript runs the flow editor on the starter team: it builds the editor
+// state of a workflow, applies an edit to it and prints the workflow before
+// and after, the whole edited configuration and the roles the selector offers.
+const editorScript = `
+const fs = require("node:fs");
+const vm = require("node:vm");
+const node = (tag, className, text) => ({
+  tag, className, text, children: [],
+  append(...kids) { this.children.push(...kids); },
+  setAttribute() {},
+});
+const logic = require(process.argv[1]);
+const [logicPath, viewPath, root, workflowName, setup, edit] = process.argv.slice(1);
+const config = logic.starterManifest({
+  root, name: "app", check: logic.checkArgv("go test ./...", null),
+  implementer: "codex", reviewer: "claude", coordinator: "claude",
+});
+new Function("config", setup)(config);
+const refused = [];
+const shown = {
+  set textContent(message) { refused.push(message); },
+  setAttribute() {}, focus() {}, scrollIntoView() {}, classList: { add() {}, remove() {} },
+};
+const fake = {
+  ...shown, querySelectorAll: () => [fake], querySelector: () => shown, append() {},
+};
+const view = vm.createContext({
+  GoWorkerLogic: logic, currentConfig: config,
+  t: (key) => key,
+  tn: (key, params) => key + "|" + params.role + "|" + params.count,
+  element: node,
+  $: () => fake,
+});
+vm.runInContext(fs.readFileSync(viewPath, "utf8"), view);
+const state = view.buildInitialEditorState(workflowName, null, null);
+new Function("state", edit)(state);
+state.projects = ["app"];
+view.state = state;
+view.refused = refused;
+view.published = vm.runInContext("workflowEditorState = state; validateWorkflowFormBeforePublish()", view);
+const edited = logic.applyWorkflowEdit(config, view.editorStateToEditPayload(state));
+process.stdout.write(JSON.stringify({
+  before: config.workflows[workflowName],
+  after: edited.workflows[workflowName],
+  config: edited,
+  options: view.roleOptionsList(config, state.steps[0].role),
+  published: view.published,
+  refused,
+  pills: state.steps.map((s) => view.buildMiniStepPill(s, new Map()).children[1].text),
+  selects: state.steps.map((s) => view.memberSelectValue(s)),
+}));`
+
+type editorResult struct {
+	Before  map[string]any   `json:"before"`
+	After   map[string]any   `json:"after"`
+	Config  json.RawMessage  `json:"config"`
+	Options []map[string]any `json:"options"`
+
+	Published bool     `json:"published"`
+	Refused   []string `json:"refused"`
+	Pills     []string `json:"pills"`
+	Selects   []string `json:"selects"`
+}
+
+func runEditor(t *testing.T, workflow, setup, edit string) editorResult {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	logic, err := filepath.Abs("frontend/logic.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := filepath.Abs("frontend/app/views/workflows.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), node, "-e", editorScript, logic, view, t.TempDir(), workflow, setup, edit).Output()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		t.Fatalf("node: %v: %s", err, exitErr.Stderr)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	var got editorResult
+	if err = json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decode editor output: %v: %s", err, out)
+	}
+	return got
+}
+
+// step returns the step with the given ID of a decoded workflow.
+func step(t *testing.T, workflow map[string]any, id string) map[string]any {
+	t.Helper()
+	steps, _ := workflow["steps"].([]any)
+	for _, raw := range steps {
+		if s, ok := raw.(map[string]any); ok && s["id"] == id {
+			return s
+		}
+	}
+	t.Fatalf("workflow has no step %q", id)
+	return nil
+}
+
+func TestFlowEditorSavesRoleSteps(t *testing.T) {
+	t.Parallel()
+	binary := buildGoworker(t)
+	tests := []struct {
+		name, workflow, setup, edit string
+		want                        func(t *testing.T, wf map[string]any)
+		validate                    bool
+		wantInvalid                 string
+		wantRoles                   []map[string]any
+		wantRefused                 string
+		wantPills                   []string
+		wantSelects                 []string
+	}{
+		{name: "implement saved without changes", workflow: "implement", validate: true},
+		{name: "big-goal saved without changes", workflow: "big-goal", validate: true},
+		{
+			name: "role to member", workflow: "implement", edit: `state.steps[0].role = ""; state.steps[0].profile = "implementer";`, validate: true,
+			want: func(t *testing.T, wf map[string]any) {
+				s := step(t, wf, "implement")
+				delete(s, "role")
+				s["profile"] = "implementer"
+			},
+		},
+		{
+			name: "role to member drops cross_provider", workflow: "implement", validate: true,
+			setup: `config.workflows.implement.steps[1].cross_provider = true;`,
+			edit:  `state.steps[1].role = ""; state.steps[1].profile = "reviewer";`,
+			want: func(t *testing.T, wf map[string]any) {
+				s := step(t, wf, "review")
+				delete(s, "role")
+				delete(s, "cross_provider")
+				s["profile"] = "reviewer"
+			},
+		},
+		{
+			name: "member to role", workflow: "implement", validate: true,
+			setup: `Object.assign(config.workflows.implement.steps[0], {profile: "implementer"}); delete config.workflows.implement.steps[0].role;`,
+			edit:  `state.steps[0].profile = ""; state.steps[0].role = "Implementer";`,
+			want: func(t *testing.T, wf map[string]any) {
+				s := step(t, wf, "implement")
+				delete(s, "profile")
+				s["role"] = "Implementer"
+			},
+		},
+		{
+			name: "role nobody has", workflow: "implement", edit: `state.steps[0].role = "Ghost";`,
+			wantInvalid: `unknown team role "Ghost"`,
+			want: func(t *testing.T, wf map[string]any) {
+				step(t, wf, "implement")["role"] = "Ghost"
+			},
+			wantRefused: "workflows.step.role_nobody",
+			wantRoles: []map[string]any{
+				{"value": "Coordinator", "label": "workflows.step.role_option|Coordinator|1"},
+				{"value": "Implementer", "label": "workflows.step.role_option|Implementer|1"},
+				{"value": "Reviewer", "label": "workflows.step.role_option|Reviewer|1"},
+				{"value": "Ghost", "label": "Ghost"},
+			},
+		},
+		{
+			name: "step with neither role nor profile", workflow: "implement", edit: `state.steps[0].role = ""; state.steps[0].profile = "";`,
+			wantRefused: "workflows.step.member_required", wantSelects: []string{"", "role:Reviewer", ""},
+			want: func(t *testing.T, wf map[string]any) {
+				s := step(t, wf, "implement")
+				delete(s, "role")
+				s["profile"] = ""
+			},
+		},
+		{
+			name: "payload with no role and an empty profile keeps the role", workflow: "implement",
+			edit:        `delete state.steps[0].role; state.steps[0].profile = "";`,
+			wantRefused: "workflows.step.member_required",
+		},
+		{
+			name: "pill shows the role name", workflow: "implement",
+			wantPills: []string{"workflows.step.kind.agent · Implementer", "workflows.step.kind.agent · Reviewer", "workflows.step.kind.approval"}, wantSelects: []string{"role:Implementer", "role:Reviewer", ""},
+		},
+		{
+			name: "pill shows the profile of a member", workflow: "implement", edit: `state.steps[0].role = ""; state.steps[0].profile = "implementer";`,
+			want: func(t *testing.T, wf map[string]any) {
+				s := step(t, wf, "implement")
+				delete(s, "role")
+				s["profile"] = "implementer"
+			},
+			wantPills: []string{"workflows.step.kind.agent · implementer", "workflows.step.kind.agent · Reviewer", "workflows.step.kind.approval"}, wantSelects: []string{"profile:implementer", "role:Reviewer", ""},
+		},
+		{
+			name: "unrelated edit keeps rework, revise, judge and output", workflow: "implement", edit: `state.steps[1].prompt = "Look again.";`,
+			want: func(t *testing.T, wf map[string]any) {
+				step(t, wf, "review")["prompt"] = "Look again."
+			},
+		},
+		{
+			name: "unrelated edit keeps wake", workflow: "big-goal", edit: `state.steps[0].prompt = "Be brief.";`,
+			want: func(t *testing.T, wf map[string]any) {
+				step(t, wf, "coordinate")["prompt"] = "Be brief."
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := runEditor(t, tt.workflow, tt.setup, tt.edit)
+			want := got.Before
+			if tt.want != nil {
+				tt.want(t, want)
+			}
+			if !reflect.DeepEqual(got.After, want) {
+				t.Errorf("saved workflow\n got: %v\nwant: %v", got.After, want)
+			}
+			if tt.wantRoles != nil && !reflect.DeepEqual(got.Options, tt.wantRoles) {
+				t.Errorf("role options = %v, want %v", got.Options, tt.wantRoles)
+			}
+			if tt.wantPills != nil && !reflect.DeepEqual(got.Pills, tt.wantPills) {
+				t.Errorf("pills = %v, want %v", got.Pills, tt.wantPills)
+			}
+			if tt.wantSelects != nil && !reflect.DeepEqual(got.Selects, tt.wantSelects) {
+				t.Errorf("selector values = %v, want %v", got.Selects, tt.wantSelects)
+			}
+			switch {
+			case tt.wantRefused == "" && !got.Published:
+				t.Errorf("publish was refused: %v", got.Refused)
+			case tt.wantRefused != "" && (got.Published || len(got.Refused) != 1 || got.Refused[0] != tt.wantRefused):
+				t.Errorf("publish = %v, refused %v, want it refused with %q", got.Published, got.Refused, tt.wantRefused)
+			}
+			if !tt.validate && tt.wantInvalid == "" {
+				return
+			}
+			manifestPath := filepath.Join(t.TempDir(), "goworker.yaml")
+			if err := os.WriteFile(manifestPath, got.Config, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.CommandContext(t.Context(), binary, "config", "validate", manifestPath).CombinedOutput()
+			switch {
+			case tt.wantInvalid != "" && (err == nil || !strings.Contains(string(out), tt.wantInvalid)):
+				t.Errorf("config validate = %v: %s, want it to refuse %q", err, out, tt.wantInvalid)
+			case tt.wantInvalid == "" && (err != nil || strings.Contains(string(out), "warning")):
+				t.Errorf("config validate: %v: %s", err, out)
+			}
+		})
+	}
+}

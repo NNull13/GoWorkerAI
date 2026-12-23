@@ -78,6 +78,27 @@ function profileOptionsList(config, currentProfile) {
   return out;
 }
 
+// teamRoleCounts maps each role that a team member has to how many do.
+function teamRoleCounts(config) {
+  const counts = new Map();
+  for (const member of Object.values(config?.team ?? {})) {
+    if (member?.role) counts.set(member.role, (counts.get(member.role) ?? 0) + 1);
+  }
+  return counts;
+}
+
+// roleOptionsList lists the roles of the team with their member count. A
+// current role that nobody has stays in the list so the step can show it.
+function roleOptionsList(config, currentRole) {
+  const counts = teamRoleCounts(config);
+  const out = [...counts.keys()].sort((a, b) => a.localeCompare(b)).map((role) => ({
+    value: role,
+    label: tn("workflows.step.role_option", { role, count: counts.get(role) }),
+  }));
+  if (currentRole && !counts.has(currentRole)) out.push({ value: currentRole, label: currentRole });
+  return out;
+}
+
 function stepKindLabel(type) {
   if (type === "agent") return t("workflows.step.kind.agent");
   if (type === "check") return t("workflows.step.kind.check");
@@ -92,14 +113,22 @@ function stepKindGlyph(type) {
   return "•";
 }
 
+// memberSelectValue is the option of the step's selector that is selected;
+// a step with neither role nor profile selects the placeholder (value "").
+function memberSelectValue(step) {
+  if (step.role) return `role:${step.role}`;
+  if (step.profile) return `profile:${step.profile}`;
+  return "";
+}
+
 function buildMiniStepPill(step, displayMap) {
   const type = ["agent", "check", "approval"].includes(step?.type) ? step.type : "agent";
   const pill = element("span", `mini-step mini-step-${type}`);
   const glyph = element("span", "mini-step-glyph", stepKindGlyph(type));
   glyph.setAttribute("aria-hidden", "true");
   let text = stepKindLabel(type);
-  if (type === "agent" && step?.profile) {
-    const shortName = displayMap.get(step.profile)?.shortLabel ?? step.profile;
+  if (type === "agent" && (step?.profile || step?.role)) {
+    const shortName = step.profile ? (displayMap.get(step.profile)?.shortLabel ?? step.profile) : step.role;
     text = `${text} · ${shortName}`;
   }
   pill.append(glyph, element("span", "mini-step-text", text));
@@ -241,6 +270,8 @@ function stepToEditorStep(step) {
     id: step?.id || "",
     type,
     profile: step?.profile || "",
+    role: step?.role || "",
+    crossProvider: step?.cross_provider === true,
     prompt: step?.prompt ?? "",
     from: Array.isArray(step?.from) ? [...step.from] : [],
     of: Array.isArray(step?.of) ? [...step.of] : [],
@@ -632,21 +663,45 @@ function renderEditorSteps() {
       const memberField = element("label", "form-field");
       memberField.append(element("span", "", t("workflows.step.member_label")));
       const memberSelect = element("select", "step-profile-select");
-      const optionsList = profileOptionsList(currentConfig, stepObj.profile);
-      if (!stepObj.profile || optionsList.length === 0) {
+      const roleOptions = roleOptionsList(currentConfig, stepObj.role);
+      const memberOptions = profileOptionsList(currentConfig, stepObj.profile);
+      if ((!stepObj.profile && !stepObj.role) || (roleOptions.length === 0 && memberOptions.length === 0)) {
         memberSelect.append(option("", t("workflows.step.member_choose")));
       }
-      for (const opt of optionsList) {
-        memberSelect.append(option(opt.value, opt.label));
-      }
-      memberSelect.value = stepObj.profile;
-      memberSelect.addEventListener("change", () => {
-        stepObj.profile = memberSelect.value;
-      });
+      const roleGroup = element("optgroup");
+      roleGroup.label = t("workflows.step.group_roles");
+      for (const opt of roleOptions) roleGroup.append(option(`role:${opt.value}`, opt.label));
+      const memberGroup = element("optgroup");
+      memberGroup.label = t("workflows.step.group_members");
+      for (const opt of memberOptions) memberGroup.append(option(`profile:${opt.value}`, opt.label));
+      memberSelect.append(...[roleGroup, memberGroup].filter((group) => group.children.length > 0));
+      memberSelect.value = memberSelectValue(stepObj);
       const profileErr = element("p", "field-error dynamic-field-error step-error-profile");
       profileErr.setAttribute("role", "alert");
       profileErr.hidden = true;
-      memberField.append(memberSelect, profileErr);
+      const crossHint = element("small", "subsection-hint step-hint-cross-provider", t("workflows.step.cross_provider_dropped"));
+      crossHint.id = `step-cross-hint-${stepObj.uid}`;
+      crossHint.setAttribute("aria-live", "polite");
+      const showCrossHint = () => {
+        crossHint.hidden = !(stepObj.crossProvider && !stepObj.role);
+        if (crossHint.hidden) memberSelect.removeAttribute("aria-describedby");
+        else memberSelect.setAttribute("aria-describedby", crossHint.id);
+      };
+      showCrossHint();
+      if (stepObj.role && !teamRoleCounts(currentConfig).has(stepObj.role)) {
+        profileErr.hidden = false;
+        profileErr.textContent = t("workflows.step.role_nobody", { role: stepObj.role });
+        memberSelect.setAttribute("aria-invalid", "true");
+      }
+      memberSelect.addEventListener("change", () => {
+        const [kind, ...name] = memberSelect.value.split(":");
+        stepObj.role = kind === "role" ? name.join(":") : "";
+        stepObj.profile = kind === "profile" ? name.join(":") : "";
+        profileErr.hidden = true;
+        memberSelect.removeAttribute("aria-invalid");
+        showCrossHint();
+      });
+      memberField.append(memberSelect, crossHint, profileErr);
 
       const promptField = element("label", "form-field");
       promptField.append(element("span", "", t("workflows.step.prompt_label")));
@@ -881,6 +936,8 @@ function appendNewStep(type) {
     id,
     type,
     profile: type === "agent" ? defaultProfile : "",
+    role: "",
+    crossProvider: false,
     prompt: "",
     from: [],
     of: defaultReviewOf,
@@ -950,6 +1007,7 @@ function editorStateToEditPayload(state, forPreview = false) {
       id: s.id,
       type: "agent",
       profile: s.profile,
+      role: s.role,
       prompt: s.prompt,
       from: [...s.from],
       output: validOutputFields.length > 0
@@ -1151,8 +1209,12 @@ function validateWorkflowFormBeforePublish() {
   for (let i = 0; i < workflowEditorState.steps.length; i++) {
     const step = workflowEditorState.steps[i];
     if (step.type === "agent") {
-      if (!step.profile) {
+      if (!step.profile && !step.role) {
         showStepCardError(i, "profile", t("workflows.step.member_required"));
+        return false;
+      }
+      if (step.role && !teamRoleCounts(currentConfig).has(step.role)) {
+        showStepCardError(i, "profile", t("workflows.step.role_nobody", { role: step.role }));
         return false;
       }
       const seenOut = new Set();

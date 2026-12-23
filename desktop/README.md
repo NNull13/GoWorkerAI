@@ -127,7 +127,7 @@ The **Workflows** tab (**Flujos** in Spanish) lists active workflows as cards wi
 
 Starting a new workflow opens a template picker with **Fix a problem**, **Write tests**, **Code review only** (preferring a read-only member or profile), and **Blank**, pre-selecting the first available project and team member/profile. The visual builder drawer edits projects, task inputs (`Text`, `Choice`, `Yes / No`, `Number`, with `max_bytes` under **Advanced**), and an ordered list of step cards with **↑**, **↓**, and **Remove**:
 
-- **Agent** — team member or profile selector and step instructions, plus **Advanced** controls for `from` context steps, typed `output` fields, `max_fix_attempts`, and `fresh_session`.
+- **Agent** — selector with two groups, the team's roles (each with how many members have it) and specific members or profiles, and step instructions. A step has a role or a member, never both: choosing one removes the other. A role that no member has stays selectable as the current value and is flagged. Moving a step from a role to a member also removes its cross-provider review setting, which only works with a role, and a hint says so. Pills in the workflow list show the role name when the step has no profile. Step settings the editor does not show (`rework`, `revise`, `judge`, `wake`, `check`) are kept when you save. **Advanced** has controls for `from` context steps, typed `output` fields, `max_fix_attempts`, and `fresh_session`.
 - **Check** — runs the selected project's configured check command.
 - **Your review** — selects which earlier steps are reviewed (defaulting to all earlier agent steps when added), plus **Advanced** `max_revisions`.
 
