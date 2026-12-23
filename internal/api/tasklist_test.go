@@ -111,7 +111,7 @@ func TestListTasksPagesWithClippedInputsAndFullDetail(t *testing.T) {
 	get := func(path string, out any) int {
 		t.Helper()
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		handler.ServeHTTP(w, operatorRequest(http.MethodGet, path, nil))
 		if w.Code == http.StatusOK {
 			if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
 				t.Fatalf("GET %s: %v %s", path, err, w.Body)

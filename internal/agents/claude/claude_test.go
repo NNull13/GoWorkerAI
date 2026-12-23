@@ -94,6 +94,8 @@ func TestArgv(t *testing.T) {
 			"--allowedTools Read,Grep,Glob,Edit,Write,Bash --disallowedTools NotebookEdit,WebFetch,WebSearch " + sandbox + `}}` + tail},
 		{"edit_and_run with network", agents.Step{Prompt: "p", Access: "edit_and_run", Network: true},
 			"--allowedTools Read,Grep,Glob,Edit,Write,Bash,WebFetch,WebSearch --disallowedTools NotebookEdit " + sandbox + `,"network":{"allowedDomains":["*"]}}}` + tail},
+		{"edit_and_run with private paths", agents.Step{Prompt: "p", Access: "edit_and_run", DenyRead: []string{"/s/operator.token", "/s/a b"}, AllowRead: []string{"/s/a b/t_1"}},
+			sandbox + `,"filesystem":{"denyRead":["/s/operator.token","/s/a b"],"allowRead":["/s/a b/t_1"]}}}` + tail},
 		{"unknown access", agents.Step{Prompt: "p", Access: "workspace"}, ""},
 		{"bypass name", agents.Step{Prompt: "p", Access: "bypassPermissions"}, ""},
 	}

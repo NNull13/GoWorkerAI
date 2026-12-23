@@ -58,7 +58,7 @@ func TestEventsLongPollWakesAfterCommit(t *testing.T) {
 	go func() {
 		response := httptest.NewRecorder()
 		url := fmt.Sprintf("/events?after=%d&wait=5s&task=%s", initial.Next, task.ID)
-		handler.ServeHTTP(response, httptest.NewRequestWithContext(ctx, http.MethodGet, url, nil))
+		handler.ServeHTTP(response, operatorRequest(http.MethodGet, url, nil).WithContext(ctx))
 		done <- completed{response, time.Now()}
 	}()
 	emptyRead := func() {
@@ -105,7 +105,7 @@ func TestEventsQueryValidationAndTimeout(t *testing.T) {
 	} {
 		handler := NewHandler(nil, nil, testOperatorToken)
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/events?"+query, http.NoBody))
+		handler.ServeHTTP(response, operatorRequest(http.MethodGet, "/events?"+query, nil))
 		if response.Code != http.StatusBadRequest {
 			t.Errorf("query %q returned %d: %s", query, response.Code, response.Body.String())
 		}
@@ -121,7 +121,7 @@ func TestEventsQueryValidationAndTimeout(t *testing.T) {
 		t.Fatalf("timeout page = %+v", page)
 	}
 	missing := httptest.NewRecorder()
-	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/events?task=missing", http.NoBody))
+	handler.ServeHTTP(missing, operatorRequest(http.MethodGet, "/events?task=missing", nil))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing task response = %d: %s", missing.Code, missing.Body.String())
 	}
@@ -152,7 +152,7 @@ func TestHubStatusJSONShape(t *testing.T) {
 	db := openFeedStore(t)
 	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hub", http.NoBody))
+	handler.ServeHTTP(rec, operatorRequest(http.MethodGet, "/hub", nil))
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
@@ -227,7 +227,7 @@ func openFeedStore(t *testing.T) *sqlite.Store {
 func getFeedJSON[T any](t *testing.T, handler http.Handler, url string) T {
 	t.Helper()
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil))
+	handler.ServeHTTP(response, operatorRequest(http.MethodGet, url, nil).WithContext(t.Context()))
 	return decodeFeedJSON[T](t, response)
 }
 

@@ -29,7 +29,7 @@ func (c *Client) Events(ctx context.Context, after int64, opts EventsOptions) (E
 	if opts.Wait > 0 {
 		httpClient.Timeout = max(httpClient.Timeout, min(opts.Wait, MaxEventWait)+5*time.Second)
 	}
-	return call[EventsPage](ctx, &Client{http: &httpClient}, http.MethodGet, "/events?"+query.Encode(), nil, 0)
+	return call[EventsPage](ctx, &Client{http: &httpClient, tokenPath: c.tokenPath}, http.MethodGet, "/events?"+query.Encode(), nil, 0)
 }
 
 // Hub returns the daemon's current dispatch state.

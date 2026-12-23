@@ -13,9 +13,9 @@ DAEMON
     goworker service install
   No daemon: commands exit 5.
   Operator token: each daemon start writes a new token to operator.token in the state
-  directory (mode 0600). The CLI and the MCP server read it on every request that
-  changes state; reads need none. Missing or stale token: exit 6. Never copy it into
-  a prompt, a log, or an agent's environment.
+  directory (mode 0600). The CLI and the MCP server read it on every request.
+  Missing or stale token: exit 6. Never copy it into a prompt, a log, or an agent's
+  environment.
   An external agent gets its own token instead. A person runs goworker token create
   NAME and sets GOWORKER_OPERATOR_TOKEN_FILE to the path it prints. Check yours with:
     goworker whoami

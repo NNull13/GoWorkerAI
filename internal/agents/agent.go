@@ -76,6 +76,8 @@ type Step struct {
 	Model          string            // optional provider model name
 	Access         string            // workflows.Access* level; empty means workflows.AccessReadOnly
 	Network        bool              // whether the agent's own tools and commands may use the network
+	DenyRead       []string          // absolute paths the agent's commands must not read, where its sandbox can enforce it
+	AllowRead      []string          // paths below DenyRead that they may read
 	LogPath        string            // optional raw log, created exclusively with mode 0600 and capped
 	Timeout        time.Duration     // zero means the adapter default (30 minutes)
 	MaxTurns       int               // zero means no explicit turn limit

@@ -8,7 +8,7 @@ One daemon per state directory owns the queue, the workspaces, and a SQLite log.
 
 - **State directory.** `--state-dir DIR` (before the command), else `GOWORKER_STATE_DIR`, else `goworker` in your user config directory. Use a short absolute path: it holds the socket `hub.sock`.
 - **Start.** `goworker serve` runs in the foreground and holds an exclusive lock on the directory. `goworker service install` runs it as a user service. Without a running daemon, commands exit 5.
-- **Operator token.** At every start the daemon writes a new token to `operator.token` in the state directory (mode 0600). The CLI and `goworker mcp` read it on each request that changes state, so you never copy it. Reads need none. A missing or stale token exits 6. Never put the token in a prompt, a log, or an agent's environment.
+- **Operator token.** At every start the daemon writes a new token to `operator.token` in the state directory (mode 0600). The CLI and `goworker mcp` read it on each request, so you never copy it. A missing or stale token exits 6. Never put the token in a prompt, a log, or an agent's environment.
 - **Token for an external agent.** `goworker token create NAME` prints the path of a file with a token that cannot decide for you. Start the agent with `GOWORKER_OPERATOR_TOKEN_FILE` set to that path; `goworker whoami` shows what it is. See [Scoped tokens](SECURITY.md#scoped-tokens).
 
 ## The loop

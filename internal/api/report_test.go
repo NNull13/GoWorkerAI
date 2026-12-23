@@ -31,7 +31,7 @@ func TestReportRoute(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 	missing := httptest.NewRecorder()
-	handler.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/tasks/t_9999/report", http.NoBody))
+	handler.ServeHTTP(missing, operatorRequest(http.MethodGet, "/tasks/t_9999/report", nil))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing task = %d: %s", missing.Code, missing.Body.String())
 	}

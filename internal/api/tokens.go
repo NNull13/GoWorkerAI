@@ -39,21 +39,15 @@ func callerOf(r *http.Request) caller {
 	return c
 }
 
-// requireOperator wraps an operator handler. Reads pass without credentials.
-// Every other method needs a credential that has scope; a route registered
-// without one needs client.ScopeAll. Credentials that are not a live operator
-// or scoped token are refused on every route, so an agent token never reaches
-// an operator handler, not even a read. The handler's context names the actor
-// for the audit events it causes.
+// requireOperator wraps an operator handler. Every request, reads included,
+// needs a credential that has scope; a route registered without one needs
+// client.ScopeAll. Agents know the socket's path, so a read without credentials
+// would show them every task. Their own tokens are refused on every operator
+// route. The handler's context names the actor for the audit events it causes.
 func (s *server) requireOperator(scope string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		read := r.Method == http.MethodGet || r.Method == http.MethodHead
 		headers := r.Header.Values("Authorization")
 		if len(headers) == 0 {
-			if read {
-				next(w, r)
-				return
-			}
 			tokenRequired(w)
 			return
 		}
@@ -63,14 +57,14 @@ func (s *server) requireOperator(scope string, next http.HandlerFunc) http.Handl
 		}
 		ctx := context.WithValue(tasks.WithActor(r.Context(), who.Actor), callerKey{}, who)
 		r = r.WithContext(ctx)
-		if read || allow(w, r, scope) {
+		if allow(w, r, scope) {
 			next(w, r)
 		}
 	}
 }
 
 func tokenRequired(w http.ResponseWriter) {
-	problem(w, http.StatusUnauthorized, "OPERATOR_TOKEN_REQUIRED", errors.New("this action needs an operator token and the request has none"))
+	problem(w, http.StatusUnauthorized, "OPERATOR_TOKEN_REQUIRED", errors.New("this request needs an operator token and has none"))
 }
 
 // authenticate resolves the credentials of an operator request, or answers it
@@ -118,10 +112,6 @@ func personRequired(w http.ResponseWriter, err error) {
 
 func (s *server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 	who := callerOf(r)
-	if who.Kind == "" {
-		tokenRequired(w)
-		return
-	}
 	respond(w, client.Identity{Actor: client.Actor(who.Actor), Scope: who.scope, ExpiresAt: who.expires}, nil)
 }
 

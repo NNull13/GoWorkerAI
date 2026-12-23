@@ -63,7 +63,7 @@ type Token struct {
 
 // WhoAmI returns the actor and scope of the credential the client sends.
 func (c *Client) WhoAmI(ctx context.Context) (Identity, error) {
-	return call[Identity](ctx, c, http.MethodGet, whoAmIPath, nil, 0)
+	return call[Identity](ctx, c, http.MethodGet, "/whoami", nil, 0)
 }
 
 // CreateToken creates a scoped token for an agent. The daemon writes its

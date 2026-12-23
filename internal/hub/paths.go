@@ -3,10 +3,13 @@ package hub
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
 // relState converts an absolute path inside the hub's state directory into a
@@ -63,4 +66,31 @@ func (h *Hub) absState(rel string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, filepath.FromSlash(cleaned)), nil
+}
+
+// privatePaths returns the parts of the state directory that the agents of a
+// task must not read: the operator's credentials, the database, and the
+// artifacts of every task except its own.
+func (h *Hub) privatePaths(taskID string) (deny, allow []string, err error) {
+	// A sandbox compares real paths.
+	state, err := filepath.EvalSymlinks(h.stateDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if state, err = filepath.Abs(state); err != nil {
+		return nil, nil, err
+	}
+	entries, err := os.ReadDir(state)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range entries {
+		// The database has companions, such as its log and its backups.
+		if name := entry.Name(); strings.HasPrefix(name, "state.sqlite") {
+			deny = append(deny, filepath.Join(state, name))
+		}
+	}
+	artifacts := filepath.Join(state, "artifacts")
+	deny = append(deny, client.OperatorTokenPath(state), filepath.Join(state, "tokens"), artifacts)
+	return deny, []string{filepath.Join(artifacts, taskID)}, nil
 }

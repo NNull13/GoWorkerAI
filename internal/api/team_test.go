@@ -128,7 +128,7 @@ workflows:
 	}
 
 	// Operator route: GET /team returns members sorted by name without MCP env/args.
-	req := httptest.NewRequest(http.MethodGet, "/team", http.NoBody)
+	req := operatorRequest(http.MethodGet, "/team", nil)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -201,7 +201,7 @@ workflows:
 
 	// The role step holds a place on its member while it runs.
 	w = httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/team", http.NoBody))
+	handler.ServeHTTP(w, operatorRequest(http.MethodGet, "/team", nil))
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ workflows:
 	token := string(rawToken)
 
 	// Agent bearer token is rejected on operator /team.
-	opReq := httptest.NewRequest(http.MethodGet, "/team", http.NoBody)
+	opReq := operatorRequest(http.MethodGet, "/team", nil)
 	opReq.Header.Set("Authorization", "Bearer "+token)
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, opReq)

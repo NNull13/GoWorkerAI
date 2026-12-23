@@ -272,7 +272,7 @@ func TestInvalidResponse(t *testing.T) {
 	})
 }
 
-func TestOperatorTokenAuthorizesMutations(t *testing.T) {
+func TestOperatorTokenGoesWithEveryRequest(t *testing.T) {
 	socket := socketPath(t)
 	tokenPath := client.OperatorTokenPath(filepath.Dir(socket))
 	seen := make(chan string, 1)
@@ -280,7 +280,7 @@ func TestOperatorTokenAuthorizesMutations(t *testing.T) {
 		seen <- r.Method + " " + r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, `{"tasks":[]}`)
+			_, _ = io.WriteString(w, `{"tasks":[],"events":[]}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"accepted":true}`)
@@ -302,7 +302,12 @@ func TestOperatorTokenAuthorizesMutations(t *testing.T) {
 	if _, err := c.ListTasks(t.Context(), client.ListTasksOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	expect("GET ")
+	expect("GET Bearer operator-secret")
+	// Waiting for events uses a client of its own with a longer timeout.
+	if _, err := c.Events(t.Context(), 0, client.EventsOptions{Wait: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	expect("GET Bearer operator-secret")
 	if _, err := c.CancelTask(t.Context(), "t_1"); err != nil {
 		t.Fatal(err)
 	}

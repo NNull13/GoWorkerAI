@@ -62,31 +62,30 @@ func TestUsageDaysQuery(t *testing.T) {
 		}
 	}
 	response := httptest.NewRecorder()
-	NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/usage?days=0", http.NoBody))
+	NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, operatorRequest(http.MethodGet, "/usage?days=0", nil))
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_REQUEST") {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
 }
 
-// operatorMutations lists every operator route that changes state.
-var operatorMutations = func() (routes []struct{ method, path string }) {
+// operatorPaths lists every operator route.
+var operatorPaths = func() (routes []struct{ method, path string }) {
 	fill := strings.NewReplacer("{id}", "id", "{name}", "id", "{action}", "retry")
 	for _, route := range (&server{}).operatorRoutes() {
-		if method, path, _ := strings.Cut(route.pattern, " "); method != http.MethodGet {
-			routes = append(routes, struct{ method, path string }{method, fill.Replace(path)})
-		}
+		method, path, _ := strings.Cut(route.pattern, " ")
+		routes = append(routes, struct{ method, path string }{method, fill.Replace(path)})
 	}
 	return routes
 }()
 
-func TestOperatorMutationsRequireOperatorToken(t *testing.T) {
+func TestOperatorRoutesRequireOperatorToken(t *testing.T) {
 	db, err := sqlite.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
-	for _, route := range operatorMutations {
+	for _, route := range operatorPaths {
 		for _, tc := range []struct {
 			name    string
 			headers []string
@@ -137,28 +136,9 @@ func TestEmptyOperatorTokenRefusesMutations(t *testing.T) {
 	}
 }
 
-func TestOperatorReadsStayOpen(t *testing.T) {
-	handler := NewHandler(nil, nil, testOperatorToken)
-	for _, r := range []*http.Request{
-		httptest.NewRequest(http.MethodGet, "/usage?days=0", http.NoBody),
-		operatorRequest(http.MethodGet, "/usage?days=0", nil),
-	} {
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"INVALID_REQUEST"`) {
-			t.Fatalf("response = %d %s", w.Code, w.Body.String())
-		}
-	}
-}
-
 func TestOperatorRoutesRejectForeignBearer(t *testing.T) {
-	routes := []struct{ method, path string }{
-		{"GET", "/config"}, {"GET", "/events"}, {"GET", "/hub"}, {"GET", "/tasks"},
-		{"GET", "/tasks/id"}, {"GET", "/tasks/id/events"}, {"GET", "/tasks/id/report"}, {"GET", "/tasks/id/logs"}, {"GET", "/approvals"},
-		{"GET", "/approvals/id"}, {"GET", "/usage"}, {"GET", "/triggers"},
-	}
 	handler := NewHandler(nil, nil, testOperatorToken)
-	for _, route := range append(routes, operatorMutations...) {
+	for _, route := range operatorPaths {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			r := httptest.NewRequest(route.method, route.path, http.NoBody)
 			r.Header.Set("Authorization", "Bearer token")
@@ -206,7 +186,7 @@ func TestOperatorGuardFollowsTheMatchedRoute(t *testing.T) {
 		}
 	}
 	for _, target := range []string{"/agent/v1/../approvals", "/agent/v1/x/../../tasks"} {
-		r := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+		r := operatorRequest(http.MethodGet, target, nil)
 		r.Header.Set("Authorization", "Bearer token")
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

@@ -240,7 +240,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	operator := func(path string) client.Task {
 		t.Helper()
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		handler.ServeHTTP(w, operatorRequest(http.MethodGet, path, nil))
 		var task client.Task
 		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &task) != nil {
 			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body.String())

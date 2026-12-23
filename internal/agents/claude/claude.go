@@ -218,7 +218,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	case s.Model != "" && !ValidModel(s.Model):
 		return nil, fmt.Errorf("claude: invalid model %q", s.Model)
 	}
-	flags, err := Flags(s.Access, s.Network)
+	flags, err := policyFlags(s.Access, s.Network, s.DenyRead, s.AllowRead)
 	if err != nil {
 		return nil, err
 	}
@@ -308,6 +308,11 @@ var supportedPolicies = []workflows.Policy{
 // and network pair, or an error if it cannot enforce the pair. No pair
 // reaches bypassPermissions.
 func Flags(access string, network bool) ([]string, error) {
+	return policyFlags(access, network, nil, nil)
+}
+
+// policyFlags is Flags with the paths that commands must not read.
+func policyFlags(access string, network bool, denyRead, allowRead []string) ([]string, error) {
 	policy := workflows.Policy{Access: cmp.Or(access, workflows.AccessReadOnly), Network: network}
 	if !slices.Contains(supportedPolicies, policy) {
 		return nil, fmt.Errorf("claude: unsupported access %q with network %t", policy.Access, policy.Network)
@@ -320,7 +325,11 @@ func Flags(access string, network bool) ([]string, error) {
 		"--disallowedTools", strings.Join(disallowedTools(allowed), ","),
 	}
 	if policy.Access == workflows.AccessEditAndRun {
-		flags = append(flags, "--settings", sandboxSettings(policy.Network))
+		settings, err := sandboxSettings(policy.Network, denyRead, allowRead)
+		if err != nil {
+			return nil, err
+		}
+		flags = append(flags, "--settings", settings)
 	}
 	return flags, nil
 }
@@ -360,13 +369,34 @@ func disallowedTools(allowed []string) []string {
 
 // sandboxSettings turns on Claude Code's command sandbox: Bash writes only
 // inside the workspace, never runs outside the sandbox, and reaches the
-// network only when allowed. The run fails if the sandbox cannot start.
-func sandboxSettings(network bool) string {
-	s := `{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true`
-	if network {
-		s += `,"network":{"allowedDomains":["*"]}`
+// network only when allowed. It reads what the user can, except the paths in
+// denyRead that no path in allowRead covers. The run fails if the sandbox
+// cannot start.
+func sandboxSettings(network bool, denyRead, allowRead []string) (string, error) {
+	type domains struct {
+		AllowedDomains []string `json:"allowedDomains"`
 	}
-	return s + "}}"
+	type filesystem struct {
+		DenyRead  []string `json:"denyRead"`
+		AllowRead []string `json:"allowRead,omitempty"`
+	}
+	type sandbox struct {
+		Enabled                  bool        `json:"enabled"`
+		FailIfUnavailable        bool        `json:"failIfUnavailable"`
+		AllowUnsandboxedCommands bool        `json:"allowUnsandboxedCommands"`
+		AutoAllowBashIfSandboxed bool        `json:"autoAllowBashIfSandboxed"`
+		Network                  *domains    `json:"network,omitempty"`
+		Filesystem               *filesystem `json:"filesystem,omitempty"`
+	}
+	s := sandbox{Enabled: true, FailIfUnavailable: true, AutoAllowBashIfSandboxed: true}
+	if network {
+		s.Network = &domains{AllowedDomains: []string{"*"}}
+	}
+	if len(denyRead) > 0 {
+		s.Filesystem = &filesystem{DenyRead: denyRead, AllowRead: allowRead}
+	}
+	data, err := json.Marshal(map[string]sandbox{"sandbox": s})
+	return string(data), err
 }
 
 func lookPath(exe string) (string, error) {

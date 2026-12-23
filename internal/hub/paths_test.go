@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -45,5 +47,36 @@ func TestRelStateAndAbsState(t *testing.T) {
 	}
 	if _, err := empty.absState("artifacts/t_0001/implement.log"); err == nil {
 		t.Error("absState with empty stateDir succeeded")
+	}
+}
+
+func TestPrivatePathsLeaveTheTaskItsOwnArtifacts(t *testing.T) {
+	state := t.TempDir()
+	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "daemon.lock"} {
+		if err := os.WriteFile(filepath.Join(state, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	state, err := filepath.EvalSymlinks(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny, allow, err := (&Hub{stateDir: link}).privatePaths("t_0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "operator.token", "tokens", "artifacts"} {
+		want = append(want, filepath.Join(state, name))
+	}
+	if !slices.Equal(deny, want) {
+		t.Errorf("deny = %q, want %q", deny, want)
+	}
+	if own := []string{filepath.Join(state, "artifacts", "t_0001")}; !slices.Equal(allow, own) {
+		t.Errorf("allow = %q, want %q", allow, own)
 	}
 }

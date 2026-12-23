@@ -130,7 +130,7 @@ func TestScopeOfEveryOperatorRoute(t *testing.T) {
 	fill := strings.NewReplacer("{id}", "id", "{name}", "bot", "{action}", "retry")
 	for _, route := range (&server{}).operatorRoutes() {
 		if strings.HasPrefix(route.pattern, "GET ") {
-			if route.scope != "" {
+			if route.scope != client.ScopeOperate {
 				t.Errorf("%s is a read and names scope %q", route.pattern, route.scope)
 			}
 			continue
@@ -339,7 +339,7 @@ func TestTokenSecretsStayOutOfResponsesAndEvents(t *testing.T) {
 	var seen []string
 	for _, path := range []string{"/tokens", "/events", "/tasks", "/hub"} {
 		w := httptest.NewRecorder()
-		f.handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		f.handler.ServeHTTP(w, operatorRequest(http.MethodGet, path, nil))
 		seen = append(seen, w.Body.String())
 	}
 	seen = append(seen, f.post("/config", "", f.secret).Body.String(), f.post("/tokens/bot/revoke", "", testOperatorToken).Body.String(),

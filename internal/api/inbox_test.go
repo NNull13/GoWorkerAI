@@ -80,7 +80,7 @@ func TestInboxOrdersByNeedWithNextActions(t *testing.T) {
 
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	handler.ServeHTTP(w, operatorRequest(http.MethodGet, "/inbox", nil))
 	var inbox client.Inbox
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &inbox) != nil {
 		t.Fatalf("GET /inbox: %d %s", w.Code, w.Body.String())
@@ -123,7 +123,7 @@ func TestInboxIsAnEmptyListWhenNothingNeedsTheOperator(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	handler.ServeHTTP(w, operatorRequest(http.MethodGet, "/inbox", nil))
 	if strings.TrimSpace(w.Body.String()) != `{"items":[]}` {
 		t.Fatalf("GET /inbox = %d %s", w.Code, w.Body.String())
 	}
@@ -171,7 +171,7 @@ func TestInboxListsASpentCoordinatorButNotAWaitingOne(t *testing.T) {
 
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	handler.ServeHTTP(w, operatorRequest(http.MethodGet, "/inbox", nil))
 	var inbox client.Inbox
 	if err := json.Unmarshal(w.Body.Bytes(), &inbox); err != nil {
 		t.Fatal(err)
@@ -233,7 +233,7 @@ func TestInboxShowsARailsBlock(t *testing.T) {
 	}
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/inbox", http.NoBody))
+	handler.ServeHTTP(w, operatorRequest(http.MethodGet, "/inbox", nil))
 	var inbox client.Inbox
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &inbox) != nil || len(inbox.Items) != 1 {
 		t.Fatalf("GET /inbox: %d %s", w.Code, w.Body.String())

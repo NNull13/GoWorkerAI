@@ -68,7 +68,7 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 		status, inbox, approvals := f.status, f.inbox, f.approvals
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method != http.MethodGet && r.Header.Get("Authorization") != "Bearer "+fixtureOperatorToken {
+		if r.Header.Get("Authorization") != "Bearer "+fixtureOperatorToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"code":"OPERATOR_TOKEN_REQUIRED","message":"this action needs the operator token"}`))
 			return
@@ -365,8 +365,8 @@ func TestOperatorMutationsCarryTheOperatorToken(t *testing.T) {
 	if r := f.call(t, "approval_request_changes", `{"id":"ap1","hash":"H","feedback":"fix it"}`); !r.IsError || !strings.Contains(r.Text, "OPERATOR_TOKEN_REQUIRED") {
 		t.Fatalf("request_changes without token = %+v", r)
 	}
-	if r := f.call(t, "hub_status", `{}`); r.IsError {
-		t.Fatalf("reads stay open without token: %+v", r)
+	if r := f.call(t, "hub_status", `{}`); !r.IsError || !strings.Contains(r.Text, "OPERATOR_TOKEN_REQUIRED") {
+		t.Fatalf("hub_status without token = %+v", r)
 	}
 }
 

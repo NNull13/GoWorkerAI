@@ -55,7 +55,7 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir(), Specs: manifest.Adapters{{Name: agents.Fake}}, Workspace: gitws.New()}), db, testOperatorToken)
 	get := func(path string, into any) {
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		handler.ServeHTTP(w, operatorRequest(http.MethodGet, path, nil))
 		if err := json.Unmarshal(w.Body.Bytes(), into); w.Code != http.StatusOK || err != nil {
 			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body)
 		}

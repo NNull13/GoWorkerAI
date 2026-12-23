@@ -323,7 +323,7 @@ team:
     max_parallel: 2
 ```
 
-Limits to know: Codex and the Claude Code command sandbox confine writes and network, not reads, so a command may read files outside the workspace. Codex reads your `~/.codex/config.toml`, even though the daemon clears the environment, and MCP servers configured there join the run; this release cannot remove them (`-c mcp_servers={}` drops only some, and `--ignore-user-config` leaves account-level connectors), so keep sensitive MCP servers out of the Codex configuration that GoWorkerAI uses.
+Limits to know: Codex and the Claude Code command sandbox confine writes and network, and a command may read files outside the workspace. The daemon only makes the Claude Code sandbox refuse its own [private files](SECURITY.md#residual-risk). Codex reads your `~/.codex/config.toml`, even though the daemon clears the environment, and MCP servers configured there join the run; this release cannot remove them (`-c mcp_servers={}` drops only some, and `--ignore-user-config` leaves account-level connectors), so keep sensitive MCP servers out of the Codex configuration that GoWorkerAI uses.
 
 ### `workflows`
 

@@ -88,7 +88,7 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 		t.Fatalf("handle: %d %s", w.Code, w.Body.String())
 	}
 	list := httptest.NewRecorder()
-	handler.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/tasks", http.NoBody))
+	handler.ServeHTTP(list, operatorRequest(http.MethodGet, "/tasks", nil))
 	var page client.TaskPage
 	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || len(page.Tasks) != 2 {
 		t.Fatalf("list: %v %s", err, list.Body.String())
@@ -145,7 +145,7 @@ func TestRejectedApprovalIsReportedAsRejected(t *testing.T) {
 		t.Fatalf("reject: %d %s", w.Code, w.Body.String())
 	}
 	r := httptest.NewRecorder()
-	handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/tasks/"+claimed.ID, http.NoBody))
+	handler.ServeHTTP(r, operatorRequest(http.MethodGet, "/tasks/"+claimed.ID, nil))
 	var task client.Task
 	if err := json.Unmarshal(r.Body.Bytes(), &task); err != nil || task.Status != client.TaskRejected || task.Reason != "no" {
 		t.Fatalf("task: %v %s", err, r.Body.String())

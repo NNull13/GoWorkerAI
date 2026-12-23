@@ -25,9 +25,8 @@ type server struct {
 }
 
 // NewHandler serves the control socket routes using h for mutations and r for queries.
-// Every operator route that changes state requires operatorToken, or a scoped
-// token that the route accepts, as a bearer token; reads stay open. An empty
-// operatorToken matches no request.
+// Every operator route requires operatorToken, or a scoped token that the route
+// accepts, as a bearer token. An empty operatorToken matches no request.
 // Agent routes under /agent/v1/ authenticate with per-attempt agent tokens instead.
 func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler {
 	s := &server{hub: h, reader: r, operatorToken: []byte(operatorToken)}
@@ -49,36 +48,35 @@ type operatorRoute struct {
 }
 
 // operatorRoutes lists every operator route. It is the only place that says
-// what a scoped token may do: each route that changes state names a scope, and
-// one that needs client.ScopeAll is for a person. A handler narrows
+// what a scoped token may do: it may read everything, and a route that needs
+// client.ScopeAll is for a person. A handler narrows
 // client.ScopeOperate further where the table says so.
 func (s *server) operatorRoutes() []operatorRoute {
 	const (
-		open    = "" // reads need no credentials
 		operate = client.ScopeOperate
 		person  = client.ScopeAll
 	)
 	return []operatorRoute{
-		{"GET /config", open, func(w http.ResponseWriter, r *http.Request) {
+		{"GET /config", operate, func(w http.ResponseWriter, r *http.Request) {
 			value, err := s.reader.Active(r.Context())
 			respond(w, wireRevision(value), err)
 		}},
 		{"POST /config", person, s.handlePublish},
-		{"GET /events", open, s.handleEvents},
-		{"GET /hub", open, s.handleHub},
-		{"GET /inbox", open, s.handleInbox},
-		{"GET /providers", open, s.handleProviders},
-		{"GET /tasks", open, s.handleListTasks},
+		{"GET /events", operate, s.handleEvents},
+		{"GET /hub", operate, s.handleHub},
+		{"GET /inbox", operate, s.handleInbox},
+		{"GET /providers", operate, s.handleProviders},
+		{"GET /tasks", operate, s.handleListTasks},
 		{"POST /tasks", operate, s.handleSubmit},
-		{"GET /tasks/{id}", open, s.handleGetTask},
-		{"GET /tasks/{id}/events", open, func(w http.ResponseWriter, r *http.Request) {
+		{"GET /tasks/{id}", operate, s.handleGetTask},
+		{"GET /tasks/{id}/events", operate, func(w http.ResponseWriter, r *http.Request) {
 			id := r.PathValue("id")
 			value, err := s.reader.Events(r.Context(), id)
 			respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
 		}},
-		{"GET /tasks/{id}/diff", open, s.handleTaskDiff},
-		{"GET /tasks/{id}/logs", open, s.handleTaskLogs},
-		{"GET /tasks/{id}/report", open, s.handleReport},
+		{"GET /tasks/{id}/diff", operate, s.handleTaskDiff},
+		{"GET /tasks/{id}/logs", operate, s.handleTaskLogs},
+		{"GET /tasks/{id}/report", operate, s.handleReport},
 		{"POST /tasks/{id}/cancel", operate, s.handleCancel}, // only a task the token submitted, without its tree
 		{"POST /tasks/{id}/handle", operate, s.handleHandle},
 		{"POST /tasks/{id}/deliver", person, s.handleDeliver},
@@ -86,31 +84,31 @@ func (s *server) operatorRoutes() []operatorRoute {
 			value, err := s.hub.Repin(r.Context(), r.PathValue("id"))
 			respond(w, wireTask(value), err)
 		}},
-		{"GET /tasks/{id}/recovery", open, s.handleRecovery},
+		{"GET /tasks/{id}/recovery", operate, s.handleRecovery},
 		{"POST /tasks/{id}/recovery/{action}", person, s.handleRecoverAction},
-		{"GET /approvals", open, func(w http.ResponseWriter, r *http.Request) {
+		{"GET /approvals", operate, func(w http.ResponseWriter, r *http.Request) {
 			value, err := s.reader.Approvals(r.Context())
 			respond(w, wireList(value, wireApproval), err)
 		}},
-		{"GET /approvals/{id}", open, func(w http.ResponseWriter, r *http.Request) {
+		{"GET /approvals/{id}", operate, func(w http.ResponseWriter, r *http.Request) {
 			value, err := s.reader.Approval(r.Context(), r.PathValue("id"))
 			respond(w, wireApproval(value), err)
 		}},
 		{"POST /approvals/{id}", operate, s.handleDecide}, // only request_changes; approve and reject are for a person
-		{"GET /usage", open, s.handleUsage},
-		{"GET /team", open, s.handleTeam},
-		{"GET /storage", open, s.handleStorageStats},
+		{"GET /usage", operate, s.handleUsage},
+		{"GET /team", operate, s.handleTeam},
+		{"GET /storage", operate, s.handleStorageStats},
 		{"POST /storage/prune", person, s.handleStoragePrune},
 		{"POST /pause", person, s.handlePause},
 		{"POST /resume", person, s.handleResume},
 		{"POST /autonomy/pause", person, s.handleAutonomyPause},
 		{"POST /autonomy/resume", person, s.handleAutonomyResume},
-		{"GET /triggers", open, s.handleTriggers},
+		{"GET /triggers", operate, s.handleTriggers},
 		{"POST /triggers/{id}/fire", operate, s.handleTriggerFire},
 		{"POST /triggers/{id}/pause", person, s.handleTriggerPause(true)},
 		{"POST /triggers/{id}/resume", person, s.handleTriggerPause(false)},
-		{"GET /whoami", open, s.handleWhoAmI},
-		{"GET /tokens", open, s.handleTokens},
+		{"GET /whoami", operate, s.handleWhoAmI},
+		{"GET /tokens", operate, s.handleTokens},
 		{"POST /tokens", person, s.handleCreateToken},
 		{"POST /tokens/{name}/revoke", person, s.handleRevokeToken},
 	}

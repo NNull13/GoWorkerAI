@@ -50,9 +50,9 @@ type Client struct {
 // It connects on the first request. Requests time out after 12 seconds and
 // callers can use a context for cancellation or an earlier deadline.
 //
-// Requests that change state carry the operator token that the daemon keeps
-// next to the socket (see OperatorTokenPath). The client reads the file on
-// each such request, so a restarted daemon's new token is picked up. When
+// Every request carries the operator token that the daemon keeps next to the
+// socket (see OperatorTokenPath). The client reads the file on each request, so
+// a restarted daemon's new token is picked up. When
 // the file does not exist the request is sent without a token and the daemon
 // refuses it with OPERATOR_TOKEN_REQUIRED.
 func New(socketPath string) *Client {
@@ -159,14 +159,12 @@ func callOnce[T any](ctx context.Context, c *Client, method, path string, data a
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if method != http.MethodGet && method != http.MethodHead || path == whoAmIPath {
-		token, err := c.operatorToken()
-		if err != nil {
-			return out, err
-		}
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
+	token, err := c.operatorToken()
+	if err != nil {
+		return out, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
@@ -196,9 +194,6 @@ func callOnce[T any](ctx context.Context, c *Client, method, path string, data a
 	}
 	return out, nil
 }
-
-// whoAmIPath is the one read that sends the credential, because it is about it.
-const whoAmIPath = "/whoami"
 
 // operatorToken reads the client's token file. A missing file yields an
 // empty token so the daemon, not the client, reports the refusal.
