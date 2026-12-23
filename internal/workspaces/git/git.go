@@ -425,6 +425,10 @@ func runTo(ctx context.Context, stdout io.Writer, dir string, env []string, args
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = termGrace
 	if err := cmd.Start(); err != nil {
+		// Without the folder, the error of the system names git as missing.
+		if _, statErr := os.Stat(dir); statErr != nil {
+			err = statErr
+		}
 		return fmt.Errorf("git %s: %w", args[0], err)
 	}
 	pgid := cmd.Process.Pid

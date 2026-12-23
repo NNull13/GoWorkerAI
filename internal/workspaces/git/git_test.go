@@ -637,3 +637,11 @@ func TestEnsureExplainsAProjectItCannotStartFrom(t *testing.T) {
 		t.Fatalf("existing workspace: %v", err)
 	}
 }
+
+func TestGitInAMissingFolderNamesTheFolder(t *testing.T) {
+	t.Parallel()
+	gone := filepath.Join(t.TempDir(), "gone")
+	if _, err := run(t.Context(), gone, nil, "status"); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), gone) || strings.Contains(err.Error(), "fork/exec") {
+		t.Fatalf("run = %v, want it to name %s", err, gone)
+	}
+}
