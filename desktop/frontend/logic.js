@@ -2575,6 +2575,12 @@
     return (["failed", "interrupted", "cancelled"].includes(task.status) && !isClosed(task)) || task.integration?.state === "failed";
   }
 
+  // loginCommand is the command that signs in to the provider of the last step that ran.
+  function loginCommand(steps, report) {
+    const provider = steps?.at(-1)?.provider;
+    return report?.providers?.find((item) => item.id === provider)?.login_command ?? "";
+  }
+
   // canRetry is true for a task that ended without its work and that no newer one replaced.
   function canRetry(task) {
     return ["failed", "rejected", "cancelled"].includes(task?.status) && !task.superseded;
@@ -2654,7 +2660,8 @@
         kind, tone: RED_ALERTS.has(kind) ? "red" : "amber", taskId: item.task_id,
         params: { id: item.task_id, title }, reason: item.reason && !coded ? item.reason : "",
         facts: riskEntries(item.risk), resumeAt: item.resume_at,
-        actions: alertActions(item),
+        // A quota pause with a date ends by itself: there is no command to run.
+        actions: alertActions(item).filter((action) => !(kind === "quota" && item.resume_at && action.kind === "copy")),
       });
     }
     for (const gauge of gauges ?? []) {
@@ -2851,6 +2858,7 @@
     cockpitAlerts,
     canHandle,
     canRetry,
+    loginCommand,
     boundedText,
     integrationView,
     deliverRequest,

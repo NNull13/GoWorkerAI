@@ -9,6 +9,7 @@ User-visible changes on `develop`.
 - The commands of an `edit_and_run` step on Claude Code can no longer read the workspaces of other tasks nor their deliveries in progress, only their own.
 - A task that ended shows its **Result** in the desktop app: what the agent said and the change it made, next to the button that delivers it. Until now the window showed the change only while an approval was open.
 - The task list of the desktop app says why nothing starts when the tasks waiting for your decision take every place of a project.
+- In the desktop app, a task that waits for a login shows the command that signs in, and a task paused for quota says when it goes on by itself instead of offering a command to copy.
 - Agent messages that arrive together keep one line each, instead of being joined without a space.
 - The desktop app says why a task failed in plain words, in the selected language: an agent that changed nothing, checks that did not pass, or the provider's own error, such as an overloaded API. The full reason stays in **Technical details**. The daemon keeps that error too: the reason of a step that ends with an error has it on a second line.
 - **Try again** in the desktop app submits the work of a failed, rejected or cancelled task again and opens the new task. Clicking twice gives the same one.

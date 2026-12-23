@@ -1134,6 +1134,13 @@ for (const [task, want] of [
   [{status: "failed"}, true], [{status: "rejected"}, true], [{status: "cancelled", handled: true}, true],
   [{status: "failed", superseded: true}, false], [{status: "interrupted"}, false], [{status: "succeeded"}, false], [undefined, false],
 ]) assert.equal(logic.canRetry(task), want, JSON.stringify(task));
+const providerList = {providers: [{id: "claude", login_command: "claude auth login"}, {id: "fake", login_command: null}]};
+assert.equal(logic.loginCommand([{provider: "fake"}, {provider: "claude"}], providerList), "claude auth login");
+for (const [steps, report] of [[undefined, providerList], [[], providerList], [[{provider: "fake"}], providerList], [[{provider: "claude"}], null]]) {
+  assert.equal(logic.loginCommand(steps, report), "");
+}
+const quotaPause = {kind: "paused", task_id: "t_1", reason: "provider_limit", next_actions: ["goworker resubmit t_1 --cancel"]};
+assert.deepEqual(logic.cockpitAlerts({inbox: {items: [quotaPause, {...quotaPause, resume_at: "2026-12-23T06:00:00Z"}]}}).map((a) => a.actions.length), [1, 0]);
 // The limits count bytes of the trimmed text, so accents and emoji weigh more than one.
 assert.deepEqual(logic.boundedText("  hola  ", 10), {value: "hola", bytes: 4, max: 10, over: false});
 assert.deepEqual(logic.boundedText("ñ".repeat(3), 5), {value: "ñññ", bytes: 6, max: 5, over: true});

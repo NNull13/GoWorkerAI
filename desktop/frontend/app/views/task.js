@@ -106,6 +106,7 @@ async function loadTaskSteps(taskId) {
     if (reqId === stepsRequestSeq) taskIntegration.set(taskId, detail?.integration);
     if (reqId === stepsRequestSeq && selectedTaskId === taskId) {
       renderTaskCost(steps);
+      renderStopBanner(detail);
       renderDelivery(detail);
     }
   } catch {
@@ -200,7 +201,10 @@ function renderStopBanner(task) {
     action.onclick = () => repin
       ? sendAction(`./tasks/${encodeURIComponent(task.id)}/repin`, undefined, t("task.repin_requested", { id: task.id }))
       : sendAction("./resume", undefined, t("hub.resumed"));
-    stack.append(head, element("p", "stop-banner-reason", t(`task.banner.${banner.kind}`)), action);
+    stack.append(head, element("p", "stop-banner-reason", t(`task.banner.${banner.kind}`)));
+    const command = repin ? "" : GoWorkerLogic.loginCommand(taskSteps.get(task.id), currentProviders);
+    if (command) stack.append(element("code", "stop-banner-command", command));
+    stack.append(action);
     node.append(stack);
     return;
   }

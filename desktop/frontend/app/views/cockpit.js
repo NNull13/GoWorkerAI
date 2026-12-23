@@ -201,8 +201,8 @@ function renderAlerts(alerts) {
       text = t("cockpit.alert.provider", { id: alert.params.id, time });
     } else if (alert.kind === "stuck") {
       text = t("cockpit.alert.stuck", { ...alert.params, elapsed: spanText(alert.elapsedMs), budget: spanText(alert.budgetMs) });
-    } else if (alert.kind === "budget" && alert.resumeAt) {
-      text = t("cockpit.alert.budget_until", { ...alert.params, time: formatDate(alert.resumeAt) });
+    } else if (["budget", "quota"].includes(alert.kind) && alert.resumeAt) {
+      text = t(`cockpit.alert.${alert.kind}_until`, { ...alert.params, time: formatDate(alert.resumeAt) });
     } else {
       text = t(`cockpit.alert.${alert.kind}`, alert.params);
     }

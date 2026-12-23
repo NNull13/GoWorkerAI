@@ -1191,6 +1191,7 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 }
 
 .task-stop-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--tone-line, var(--line)); border-radius: 10px; background: var(--tone-bg, var(--inset)); color: var(--tone, var(--text)); }
+.stop-banner-command { justify-self: start; padding: 4px 8px; border-radius: 6px; background: var(--inset); color: var(--text); user-select: all; }
 .task-stop-banner[hidden] { display: none; }
 .stop-banner-main, .stop-banner-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .stop-banner-copy { overflow-wrap: anywhere; }
