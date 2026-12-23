@@ -114,6 +114,16 @@ func grantedTools(cat Catalog, profiles []string) []Tool {
 // the profile or role members it runs as.
 func stepAuthority(cat Catalog, step Step, members []string) ([]any, bool) {
 	fields := []any{step.ID, step.Kind, step.Profile, step.From, step.Of}
+	if step.In != (Branch{}) {
+		// JSON tags define the canonical bytes of the place of a step; changing them changes the workflow authority hash.
+		fields = append(fields, struct {
+			Decision string `json:"in_decision"`
+			Path     string `json:"in_path"`
+		}{step.In.Decision, step.In.Path})
+	}
+	if step.Decision != nil {
+		fields = append(fields, decisionAuthority(*step.Decision))
+	}
 	if step.MaxFixAttempts != 0 {
 		fields = append(fields, struct {
 			MaxFixAttempts int `json:"max_fix_attempts,omitempty"`

@@ -512,3 +512,23 @@ func TestBaseBranchAuthority(t *testing.T) {
 		t.Error("base_branch holds the next step of a running task")
 	}
 }
+
+// TestExistingAuthorityUnchanged pins the hash of a workflow without decisions.
+// A change of it would stop every stored task for a repin and supersede its approvals.
+func TestExistingAuthorityUnchanged(t *testing.T) {
+	t.Parallel()
+	cat := roleAuthorityFixture()
+	cat.Projects["repo"] = Project{Root: "/repo", BaseBranch: "main", Check: Command{Argv: []string{"make", "test"}, Timeout: time.Minute}}
+	cat.Workflows["flow"] = Workflow{Projects: []string{"repo"}, Steps: []Step{
+		{ID: "write", Kind: StepAgent, Profile: "editor", MaxFixAttempts: 2, AllowEmpty: true},
+		{ID: "write.check", Kind: StepCheck},
+		{ID: "judge", Kind: StepAgent, Role: "worker", From: []string{"write"}, Output: &Output{Fields: []Input{
+			{Name: "verdict", Type: InputString, Required: true, MaxBytes: 10, Enum: []string{"approve", "changes"}}, {Name: "score", Type: InputInteger},
+		}}, Rework: &Rework{Step: "write", Field: "verdict", Equals: "changes", MaxRounds: 2}},
+		{ID: "review", Kind: StepApproval, Of: []string{"write", "judge"}, MaxRevisions: 3, Revise: "write", Judge: "judge"},
+	}}
+	const want = "eedf0bc8a4166412b468bc14754b5a2fa384c3a439b470b335e1ac0c08b1b81c"
+	if got, ok := Authority(cat, "repo", "flow"); !ok || got != want {
+		t.Errorf("authority = %s, %t, want %s", got, ok, want)
+	}
+}

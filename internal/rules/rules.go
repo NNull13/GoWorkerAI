@@ -3,11 +3,28 @@
 package rules
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
+)
+
+// Kind is what a field holds, which says how a rule can compare it.
+type Kind int
+
+// Kinds of field.
+const (
+	// Text is free text, or a list of texts.
+	Text Kind = iota
+	// Choice is a text out of a few.
+	Choice
+	// Number is an exact number; see Decimal.
+	Number
+	// YesNo is true or false.
+	YesNo
 )
 
 const (
@@ -21,14 +38,23 @@ const (
 
 	maxValueBytes = 512
 	negation      = "not_"
+	equals        = "equals"
 )
 
 // textTests holds the comparisons of a text. Both texts come in lower case.
 var textTests = map[string]func(text, value string) bool{
 	"contains":    strings.Contains,
-	"equals":      func(text, value string) bool { return text == value },
+	equals:        func(text, value string) bool { return text == value },
 	"starts_with": strings.HasPrefix,
 	"ends_with":   strings.HasSuffix,
+}
+
+// numberTests holds the comparisons of a number. Each gets how the number
+// compares with the value: below zero when it is less, above when it is more.
+var numberTests = map[string]func(order int) bool{
+	equals:         func(order int) bool { return order == 0 },
+	"greater_than": func(order int) bool { return order > 0 },
+	"less_than":    func(order int) bool { return order < 0 },
 }
 
 // Answer says whether a value meets a rule, or that nobody can tell.
@@ -49,8 +75,8 @@ func answer(met bool) Answer {
 	return No
 }
 
-// Rule compares a field with a text, ignoring case. A comparison may start
-// with "not_".
+// Rule compares a field with a value. Texts ignore case, and their comparisons
+// may start with "not_".
 type Rule struct {
 	Field string `json:"field" yaml:"field"`
 	Is    string `json:"is" yaml:"is"`
@@ -63,8 +89,33 @@ type Set struct {
 	Rules []Rule `json:"rules,omitempty" yaml:"rules,omitempty"`
 }
 
-// Validate checks the comparison and the value of the rule. The caller knows
-// its fields.
+// ValidateFor checks the comparison and the value of the rule for a field of
+// the given kind.
+func (r Rule) ValidateFor(kind Kind) error {
+	switch kind {
+	case Number:
+		if _, known := numberTests[r.Is]; !known {
+			return errors.New("is must be equals, greater_than, or less_than")
+		}
+		if _, ok := Decimal(r.Value); !ok {
+			return errors.New("value must be a number of at most 32 characters without an exponent, such as 1000.5")
+		}
+		return nil
+	case YesNo:
+		if r.Is != equals || r.Value != "true" && r.Value != "false" {
+			return errors.New("is must be equals and value must be true or false")
+		}
+		return nil
+	case Choice:
+		if r.Is != equals {
+			return errors.New("is must be equals")
+		}
+	}
+	return r.Validate()
+}
+
+// Validate checks the comparison and the value of a rule that reads a text. The
+// caller knows its fields.
 func (r Rule) Validate() error {
 	if _, known := textTests[strings.TrimPrefix(r.Is, negation)]; !known {
 		return errors.New("is must be contains, equals, starts_with, or ends_with, with or without not_")
@@ -75,9 +126,10 @@ func (r Rule) Validate() error {
 	return nil
 }
 
-// Answer compares a text, or each text of a list: one that fits is enough, and
-// a "not_" rule wants none. An empty text or list is a value. Without a value
-// the answer is Unknown, also for a "not_" rule.
+// Answer compares a text, a json.Number, a bool, or each text of a list: one
+// that fits is enough, and a "not_" rule wants none. An empty text or list is a
+// value. Without a value, or with one that the comparison does not take, the
+// answer is Unknown, also for a "not_" rule.
 func (r Rule) Answer(value any) Answer {
 	var texts []string
 	switch value := value.(type) {
@@ -85,6 +137,18 @@ func (r Rule) Answer(value any) Answer {
 		texts = []string{value}
 	case []string:
 		texts = value
+	case json.Number:
+		test, known := numberTests[r.Is]
+		order, ok := compareDecimals(value.String(), r.Value)
+		if !known || !ok {
+			return Unknown
+		}
+		return answer(test(order))
+	case bool:
+		if r.ValidateFor(YesNo) != nil {
+			return Unknown
+		}
+		return answer(strconv.FormatBool(value) == r.Value)
 	default:
 		return Unknown
 	}

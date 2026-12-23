@@ -17,8 +17,8 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
-| `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
-| `internal/rules` | Rules that compare a value with a text, for the conditions of triggers. A filter reads a missing value as an empty one; a strict reading answers that it cannot tell. |
+| `internal/workflows` | Workflow catalog, input validation, prompt composition, decisions and the ways through a workflow, and execution authority policy. |
+| `internal/rules` | Exact numbers, and rules that compare a text, a number, or a yes or no, for the conditions of triggers and the decisions of workflows. A filter reads a missing value as an empty one; a strict reading answers that it cannot tell. |
 | `internal/triggers` | Cron schedule evaluation, commits on a branch, GitHub label events, manual event data, and input templates. |
 | `internal/skills` | Skill values, front matter validation, and private installation. |
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |

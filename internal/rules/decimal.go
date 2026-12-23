@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"math/big"
 	"regexp"
 	"strings"
 )
@@ -25,4 +26,23 @@ func Decimal(text string) (string, bool) {
 		text = "0"
 	}
 	return text, true
+}
+
+// compareDecimals returns how a compares with b, as cmp.Compare does, without
+// rounding either. It reports false when one of them is not a Decimal.
+func compareDecimals(a, b string) (int, bool) {
+	x, okA := parseDecimal(a)
+	y, okB := parseDecimal(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	return x.Cmp(y), true
+}
+
+func parseDecimal(text string) (*big.Rat, bool) {
+	text, ok := Decimal(text)
+	if !ok {
+		return nil, false
+	}
+	return new(big.Rat).SetString(text)
 }

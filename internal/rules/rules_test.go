@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,18 @@ func TestRuleAnswer(t *testing.T) {
 		{"an empty text meets not", "not_contains", "x", "", Yes},
 		{"an empty list is a value", "not_contains", "x", []string{}, Yes},
 		{"a value of another type", "equals", "1", 1, Unknown},
+		{"more than, by a cent", "greater_than", "1000", json.Number("1000.01"), Yes},
+		{"not more than itself", "greater_than", "1000.00", json.Number("1000"), No},
+		{"less than", "less_than", "-1", json.Number("-1.5"), Yes},
+		{"numbers are equal, not their texts", "equals", "1000.50", json.Number("1000.5"), Yes},
+		{"exact beyond a float", "greater_than", "9007199254740993", json.Number("9007199254740993.1"), Yes},
+		{"a number with an exponent", "less_than", "5", json.Number("1e999999999"), Unknown},
+		{"a number is no text", "contains", "1", json.Number("1"), Unknown},
+		{"a text is no number", "greater_than", "1", "2", Unknown},
+		{"yes", "equals", "true", true, Yes},
+		{"no", "equals", "true", false, No},
+		{"yes or no has no other value", "equals", "yes", true, Unknown},
+		{"yes or no is only equal", "contains", "true", true, Unknown},
 		{"an unknown comparison", "like", "x", "x", Unknown},
 	} {
 		if got := rule("f", tt.is, tt.want).Answer(tt.value); got != tt.yes {
@@ -84,16 +97,26 @@ func TestRuleValidate(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name string
+		kind Kind
 		rule Rule
 		want string
 	}{
-		{"good", rule("f", "not_ends_with", strings.Repeat("x", 512)), ""},
-		{"comparison", rule("f", "like", "x"), "is must be"},
-		{"blank value", rule("f", "equals", " "), "value must have"},
-		{"long value", rule("f", "equals", strings.Repeat("x", 513)), "value must have"},
-		{"two lines", rule("f", "equals", "a\nb"), "value must have"},
+		{"good", Text, rule("f", "not_ends_with", strings.Repeat("x", 512)), ""},
+		{"comparison", Text, rule("f", "like", "x"), "is must be contains"},
+		{"numbers are not for texts", Text, rule("f", "greater_than", "1"), "is must be contains"},
+		{"blank value", Text, rule("f", "equals", " "), "value must have"},
+		{"long value", Text, rule("f", "equals", strings.Repeat("x", 513)), "value must have"},
+		{"two lines", Text, rule("f", "equals", "a\nb"), "value must have"},
+		{"choice", Choice, rule("f", "equals", "invoice"), ""},
+		{"part of a choice", Choice, rule("f", "contains", "invoice"), "is must be equals"},
+		{"no choice", Choice, rule("f", "equals", ""), "value must have"},
+		{"number", Number, rule("f", "less_than", "1000.50"), ""},
+		{"text comparison of a number", Number, rule("f", "contains", "1"), "is must be equals, greater_than"},
+		{"no number", Number, rule("f", "equals", "1,000"), "value must be a number"},
+		{"yes", YesNo, rule("f", "equals", "true"), ""},
+		{"yes in words", YesNo, rule("f", "equals", "yes"), "true or false"},
 	} {
-		err := tt.rule.Validate()
+		err := tt.rule.ValidateFor(tt.kind)
 		if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
 		}
