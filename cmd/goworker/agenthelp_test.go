@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 )
 
 const (
@@ -77,38 +78,47 @@ func TestOperatingTextsStayShort(t *testing.T) {
 var (
 	codeSpan = regexp.MustCompile("`[^`\n]+`")
 	flagName = regexp.MustCompile(`--[a-z][a-z-]*`)
+	// invocation matches goworker where a shell would run it, not where it is
+	// an argument, such as a container name.
+	invocation  = regexp.MustCompile(`(?m)(?:^|[|&(] *|-- |goworker |[A-Z]=\S+ )goworker +(.+)$`)
+	commandName = regexp.MustCompile(`^[a-z][a-z-]*$`)
 )
 
-// commandsIn returns what follows each "goworker " that text names as a
-// command: in Markdown only fenced blocks and code spans count, in plain text
-// every line does.
+// commandsIn returns what follows each "goworker " that text runs: in Markdown
+// in fenced blocks and code spans, in plain text on every line that names it.
 func commandsIn(text string, markdown bool) []string {
-	code := text
+	var lines []string
 	if markdown {
-		var found []string
 		fenced := false
 		for line := range strings.SplitSeq(text, "\n") {
+			line = strings.TrimSpace(line)
 			switch {
 			case strings.HasPrefix(line, "```"):
 				fenced = !fenced
-			case fenced && !strings.HasPrefix(strings.TrimSpace(line), "#"):
-				found = append(found, line)
+			case fenced && !strings.HasPrefix(line, "#"):
+				lines = append(lines, line)
 			case !fenced:
 				for _, span := range codeSpan.FindAllString(line, -1) {
-					found = append(found, strings.Trim(span, "`"))
+					lines = append(lines, strings.Trim(span, "`"))
 				}
 			}
 		}
-		code = strings.Join(found, "\n")
+		text = strings.Join(lines, "\n")
+		lines = nil
+		for _, found := range invocation.FindAllStringSubmatch(text, -1) {
+			lines = append(lines, found[1])
+		}
+	} else {
+		for _, chunk := range strings.Split(text, "goworker ")[1:] {
+			line, _, _ := strings.Cut(chunk, "\n")
+			lines = append(lines, line)
+		}
 	}
-	var commands []string
-	for _, chunk := range strings.Split(code, "goworker ")[1:] {
-		line, _, _ := strings.Cut(chunk, "\n")
+	for i, line := range lines {
 		line, _, _ = strings.Cut(line, ";")
-		line, _, _ = strings.Cut(line, ",")
-		commands = append(commands, line)
+		lines[i], _, _ = strings.Cut(line, ",")
 	}
-	return commands
+	return lines
 }
 
 func TestOperatingTextsNameRealCommands(t *testing.T) {
@@ -121,7 +131,18 @@ func TestOperatingTextsNameRealCommands(t *testing.T) {
 	}{
 		{"docs/OPERATING.md", readDoc(t, operatingDoc), true, 10},
 		{"help --agent", agentHelp, false, 10},
-		{"README.md", readDoc(t, readmeDoc), true, 8},
+		{"README.md", readDoc(t, readmeDoc), true, 15},
+		{"desktop/README.md", readDoc(t, "../../desktop/README.md"), true, 3},
+		{"examples/README.md", readDoc(t, "../../examples/README.md"), true, 4},
+		{"docs/AGENT_CLI.md", readDoc(t, "../../docs/AGENT_CLI.md"), true, 10},
+		{"docs/API.md", readDoc(t, "../../docs/API.md"), true, 5},
+		{"docs/ARCHITECTURE.md", readDoc(t, "../../docs/ARCHITECTURE.md"), true, 1},
+		{"docs/CONFIGURATION.md", readDoc(t, "../../docs/CONFIGURATION.md"), true, 30},
+		{"docs/DOCKER.md", readDoc(t, "../../docs/DOCKER.md"), true, 5},
+		{"docs/EVALS.md", readDoc(t, "../../docs/EVALS.md"), true, 3},
+		{"docs/KUBERNETES.md", readDoc(t, "../../docs/KUBERNETES.md"), true, 5},
+		{"docs/SECURITY.md", readDoc(t, "../../docs/SECURITY.md"), true, 5},
+		{"docs/STATE.md", readDoc(t, "../../docs/STATE.md"), true, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -134,20 +155,49 @@ func TestOperatingTextsNameRealCommands(t *testing.T) {
 				if len(words) >= 2 && words[0] == "--state-dir" {
 					words = words[2:]
 				}
-				if len(words) == 0 || words[0] == strings.ToUpper(words[0]) {
-					continue // a placeholder such as COMMAND, not a command
+				if len(words) == 0 || !commandName.MatchString(words[0]) {
+					continue // a placeholder such as COMMAND, or a permission pattern
 				}
 				usageLine := cli.Usage(words[0])
 				if usageLine == cli.Usage("") {
 					t.Errorf("%q: %s is not a goworker command", command, words[0])
 					continue
 				}
-				for _, name := range flagName.FindAllString(command, -1) {
+				_, arguments, _ := strings.Cut(usageLine, words[0]+" ")
+				if len(words) > 1 && commandName.MatchString(words[1]) && commandName.MatchString(arguments[:min(1, len(arguments))]) &&
+					!regexp.MustCompile(`\b`+words[1]+`\b`).MatchString(arguments) {
+					t.Errorf("%q: %s is not a subcommand of %s (%s)", command, words[1], words[0], usageLine)
+				}
+				for _, name := range flagName.FindAllString(strings.Join(words, " "), -1) {
 					if !strings.Contains(usageLine, name) {
 						t.Errorf("%q: %s is not a flag of %s (%s)", command, name, words[0], usageLine)
 					}
 				}
 			}
 		})
+	}
+}
+
+// A complete manifest in the docs must validate as a reader would paste it.
+func TestDocManifestsValidate(t *testing.T) {
+	t.Parallel()
+	page := readDoc(t, "../../docs/CONFIGURATION.md")
+	found := 0
+	for _, block := range strings.Split(page, "```yaml\n")[1:] {
+		source, _, _ := strings.Cut(block, "```")
+		if !strings.HasPrefix(source, "apiVersion:") {
+			continue
+		}
+		found++
+		path := filepath.Join(t.TempDir(), "goworker.yaml")
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manifest.Load(path, manifestAdapters()); err != nil {
+			t.Errorf("manifest %d of docs/CONFIGURATION.md: %v\n%s", found, err, source)
+		}
+	}
+	if found < 2 {
+		t.Fatalf("found only %d complete manifests", found)
 	}
 }

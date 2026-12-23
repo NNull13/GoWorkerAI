@@ -62,7 +62,7 @@ See [Exit codes](../README.md#exit-codes) in the README. Notably 5 means no daem
 
 ## Example with the fake agent
 
-This needs Git 2.38 or later, `goworker` on your `PATH`, and no credentials. Run `goworker serve` in a first terminal after the `export` lines, and the rest in a second.
+This needs Git 2.38 or later, `goworker` on your `PATH`, and no credentials. Run `goworker serve` in a first terminal after the `export` line, and the rest in a second.
 
 ```sh
 export GOWORKER_STATE_DIR=/tmp/gw-demo

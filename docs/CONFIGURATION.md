@@ -126,6 +126,8 @@ tools:
     kind: hub
     workflows: [implement-review, review-diff]
     max_children: 3
+  - {name: task.status, kind: hub}
+  - {name: task.note, kind: hub}
 profiles:
   coordinator:
     adapter: claude
@@ -697,7 +699,7 @@ Submissions, approvals, and other actions by a person still work, including resu
 
 The fake adapter returns deterministic typed placeholder handoffs for agent steps with an `output` schema. String fields use the first enum value or `fake`; integer and boolean fields use `0` and `false`.
 
-A minimal hand-written manifest without credentials. The [README quickstart](../README.md#quickstart-fake-smoke) generates a fuller one with `goworker init`. The `root` path must be an existing Git repository with a commit.
+A minimal hand-written manifest without credentials. The [README quickstart](../README.md#quickstart-fake-smoke) generates a fuller one with `goworker init`. The `root` path must be an existing Git repository with a commit. The fake agent edits no files, so its step needs `allow_empty: true`.
 
 ```yaml
 apiVersion: goworker/v1
@@ -719,7 +721,7 @@ workflows:
     inputs:
       issue: {type: string, required: true, max_bytes: 2000}
     steps:
-      - {id: implement, type: agent, profile: fake-dev}
+      - {id: implement, type: agent, profile: fake-dev, allow_empty: true}
       - {id: test, type: check}
       - {id: review, type: approval, of: [implement, test]}
 approvals:
@@ -866,7 +868,7 @@ Publication fails with `REVISION_CONFLICT` if `max_slots` is below the highest l
 {"mcpServers": {"goworker": {"command": "goworker", "args": ["--state-dir", "/path/to/state", "mcp"]}}}
 ```
 
-Tools: `hub_status`, `inbox`, `next`, `team`, `task_submit`, `task_list`, `task_status`, `task_report`, `task_wait`, `task_resubmit`, `approvals_list`, `approval_show`, `approval_request_changes`, and `usage`. Results are compact JSON text. `task_list` returns the newest tasks first (default 20, at most 100). `task_status` includes per-step usage and the last 10 events. `task_report` returns the [task report](API.md#task-report). `task_wait` takes `ids`, `until` (`terminal` by default, or `attention`), `any` and `timeout_seconds` (default 120, at most 600). It waits as `goworker wait` does and returns `{"timed_out":…,"tasks":[…]}` with each task's `id`, `status`, `reason` and `next_actions`; running out of time is a result with `timed_out` true, not an error. `task_resubmit` accepts terminal tasks only. `approval_show` returns the approval hash and the step output and report it covers, each cut at 4 KiB. `approval_request_changes` takes feedback of at most 8 KiB and either `task` (its single pending approval, with its current hash) or `id` and `hash`. `inbox` returns what needs the operator with `next_actions` ([API](API.md)), and `next` returns its first item or `null`.
+Tools: `hub_status`, `inbox`, `next`, `team`, `triggers_list`, `trigger_run`, `task_submit`, `task_list`, `task_status`, `task_report`, `task_logs`, `task_wait`, `task_resubmit`, `task_repin`, `approvals_list`, `approval_show`, `approval_request_changes`, and `usage`. Results are compact JSON text. `task_list` returns the newest tasks first (default 20, at most 100). `task_status` includes per-step usage and the last 10 events. `task_report` returns the [task report](API.md#task-report). `task_wait` takes `ids`, `until` (`terminal` by default, or `attention`), `any` and `timeout_seconds` (default 120, at most 600). It waits as `goworker wait` does and returns `{"timed_out":…,"tasks":[…]}` with each task's `id`, `status`, `reason` and `next_actions`; running out of time is a result with `timed_out` true, not an error. `task_resubmit` accepts terminal tasks only. `approval_show` returns the approval hash and the step output and report it covers, each cut at 4 KiB. `approval_request_changes` takes feedback of at most 8 KiB and either `task` (its single pending approval, with its current hash) or `id` and `hash`. `inbox` returns what needs the operator with `next_actions` ([API](API.md)), and `next` returns its first item or `null`.
 
 Deciding stays with a person. The server never exposes approve, reject, deliver, cancel, config apply, resume or recover, autonomy pause or resume, storage prune, or service control, and a call to one of those names returns an error that says it is human-only. The command exits with status 2 inside an agent step, where `GOWORKER_AGENT_TOKEN_FILE` is set. That check is a guardrail, not a security boundary.
 

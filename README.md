@@ -31,7 +31,7 @@ Status today: there is no published release, so no download exists yet, and ther
   go install ./cmd/goworker
   ```
 
-  `go install github.com/NNull13/GoWorkerAI/v2/cmd/goworker@develop` installs the same branch without a checkout. `@latest` does not work: the repository has no release tags.
+  `go install github.com/NNull13/GoWorkerAI/v2/cmd/goworker@VERSION` works without a checkout once a `v2` release is tagged. Until then it fails for any version, `@develop` included, because Go finds no release of the module.
 - **Releases.** A release workflow builds archives and `checksums.txt` for `v*` tags and creates a draft release for the maintainer to publish. After the first one is published, the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases) will have them. The binary is unsigned and not notarized, so macOS Gatekeeper quarantines a downloaded copy: run `xattr -d com.apple.quarantine goworker`.
 - **Desktop app.** Releases will not include it. Build it from source on macOS or Linux as the [desktop guide](desktop/README.md) describes. On macOS, `desktop/package-macos.sh` builds `GoWorkerAI.app` with the CLI inside. It is ad-hoc signed and not notarized; see [Application bundle](desktop/README.md#application-bundle).
 - **Docker (Linux).** No image is published. Build it with `docker build -t goworker:local .`; see [Docker](docs/DOCKER.md). The image has the `fake` agent only.
@@ -49,7 +49,7 @@ You need a Git repository with at least one commit. The daemon gives each task i
 2. On first run, choose your repository folder. The app detects its test command.
 3. Confirm the proposed team, which uses the agent CLIs that are ready, and click **Start**.
 4. In **New task**, describe the work and submit it.
-5. When the task appears under **Needs your attention**, review the diff and the check result, and click **Approve**. Then use **Deliver to BRANCH** or **Copy checkout command**.
+5. When the task appears under **Needs you**, review the diff and the check result, and click **Approve**. Then use **Deliver to BRANCH** or **Copy checkout command**.
 
 For a run without credentials, follow the [fake smoke flow from the app](desktop/README.md#fake-smoke-from-the-app).
 
@@ -98,7 +98,7 @@ The same with the CLI, with no credentials and no agent CLI. Use a new state dir
    git -C /path/to/repo switch goworker/TASK_ID
    ```
 
-`watch` exits 0 when the task succeeds. To merge the branch into your own, run `goworker deliver TASK_ID`; see [Delivery](docs/CONFIGURATION.md#delivery-into-a-branch). To use a real agent, uncomment the `codex` profile in the manifest and point the workflows at it. See the [example workflows](examples/README.md).
+`watch` exits 0 when the task succeeds. To merge the branch into your own, run `goworker deliver TASK_ID`; into `main` or `master` it asks you to type the branch name. See [Delivery](docs/CONFIGURATION.md#delivery-into-a-branch). To use a real agent, uncomment the `codex` profile in the manifest and point the workflows at it. See the [example workflows](examples/README.md).
 
 ## What keeps your repository safe
 

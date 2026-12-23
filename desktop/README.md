@@ -95,7 +95,7 @@ The Cockpit says why a task did or did not ask for you. **Needs you** names the 
 
 While the app is running, even with its window hidden or minimized, it shows a system notification when a task needs an approval, fails or is interrupted, or pauses (with the reason), and when a coordinator task that launched subtasks succeeds. Clicking one brings the window forward with that task open in Work. Events from before the app started are never announced, and each task announces each kind once until it runs again. The settings drawer has one switch per kind, all on by default, remembered in the window's local storage (`goworker.notify`); the text follows the interface language.
 
-On macOS, the Dock icon's badge counts the items of the daemon's inbox, the same source as **Needs your attention**, and clears at zero.
+On macOS, the Dock icon's badge counts the items of the daemon's inbox, the same source as **Needs you**, and clears at zero.
 
 On macOS, notifications need an application bundle with an identifier and your permission, which the app asks for when the first one is due. Run with `go run` or as a bare executable, the app logs that they are unavailable and works without them. Closing the last window quits the app on macOS, which ends notifications. On Linux notifications need a desktop notification service on D-Bus, and there is no badge.
 
@@ -123,7 +123,7 @@ Click **Edit** on a card or **+ Add member** to open the right-side drawer. From
 
 ## Workflows
 
-The **Workflows** tab (**Flujos** in Spanish) lists active workflows as cards with each workflow's name, allowed projects, step count, and color-coded mini step pills (`Agent`, `Check`, `Your review`), plus **+ New workflow**.
+The **Flows** tab (**Flujos** in Spanish) lists active workflows as cards with each workflow's name, allowed projects, step count, and color-coded mini step pills (`Agent`, `Check`, `Your review`), plus **+ New workflow**.
 
 Starting a new workflow opens a template picker with **Fix a problem**, **Write tests**, **Code review only** (preferring a read-only member or profile), and **Blank**, pre-selecting the first available project and team member/profile. The visual builder drawer edits projects, task inputs (`Text`, `Choice`, `Yes / No`, `Number`, with `max_bytes` under **Advanced**), and an ordered list of step cards with **↑**, **↓**, and **Remove**:
 
@@ -136,8 +136,8 @@ Click **View YAML** to open a read-only, copyable YAML preview generated from th
 ## Fake smoke from the app
 
 1. Prepare a Git repository and the fake manifest from steps 1 and 2 of the [fake smoke quickstart](../README.md#quickstart-fake-smoke). Use the sample check that writes `smoke-result.txt`. Publish the manifest once with `goworker config apply` against the daemon’s state directory.
-2. Launch the desktop app against that state directory. In **Submit work**, choose **fix-issue**, select the project, enter `Smoke test.` in **issue**, and click **Submit task**. Keep the generated idempotency key for retries of the same request.
-3. Watch the fake output in **Agent activity**. When the task is awaiting approval, open it from **Needs your attention** and review `smoke-result.txt`, the check result, and the full subject hash. Click **Approve**.
+2. Launch the desktop app against that state directory. Click **+ New task**, choose the `fix-issue` workflow and the project, enter `Smoke test.` as the issue, and click **Submit task**. **Advanced options** holds the generated request ID; keep it to retry the same request.
+3. Watch the fake output in **Agent activity**. When the task is awaiting approval, open it from **Needs you** and review `smoke-result.txt`, the check result, and the full subject hash. Click **Approve**.
 4. The task reaches **Succeeded** and shows its task branch. Click **Copy checkout command** to put the command on the clipboard, or **Deliver to BRANCH** to merge the work into the branch it started from. When that branch is protected, the confirmation says so, and **Deliver** stays disabled until you type the branch name.
 
 After the configuration is published, the app handles submission, monitoring, and approval. The daemon can run in the background or in its own terminal.
@@ -153,12 +153,18 @@ Wails handles these routes inside its webview asset handler. The backend reads e
 - `GET /api/feed?after=SEQ` returns audit events after the given sequence. A single background loop reads the daemon feed with a 25-second wait and resumes from the last received sequence after a disconnect. It retries after 1 second, doubling up to 10 seconds. Older cursors can replay from the durable feed. Transcript observations update the view directly, and task, approval, hub, or configuration changes refresh the snapshot.
 - `POST /notifications/settings` (`{lang, approval, failure, pause, mission}`) tells the backend which notifications to show and in which language.
 - `POST /tasks` submits `{workflow, project, inputs, key?}`.
+- `GET /tasks/{id}` and `GET /tasks/{id}/events` return one task with its full inputs, and its events.
+- `GET /inbox`, `GET /team` and `GET /usage?days=N` return the daemon's inbox, the roster with what each member does now, and the [usage](../docs/API.md#usage) of the last days.
+- `POST /config` publishes the configuration that the team and flow editors changed.
 - `GET /approvals/{id}` returns the approval and review detail.
 - `GET /tasks/{id}/check` returns the recorded failure output when available.
 - `GET /tasks/{id}/report` returns the daemon's [task report](../docs/API.md#task-report) unchanged.
 - `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the system clipboard.
 - `POST /tasks/{id}/deliver` (`{into?, method?, keep_branch?, dry_run?, confirm_protected?}`) delivers the work into a local branch.
 - `POST /approvals/{id}` (`{approve, hash, reason?}`)
+- `POST /approvals/{id}/request-changes` (`{hash, feedback}`)
+- `POST /tasks/{id}/repin` moves a held task to the active configuration.
+- `GET /tasks/{id}/recovery` and `POST /tasks/{id}/recovery/{action}` inspect and reconcile an interrupted task.
 - `POST /tasks/{id}/cancel` (`?tree=true` cancels the tasks it launched too)
 - `POST /pause` (`?reason=`)
 - `POST /resume`

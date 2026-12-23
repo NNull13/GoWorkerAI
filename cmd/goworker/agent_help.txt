@@ -1,7 +1,7 @@
 GoWorkerAI operating guide (condensed). Full page: docs/OPERATING.md
 
-GoWorkerAI queues tasks for agent workflows, runs them in isolated
-Git worktrees, and pauses at approval gates for a person. A daemon owns the state;
+GoWorkerAI queues tasks for agent workflows, runs each in its own
+Git repository, and pauses at approval gates for a person. A daemon owns the state;
 every command is a client of it.
 
 DAEMON

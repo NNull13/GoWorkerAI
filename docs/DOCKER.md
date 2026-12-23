@@ -32,10 +32,15 @@ Run the CLI inside the container:
 
 ```sh
 docker exec goworker goworker init --dir /work/my-app
+docker exec goworker sed -i 's|^    check: .*|    check: {argv: ["/bin/sh", "-c", "echo ok > smoke-result.txt"], timeout: 10m}|' /work/my-app/goworker.yaml
 docker exec goworker goworker config apply /work/my-app/goworker.yaml --expect current
+docker exec goworker sh -c 'echo "{\"issue\": \"Smoke test.\"}" > /work/request.json'
 docker exec goworker goworker submit fix-issue --project my-app --input /work/request.json --key first
+docker exec goworker goworker wait t_0001 --until attention
 docker exec goworker goworker approvals list
 ```
+
+The `sed` line replaces the check that `init` wrote with one that works in the base image. A real check needs the project's tools in the image; without them the task fails at the check. `t_0001` is the ID that `submit` prints.
 
 [`compose.yaml`](../compose.yaml) does the same: set `GOWORKER_PROJECTS` to the repository folder, and optionally `GOWORKER_STATE` (a folder for the state instead of a volume, as `./state` or an absolute path), `GOWORKER_UID`, and `GOWORKER_GID`, then run `docker compose up -d`.
 
