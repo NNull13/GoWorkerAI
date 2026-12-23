@@ -31,8 +31,11 @@ func main() {
 		log.Fatal(err)
 	}
 	hint := ""
-	if err := starter.Ensure(context.Background()); err != nil {
+	err = starter.Ensure(context.Background())
+	if err != nil || starter.Remote() {
 		hint = starter.StartupHint(err)
+	}
+	if err != nil {
 		log.Print(hint)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

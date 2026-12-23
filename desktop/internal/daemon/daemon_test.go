@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -188,6 +189,60 @@ func TestEnsureTimesOutWhenTheDaemonNeverAnswers(t *testing.T) {
 	err := l.Ensure(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "did not answer") {
 		t.Fatalf("ensure error = %v", err)
+	}
+}
+
+// A window that points at a forwarded socket must not start a local daemon
+// when the tunnel is down.
+func TestEnsureLeavesARemoteDirectoryAlone(t *testing.T) {
+	tests := []struct {
+		name       string
+		files      []string
+		wantRemote bool
+	}{
+		{"token copy without the tunnel", []string{"operator.token"}, true},
+		{"socket the tunnel left behind", []string{"hub.sock"}, true},
+		{"both", []string{"operator.token", "hub.sock"}, true},
+		{"local daemon that crashed", []string{"operator.token", "hub.sock", "state.sqlite"}, false},
+		{"local daemon that stopped", []string{"state.sqlite"}, false},
+		{"first use", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			state, exeDir := shortDir(t), t.TempDir()
+			for _, name := range tt.files {
+				if err := os.WriteFile(filepath.Join(state, name), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const script = "#!/bin/sh\ntouch \"$2/started\"\n"
+			if err := os.WriteFile(filepath.Join(exeDir, "goworker"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			l := Launcher{stateDir: state, exeDir: exeDir, wait: time.Second}
+			err := l.Ensure(t.Context())
+			if errors.Is(err, errRemote) != tt.wantRemote || l.Remote() != tt.wantRemote {
+				t.Fatalf("ensure error = %v, remote %v; want remote %v", err, l.Remote(), tt.wantRemote)
+			}
+			started := func() bool {
+				_, statErr := os.Stat(filepath.Join(state, "started"))
+				return statErr == nil
+			}
+			// A loaded machine may run the script after Ensure gave up on it.
+			for deadline := time.Now().Add(10 * time.Second); !tt.wantRemote && !started() && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+			if started() == tt.wantRemote {
+				t.Fatalf("daemon started: %v, want %v", !tt.wantRemote, tt.wantRemote)
+			}
+			if _, statErr := os.Stat(filepath.Join(state, "logs")); tt.wantRemote && statErr == nil {
+				t.Fatal("the remote directory was changed")
+			}
+			if got := strings.Contains(l.StartupHint(err), "SSH tunnel"); got != tt.wantRemote {
+				t.Fatalf("hint = %q, want the tunnel named: %v", l.StartupHint(err), tt.wantRemote)
+			}
+		})
 	}
 }
 

@@ -47,12 +47,33 @@ func (l Launcher) manualCommand() string {
 	return "goworker --state-dir " + shellQuote(l.stateDir) + " serve"
 }
 
-// Ensure returns nil once the daemon answers on its socket, starting it when needed.
+// errRemote reports that nothing answers in a directory of a daemon that runs
+// on another machine.
+var errRemote = errors.New("the daemon runs on another machine and does not answer")
+
+// Remote reports whether the state directory belongs to a daemon on another
+// machine, reached through a forwarded socket: it holds a socket or a copy of
+// the operator token and no database. A daemon creates its database before
+// either of them and never removes it.
+func (l Launcher) Remote() bool {
+	exists := func(path string) bool {
+		_, err := os.Lstat(path)
+		return err == nil
+	}
+	return (exists(client.SocketPath(l.stateDir)) || exists(client.OperatorTokenPath(l.stateDir))) &&
+		!exists(filepath.Join(l.stateDir, "state.sqlite"))
+}
+
+// Ensure returns nil once the daemon answers on its socket, starting it when
+// needed. It never starts one in the directory of a remote daemon.
 func (l Launcher) Ensure(ctx context.Context) error {
 	daemonClient := client.New(client.SocketPath(l.stateDir))
 	defer daemonClient.CloseIdleConnections()
 	if reachable(ctx, daemonClient) {
 		return nil
+	}
+	if l.Remote() {
+		return errRemote
 	}
 	bin, err := l.find()
 	if err != nil {
@@ -162,8 +183,12 @@ func loginPath(shell string, timeout time.Duration) string {
 	return ""
 }
 
-// StartupHint explains how to recover when the daemon could not be started.
+// StartupHint explains how to recover when the daemon could not be started, or
+// how to reach a remote one again.
 func (l Launcher) StartupHint(err error) string {
+	if l.Remote() {
+		return "It runs on another machine. Open the SSH tunnel to it again; the window reconnects by itself."
+	}
 	return fmt.Sprintf("The app could not start it (%v). Run this in a terminal: %s", err, l.manualCommand())
 }
 
