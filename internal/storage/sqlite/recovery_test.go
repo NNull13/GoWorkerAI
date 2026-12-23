@@ -227,6 +227,13 @@ func TestResumeOrphans(t *testing.T) {
 	task.Step++
 	cut(tasks.Ready)
 	cut(tasks.Ready)
+	// So does a step that the task goes past without running it.
+	if err := s.PassSteps(ctx, task.ID, task.AttemptID, []tasks.Event{{Kind: tasks.StepDecided, Step: task.Step}}); err != nil {
+		t.Fatal(err)
+	}
+	task.Step++
+	cut(tasks.Ready)
+	cut(tasks.Ready)
 	// A stop in order is not a sign of a step that kills the daemon.
 	if err := s.Requeue(ctx, task.ID, task.AttemptID); err != nil {
 		t.Fatal(err)

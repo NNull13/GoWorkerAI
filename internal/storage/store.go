@@ -362,6 +362,11 @@ type Store interface {
 	// next step, or back to completion.Rework's target with a review_revise
 	// event. It returns ErrReworkLimit, writing nothing, when the rounds are spent.
 	Advance(ctx context.Context, id, attempt string, completion StepCompletion, usage ...StepUsage) error
+	// PassSteps moves the cursor past steps that need no run, with one event
+	// for each: step_decided with the path that a decision takes, or
+	// step_skipped. The first event is for the current step, and the others for
+	// the ones right after it.
+	PassSteps(ctx context.Context, id, attempt string, events []tasks.Event) error
 	// Finish closes an attempt with a terminal status. An interrupted status
 	// holds as Interrupt with HoldAll does.
 	Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...StepUsage) error
@@ -416,6 +421,14 @@ type Store interface {
 	// tasks pause reasons, until resumeAt (zero waits for the operator),
 	// keeping the provider session so the work can continue.
 	PauseTask(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...QuotaNotice) error
+	// PauseDecision moves a running attempt's task to paused until a person
+	// chooses the path of its current step, keeping the provider session. The
+	// paused event holds question, which says what was missing.
+	PauseDecision(ctx context.Context, id, attempt, session string, question json.RawMessage) error
+	// ChoosePath records the step_decided event of a person for a task paused
+	// with PauseDecision, moves its cursor past the decision and readies it. It
+	// returns ErrConflict unless the task waits at the step of the event.
+	ChoosePath(ctx context.Context, id string, event tasks.Event) error
 	// ActiveProviderQuotas projects active pauses by provider.
 	ActiveProviderQuotas(ctx context.Context, now time.Time) ([]ProviderQuota, error)
 	// DuePaused returns paused tasks whose resume time is at or before now.

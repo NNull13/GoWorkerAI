@@ -172,6 +172,107 @@ func TestRepinReadiesOnlyHeldTasks(t *testing.T) {
 	}
 }
 
+// waitForPath claims a task and pauses it at its first step until a person
+// chooses a path.
+func waitForPath(t *testing.T, s *Store) tasks.Task {
+	t.Helper()
+	task := claimTestTask(t, s)
+	if err := s.PauseDecision(t.Context(), task.ID, task.AttemptID, "fake:sess-1", json.RawMessage(`{"step":"route","missing":["classify.amount"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+func TestPickNeedsTheSamePause(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	choice := tasks.Event{Kind: tasks.StepDecided, Data: json.RawMessage(`{"step":"route","path":"big","by":"person"}`)}
+	limited := claimTestTask(t, s)
+	if err := s.PauseTask(ctx, limited.ID, limited.AttemptID, time.Unix(1, 0), "", tasks.PauseProviderLimit); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChoosePath(ctx, limited.ID, choice); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("a path for a task paused for a limit: %v, want a conflict", err)
+	}
+	if err := s.Cancel(ctx, limited.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	task := waitForPath(t, s)
+	paused := assertStatus(t, s, task.ID, tasks.Paused)
+	if paused.Reason != tasks.PauseDecisionNeeded || paused.SessionID != "fake:sess-1" || !paused.ResumeAt.IsZero() {
+		t.Fatalf("paused task = %+v", paused)
+	}
+	events, err := s.Events(ctx, task.ID, tasks.EventKind(tasks.Paused))
+	if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), `"decision":{"step":"route","missing":["classify.amount"]}`) {
+		t.Fatalf("paused event = %+v, %v", events, err)
+	}
+	// Neither a timer nor a login answers for the person.
+	if err := s.ReadyPaused(ctx, task.ID); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("ready without a path: %v, want a conflict", err)
+	}
+	other := choice
+	other.Step = 1
+	if err := s.ChoosePath(ctx, task.ID, other); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("a path for another step: %v, want a conflict", err)
+	}
+	if err := s.ChoosePath(ctx, task.ID, choice); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertStatus(t, s, task.ID, tasks.Ready); got.Step != 1 {
+		t.Fatalf("task = %+v, want the step after the decision", got)
+	}
+	if err := s.ChoosePath(ctx, task.ID, choice); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("a second answer: %v, want a conflict", err)
+	}
+	if events, err := s.Events(ctx, task.ID, tasks.StepDecided); err != nil || len(events) != 1 {
+		t.Fatalf("decisions = %+v, %v, want one", events, err)
+	}
+	again, err := s.Claim(ctx)
+	if err != nil || again.ID != task.ID || again.SessionID != "fake:sess-1" {
+		t.Fatalf("claim = %+v, %v", again, err)
+	}
+}
+
+func TestDecisionWaitFreesTheProject(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	waiting := waitForPath(t, s)
+	// Only the project limits what runs, not the slots.
+	if _, err := s.db.ExecContext(ctx, "UPDATE hub_state SET max_slots = 3"); err != nil {
+		t.Fatal(err)
+	}
+	revision := tasks.Revision{ID: mustActive(t, s)}
+	next := submitTestTask(t, s, revision)
+	running, err := s.Claim(ctx)
+	if err != nil || running.ID != next.ID {
+		t.Fatalf("claim = %+v, %v, want the next task of the project", running, err)
+	}
+	if err := s.ChoosePath(ctx, waiting.ID, tasks.Event{Kind: tasks.StepDecided}); err != nil {
+		t.Fatal(err)
+	}
+	// The project takes one task at a time, so the answered one waits its turn.
+	if task, err := s.Claim(ctx); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("claim over the limit of the project = %+v, %v", task, err)
+	}
+	// Two unfinished tasks do not stop a publication: only one holds the project.
+	if _, err := s.Publish(ctx, revision.ID, []byte(`{"v":2}`), storage.DispatchLimits{MaxSlots: 3, MaxParallel: map[string]int{running.Project: 1}}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	last := submitTestTask(t, s, tasks.Revision{ID: mustActive(t, s)})
+	if err := s.Finish(ctx, running.ID, running.AttemptID, tasks.Succeeded, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := s.Claim(ctx)
+	if err != nil || resumed.ID != waiting.ID {
+		t.Fatalf("claim = %+v, %v, want the answered task before %s", resumed, err, last.ID)
+	}
+	// While it runs it holds its project again.
+	if task, err := s.Claim(ctx); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("claim over the limit of the project = %+v, %v", task, err)
+	}
+}
+
 func TestPauseQuotaHonorsCancellationRequest(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")

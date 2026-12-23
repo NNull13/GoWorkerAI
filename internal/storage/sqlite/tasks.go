@@ -307,6 +307,12 @@ func (s *Store) ListPage(ctx context.Context, limit int, before string) (storage
 	return page, nil
 }
 
+// holdsProject selects the tasks that hold a reservation of their project. One
+// that waits for a person to choose a path holds none, nor does it get one back
+// until it is claimed again.
+const holdsProject = `status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
+	AND reason NOT IN ('` + tasks.PauseDecisionNeeded + `', '` + tasks.ReadyPathChosen + `')`
+
 // Claim opens an attempt for the next task if a slot in 1..max_slots is free:
 // the oldest eligible ready or queued task outside the local worker set. A
 // queued task waits while a coordinator of its project has a due wake or an
@@ -344,9 +350,8 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 		var err error
 		task, err = scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` `+taskFrom+`
 			WHERE t.status IN ('ready', 'queued')`+exclude+`
-			AND (t.status = 'ready' OR (
-				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project
-				AND unfinished.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
+			AND (t.status = 'ready' AND t.reason <> ? OR (
+				SELECT count(*) FROM tasks unfinished WHERE unfinished.project = t.project AND `+holdsProject+`
 			) < COALESCE((SELECT max_parallel FROM project_dispatch_limits WHERE project = t.project), 1)
 				-- While autonomy is paused no wake comes, so a due one holds nothing.
 				AND ((SELECT autonomy_paused FROM hub_state) OR NOT EXISTS (SELECT 1 FROM tasks due INDEXED BY tasks_waiting
@@ -354,7 +359,7 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 				-- An unreconciled interruption holds its project.
 				AND NOT EXISTS (SELECT 1 FROM tasks held INDEXED BY tasks_unreconciled
 					WHERE held.status = 'interrupted' AND held.reconciled_at IS NULL AND held.project = t.project))
-			ORDER BY t.id LIMIT 1`, append(args, storage.WakeDue)...))
+			ORDER BY t.id LIMIT 1`, append(args, tasks.ReadyPathChosen, storage.WakeDue)...))
 		if err != nil {
 			return err
 		}
@@ -373,7 +378,9 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 			return err
 		}
 		// The session belongs to this attempt only; a later step must not inherit it.
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'running', provider_session = NULL, resume_at = NULL WHERE id = ?", task.Seq); err != nil {
+		// From here on it holds its project, so the reason that says otherwise ends.
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = 'running', provider_session = NULL, resume_at = NULL,
+			reason = CASE reason WHEN ? THEN '' ELSE reason END WHERE id = ?`, tasks.ReadyPathChosen, task.Seq); err != nil {
 			return err
 		}
 		task.AttemptID = formatID(attemptPrefix, attemptNum)
@@ -451,6 +458,43 @@ func (s *Store) Advance(ctx context.Context, id, attempt string, completion stor
 		}
 		return nil
 	})
+}
+
+// PassSteps records one event for each step that the task goes past without
+// running it and moves the cursor after them, under the owning attempt.
+func (s *Store) PassSteps(ctx context.Context, id, attempt string, events []tasks.Event) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	attemptNum, err := parseID(attemptPrefix, attempt)
+	if err != nil {
+		return fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := ownedTask(ctx, tx, taskNum, attemptNum)
+		if err != nil {
+			return err
+		}
+		if task.Status == tasks.Cancelling {
+			return storage.ErrCancelRequested
+		}
+		return s.passSteps(ctx, tx, task, attemptNum, events)
+	})
+}
+
+func (s *Store) passSteps(ctx context.Context, tx *sql.Tx, task tasks.Task, attemptNum int64, events []tasks.Event) error {
+	now := s.nowMillis()
+	for i, event := range events {
+		if event.Kind != tasks.StepDecided && event.Kind != tasks.StepSkipped || event.Step != task.Step+i {
+			return fmt.Errorf("%w: event %s of step %d cannot move task %s past step %d", storage.ErrConflict, event.Kind, event.Step, task.ID, task.Step+i)
+		}
+		if err := record(ctx, tx, task.Seq, attemptNum, event.Step, event.Kind, event.Data, now); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE tasks SET step = ? WHERE id = ?", task.Step+len(events), task.Seq)
+	return err
 }
 
 // reworkRound checks the round budget of the task's current step and returns
@@ -676,8 +720,8 @@ func (s *Store) ResumeOrphans(ctx context.Context, limit int) error {
 			var cuts int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ?
 				AND json_extract(data, '$.orphaned') AND seq > (
-					SELECT COALESCE(MAX(seq), 0) FROM events WHERE task_id = ? AND kind = ?)`,
-				task.Seq, tasks.Ready, task.Seq, tasks.StepCompleted).Scan(&cuts); err != nil {
+					SELECT COALESCE(MAX(seq), 0) FROM events WHERE task_id = ? AND kind IN (?, ?, ?))`,
+				task.Seq, tasks.Ready, task.Seq, tasks.StepCompleted, tasks.StepDecided, tasks.StepSkipped).Scan(&cuts); err != nil {
 				return err
 			}
 			if cuts >= limit {

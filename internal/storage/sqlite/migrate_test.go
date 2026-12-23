@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 // schemaV8 is the schema of version 8, the baseline that migrations upgrade.
@@ -333,5 +335,100 @@ PRAGMA user_version = 9;`)
 	}
 	if tokens, err := s.Tokens(t.Context()); err != nil || len(tokens) != 0 {
 		t.Fatalf("tokens = %+v, %v", tokens, err)
+	}
+}
+
+// dumpTables returns every row of the tables that hold tasks and what refers to them.
+func dumpTables(t *testing.T, path string) []string {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var dump []string
+	for _, table := range []string{"tasks", "attempts", "slots", "events", "approvals", "sqlite_sequence"} {
+		rows, err := db.QueryContext(t.Context(), "SELECT * FROM "+table+" ORDER BY 1, 2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			values, fields := make([]any, len(columns)), make([]any, len(columns))
+			for i := range values {
+				fields[i] = &values[i]
+			}
+			if err := rows.Scan(fields...); err != nil {
+				t.Fatal(err)
+			}
+			dump = append(dump, fmt.Sprintf("%s %v", table, values))
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dump
+}
+
+func TestUpgradeFromVersion11KeepsEveryTask(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	execRaw(t, path, schemaV8+"\nINSERT INTO hub_state (id, updated_at) VALUES (1, 0);\nPRAGMA application_id = 1196900681;\nPRAGMA user_version = 8;")
+	old, err := open(path, migrations[:3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := old.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 9, MaxParallel: map[string]int{"repo": 9}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(request storage.Request) tasks.Task {
+		t.Helper()
+		request.Workflow, request.Project, request.Signature = "demo", "repo", testHash("request")
+		if _, err := old.Submit(ctx, revision.ID, request); err != nil {
+			t.Fatal(err)
+		}
+		task, err := old.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := claim(storage.Request{Key: "first"})
+	check(old.Advance(ctx, done.ID, done.AttemptID, storage.StepCompletion{Evidence: []byte(`{}`)}))
+	check(old.Finish(ctx, done.ID, done.AttemptID, tasks.Succeeded, "", tasks.Delivery{Branch: "b", Commit: "c"}))
+	child := claim(storage.Request{ParentTaskID: done.ID, BaseTaskID: done.ID, Mailbox: true, Source: "agent", Inputs: []byte(`{"n":1}`)})
+	session := "s"
+	check(old.Advance(ctx, child.ID, child.AttemptID, storage.StepCompletion{Evidence: []byte(`{}`), ReviseSession: &session}))
+	check(old.PauseTask(ctx, child.ID, child.AttemptID, time.Unix(1000, 0), "fake:1", tasks.PauseProviderLimit))
+	gate := claim(storage.Request{})
+	check(old.PauseApproval(ctx, gate.ID, gate.AttemptID, storage.Gate{Hash: testHash("s"), Subject: []byte(`{}`), Expires: time.Now().Add(time.Hour), MaxRevisions: 2}))
+	failed := claim(storage.Request{})
+	check(old.Finish(ctx, failed.ID, failed.AttemptID, tasks.Failed, "why", tasks.Delivery{}))
+	check(old.Handle(ctx, failed.ID, "seen"))
+	claim(storage.Request{}) // Still running when the daemon is upgraded.
+	check(old.Close())
+	// The highest ID was used by a task that is gone.
+	execRaw(t, path, "UPDATE sqlite_sequence SET seq = 40 WHERE name = 'tasks'")
+	before := dumpTables(t, path)
+
+	s := openTestStore(t, path)
+	check(s.Close())
+	if after := dumpTables(t, path); !slices.Equal(after, before) {
+		t.Fatalf("after the upgrade:\n%s\nbefore:\n%s", strings.Join(after, "\n"), strings.Join(before, "\n"))
+	}
+	again := openTestStore(t, path)
+	task, err := again.Submit(ctx, revision.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testHash("new")})
+	if err != nil || task.ID != "t_0041" {
+		t.Fatalf("new task = %+v, %v, want an ID that was never used", task, err)
 	}
 }

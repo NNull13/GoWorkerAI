@@ -762,6 +762,12 @@ func TestExplainQueryPlansUseADRIndexes(t *testing.T) {
 			index: "tasks_dispatch",
 		},
 		{
+			name:  "Reservations of a project",
+			query: "SELECT COUNT(*) FROM tasks unfinished WHERE unfinished.project = ? AND " + holdsProject,
+			index: "tasks_open_by_project",
+			args:  []any{"repo"},
+		},
+		{
 			name:  "ListPage",
 			query: taskPageQuery,
 			index: "tasks_dispatch",

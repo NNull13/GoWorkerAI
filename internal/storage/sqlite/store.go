@@ -26,7 +26,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 11
+	schemaVersion = 12
 	// baselineVersion is the oldest schema that migrations upgrade. Older
 	// databases come from development builds and are refused.
 	baselineVersion = 8
@@ -75,6 +75,60 @@ UPDATE events SET data = json_set(data, '$.actor', json_object('kind', json_extr
 	WHERE kind IN ('approval_forced', 'delivery_started', 'delivered', 'delivery_failed') AND json_type(data, '$.actor') = 'text';`,
 	// 11: a task can start from the work of another one.
 	"ALTER TABLE tasks ADD COLUMN base_task_id INTEGER REFERENCES tasks(id)",
+	// 12: a task can wait for a person to choose the path of a decision.
+	`CREATE TABLE tasks_new (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	revision_id      TEXT    NOT NULL REFERENCES revisions(id),
+	workflow         TEXT    NOT NULL CHECK (workflow <> ''),
+	project          TEXT    NOT NULL CHECK (project <> ''),
+	inputs           TEXT    NOT NULL CHECK (json_valid(inputs) AND json_type(inputs) = 'object' AND octet_length(inputs) <= 131072),
+	request_key      TEXT    UNIQUE CHECK (request_key IS NULL OR (request_key <> '' AND octet_length(request_key) <= 128)),
+	signature        TEXT    NOT NULL CHECK (length(signature) = 64),
+	source           TEXT    NOT NULL DEFAULT 'operator' CHECK (source <> ''),
+	parent_task_id   INTEGER REFERENCES tasks(id),
+	parent_mailbox   INTEGER NOT NULL DEFAULT 0 CHECK (parent_mailbox IN (0, 1) AND (parent_mailbox = 0 OR parent_task_id IS NOT NULL)),
+	status           TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'cancelling', 'awaiting_approval', 'ready', 'paused', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted', 'rejected')),
+	step             INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
+	reason           TEXT    NOT NULL DEFAULT '',
+	resume_at        INTEGER,
+	provider_session TEXT,
+	revise_session   TEXT,
+	delivered_branch TEXT,
+	delivered_commit TEXT,
+	created_at       INTEGER NOT NULL,
+	finished_at      INTEGER,
+	reconciled_at    INTEGER,
+	handled_at       INTEGER,
+	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
+	base_task_id     INTEGER REFERENCES tasks(id),
+	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed', 'decision_needed')),
+	-- Only a provider limit, a retry window or a spent budget resumes on a timer.
+	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window', 'budget'))),
+	CHECK (provider_session IS NULL OR status IN ('paused', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK (revise_session IS NULL OR status IN ('paused', 'waiting', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK ((delivered_branch IS NULL) = (delivered_commit IS NULL)),
+	CHECK (delivered_branch IS NULL OR status IN ('succeeded', 'interrupted')),
+	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted', 'rejected'))),
+	CHECK (reconciled_at IS NULL OR status = 'interrupted'),
+	CHECK ((handled_at IS NULL) = (handled_note IS NULL)),
+	CHECK (handled_at IS NULL OR status IN ('failed', 'cancelled', 'interrupted'))
+) STRICT;
+INSERT INTO tasks_new (id, revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, parent_mailbox, status, step, reason, resume_at, provider_session, revise_session, delivered_branch, delivered_commit, created_at, finished_at, reconciled_at, handled_at, handled_note, base_task_id)
+	SELECT id, revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, parent_mailbox, status, step, reason, resume_at, provider_session, revise_session, delivered_branch, delivered_commit, created_at, finished_at, reconciled_at, handled_at, handled_note, base_task_id FROM tasks;
+-- An ID is never used again, also after the task with the highest one is gone.
+DELETE FROM sqlite_sequence WHERE name = 'tasks_new';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks_new', seq FROM sqlite_sequence WHERE name = 'tasks';
+DROP TABLE tasks;
+ALTER TABLE tasks_new RENAME TO tasks;
+CREATE INDEX tasks_open_by_project ON tasks (project)
+	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused');
+CREATE INDEX tasks_waiting      ON tasks (id) WHERE status = 'waiting';
+CREATE INDEX tasks_dispatch     ON tasks (status, id);
+CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused' AND resume_at IS NOT NULL;
+CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND reconciled_at IS NULL;
+CREATE INDEX tasks_trigger_source ON tasks (source, created_at);
+CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
+CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id);`,
 }
 
 // Store implements storage.Store on top of SQLite.
@@ -156,7 +210,7 @@ CREATE TABLE tasks (
 	handled_at       INTEGER,
 	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
 	base_task_id     INTEGER REFERENCES tasks(id),
-	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed')),
+	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed', 'decision_needed')),
 	-- Only a provider limit, a retry window or a spent budget resumes on a timer.
 	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window', 'budget'))),
 	CHECK (provider_session IS NULL OR status IN ('paused', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
@@ -673,7 +727,7 @@ func replaceDispatchLimits(ctx context.Context, tx *sql.Tx, limits storage.Dispa
 	var limit, reservations int
 	err := tx.QueryRowContext(ctx, `SELECT t.project, COALESCE(p.max_parallel, 1), COUNT(*)
 		FROM tasks t LEFT JOIN project_dispatch_limits p ON p.project = t.project
-		WHERE t.status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
+		WHERE `+holdsProject+`
 		GROUP BY t.project, p.max_parallel
 		HAVING COUNT(*) > COALESCE(p.max_parallel, 1)
 		ORDER BY t.project LIMIT 1`).Scan(&project, &limit, &reservations)

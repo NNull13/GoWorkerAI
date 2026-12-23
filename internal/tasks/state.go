@@ -46,7 +46,16 @@ const (
 	// PauseBudget waits for the next day because a daily budget of the rails
 	// is spent.
 	PauseBudget = "budget"
+	// PauseDecisionNeeded waits for a person to choose the path of a decision
+	// that a missing value leaves open. It can take days, so meanwhile the task
+	// holds no reservation of its project.
+	PauseDecisionNeeded = "decision_needed"
 )
+
+// ReadyPathChosen is the reason of a ready task whose path a person chose. It
+// waits for a reservation of its project like a queued task, because it gave up
+// its own while it waited for the person.
+const ReadyPathChosen = "path_chosen"
 
 // ReadyDaemonStopped is the reason of the ready event of a task whose step was
 // cut because the daemon stopped: the step runs again on the work it had done.
@@ -229,6 +238,12 @@ type EventKind string
 // Audit events other than task status changes.
 const (
 	StepCompleted EventKind = "step_completed"
+	// StepDecided records the path that a decision step takes, or keeps in a
+	// later round, and advances the step cursor.
+	StepDecided EventKind = "step_decided"
+	// StepSkipped advances the step cursor past a step that the task does not
+	// run, because its decisions took another path.
+	StepSkipped EventKind = "step_skipped"
 	// CheckFailed records a failed check without advancing the step cursor.
 	CheckFailed EventKind = "check_failed"
 	// CheckQueued records that a check waits for a free check slot of its project.

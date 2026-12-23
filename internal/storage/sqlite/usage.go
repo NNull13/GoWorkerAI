@@ -173,6 +173,29 @@ func nullable(v sql.NullInt64) *int64 {
 
 // PauseTask closes the attempt and holds the task until resumeAt.
 func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, notice ...storage.QuotaNotice) error {
+	fields := map[string]any{}
+	if len(notice) > 0 && notice[0].Provider != "" {
+		fields["provider"] = notice[0].Provider
+		fields["quota_reason"] = notice[0].Reason
+		if notice[0].Model != "" {
+			fields["model"] = notice[0].Model
+		}
+		if len(notice[0].Exhausted) > 0 {
+			fields["exhausted"] = notice[0].Exhausted
+		}
+	}
+	return s.pause(ctx, id, attempt, resumeAt, session, reason, fields)
+}
+
+// PauseDecision closes the attempt and holds the task until a person chooses
+// the path of its current step.
+func (s *Store) PauseDecision(ctx context.Context, id, attempt, session string, question json.RawMessage) error {
+	return s.pause(ctx, id, attempt, time.Time{}, session, tasks.PauseDecisionNeeded, map[string]any{"decision": question})
+}
+
+// pause closes the attempt and records why its task is held. fields are the
+// rest of the data of the paused event.
+func (s *Store) pause(ctx context.Context, id, attempt string, resumeAt time.Time, session, reason string, fields map[string]any) error {
 	taskNum, err := parseID(taskPrefix, id)
 	if err != nil {
 		return err
@@ -180,6 +203,16 @@ func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time
 	attemptNum, err := parseID(attemptPrefix, attempt)
 	if err != nil {
 		return fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+	}
+	fields["attempt_id"], fields["reason"] = attempt, reason
+	var resumeMillis sql.NullInt64
+	if !resumeAt.IsZero() {
+		resumeMillis = sql.NullInt64{Int64: resumeAt.UTC().UnixMilli(), Valid: true}
+		fields["resume_at"] = resumeAt.UTC().Format(time.RFC3339Nano)
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		task, err := ownedTask(ctx, tx, taskNum, attemptNum)
@@ -190,10 +223,6 @@ func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time
 			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{}, storage.HoldAll)
 		}
 		now := s.nowMillis()
-		var resumeMillis sql.NullInt64
-		if !resumeAt.IsZero() {
-			resumeMillis = sql.NullInt64{Int64: resumeAt.UTC().UnixMilli(), Valid: true}
-		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM slots WHERE task_id = ?", taskNum); err != nil {
 			return err
 		}
@@ -205,25 +234,32 @@ func (s *Store) PauseTask(ctx context.Context, id, attempt string, resumeAt time
 			WHERE id = ?`, reason, resumeMillis, session, taskNum); err != nil {
 			return err
 		}
-		fields := map[string]any{"attempt_id": attempt, "reason": reason}
-		if !resumeAt.IsZero() {
-			fields["resume_at"] = resumeAt.UTC().Format(time.RFC3339Nano)
-		}
-		if len(notice) > 0 && notice[0].Provider != "" {
-			fields["provider"] = notice[0].Provider
-			fields["quota_reason"] = notice[0].Reason
-			if notice[0].Model != "" {
-				fields["model"] = notice[0].Model
-			}
-			if len(notice[0].Exhausted) > 0 {
-				fields["exhausted"] = notice[0].Exhausted
-			}
-		}
-		data, err := json.Marshal(fields)
+		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.Paused), data, now)
+	})
+}
+
+// ChoosePath records the path that a person chose for a decision and readies
+// the task after it.
+func (s *Store) ChoosePath(ctx context.Context, id string, event tasks.Event) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := getTask(ctx, tx, taskNum)
 		if err != nil {
 			return err
 		}
-		return record(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.Paused), data, now)
+		if task.Status != tasks.Paused || task.Reason != tasks.PauseDecisionNeeded {
+			return storage.Describe(storage.ErrConflict, "task %s is %s and does not wait for a path", id, task.Status)
+		}
+		if err := s.passSteps(ctx, tx, task, 0, []tasks.Event{event}); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = ? WHERE id = ?", tasks.ReadyPathChosen, taskNum); err != nil {
+			return err
+		}
+		return recordFields(ctx, tx, taskNum, 0, task.Step+1, tasks.EventKind(tasks.Ready), map[string]string{"reason": tasks.ReadyPathChosen}, s.nowMillis())
 	})
 }
 
@@ -274,7 +310,7 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if task.Status != tasks.Paused || task.Reason == tasks.PauseConfigChanged {
+		if task.Status != tasks.Paused || task.Reason == tasks.PauseConfigChanged || task.Reason == tasks.PauseDecisionNeeded {
 			return storage.Describe(storage.ErrConflict, "task %s is %s (%s), not paused for a limit or login", id, task.Status, task.Reason)
 		}
 		readyReason := "quota_elapsed"

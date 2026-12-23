@@ -433,6 +433,84 @@ func TestAdvanceReworkCountsRoundsAndWritesNothingAtTheLimit(t *testing.T) {
 	}
 }
 
+func TestPassStepsMovesTheCursorWithItsEvents(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	event := func(kind tasks.EventKind, step int) tasks.Event {
+		return tasks.Event{Kind: kind, Step: step, Data: json.RawMessage(`{"path":"big"}`)}
+	}
+	for _, tt := range []struct {
+		name   string
+		events []tasks.Event
+	}{
+		{"another step", []tasks.Event{event(tasks.StepDecided, 1)}},
+		{"a gap", []tasks.Event{event(tasks.StepDecided, 0), event(tasks.StepSkipped, 2)}},
+		{"a step that ran", []tasks.Event{event(tasks.StepDecided, 0), event(tasks.StepCompleted, 1)}},
+	} {
+		if err := s.PassSteps(ctx, task.ID, task.AttemptID, tt.events); !errors.Is(err, storage.ErrConflict) {
+			t.Errorf("%s: %v, want a conflict", tt.name, err)
+		}
+	}
+	good := []tasks.Event{event(tasks.StepDecided, 0), event(tasks.StepSkipped, 1), event(tasks.StepSkipped, 2)}
+	if err := s.PassSteps(ctx, task.ID, "a_9999", good); !errors.Is(err, storage.ErrConflict) {
+		t.Errorf("stale attempt: %v, want a conflict", err)
+	}
+	if err := s.PassSteps(ctx, task.ID, task.AttemptID, good); err != nil {
+		t.Fatal(err)
+	}
+	if got := assertStatus(t, s, task.ID, tasks.Running); got.Step != 3 || got.AttemptID != task.AttemptID {
+		t.Fatalf("task = %+v, want step 3 in the same attempt", got)
+	}
+	events, err := s.Events(ctx, task.ID, tasks.StepDecided, tasks.StepSkipped, tasks.StepCompleted)
+	if err != nil || len(events) != 3 || events[0].Kind != tasks.StepDecided || events[2].Step != 2 {
+		t.Fatalf("events = %+v, %v; a refused call must leave none", events, err)
+	}
+	if err := s.Cancel(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PassSteps(ctx, task.ID, task.AttemptID, []tasks.Event{event(tasks.StepSkipped, 3)}); !errors.Is(err, storage.ErrCancelRequested) {
+		t.Errorf("cancelling task: %v", err)
+	}
+}
+
+func TestCrashAfterDecisionKeepsAnswer(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	s := openTestStore(t, path)
+	task := claimTestTask(t, s)
+	decided := []tasks.Event{{Kind: tasks.StepDecided, Data: json.RawMessage(`{"path":"big"}`)}}
+	// The path and the move of the cursor are stored together or not at all.
+	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_move BEFORE UPDATE OF step ON tasks BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PassSteps(ctx, task.ID, task.AttemptID, decided); err == nil {
+		t.Fatal("the injected failure was not reported")
+	}
+	if events, err := s.Events(ctx, task.ID, tasks.StepDecided); err != nil || len(events) != 0 {
+		t.Fatalf("events = %+v, %v, want none without the move", events, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "DROP TRIGGER fail_move"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PassSteps(ctx, task.ID, task.AttemptID, decided); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := openTestStore(t, path)
+	if err := next.ResumeOrphans(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := next.Claim(ctx); err != nil || again.ID != task.ID || again.Step != 1 {
+		t.Fatalf("claim after the crash = %+v, %v, want the step after the decision", again, err)
+	}
+	if events, err := next.Events(ctx, task.ID, tasks.StepDecided); err != nil || len(events) != 1 || string(events[0].Data) != `{"path":"big"}` {
+		t.Fatalf("events = %+v, %v, want the path that was taken", events, err)
+	}
+}
+
 func TestFinishRecordsTheDeliveryThatFollows(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

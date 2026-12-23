@@ -95,8 +95,8 @@ stateDiagram-v2
   running --> failed: step failed
   running --> cancelling: cancel
   cancelling --> cancelled: process and cleanup complete
-  running --> paused: provider limit, login required, budget spent, or step authority changed
-  paused --> ready: resume time reached, resume after login, or repin
+  running --> paused: provider limit, login required, budget spent, step authority changed, or path to choose
+  paused --> ready: resume time reached, resume after login, repin, or path chosen
   paused --> cancelled: cancel
   running --> waiting: coordinator returns next wait
   waiting --> ready: child events wake it
@@ -111,7 +111,7 @@ stateDiagram-v2
 Slots and reservations:
 
 - Running and cancelling tasks hold execution slots, up to `max_slots`.
-- Awaiting approval, ready and paused tasks release the slot. They keep their project reservation under `max_parallel`.
+- Awaiting approval, ready and paused tasks release the slot. They keep their project reservation under `max_parallel`. A task that waits for a person to choose the path of a decision gives it up, and gets one again like a queued task.
 - Both limits default to one.
 - A role step waits in an in-memory member queue for a free team member of its role. The task keeps its slot and reservation while it waits. See [Role steps and member queues](CONFIGURATION.md#role-steps-and-member-queues).
 

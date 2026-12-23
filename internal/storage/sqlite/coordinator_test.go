@@ -343,6 +343,31 @@ func TestWakeWaitsForAFreeProjectReservation(t *testing.T) {
 	assertStatus(t, s, queued.ID, tasks.Queued)
 }
 
+func TestChildWaitingForAPathDoesNotHoldTheWake(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "{}")
+	parent := submitProjectTask(t, s, revision, "repo")
+	run := claimID(t, s, parent.ID)
+	failing := submitChild(t, s, revision, parent, "one")
+	deciding := submitChild(t, s, revision, parent, "two")
+	if err := s.Park(ctx, parent.ID, run.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	finishChild(t, s, failing.ID, tasks.Failed)
+	child := claimID(t, s, deciding.ID)
+	if err := s.PauseDecision(ctx, child.ID, child.AttemptID, "", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := s.DueWakes(ctx)
+	if err != nil || len(waiting) != 1 || len(waiting[0].Mailbox) != 1 {
+		t.Fatalf("waiting = %+v, %v", waiting, err)
+	}
+	if err := s.Wake(ctx, parent.ID, waiting[0].Mailbox[0].Seq, 3); err != nil {
+		t.Fatalf("wake while a child waits for a person: %v", err)
+	}
+}
+
 func TestEndWaitingRefusesAnIdleEndWithNews(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
