@@ -290,6 +290,9 @@ func TestStepUsageAtomicWithAdvanceAndFinishAndSplitsByProfile(t *testing.T) {
 		}
 		gotRows = append(gotRows, r)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if len(gotRows) != 2 {
 		t.Fatalf("step_usage rows = %+v, want 2", gotRows)
 	}

@@ -6,19 +6,27 @@ run:
 linters:
   default: none
   enable:
+    - bidichk
+    - bodyclose
     - copyloopvar
     - dupword
+    - durationcheck
     - errcheck
     - errorlint
+    - fatcontext
     - gocritic
     - govet
     - ineffassign
     - intrange
+    - makezero
     - misspell
+    - nilnesserr
     - nolintlint
     - perfsprint
     - predeclared
+    - reassign
     - revive
+    - rowserrcheck
     - staticcheck
     - unconvert
     - unparam
