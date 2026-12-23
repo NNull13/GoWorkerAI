@@ -22,6 +22,7 @@ RUN apt-get update \
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin goworker \
     && install -d -m 0700 -o goworker -g goworker /home/goworker/state
 COPY --from=build /out/goworker /usr/local/bin/goworker
+COPY LICENCE THIRD_PARTY_NOTICES.md /usr/share/doc/goworker/
 USER goworker
 WORKDIR /home/goworker
 ENV GOWORKER_STATE_DIR=/home/goworker/state

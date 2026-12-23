@@ -30,6 +30,7 @@ archives:
     files:
       - README.md
       - LICENCE
+      - THIRD_PARTY_NOTICES.md
       - CHANGELOG.md
 
 checksum:

@@ -12,6 +12,8 @@ The core module path is `github.com/NNull13/GoWorkerAI`. Build the CLI with `go 
 
 `client/testdata/contract.golden` lists the exported types, JSON field names and constants of the `client` package, which are the public contract. A change to them fails `go test ./client` until you review it and run `go test ./client -run Contract -update-contract`.
 
+After a change to the dependencies of the core module, regenerate the license notices that releases ship with `go test ./internal/archtest -run ThirdPartyNotices -update-notices`.
+
 The desktop preview has its own Go module. Run its checks from `desktop/` when changing the preview. See the [desktop guide](../desktop/README.md).
 
 ## Workflow
