@@ -11,12 +11,17 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
+// workView is what a task did: its change, and the words of whoever did it.
+type workView struct {
+	Files           []diffFile `json:"files"`
+	DiffUnavailable bool       `json:"diff_unavailable,omitempty"`
+	Summary         string     `json:"summary,omitempty"`
+}
+
 type approvalDetail struct {
-	Approval        approval      `json:"approval"`
-	Files           []diffFile    `json:"files"`
-	DiffUnavailable bool          `json:"diff_unavailable,omitempty"`
-	Summary         string        `json:"summary,omitempty"`
-	Checks          []checkResult `json:"checks"`
+	workView
+	Approval approval      `json:"approval"`
+	Checks   []checkResult `json:"checks"`
 }
 
 // Check status values are stable codes. The window translates them.
@@ -76,9 +81,31 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 		out.DiffUnavailable = err != nil
 		out.Files = parseDiff(string(diff.Patch))
 	}
+	reviewed := make([]string, len(subject.Evidence))
+	for i, evidence := range subject.Evidence {
+		reviewed[i] = evidence.Step
+	}
 	out.Checks = passedChecks(events.Events, cfg.Workflows[task.Workflow], value.Step)
-	out.Summary = workSummary(events.Events, value.ID, subject.Evidence)
+	out.Summary = workSummary(events.Events, value.ID, reviewed)
 	return out, nil
+}
+
+// TaskWork returns the last change that a task stored and what its first agent
+// said about it. A task that changed nothing, or whose change was pruned, has
+// no files.
+func (b *ClientBackend) TaskWork(ctx context.Context, id string) (workView, error) {
+	events, err := b.api.TaskEvents(ctx, id)
+	if err != nil {
+		return workView{}, b.mapError(err)
+	}
+	diff, err := b.api.TaskDiff(ctx, id, "")
+	missing := errors.Is(err, &client.APIError{Code: "NOT_FOUND"})
+	if err != nil && !missing {
+		return workView{}, b.mapError(err)
+	}
+	return workView{
+		Files: parseDiff(string(diff.Patch)), DiffUnavailable: missing, Summary: workSummary(events.Events, "", nil),
+	}, nil
 }
 
 // passedChecks lists the checks that passed before the approval step. A check
@@ -112,11 +139,13 @@ func passedChecks(events []client.Event, workflow workflowForm, approvalStep int
 	return checks
 }
 
-// workSummary returns the last message, before the approval, of the first
-// reviewed step that wrote one: whoever did the work. The window already shows
-// the verdict and the findings of a later reviewer.
-func workSummary(events []client.Event, approvalID string, reviewed []stepEvidence) string {
+// workSummary returns the last message, before the approval, of the first of
+// steps that wrote one: whoever did the work. The window already shows the
+// verdict and the findings of a later reviewer. Without an approval it reads
+// every event, and without steps it takes them in the order they wrote.
+func workSummary(events []client.Event, approvalID string, steps []string) string {
 	last := make(map[string]string)
+	var wrote []string
 	for _, event := range events {
 		var data struct {
 			ApprovalID string `json:"approval_id"`
@@ -126,15 +155,21 @@ func workSummary(events []client.Event, approvalID string, reviewed []stepEviden
 		if json.Unmarshal(event.Data, &data) != nil {
 			continue
 		}
-		if event.Kind == "awaiting_approval" && data.ApprovalID == approvalID {
+		if approvalID != "" && event.Kind == "awaiting_approval" && data.ApprovalID == approvalID {
 			break
 		}
 		if event.Kind == "agent_message" && data.Text != "" {
+			if last[data.StepID] == "" {
+				wrote = append(wrote, data.StepID)
+			}
 			last[data.StepID] = data.Text
 		}
 	}
-	for _, step := range reviewed {
-		if text := last[step.Step]; text != "" {
+	if steps == nil {
+		steps = wrote
+	}
+	for _, step := range steps {
+		if text := last[step]; text != "" {
 			return text
 		}
 	}

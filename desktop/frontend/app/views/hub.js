@@ -54,8 +54,7 @@ function renderAutonomySettings(pause) {
     const text = GoWorkerLogic.boundedText(reason.value, MAX_AUTONOMY_REASON_BYTES);
     if (text.over) return;
     const query = text.value ? `?reason=${encodeURIComponent(text.value)}` : "";
-    await sendAction(`./autonomy/pause${query}`, undefined, t("autonomy.pause_done"));
-    reason.value = "";
+    if (await sendAction(`./autonomy/pause${query}`, undefined, t("autonomy.pause_done"))) reason.value = "";
     void refreshState();
   };
 }

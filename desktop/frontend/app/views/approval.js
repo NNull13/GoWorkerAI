@@ -258,6 +258,47 @@ function renderDiff(review, files) {
   review.append(pre);
 }
 
+// renderWork shows what a task did: the words of whoever did it, then the change, open unless it is long.
+function renderWork(parent, work) {
+  const changes = element("details");
+  changes.open = (work.files ?? []).reduce((n, file) => n + file.patch.split("\n").length, 0) < 400;
+  changes.append(element("summary", "", t("review.changes")));
+  if (work.files?.length) renderDiff(changes, work.files);
+  else changes.append(element("p", "empty", work.diff_unavailable ? t("review.diff_unavailable") : t("review.no_changes")));
+  parent.append(element("h4", "evidence-heading", t("review.summary")),
+    element("pre", "review-output", work.summary || t("review.no_summary")), changes);
+}
+
+// A task that ended shows its work, so that nobody has to deliver a change without seeing it.
+// While an approval is open, its review shows the same.
+function renderTaskWork(task, approval) {
+  const ended = !approval && ["succeeded", "failed", "rejected", "cancelled"].includes(task.status);
+  const key = ended ? `${task.id}/${task.status}` : "";
+  if (key === shownWorkKey) return;
+  shownWorkKey = key;
+  $("work-section").hidden = true;
+  $("task-work").replaceChildren();
+  if (ended) void loadTaskWork(task, key);
+}
+
+async function loadTaskWork(task, key) {
+  const section = $("work-section");
+  const detail = $("task-work");
+  try {
+    const work = await request(`./tasks/${encodeURIComponent(task.id)}/work`);
+    if (shownWorkKey !== key) return;
+    // Without a branch, a missing change means that the task only had something to say.
+    if (!task.delivery) work.diff_unavailable = false;
+    if (!work.files?.length && !work.summary && !task.delivery) return;
+    detail.replaceChildren();
+    renderWork(detail, work);
+  } catch (error) {
+    if (shownWorkKey !== key) return;
+    detail.replaceChildren(element("p", "empty", errorText(error, "errors.work_failed")), retryButton(() => loadTaskWork(task, key)));
+  }
+  section.hidden = false;
+}
+
 async function loadApprovalReview(id, review) {
   review.textContent = t("review.loading");
   try {
@@ -265,17 +306,12 @@ async function loadApprovalReview(id, review) {
     if (!review.isConnected || activeApproval?.id !== id) return;
     review.replaceChildren();
     setDecisionChecks(detail.checks ?? []);
-    const changes = element("details");
-    changes.open = (detail.files ?? []).reduce((n, file) => n + file.patch.split("\n").length, 0) < 400;
-    changes.append(element("summary", "", t("review.changes")));
-    if (detail.files?.length) renderDiff(changes, detail.files);
-    else changes.append(element("p", "empty", detail.diff_unavailable ? t("review.diff_unavailable") : t("review.no_changes")));
     const checks = element("details");
     checks.append(element("summary", "", t("review.output")));
     for (const check of detail.checks ?? []) renderCheck(checks, check);
     if (!detail.checks?.length) checks.append(element("p", "empty", t("review.no_checks")));
-    review.append(element("h4", "evidence-heading", t("review.summary")),
-      element("pre", "review-output", detail.summary || t("review.no_summary")), changes, checks);
+    renderWork(review, detail);
+    review.append(checks);
 
     for (const item of detail.approval.subject?.evidence ?? []) {
       const card = element("details", "evidence-card");

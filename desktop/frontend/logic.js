@@ -232,6 +232,19 @@
       ?? list[0];
   }
 
+  // stuckQueue finds a project whose queue stands still because the tasks that wait for a decision
+  // take every place it has: work is queued, nothing runs, and neither a pause nor an interrupted
+  // task explains it.
+  function stuckQueue(snapshot) {
+    const tasks = snapshot?.tasks ?? [];
+    if (snapshot?.hub?.paused || tasks.some((task) => ["running", "cancelling", "ready"].includes(task.status))) return null;
+    const held = new Set((snapshot?.hub?.held ?? []).map((item) => item.project));
+    const count = (project, status) => tasks.filter((task) => task.project === project && task.status === status).length;
+    const project = [...new Set(tasks.map((task) => task.project))].sort()
+      .find((id) => !held.has(id) && count(id, "queued") && count(id, "awaiting_approval"));
+    return project === undefined ? null : { project, queued: count(project, "queued") };
+  }
+
   function groupTasks(tasks) {
     const groups = { attention: [], active: [], needsLook: [], done: [] };
     for (const task of tasks ?? []) {
@@ -2865,6 +2878,7 @@
     activeSlots,
     chooseTask,
     groupTasks,
+    stuckQueue,
     boardColumns,
     firstInputLine,
     taskFamily,

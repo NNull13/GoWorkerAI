@@ -571,6 +571,7 @@ function renderTask(task, approval) {
     $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
   renderApproval(approval);
+  renderTaskWork(task, approval);
 }
 
 // taskLinkButton opens another task of the snapshot in the detail panel.

@@ -346,6 +346,8 @@ func (s *stepOutput) observe(event agents.Event) {
 	if kind == tasks.AgentMessage && consecutive && len(s.pending) > 0 {
 		last := &s.pending[len(s.pending)-1].payload
 		if len(last.Text) < storage.MaxAgentEventBytes && !last.Truncated {
+			// Adapters send whole messages or lines, never pieces of one.
+			payload.Text = "\n" + payload.Text
 			last.Text += payload.clipText(storage.MaxAgentEventBytes - len(last.Text))
 			last.Truncated = payload.Truncated
 			s.lastMessage = true

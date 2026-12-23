@@ -69,6 +69,7 @@ let submittedTaskId = null;
 let shownTaskId = null;
 let shownApprovalKey = null;
 let shownFailureKey = "";
+let shownWorkKey = "";
 let shownStepsKey = "";
 let quotaCountdownTimer = null;
 let catalogKey = "";

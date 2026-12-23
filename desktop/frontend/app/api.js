@@ -20,13 +20,16 @@ function post(body) {
   return { method: "POST", headers: { "Content-Type": "application/json" }, body };
 }
 
+// sendAction runs an action, says how it went, and answers whether it worked.
 async function sendAction(url, body, successMessage) {
   setFeedback("");
   try {
     await request(url, post(body === undefined ? undefined : JSON.stringify(body)));
     setFeedback(successMessage, "green");
+    return true;
   } catch (error) {
     setFeedback(errorText(error), "red");
+    return false;
   }
 }
 

@@ -74,6 +74,7 @@ for (const id of ["settings-drawer", "usage-dialog"]) {
 onLanguageChange(() => {
   shownApprovalKey = null;
   shownFailureKey = "";
+  shownWorkKey = "";
   shownStepsKey = "";
   shownTaskId = null;
   catalogKey = "";

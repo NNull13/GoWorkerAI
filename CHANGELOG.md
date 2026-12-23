@@ -6,6 +6,9 @@ User-visible changes on `develop`.
 
 - `goworker init --template coordinator` now writes a team that fits the machine: it looks for `claude` and `codex` on `PATH`, and with only one it uses that CLI for every member and turns `cross_provider` off. With none it warns on stderr. `max_slots` and `max_parallel` match the team, so `goworker config validate` prints no warning for the file.
 - The commands of an `edit_and_run` step on Claude Code can no longer read the workspaces of other tasks nor their deliveries in progress, only their own.
+- A task that ended shows its **Result** in the desktop app: what the agent said and the change it made, next to the button that delivers it. Until now the window showed the change only while an approval was open.
+- The task list of the desktop app says why nothing starts when the tasks waiting for your decision take every place of a project.
+- Agent messages that arrive together keep one line each, instead of being joined without a space.
 - The desktop app says why a task failed in plain words, in the selected language: an agent that changed nothing, checks that did not pass, or the provider's own error, such as an overloaded API. The full reason stays in **Technical details**. The daemon keeps that error too: the reason of a step that ends with an error has it on a second line.
 - **Try again** in the desktop app submits the work of a failed, rejected or cancelled task again and opens the new task. Clicking twice gives the same one.
 - The review in the desktop app starts with the decision and its reasons, then a summary by whoever did the work and the changes at full width, one heading per file. Binary files take one line. A removed line that starts with `--` is no longer shown as a file name.

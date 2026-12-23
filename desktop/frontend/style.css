@@ -794,6 +794,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .queue h3, .queue details > summary { padding: 0 14px; margin: 12px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .queue details { border-top: 1px solid var(--line); }
 .queue details > summary { margin: 0; padding: 10px 14px 8px; }
+.queue-stuck { margin: 0 0 12px; color: var(--amber); font-size: 12.5px; }
 #active-empty { padding: 0 14px 10px; color: var(--muted); font-size: 12.5px; }
 .summary-card dl { display: grid; gap: 4px; margin: 0 0 8px; }
 .summary-card dl > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 14px; }

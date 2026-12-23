@@ -55,6 +55,9 @@ function renderQueue(tasks, approvals) {
   attention.hidden = groups.attention.length === 0;
   attention.classList.toggle("group-urgent", groups.attention.length > 0);
   $("active-empty").hidden = groups.active.length > 0;
+  const stuck = GoWorkerLogic.stuckQueue(currentSnapshot);
+  $("queue-stuck").hidden = !stuck;
+  $("queue-stuck").textContent = stuck ? tn("queue.stuck", { count: stuck.queued, project: stuck.project }) : "";
   const needsLook = $("group-needs-look-details");
   needsLook.hidden = groups.needsLook.length === 0;
   needsLook.classList.toggle(

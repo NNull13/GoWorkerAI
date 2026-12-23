@@ -145,6 +145,7 @@ type backend interface {
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
+	TaskWork(context.Context, string) (workView, error)
 	TaskEvents(context.Context, string) ([]client.Event, error)
 	Inbox(context.Context) (client.Inbox, error)
 }
@@ -237,6 +238,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	mux.HandleFunc("GET /tasks/{id}/report", func(w http.ResponseWriter, r *http.Request) {
 		report, err := data.TaskReport(r.Context(), r.PathValue("id"))
 		writeResult(w, report, err)
+	})
+	mux.HandleFunc("GET /tasks/{id}/work", func(w http.ResponseWriter, r *http.Request) {
+		work, err := data.TaskWork(r.Context(), r.PathValue("id"))
+		writeResult(w, work, err)
 	})
 	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, r *http.Request) {
 		events, err := data.TaskEvents(r.Context(), r.PathValue("id"))

@@ -212,6 +212,7 @@
         </div>
         <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
         <div class="work-view-switch" role="group" data-i18n-aria-label="work.view.label"><button type="button" id="work-view-list" aria-pressed="true" data-i18n="work.view.list">List</button><button type="button" id="work-view-board" aria-pressed="false" data-i18n="work.view.board">Board</button></div>
+          <p id="queue-stuck" class="queue-stuck" hidden></p>
         <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
         <div class="workspace-grid">
           <aside class="work-lists">
@@ -275,6 +276,10 @@
               <section class="approval-section" id="approval-section" aria-labelledby="approval-heading" hidden>
                 <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Review</h3><span id="approval-status"></span></div>
                 <div id="approval-detail"></div>
+              </section>
+              <section class="approval-section" id="work-section" aria-labelledby="work-heading" hidden>
+                <div class="section-heading"><h3 id="work-heading" data-i18n="work.heading">Result</h3></div>
+                <div id="task-work"></div>
               </section>
               <section class="timeline-section" aria-labelledby="timeline-heading">
                 <div class="section-heading"><h3 id="timeline-heading" data-i18n="transcript.heading">Agent activity</h3></div>

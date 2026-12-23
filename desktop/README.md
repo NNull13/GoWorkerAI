@@ -160,6 +160,7 @@ Wails handles these routes inside its webview asset handler. The backend reads e
 - `POST /config` publishes the configuration that the team and flow editors changed.
 - `GET /approvals/{id}` returns the approval and review detail.
 - `GET /tasks/{id}/check` returns the recorded failure output when available.
+- `GET /tasks/{id}/work` returns the last change that the task stored, by file, and what its first agent said about it.
 - `GET /tasks/{id}/report` returns the daemon's [task report](../docs/API.md#task-report) unchanged.
 - `POST /tasks/{id}/copy-checkout` copies the delivered branch’s checkout command to the system clipboard.
 - `POST /tasks/{id}/deliver` (`{into?, method?, keep_branch?, dry_run?, confirm_protected?}`) delivers the work into a local branch.

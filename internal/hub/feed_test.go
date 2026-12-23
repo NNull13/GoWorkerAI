@@ -35,12 +35,12 @@ func TestAgentMessageCoalescingAndPayloadLimit(t *testing.T) {
 		attempt: &attemptOutput{task: tasks.Task{AttemptID: "attempt"}},
 		id:      "implement", index: 2,
 	}
-	step.observe(agents.Event{Kind: agents.EventMessage, Text: "hello "})
+	step.observe(agents.Event{Kind: agents.EventMessage, Text: "hello"})
 	step.observe(agents.Event{Kind: agents.EventMessage, Text: "world"})
 	step.observe(agents.Event{Kind: agents.EventToolCall, Tool: "shell"})
 	step.observe(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("é\x00", 3000)})
-	if len(step.pending) != 3 || step.pending[0].payload.Text != "hello world" {
-		t.Fatalf("message chunks were not coalesced: %d records", len(step.pending))
+	if len(step.pending) != 3 || step.pending[0].payload.Text != "hello\nworld" {
+		t.Fatalf("messages were not joined by line: %+v", step.pending)
 	}
 	last := step.pending[2]
 	event := last.payload.event(last.kind, step.index)

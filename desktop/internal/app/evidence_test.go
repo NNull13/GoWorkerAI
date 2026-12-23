@@ -91,6 +91,36 @@ func TestApprovalReadsTheReviewedDiffFromTheDaemon(t *testing.T) {
 	}
 }
 
+func TestTaskWorkReadsTheLastStoredChange(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, client.EventList{Events: []client.Event{{Kind: "agent_message", Data: json.RawMessage(`{"step_id":"implement","text":"done"}`)}}})
+	})
+	mux.HandleFunc("GET /tasks/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.PathValue("id") == "t_pruned":
+			reply(w, http.StatusNotFound, client.ErrorResponse{Code: "NOT_FOUND", Message: "the diff was pruned"})
+		case r.PathValue("id") == "t_broken":
+			reply(w, http.StatusInternalServerError, client.ErrorResponse{Code: "INTERNAL", Message: "no disk"})
+		default:
+			reply(w, http.StatusOK, client.TaskDiff{Patch: []byte("diff --git a/a.txt b/a.txt\n+x\n")})
+		}
+	})
+	b := newBackendOver(t, mux)
+	for id, want := range map[string]workView{
+		"t_1":      {Files: []diffFile{{Path: "a.txt", Patch: "diff --git a/a.txt b/a.txt\n+x\n"}}, Summary: "done"},
+		"t_pruned": {DiffUnavailable: true, Summary: "done"},
+	} {
+		if got, err := b.TaskWork(t.Context(), id); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("work of %s = %+v, %v, want %+v", id, got, err, want)
+		}
+	}
+	if _, err := b.TaskWork(t.Context(), "t_broken"); err == nil {
+		t.Error("a failed read of the change looked like a task without changes")
+	}
+}
+
 func TestTaskCheckReadsTheFailedLogFromTheDaemon(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -163,14 +193,16 @@ func TestWorkSummary(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		name     string
-		reviewed []stepEvidence
+		approval string
+		steps    []string
 		want     string
 	}{
-		{"work and review", []stepEvidence{{Step: "implement"}, {Step: "check"}, {Step: "review"}}, "done"},
-		{"check first", []stepEvidence{{Step: "check"}, {Step: "review"}}, "approve"},
-		{"no message", []stepEvidence{{Step: "check"}}, ""},
+		{"work and review", "ap_1", []string{"implement", "check", "review"}, "done"},
+		{"check first", "ap_1", []string{"check", "review"}, "approve"},
+		{"no message", "ap_1", []string{"check"}, ""},
+		{"whole task", "", nil, "after the review"},
 	} {
-		if got := workSummary(events, "ap_1", tt.reviewed); got != tt.want {
+		if got := workSummary(events, tt.approval, tt.steps); got != tt.want {
 			t.Errorf("%s: summary = %q, want %q", tt.name, got, tt.want)
 		}
 	}
