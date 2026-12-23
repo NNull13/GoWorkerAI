@@ -12,7 +12,7 @@ docker run -d --name goworker \
   goworker:local
 ```
 
-`/path/to/repos` is the folder with your Git repositories. The container runs as UID 10001 and must own them, or Git refuses to work there ("dubious ownership"). Give the folder to that user, or run the container as yours with `--user "$(id -u):$(id -g)"` and a state directory that you own.
+`/path/to/repos` is the folder with your Git repositories. The container runs as UID 10001 and must own them, or Git refuses to work there ("dubious ownership"). Give the folder to that user, or run the container as yours, as in [From the host](#from-the-host).
 
 [`compose.yaml`](../compose.yaml) does the same with `docker compose up -d`. Set `GOWORKER_PROJECTS` to the repositories, and optionally `GOWORKER_STATE`, `GOWORKER_UID` and `GOWORKER_GID`.
 
@@ -53,7 +53,17 @@ Give the agents `access: edit`: they edit files and the daemon runs the check. `
 
 ## From the host
 
-On a Linux host, with the state directory on a bind mount and the container running as your user, set `GOWORKER_STATE_DIR` to that folder and use `goworker` and the window from the host. On macOS the shared folders of the virtual machine may not support Unix sockets: keep the state on a named volume and use `docker exec`.
+On a Linux host, `goworker` and the window can use the daemon in the container. Run it as your user, with its state in a private folder of yours:
+
+```sh
+mkdir -m 700 "$HOME/goworker-state"
+export GOWORKER_STATE="$HOME/goworker-state" GOWORKER_PROJECTS=/path/to/repos
+export GOWORKER_UID=$(id -u) GOWORKER_GID=$(id -g)
+docker compose up -d
+GOWORKER_STATE_DIR="$GOWORKER_STATE" goworker status
+```
+
+On macOS the shared folders of the virtual machine may not support Unix sockets: keep the state on a named volume and use `docker exec`.
 
 ## Check the image
 
