@@ -52,13 +52,19 @@ func ErrorText(err error) string {
 // command starts the daemon. Any other error is returned as it is.
 func DaemonDown(err error, stateDir string) error {
 	var transport *client.TransportError
-	if !errors.As(err, &transport) || !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+	if !errors.As(err, &transport) || !isSocketDown(err) {
 		return err
 	}
 	if dir, defaultErr := client.DefaultStateDir(); defaultErr == nil && dir == stateDir {
 		return hinted{"the daemon is not running; start it with: goworker serve", err}
 	}
 	return hinted{"the daemon is not running for the state directory " + stateDir + "; start it with: goworker --state-dir " + ShellQuote(stateDir) + " serve", err}
+}
+
+// isSocketDown reports whether err says that the socket file is missing or
+// refuses the connection.
+func isSocketDown(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 // ExitStatus maps an error returned by any CLI command to a process exit code.

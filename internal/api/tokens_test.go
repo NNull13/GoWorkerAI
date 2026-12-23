@@ -117,6 +117,7 @@ func TestScopeOfEveryOperatorRoute(t *testing.T) {
 		"POST /tasks/{id}/deliver":           client.ScopeAll,
 		"POST /tasks/{id}/recovery/{action}": client.ScopeAll,
 		"POST /storage/prune":                client.ScopeAll,
+		"POST /shutdown":                     client.ScopeAll,
 		"POST /pause":                        client.ScopeAll,
 		"POST /resume":                       client.ScopeAll,
 		"POST /autonomy/pause":               client.ScopeAll,

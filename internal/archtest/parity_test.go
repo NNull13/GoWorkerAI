@@ -41,6 +41,7 @@ var parityRoutes = map[string][]string{
 	"GET /team":                          {"Team"},
 	"GET /storage":                       {"StorageStats"},
 	"POST /storage/prune":                {"PruneStorage"},
+	"POST /shutdown":                     {"Shutdown"},
 	"POST /pause":                        {"Pause"},
 	"POST /resume":                       {"Resume", "ResumeForce"},
 	"POST /autonomy/pause":               {"PauseAutonomy"},
@@ -81,6 +82,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tasks/{id}/recovery/{action}": humanOnly,
 		"GET /storage":                       "Storage is daemon housekeeping for a person.",
 		"POST /storage/prune":                humanOnly,
+		"POST /shutdown":                     humanOnly,
 		"POST /pause":                        humanOnly,
 		"POST /resume":                       humanOnly,
 		"POST /autonomy/pause":               humanOnly,
@@ -93,6 +95,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",
 		"GET /whoami":                "The window always acts as the person who owns the state directory.",

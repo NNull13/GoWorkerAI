@@ -31,7 +31,7 @@ Status today: there is no published release, so no download exists yet, and ther
   scripts/start.sh
   ```
 
-  Run `scripts/start.sh` again to open it another day. The binaries stay in `dist/`. The daemon goes on working when you close the window.
+  Run `scripts/start.sh` again to open it another day. The binaries stay in `dist/`. The daemon goes on working when you close the window. `goworker stop` stops it; with tasks running it lists them and asks for `--force`.
 - **Only the command line.** From the same checkout:
 
   ```sh

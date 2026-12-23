@@ -83,6 +83,7 @@ func TestEndpoints(t *testing.T) {
 				return c.Decide(ctx, "ap1", client.DecisionRequest{Decision: client.DecisionRequestChanges, Hash: "full-hash", Feedback: "rename it"})
 			})},
 		{"resume", http.MethodPost, "/resume", "", `{"resumed":true}`, asAny((*client.Client).Resume)},
+		{"shutdown", http.MethodPost, "/shutdown", "", `{"accepted":true}`, asAny((*client.Client).Shutdown)},
 		{"pause", http.MethodPost, "/pause", "", `{"paused":true}`, asAny(func(c *client.Client, ctx context.Context) (client.PauseResult, error) {
 			return c.Pause(ctx, "")
 		})},

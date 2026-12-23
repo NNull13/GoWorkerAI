@@ -151,6 +151,7 @@ In the **Token** column, `Required` is the operator token and `operate` also acc
 | `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | `operate` |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | `operate` |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required |
+| `POST /shutdown` | Stop the daemon as `SIGTERM` does: it answers `{"accepted":true}`, then running tasks are interrupted with their work kept, and the socket closes. Refused for agents and scoped tokens. `goworker stop` calls it. | Required |
 | `POST /pause` | Stop dispatching new work until resume; optional `?reason=` (at most 200 bytes). Answers `{"paused":true}`. See [Pause and cancel mission](#pause-and-cancel-mission). | Required |
 | `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Required |
 | `POST /autonomy/pause` | Stop automatic approvals, coordinator wakes, and trigger admissions; optional `?reason=` (at most 200 bytes). Answers `{"paused":true}`. See [Autonomy pause](CONFIGURATION.md#autonomy-pause). | Required |

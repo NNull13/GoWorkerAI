@@ -208,6 +208,13 @@ func (c *Client) Decide(ctx context.Context, id string, req DecisionRequest) (Ac
 	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
 }
 
+// Shutdown asks the daemon to stop as it does on SIGTERM: running tasks are
+// interrupted and their work is kept. The daemon answers first, so the socket
+// can still answer for a moment after Shutdown returns.
+func (c *Client) Shutdown(ctx context.Context) (Acceptance, error) {
+	return call[Acceptance](ctx, c, http.MethodPost, "/shutdown", nil, 0)
+}
+
 // Pause stops the daemon from dispatching new work until Resume. Tasks
 // already running finish. reason is optional and at most 200 bytes.
 func (c *Client) Pause(ctx context.Context, reason string) (PauseResult, error) {

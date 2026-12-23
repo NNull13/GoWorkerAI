@@ -265,7 +265,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	// A live agent token never authorizes an operator route, read or write.
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/approvals"}, {"GET", "/tasks/" + other.ID + "/diff"}, {"POST", "/approvals/ap_0001"}, {"POST", "/tasks/" + other.ID + "/cancel"},
-		{"POST", "/config"}, {"POST", "/resume"}, {"POST", "/storage/prune"},
+		{"POST", "/config"}, {"POST", "/resume"}, {"POST", "/shutdown"}, {"POST", "/storage/prune"},
 	} {
 		if w := do(route.method, route.path, "{}"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"FORBIDDEN_AGENT"`) {
 			t.Fatalf("agent token on %s %s = %d %s", route.method, route.path, w.Code, w.Body.String())

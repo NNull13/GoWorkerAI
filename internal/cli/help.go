@@ -18,6 +18,7 @@ var commandUsage = map[string]string{
 	"init":            usagePrefix + "init [--dir DIR] [--template basic|coordinator] [--force]",
 	"serve":           usagePrefix + "[--state-dir DIR] serve",
 	"service":         usagePrefix + "[--state-dir DIR] service install|uninstall|status",
+	"stop":            usagePrefix + "[--state-dir DIR] stop [--force]",
 	"doctor":          usagePrefix + "doctor [FILE]",
 	"config":          usagePrefix + "config validate FILE [--json] | apply FILE --expect REV|none|current [--yes] | show",
 	"submit":          usagePrefix + "submit WORKFLOW --project ID [--input FILE|-] [--key KEY] [--base TASK]",

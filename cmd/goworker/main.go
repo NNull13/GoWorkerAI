@@ -99,6 +99,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		return agentmcp.RunOperator(ctx, connection, agentHelp, os.Stdin, os.Stdout)
 	}
+	if args[0] == "stop" {
+		return cli.RunStop(ctx, connection, args[1:], globalArgs(flags, stateDir), stateDir, os.Stdout, cli.UserServiceManager)
+	}
 	if args[0] == "service" {
 		return cli.RunService(ctx, connection, args[1:], stateDir, os.Stdout, cli.UserServiceManager)
 	}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -18,8 +19,10 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 	"github.com/NNull13/GoWorkerAI/v2/internal/clitest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/service"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
@@ -796,5 +799,29 @@ func TestWatchPrintsFakeAgentEventsAndExits(t *testing.T) {
 	}
 	if !sawMessage || !sawUsage || last != "succeeded" {
 		t.Fatalf("missing agent output or terminal status in watch transcript:\n%s", output)
+	}
+}
+
+func TestStopEndsARealDaemon(t *testing.T) {
+	c, state := serveTestDaemon(t, func(*serveDeps) {})
+	noService := func() (service.Manager, error) { return service.Manager{}, errors.ErrUnsupported }
+	var out strings.Builder
+	if err := cli.RunStop(t.Context(), c, nil, "", state, &out, noService); err != nil || !strings.Contains(out.String(), "the daemon stopped") {
+		t.Fatalf("stop = %q, %v", out.String(), err)
+	}
+	if _, err := os.Stat(client.SocketPath(state)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket after stop: %v", err)
+	}
+	dir, lock, err := lockStateDir(state)
+	if err != nil {
+		t.Fatalf("the state directory after stop: %v", err)
+	}
+	_ = lock.Close()
+	if _, err := os.Stat(client.OperatorTokenPath(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("operator token after stop: %v", err)
+	}
+	out.Reset()
+	if err := cli.RunStop(t.Context(), c, nil, "", state, &out, noService); err != nil || !strings.Contains(out.String(), "the daemon is not running") {
+		t.Fatalf("second stop = %q, %v", out.String(), err)
 	}
 }

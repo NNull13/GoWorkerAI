@@ -97,7 +97,7 @@ func TestUsageLinesNameTheirCommand(t *testing.T) {
 func TestEveryCommandHasUsage(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{
-		"init", "serve", "service", "doctor", "config", "submit", "resubmit", "list", "status", "diff",
+		"init", "serve", "service", "stop", "doctor", "config", "submit", "resubmit", "list", "status", "diff",
 		"inbox", "next", "watch", "cancel", "repin", "pause", "resume", "handle", "deliver", "approvals", "approve",
 		"reject", "request-changes", "recover", "usage", "team", "triggers", "report", "storage", "mcp", "eval", "agent", "help",
 	} {

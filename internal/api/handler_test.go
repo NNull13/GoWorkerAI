@@ -122,6 +122,40 @@ func TestOperatorRoutesRequireOperatorToken(t *testing.T) {
 	}
 }
 
+func TestShutdownRoute(t *testing.T) {
+	f := newTokenFixture(t)
+	for _, tt := range []struct {
+		name       string
+		canStop    bool
+		token      string
+		wantStatus int
+		wantCode   string
+		wantStops  int
+	}{
+		{"operator", true, testOperatorToken, http.StatusOK, "", 1},
+		{"scoped token", true, f.secret, http.StatusForbidden, "PERSON_REQUIRED", 0},
+		{"no credential", true, "", http.StatusUnauthorized, "OPERATOR_TOKEN_REQUIRED", 0},
+		{"daemon that cannot stop", false, testOperatorToken, http.StatusNotImplemented, "SHUTDOWN_UNAVAILABLE", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stops := 0
+			var options []Option
+			if tt.canStop {
+				options = append(options, WithShutdown(func() { stops++ }))
+			}
+			w := postJSON(NewHandler(f.hub, f.db, testOperatorToken, options...), "/shutdown", "", tt.token)
+			if w.Code != tt.wantStatus || stops != tt.wantStops {
+				t.Fatalf("response = %d %s, stops = %d, want %d and %d", w.Code, w.Body, stops, tt.wantStatus, tt.wantStops)
+			}
+			if tt.wantCode != "" {
+				requireProblem(t, w, tt.wantStatus, tt.wantCode)
+			} else if got := strings.TrimSpace(w.Body.String()); got != `{"accepted":true}` {
+				t.Fatalf("body = %s", got)
+			}
+		})
+	}
+}
+
 func TestEmptyOperatorTokenRefusesMutations(t *testing.T) {
 	handler := NewHandler(nil, nil, "")
 	for _, auth := range []string{"", "Bearer ", "Bearer x"} {

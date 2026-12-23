@@ -22,14 +22,27 @@ type server struct {
 	hub           *hub.Hub
 	reader        storage.Reader
 	operatorToken []byte
+	stop          func()
+}
+
+// Option adjusts a handler built by NewHandler.
+type Option func(*server)
+
+// WithShutdown gives POST /shutdown the function that ends the daemon. It must
+// be the same path that a stop signal takes. Without it the route is refused.
+func WithShutdown(stop func()) Option {
+	return func(s *server) { s.stop = stop }
 }
 
 // NewHandler serves the control socket routes using h for mutations and r for queries.
 // Every operator route requires operatorToken, or a scoped token that the route
 // accepts, as a bearer token. An empty operatorToken matches no request.
 // Agent routes under /agent/v1/ authenticate with per-attempt agent tokens instead.
-func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string) http.Handler {
+func NewHandler(h *hub.Hub, r storage.Reader, operatorToken string, options ...Option) http.Handler {
 	s := &server{hub: h, reader: r, operatorToken: []byte(operatorToken)}
+	for _, option := range options {
+		option(s)
+	}
 	mux := http.NewServeMux()
 	// The guard wraps each matched operator handler, so authorization follows
 	// the route the mux dispatches to, however the request path is encoded.
@@ -100,6 +113,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"GET /team", operate, s.handleTeam},
 		{"GET /storage", operate, s.handleStorageStats},
 		{"POST /storage/prune", person, s.handleStoragePrune},
+		{"POST /shutdown", person, s.handleShutdown},
 		{"POST /pause", person, s.handlePause},
 		{"POST /resume", person, s.handleResume},
 		{"POST /autonomy/pause", person, s.handleAutonomyPause},
@@ -113,6 +127,17 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /tokens", person, s.handleCreateToken},
 		{"POST /tokens/{name}/revoke", person, s.handleRevokeToken},
 	}
+}
+
+// handleShutdown answers first and then ends the daemon, so the caller gets
+// its answer before the server stops taking requests.
+func (s *server) handleShutdown(w http.ResponseWriter, _ *http.Request) {
+	if s.stop == nil {
+		problem(w, http.StatusNotImplemented, "SHUTDOWN_UNAVAILABLE", errors.New("this daemon cannot be stopped from the socket"))
+		return
+	}
+	respond(w, client.Acceptance{Accepted: true}, nil)
+	s.stop()
 }
 
 func (s *server) handlePublish(w http.ResponseWriter, r *http.Request) {

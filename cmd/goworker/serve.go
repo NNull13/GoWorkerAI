@@ -60,6 +60,9 @@ func serve(ctx context.Context, deps serveDeps) error {
 	if deps.OpenStore == nil || deps.Workspace == nil || deps.NewAgent == nil {
 		return errors.New("daemon: OpenStore, Workspace, and NewAgent are required")
 	}
+	// A stop signal and POST /shutdown both end ctx: there is one way to stop.
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	dir, lock, err := lockStateDir(deps.Dir)
 	if err != nil {
 		return err
@@ -104,7 +107,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 	})
 	httpServer := &http.Server{
-		Handler:           api.NewHandler(app, db, operatorToken),
+		Handler:           api.NewHandler(app, db, operatorToken, api.WithShutdown(stop)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
