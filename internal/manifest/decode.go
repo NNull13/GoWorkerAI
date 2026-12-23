@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"reflect"
@@ -152,7 +153,7 @@ func decodeYAML(data []byte) (any, *Error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errorf(CodeSyntax, "", "document is empty")
 		}
-		return nil, errorf(CodeSyntax, "", "%v", err)
+		return nil, errorf(CodeSyntax, "", "%v%s", err, tabHint(data, err))
 	}
 	var next yaml.Node
 	switch err := dec.Decode(&next); {
@@ -162,6 +163,23 @@ func decodeYAML(data []byte) (any, *Error) {
 		return nil, errorf(CodeSyntax, "", "%v", err)
 	}
 	return yamlValue(&doc, "", 0)
+}
+
+// tabHint says that a tab indents a line when that is what YAML refused: its
+// own error only talks about a character.
+func tabHint(data []byte, err error) string {
+	if !strings.Contains(err.Error(), "cannot start any token") {
+		return ""
+	}
+	n := 0
+	for line := range bytes.Lines(data) {
+		n++
+		indent := line[:len(line)-len(bytes.TrimLeft(line, " \t"))]
+		if bytes.ContainsRune(indent, '\t') {
+			return fmt.Sprintf("; line %d is indented with a tab, use spaces", n)
+		}
+	}
+	return ""
 }
 
 func yamlValue(n *yaml.Node, path string, depth int) (any, *Error) {

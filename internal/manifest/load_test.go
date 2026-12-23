@@ -521,3 +521,20 @@ func TestSkillsValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestYAMLTabErrorSaysToUseSpaces(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, data, want string }{
+		{"tab", "apiVersion: goworker/v1\nprojects:\n\tp:\n", "; line 3 is indented with a tab, use spaces"},
+		{"spaces and a tab", "apiVersion: goworker/v1\nprojects:\n  p:\n  \troot: /x\n", "; line 4 is indented with a tab, use spaces"},
+		{"another character", "apiVersion: @x\n", "cannot start any token"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := decode([]byte(tt.data), formatYAML)
+			if err == nil || !strings.HasSuffix(err.Error(), tt.want) {
+				t.Fatalf("decode = %v, want it to end with %q", err, tt.want)
+			}
+		})
+	}
+}
