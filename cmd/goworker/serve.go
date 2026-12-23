@@ -187,11 +187,25 @@ func lockStateDir(rawDir string) (string, *os.File, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := takeLock(lock); err != nil {
 		_ = lock.Close()
 		return "", nil, lockFailure(dir, err)
 	}
 	return dir, lock, nil
+}
+
+// lockWait is how long a daemon waits for the lock of the state directory. A
+// daemon killed while it started a process leaves the lock to that process
+// until it runs its program, which takes a moment on a busy machine.
+const lockWait = 2 * time.Second
+
+func takeLock(lock *os.File) error {
+	for deadline := time.Now().Add(lockWait); ; time.Sleep(20 * time.Millisecond) {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			return err
+		}
+	}
 }
 
 // lockFailure explains a refused lock of the state directory. When another

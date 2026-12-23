@@ -299,3 +299,23 @@ func TestLockStateDirRefusals(t *testing.T) {
 		})
 	}
 }
+
+// A daemon that starts right after another one was killed finds the lock held
+// for a moment by a process that the killed one was starting.
+func TestLockStateDirWaitsForAKilledDaemon(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	if err := os.Chmod(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, held, err := lockStateDir(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { _ = held.Close() })
+	_, lock, err := lockStateDir(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+}
