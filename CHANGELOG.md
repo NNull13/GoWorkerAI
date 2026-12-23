@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A trigger with `source: git` starts a workflow when a branch of the project gets commits. Commits that arrive together start one task, and the work that triggers deliver there does not start more.
 - A change that the policy approves by itself no longer shows up for a moment as an approval that waits for a person, in the inbox, the window, its notices and `goworker wait --until attention`. `goworker eval` also counted it as a question to a person.
 - `goworker init --template starter` writes the team that the window proposes: a coordinator, an implementer and a reviewer, on the agent CLIs it finds. Until now the terminal offered only a simulated agent or the large team.
 - Pressing the same action of the window twice, such as Cancel by mouse and keyboard, no longer sends it twice. The second request failed with a conflict and the window showed that error instead of the success of the first.

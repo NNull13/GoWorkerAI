@@ -172,7 +172,7 @@ func (g *GitHub) Poll(ctx context.Context, cursor string, _ time.Time) (Poll, er
 // Resolve reads the event of a pending key again and checks it still
 // qualifies, so an issue closed or a collaborator removed while the item waited
 // for a limit is dropped.
-func (g *GitHub) Resolve(ctx context.Context, key string) (Item, error) {
+func (g *GitHub) Resolve(ctx context.Context, key, _ string) (Item, error) {
 	id, err := strconv.ParseInt(key, 10, 64)
 	if err != nil || id <= 0 {
 		return Item{}, errors.New("github event key is not an event ID")

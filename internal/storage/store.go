@@ -352,6 +352,9 @@ type Store interface {
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
 	TriggerState(ctx context.Context, id string) (TriggerState, error)
 	TriggerEvents(ctx context.Context, id string, limit int) ([]tasks.Event, error)
+	// TriggeredDeliveries returns which of commits are deliveries of tasks that
+	// a trigger started, directly or through their parents.
+	TriggeredDeliveries(ctx context.Context, commits []string) ([]string, error)
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	SaveTrigger(ctx context.Context, state *TriggerState, events ...TriggerEvent) error
 	Claim(ctx context.Context, retiring ...string) (tasks.Task, error)

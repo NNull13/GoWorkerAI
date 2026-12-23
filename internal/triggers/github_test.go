@@ -244,7 +244,7 @@ func TestGitHubResolve(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			api := &fakeAPI{permissions: tt.perms, events: map[string]string{path: tt.body}}
-			item, err := newTestGitHub(t, api).Resolve(t.Context(), tt.key)
+			item, err := newTestGitHub(t, api).Resolve(t.Context(), tt.key, "")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}

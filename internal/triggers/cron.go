@@ -38,8 +38,8 @@ type Poll struct {
 // Source discovers the next item after a durable cursor.
 type Source interface {
 	Poll(ctx context.Context, cursor string, now time.Time) (Poll, error)
-	// Resolve rebuilds the pending item of a key a previous Poll reported.
-	Resolve(ctx context.Context, key string) (Item, error)
+	// Resolve rebuilds the pending item of a key that Poll reported after cursor.
+	Resolve(ctx context.Context, key, cursor string) (Item, error)
 }
 
 type field struct {
@@ -238,7 +238,7 @@ func (s *Schedule) find(ctx context.Context, from, through time.Time, step time.
 }
 
 // Resolve reconstructs a pending schedule slot from its durable key.
-func (s *Schedule) Resolve(_ context.Context, key string) (Item, error) { return s.Item(key) }
+func (s *Schedule) Resolve(_ context.Context, key, _ string) (Item, error) { return s.Item(key) }
 
 // Item reconstructs a pending schedule slot from its durable key.
 func (s *Schedule) Item(key string) (Item, error) {

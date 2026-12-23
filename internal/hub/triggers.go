@@ -253,14 +253,14 @@ func (h *Hub) pollTriggers(ctx context.Context) error {
 		if trigger.Source == triggers.FireSource {
 			continue
 		}
-		if err := h.pollTrigger(ctx, id, trigger, now); err != nil {
+		if err := h.pollTrigger(ctx, cat, id, trigger, now); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", id, err))
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, now time.Time) error {
+func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string, t workflows.Trigger, now time.Time) error {
 	state, err := h.db.TriggerState(ctx, id)
 	if err != nil || state.Paused {
 		return err
@@ -278,10 +278,10 @@ func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 		return nil
 	}
 	state.LastPolledAt = &now
-	source := h.triggerSource(t)
+	source := h.triggerSource(cat, t)
 	var item triggers.Item
 	if state.Pending != "" {
-		item, err = source.Resolve(ctx, state.Pending)
+		item, err = source.Resolve(ctx, state.Pending, state.Cursor)
 		if err != nil {
 			// A pending key that cannot be read can never be admitted.
 			event := triggerEvent(id, state.Pending, tasks.TriggerError, triggerDiagnostic("pending slot is unreadable", err))
@@ -350,7 +350,10 @@ func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, n
 
 // triggerSource returns what polls t, reading GitHub through the hub's
 // configured reader when one is set.
-func (h *Hub) triggerSource(t workflows.Trigger) triggers.Source {
+func (h *Hub) triggerSource(cat workflows.Catalog, t workflows.Trigger) triggers.Source {
+	if t.Git != nil {
+		return t.Git.WithLog(h.commitLog(cat.Projects[t.Project].Root, t.Branch))
+	}
 	if t.GitHub != nil {
 		if h.githubAPI != nil {
 			return t.GitHub.WithAPI(h.githubAPI)
@@ -358,6 +361,36 @@ func (h *Hub) triggerSource(t workflows.Trigger) triggers.Source {
 		return t.GitHub
 	}
 	return t.Schedule
+}
+
+// commitReader reads the commits that reach a branch.
+type commitReader interface {
+	NewCommits(ctx context.Context, project, branch, after, until string) (end string, commits []triggers.Commit, err error)
+}
+
+// commitLog reads a branch of the project at root. It leaves out what the hub
+// delivered there for a task that a trigger started: otherwise a trigger on the
+// branch that receives its own work would start tasks without end.
+func (h *Hub) commitLog(root, branch string) triggers.CommitLog {
+	return func(ctx context.Context, after, until string) (string, []triggers.Commit, error) {
+		git, ok := h.ws.(commitReader)
+		if !ok {
+			return "", nil, errors.New("workspace does not support git triggers")
+		}
+		end, commits, err := git.NewCommits(ctx, root, branch, after, until)
+		if err != nil || len(commits) == 0 {
+			return end, nil, err
+		}
+		hashes := make([]string, len(commits))
+		for i, c := range commits {
+			hashes[i] = c.Hash
+		}
+		own, err := h.db.TriggeredDeliveries(ctx, hashes)
+		if err != nil {
+			return "", nil, err
+		}
+		return end, slices.DeleteFunc(commits, func(c triggers.Commit) bool { return slices.Contains(own, c.Hash) }), nil
+	}
 }
 
 // failTriggerPoll keeps the pending slot and retries after an exponential

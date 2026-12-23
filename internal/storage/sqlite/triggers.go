@@ -235,3 +235,33 @@ func checkTriggerAdmission(ctx context.Context, tx *sql.Tx, source string, rule 
 		return nil
 	}
 }
+
+// TriggeredDeliveries returns which of commits are deliveries of tasks that a
+// trigger started, directly or through their parents.
+func (s *Store) TriggeredDeliveries(ctx context.Context, commits []string) ([]string, error) {
+	wanted, err := json.Marshal(commits)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.readDB.QueryContext(ctx, `WITH RECURSIVE line(hash, source, parent) AS (
+			SELECT json_extract(e.data, '$.commit'), t.source, t.parent_task_id
+			FROM events e JOIN tasks t ON t.id = e.task_id
+			WHERE e.kind = 'delivery_started' AND json_extract(e.data, '$.commit') IN (SELECT value FROM json_each(?))
+			UNION
+			SELECT line.hash, t.source, t.parent_task_id FROM line JOIN tasks t ON t.id = line.parent
+		)
+		SELECT DISTINCT hash FROM line WHERE source LIKE 'trigger/%'`, string(wanted))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var own []string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		own = append(own, hash)
+	}
+	return own, rows.Err()
+}

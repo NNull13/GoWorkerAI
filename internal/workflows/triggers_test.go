@@ -21,6 +21,7 @@ func TestTriggerAuthorityChanges(t *testing.T) {
 		{"target", func(t *Trigger) { t.Workflow = "deliver" }, true},
 		{"mapping", func(t *Trigger) { t.Inputs = map[string]string{"brief": "new brief"} }, true},
 		{"time", func(t *Trigger) { t.Cron = "0 8 * * *" }, true},
+		{"branch", func(t *Trigger) { t.Branch = "develop" }, true},
 		{"all", func(t *Trigger) { t.CatchUp = "all" }, true},
 		{"skip", func(t *Trigger) { t.CatchUp = "skip" }, false},
 		{"unlimited", func(t *Trigger) { t.Limits.MaxOpen = 0 }, true},

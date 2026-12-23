@@ -18,10 +18,13 @@ type Trigger struct {
 	Mapping  triggers.Mapping
 	Schedule *triggers.Schedule
 	GitHub   *triggers.GitHub
+	Git      *triggers.Git
 	// Repository and Label configure a github trigger.
 	Repository string
 	Label      string
-	Limits     TriggerLimits
+	// Branch configures a git trigger.
+	Branch string
+	Limits TriggerLimits
 }
 
 // TriggerLimits caps admissions per trigger. Zero leaves a limit unset.
@@ -33,7 +36,8 @@ type TriggerLimits struct {
 
 func (t Trigger) widens(prior Trigger) bool {
 	return prior.Source != t.Source || prior.Project != t.Project || prior.Workflow != t.Workflow ||
-		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Timezone != t.Timezone || !maps.Equal(prior.Inputs, t.Inputs) ||
+		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch ||
+		prior.Timezone != t.Timezone || !maps.Equal(prior.Inputs, t.Inputs) ||
 		catchUpRank(t.CatchUp) > catchUpRank(prior.CatchUp) ||
 		limitRaised(prior.Limits.MaxPerHour, t.Limits.MaxPerHour) ||
 		limitRaised(prior.Limits.MaxPerDay, t.Limits.MaxPerDay) ||

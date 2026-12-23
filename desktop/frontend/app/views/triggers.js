@@ -84,7 +84,7 @@ function workflowTriggersNode(workflow) {
     const head = element("span", "workflow-start-name");
     const glyph = element("span", "task-origin-glyph", originGlyphs.trigger);
     glyph.setAttribute("aria-hidden", "true");
-    head.append(glyph, t(`triggers.kind.${["fire", "github"].includes(trigger.source) ? trigger.source : "schedule"}`, { id: trigger.id }));
+    head.append(glyph, t(`triggers.kind.${["fire", "git", "github"].includes(trigger.source) ? trigger.source : "schedule"}`, { id: trigger.id }));
     const state = element("span", "workflow-start-state", triggerStateText(trigger));
     const actions = element("span", "workflow-start-actions");
     const toggle = element("button", "action-button", t(trigger.paused ? "triggers.resume" : "triggers.pause"));
