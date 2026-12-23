@@ -121,6 +121,54 @@ function memberSelectValue(step) {
   return "";
 }
 
+// optionGroup builds one group of the step's selector. The value of an option
+// starts with kind, because a role and a profile can share a name.
+function optionGroup(kind, label, options) {
+  const group = element("optgroup");
+  group.label = label;
+  for (const { value, label: text } of options) group.append(option(`${kind}:${value}`, text));
+  return group;
+}
+
+// buildMemberField lets the pilot choose who does an agent step: a role of the
+// team, or one member or profile.
+function buildMemberField(step) {
+  const field = element("label", "form-field");
+  const select = element("select", "step-profile-select");
+  const groups = [
+    optionGroup("role", t("workflows.step.group_roles"), roleOptionsList(currentConfig, step.role)),
+    optionGroup("profile", t("workflows.step.group_members"), profileOptionsList(currentConfig, step.profile)),
+  ].filter((group) => group.children.length > 0);
+  if (!memberSelectValue(step) || groups.length === 0) select.append(option("", t("workflows.step.member_choose")));
+  select.append(...groups);
+  select.value = memberSelectValue(step);
+
+  const problem = element("p", "field-error dynamic-field-error step-error-profile");
+  problem.setAttribute("role", "alert");
+  const crossHint = element("small", "subsection-hint step-hint-cross-provider", t("workflows.step.cross_provider_dropped"));
+  crossHint.id = `step-cross-hint-${step.uid}`;
+  crossHint.setAttribute("aria-live", "polite");
+  const update = () => {
+    const nobody = Boolean(step.role) && !teamRoleCounts(currentConfig).has(step.role);
+    problem.hidden = !nobody;
+    problem.textContent = nobody ? t("workflows.step.role_nobody", { role: step.role }) : "";
+    if (nobody) select.setAttribute("aria-invalid", "true");
+    else select.removeAttribute("aria-invalid");
+    crossHint.hidden = !step.crossProvider || Boolean(step.role);
+    if (crossHint.hidden) select.removeAttribute("aria-describedby");
+    else select.setAttribute("aria-describedby", crossHint.id);
+  };
+  update();
+  select.addEventListener("change", () => {
+    const [kind, ...name] = select.value.split(":");
+    step.role = kind === "role" ? name.join(":") : "";
+    step.profile = kind === "profile" ? name.join(":") : "";
+    update();
+  });
+  field.append(element("span", "", t("workflows.step.member_label")), select, crossHint, problem);
+  return field;
+}
+
 function buildMiniStepPill(step, displayMap) {
   const type = ["agent", "check", "approval"].includes(step?.type) ? step.type : "agent";
   const pill = element("span", `mini-step mini-step-${type}`);
@@ -660,49 +708,6 @@ function renderEditorSteps() {
     const earlierAll = steps.slice(0, index).map((s, idx) => ({ id: s.id, type: s.type, number: idx + 1 }));
 
     if (stepObj.type === "agent") {
-      const memberField = element("label", "form-field");
-      memberField.append(element("span", "", t("workflows.step.member_label")));
-      const memberSelect = element("select", "step-profile-select");
-      const roleOptions = roleOptionsList(currentConfig, stepObj.role);
-      const memberOptions = profileOptionsList(currentConfig, stepObj.profile);
-      if ((!stepObj.profile && !stepObj.role) || (roleOptions.length === 0 && memberOptions.length === 0)) {
-        memberSelect.append(option("", t("workflows.step.member_choose")));
-      }
-      const roleGroup = element("optgroup");
-      roleGroup.label = t("workflows.step.group_roles");
-      for (const opt of roleOptions) roleGroup.append(option(`role:${opt.value}`, opt.label));
-      const memberGroup = element("optgroup");
-      memberGroup.label = t("workflows.step.group_members");
-      for (const opt of memberOptions) memberGroup.append(option(`profile:${opt.value}`, opt.label));
-      memberSelect.append(...[roleGroup, memberGroup].filter((group) => group.children.length > 0));
-      memberSelect.value = memberSelectValue(stepObj);
-      const profileErr = element("p", "field-error dynamic-field-error step-error-profile");
-      profileErr.setAttribute("role", "alert");
-      profileErr.hidden = true;
-      const crossHint = element("small", "subsection-hint step-hint-cross-provider", t("workflows.step.cross_provider_dropped"));
-      crossHint.id = `step-cross-hint-${stepObj.uid}`;
-      crossHint.setAttribute("aria-live", "polite");
-      const showCrossHint = () => {
-        crossHint.hidden = !(stepObj.crossProvider && !stepObj.role);
-        if (crossHint.hidden) memberSelect.removeAttribute("aria-describedby");
-        else memberSelect.setAttribute("aria-describedby", crossHint.id);
-      };
-      showCrossHint();
-      if (stepObj.role && !teamRoleCounts(currentConfig).has(stepObj.role)) {
-        profileErr.hidden = false;
-        profileErr.textContent = t("workflows.step.role_nobody", { role: stepObj.role });
-        memberSelect.setAttribute("aria-invalid", "true");
-      }
-      memberSelect.addEventListener("change", () => {
-        const [kind, ...name] = memberSelect.value.split(":");
-        stepObj.role = kind === "role" ? name.join(":") : "";
-        stepObj.profile = kind === "profile" ? name.join(":") : "";
-        profileErr.hidden = true;
-        memberSelect.removeAttribute("aria-invalid");
-        showCrossHint();
-      });
-      memberField.append(memberSelect, crossHint, profileErr);
-
       const promptField = element("label", "form-field");
       promptField.append(element("span", "", t("workflows.step.prompt_label")));
       const promptArea = element("textarea", "step-prompt-textarea");
@@ -814,7 +819,7 @@ function renderEditorSteps() {
 
       advFields.append(fromGroup, outputGroup, fixField, freshRow, freshErr);
       adv.append(advFields);
-      body.append(memberField, promptField, adv);
+      body.append(buildMemberField(stepObj), promptField, adv);
     } else if (stepObj.type === "check") {
       body.append(element("p", "step-check-note", t("workflows.step.check_note")));
     } else if (stepObj.type === "approval") {
