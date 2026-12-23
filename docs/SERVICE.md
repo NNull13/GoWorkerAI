@@ -12,6 +12,8 @@ goworker service status
 
 Run `install` in a terminal where the agent CLIs work, because the service keeps its `PATH`. Without `enable-linger`, systemd stops your services a few seconds after your last session ends, SSH included, and starts none at boot; `goworker service status` says so when that is your case.
 
+`install` returns when the daemon answers. If it does not answer in 30 seconds, the command fails and names the log with the reason.
+
 ## After a restart
 
 The daemon starts at boot and goes on with its queue. A task that was running when the machine stopped is `interrupted`: its workspace is kept, its project is held, and `goworker inbox` shows the commands that release it.
@@ -22,6 +24,8 @@ goworker recover retry TASK
 ```
 
 After a crash or a power cut, dispatch is paused as well, because an agent may have been left half way: recover the tasks and run `goworker resume`. Tasks that were queued or waiting for a decision need nothing.
+
+A crash in the instant a task ends can leave its branch, `goworker/TASK`, although the task is `interrupted`. The retry does the work again in a branch of its own, so once it is done you can delete the old one with `git branch -D goworker/TASK`.
 
 ## Disk space
 
