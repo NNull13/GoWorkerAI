@@ -262,8 +262,20 @@ func (h *Hub) pollTriggers(ctx context.Context) error {
 
 func (h *Hub) pollTrigger(ctx context.Context, id string, t workflows.Trigger, now time.Time) error {
 	state, err := h.db.TriggerState(ctx, id)
-	if err != nil || state.Paused || (state.NextPollAt != nil && now.Before(*state.NextPollAt)) {
+	if err != nil || state.Paused {
 		return err
+	}
+	if state.LastPolledAt != nil && state.LastPolledAt.After(now.Add(time.Minute)) {
+		// The clock was ahead at the last poll and is right again. What it left
+		// in the future would keep the trigger quiet until then. A slot that was
+		// admitted already is recognized by its key.
+		state.NextPollAt = nil
+		if minute := now.Truncate(time.Minute).Format(time.RFC3339); t.Schedule != nil && state.Cursor > minute {
+			state.Cursor = minute
+		}
+	}
+	if state.NextPollAt != nil && now.Before(*state.NextPollAt) {
+		return nil
 	}
 	state.LastPolledAt = &now
 	source := h.triggerSource(t)

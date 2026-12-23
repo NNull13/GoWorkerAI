@@ -538,6 +538,29 @@ func TestScheduleCatchUpSkipAndAll(t *testing.T) {
 	}
 }
 
+// A clock that was ahead for a while must not silence a schedule until that
+// time comes, nor run a slot twice when it does.
+func TestScheduleGoesOnAfterTheClockWasAhead(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	h := newTriggerHub(t, db, &now, strings.Replace(minuteTrigger, `"all"`, `"skip"`, 1))
+	for _, at := range []string{"12:01", "12:30", "12:31", "12:02", "12:03", "12:04", "12:30", "12:32"} {
+		clock, err := time.Parse(time.RFC3339, "2026-12-21T"+at+":10Z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		now = clock
+		pollTimes(t, h, 2)
+	}
+	var want []string
+	for _, slot := range []string{"12:01", "12:30", "12:31", "12:03", "12:04", "12:32"} {
+		want = append(want, `{"brief":"2026-12-21T`+slot+`:00Z"}`)
+	}
+	if got := taskInputs(t, db); !slices.Equal(got, want) {
+		t.Fatalf("tasks = %v, want %v", got, want)
+	}
+}
+
 func TestTriggerPauseKeepsPendingSlot(t *testing.T) {
 	ctx := t.Context()
 	db := openTestStore(t)
