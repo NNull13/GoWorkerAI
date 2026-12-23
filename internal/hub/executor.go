@@ -117,7 +117,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	if task.Step < 0 || task.Step > len(workflow.Steps) {
 		return tasks.Failed, errors.New("task step is outside its workflow")
 	}
-	reviseTarget := nextGateRevise(workflow, task.Step)
+	reviseTarget := nextGateRevise(workflow, task.Step, evidence.taken)
 	// checkpoint follows the stored revision checkpoint as this attempt replaces it.
 	checkpoint := task.ReviseSession
 	if revision != nil && revision.named && !revision.quotaPaused {
@@ -126,7 +126,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		output.resume = sessionRef{}
 	}
 	defer output.flushUsage(ctx)
-	members, err := h.newMemberRun(ctx, task, cfg, workflow)
+	members, err := h.newMemberRun(ctx, task, cfg, workflow, evidence.taken)
 	if err != nil {
 		return executionFailure(err), err
 	}
@@ -220,6 +220,17 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		step := workflow.Steps[index]
 		// A member place lasts through the agent step's check and repairs.
 		members.settle(index)
+		if step.Decision != nil || workflow.Route(index, evidence.taken) != workflows.RouteRuns {
+			next, err := h.pass(ctx, task, cfg, workflow, index, evidence, func() ([]byte, error) {
+				return h.ws.Evidence(ctx, project.Root, workspace, artifacts, base)
+			})
+			if err != nil {
+				return executionFailure(err), err
+			}
+			evidence.cut = false
+			index, reviseTarget = next-1, nextGateRevise(workflow, next, evidence.taken)
+			continue
+		}
 		if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
 			return executionFailure(err), err
 		}
@@ -232,7 +243,8 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		}
 		data, session, err := runStep(step, index, 0, nil)
 		var fixStep workflows.Step
-		if step.Kind == workflows.StepCheck && index > 0 {
+		if step.Kind == workflows.StepCheck && index > 0 && workflow.Steps[index-1].In == step.In {
+			// Under another path the previous step may not have run.
 			fixStep = workflow.Steps[index-1]
 		}
 		for attempt := 1; err != nil; attempt++ {
@@ -332,7 +344,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		if completion.Rework != nil {
 			revision = evidence.rework(workflow, index)
 			index = completion.Rework.Target - 1
-			reviseTarget = nextGateRevise(workflow, completion.Rework.Target)
+			reviseTarget = nextGateRevise(workflow, completion.Rework.Target, evidence.taken)
 		}
 	}
 	return tasks.Succeeded, nil
@@ -803,6 +815,8 @@ func (h *Hub) captureStepEvidence(ctx context.Context, project, workspace, artif
 type executionEvidence struct {
 	latest  map[string]workflows.StepEvidence
 	ordered []workflows.StepEvidence
+	// taken are the paths of the decisions so far. A path never changes.
+	taken workflows.Taken
 	// round is the coordinator turn rebuilt from its wake and waiting events.
 	round coordinatorRound
 	// cut says that the daemon stopped during the latest step.
@@ -847,6 +861,16 @@ func (e *executionEvidence) forApproval(workflow workflows.Workflow, selected []
 	return history
 }
 
+// lastStep returns the last step before position index that the task ran, or "".
+func lastStep(workflow workflows.Workflow, index int, observed executionEvidence) string {
+	for i, step := range slices.Backward(workflow.Steps[:index]) {
+		if _, ok := observed.latest[step.ID]; ok && workflow.Route(i, observed.taken) == workflows.RouteRuns {
+			return step.ID
+		}
+	}
+	return ""
+}
+
 // gate opens the approval at position index with its risk report and returns
 // the report.
 func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, index int, project, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) error {
@@ -856,7 +880,16 @@ func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, 
 		return err
 	}
 	subject := tasks.Subject[workflows.StepEvidence]{Policy: policy, Snapshot: snapshot}
-	for _, id := range step.Of {
+	reviewed := slices.DeleteFunc(slices.Clone(step.Of), func(id string) bool {
+		_, i, ok := workflow.Step(id)
+		return ok && workflow.Route(i, observed.taken) == workflows.RouteSkips
+	})
+	if last := lastStep(workflow, index, observed); workflow.Decides() && last != "" {
+		// The step that ran last depends on the paths taken, so the gate cannot
+		// always name it, and it can have changed the workspace.
+		reviewed = append(slices.DeleteFunc(reviewed, func(id string) bool { return id == last }), last)
+	}
+	for _, id := range reviewed {
 		item, ok := observed.latest[id]
 		if !ok {
 			return fmt.Errorf("approval evidence for step %q is missing", id)
@@ -910,18 +943,27 @@ type pendingRevision struct {
 
 func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflow) (executionEvidence, *tasks.Subject[workflows.StepEvidence], *pendingRevision, error) {
 	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
-		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.ReviewRevise, tasks.EventKind(tasks.Paused), tasks.EventKind(tasks.Ready), tasks.TaskRepinned}, coordinatorRestoreKinds...)
+		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.ReviewRevise, tasks.EventKind(tasks.Paused), tasks.EventKind(tasks.Ready), tasks.TaskRepinned,
+		tasks.StepDecided, tasks.StepSkipped}, coordinatorRestoreKinds...)
 	events, err := h.db.Events(ctx, id, kinds...)
 	if err != nil {
 		return executionEvidence{}, nil, nil, err
 	}
-	evidence := executionEvidence{latest: make(map[string]workflows.StepEvidence)}
+	evidence := executionEvidence{latest: make(map[string]workflows.StepEvidence), taken: make(workflows.Taken)}
 	var approved *tasks.Subject[workflows.StepEvidence]
 	var revision *pendingRevision
 	for _, event := range events {
 		switch event.Kind {
 		case tasks.CoordinatorWoken, tasks.EventKind(tasks.Waiting):
 			evidence.round.observe(event)
+		case tasks.StepDecided, tasks.StepSkipped:
+			// Neither changes the workspace, so an approval before it still holds.
+			evidence.cut = false
+			if event.Kind == tasks.StepDecided {
+				if err := keepPath(evidence.taken, event); err != nil {
+					return executionEvidence{}, nil, nil, err
+				}
+			}
 		case tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted:
 			var step workflows.StepEvidence
 			if err := json.Unmarshal(event.Data, &step); err != nil {
@@ -983,7 +1025,7 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 				continue
 			}
 			evidence.cut = true
-			if event.Step < len(workflow.Steps) && workflow.Steps[event.Step].Kind == workflows.StepAgent {
+			if event.Step < len(workflow.Steps) && workflow.Steps[event.Step].Kind == workflows.StepAgent && workflow.Route(event.Step, evidence.taken) != workflows.RouteSkips {
 				// The approved work was checked before this step, which may have changed it since.
 				approved = nil
 			}
@@ -999,7 +1041,7 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 			if err != nil {
 				return executionEvidence{}, nil, nil, err
 			}
-			index, ok := workflow.RevisedStep(event.Step)
+			index, ok := workflow.RevisedStep(event.Step, evidence.taken)
 			if !ok || event.Step >= len(workflow.Steps) || row.State != tasks.ChangesRequested {
 				return executionEvidence{}, nil, nil, fmt.Errorf("revision request %s has no agent step to run again", data.ID)
 			}
@@ -1012,14 +1054,25 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 }
 
 // nextGateRevise returns the revise target of the first approval step at or
-// after position from, or "" if it names none.
-func nextGateRevise(workflow workflows.Workflow, from int) string {
-	for _, step := range workflow.Steps[min(from, len(workflow.Steps)):] {
-		if step.Kind == workflows.StepApproval {
-			return step.Revise
+// after position from that the task reaches, or "" if it names none. While an
+// open decision leaves the gate unknown, it returns a target only when every
+// gate that can come first names it.
+func nextGateRevise(workflow workflows.Workflow, from int, taken workflows.Taken) string {
+	target, found := "", false
+	for i := from; i < len(workflow.Steps); i++ {
+		step, route := workflow.Steps[i], workflow.Route(i, taken)
+		if step.Kind != workflows.StepApproval || route == workflows.RouteSkips {
+			continue
+		}
+		if found && step.Revise != target {
+			return ""
+		}
+		target, found = step.Revise, true
+		if route == workflows.RouteRuns {
+			break
 		}
 	}
-	return ""
+	return target
 }
 
 // reworkRequest returns the rework round that a completed step's handoff asks
@@ -1048,7 +1101,7 @@ func (e *executionEvidence) rework(workflow workflows.Workflow, index int) *pend
 	target := review.Rework.Step
 	e.ordered = nil
 	return &pendingRevision{step: target, feedback: reworkFeedback(e.latest[review.ID].Output),
-		named: target == nextGateRevise(workflow, index)}
+		named: target == nextGateRevise(workflow, index, e.taken)}
 }
 
 // reworkFeedback is the feedback a review round sends back: the handoff's
@@ -1365,7 +1418,7 @@ func executionFailure(err error) tasks.Status {
 	case errors.Is(err, agents.ErrUncertain):
 		return tasks.Interrupted
 	case errors.Is(err, agents.ErrQuota), errors.Is(err, agents.ErrLoginRequired),
-		errors.As(err, new(*authorityError)), errors.As(err, new(*budgetError)):
+		errors.As(err, new(*authorityError)), errors.As(err, new(*budgetError)), errors.As(err, new(*decisionError)):
 		return tasks.Paused
 	case errors.Is(err, context.Canceled), errors.Is(err, storage.ErrCancelRequested):
 		return tasks.Cancelled

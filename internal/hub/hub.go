@@ -252,7 +252,8 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 }
 
 // stoppedTasks lists the unfinished tasks that next would hold for a repin:
-// those with a step left to run whose authority differs in next.
+// those with a step left to run whose authority differs in next. A step that
+// waits on a decision may still run.
 func (h *Hub) stoppedTasks(ctx context.Context, next workflows.Catalog) ([]string, error) {
 	list, err := h.db.List(ctx)
 	if err != nil {
@@ -271,11 +272,20 @@ func (h *Hub) stoppedTasks(ctx context.Context, next workflows.Catalog) ([]strin
 		if err != nil {
 			return nil, err
 		}
-		steps := pinned.Workflows[task.Workflow].Steps
-		if slices.ContainsFunc(steps[min(task.Step, len(steps)):], func(step workflows.Step) bool {
-			return !workflows.SameStepAuthority(pinned, next, task.Project, task.Workflow, step.ID)
-		}) {
-			stops = append(stops, task.ID)
+		workflow := pinned.Workflows[task.Workflow]
+		taken, err := h.taken(ctx, task.ID, workflow)
+		if err != nil {
+			return nil, err
+		}
+		for i := task.Step; i < len(workflow.Steps); i++ {
+			step := workflow.Steps[i]
+			if _, decided := taken[step.ID]; decided || workflow.Route(i, taken) == workflows.RouteSkips {
+				continue
+			}
+			if !workflows.SameStepAuthority(pinned, next, task.Project, task.Workflow, step.ID) {
+				stops = append(stops, task.ID)
+				break
+			}
 		}
 	}
 	return stops, nil
@@ -448,7 +458,11 @@ func (h *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (ta
 		return tasks.Approval{}, err
 	}
 	workflow := cfg.Workflows[task.Workflow]
-	step, ok := workflow.RevisedStep(item.Step)
+	taken, err := h.taken(ctx, task.ID, workflow)
+	if err != nil {
+		return tasks.Approval{}, err
+	}
+	step, ok := workflow.RevisedStep(item.Step, taken)
 	if !ok {
 		return tasks.Approval{}, &Error{Kind: InputInvalid, Err: errors.New("no agent step runs before this approval")}
 	}
@@ -687,7 +701,8 @@ func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 // Repin moves a task held for a repin to the active revision and queues it
 // again, keeping its workspace, completed steps and provider session. The
 // active revision must still run the task's workflow on its project, with the
-// completed steps first and in the same order, and accept its inputs.
+// completed steps first and in the same order, with the decisions it took as
+// they were, and accept its inputs.
 func (h *Hub) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	h.policy.Lock()
 	defer h.policy.Unlock()
@@ -714,7 +729,11 @@ func (h *Hub) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	if err := continues(pinned, next, task); err != nil {
+	taken, err := h.taken(ctx, id, pinned.Workflows[task.Workflow])
+	if err != nil {
+		return tasks.Task{}, err
+	}
+	if err := continues(pinned, next, task, taken); err != nil {
 		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s cannot move to the published configuration: %v", id, err)
 	}
 	task, err = h.db.Repin(ctx, id, active.ID)
@@ -725,14 +744,12 @@ func (h *Hub) Repin(ctx context.Context, id string) (tasks.Task, error) {
 }
 
 // continues reports why next cannot continue task where pinned left it.
-func continues(pinned, next workflows.Catalog, task tasks.Task) error {
+func continues(pinned, next workflows.Catalog, task tasks.Task, taken workflows.Taken) error {
 	if _, ok := workflows.Authority(next, task.Project, task.Workflow); !ok {
 		return fmt.Errorf("workflow %s does not run on project %s", task.Workflow, task.Project)
 	}
 	workflow := next.Workflows[task.Workflow]
-	steps := pinned.Workflows[task.Workflow].Steps
-	done := steps[:min(task.Step, len(steps))]
-	if len(workflow.Steps) < len(done) || !slices.EqualFunc(done, workflow.Steps[:len(done)], func(a, b workflows.Step) bool { return a.ID == b.ID }) {
+	if !pinned.Workflows[task.Workflow].Continues(workflow, taken, task.Step) {
 		return errors.New("the steps it completed changed")
 	}
 	if _, err := workflow.ValidateInputs(task.Inputs); err != nil {

@@ -242,19 +242,16 @@ type Workflow struct {
 
 // RevisedStep returns the position of the agent step that runs again when a
 // reviewer asks for changes at the approval step at position gate: the step
-// the gate names in Revise, else the last agent step before it. It reports
-// false if there is none. Execution continues forward from the returned step.
-func (w Workflow) RevisedStep(gate int) (int, bool) {
-	if gate >= 0 && gate < len(w.Steps) && w.Steps[gate].Revise != "" {
-		for i := range gate {
-			if w.Steps[i].ID == w.Steps[gate].Revise && w.Steps[i].Kind == StepAgent {
-				return i, true
-			}
-		}
-		return 0, false
+// the gate names in Revise, else the last agent step before it, of those that a
+// task that took the given paths runs. It reports false if there is none.
+// Execution continues forward from the returned step.
+func (w Workflow) RevisedStep(gate int, taken Taken) (int, bool) {
+	revise := ""
+	if gate >= 0 && gate < len(w.Steps) {
+		revise = w.Steps[gate].Revise
 	}
 	for i := min(gate, len(w.Steps)) - 1; i >= 0; i-- {
-		if w.Steps[i].Kind == StepAgent {
+		if w.Steps[i].Kind == StepAgent && (revise == "" || w.Steps[i].ID == revise) && w.Route(i, taken) == RouteRuns {
 			return i, true
 		}
 	}

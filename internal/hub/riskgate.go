@@ -69,14 +69,20 @@ func (h *Hub) assessRisk(ctx context.Context, task tasks.Task, cfg workflows.Cat
 		report.Judge, in.Judge = judgement, judgement
 	}
 	for i := index - 1; i >= 0; i-- {
-		if step := workflow.Steps[i]; step.Kind == workflows.StepCheck {
+		if step := workflow.Steps[i]; step.Kind == workflows.StepCheck && workflow.Route(i, observed.taken) == workflows.RouteRuns {
 			e, ok := observed.latest[step.ID]
 			in.CheckPassed = ok && e.Snapshot == snapshot
 			break
 		}
 	}
-	in.Confined = confined(cfg, workflow.Steps[:index], task.Inputs, change)
-	_, revisable := workflow.RevisedStep(index)
+	var ran []workflows.Step
+	for i, step := range workflow.Steps[:index] {
+		if workflow.Route(i, observed.taken) == workflows.RouteRuns {
+			ran = append(ran, step)
+		}
+	}
+	in.Confined = confined(cfg, ran, task.Inputs, change)
+	_, revisable := workflow.RevisedStep(index, observed.taken)
 	in.CanRevise = revisable && revisions < gate.RevisionLimit()
 	report.RiskDecision = workflows.DecideRisk(in)
 	if report.Outcome != workflows.GateHuman && h.autonomyPaused(ctx) {

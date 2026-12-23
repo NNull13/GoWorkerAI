@@ -146,8 +146,8 @@ func (e *authorityError) Error() string {
 }
 
 // pauseTask pauses the task until the provider limit lifts, or until the
-// operator logs in or repins it. It reports false if the pause could not be
-// stored, so the caller can fail the task instead.
+// operator logs in, repins it or chooses a path. It reports false if the pause
+// could not be stored, so the caller can fail the task instead.
 func (h *Hub) pauseTask(task tasks.Task, ledger *attemptLedger, cause error) bool {
 	resumeAt, reason := h.now().Add(defaultQuotaPause), tasks.PauseRetryWindow
 	notice := ledger.quota
@@ -166,6 +166,11 @@ func (h *Hub) pauseTask(task tasks.Task, ledger *attemptLedger, cause error) boo
 	if notice.Reason == "" {
 		notice.Reason = reason
 	}
+	var open *decisionError
+	choosing := errors.As(cause, &open)
+	if choosing {
+		resumeAt, reason, notice = time.Time{}, tasks.PauseDecisionNeeded, storage.QuotaNotice{}
+	}
 	session := ledger.sessionToKeep()
 	// A pause that waits for the operator, or for every model, keeps the
 	// session the attempt was given even if no step used it yet.
@@ -180,7 +185,13 @@ func (h *Hub) pauseTask(task tasks.Task, ledger *attemptLedger, cause error) boo
 			log.Printf("record spent budget of task %s: %v", task.ID, err)
 		}
 	}
-	if err := h.db.PauseTask(ctx, task.ID, task.AttemptID, resumeAt, session, reason, notice); err != nil {
+	pause := func() error {
+		if choosing {
+			return h.db.PauseDecision(ctx, task.ID, task.AttemptID, session, open.question)
+		}
+		return h.db.PauseTask(ctx, task.ID, task.AttemptID, resumeAt, session, reason, notice)
+	}
+	if err := pause(); err != nil {
 		log.Printf("pause task %s (%s): %v", task.ID, reason, err)
 		return false
 	}

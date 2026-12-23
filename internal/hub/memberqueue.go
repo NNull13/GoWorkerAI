@@ -195,11 +195,13 @@ type memberRun struct {
 	// assigned maps a workflow step index to the member that last ran it in
 	// this task, across attempts.
 	assigned map[int]string
-	lease    *memberLease
+	// taken are the paths of the task, which the execution updates.
+	taken workflows.Taken
+	lease *memberLease
 }
 
-func (h *Hub) newMemberRun(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow) (*memberRun, error) {
-	run := &memberRun{hub: h, task: task, cfg: cfg, workflow: workflow, assigned: make(map[int]string)}
+func (h *Hub) newMemberRun(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow, taken workflows.Taken) (*memberRun, error) {
+	run := &memberRun{hub: h, task: task, cfg: cfg, workflow: workflow, assigned: make(map[int]string), taken: taken}
 	if !slices.ContainsFunc(workflow.Steps, func(step workflows.Step) bool { return step.Role != "" }) {
 		return run, nil
 	}
@@ -382,11 +384,11 @@ func (r *memberRun) candidates(step workflows.Step, index int) ([]memberCandidat
 
 // editorAdapter returns the adapter that ran the nearest earlier agent step
 // able to edit, the same step manifest validation checks cross_provider
-// against.
+// against. It returns "" when the paths of the task had no edit step.
 func (r *memberRun) editorAdapter(index int) (string, error) {
 	for i := index - 1; i >= 0; i-- {
 		step := r.workflow.Steps[i]
-		if step.Kind != workflows.StepAgent {
+		if step.Kind != workflows.StepAgent || r.workflow.Route(i, r.taken) != workflows.RouteRuns {
 			continue
 		}
 		if step.Role == "" {
@@ -411,6 +413,9 @@ func (r *memberRun) editorAdapter(index int) (string, error) {
 			return "", fmt.Errorf("cross_provider cannot tell which member ran step %s", step.ID)
 		}
 		return r.cfg.Profiles[r.cfg.Team[name].Profile].Adapter, nil
+	}
+	if r.workflow.Decides() {
+		return "", nil
 	}
 	return "", errors.New("cross_provider found no earlier edit step")
 }

@@ -158,7 +158,8 @@ func readingText(value any) *string {
 
 // Values collects what the rules of the decision read: the task inputs, the
 // handoffs of earlier steps, and the changed files. A field without a value has
-// no entry, which is not the same as an empty text or list.
+// no entry, which is not the same as an empty text or list. Files are nil when
+// nobody could read them.
 func (d Decision) Values(inputs json.RawMessage, evidence map[string]StepEvidence, files []string) map[string]any {
 	objects := map[string]map[string]any{}
 	object := func(key string, data func() string) map[string]any {
@@ -183,7 +184,7 @@ func (d Decision) Values(inputs json.RawMessage, evidence map[string]StepEvidenc
 				if e := evidence[step]; e.Handoff {
 					value = object(step, func() string { return e.Output })[name]
 				}
-			} else if rule.Field == FilesField {
+			} else if rule.Field == FilesField && files != nil {
 				value = files
 			}
 			if value != nil {
