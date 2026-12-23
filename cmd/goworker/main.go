@@ -112,7 +112,7 @@ func run(ctx context.Context, args []string) error {
 
 func isOfflineCommand(args []string) bool {
 	switch args[0] {
-	case "init":
+	case "init", "version":
 		return true
 	case "config":
 		return len(args) >= 2 && args[1] == "validate"

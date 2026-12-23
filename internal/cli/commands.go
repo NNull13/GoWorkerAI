@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,6 +50,13 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return submit(ctx, c, args[1:])
 	case "resubmit":
 		return resubmit(ctx, c, args[1:])
+	case "version":
+		if len(args) != 1 {
+			return usage(Usage("version"))
+		}
+		info, _ := debug.ReadBuildInfo()
+		_, err := fmt.Println(versionText(info))
+		return err
 	case "doctor":
 		if len(args) > 2 {
 			return usage(Usage("doctor"))

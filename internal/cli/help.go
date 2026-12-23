@@ -53,6 +53,7 @@ var commandUsage = map[string]string{
 	"mcp":             usagePrefix + "[--state-dir DIR] mcp",
 	"eval":            usagePrefix + "eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]",
 	"agent":           usagePrefix + "agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--base TASK]|task status <id>|note <text|->|mcp|skill|team",
+	"version":         usagePrefix + "version",
 	"help":            usagePrefix + "help --agent",
 }
 
