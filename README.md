@@ -5,7 +5,7 @@ GoWorkerAI runs coding agents on your Git repositories and lets you decide what 
 It is a local daemon with a window and a command line. It drives the agent CLIs you already have (Claude Code, Codex and, on macOS, Antigravity) and calls no model API itself.
 
 - **You decide.** Risky or disputed work waits for you with its diff. Low-risk work can approve itself; `policy: always` asks you every time.
-- **It keeps its place.** The queue, the approvals and the logs survive a restart. A task cut by a crash waits for you to retry it.
+- **It keeps its place.** After a restart, a crash or a power cut, the work goes on by itself from the step it was in.
 - **It stays on your machine.** The daemon listens only on a private Unix socket and never pushes.
 
 ## Install
