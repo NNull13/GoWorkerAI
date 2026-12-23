@@ -50,7 +50,7 @@ func TestRelStateAndAbsState(t *testing.T) {
 	}
 }
 
-func TestPrivatePathsLeaveTheTaskItsOwnArtifacts(t *testing.T) {
+func TestPrivatePathsLeaveTheTaskItsOwn(t *testing.T) {
 	state := t.TempDir()
 	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "daemon.lock"} {
 		if err := os.WriteFile(filepath.Join(state, name), nil, 0o600); err != nil {
@@ -70,13 +70,13 @@ func TestPrivatePathsLeaveTheTaskItsOwnArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "operator.token", "tokens", "artifacts"} {
+	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "operator.token", "tokens", "deliveries", "artifacts", "workspaces"} {
 		want = append(want, filepath.Join(state, name))
 	}
 	if !slices.Equal(deny, want) {
 		t.Errorf("deny = %q, want %q", deny, want)
 	}
-	if own := []string{filepath.Join(state, "artifacts", "t_0001")}; !slices.Equal(allow, own) {
+	if own := []string{filepath.Join(state, "artifacts", "t_0001"), filepath.Join(state, "workspaces", "t_0001")}; !slices.Equal(allow, own) {
 		t.Errorf("allow = %q, want %q", allow, own)
 	}
 }

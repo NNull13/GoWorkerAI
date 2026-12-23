@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The commands of an `edit_and_run` step on Claude Code can no longer read the workspaces of other tasks nor their deliveries in progress, only their own.
 - **Breaking:** the contract of the control socket, the Go client, and the JSON of the CLI is now the one that v2 keeps: from v2.0.0 on, [only additions](docs/API.md#stability). What changed for programs:
   - Every list is in an object: `GET /approvals` returns `{approvals}`, `/triggers` `{triggers}`, `/tokens` `{tokens}`, and `/tasks/{id}/events` `{events}`, and so do the CLI commands that print them. `goworker list` prints `{tasks, next}`, `goworker triggers log` `{events}`, and the MCP tool `task_list` `{tasks}`.
   - Fields with one name everywhere: `expires` of an approval is `expires_at`, `time` of a log is `at`, and `cached`, `reasoning` and `fresh_input_tokens` of usage are `tokens_cached`, `tokens_reasoning` and `tokens_fresh`.

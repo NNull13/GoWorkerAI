@@ -70,7 +70,7 @@ func (h *Hub) absState(rel string) (string, error) {
 
 // privatePaths returns the parts of the state directory that the agents of a
 // task must not read: the operator's credentials, the database, and the
-// artifacts of every task except its own.
+// artifacts and workspaces of every task except its own.
 func (h *Hub) privatePaths(taskID string) (deny, allow []string, err error) {
 	// A sandbox compares real paths.
 	state, err := filepath.EvalSymlinks(h.stateDir)
@@ -90,7 +90,10 @@ func (h *Hub) privatePaths(taskID string) (deny, allow []string, err error) {
 			deny = append(deny, filepath.Join(state, name))
 		}
 	}
-	artifacts := filepath.Join(state, "artifacts")
-	deny = append(deny, client.OperatorTokenPath(state), filepath.Join(state, "tokens"), artifacts)
-	return deny, []string{filepath.Join(artifacts, taskID)}, nil
+	deny = append(deny, client.OperatorTokenPath(state), filepath.Join(state, "tokens"), filepath.Join(state, "deliveries"))
+	for _, name := range []string{"artifacts", "workspaces"} {
+		deny = append(deny, filepath.Join(state, name))
+		allow = append(allow, filepath.Join(state, name, taskID))
+	}
+	return deny, allow, nil
 }
