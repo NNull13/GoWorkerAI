@@ -21,7 +21,7 @@ builds:
       - arm64
     flags:
       - -trimpath
-    # No ldflags: the code has no version variable to inject yet.
+    # No ldflags: `goworker version` reads what the Go toolchain records from git.
 
 archives:
   - id: goworker
@@ -55,7 +55,7 @@ homebrew_casks:
   - name: goworker
     ids: [goworker]
     homepage: https://github.com/NNull13/GoWorkerAI
-    description: Local daemon that runs agent CLIs one task at a time
+    description: Local daemon that runs a team of agent CLIs on your repositories
     # The binary is unsigned and not notarized. The cask leaves the macOS
     # quarantine flag in place, so Gatekeeper asks the user on first run.
     binaries: [goworker]

@@ -10,6 +10,8 @@ User-visible changes on `develop`.
 - In the Work tab of the desktop app the list scrolls next to the task it opens, and each group starts with its latest tasks. The count says when older tasks are not loaded. From the keyboard, Tab stops once per group and the arrows walk its tasks; it used to stop at every task.
 - The desktop app no longer notifies about an approval that the policy already gave.
 - `goworker config validate` says how much to raise `max_slots` and `max_parallel` when the team is larger than they allow.
+- Added `goworker version`, which prints the version, the commit and the platform of the binary.
+- `goworker agent mcp` and `goworker mcp` answer the `ping` of the protocol instead of failing it.
 - On the board of the desktop app, a queued task that has not started no longer says "Step 1".
 - `goworker config validate` and `goworker config apply` no longer print their usage after the errors of the file.
 - On Linux, `goworker service install` and `goworker service status` say when the system will stop the daemon at the end of your last session, and the command that prevents it.
