@@ -2763,6 +2763,16 @@
     return null;
   }
 
+  // failedLines is the text between the headings "Lines that report a failure:" and "End of the output:"
+  // of a check_failed reason, or "" when the reason has no such lines. The daemon words the headings, so
+  // they are never shown.
+  function failedLines(reason) {
+    const [head, heading, ...rest] = String(reason ?? "").split("\n");
+    if (!/^check_failed: step \S+ failed with exit status -?\d+/.test(head) || heading !== "Lines that report a failure:") return "";
+    const end = rest.indexOf("End of the output:");
+    return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  }
+
   // firstLine is the one-line reason shown by default; the rest stays behind "Show log".
   function firstLine(text, max = 200) {
     const line = String(text ?? "").split("\n").find((part) => part.trim()) ?? "";
@@ -2863,6 +2873,7 @@
     alertActions,
     tailLines,
     failureReason,
+    failedLines,
     firstLine,
     inputLabel,
     sortInputs,

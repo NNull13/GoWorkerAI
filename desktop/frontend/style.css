@@ -1355,6 +1355,7 @@ kbd {
 .decision-prompt { font-size: 12.5px; }
 .reason-input[aria-invalid="true"] { border-color: var(--red); }
 .failure-lines { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.failed-lines { max-height: 160px; overflow: auto; font-family: ui-monospace, monospace; }
 .failure-log { margin-top: 6px; }
 .failure-log summary { color: var(--muted); font-size: 12px; }
 

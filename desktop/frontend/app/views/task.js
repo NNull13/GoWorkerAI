@@ -210,9 +210,13 @@ function renderStopBanner(task) {
   }
   const bannerReason = banner.reason ? reasonText(banner.reason) : t(`task.banner.no_reason.${banner.kind}`);
   stack.append(head, element("p", "stop-banner-reason", GoWorkerLogic.firstLine(bannerReason)));
-  if (bannerReason.trim() !== GoWorkerLogic.firstLine(bannerReason)) {
+  const failed = GoWorkerLogic.failedLines(banner.reason);
+  if (failed) stack.append(element("p", "failure-lines", t("failure.what_failed")), element("pre", "review-output failed-lines", failed));
+  // The log shows the reason as the daemon sent it, not the one-line words of the catalog.
+  const rawReason = banner.reason || bannerReason;
+  if (rawReason.trim() !== GoWorkerLogic.firstLine(rawReason)) {
     const more = element("details", "failure-log");
-    more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", bannerReason));
+    more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", rawReason));
     stack.append(more);
   }
   node.append(stack);

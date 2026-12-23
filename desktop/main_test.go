@@ -1604,6 +1604,18 @@ for (const [reason, code, params] of [
 ]) assert.deepEqual(logic.failureReason(reason), {code, params}, reason);
 for (const reason of ["boom", "", undefined, "the step fix failed with exit status 1"]) assert.equal(logic.failureReason(reason), null);
 
+// A failed check shows the lines that report the failure, and only when the daemon sent them.
+const head = "check_failed: step test failed with exit status 1; see artifacts/t_1/test.log";
+for (const [reason, want] of [
+  [head + "\nLines that report a failure:\n--- FAIL: TestA\n  a_test.go:5: boom\nEnd of the output:\nok\nFAIL", "--- FAIL: TestA\n  a_test.go:5: boom"],
+  [head + "\nLines that report a failure:\nFAIL one", "FAIL one"],
+  [head + "\nFAIL\nLines that report a failure:\nFAIL one\nEnd of the output:\nx", ""],
+  [head + "\nEnd of the output:\nFAIL", ""],
+  [head, ""],
+  ["step fix failed with exit status 1; see x\nLines that report a failure:\nFAIL\nEnd of the output:\nx", ""],
+  [undefined, ""],
+]) assert.equal(logic.failedLines(reason), want, String(reason));
+
 // Inputs read as labels, brief first.
 assert.equal(logic.inputLabel("board_id"), "Board id");
 assert.deepEqual(logic.sortInputs([["zeta", 1], ["summary", 2], ["issue", 3]]).map(([key]) => key), ["issue", "summary", "zeta"]);
@@ -2382,5 +2394,93 @@ func TestFlowEditorTextsAreTranslated(t *testing.T) {
 				t.Errorf("%s does not define %q", lang, key)
 			}
 		}
+	}
+}
+
+// TestAPIErrorCodesHaveTexts fails when a code of docs/API.md has neither a text in the catalog nor a
+// place in unreachableCodes, so that the window never shows the daemon's English message unexplained.
+func TestAPIErrorCodesHaveTexts(t *testing.T) {
+	t.Parallel()
+	// Codes that the window cannot get: it sends the operator token, never an agent or scoped token, and
+	// it neither calls the agent tools nor sends a request that the router refuses.
+	unreachableCodes := map[string]bool{
+		"UNAUTHORIZED":       true, // agent bearer token on /agent/v1/
+		"PERSON_REQUIRED":    true, // a scoped token on a route for a person
+		"TOOL_DENIED":        true, // agent tools
+		"TOOL_INVALID_INPUT": true,
+		"TOOL_NOT_FOUND":     true,
+		"TOOL_TIMEOUT":       true,
+	}
+	data, err := os.ReadFile(filepath.Join("..", "docs", "API.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := regexp.MustCompile("(?m)^\\| `([A-Z_]+)` \\| \\d{3} \\|").FindAllStringSubmatch(string(data), -1)
+	if len(codes) < 20 {
+		t.Fatalf("docs/API.md lists %d error codes, want at least 20", len(codes))
+	}
+	got := catalogs(t)
+	for _, code := range codes {
+		name := code[1]
+		for _, lang := range []string{"en", "es"} {
+			_, has := got[lang]["errors."+name]
+			switch {
+			case unreachableCodes[name] && has:
+				t.Errorf("%s: %s has a text but is listed as unreachable", lang, name)
+			case !unreachableCodes[name] && !has:
+				t.Errorf("%s: error code %s has no text in the catalog and is not in unreachableCodes", lang, name)
+			}
+		}
+	}
+}
+
+// The daemon's own message follows the text only for the codes whose message says why.
+func TestFormatAPIErrorKeepsDetailForSomeCodes(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const source = require("node:fs").readFileSync(process.argv[1], "utf8");
+const start = source.indexOf("const DETAIL_CODES");
+const end = source.indexOf("// errorText formats");
+assert.ok(start >= 0 && end > start, "formatAPIError not found in ui.js");
+const context = {
+  has: (key) => key.startsWith("errors."),
+  t: (key) => "TEXT[" + key + "]",
+};
+vm.createContext(context);
+vm.runInContext(source.slice(start, end) + "\nthis.formatAPIError = formatAPIError;", context);
+for (const [payload, status, want] of [
+  [{code: "DELIVERY_FAILED", message: "merge conflicts in a.go"}, 409, "TEXT[errors.DELIVERY_FAILED] merge conflicts in a.go (DELIVERY_FAILED)"],
+  [{code: "RAIL_BLOCKED", message: "rail max_changed_files blocked it"}, 409, "TEXT[errors.RAIL_BLOCKED] rail max_changed_files blocked it (RAIL_BLOCKED)"],
+  [{code: "DELIVERY_FAILED"}, 409, "TEXT[errors.DELIVERY_FAILED] (DELIVERY_FAILED)"],
+  [{code: "TRIGGER_PAUSED", message: "trigger t is paused"}, 409, "TEXT[errors.TRIGGER_PAUSED] (TRIGGER_PAUSED)"],
+]) assert.equal(context.formatAPIError(payload, status), want);
+`
+	cmd := exec.CommandContext(t.Context(), node, "-e", script, filepath.Join("frontend", "app", "ui.js"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
+
+// The log of a failed task is the reason as the daemon sent it, so the lines and the log both show.
+func TestTaskBannerLogIsTheRawReason(t *testing.T) {
+	t.Parallel()
+	task := readFrontend(t, "app/views/task.js")
+	for _, want := range []string{
+		"const rawReason = banner.reason || bannerReason;",
+		`element("pre", "review-output", rawReason)`,
+		"GoWorkerLogic.failedLines(banner.reason)",
+	} {
+		if !strings.Contains(task, want) {
+			t.Errorf("task.js lacks %s", want)
+		}
+	}
+	if strings.Contains(task, `element("pre", "review-output", bannerReason)`) {
+		t.Error("the log block prints the translated text instead of the raw reason")
 	}
 }

@@ -109,12 +109,18 @@ function retryButton(retry) {
   return button;
 }
 
+// For these codes the daemon's message says why (which rail, what refused the delivery), so it follows the text.
+const DETAIL_CODES = new Set(["RAIL_BLOCKED", "DELIVERY_FAILED"]);
+
 // The daemon's message is a technical detail in English; known codes are shown in the selected language.
 function formatAPIError(payload, status) {
   if (payload?.code?.startsWith("DAEMON_") && has(`errors.${payload.code}`)) {
     return [t(`errors.${payload.code}`), payload.log && t("errors.daemon_log", { log: payload.log })].filter(Boolean).join(" ");
   }
-  if (payload?.code && has(`errors.${payload.code}`)) return `${t(`errors.${payload.code}`)} (${payload.code})`;
+  if (payload?.code && has(`errors.${payload.code}`)) {
+    const detail = DETAIL_CODES.has(payload.code) && payload.message ? ` ${payload.message}` : "";
+    return `${t(`errors.${payload.code}`)}${detail} (${payload.code})`;
+  }
   if (payload?.message) return payload.message;
   return t("errors.action_failed", { status });
 }
