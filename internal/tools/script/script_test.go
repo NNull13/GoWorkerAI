@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -61,5 +63,47 @@ func TestScriptWithholdsStateDir(t *testing.T) {
 	}
 	if got := string(out); !strings.Contains(got, "KEEP=kept") || strings.Contains(got, "GOWORKER_STATE_DIR") || strings.Contains(got, "state-dir-sentinel") || strings.Contains(got, "COPY=") {
 		t.Fatalf("child environment:\n%s", got)
+	}
+}
+
+func TestScriptOddBehavior(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain.sh")
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	longInput := json.RawMessage(`{"text":"` + strings.Repeat("x", 1<<20) + `"}`)
+	tests := []struct {
+		name    string
+		argv    []string
+		input   json.RawMessage
+		want    string
+		wantErr string
+	}{
+		{"prints nothing", []string{"/bin/sh", "-c", ":"}, nil, "", ""},
+		{"invalid UTF-8", []string{"/bin/sh", "-c", `printf '\377\376ok'`}, nil, "\xff\xfeok", ""},
+		{"child keeps the output open", []string{"/bin/sh", "-c", "echo done; sleep 30 &"}, nil, "done\n", ""},
+		{"ignores a long input", []string{"/bin/sh", "-c", ":"}, longInput, "", ""},
+		{"quotes, newline and leading dash reach the script as one argument", []string{"/bin/sh", "-c", `printf '%s' "$1"`, "sh", "-x \" \n 'q' $HOME"}, nil, "-x \" \n 'q' $HOME", ""},
+		{"quotes and newlines reach stdin", []string{"/bin/sh", "-c", "cat"}, json.RawMessage("{\"a\":\"-x \\\" \\n 'q'\"}"), "{\"a\":\"-x \\\" \\n 'q'\"}", ""},
+		{"missing file", []string{filepath.Join(dir, "absent")}, nil, "", "script failed to start"},
+		{"no execute bit", []string{plain}, nil, "", "script failed to start"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			out, truncated, err := (Runner{}).Run(ctx, "", workflows.Tool{Argv: tt.argv}, "", tt.input)
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("error %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || truncated || string(out) != tt.want {
+				t.Fatalf("output %q truncated %v error %v, want %q", out, truncated, err, tt.want)
+			}
+		})
 	}
 }

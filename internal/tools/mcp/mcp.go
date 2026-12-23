@@ -10,8 +10,10 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
@@ -32,6 +34,9 @@ type server struct {
 	reader *io.PipeReader
 	done   chan struct{}
 	id     int
+	// stopped is set when a failed call drops the server, so a call that waited
+	// for s.mu starts a fresh one. Close leaves it unset: the task has ended.
+	stopped atomic.Bool
 }
 
 // Run starts the server lazily and calls one exposed tool.
@@ -80,6 +85,10 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool 
 	} else {
 		r.mu.Unlock()
 		s.mu.Lock()
+		if s.stopped.Load() {
+			s.mu.Unlock()
+			return r.Run(ctx, task, def, tool, input)
+		}
 	}
 	defer s.mu.Unlock()
 	if !slices.Contains(def.Expose, tool) {
@@ -151,7 +160,8 @@ func (s *server) call(ctx context.Context, method string, params any, result any
 	}
 	type response struct {
 		JSONRPC string          `json:"jsonrpc"`
-		ID      int             `json:"id"`
+		ID      json.RawMessage `json:"id"`
+		Method  string          `json:"method"`
 		Result  json.RawMessage `json:"result"`
 		Error   json.RawMessage `json:"error"`
 	}
@@ -169,15 +179,13 @@ func (s *server) call(ctx context.Context, method string, params any, result any
 				}{err: err}
 				return
 			}
+			// Log lines, notifications and server requests share the stream
+			// with responses; only a message with our id and no method answers.
 			var v response
-			if err = json.Unmarshal(line, &v); err != nil {
-				ch <- struct {
-					value response
-					err   error
-				}{err: err}
-				return
+			if json.Unmarshal(line, &v) != nil || v.Method != "" {
+				continue
 			}
-			if v.ID == id {
+			if string(v.ID) == strconv.Itoa(id) {
 				ch <- struct {
 					value response
 					err   error
@@ -191,7 +199,7 @@ func (s *server) call(ctx context.Context, method string, params any, result any
 		if v.err != nil {
 			return v.err
 		}
-		if v.value.JSONRPC != "2.0" || len(v.value.Error) > 0 || len(v.value.Result) == 0 {
+		if v.value.JSONRPC != "2.0" || (len(v.value.Error) > 0 && string(v.value.Error) != "null") || len(v.value.Result) == 0 {
 			return errors.New("MCP request failed")
 		}
 		return json.Unmarshal(v.value.Result, result)
@@ -209,6 +217,7 @@ func (r *Runner) remove(key string, s *server) {
 		delete(r.servers, key)
 	}
 	r.mu.Unlock()
+	s.stopped.Store(true)
 	s.cancel()
 	_ = s.in.Close()
 	_ = s.reader.Close()

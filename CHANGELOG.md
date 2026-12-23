@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A call to an external MCP server no longer fails when the server prints a log line or a blank line in its standard output, sends a request of its own, or answers with `"error": null`. Each of these made the call fail and the server restart.
+- A call that waited for an MCP server no longer fails when the call before it timed out and stopped that server. It starts the server again.
 - A path rule that could never match, such as `./secrets/**` or `secrets/`, is now refused with the pattern to write instead. It was accepted and protected nothing.
 - An automatic delivery stops when its branch leaves a `git.integrate.into` with several branches while the check runs.
 - A power cut right after a task saved its work in a branch no longer leaves the task as one without changes: the daemon goes on and delivers the same branch. A workspace that cannot be removed no longer interrupts its task either; the daemon tries again later.

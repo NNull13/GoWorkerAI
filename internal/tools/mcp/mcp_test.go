@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -142,4 +143,89 @@ func TestCallRejectsOversizedResponse(t *testing.T) {
 	if err := s.call(ctx, "tools/list", map[string]any{}, &result); !errors.Is(err, errResponseTooLarge) {
 		t.Fatalf("call error = %v, want errResponseTooLarge", err)
 	}
+}
+
+// TestCallSkipsOtherMessages feeds one call a server's standard output with
+// lines that are not its response.
+func TestCallSkipsOtherMessages(t *testing.T) {
+	const response = `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`
+	tests := []struct {
+		name  string
+		lines []string
+	}{
+		{"notification", []string{`{"jsonrpc":"2.0","method":"notifications/message","params":{}}`, response}},
+		{"response for another id", []string{`{"jsonrpc":"2.0","id":7,"result":{}}`, response}},
+		{"log line", []string{"listening on stdio", response}},
+		{"blank line", []string{"", response}},
+		{"request with a string id", []string{`{"jsonrpc":"2.0","id":"a","method":"ping"}`, response}},
+		{"request with the same id", []string{`{"jsonrpc":"2.0","id":1,"method":"roots/list"}`, response}},
+		{"null error", []string{`{"jsonrpc":"2.0","id":1,"result":{"ok":true},"error":null}`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			inR, inW := io.Pipe()
+			outR, outW := io.Pipe()
+			defer func() { _ = outW.Close() }()
+			go func() {
+				_, _ = bufio.NewReader(inR).ReadString('\n')
+				_, _ = outW.Write([]byte(strings.Join(tt.lines, "\n") + "\n"))
+			}()
+			s := &server{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			var result struct{ OK bool }
+			if err := s.call(ctx, "tools/call", map[string]any{}, &result); err != nil || !result.OK {
+				t.Fatalf("call: %v, result %+v", err, result)
+			}
+		})
+	}
+}
+
+// TestWaitingCallSurvivesTimeoutOfEarlierCall checks that a call queued behind
+// one that times out runs on a fresh server instead of the one just stopped.
+func TestWaitingCallSurvivesTimeoutOfEarlierCall(t *testing.T) {
+	path := buildFixture(t)
+	r := &Runner{}
+	defer r.Close("task")
+	def := workflows.Tool{Name: "server", Command: path, Expose: []string{"echo"}}
+	input := json.RawMessage(`{}`)
+	if _, _, err := r.Run(context.Background(), "task", def, "echo", input); err != nil {
+		t.Fatal(err)
+	}
+	key := "task\x00server"
+	r.mu.Lock()
+	s := r.servers[key]
+	r.mu.Unlock()
+	s.mu.Lock() // the earlier call is running
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := r.Run(context.Background(), "task", def, "echo", input)
+		result <- err
+	}()
+	// Wait until the queued call is parked on s.mu, so remove cannot run first.
+	buf := make([]byte, 1<<20)
+	for {
+		stack := string(buf[:runtime.Stack(buf, true)])
+		if blockedInRun(stack) {
+			break
+		}
+		runtime.Gosched()
+	}
+	r.remove(key, s) // the earlier call timed out
+	s.mu.Unlock()
+	if err := <-result; err != nil {
+		t.Fatalf("queued call: %v", err)
+	}
+}
+
+// blockedInRun reports whether some goroutine in the stack dump waits on a
+// mutex inside Runner.Run.
+func blockedInRun(stack string) bool {
+	for _, g := range strings.Split(stack, "\n\n") {
+		if strings.Contains(g, "(*Runner).Run") && strings.Contains(g, "Mutex") && strings.Contains(g, "Lock") {
+			return true
+		}
+	}
+	return false
 }
