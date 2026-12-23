@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -231,6 +232,48 @@ func TestListFindsTheTaskOfACommit(t *testing.T) {
 			}
 			if tt.want != "" && (len(page.Tasks) != 1 || page.Tasks[0].ID != tt.want) {
 				t.Errorf("tasks = %+v, want only %s", page.Tasks, tt.want)
+			}
+		})
+	}
+}
+
+func TestTasksOfCommitPaging(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	page1 := `{"tasks":[{"id":"t_0003"}],"next":"t_0003"}`
+	page2 := `{"tasks":[{"id":"t_0001","delivery":{"commit":"` + commit + `"}}]}`
+	c, seen := startRecordingDaemon(t, map[string]canned{"GET /tasks": {body: page1, later: []canned{{body: page2}}}})
+	page, err := tasksOfCommit(t.Context(), c, commit[:8])
+	if err != nil || len(page.Tasks) != 1 || page.Tasks[0].ID != "t_0001" {
+		t.Fatalf("tasks = %+v, %v, want only t_0001", page.Tasks, err)
+	}
+	want := []recorded{{Method: "GET", URI: "/tasks?limit=1000"}, {Method: "GET", URI: "/tasks?before=t_0003&limit=1000"}}
+	if got := seen(); !slices.Equal(got, want) {
+		t.Errorf("requests = %+v, want %+v", got, want)
+	}
+}
+
+func TestTasksOfCommitErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		commit   string
+		answer   canned
+		wantExit int
+		wantText string
+		wantReqs int
+	}{
+		{"too short, nothing asked", "abcdef", canned{body: `{"tasks":[]}`}, 2, "--commit needs at least 7 characters", 0},
+		{"no task has it", "abcdef0", canned{body: `{"tasks":[{"id":"t_1"}]}`}, 3, "no task has commit abcdef0", 1},
+		{"the daemon refuses", "abcdef0", errorAnswer(http.StatusForbidden, "SCOPE_DENIED", "not allowed"), 6, "SCOPE_DENIED: not allowed", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, seen := startRecordingDaemon(t, map[string]canned{"GET /tasks": tt.answer})
+			_, err := tasksOfCommit(t.Context(), c, tt.commit)
+			if err == nil || exitCode(err) != tt.wantExit || err.Error() != tt.wantText {
+				t.Errorf("error = %v (exit %d), want %q with exit %d", err, exitCode(err), tt.wantText, tt.wantExit)
+			}
+			if len(seen()) != tt.wantReqs {
+				t.Errorf("requests = %+v, want %d", seen(), tt.wantReqs)
 			}
 		})
 	}

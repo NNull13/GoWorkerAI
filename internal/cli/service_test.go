@@ -115,3 +115,132 @@ func TestServiceInstall(t *testing.T) {
 		t.Errorf("unit does not point to the selected state directory and log:\n%s", unit)
 	}
 }
+
+// lingerManager is a Linux user service manager. Its unit file exists when
+// installed is true, systemctl answers state and loginctl answers linger; a
+// linger of "-" makes loginctl fail. It records the commands it was asked.
+func lingerManager(t *testing.T, installed bool, state, linger string) (service.Manager, *[]string) {
+	t.Helper()
+	home := t.TempDir()
+	if installed {
+		dir := filepath.Join(home, ".config", "systemd", "user")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "goworker.service"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := &[]string{}
+	return service.Manager{GOOS: "linux", Home: home, UID: 1000, Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		*calls = append(*calls, name)
+		switch name {
+		case "systemctl":
+			if state == "active" {
+				return []byte("active\n"), nil
+			}
+			return []byte(state + "\n"), errors.New("exit status 3")
+		case "loginctl":
+			if linger == "-" {
+				return nil, errors.New("loginctl: command not found")
+			}
+			return []byte(linger + "\n"), nil
+		}
+		t.Errorf("unexpected command %s %q", name, args)
+		return nil, nil
+	}}, calls
+}
+
+func TestPrintServiceStatus(t *testing.T) {
+	const note = "note: the daemon stops when your last session ends, SSH included, and does not start at boot; to keep it running: sudo loginctl enable-linger \"$USER\"\n"
+	tests := []struct {
+		name      string
+		installed bool
+		state     string
+		linger    string
+		probeErr  error
+		want      string
+		wantCalls []string
+	}{
+		{"not installed", false, "inactive", "no", nil, "installed: no\nrunning: no\nreachable: yes\n", []string{"systemctl"}},
+		{"not installed and no daemon", false, "inactive", "no", errors.New("down"), "installed: no\nrunning: no\nreachable: no\n", []string{"systemctl"}},
+		{"installed, running, kept after logout", true, "active", "yes", nil, "installed: yes\nrunning: yes\nreachable: yes\n", []string{"systemctl", "loginctl"}},
+		{"installed, stops at logout", true, "active", "no", nil, "installed: yes\nrunning: yes\nreachable: yes\n" + note, []string{"systemctl", "loginctl"}},
+		{"installed, stopped, stops at logout", true, "inactive", "no", errors.New("down"), "installed: yes\nrunning: no\nreachable: no\n" + note, []string{"systemctl", "loginctl"}},
+		{"installed, linger unknown", true, "active", "-", nil, "installed: yes\nrunning: yes\nreachable: yes\n", []string{"systemctl", "loginctl"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manager, calls := lingerManager(t, tt.installed, tt.state, tt.linger)
+			var out strings.Builder
+			probe := serviceProbe(func(context.Context) (client.TaskPage, error) { return client.TaskPage{}, tt.probeErr })
+			if err := printServiceStatus(t.Context(), &out, manager, probe); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != tt.want {
+				t.Errorf("status = %q, want %q", out.String(), tt.want)
+			}
+			if !slices.Equal(*calls, tt.wantCalls) {
+				t.Errorf("commands = %q, want %q", *calls, tt.wantCalls)
+			}
+		})
+	}
+}
+
+func TestPrintServiceStatusErrors(t *testing.T) {
+	t.Run("the service manager fails", func(t *testing.T) {
+		manager, _ := lingerManager(t, true, "bus unreachable", "no")
+		var out strings.Builder
+		probe := serviceProbe(func(context.Context) (client.TaskPage, error) {
+			t.Error("the daemon was probed after the service manager failed")
+			return client.TaskPage{}, nil
+		})
+		if err := printServiceStatus(t.Context(), &out, manager, probe); err == nil || out.Len() != 0 {
+			t.Errorf("err = %v, output = %q, want an error and no output", err, out.String())
+		}
+	})
+	t.Run("cancelled while probing", func(t *testing.T) {
+		manager, _ := lingerManager(t, true, "active", "no")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		probe := serviceProbe(func(context.Context) (client.TaskPage, error) {
+			cancel()
+			return client.TaskPage{}, context.Canceled
+		})
+		var out strings.Builder
+		if err := printServiceStatus(ctx, &out, manager, probe); !errors.Is(err, context.Canceled) || out.Len() != 0 {
+			t.Errorf("err = %v, output = %q, want context.Canceled and no output", err, out.String())
+		}
+	})
+}
+
+func TestPrintLogoutNote(t *testing.T) {
+	const note = "note: the daemon stops when your last session ends, SSH included, and does not start at boot; to keep it running: sudo loginctl enable-linger \"$USER\"\n"
+	tests := []struct {
+		name   string
+		goos   string
+		linger string
+		want   string
+	}{
+		{"linux, session-bound", "linux", "no", note},
+		{"linux, lingering", "linux", "yes", ""},
+		{"linux, unknown", "linux", "-", ""},
+		{"macOS", "darwin", "no", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manager, calls := lingerManager(t, true, "active", tt.linger)
+			manager.GOOS = tt.goos
+			var out strings.Builder
+			if err := printLogoutNote(t.Context(), &out, manager); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != tt.want {
+				t.Errorf("note = %q, want %q", out.String(), tt.want)
+			}
+			if tt.goos != "linux" && len(*calls) != 0 {
+				t.Errorf("asked %q on %s", *calls, tt.goos)
+			}
+		})
+	}
+}

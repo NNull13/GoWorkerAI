@@ -145,3 +145,125 @@ func TestTriggersCommandUsage(t *testing.T) {
 		}
 	}
 }
+
+const (
+	eventFired  = `{"seq":5,"task_id":null,"kind":"trigger_fired","step":0,"data":{"id":"manual"},"at":"2026-12-01T10:00:00Z"}`
+	eventPaused = `{"seq":1,"task_id":null,"kind":"trigger_paused","step":0,"data":{"id":"nightly"},"at":"2026-12-01T09:00:00Z"}`
+	eventAdmit  = `{"seq":3,"task_id":"t_0001","kind":"trigger_admitted","step":0,"data":null,"at":"2026-12-01T09:30:00Z"}`
+	triggerList = `{"triggers":[{"id":"nightly","source":"schedule","project":"","workflow":"","paused":false,"failures":0,"events":[` + eventPaused + `,` + eventAdmit + `]},` +
+		`{"id":"manual","source":"fire","project":"","workflow":"","paused":false,"failures":0,"events":[` + eventFired + `]}]}`
+)
+
+func TestTriggersCommandWire(t *testing.T) {
+	const task = `{"id":"t_0001","source":"trigger/manual"}`
+	wantTask, marshalErr := json.Marshal(client.Task{ID: "t_0001", Source: "trigger/manual"})
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	tests := []struct {
+		name    string
+		args    []string
+		routes  map[string]canned
+		wantReq []recorded
+		wantOut string
+	}{
+		{"list", []string{"triggers", "list"}, map[string]canned{"GET /triggers": {body: `{"triggers":[]}`}},
+			[]recorded{{Method: "GET", URI: "/triggers"}}, "{\"triggers\":[]}\n"},
+		{"pause", []string{"triggers", "pause", "nightly"}, map[string]canned{"POST /triggers/nightly/pause": {body: `{"accepted":true}`}},
+			[]recorded{{Method: "POST", URI: "/triggers/nightly/pause"}}, "{\"accepted\":true}\n"},
+		{"resume", []string{"triggers", "resume", "nightly"}, map[string]canned{"POST /triggers/nightly/resume": {body: `{"accepted":true}`}},
+			[]recorded{{Method: "POST", URI: "/triggers/nightly/resume"}}, "{\"accepted\":true}\n"},
+		{"fire without input", []string{"triggers", "fire", "manual", "--request-id", "r1"}, map[string]canned{"POST /triggers/manual/fire": {body: task}},
+			[]recorded{{Method: "POST", URI: "/triggers/manual/fire", Body: `{"request_id":"r1"}`}}, string(wantTask) + "\n"},
+		{"log of all triggers, newest first", []string{"triggers", "log"}, map[string]canned{"GET /triggers": {body: triggerList}},
+			[]recorded{{Method: "GET", URI: "/triggers"}}, `{"events":[` + eventFired + `,` + eventAdmit + `,` + eventPaused + "]}\n"},
+		{"log of one trigger", []string{"triggers", "log", "nightly"}, map[string]canned{"GET /triggers": {body: triggerList}},
+			[]recorded{{Method: "GET", URI: "/triggers"}}, `{"events":[` + eventAdmit + `,` + eventPaused + "]}\n"},
+		{"log without any trigger", []string{"triggers", "log"}, map[string]canned{"GET /triggers": {body: `{"triggers":[]}`}},
+			[]recorded{{Method: "GET", URI: "/triggers"}}, "{\"events\":[]}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, seen := startRecordingDaemon(t, tt.routes)
+			var err error
+			out := captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, tt.args, "") })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := seen(); !slices.Equal(got, tt.wantReq) {
+				t.Errorf("requests = %+v, want %+v", got, tt.wantReq)
+			}
+			if out != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", out, tt.wantOut)
+			}
+		})
+	}
+}
+
+func TestTriggersCommandSendsTheInputFile(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "event.json")
+	if err := os.WriteFile(input, []byte(`{"title":"hello"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"fire", "run"} {
+		t.Run(verb, func(t *testing.T) {
+			c, seen := startRecordingDaemon(t, map[string]canned{"POST /triggers/manual/fire": {body: `{"id":"t_0001"}`}})
+			var err error
+			captureStdout(t, func() {
+				err = Run(t.Context(), Deps{}, c, []string{"triggers", verb, "manual", "--input", input, "--request-id", "r7"}, "")
+			})
+			want := []recorded{{Method: "POST", URI: "/triggers/manual/fire", Body: `{"request_id":"r7","data":{"title":"hello"}}`}}
+			if err != nil || !slices.Equal(seen(), want) {
+				t.Errorf("err = %v, requests = %+v, want %+v", err, seen(), want)
+			}
+		})
+	}
+}
+
+func TestTriggersCommandDaemonError(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		route    string
+		answer   canned
+		wantExit int
+		wantText string
+	}{
+		{"pause unknown", []string{"triggers", "pause", "gone"}, "POST /triggers/gone/pause", errorAnswer(http.StatusNotFound, "NOT_FOUND", "trigger not found"), 3, "NOT_FOUND: trigger not found"},
+		{"fire a paused trigger", []string{"triggers", "fire", "manual", "--request-id", "r1"}, "POST /triggers/manual/fire",
+			errorAnswer(http.StatusConflict, "TRIGGER_PAUSED", "trigger is paused"), 4, "TRIGGER_PAUSED: trigger is paused"},
+		{"list refused", []string{"triggers", "list"}, "GET /triggers", errorAnswer(http.StatusForbidden, "SCOPE_DENIED", "not allowed"), 6, "SCOPE_DENIED: not allowed"},
+		{"log of a missing trigger", []string{"triggers", "log", "gone"}, "GET /triggers", canned{body: triggerList}, 3, "NOT_FOUND: trigger not found"},
+		{"log when the daemon refuses", []string{"triggers", "log"}, "GET /triggers", errorAnswer(http.StatusConflict, "BUSY", "busy"), 4, "BUSY: busy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := startRecordingDaemon(t, map[string]canned{tt.route: tt.answer})
+			var err error
+			out := captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, tt.args, "") })
+			if err == nil || ExitStatus(err) != tt.wantExit || err.Error() != tt.wantText {
+				t.Errorf("error = %v (exit %d), want %q with exit %d", err, ExitStatus(err), tt.wantText, tt.wantExit)
+			}
+			if out != "" {
+				t.Errorf("stdout = %q on an error", out)
+			}
+		})
+	}
+}
+
+func TestTriggersCommandUsageLine(t *testing.T) {
+	const wantLine = "usage: goworker triggers list | log [ID] | pause ID | resume ID | run|fire ID --request-id ID [--input FILE|-]"
+	for _, args := range [][]string{
+		{"triggers"}, {"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
+		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "bogus"},
+	} {
+		c, seen := startRecordingDaemon(t, nil)
+		err := Run(t.Context(), Deps{}, c, args, "")
+		if err == nil || ExitStatus(err) != 2 || err.Error() != wantLine {
+			t.Errorf("%q = %v, want exit 2 and %q", args, err, wantLine)
+		}
+		if len(seen()) != 0 {
+			t.Errorf("%q sent %+v", args, seen())
+		}
+	}
+}

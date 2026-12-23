@@ -161,3 +161,24 @@ func TestDaemonDownNamesTheCommandToStartIt(t *testing.T) {
 		t.Fatal("the transport error and its cause must stay reachable")
 	}
 }
+
+func TestPrintWarnings(t *testing.T) {
+	tests := []struct {
+		name     string
+		warnings []string
+		want     string
+	}{
+		{"none", nil, ""},
+		{"one", []string{"project p has no check"}, "warning: project p has no check\n"},
+		{"several, in order", []string{"b", "a"}, "warning: b\nwarning: a\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout string
+			stderr := captureStderr(t, func() { stdout = captureStdout(t, func() { printWarnings(tt.warnings) }) })
+			if stderr != tt.want || stdout != "" {
+				t.Errorf("stderr = %q, stdout = %q, want %q and nothing on stdout", stderr, stdout, tt.want)
+			}
+		})
+	}
+}

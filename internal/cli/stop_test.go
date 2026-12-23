@@ -151,3 +151,12 @@ func TestStopSaysItGaveUpWaiting(t *testing.T) {
 		t.Fatalf("error after Ctrl-C = %v, want context.Canceled", err)
 	}
 }
+
+func TestCountTasks(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int]string{0: "0 tasks", 1: "1 task", 2: "2 tasks", 11: "11 tasks"} {
+		if got := countTasks(n); got != want {
+			t.Errorf("countTasks(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

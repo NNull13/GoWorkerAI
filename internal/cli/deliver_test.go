@@ -112,3 +112,51 @@ func TestDeliverAsksForTheProtectedBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliverProtectedRequests(t *testing.T) {
+	const (
+		dryRun    = `{"dry_run":true}`
+		confirmed = `{"into":"main","confirm_protected":"main"}`
+		pending   = `{"state":"pending","into":"main","protected":true}`
+	)
+	tests := []struct {
+		name       string
+		first      canned
+		second     canned
+		reply      string
+		wantBodies []string
+		wantExit   int
+		wantState  string
+	}{
+		{"typed the branch", canned{body: pending}, canned{body: `{"state":"delivered","into":"main","protected":true}`}, "main\n",
+			[]string{dryRun, confirmed}, 0, "delivered"},
+		{"typed something else", canned{body: pending}, canned{}, "y\n", []string{dryRun}, 1, ""},
+		{"nothing to confirm", canned{body: `{"state":"delivered","into":"main"}`}, canned{}, "", []string{dryRun}, 0, "delivered"},
+		{"the plan is refused", errorAnswer(http.StatusConflict, "RAIL_BLOCKED", "blocked"), canned{}, "", []string{dryRun}, 4, ""},
+		{"the delivery is refused", canned{body: pending}, errorAnswer(http.StatusConflict, "MERGE_CONFLICT", "conflicts"), "main\n",
+			[]string{dryRun, confirmed}, 4, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			first := tt.first
+			first.later = []canned{tt.second}
+			c, seen := startRecordingDaemon(t, map[string]canned{"POST /tasks/t_0001/deliver": first})
+			var prompt strings.Builder
+			stubPrompt(t, true, tt.reply, &prompt)
+			got, err := deliverProtected(t.Context(), c, "t_0001", client.DeliverTaskRequest{})
+			if exitCode(err) != tt.wantExit || got.State != tt.wantState {
+				t.Fatalf("state = %q, err = %v (exit %d), want %q and exit %d", got.State, err, exitCode(err), tt.wantState, tt.wantExit)
+			}
+			var bodies []string
+			for _, r := range seen() {
+				if r.Method != http.MethodPost || r.URI != "/tasks/t_0001/deliver" {
+					t.Errorf("request = %+v, want POST /tasks/t_0001/deliver", r)
+				}
+				bodies = append(bodies, r.Body)
+			}
+			if !slices.Equal(bodies, tt.wantBodies) {
+				t.Errorf("bodies = %q, want %q", bodies, tt.wantBodies)
+			}
+		})
+	}
+}

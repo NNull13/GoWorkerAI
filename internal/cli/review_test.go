@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -79,5 +82,77 @@ func TestGateDecisions(t *testing.T) {
 		"gate ap_0002: forced approval (policy by_risk)\n  block paths.deny: .env matches .env*\n  reason: fixture\n"
 	if out.String() != want {
 		t.Fatalf("printGateDecisions = %q, want %q", out.String(), want)
+	}
+}
+
+func TestDiffCommand(t *testing.T) {
+	const patch = "diff --git a/a.go b/a.go\n+new line\n\x1b[0m\x00end"
+	body := func(raw string) string {
+		return `{"step":"implement","snapshot":"s1","patch":"` + base64.StdEncoding.EncodeToString([]byte(raw)) + `"}`
+	}
+	tests := []struct {
+		name     string
+		args     []string
+		answer   canned
+		wantReq  []recorded
+		wantOut  string
+		wantExit int
+		wantText string
+	}{
+		{"patch is written as stored", []string{"diff", "t_1"}, canned{body: body(patch)},
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, patch, 0, ""},
+		{"empty patch", []string{"diff", "t_1"}, canned{body: `{"step":"implement","snapshot":"s1","patch":""}`},
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 0, ""},
+		{"no stored diff", []string{"diff", "t_1"}, errorAnswer(http.StatusNotFound, "NOT_FOUND", "task has no diff"),
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 3, "NOT_FOUND: task has no diff"},
+		{"daemon refuses", []string{"diff", "t_1"}, errorAnswer(http.StatusForbidden, "SCOPE_DENIED", "not allowed"),
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 6, "SCOPE_DENIED: not allowed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, seen := startRecordingDaemon(t, map[string]canned{"GET /tasks/t_1/diff": tt.answer})
+			var err error
+			out := captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, tt.args, "") })
+			if got := exitCode(err); got != tt.wantExit {
+				t.Fatalf("exit = %d (%v), want %d", got, err, tt.wantExit)
+			}
+			if err != nil && err.Error() != tt.wantText {
+				t.Errorf("error = %q, want %q", err, tt.wantText)
+			}
+			if got := seen(); !slices.Equal(got, tt.wantReq) {
+				t.Errorf("requests = %+v, want %+v", got, tt.wantReq)
+			}
+			if out != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", out, tt.wantOut)
+			}
+		})
+	}
+}
+
+func TestDiffCommandUsage(t *testing.T) {
+	const wantLine = "usage: goworker diff TASK"
+	for _, args := range [][]string{{"diff"}, {"diff", ""}, {"diff", "--all"}, {"diff", "t_1", "t_2"}} {
+		c, seen := startRecordingDaemon(t, nil)
+		var err error
+		out := captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, args, "") })
+		if err == nil || ExitStatus(err) != 2 || err.Error() != wantLine {
+			t.Errorf("%q = %v, want exit 2 and %q", args, err, wantLine)
+		}
+		if out != "" || len(seen()) != 0 {
+			t.Errorf("%q printed %q and sent %+v", args, out, seen())
+		}
+	}
+}
+
+func TestPrintGateDecisionsAndReviewsEmpty(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	printGateDecisions(&out, nil)
+	printReviews(&out, []stepReview{})
+	if out.Len() != 0 {
+		t.Errorf("empty input printed %q", out.String())
+	}
+	if got := gateDecisions([]client.Event{{Kind: "step_completed", Data: json.RawMessage(`{}`)}}); len(got) != 0 {
+		t.Errorf("gateDecisions of a task with no gate = %+v", got)
 	}
 }

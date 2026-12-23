@@ -287,3 +287,44 @@ func TestApprovalInboxItemShowsTheReviewerVerdict(t *testing.T) {
 		})
 	}
 }
+
+func TestPrintInboxItemExact(t *testing.T) {
+	t.Parallel()
+	resumeAt := time.Date(2026, 12, 22, 10, 0, 0, 0, time.Local)
+	tests := []struct {
+		name    string
+		item    client.InboxItem
+		globals string
+		want    string
+	}{
+		{"autonomy paused names neither task nor workflow",
+			client.InboxItem{Kind: client.InboxAutonomyPaused, TaskID: "t_1", Workflow: "dev", Reason: "deploy freeze", NextActions: []string{"goworker autonomy resume"}},
+			"--state-dir /s ", "autonomy_paused  (deploy freeze)\n  goworker --state-dir /s autonomy resume\n"},
+		{"budget with the time it resumes", client.InboxItem{Kind: client.InboxBudget, TaskID: "t_1", Workflow: "dev", ResumeAt: &resumeAt, Reason: client.PauseBudget},
+			"", "budget  t_1  dev  resumes 2026-12-22 10:00  (budget)\n"},
+		{"budget without a time", client.InboxItem{Kind: client.InboxBudget, TaskID: "t_1", Workflow: "dev"}, "", "budget  t_1  dev\n"},
+		{"approval by a member", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Workflow: "dev", Step: 2, Member: "coder", Summary: "add x",
+			NextActions: []string{"goworker approve t_1", "goworker reject t_1"}},
+			"", "approval  t_1  dev  after step 2 by coder  add x\n  goworker approve t_1\n  goworker reject t_1\n"},
+		{"approval without a member", client.InboxItem{Kind: client.InboxApproval, TaskID: "t_1", Workflow: "dev", Step: 1}, "", "approval  t_1  dev  after step 1\n"},
+		{"paused for a provider limit", client.InboxItem{Kind: client.InboxPaused, TaskID: "t_1", Workflow: "dev", Reason: client.PauseProviderLimit, ResumeAt: &resumeAt},
+			"", "paused  t_1  dev  resumes 2026-12-22 10:00  (provider_limit)\n"},
+		{"paused with nothing to wait for", client.InboxItem{Kind: client.InboxPaused, TaskID: "t_1", Workflow: "dev"}, "", "paused  t_1  dev\n"},
+		{"failure with a held project", client.InboxItem{Kind: client.InboxFailure, TaskID: "t_1", Workflow: "dev", Summary: "broke", Reason: "check failed", Holds: "repo",
+			NextActions: []string{"goworker recover show t_1"}},
+			"--state-dir /s ", "failure  t_1  dev  broke  (check failed)\n  project repo is held: its queued tasks wait until this task is recovered\n  goworker --state-dir /s recover show t_1\n"},
+		{"the globals go in after the first goworker only", client.InboxItem{Kind: client.InboxCoordinator, TaskID: "t_1", Workflow: "dev",
+			NextActions: []string{"goworker wake t_1 --note \"goworker x\""}},
+			"-g ", "coordinator  t_1  dev\n  goworker -g wake t_1 --note \"goworker x\"\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var out strings.Builder
+			printInboxItem(&out, tt.item, tt.globals)
+			if out.String() != tt.want {
+				t.Errorf("printInboxItem = %q, want %q", out.String(), tt.want)
+			}
+		})
+	}
+}
