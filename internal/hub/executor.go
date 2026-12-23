@@ -368,7 +368,7 @@ func (h *Hub) runLint(ctx context.Context, stream *stepOutput, lint workflows.Co
 	if err != nil {
 		return err
 	}
-	evidence := workflows.StepEvidence{Step: stepID, Log: logRel, Output: process.Clip(result.Output, process.OutputLimit)}
+	evidence := workflows.StepEvidence{Step: stepID, Log: logRel, Output: h.keepOutput(logRel, process.Clip(result.Output, process.OutputLimit))}
 	return &checkFailure{StepEvidence: evidence, ExitCode: result.ExitCode, lint: true}
 }
 
@@ -582,7 +582,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		if result.ExitCode != 0 {
 			if step.Kind == workflows.StepCheck {
 				stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
-				data.Output = process.Clip(data.Output, process.OutputLimit)
+				data.Output = h.keepOutput(logRel, process.Clip(data.Output, process.OutputLimit))
 				return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
 			}
 			err = fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)

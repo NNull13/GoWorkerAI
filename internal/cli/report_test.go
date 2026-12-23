@@ -68,3 +68,23 @@ func TestFormatReportEscapesControlsAndKeepsEveryLine(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatReportReason(t *testing.T) {
+	tests := []struct {
+		name, reason, want string
+	}{
+		{"one line", "check_failed: step check failed", "  reason    check_failed: step check failed\n  parent"},
+		{"one line with a break at the end", "one\n", "  reason    one\\n\n"},
+		{"several lines", "check_failed: step check failed\nLines that report a failure:\n--- FAIL: TestX\n\x1b[2Jend",
+			"\nFAILURE\n  Lines that report a failure:\n  --- FAIL: TestX\n  \\x1b[2Jend\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := client.TaskReport{Task: client.ReportTask{ID: "t_1", Status: client.TaskFailed, Reason: tt.reason}}
+			got := FormatReport(report)
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("report lacks %q:\n%s", tt.want, got)
+			}
+		})
+	}
+}

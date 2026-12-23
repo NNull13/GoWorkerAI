@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own.
 - When a check fails and its output is long, the agent that repairs it now also gets the lines that report the failure. It used to get only the last 4 KiB, which could leave the failure out and waste every repair.
 - `goworker config apply FILE` no longer needs `--expect`: without it, it publishes over the current revision, or as the first one. `goworker init` warns when the repository has no commits, and in a terminal it prints the next steps.
 - `goworker --help` and `goworker help` explain the first steps and list every command with a short description, grouped by purpose. `goworker` alone prints the usage line, the first steps and where to find the list.

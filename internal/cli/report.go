@@ -77,10 +77,14 @@ func newTable(out io.Writer) *tabwriter.Writer {
 func writeReport(b *strings.Builder, r client.TaskReport) {
 	t := r.Task
 	fmt.Fprintf(b, "TASK %s\n", cell(t.ID))
+	reason, more := t.Reason, ""
+	if strings.Contains(strings.TrimRight(reason, "\n"), "\n") {
+		reason, more, _ = strings.Cut(reason, "\n")
+	}
 	w := newTable(b)
 	for _, row := range [][2]string{
 		{"workflow", t.Workflow}, {"summary", t.Summary}, {"board", t.BoardID}, {"status", string(t.Status)},
-		{"reason", t.Reason}, {"parent", t.ParentID}, {"source", t.Source}, {"branch", t.Branch}, {"commit", t.Commit},
+		{"reason", reason}, {"parent", t.ParentID}, {"source", t.Source}, {"branch", t.Branch}, {"commit", t.Commit},
 	} {
 		_, _ = fmt.Fprintf(w, "  %s\t%s\n", row[0], dashEmpty(cell(row[1])))
 	}
@@ -90,6 +94,10 @@ func writeReport(b *strings.Builder, r client.TaskReport) {
 	_ = w.Flush()
 	if r.DetailOmitted {
 		b.WriteString("  detail omitted: the report would exceed the size limit; totals still count this task\n")
+	}
+	if more != "" {
+		b.WriteString("\nFAILURE\n")
+		block(b, "  ", more)
 	}
 	if r.Brief != "" {
 		b.WriteString("\nBRIEF\n")

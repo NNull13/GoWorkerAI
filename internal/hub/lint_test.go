@@ -12,6 +12,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
@@ -149,6 +150,77 @@ func TestCheckDurationIncludesLint(t *testing.T) {
 			got := checkTimings(t, db, tt.kind, []string{task.ID})
 			if want := []checkTiming{{DurationMS: tt.want}}; !slices.Equal(got, want) {
 				t.Fatalf("check timings = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// printingAgent is a command that prints output and ends with exit. Unlike the
+// fake agent, it writes what it prints to the log.
+type printingAgent struct {
+	output string
+	exit   int
+}
+
+func (a printingAgent) Run(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+	log := fmt.Sprintf("adapter: command\n---\n%s\n---\nstatus: exit status %d\n", a.output, a.exit)
+	err := os.WriteFile(step.LogPath, []byte(log), 0o600)
+	return agents.Result{Output: process.Clip(a.output, process.OutputLimit), ExitCode: a.exit}, err
+}
+
+func TestFailedCheckKeepsTheLinesThatReportTheFailure(t *testing.T) {
+	const failing = "--- FAIL: TestApply (0.25s)\n    main_test.go:1177: revision stayed\n"
+	long := failing + strings.Repeat("{\"manifest\":\"/tmp/goworker.yaml\"}\n", 300)
+	tests := []struct {
+		name                string
+		checkExit, lintExit int
+		checkMessage        string
+		lintMessage         string
+	}{
+		{"check", 1, 0, long, "lint output"},
+		{"lint", 0, 1, "tests output", long},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openTestStore(t)
+			h := New(Deps{
+				Store: db, Workspace: stubWorkspace{diff: []byte("changed")}, StateDir: t.TempDir(), Specs: testAdapters(),
+				NewAgent: func(name string, options agents.Options) (agents.Agent, error) {
+					switch {
+					case name == agents.Fake:
+						return fake.New(fake.Config{Message: "implemented"}), nil
+					case name == checkAdapter && slices.Equal(options.Argv, []string{"go", "test", "./..."}):
+						return printingAgent{tt.checkMessage, tt.checkExit}, nil
+					case name == checkAdapter && slices.Equal(options.Argv, []string{"golangci-lint", "run"}):
+						return printingAgent{tt.lintMessage, tt.lintExit}, nil
+					}
+					return nil, fmt.Errorf("unexpected agent %q with options %+v", name, options)
+				},
+			})
+			startHub(t, h)
+			cfg := strings.Replace(runConfig, `"check":{"argv":["fake-check"]}`, `"check":{"argv":["go","test","./..."],"lint":{"argv":["golangci-lint","run"]}}`, 1)
+			if _, err := h.Publish(t.Context(), []byte(cfg), "none", false); err != nil {
+				t.Fatal(err)
+			}
+			task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			task = waitForStatus(t, db, task.ID, tasks.Failed)
+			want := failureHeading + failing
+			if !strings.Contains(task.Reason, want) || !strings.Contains(task.Reason, "\n"+endHeading) {
+				t.Errorf("reason = %q, want the failure lines first and then the end", task.Reason)
+			}
+			events, err := db.Events(t.Context(), task.ID, tasks.CheckFailed)
+			if err != nil || len(events) != 1 {
+				t.Fatalf("check_failed events = %d, %v, want 1", len(events), err)
+			}
+			var failure checkFailure
+			if err := json.Unmarshal(events[0].Data, &failure); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(failure.Output, want) || len(failure.Output) > process.OutputLimit {
+				t.Errorf("output of %d bytes = %q, want the failure lines first within the limit", len(failure.Output), failure.Output)
 			}
 		})
 	}
