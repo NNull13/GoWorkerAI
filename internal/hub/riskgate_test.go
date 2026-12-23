@@ -40,6 +40,7 @@ func TestParsePatch(t *testing.T) {
 		{"deleted", "diff --git a/old.go b/old.go\ndeleted file mode 100644\n--- a/old.go\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n", []string{"old.go"}, []string{"old.go"}, 0, false},
 		{"renamed", "diff --git a/a.go b/b.go\nsimilarity index 100%\nrename from a.go\nrename to b.go\n", []string{"a.go", "b.go"}, []string{"a.go"}, 0, false},
 		{"quoted", "diff --git \"a/sp ace.go\" \"b/sp ace.go\"\n--- \"a/sp ace.go\"\n+++ \"b/sp ace.go\"\n@@ -0,0 +1 @@\n+x\n", []string{"sp ace.go"}, nil, 1, false},
+		{"directory named with a b/ part", "diff --git a/sub b/f.go b/sub b/f.go\n--- a/sub b/f.go\n+++ b/sub b/f.go\n@@ -1 +1 @@\n-a\n+b\n", []string{"sub b/f.go"}, nil, 1, false},
 		{"added line that looks like a header", patchOf("a.go", "++ b/x"), []string{"a.go"}, nil, 1, false},
 		{"empty", "", nil, nil, 0, false},
 		{"not a patch", "changed", nil, nil, 0, true},
@@ -59,6 +60,50 @@ func TestParsePatch(t *testing.T) {
 			}
 			if !slices.Equal(paths, tt.wantPaths) || !slices.Equal(deleted, tt.wantDeleted) || got.added != tt.wantAdded || got.unread != tt.wantUnread {
 				t.Fatalf("parsePatch = %+v, want paths %q deleted %q added %d unread %v", got, tt.wantPaths, tt.wantDeleted, tt.wantAdded, tt.wantUnread)
+			}
+		})
+	}
+}
+
+func renamePatch(from, to string) string {
+	return "diff --git a/" + from + " b/" + to + "\nsimilarity index 100%\nrename from " + from + "\nrename to " + to + "\n"
+}
+
+// TestRailFactsAtTheLimits checks that a limit allows what is exactly at it
+// and acts on one more.
+func TestRailFactsAtTheLimits(t *testing.T) {
+	t.Parallel()
+	rails := workflows.ResolveRails(workflows.Rails{
+		Diff: workflows.DiffRails{MaxLines: 4, RequireApprovalOverLines: 2, MaxDeletedFiles: 1},
+	})
+	deleted := func(names ...string) string {
+		var b strings.Builder
+		for _, name := range names {
+			b.WriteString("diff --git a/" + name + " b/" + name + "\ndeleted file mode 100644\n--- a/" + name + "\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n")
+		}
+		return b.String()
+	}
+	for _, tt := range []struct {
+		name, diff string
+		want       []string
+	}{
+		{"at the approval limit", patchOf("a.go", "x"), nil},
+		{"over the approval limit", patchOf("a.go", "x", "y"), []string{"require diff.require_approval_over_lines: 3 changed lines, more than 2"}},
+		{"at the line limit", patchOf("a.go", "x", "y", "z"), []string{"require diff.require_approval_over_lines: 4 changed lines, more than 2"}},
+		{"over the line limit", patchOf("a.go", "x", "y", "z", "w"), []string{
+			"block diff.max_lines: 5 changed lines, more than 4",
+			"require diff.require_approval_over_lines: 5 changed lines, more than 2"}},
+		{"at the deleted files limit", deleted("a.go"), nil},
+		{"over the deleted files limit", deleted("a.go", "b.go"), []string{"block diff.max_deleted_files: 2 deleted files, more than 1"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, f := range railFacts(rails, parsePatch([]byte(tt.diff))) {
+				got = append(got, f.String())
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("facts = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -94,6 +139,7 @@ func TestRailFacts(t *testing.T) {
 		Diff:    workflows.DiffRails{MaxLines: 3, RequireApprovalOverLines: 1, MaxDeletedFiles: 1},
 		Secrets: workflows.SecretRails{Patterns: []string{`internal-[0-9]{6}`}},
 	})
+	accented := workflows.ResolveRails(workflows.Rails{Paths: workflows.PathRails{RequireApproval: []string{"docs/caf\u00e9.md"}}})
 	for _, tt := range []struct {
 		name, diff string
 		rails      workflows.Rails
@@ -108,6 +154,14 @@ func TestRailFacts(t *testing.T) {
 			[]string{"block secrets: AWS access key in a.go"}},
 		{"private key", patchOf("a.txt", "-----BEGIN RSA PRIVATE KEY-----"), workflows.DefaultRails(),
 			[]string{"block secrets: private key in a.txt"}},
+		{"rename out of a denied path", renamePatch(".github/workflows/ci.yml", "ci.yml"), workflows.DefaultRails(),
+			[]string{"block paths.deny: .github/workflows/ci.yml matches .github/workflows/**"}},
+		{"rename into a denied path", renamePatch("ci.yml", ".github/workflows/ci.yml"), workflows.DefaultRails(),
+			[]string{"block paths.deny: .github/workflows/ci.yml matches .github/workflows/**"}},
+		{"quoted path with an accent", "diff --git \"a/docs/caf\\303\\251.md\" \"b/docs/caf\\303\\251.md\"\n--- \"a/docs/caf\\303\\251.md\"\n+++ \"b/docs/caf\\303\\251.md\"\n@@ -1 +1 @@\n-a\n+b\n", accented,
+			[]string{"require paths.require_approval: docs/caf\u00e9.md matches docs/caf\u00e9.md"}},
+		{"mode change only", "diff --git a/internal/storage/run.sh b/internal/storage/run.sh\nold mode 100644\nnew mode 100755\n", limits,
+			[]string{"require paths.require_approval: internal/storage/run.sh matches internal/storage/**"}},
 		{"dependency manifest", patchOf("go.mod", "require x v1"), workflows.DefaultRails(),
 			[]string{"elevated dependencies: go.mod"}},
 		{"limits and custom secret", patchOf("internal/storage/db.go", "a", "b", "token internal-123456"), limits, []string{

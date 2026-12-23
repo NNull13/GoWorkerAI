@@ -16,6 +16,7 @@ User-visible changes on `develop`.
 - A state directory whose path is too long for the control socket now says so and asks for a shorter one. Before, the daemon failed with `bind: invalid argument`.
 - `goworker stop` no longer fails with a connection error when the daemon goes away between its first question and the stop request.
 - `goworker mcp` now ends on Ctrl-C or SIGTERM while it waits for a request. It used to keep running until the client closed its input.
+- The approval gate now reads the right path of a changed file in a directory whose name contains ` b/`, such as `sub b/f.go`. It read the file as `f.go` and as a deleted file, so a path rule on that directory could miss it and a run could count as not confined.
 - The rails `budgets.children_per_objective` and `budgets.wakes_per_objective` now limit a coordinator. They were accepted and shown but had no effect.
 - A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own. `goworker inbox` keeps to the first line.
 - Work goes on by itself after a stop, a crash or a power cut. When the daemon starts again, each task that was running repeats the step it was in, on the changes it had already made. Before, those tasks ended `interrupted`, and after a crash nothing started until a person recovered them and ran `goworker resume`. That is now only for an agent that could not be ended, and for a step that was running in four crashes in a row.

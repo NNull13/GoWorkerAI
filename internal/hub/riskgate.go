@@ -318,6 +318,12 @@ func headerPaths(header string) (string, string) {
 			continue
 		}
 		if len(sides) == 0 {
+			// "a/NAME b/NAME" splits in the middle, which stays right when a
+			// directory name contains " b/".
+			if middle := len(rest) / 2; rest[middle] == ' ' && strings.HasPrefix(rest, "a/") && rest[middle+1:] == "b/"+rest[2:middle] {
+				sides, rest = append(sides, rest[:middle], rest[middle+1:]), ""
+				continue
+			}
 			// Unquoted a/ side: the b/ side starts at the last " b/".
 			if i := strings.LastIndex(rest, " b/"); i >= 0 {
 				sides, rest = append(sides, rest[:i]), rest[i+1:]
