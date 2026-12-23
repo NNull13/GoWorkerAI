@@ -2,6 +2,7 @@
 
 const tabNames = ["cockpit", "work", "team", "workflows"];
 
+// setTab opens a tab at its start: Work opens the board, and openTask a task over it.
 function setTab(next) {
   activeTab = tabNames.includes(next) ? next : "cockpit";
   for (const name of tabNames) {
@@ -11,17 +12,27 @@ function setTab(next) {
   if (activeTab === "team") void loadTeam();
   if (activeTab === "workflows") void loadWorkflows();
   if (activeTab === "cockpit") renderCockpit();
-  if (activeTab === "work" && currentSnapshot) renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+  selectedTaskId = null;
+  taskTrail = [];
+  if (activeTab === "work") {
+    renderWorkPage();
+    renderBoard();
+  }
 }
 
-// a / c / r start a decision on the open approval; each one still asks for confirmation.
+// a / c / r start a decision on the open approval; each one still asks for confirmation. Escape goes back.
 const decisionShortcuts = { a: "approve", c: "changes", r: "reject" };
 
 document.addEventListener("keydown", (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (activeTab !== "work" || document.querySelector("dialog[open]")) return;
+  if (activeTab !== "work" || selectedTaskId === null || event.defaultPrevented || document.querySelector("dialog[open]")) return;
   const tag = event.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeTask();
+    return;
+  }
   const mode = decisionShortcuts[event.key.toLowerCase()];
   if (!mode || activeApproval?.state !== "pending") return;
   event.preventDefault();

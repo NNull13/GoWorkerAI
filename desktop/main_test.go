@@ -77,13 +77,6 @@ assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3,
   tone: "amber", parts: [{key: "summary.ready"}, {key: "summary.needs_review", count: 2},
     {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
 });
-assert.deepEqual(logic.groupTasks(null), {attention: [], active: [], needsLook: [], done: []});
-const ordered = logic.groupTasks([
-  {seq: 1, status: "succeeded"}, {seq: 2, status: "failed"}, {seq: 3, status: "queued"}, {seq: 4, status: "running"},
-  {seq: 5, status: "failed"}, {seq: 6, status: "succeeded"}, {seq: 7, status: "queued"},
-]);
-assert.deepEqual([ordered.active, ordered.needsLook, ordered.done].map((list) => list.map((task) => task.seq)), [[4, 3, 7], [5, 2], [6, 1]]);
-const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused", "waiting", "succeeded", "failed", "cancelled", "unknown"];
 // A queue that stands still because of the approvals says so, unless something else explains it.
 const queuedTask = {project: "app", status: "queued"}, decision = {project: "app", status: "awaiting_approval"};
 assert.deepEqual(logic.stuckQueue({hub: {}, tasks: [queuedTask, queuedTask, decision]}), {project: "app", queued: 2});
@@ -95,19 +88,10 @@ for (const [name, snapshot] of Object.entries({
   paused: {hub: {paused: true}, tasks: [queuedTask, decision]},
   held: {hub: {held: [{project: "app"}]}, tasks: [queuedTask, decision]},
 })) assert.equal(logic.stuckQueue(snapshot), null, name);
-const grouped = logic.groupTasks([...statuses.map((status) => ({status})), {status: "waiting", reason: "coordinator_budget_spent"}]);
-assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval", "waiting"]);
-assert.deepEqual(grouped.active.map((task) => task.status), ["running", "cancelling", "ready", "paused", "waiting", "queued"]);
-assert.deepEqual(grouped.needsLook.map((task) => task.status), ["interrupted", "failed", "cancelled", "unknown"]);
-assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded"]);
-// A handled failure leaves "Needs a look"; the cockpit failure total agrees.
-const handledGroups = logic.groupTasks([{status: "failed", handled: true}, {status: "interrupted", handled: true}, {status: "cancelled", handled: true}, {status: "failed", handled: false}, {status: "rejected"}]);
-assert.deepEqual(handledGroups.needsLook.map((task) => task.status), ["failed", "rejected"]);
-assert.deepEqual(handledGroups.done.map((task) => task.status), ["failed", "interrupted", "cancelled"]);
-assert.equal(logic.showFilters(3, "", ""), false);
-assert.equal(logic.showFilters(4, "", ""), true);
-assert.equal(logic.showFilters(1, "project", ""), true);
-assert.equal(logic.showFilters(1, "", "running"), true);
+assert.deepEqual(logic.taskProjects([{project: "web"}, {project: "app"}, {project: "web"}, {}]), ["app", "web"]);
+assert.deepEqual(logic.taskProjects(undefined), []);
+assert.deepEqual(logic.filterTasks([{id: "a", project: "app"}, {id: "b", project: "web"}], "web").map((task) => task.id), ["b"]);
+assert.equal(logic.filterTasks([{project: "app"}], "").length, 1);
 
 const steps = [{id: "a", type: "agent"}, {id: "b", type: "check"}, {id: "c", type: "approval"}];
 const states = (index, status) => logic.stepProgress(steps, index, status).map((step) => step.state);
@@ -138,7 +122,6 @@ assert.deepEqual(logic.stepOwners({
 assert.equal(logic.isClosed({handled: true}), true);
 assert.equal(logic.isClosed({superseded: true}), true);
 assert.equal(logic.isClosed({status: "failed"}), false);
-assert.deepEqual(logic.groupTasks([{id: "a", status: "failed", superseded: true}, {id: "b", status: "failed"}]).needsLook.map((task) => task.id), ["b"]);
 const olderCases = [
   ["keeps loaded finished tasks the newest page moved past",
     {tasks: [{id: "t_3", seq: 3, status: "succeeded"}, {id: "t_4", seq: 4, status: "running"}]},
@@ -215,22 +198,6 @@ assert.equal(logic.canRequestChanges({ state: "pending", max_revisions: 0, revis
 assert.equal(logic.canRequestChanges({ state: "pending", max_revisions: 2, revisions: 2 }), false);
 assert.equal(logic.canRequestChanges({ state: "pending", max_revisions: 2, revisions: 1 }), true);
 assert.equal(logic.canRequestChanges({ state: "pending", max_revisions: 1 }), true);
-
-// filterTasks + options
-const tasks = [
-  { id: "t1", project: "beta", status: "queued" },
-  { id: "t2", project: "alpha", status: "succeeded" },
-  { id: "t3", project: "alpha", status: "queued" },
-];
-assert.deepEqual(logic.taskFilterOptions(tasks), {
-  projects: ["alpha", "beta"],
-  statuses: ["queued", "succeeded"],
-});
-assert.deepEqual(logic.filterTasks(tasks, "", "").map((t) => t.id), ["t1", "t2", "t3"]);
-assert.deepEqual(logic.filterTasks(tasks, "alpha", "").map((t) => t.id), ["t2", "t3"]);
-assert.deepEqual(logic.filterTasks(tasks, "", "queued").map((t) => t.id), ["t1", "t3"]);
-assert.deepEqual(logic.filterTasks(tasks, "alpha", "queued").map((t) => t.id), ["t3"]);
-assert.deepEqual(logic.filterTasks(tasks, "beta", "succeeded"), []);
 
 // taskUsageMap + formatters
 const usage = logic.taskUsageMap({
@@ -880,10 +847,6 @@ for (const hub of [{}, {active_tasks: null, max_slots: 5}]) {
 }
 assert.deepEqual(logic.activeSlots(undefined, undefined), {tasks: [], used: 0, max: 1});
 slots = logic.activeSlots({active_tasks: ["t_4"], max_slots: 2}, slotTasks);
-assert.equal(logic.chooseTask(slotTasks, "t_5", slots).id, "t_5");
-assert.equal(logic.chooseTask(slotTasks, "gone", slots).id, "t_4");
-// With nothing chosen and nothing running, the newest task opens.
-assert.equal(logic.chooseTask([{id: "t_1", seq: 1}, {id: "t_3", seq: 3}, {id: "t_2", seq: 2}], null, {tasks: []}).id, "t_3");
 assert.equal(logic.newestTask([{id: "t_2", seq: 2}, {id: "t_9", seq: 9}]).id, "t_9");
 const referenced = [
   {seq: 1, workflow: "fix", inputs: {board_id: "A-1", summary: "First"}},
@@ -896,7 +859,6 @@ assert.deepEqual(logic.usedReferences(referenced).map(({code}) => code), ["A-1",
 assert.match(logic.usedReferences(referenced)[0].title, /Again/);
 assert.equal(logic.usedReferences(referenced, 1).length, 1);
 assert.deepEqual(logic.usedReferences(undefined), []);
-assert.equal(logic.chooseTask([], null, {tasks: []}), undefined);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {
@@ -1203,17 +1165,8 @@ assert.equal(logic.cockpitKpis({tasks: [{...t7, status: "failed", handled: false
 }
 
 func TestLoadOlderButtonIsWiredAndBilingual(t *testing.T) {
-	html := readFrontend(t, "index.html")
-	_, rest, found := strings.Cut(html, `id="group-done-details"`)
-	if !found {
-		t.Fatal("index.html has no finished group")
-	}
-	group, _, _ := strings.Cut(rest, "</details>")
-	if !strings.Contains(group, `id="load-older"`) || !strings.Contains(group, `data-i18n="group.load_older"`) {
-		t.Error("the finished group has no Load older button")
-	}
 	app := readFrontendApp(t)
-	for _, want := range []string{"loadOlder.onclick = loadOlderTasks", "./tasks?before=", "withOlderTasks"} {
+	for _, want := range []string{"void loadOlderTasks()", "./tasks?before=", "withOlderTasks"} {
 		if !strings.Contains(app, want) {
 			t.Errorf("the frontend does not wire %q", want)
 		}
@@ -1267,7 +1220,6 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 func TestHomeFailureCopyAndCatalogUsage(t *testing.T) {
 	c := catalogs(t)
 	wantCopy := map[string][2]string{
-		"group.needs_look":          {"Needs a look", "Para revisar"},
 		"summary.failed.one":        {"{count} failed", "{count} fallida"},
 		"summary.failed.other":      {"{count} failed", "{count} fallidas"},
 		"summary.interrupted.one":   {"{count} interrupted", "{count} interrumpida"},
@@ -1458,7 +1410,7 @@ func readFrontendApp(t *testing.T) string {
 // swallow a click, so the views that redraw on every event patch them.
 func TestLiveViewsKeepTheirElements(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"app/views/cockpit.js", "app/views/queue.js"} {
+	for _, name := range []string{"app/views/cockpit.js", "app/views/board.js"} {
 		view := readFrontend(t, name)
 		if !strings.Contains(view, "patchChildren(") {
 			t.Errorf("%s does not patch its lists", name)
@@ -1696,7 +1648,7 @@ func TestNavigationAndDrawers(t *testing.T) {
 	for _, id := range []string{
 		"tab-cockpit", "tab-work", "tab-team", "tab-workflows", "panel-cockpit", "panel-work", "panel-team", "panel-workflows",
 		"settings-button", "settings-drawer", "settings-revision", "settings-copy-revision", "resume-button", "usage-dialog", "usage-body",
-		"decision-panel", "ask-form", "submit-form", "submit-modes", "group-attention", "group-needs-look-details", "group-active", "group-done-details",
+		"decision-panel", "ask-form", "submit-form", "submit-modes", "work-board", "task-page", "task-back",
 	} {
 		if !strings.Contains(html, `id="`+id+`"`) {
 			t.Errorf("index.html has no #%s", id)
@@ -1709,11 +1661,6 @@ func TestNavigationAndDrawers(t *testing.T) {
 	}
 	if n := strings.Count(html, `data-lang="en"`); n != 1 {
 		t.Errorf("the language switch appears %d times, want once (settings drawer)", n)
-	}
-	if strings.Index(html, `id="group-attention"`) > strings.Index(html, `id="group-needs-look-details"`) ||
-		strings.Index(html, `id="group-needs-look-details"`) > strings.Index(html, `id="group-active"`) ||
-		strings.Index(html, `id="group-active"`) > strings.Index(html, `id="group-done-details"`) {
-		t.Error("the inbox must list waiting, failures, running, then done")
 	}
 	if strings.Index(html, `id="decision-panel"`) > strings.Index(html, `id="task-title"`) {
 		t.Error("the decision panel must come before the task body")
@@ -1758,8 +1705,6 @@ func TestSubtaskHierarchyHelpers(t *testing.T) {
 	scriptBody := `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
-const ids = (rows) => rows.map((row) => [row.task.id, ids(row.children)]);
-
 const tasks = [
   {id: "t_1", seq: 1, status: "running"},
   {id: "t_3", seq: 3, status: "queued", parent_id: "t_1"},
@@ -1768,19 +1713,6 @@ const tasks = [
   {id: "t_5", seq: 5, status: "failed", parent_id: "t_9"},
 ];
 
-// Children follow their parent in list order, nested at any depth; an orphan stays on top.
-assert.deepEqual(ids(logic.nestTasks(tasks)), [
-  ["t_1", [["t_3", [["t_4", []]]], ["t_2", []]]],
-  ["t_5", []],
-]);
-// A parent outside the list leaves its children at the top level.
-assert.deepEqual(ids(logic.nestTasks(tasks.slice(1, 3))), [["t_3", []], ["t_2", []]]);
-// A cycle never hides tasks.
-assert.deepEqual(ids(logic.nestTasks([{id: "a", parent_id: "b"}, {id: "b", parent_id: "a"}])), [["a", []], ["b", []]]);
-// A self-reference is not a child of itself.
-assert.deepEqual(ids(logic.nestTasks([{id: "a", parent_id: "a"}])), [["a", []]]);
-assert.deepEqual(logic.nestTasks(undefined), []);
-
 const family = logic.taskFamily(tasks, "t_1");
 assert.equal(family.parent, null);
 assert.deepEqual(family.children.map((task) => task.id), ["t_2", "t_3"], "children oldest first");
@@ -1788,7 +1720,6 @@ assert.equal(logic.taskFamily(tasks, "t_4").parent.id, "t_3");
 assert.equal(logic.taskFamily(tasks, "t_5").parent, null, "missing parent");
 assert.deepEqual(logic.taskFamily(tasks, "gone"), {parent: null, children: [], retry: null});
 const retried = [{id: "a", status: "interrupted"}, {id: "b", parent_id: "a", source: "recovery"}];
-assert.deepEqual(ids(logic.nestTasks(retried)), [["a", []], ["b", []]], "a retry is not a subtask");
 assert.deepEqual(logic.taskFamily(retried, "a"), {parent: null, children: [], retry: retried[1]});
 assert.equal(logic.taskFamily(retried, "b").parent.id, "a");
 
@@ -1815,12 +1746,12 @@ assert.deepEqual(logic.childProgress(undefined), {done: 0, total: 0});
 }
 
 func TestSubtaskHierarchyIsWired(t *testing.T) {
-	queue := readFrontend(t, "app/views/queue.js")
+	board := readFrontend(t, "app/views/board.js")
 	task := readFrontend(t, "app/views/task.js")
 	index := readFrontend(t, "index.html")
-	for _, want := range []string{"GoWorkerLogic.nestTasks(", "GoWorkerLogic.childProgress(", `"queue.subtasks_done"`, `setAttribute("aria-expanded"`} {
-		if !strings.Contains(queue, want) {
-			t.Errorf("queue.js lacks %s", want)
+	for _, want := range []string{"GoWorkerLogic.taskFamilies(", "GoWorkerLogic.childProgress(", `"queue.subtasks_done"`, `"queue.launched_by"`} {
+		if !strings.Contains(board, want) {
+			t.Errorf("board.js lacks %s", want)
 		}
 	}
 	for _, want := range []string{"GoWorkerLogic.taskFamily(", `"task.launched_by"`, `t("task.starts_from")`, "renderTaskChildren("} {
@@ -2044,7 +1975,9 @@ assert.deepEqual(ids(coordinators.waiting), ["w2"], "a coordinator out of wakes 
 const pauses = [{id: "p1", seq: 1, status: "paused", reason: "provider_limit"}, {id: "p2", seq: 2, status: "paused", reason: "config_changed"}, {id: "p3", seq: 3, status: "paused", reason: "login_required"}];
 assert.deepEqual(ids(logic.boardColumns(pauses).working), ["p1"], "a limit pause resumes on its own");
 assert.deepEqual(ids(logic.boardColumns(pauses).waiting), ["p2", "p3"], "a repin or login pause waits for you");
-assert.deepEqual(logic.groupTasks(pauses).attention.map((task) => task.id), ["p2", "p3"]);
+const closed = ["failed", "interrupted", "cancelled"].map((status, seq) => ({id: status, seq, status, handled: true}));
+assert.deepEqual(ids(logic.boardColumns([...closed, {id: "again", seq: 9, status: "failed", superseded: true}]).done), ["again", "cancelled", "interrupted", "failed"]);
+assert.deepEqual(ids(logic.boardColumns([{id: "u", status: "unknown"}, {id: "r", status: "rejected"}]).problems), ["u", "r"], "a status it does not know is never hidden");
 assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waiting: [], done: [], problems: []});
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
@@ -2058,14 +1991,14 @@ assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waitin
 }
 
 func TestWorkBoardIsWired(t *testing.T) {
-	queue := readFrontend(t, "app/views/queue.js")
-	for _, want := range []string{"GoWorkerLogic.boardColumns(", "function renderBoard(", "storeChoice(workViewKey", "storeChoice(boardDoneKey", `setAttribute("aria-pressed"`, `setAttribute("aria-expanded"`} {
-		if !strings.Contains(queue, want) {
-			t.Errorf("queue.js lacks %s", want)
+	board := readFrontend(t, "app/views/board.js")
+	for _, want := range []string{"GoWorkerLogic.boardColumns(", "function renderBoard(", "storeChoice(boardDoneKey", `setAttribute("aria-expanded"`} {
+		if !strings.Contains(board, want) {
+			t.Errorf("board.js lacks %s", want)
 		}
 	}
 	index := readFrontend(t, "index.html")
-	for _, id := range []string{`id="work-board"`, `id="work-view-list"`, `id="work-view-board"`} {
+	for _, id := range []string{`id="work-board"`, `id="filter-project"`} {
 		if !strings.Contains(index, id) {
 			t.Errorf("index.html lacks %s", id)
 		}
@@ -2346,7 +2279,7 @@ const paused = {status: "paused", reason: "budget", resume_at: "2026-12-23T00:00
 assert.equal(logic.taskStatus(paused), "paused_budget");
 assert.equal(logic.taskStopBanner(paused, 0).kind, "paused_budget");
 assert.equal(logic.taskStopBanner(paused, 0).resumeAt, "2026-12-23T00:00:00Z");
-assert.equal(logic.groupTasks([paused]).attention.length, 0);
+assert.equal(logic.boardColumns([paused]).waiting.length, 0);
 
 const now = Date.parse("2026-12-22T12:00:00Z");
 const task = (id, extra) => ({id, inputs: {summary: "Work " + id}, ...extra});

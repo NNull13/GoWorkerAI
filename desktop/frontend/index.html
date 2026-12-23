@@ -17,7 +17,7 @@
     <script defer src="./app/views/approval.js"></script>
     <script defer src="./app/views/task.js"></script>
     <script defer src="./app/views/report.js"></script>
-    <script defer src="./app/views/queue.js"></script>
+    <script defer src="./app/views/board.js"></script>
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/workflows.js"></script>
@@ -216,28 +216,15 @@
         </section>
         </div>
         <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
-        <div class="segmented work-view-switch" role="group" data-i18n-aria-label="work.view.label"><button type="button" id="work-view-list" aria-pressed="true" data-i18n="work.view.list">List</button><button type="button" id="work-view-board" aria-pressed="false" data-i18n="work.view.board">Board</button></div>
-          <p id="queue-stuck" class="queue-stuck" hidden></p>
-        <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
-        <div class="workspace-grid">
-          <aside class="work-lists">
-          <nav class="queue panel" aria-labelledby="queue-heading">
-            <div class="queue-top">
-            <div class="queue-heading"><h2 id="queue-heading" data-i18n="queue.heading">Task queue</h2><p id="task-count"></p></div>
-            <div class="queue-filters">
-              <select id="filter-project" data-i18n-aria-label="filters.project"></select>
-              <select id="filter-status" data-i18n-aria-label="filters.status"></select>
-            </div>
-            </div>
-            <div id="group-attention"><h3 data-i18n="group.attention">Waiting for you</h3><ol class="task-list"></ol></div>
-            <details id="group-needs-look-details" open><summary id="group-needs-look-summary"></summary><ol id="group-needs-look" class="task-list"></ol></details>
-            <div id="group-active"><h3 data-i18n="group.active">Running &amp; queued</h3><ol class="task-list"></ol><p id="active-empty" data-i18n="group.empty">Nothing running.</p></div>
-            <details id="group-done-details"><summary id="group-done-summary"></summary><ol id="group-done" class="task-list"></ol><button id="load-older" class="action-button" type="button" data-i18n="group.load_older" hidden>Load older</button></details>
-            <p class="empty queue-empty" id="queue-empty" data-i18n="queue.empty" hidden></p><p class="empty queue-empty" id="queue-filtered-empty" data-i18n="queue.filtered_empty" hidden></p>
-          </nav>
-          </aside>
-
-          <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
+          <div id="work-overview">
+            <p id="queue-stuck" class="queue-stuck" hidden></p>
+            <select id="filter-project" class="board-filter" data-i18n-aria-label="filters.project" hidden></select>
+            <p class="empty" id="board-empty" data-i18n="queue.empty" hidden></p>
+            <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
+          </div>
+        <div id="task-page" hidden>
+          <button type="button" id="task-back" class="back-button"><span aria-hidden="true">←</span> <span id="task-back-label" data-i18n="work.back.work">Back to the board</span></button>
+          <section class="task-detail panel" id="task-detail" aria-labelledby="task-title">
             <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
             <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
             <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>

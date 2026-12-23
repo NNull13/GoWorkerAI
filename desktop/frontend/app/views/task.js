@@ -133,7 +133,7 @@ function formatCountdownText(countdown) {
 function startQuotaCountdown(resumeAt) {
   stopQuotaCountdown();
   quotaCountdownTimer = setInterval(() => {
-    if (!currentSnapshot || $("task-detail").hidden) {
+    if (!currentSnapshot || $("task-page").hidden) {
       stopQuotaCountdown();
       return;
     }
@@ -324,7 +324,6 @@ async function retryTask(taskId, button) {
     const task = await request(`./tasks/${encodeURIComponent(taskId)}/retry`, post());
     setFeedback(t("task.retried", { id: task.id }), "green");
     submittedTaskId = task.id;
-    setTab("work");
     await refreshState();
   } catch (error) {
     setFeedback(errorText(error), "red");
@@ -444,7 +443,7 @@ function renderDelivery(task) {
 
 function renderTask(task, approval) {
   selectedTaskId = task.id;
-  $("task-detail").hidden = false;
+  renderWorkPage();
   renderStopBanner(task);
   $("task-id").textContent = task.id;
   $("task-project").textContent = task.project;
@@ -588,7 +587,7 @@ function taskLinkButton(target) {
   const button = element("button", "task-link", taskTitle(target));
   button.type = "button";
   button.title = target.id;
-  button.onclick = () => selectTask(target.id);
+  button.onclick = () => openTask(target.id);
   return button;
 }
 
@@ -629,11 +628,11 @@ function taskStepLabel(step) {
   return step.member ? `${name} (${step.member})` : name;
 }
 
+// selectTask draws a task in the open page; openTask takes a person there.
 function selectTask(id, clearFeedback = true) {
   const task = currentSnapshot.tasks.find((item) => item.id === id);
   if (!task) return;
   if (clearFeedback) setFeedback("");
   const approvals = currentSnapshot.approvals.filter((item) => item.task_id === id);
   renderTask(task, approvals.find((item) => item.state === "pending") ?? approvals[0]);
-  markOpenTask(id);
 }

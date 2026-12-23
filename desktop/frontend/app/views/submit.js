@@ -183,8 +183,7 @@ async function postTask({ workflow, project, key, entries, feedback, button, fie
     setFeedback(feedback.textContent, "green");
     feedback.textContent = "";
     renewKey();
-    setTab("work");
-    if (currentSnapshot.tasks.some((item) => item.id === task.id)) selectTask(task.id, false);
+    if (currentSnapshot.tasks.some((item) => item.id === task.id)) openTask(task.id, false);
     else submittedTaskId = task.id;
   } catch (error) {
     const problem = error.payload;

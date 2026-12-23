@@ -128,10 +128,7 @@ function memberActivityNode(activity) {
   if (activity?.taskId) {
     node.type = "button";
     node.title = t("team.activity.open", { id: activity.taskId });
-    node.onclick = () => {
-      setTab("work");
-      selectTask(activity.taskId);
-    };
+    node.onclick = () => openTask(activity.taskId);
   }
   return node;
 }

@@ -188,32 +188,23 @@ function renderSnapshot(snapshot) {
   const hasSnapshotConfig = Boolean(snapshot.hub?.revision);
   const configMismatch = homeConfigChecked && (hasSnapshotConfig !== (currentConfig !== null));
   void checkHomeConfig(configMismatch);
-  const { tasks, approvals } = snapshot;
-  const slots = GoWorkerLogic.activeSlots(snapshot.hub, tasks);
+  const { tasks } = snapshot;
   renderHub(snapshot);
   renderRecoveryBanner(snapshot);
   renderSubmitForm(snapshot);
-  renderQueue(tasks, approvals);
+  renderBoard();
   renderCockpit();
   refreshTeamActivity();
   void loadRoster();
   void loadCockpitSources(false);
   void loadUsage(false);
-  if (tasks.length) {
-    if (submittedTaskId && tasks.some((task) => task.id === submittedTaskId)) {
-      selectedTaskId = submittedTaskId;
-      submittedTaskId = null;
-    }
-    // Without a choice yet, open the approval that has waited longest.
-    const oldest = GoWorkerLogic.pendingApprovals({ tasks, approvals, eventsByTask: taskEvents, nowMs: Date.now() })[0]?.task;
-    const chosen = tasks.find((task) => task.id === selectedTaskId) ?? oldest ?? GoWorkerLogic.chooseTask(tasks, selectedTaskId, slots);
-    selectTask(chosen.id, false);
-    const chosenGroup = GoWorkerLogic.groupTasks([chosen]);
-    if (chosenGroup.needsLook.length) {
-      needsLookOpen = true;
-      $("group-needs-look-details").open = true;
-    }
+  if (submittedTaskId && tasks.some((task) => task.id === submittedTaskId)) {
+    const id = submittedTaskId;
+    submittedTaskId = null;
+    openTask(id, false);
+  } else if (activeTab === "work" && selectedTaskId !== null) {
+    if (tasks.some((task) => task.id === selectedTaskId)) selectTask(selectedTaskId, false);
+    else setTab("work");
   }
-  $("task-detail").hidden = tasks.length === 0;
   $("workspace").hidden = false;
 }

@@ -240,15 +240,6 @@
     return tasks.reduce((latest, task) => ((task.seq ?? 0) > (latest?.seq ?? -1) ? task : latest), undefined);
   }
 
-  // The explicit selection survives refreshes while its task exists. Otherwise prefer
-  // the first running task, then the newest task.
-  function chooseTask(tasks, selectedId, slots) {
-    const list = tasks ?? [];
-    return list.find((task) => task.id === selectedId)
-      ?? slots?.tasks?.[0]
-      ?? newestTask(list);
-  }
-
   // stuckQueue finds a project whose queue stands still because the tasks that wait for a decision
   // take every place it has: work is queued, nothing runs, and neither a pause nor an interrupted
   // task explains it.
@@ -260,22 +251,6 @@
     const project = [...new Set(tasks.map((task) => task.project))].sort()
       .find((id) => !held.has(id) && count(id, "queued") && count(id, "awaiting_approval"));
     return project === undefined ? null : { project, queued: count(project, "queued") };
-  }
-
-  function groupTasks(tasks) {
-    const groups = { attention: [], active: [], needsLook: [], done: [] };
-    for (const task of tasks ?? []) {
-      const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
-      const group = task.status === "awaiting_approval" || budgetSpent || waitsForOperator(task) ? "attention"
-        : ["queued", "running", "cancelling", "ready", "paused", "waiting"].includes(task.status) ? "active"
-        : task.status === "succeeded" || isClosed(task) ? "done" : "needsLook";
-      groups[group].push(task);
-    }
-    // What runs comes before what waits its turn, and what ended last comes first.
-    groups.active.sort((a, b) => (a.status === "queued") - (b.status === "queued") || (a.seq ?? 0) - (b.seq ?? 0));
-    groups.needsLook.sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0));
-    groups.done.sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0));
-    return groups;
   }
 
   // taskOrigin reads a task's source: who admitted it, and the trigger ID for a
@@ -389,55 +364,6 @@
     return { done: list.filter((task) => task.status === "succeeded").length, total: list.length };
   }
 
-  // nestTasks keeps the order of a task list and moves each launched task under
-  // its parent when the parent is in the same list. A task whose parent is
-  // elsewhere, or missing, stays at the top level, and so does a retry.
-  function nestTasks(tasks) {
-    const list = tasks ?? [];
-    const present = new Set(list.map((task) => task.id));
-    const children = new Map();
-    for (const task of list) {
-      if (!task.parent_id || isRetry(task) || task.parent_id === task.id || !present.has(task.parent_id)) continue;
-      if (!children.has(task.parent_id)) children.set(task.parent_id, []);
-      children.get(task.parent_id).push(task);
-    }
-    const nested = new Set([...children.values()].flat().map((task) => task.id));
-    // A cycle would hide every member; keep such tasks at the top level.
-    const rows = [];
-    const placed = new Set();
-    for (const task of list) {
-      if (nested.has(task.id) && present.has(task.parent_id) && !inCycle(task, list)) continue;
-      rows.push({ task, children: [] });
-      placed.add(task.id);
-    }
-    const byId = new Map(rows.map((row) => [row.task.id, row]));
-    const attach = (row) => {
-      for (const child of children.get(row.task.id) ?? []) {
-        if (placed.has(child.id)) continue;
-        placed.add(child.id);
-        const childRow = { task: child, children: [] };
-        row.children.push(childRow);
-        attach(childRow);
-      }
-    };
-    for (const row of byId.values()) attach(row);
-    return rows;
-  }
-
-  function inCycle(task, list) {
-    const byId = new Map(list.map((item) => [item.id, item]));
-    const seen = new Set([task.id]);
-    for (let next = byId.get(task.parent_id); next; next = byId.get(next.parent_id)) {
-      if (seen.has(next.id)) return true;
-      seen.add(next.id);
-    }
-    return false;
-  }
-
-  function showFilters(taskCount, project, status) {
-    return taskCount > 3 || Boolean(project || status);
-  }
-
   function canRequestChanges(approval) {
     if (!approval || approval.state !== "pending") return false;
     const max = Number(approval.max_revisions ?? 0);
@@ -445,24 +371,13 @@
     return max > 0 && used < max;
   }
 
-  function filterTasks(tasks, project, status) {
-    return (tasks ?? []).filter((task) => {
-      if (project && task.project !== project) return false;
-      return !status || task.status === status;
-    });
+  function filterTasks(tasks, project) {
+    return project ? (tasks ?? []).filter((task) => task.project === project) : tasks ?? [];
   }
 
-  function taskFilterOptions(tasks) {
-    const projects = new Set();
-    const statuses = new Set();
-    for (const task of tasks ?? []) {
-      if (task.project) projects.add(task.project);
-      if (task.status) statuses.add(task.status);
-    }
-    return {
-      projects: Array.from(projects).sort((a, b) => a.localeCompare(b)),
-      statuses: Array.from(statuses).sort((a, b) => a.localeCompare(b)),
-    };
+  // taskProjects lists the projects of the tasks by name.
+  function taskProjects(tasks) {
+    return [...new Set((tasks ?? []).map((task) => task.project).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   }
 
   function addNullable(current, value) {
@@ -2960,10 +2875,8 @@
     parseDiff,
     statusSummary,
     activeSlots,
-    chooseTask,
     newestTask,
     usedReferences,
-    groupTasks,
     stuckQueue,
     boardColumns,
     firstInputLine,
@@ -2977,11 +2890,9 @@
     reportFacts,
     reportCut,
     childProgress,
-    nestTasks,
-    showFilters,
     canRequestChanges,
     filterTasks,
-    taskFilterOptions,
+    taskProjects,
     taskUsageMap,
     formatCost,
     formatTokenPair,

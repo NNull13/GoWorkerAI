@@ -94,13 +94,6 @@ function renderKpis({ agents, tasks, tokens }) {
   ].map(metric));
 }
 
-// The cockpit is the overview; a task opens in the Work tab, where it can be handled.
-function openCockpitTask(id) {
-  showInTaskList(id);
-  setTab("work");
-  selectTask(id);
-}
-
 const groupedAlertKeys = {
   approval: "cockpit.alert.group.approval",
   failed: "cockpit.alert.group.failed",
@@ -136,7 +129,7 @@ function alertActionButton(alert, action) {
   button.type = "button";
   const run = {
     decide: () => {
-      openCockpitTask(alert.taskId);
+      openTask(alert.taskId);
       openDecisionMode(action.mode);
     },
     repin: () => sendAction(`./tasks/${id}/repin`, undefined, t("task.repin_requested", { id: alert.taskId })),
@@ -204,7 +197,7 @@ function renderAlerts(alerts, oldestApprovalMs) {
       const open = element("button", "action-button", t("cockpit.alert.open"));
       open.type = "button";
       open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: alert.taskId }));
-      open.onclick = () => openCockpitTask(alert.taskId);
+      open.onclick = () => openTask(alert.taskId);
       item.append(open);
     }
     if (!alert.grouped) {
@@ -248,7 +241,7 @@ function renderLanes(lanes) {
     const button = element("button", "row-button");
     button.type = "button";
     button.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: lane.taskId }));
-    button.onclick = () => openCockpitTask(lane.taskId);
+    button.onclick = () => openTask(lane.taskId);
     const step = lane.finishing ? t("cockpit.lanes.finishing") : lane.stepTotal
       ? t("cockpit.lanes.step", { n: lane.stepNumber, total: lane.stepTotal, step: lane.stepId ?? "—" })
       : t("cockpit.lanes.step_short", { n: lane.stepNumber });
@@ -346,7 +339,7 @@ function renderTimeline(timeline) {
       const text = t("cockpit.timeline.bar", { task: bar.title, step: bar.stepId ?? `#${bar.step + 1}`, outcome: t(`cockpit.outcome.${bar.outcome}`), duration: spanText(bar.end - bar.start) });
       node.title = text;
       node.setAttribute("aria-label", `${text}. ${t("cockpit.timeline.open_aria", { id: bar.taskId })}`);
-      node.onclick = () => openCockpitTask(bar.taskId);
+      node.onclick = () => openTask(bar.taskId);
       track.append(node);
     }
     for (const mark of lane.marks) {
@@ -383,7 +376,7 @@ function renderIntake(intake) {
       open.type = "button";
       open.dataset.key = task.id;
       open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: task.id }));
-      open.onclick = () => openCockpitTask(task.id);
+      open.onclick = () => openTask(task.id);
       item.append(open);
     }
     rows.push(item);
@@ -408,7 +401,7 @@ function renderAutonomyLog(tasks) {
     if (opens) {
       row.type = "button";
       row.title = t("cockpit.alert.open_aria", { id: entry.taskId });
-      row.onclick = () => openCockpitTask(entry.taskId);
+      row.onclick = () => openTask(entry.taskId);
     }
     const head = element("span", `row-head tone-${entry.tone}`);
     const dot = element("span", "dot");
@@ -490,7 +483,7 @@ function startCockpitTimer() {
     if (document.hidden) return;
     if (activeTab === "work" && currentSnapshot) {
       // Waiting ages move without new events.
-      renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
+      renderBoard();
       return;
     }
     if (activeTab === "team") {

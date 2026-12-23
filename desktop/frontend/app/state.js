@@ -59,11 +59,11 @@ let pendingWorkflowAuthority = null;
 let activeTab = "cockpit";
 let usageByTask = {};
 let filterProject = "";
-let filterStatus = "";
 let activeApproval = null;
 let changesFormOpen = false;
 let pendingRecoveryConfirm = null;
 let pendingForceConfirm = false;
+// The task open in the Work tab, or null while the tab shows the board.
 let selectedTaskId = null;
 let submittedTaskId = null;
 let shownTaskId = null;
