@@ -3387,6 +3387,25 @@ func waitForMemberQueue(t *testing.T, h *Hub, want []string) {
 	}
 }
 
+// waitForEvents returns the events of kind of task once there are at least n.
+func waitForEvents(t *testing.T, db storage.Reader, task string, kind tasks.EventKind, n int) []tasks.Event {
+	t.Helper()
+	deadline := time.Now().Add(testWait)
+	for {
+		events, err := db.Events(t.Context(), task, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) >= n {
+			return events
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s has %d %s events, want %d", task, len(events), kind, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func receiveCall(t *testing.T, m *memberAgents) memberCall {
 	t.Helper()
 	select {
@@ -3486,9 +3505,10 @@ func TestMemberQueueServesWaitingTasksBySeqAndCancelRemovesAWaiter(t *testing.T)
 	if err != nil || waiting.Status != tasks.Running || waiting.Step != 0 {
 		t.Fatalf("waiting task = %+v, %v", waiting, err)
 	}
-	queued, err := db.Events(t.Context(), second.ID, tasks.MemberQueued)
-	if err != nil || len(queued) != 1 || string(queued[0].Data) != `{"role":"implementer","position":1}` {
-		t.Fatalf("member_queued = %+v, %v", queued, err)
+	// The waiter joins the queue before its member_queued event is written.
+	queued := waitForEvents(t, db, second.ID, tasks.MemberQueued, 1)
+	if len(queued) != 1 || string(queued[0].Data) != `{"role":"implementer","position":1}` {
+		t.Fatalf("member_queued = %+v", queued)
 	}
 	if err := h.Cancel(t.Context(), third.ID); err != nil {
 		t.Fatal(err)
