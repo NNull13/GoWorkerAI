@@ -387,6 +387,41 @@ func intOr0(v *int) int {
 	return *v
 }
 
+// validateRailPaths rejects, at publication, path patterns that match no file,
+// so a rule that protects nothing is not taken for one that does.
+func (c configDTO) validateRailPaths(errs *Errors) {
+	check := func(r *Rails, at string) {
+		if r == nil || r.Paths == nil {
+			return
+		}
+		at = joinPath(at, "paths")
+		checkUsablePaths(errs, joinPath(at, "deny"), r.Paths.Deny)
+		checkUsablePaths(errs, joinPath(at, "require_approval"), r.Paths.RequireApproval)
+	}
+	check(c.Rails, "rails")
+	for _, id := range sortedKeys(c.Projects) {
+		check(c.Projects[id].Rails, joinPath(joinPath("projects", id), "rails"))
+	}
+	for _, id := range sortedKeys(c.Workflows) {
+		check(c.Workflows[id].Rails, joinPath(joinPath("workflows", id), "rails"))
+	}
+}
+
+func checkUsablePaths(errs *Errors, at string, patterns []string) {
+	for i, v := range patterns {
+		if v == "" || strings.HasPrefix(v, "/") {
+			continue // checkPathPatterns reports it.
+		}
+		usable := path.Clean(v)
+		if strings.HasSuffix(v, "/") || usable == "." {
+			usable = path.Join(usable, "**")
+		}
+		if usable != v {
+			errs.add(CodeInvalidPath, indexPath(at, i), "pattern %q matches no file; write %q", v, usable)
+		}
+	}
+}
+
 // validateRailsCeilings rejects, at publication, workflows whose effective
 // rails forbid a profile they use or integrate into a protected branch.
 func (c configDTO) validateRailsCeilings(errs *Errors) {

@@ -447,6 +447,7 @@ func TestAutomaticDelivery(t *testing.T) {
 		}},
 		{name: "target protected during the check", rails: integrate, state: client.IntegrationFailed, before: narrowDuringCheck(`"git":{"protected_branches":["develop"]}`)},
 		{name: "rule removed during the check", rails: integrate, state: client.IntegrationFailed, before: narrowDuringCheck("")},
+		{name: "target dropped from the rule during the check", rails: `"git":{"integrate":{"into":["develop","release"],"method":"squash"}}`, state: client.IntegrationFailed, before: narrowDuringCheck(`"git":{"integrate":{"into":["release"]}}`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

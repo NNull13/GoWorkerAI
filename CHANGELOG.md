@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A path rule that could never match, such as `./secrets/**` or `secrets/`, is now refused with the pattern to write instead. It was accepted and protected nothing.
+- An automatic delivery stops when its branch leaves a `git.integrate.into` with several branches while the check runs.
 - A power cut right after a task saved its work in a branch no longer leaves the task as one without changes: the daemon goes on and delivers the same branch. A workspace that cannot be removed no longer interrupts its task either; the daemon tries again later.
 - A task whose workspace was deleted by hand fails and says so. It used to go on in a fresh copy, without the work of its earlier steps.
 - A task no longer fails when the daemon stops while it captures the changes of a step, as it did when the stop killed `git` there. The task goes on at the same step when a daemon starts, like any other task that was running.

@@ -165,6 +165,47 @@ func TestRailsValidationErrors(t *testing.T) {
 	}
 }
 
+// A path pattern that matches no file stops a publication, while a revision
+// that already has one stays readable.
+func TestRailPathsThatMatchNothing(t *testing.T) {
+	for _, tt := range []struct{ pattern, want string }{
+		{"./secrets/**", "secrets/**"},
+		{"secrets/", "secrets/**"},
+		{"./secrets/", "secrets/**"},
+		{"a//b.go", "a/b.go"},
+		{"a/./b.go", "a/b.go"},
+		{"./", "**"},
+		{"secrets/**", ""},
+		{"**/*.pem", ""},
+		{".env*", ""},
+		{".github/workflows/**", ""},
+	} {
+		t.Run(tt.pattern, func(t *testing.T) {
+			rails := `"rails":{"paths":{"require_approval":["` + tt.pattern + `"]}}`
+			for at, data := range map[string]string{
+				"rails":             `{"apiVersion":"goworker/v1",` + rails + `,"projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}}}`,
+				"projects.p.rails":  `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo",` + rails + `}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}}}`,
+				"workflows.w.rails": `{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["p"],` + rails + `,"steps":[{"id":"a","type":"agent","profile":"p"}]}}}`,
+			} {
+				_, _, err := ParseSnapshot([]byte(data), testAdapters)
+				if tt.want == "" {
+					if err != nil {
+						t.Errorf("publish in %s: %v", at, err)
+					}
+					continue
+				}
+				requireCodeAt(t, err, CodeInvalidPath, at+".paths.require_approval[0]")
+				if !strings.Contains(err.Error(), `write "`+tt.want+`"`) {
+					t.Errorf("publish in %s: %v, want the pattern %q", at, err, tt.want)
+				}
+				if _, err := Parse([]byte(data), testAdapters); err != nil {
+					t.Errorf("stored revision with it in %s: %v", at, err)
+				}
+			}
+		})
+	}
+}
+
 func TestRailsCeilingsAtPublish(t *testing.T) {
 	tests := []struct {
 		name   string

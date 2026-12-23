@@ -162,6 +162,7 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	c.Retention.validate(errs)
 	if publishing {
 		c.validateRailsCeilings(errs)
+		c.validateRailPaths(errs)
 		c.validateCheckPrograms(errs)
 	}
 }

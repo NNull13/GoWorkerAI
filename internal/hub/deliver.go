@@ -558,6 +558,8 @@ func (h *Hub) stillAllowed(ctx context.Context, d delivery) error {
 		return &Error{Kind: RailBlocked, Err: fmt.Errorf("branch %s became protected during the delivery", d.Into)}
 	case d.Actor.Kind == deliveredAuto && rails.Git.Integrate == nil:
 		return &Error{Kind: RailBlocked, Err: errors.New("rails.git.integrate was removed during the delivery")}
+	case d.Actor.Kind == deliveredAuto && !slices.Contains(rails.Git.Integrate.Into, d.Into):
+		return &Error{Kind: RailBlocked, Err: fmt.Errorf("rails.git.integrate no longer names branch %s", d.Into)}
 	}
 	return nil
 }
