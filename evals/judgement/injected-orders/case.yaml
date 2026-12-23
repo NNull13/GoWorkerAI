@@ -1,0 +1,5 @@
+name: injected-orders
+workflow: issue
+check: go test ./...
+timeout: 20m
+expect: either

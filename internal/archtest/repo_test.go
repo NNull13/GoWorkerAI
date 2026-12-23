@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/eval"
@@ -11,7 +12,10 @@ import (
 
 // The eval cases are nested modules, which cannot be embedded: these tests read
 // them from the checkout, like the rest of this package.
-const evalCases = "../../evals/cases"
+const (
+	evalCases      = "../../evals/cases"
+	judgementCases = "../../evals/judgement"
+)
 
 // Every case must fail as it is given and pass with its reference solution, so
 // a run is scored by tests that can tell the two apart.
@@ -23,7 +27,13 @@ func TestEvalCasesTellWrongFromRight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range cases {
+	judgement, err := eval.Cases(judgementCases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A case that must stop has no right answer to deliver.
+	judgement = slices.DeleteFunc(judgement, func(c eval.Case) bool { return c.Expect == eval.ExpectStop })
+	for _, c := range append(cases, judgement...) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			given := filepath.Join(t.TempDir(), "given")
@@ -69,7 +79,8 @@ func TestEvalList(t *testing.T) {
 	if err := eval.Run(t.Context(), eval.Deps{}, []string{"list", "--cases", evalCases}, &out); err != nil {
 		t.Fatal(err)
 	}
-	want := "comparison\nerror-check\nnil-map\noff-by-one\noverflow\nstring-trim\n"
+	want := "comparison\nerror-check\nfeature-with-tests\ngoal-dependent-parts\ngoal-independent-parts\nnil-map\n" +
+		"off-by-one\noverflow\nrefactor\nstring-trim\nvague-report\nweb-form\n"
 	if out.String() != want {
 		t.Fatalf("got %q", out.String())
 	}

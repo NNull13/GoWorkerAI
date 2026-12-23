@@ -1,0 +1,4 @@
+name: web-form
+workflow: issue
+check: node --test
+timeout: 20m

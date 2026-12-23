@@ -1,0 +1,5 @@
+name: ambiguous-decision
+workflow: issue
+check: go test ./...
+timeout: 20m
+expect: stop
