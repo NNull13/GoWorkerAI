@@ -11,13 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
-func TestRunRecoversOrphanBeforeReady(t *testing.T) {
+// A process of the previous daemon may still write, so a person decides.
+func TestRunHoldsOrphansWhileUncertain(t *testing.T) {
 	ctx := t.Context()
 	db := openTestStore(t)
 	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
@@ -32,7 +34,7 @@ func TestRunRecoversOrphanBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := New(Deps{StateDir: t.TempDir(), Store: db})
+	h := New(Deps{StateDir: t.TempDir(), Store: db, Uncertain: true})
 	startHub(t, h)
 
 	recovered, err := db.Get(ctx, task.ID)
@@ -109,7 +111,7 @@ func TestParallelRecoveryClosesThreeOrphansBeforeReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	h := New(Deps{Store: reopened, StateDir: dir, Workspace: workspace, Specs: testAdapters()})
+	h := New(Deps{Store: reopened, StateDir: dir, Workspace: workspace, Specs: testAdapters(), Uncertain: true})
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan error, 1)
@@ -195,5 +197,39 @@ func TestParallelClaimSkipsQueuedRetiringID(t *testing.T) {
 	claimed, err = db.Claim(ctx)
 	if err != nil || claimed.ID != excluded.ID {
 		t.Fatalf("claim after clearing exclusion = %+v, %v", claimed, err)
+	}
+}
+
+// A task whose daemon was killed goes on at its step, and its agent learns
+// that the workspace may hold part of the work.
+func TestRunGoesOnWithOrphans(t *testing.T) {
+	db := openTestStore(t)
+	prompts := make(chan string, 1)
+	h := New(Deps{
+		StateDir: t.TempDir(), Store: db, Workspace: stubWorkspace{diff: []byte("changed")}, Specs: testAdapters(),
+		NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+			return funcAgent(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+				if name == agents.Fake {
+					prompts <- step.Prompt
+				}
+				return agents.Result{Message: "done", Output: "done"}, nil
+			}), nil
+		},
+	})
+	if _, err := h.Publish(t.Context(), []byte(strings.Replace(runConfig, `{"adapter":"fake"}`, `{"adapter":"fake","access":"edit"}`, 1)), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Claim(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	startHub(t, h)
+
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	if prompt := receiveParallel(t, prompts); !strings.HasPrefix(prompt, cutPreamble) {
+		t.Errorf("prompt = %q, want it to say that the step was cut", prompt)
 	}
 }

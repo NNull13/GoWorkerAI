@@ -44,6 +44,9 @@ func New() *Workspace { return &Workspace{} }
 // when commit is empty. An empty branch is the one the project has checked out.
 func (*Workspace) Ensure(ctx context.Context, project, path, branch, commit string) (string, error) {
 	if _, err := os.Stat(path); err == nil {
+		// Nothing uses the workspace between two attempts: a lock there is of a
+		// git that was killed, and it would stop every other one.
+		_ = os.Remove(filepath.Join(path, ".git", "index.lock"))
 		return "", nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err

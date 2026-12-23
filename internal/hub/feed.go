@@ -209,6 +209,7 @@ type stepOutput struct {
 	maxOutputBytes int
 	model          string
 	modelFallback  bool
+	cut            bool // the daemon stopped during the previous run of the step
 	bindProfile    func(context.Context) func()
 	resumeRevision string
 	reviseSession  string

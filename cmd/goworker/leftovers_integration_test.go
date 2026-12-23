@@ -16,15 +16,17 @@ import (
 
 // TestDaemonEndsWhatAKilledDaemonLeft kills a daemon while a check runs. The
 // next one must end that check before it works again.
-func TestDaemonEndsWhatAKilledDaemonLeft(t *testing.T) {
+// A daemon that starts after another one was killed ends what that one left
+// running and goes on with its task by itself.
+func TestDaemonGoesOnAfterAKill(t *testing.T) {
 	d := startDaemonTest(t)
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	d.check = []string{"/bin/sh", "-c", "echo $$ >'" + pidFile + ".new'; mv '" + pidFile + ".new' '" + pidFile + "'; sleep 300; :"}
+	d.check = []string{"/bin/sh", "-c", "[ -e '" + pidFile + "' ] && exit; echo $$ >'" + pidFile + ".new'; mv '" + pidFile + ".new' '" + pidFile + "'; sleep 300; :"}
 	d.publish(t, "none", "demo", "Implement the request.")
 	d.stop()
 
 	kill := serveProcess(t, d.state)
-	d.submit(t, "killed", "is checked when the daemon is killed")
+	task := d.submit(t, "killed", "is checked when the daemon is killed")
 	pid := waitForPID(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
 	kill()
@@ -36,6 +38,7 @@ func TestDaemonEndsWhatAKilledDaemonLeft(t *testing.T) {
 	if err := syscall.Kill(-pid, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("the check of the killed daemon still runs: %v", err)
 	}
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 }
 
 // serveProcess runs a daemon as a process of its own and returns, once it

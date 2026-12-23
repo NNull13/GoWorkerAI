@@ -54,6 +54,9 @@ func endLeftover(path string) error {
 	if err != nil || pid <= 1 {
 		return fmt.Errorf("process: %s does not name a process", path)
 	}
+	if len(recorded) == 0 && !groupGone(pid) {
+		return fmt.Errorf("process %d may be of the previous daemon, which was killed while it started it: %w", pid, ErrUncertain)
+	}
 	if started, err := startedAt(pid); err == nil && started == string(recorded) {
 		_ = syscall.Kill(-pid, syscall.SIGTERM)
 		if !awaitGone(pid, DefaultTermGrace) {
@@ -77,19 +80,21 @@ func awaitGone(pgid int, d time.Duration) bool {
 
 // record writes the file of the group that pid leads, if ctx asks for it, and
 // returns what removes it. The file is a safety net: a process that cannot be
-// recorded, for example because the disk is full, runs all the same.
+// recorded, for example because the disk is full, runs all the same. The record
+// is empty until the start of the process is known.
 func record(ctx context.Context, pid int) (forget func()) {
 	dir, ok := ctx.Value(recordsKey{}).(string)
 	if !ok {
 		return func() {}
 	}
 	path := filepath.Join(dir, strconv.Itoa(pid))
+	_ = os.WriteFile(path, nil, 0o600)
 	if started, err := startedAt(pid); err == nil {
 		_ = os.WriteFile(path, []byte(started), 0o600)
 	}
 	return func() {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			_ = os.Truncate(path, 0) // an empty record matches no process
+			_ = os.WriteFile(path, []byte("ended"), 0o600) // it matches no process
 		}
 	}
 }

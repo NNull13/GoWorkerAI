@@ -5,6 +5,7 @@ package process
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,13 +18,14 @@ import (
 
 func TestEndLeftovers(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		record  func(started string) string
-		wantEnd bool
+		name      string
+		record    func(started string) string
+		wantEnd   bool
+		uncertain bool
 	}{
-		{"the recorded process", func(started string) string { return started }, true},
-		{"another process with its number", func(started string) string { return started + "0" }, false},
-		{"an unfinished record", func(string) string { return "" }, false},
+		{"the recorded process", func(started string) string { return started }, true, false},
+		{"another process with its number", func(started string) string { return started + "0" }, false, false},
+		{"an unfinished record", func(string) string { return "" }, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "processes")
@@ -47,14 +49,14 @@ func TestEndLeftovers(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := EndLeftovers(dir); err != nil {
-				t.Fatal(err)
+			if err := EndLeftovers(dir); errors.Is(err, ErrUncertain) != tt.uncertain || !tt.uncertain && err != nil {
+				t.Fatalf("EndLeftovers = %v, want uncertain %t", err, tt.uncertain)
 			}
 			if gone := groupGone(cmd.Process.Pid); gone != tt.wantEnd {
 				t.Errorf("process ended = %t, want %t", gone, tt.wantEnd)
 			}
-			if _, err := os.Stat(path); !os.IsNotExist(err) {
-				t.Errorf("the record stays: %v", err)
+			if _, err := os.Stat(path); os.IsNotExist(err) == tt.uncertain {
+				t.Errorf("record after the end: %v, want it to stay only when uncertain", err)
 			}
 		})
 	}

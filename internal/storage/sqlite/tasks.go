@@ -658,35 +658,121 @@ func markHandled(ctx context.Context, tx *sql.Tx, taskNum int64, step int, note 
 // Call it only after taking the daemon lock.
 func (s *Store) Recover(ctx context.Context) error {
 	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
-		rows, err := tx.QueryContext(ctx, `SELECT `+taskColumns+` `+taskFrom+` WHERE t.status IN ('running', 'cancelling') ORDER BY t.id`)
-		if err != nil {
-			return false, err
-		}
-		var found []tasks.Task
-		for rows.Next() {
-			task, err := scanTask(rows)
-			if err != nil {
-				rows.Close()
-				return false, err
+		return eachOrphan(ctx, tx, func(task tasks.Task, attemptNum int64) error {
+			return s.finish(ctx, tx, task, attemptNum, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{}, storage.HoldAll)
+		})
+	})
+}
+
+// ResumeOrphans readies orphaned running attempts at their step and cancels
+// the cancelling ones. Call it only after taking the daemon lock and ending
+// what the previous daemon left running.
+func (s *Store) ResumeOrphans(ctx context.Context, limit int) error {
+	return s.writeIf(ctx, func(tx *sql.Tx) (bool, error) {
+		return eachOrphan(ctx, tx, func(task tasks.Task, attemptNum int64) error {
+			if task.Status == tasks.Cancelling {
+				return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{}, storage.HoldAll)
 			}
-			found = append(found, task)
-		}
-		if err := rows.Err(); err != nil {
+			var cuts int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE task_id = ? AND kind = ?
+				AND json_extract(data, '$.orphaned') AND seq > (
+					SELECT COALESCE(MAX(seq), 0) FROM events WHERE task_id = ? AND kind = ?)`,
+				task.Seq, tasks.Ready, task.Seq, tasks.StepCompleted).Scan(&cuts); err != nil {
+				return err
+			}
+			if cuts >= limit {
+				reason := fmt.Sprintf("the daemon was killed %d times during this step", cuts+1)
+				return s.finish(ctx, tx, task, attemptNum, tasks.Interrupted, reason, tasks.Delivery{}, storage.HoldProject)
+			}
+			return s.requeue(ctx, tx, task, attemptNum, true)
+		})
+	})
+}
+
+// eachOrphan calls end with every running or cancelling task and its open
+// attempt, oldest first, and reports whether there was any.
+func eachOrphan(ctx context.Context, tx *sql.Tx, end func(task tasks.Task, attemptNum int64) error) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+taskColumns+` `+taskFrom+` WHERE t.status IN ('running', 'cancelling') ORDER BY t.id`)
+	if err != nil {
+		return false, err
+	}
+	var found []tasks.Task
+	for rows.Next() {
+		task, err := scanTask(rows)
+		if err != nil {
 			rows.Close()
 			return false, err
 		}
+		found = append(found, task)
+	}
+	if err := rows.Err(); err != nil {
 		rows.Close()
-		for _, task := range found {
-			attemptNum, err := parseID(attemptPrefix, task.AttemptID)
-			if err != nil {
-				return false, fmt.Errorf("orphaned task %s has no valid lease: %w", task.ID, err)
-			}
-			if err := s.finish(ctx, tx, task, attemptNum, tasks.Interrupted, "orphaned_attempt", tasks.Delivery{}, storage.HoldAll); err != nil {
-				return false, err
+		return false, err
+	}
+	rows.Close()
+	for _, task := range found {
+		attemptNum, err := parseID(attemptPrefix, task.AttemptID)
+		if err != nil {
+			return false, fmt.Errorf("orphaned task %s has no valid lease: %w", task.ID, err)
+		}
+		if err := end(task, attemptNum); err != nil {
+			return false, err
+		}
+	}
+	return len(found) > 0, nil
+}
+
+// Requeue readies the task of an attempt that the daemon ended to stop. A task
+// that was being cancelled is cancelled.
+func (s *Store) Requeue(ctx context.Context, id, attempt string, usage ...storage.StepUsage) error {
+	taskNum, err := parseID(taskPrefix, id)
+	if err != nil {
+		return err
+	}
+	attemptNum, err := parseID(attemptPrefix, attempt)
+	if err != nil {
+		return fmt.Errorf("%w: attempt does not own task %s", storage.ErrConflict, id)
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		task, err := ownedTask(ctx, tx, taskNum, attemptNum)
+		if err != nil {
+			return err
+		}
+		for _, u := range usage {
+			if err := insertStepUsage(ctx, tx, taskNum, attemptNum, u); err != nil {
+				return err
 			}
 		}
-		return len(found) > 0, nil
+		if task.Status == tasks.Cancelling {
+			return s.finish(ctx, tx, task, attemptNum, tasks.Cancelled, "cancel_requested", tasks.Delivery{}, storage.HoldAll)
+		}
+		return s.requeue(ctx, tx, task, attemptNum, false)
 	})
+}
+
+// requeue closes the attempt as interrupted and readies its task, which keeps
+// its step, workspace and project reservation. orphaned marks an attempt whose
+// daemon was killed.
+func (s *Store) requeue(ctx context.Context, tx *sql.Tx, task tasks.Task, attemptNum int64, orphaned bool) error {
+	now := s.nowMillis()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM slots WHERE task_id = ?", task.Seq); err != nil {
+		return err
+	}
+	if err := closeAttempt(ctx, tx, attemptNum, tasks.Interrupted, now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET status = 'ready', reason = '' WHERE id = ?", task.Seq); err != nil {
+		return err
+	}
+	data, err := json.Marshal(struct {
+		Attempt  string `json:"attempt_id"`
+		Reason   string `json:"reason"`
+		Orphaned bool   `json:"orphaned,omitempty"`
+	}{formatID(attemptPrefix, attemptNum), tasks.ReadyDaemonStopped, orphaned})
+	if err != nil {
+		return err
+	}
+	return record(ctx, tx, task.Seq, attemptNum, task.Step, tasks.EventKind(tasks.Ready), data, now)
 }
 
 // Resume lifts the dispatch pause after the operator has reconciled the process and workspace.

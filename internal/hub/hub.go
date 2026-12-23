@@ -40,6 +40,9 @@ type Deps struct {
 	SocketPath     string
 	Now            func() time.Time
 	GitHubAPI      triggers.GitHubAPI // Reads GitHub for github triggers; nil uses the gh command.
+	// Uncertain says that a process of the previous daemon may still run, so
+	// the tasks it left wait for a person instead of going on.
+	Uncertain bool
 }
 
 // Hub owns the use cases and the task dispatcher for a state directory.
@@ -57,6 +60,7 @@ type Hub struct {
 	ws             workspaces.Workspace
 	newAgent       agents.Factory
 	specs          manifest.Adapters
+	uncertain      bool // see Deps.Uncertain
 	stateDir       string
 	artifactsDir   string
 	socketPath     string
@@ -116,7 +120,7 @@ func New(deps Deps) *Hub {
 	}
 	h := &Hub{
 		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
-		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs,
+		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs, uncertain: deps.Uncertain,
 		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI,
 		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),

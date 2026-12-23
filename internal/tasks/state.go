@@ -48,6 +48,10 @@ const (
 	PauseBudget = "budget"
 )
 
+// ReadyDaemonStopped is the reason of the ready event of a task whose step was
+// cut because the daemon stopped: the step runs again on the work it had done.
+const ReadyDaemonStopped = "daemon_stopped"
+
 // Task is a workflow submission pinned to a configuration revision.
 // Seq orders admissions. Deduplicated indicates an idempotent submission
 // that returned an existing task.

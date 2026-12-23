@@ -25,7 +25,7 @@ func (h *Hub) Run(ctx context.Context) error {
 	if !started {
 		return errors.New("hub has already run")
 	}
-	if err := h.db.Recover(ctx); err != nil {
+	if err := h.recoverTasks(ctx); err != nil {
 		return fmt.Errorf("recover task state: %w", err)
 	}
 	defer context.AfterFunc(ctx, h.stop)()
@@ -40,6 +40,19 @@ func (h *Hub) Run(ctx context.Context) error {
 	cancel()
 	poller.Wait()
 	return nil
+}
+
+// taskResumes is how many times in a row the same step of a task goes on after
+// the daemon was killed. A step that kills the daemon would repeat forever.
+const taskResumes = 3
+
+// recoverTasks makes the tasks that a killed daemon left running go on. While
+// one of its processes may still write, they wait for a person.
+func (h *Hub) recoverTasks(ctx context.Context) error {
+	if h.uncertain {
+		return h.db.Recover(ctx)
+	}
+	return h.db.ResumeOrphans(ctx, taskResumes)
 }
 
 // schedule retains a worker until local teardown has finished, even when the

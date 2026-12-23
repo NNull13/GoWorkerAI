@@ -371,6 +371,15 @@ type Store interface {
 	// handled event. It returns ErrConflict for any other status.
 	Handle(ctx context.Context, id, note string) error
 	Recover(ctx context.Context) error
+	// ResumeOrphans readies the running tasks that a daemon left when it was
+	// killed, at the step they were in, and cancels the cancelling ones. A task
+	// whose step was cut more than limit times in a row is interrupted and holds
+	// its project. Call it instead of Recover, and only when no process of that
+	// daemon is left.
+	ResumeOrphans(ctx context.Context, limit int) error
+	// Requeue closes an attempt that ended only because the daemon was stopping
+	// and readies its task at the same step.
+	Requeue(ctx context.Context, id, attempt string, usage ...StepUsage) error
 	Resume(ctx context.Context) error
 	// Pause stops dispatch until Resume and records who paused and why. It is
 	// a no-op while the hub is already paused.

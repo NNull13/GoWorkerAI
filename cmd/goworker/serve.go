@@ -71,8 +71,9 @@ func serve(ctx context.Context, deps serveDeps) error {
 
 	// What a killed daemon left running spends quota and writes to workspaces.
 	processes := filepath.Join(dir, "processes")
-	if err := process.EndLeftovers(processes); err != nil {
-		log.Printf("end what the previous daemon left running: %v", err)
+	leftErr := process.EndLeftovers(processes)
+	if leftErr != nil {
+		log.Printf("end what the previous daemon left running: %v", leftErr)
 	}
 	ctx = process.WithRecords(ctx, processes)
 
@@ -105,6 +106,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	}
 	app = hub.New(hub.Deps{
 		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
+		Uncertain: leftErr != nil,
 	})
 	httpServer := &http.Server{
 		Handler:           api.NewHandler(app, db, operatorToken, api.WithShutdown(stop)),
