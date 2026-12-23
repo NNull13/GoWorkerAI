@@ -14,6 +14,8 @@ The app uses the default state directory: `GOWORKER_STATE_DIR` when set, otherwi
 
 At launch the app asks the daemon on `<state dir>/hub.sock` for its tasks. If nothing answers within one second, it starts `goworker --state-dir <dir> serve` in the background and waits up to 5 seconds for the socket. It looks for `goworker` next to the app executable first, then on `PATH`. The daemon keeps running when the app quits, and its output goes to `<state dir>/logs/daemon.log`.
 
+To use a daemon on another machine, see [A daemon on another machine](../docs/REMOTE.md). In a directory that holds a forwarded socket or a copied token and no database, the app never starts a daemon.
+
 If the daemon cannot be started, the window shows the error and the command to run by hand:
 
 ```sh

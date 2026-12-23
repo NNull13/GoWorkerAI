@@ -141,6 +141,7 @@ func TestOperatingTextsNameRealCommands(t *testing.T) {
 		{"docs/DOCKER.md", readDoc(t, "../../docs/DOCKER.md"), true, 5},
 		{"docs/EVALS.md", readDoc(t, "../../docs/EVALS.md"), true, 3},
 		{"docs/KUBERNETES.md", readDoc(t, "../../docs/KUBERNETES.md"), true, 5},
+		{"docs/REMOTE.md", readDoc(t, "../../docs/REMOTE.md"), true, 8},
 		{"docs/SECURITY.md", readDoc(t, "../../docs/SECURITY.md"), true, 5},
 		{"docs/STATE.md", readDoc(t, "../../docs/STATE.md"), true, 1},
 	} {

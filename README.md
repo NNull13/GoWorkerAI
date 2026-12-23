@@ -141,6 +141,7 @@ These are the exit codes of the built `goworker` binary.
 ## Where to read more
 
 - [docs/OPERATING.md](docs/OPERATING.md): drive a task from submission to delivery, with approvals, pauses, and brakes.
+- [docs/REMOTE.md](docs/REMOTE.md): run the daemon on another machine and use it through SSH.
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): manifest, profiles, teams, coordinator template, dispatch limits, delivery, budgets.
 - [docs/SECURITY.md](docs/SECURITY.md): tokens, what agents receive, and residual risk.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design, invariants, state machine.
