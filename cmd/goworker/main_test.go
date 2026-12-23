@@ -1248,7 +1248,7 @@ func TestEvalRejectsApproval(t *testing.T) {
 	d.publish(t, "none", "demo", "Fix it")
 	c := client.New(client.SocketPath(d.state))
 	defer c.CloseIdleConnections()
-	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t)}, &bytes.Buffer{})
+	err := eval.Run(t.Context(), evalDeps(c, d.state), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t)}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "approval") {
 		t.Fatalf("got %v", err)
 	}
@@ -1262,7 +1262,7 @@ func TestEvalRefusesWhileWorkIsUnfinished(t *testing.T) {
 	if _, err := c.SubmitTask(t.Context(), client.SubmitTaskRequest{Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":"pending"}`)}); err != nil {
 		t.Fatal(err)
 	}
-	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t)}, &bytes.Buffer{})
+	err := eval.Run(t.Context(), evalDeps(c, d.state), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t)}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "idle hub") {
 		t.Fatalf("got %v", err)
 	}
@@ -1285,7 +1285,7 @@ func TestEvalRunFake(t *testing.T) {
 	}
 	report := filepath.Join(t.TempDir(), "result.jsonl")
 	var out bytes.Buffer
-	err := eval.Run(t.Context(), c, d.state, manifestAdapters(), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t), "--out", report}, &out)
+	err := eval.Run(t.Context(), evalDeps(c, d.state), []string{"run", "demo", "--profile", "fake", "--cases", evalCases(t), "--out", report}, &out)
 	if err != nil {
 		t.Fatal(err)
 	}

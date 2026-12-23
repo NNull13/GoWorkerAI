@@ -13,6 +13,14 @@ import (
 // startDaemon serves a daemon on a short state path and returns a client.
 func startDaemon(t *testing.T) (context.Context, *client.Client) {
 	t.Helper()
+	c, _ := serveTestDaemon(t, func(*serveDeps) {})
+	return t.Context(), c
+}
+
+// serveTestDaemon serves a daemon with the dependencies that adjust leaves, on
+// a short state path, until the test ends.
+func serveTestDaemon(t *testing.T, adjust func(*serveDeps)) (c *client.Client, state string) {
+	t.Helper()
 	state, err := os.MkdirTemp("/tmp", "gws-")
 	if err != nil {
 		t.Fatal(err)
@@ -20,19 +28,21 @@ func startDaemon(t *testing.T) (context.Context, *client.Client) {
 	t.Cleanup(func() { os.RemoveAll(state) })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, daemonDeps(state)) }()
+	deps := daemonDeps(state)
+	adjust(&deps)
+	go func() { done <- serve(ctx, deps) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
 	})
-	c := client.New(client.SocketPath(state))
+	c = client.New(client.SocketPath(state))
 	t.Cleanup(c.CloseIdleConnections)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(client.SocketPath(state)); err == nil {
-			return ctx, c
+			return c, state
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("daemon did not start")

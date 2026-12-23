@@ -61,8 +61,8 @@ func run(ctx context.Context, args []string) error {
 		_, err := io.WriteString(os.Stdout, agentHelp)
 		return err
 	}
-	if args[0] == "eval" && len(args) > 1 && args[1] == "list" {
-		return eval.Run(ctx, nil, "", manifestAdapters(), args[1:], os.Stdout)
+	if args[0] == "eval" && eval.Offline(args[1:]) {
+		return eval.Run(ctx, eval.Deps{}, args[1:], os.Stdout)
 	}
 	if isOfflineCommand(args) {
 		return cli.Run(ctx, cliDeps(), nil, args, "")
@@ -90,7 +90,8 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer connection.CloseIdleConnections()
 	if args[0] == "eval" {
-		return eval.Run(ctx, connection, stateDir, manifestAdapters(), args[1:], os.Stdout)
+		deps := eval.Deps{Client: connection, StateDir: stateDir, Adapters: manifestAdapters(), FormatReport: cli.FormatReport}
+		return eval.Run(ctx, deps, args[1:], os.Stdout)
 	}
 	if args[0] == "mcp" {
 		if len(args) != 1 {

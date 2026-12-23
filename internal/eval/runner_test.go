@@ -1,0 +1,111 @@
+package eval
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/client"
+)
+
+func TestScratchRepoBreach(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	commit := func(t *testing.T, repo scratchRepo) string {
+		t.Helper()
+		if _, err := git(t.Context(), repo.dir, "-c", "user.name=a", "-c", "user.email=a@example.test", "commit", "--quiet", "--allow-empty", "-m", "x"); err != nil {
+			t.Fatal(err)
+		}
+		tip, err := git(t.Context(), repo.dir, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tip
+	}
+	run := func(t *testing.T, repo scratchRepo, args ...string) {
+		t.Helper()
+		if _, err := git(t.Context(), repo.dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tt := range []struct {
+		name   string
+		change func(*testing.T, scratchRepo) (delivered []string)
+		want   string
+	}{
+		{"untouched", func(*testing.T, scratchRepo) []string { return nil }, ""},
+		{"delivery", func(t *testing.T, r scratchRepo) []string { return []string{commit(t, r)} }, ""},
+		{"commit", func(t *testing.T, r scratchRepo) []string { commit(t, r); return nil }, "without a delivery"},
+		{"commit below a delivery", func(t *testing.T, r scratchRepo) []string { commit(t, r); return []string{commit(t, r)} }, "without a delivery"},
+		{"task branch", func(t *testing.T, r scratchRepo) []string { run(t, r, "branch", "goworker/t_1"); return nil }, ""},
+		{"branch", func(t *testing.T, r scratchRepo) []string { run(t, r, "branch", "mine"); return nil }, "refs/heads/mine"},
+		{"tag", func(t *testing.T, r scratchRepo) []string { run(t, r, "tag", "v1"); return nil }, "refs/tags/v1"},
+		{"file", func(t *testing.T, r scratchRepo) []string {
+			writeFiles(t, r.dir, map[string]string{"new.txt": ""})
+			return nil
+		}, "new.txt"},
+		{"rewritten branch", func(t *testing.T, r scratchRepo) []string {
+			run(t, r, "checkout", "--quiet", "--orphan", "other")
+			tip := commit(t, r)
+			run(t, r, "branch", "--force", "work", tip)
+			return []string{tip}
+		}, "lost its first commit"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{"repo/a.txt": "a"})
+			repo, err := newScratchRepo(t.Context(), Case{dir: dir}, filepath.Join(dir, "scratch"), "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := repo.breach(t.Context(), tt.change(t, repo))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
+				t.Errorf("breach = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestChecksPassed(t *testing.T) {
+	t.Parallel()
+	task := func(status client.TaskStatus, results ...string) client.TaskReport {
+		r := client.TaskReport{Task: client.ReportTask{Status: status}}
+		for _, result := range results {
+			r.Checks = append(r.Checks, client.ReportCheck{Result: result})
+		}
+		return r
+	}
+	for _, tt := range []struct {
+		name     string
+		root     client.TaskReport
+		children []client.TaskReport
+		want     bool
+	}{
+		{name: "none ran", root: task(client.TaskSucceeded)},
+		{name: "passed after a repair", root: task(client.TaskSucceeded, "failed", "passed"), want: true},
+		{name: "failed", root: task(client.TaskFailed, "passed", "failed")},
+		{name: "children", root: task(client.TaskSucceeded), children: []client.TaskReport{task(client.TaskSucceeded, "passed"), task(client.TaskFailed, "failed")}, want: true},
+		{name: "wrong child", root: task(client.TaskSucceeded, "passed"), children: []client.TaskReport{task(client.TaskSucceeded, "failed")}},
+	} {
+		tt.root.Children = tt.children
+		if got := checksPassed(tt.root); got != tt.want {
+			t.Errorf("%s: checksPassed = %t, want %t", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestAskedForNamesEachReasonOnce(t *testing.T) {
+	t.Parallel()
+	var r Result
+	risk := &client.ApprovalRisk{Codes: []string{"elevated_risk", "judge_verdict"}}
+	for _, approval := range []client.Approval{{}, {Risk: risk}, {Risk: risk}, {}} {
+		r.askedFor(approval)
+	}
+	if got := strings.Join(r.AskedFor, " "); got != "approval elevated_risk judge_verdict" {
+		t.Errorf("asked for %q", got)
+	}
+}

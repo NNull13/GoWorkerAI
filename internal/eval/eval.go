@@ -1,3 +1,5 @@
+// Package eval runs evaluation cases through a workflow of a running daemon,
+// scores the work with tests that the agents never see, and reports the runs.
 package eval
 
 import (
@@ -7,71 +9,27 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
-	"text/tabwriter"
+	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// Case defines one evaluation scenario loaded from disk.
-type Case struct {
-	Name    string `yaml:"name"`
-	Input   string `yaml:"workflow"`
-	Check   string `yaml:"check"`
-	Timeout string `yaml:"timeout"`
-	dir     string
-}
+const (
+	defaultCases = "evals/cases"
+	// defaultBranch is where a scratch repository starts when the workflow
+	// has no integrate rule, which names its own branch.
+	defaultBranch = "main"
+	maxRepeat     = 1000
+)
 
-type evalResult struct {
-	Case        string `json:"case"`
-	CheckPass   bool   `json:"check_pass"`
-	FixAttempts int    `json:"fix_attempts"`
-	TokensIn    *int64 `json:"tokens_in"`
-	TokensOut   *int64 `json:"tokens_out"`
-	Cost        *int64 `json:"cost_micro_usd"`
-	WallMS      int64  `json:"wall_time_ms"`
-}
-
-// Cases loads evaluation cases from dir.
-func Cases(dir string) ([]Case, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	var cases []Case
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		p := filepath.Join(dir, e.Name())
-		data, err := os.ReadFile(filepath.Join(p, "case.yaml"))
-		if err != nil {
-			return nil, err
-		}
-		var c Case
-		if err := yaml.Unmarshal(data, &c); err != nil {
-			return nil, err
-		}
-		if c.Name == "" || c.Input == "" || c.Check != "go test ./..." {
-			return nil, fmt.Errorf("invalid case %s", p)
-		}
-		if d, err := time.ParseDuration(c.Timeout); err != nil || d <= 0 {
-			return nil, fmt.Errorf("invalid timeout in %s", p)
-		}
-		c.dir = p
-		cases = append(cases, c)
-	}
-	return cases, nil
-}
+const usageLine = "usage: goworker eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]"
 
 type exitError struct {
 	code    int
@@ -83,323 +41,353 @@ func (e exitError) ExitCode() int { return e.code }
 
 func usage(message string) error { return exitError{code: 2, message: message} }
 
+// Deps are what the commands need from the program. list and report use none
+// of them.
+type Deps struct {
+	Client   *client.Client
+	StateDir string
+	Adapters manifest.Adapters
+	// FormatReport renders the full report of a task for a person.
+	FormatReport func(client.TaskReport) string
+}
+
+// Offline reports whether args, the arguments after "eval", need no daemon.
+func Offline(args []string) bool {
+	return len(args) > 0 && (args[0] == "list" || args[0] == "report")
+}
+
 // Run executes the eval subcommand.
-func Run(ctx context.Context, c *client.Client, state string, adapters manifest.Adapters, args []string, out io.Writer) (retErr error) {
+func Run(ctx context.Context, deps Deps, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return usage("usage: goworker eval list [--cases DIR] | run WORKFLOW --profile P [--cases DIR] [--out FILE]")
+		return usage(usageLine)
 	}
-	mode := args[0]
-	rest := args[1:]
-	workflow := ""
-	if mode == "run" {
-		if len(rest) == 0 {
-			return usage("eval run requires a workflow")
-		}
-		workflow = rest[0]
-		rest = rest[1:]
-	} else if mode != "list" {
-		return usage("unknown eval command")
+	switch args[0] {
+	case "list":
+		return list(args[1:], out)
+	case "run":
+		return evaluate(ctx, deps, args[1:], out)
+	case "report":
+		return reportCommand(args[1:], out)
 	}
-	flags := flag.NewFlagSet("eval", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	dir := flags.String("cases", "evals/cases", "case directory")
-	profile := flags.String("profile", "", "profile")
-	output := flags.String("out", "", "report")
-	if flags.Parse(rest) != nil || flags.NArg() != 0 || (mode == "run" && *profile == "") {
+	return usage("unknown eval command")
+}
+
+func list(args []string, out io.Writer) error {
+	flags := newFlags()
+	dir := flags.String("cases", defaultCases, "case directory")
+	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return usage("invalid eval arguments")
 	}
 	cases, err := Cases(*dir)
 	if err != nil {
 		return err
 	}
-	if mode == "list" {
-		for _, item := range cases {
-			fmt.Fprintln(out, item.Name)
-		}
-		return nil
+	for _, c := range cases {
+		fmt.Fprintln(out, c.Name)
 	}
-	// eval run republishes the active configuration with scratch projects, and a
-	// publish supersedes pending approvals: refuse while any work is unfinished.
+	return nil
+}
+
+func newFlags() *flag.FlagSet {
+	flags := flag.NewFlagSet("eval", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	return flags
+}
+
+// runOptions are the arguments of eval run.
+type runOptions struct {
+	workflow string
+	profile  string
+	input    string
+	label    string
+	out      string
+	repeat   int
+	timeout  time.Duration // replaces the one of every case when set
+	approve  bool
+	cases    []Case
+}
+
+func parseRun(args []string, stateDir string) (runOptions, error) {
+	var opts runOptions
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return opts, usage("eval run requires a workflow")
+	}
+	opts.workflow = args[0]
+	flags := newFlags()
+	dir := flags.String("cases", defaultCases, "case directory")
+	only := flags.String("only", "", "cases to run, separated by commas")
+	flags.StringVar(&opts.profile, "profile", "", "profile of every agent step")
+	flags.StringVar(&opts.input, "input", "", "workflow input that receives the task text")
+	flags.StringVar(&opts.label, "label", "", "name of the setup in the report")
+	flags.StringVar(&opts.out, "out", filepath.Join(stateDir, "evals", "results.jsonl"), "results file")
+	flags.IntVar(&opts.repeat, "repeat", 1, "runs of each case")
+	flags.DurationVar(&opts.timeout, "timeout", 0, "timeout of each run")
+	flags.BoolVar(&opts.approve, "approve", false, "accept the work when a person is asked to")
+	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || opts.out == "" || opts.repeat < 1 || opts.repeat > maxRepeat || opts.timeout < 0 {
+		return opts, usage("invalid eval arguments")
+	}
+	cases, err := Cases(*dir)
+	if err != nil {
+		return opts, err
+	}
+	if *only != "" {
+		names := strings.Split(*only, ",")
+		for _, name := range names {
+			if !slices.ContainsFunc(cases, func(c Case) bool { return c.Name == name }) {
+				return opts, usage("unknown case: " + name)
+			}
+		}
+		cases = slices.DeleteFunc(cases, func(c Case) bool { return !slices.Contains(names, c.Name) })
+	}
+	if len(cases) == 0 {
+		return opts, usage("no cases in " + *dir)
+	}
+	opts.cases = cases
+	if opts.label == "" {
+		opts.label = opts.workflow
+		if opts.profile != "" {
+			opts.label += " with " + opts.profile
+		}
+	}
+	return opts, nil
+}
+
+// checkWorkflow refuses a workflow that cannot be evaluated with opts.
+func (opts runOptions) checkWorkflow(catalog workflows.Catalog) error {
+	flow, ok := catalog.Workflows[opts.workflow]
+	if !ok {
+		return usage("unknown workflow: " + opts.workflow)
+	}
+	if _, ok := catalog.Profiles[opts.profile]; opts.profile != "" && !ok {
+		return usage("unknown profile: " + opts.profile)
+	}
+	has := func(kind workflows.StepKind) bool {
+		return slices.ContainsFunc(flow.Steps, func(s workflows.Step) bool { return s.Kind == kind })
+	}
+	for _, c := range opts.cases {
+		if has(workflows.StepApproval) && !opts.approve && c.Expect == ExpectDeliver {
+			return usage("eval workflow must not contain an approval step unless --approve accepts the work in place of a person")
+		}
+		if !c.hidden && c.Expect != ExpectStop && !has(workflows.StepCheck) {
+			return usage("eval workflow must contain a check step, because case " + c.Name + " has no hidden tests")
+		}
+		name := opts.inputOf(c)
+		if !slices.ContainsFunc(flow.Inputs, func(in workflows.Input) bool { return in.Name == name }) {
+			return usage(fmt.Sprintf("workflow %s has no input %s; name the one that receives the task text with --input", opts.workflow, name))
+		}
+	}
+	return nil
+}
+
+func (opts runOptions) inputOf(c Case) string {
+	if opts.input != "" {
+		return opts.input
+	}
+	return c.Input
+}
+
+// evaluate runs every case and appends one result per run to the results file.
+func evaluate(ctx context.Context, deps Deps, args []string, out io.Writer) (retErr error) {
+	opts, err := parseRun(args, deps.StateDir)
+	if err != nil {
+		return err
+	}
+	c := deps.Client
+	// Publishing the scratch projects supersedes pending approvals: refuse
+	// while any work is unfinished.
 	if err := evalRequireIdle(ctx, c); err != nil {
 		return err
 	}
-	rev, err := c.GetConfig(ctx)
+	original, err := c.GetConfig(ctx)
 	if err != nil {
 		return err
 	}
-	catalog, err := manifest.Parse(rev.Data, adapters)
+	catalog, err := manifest.Parse(original.Data, deps.Adapters)
 	if err != nil {
 		return err
 	}
-	w, ok := catalog.Workflows[workflow]
-	if !ok {
-		return usage("unknown workflow: " + workflow)
-	}
-	if _, ok = catalog.Profiles[*profile]; !ok {
-		return usage("unknown profile: " + *profile)
-	}
-	hasCheck := false
-	for _, s := range w.Steps {
-		if s.Kind == workflows.StepApproval {
-			return usage("eval workflow must not contain an approval step")
-		}
-		if s.Kind == workflows.StepCheck {
-			hasCheck = true
-		}
-	}
-	if !hasCheck {
-		return usage("eval workflow must contain a check step")
-	}
-	var config struct {
-		APIVersion  string                       `json:"apiVersion"`
-		Language    string                       `json:"language,omitempty"`
-		Executables map[string]string            `json:"executables,omitempty"`
-		Tools       json.RawMessage              `json:"tools,omitempty"`
-		Projects    map[string]manifest.Project  `json:"projects"`
-		Profiles    map[string]manifest.Profile  `json:"profiles"`
-		Workflows   map[string]manifest.Workflow `json:"workflows"`
-		Approvals   manifest.Approvals           `json:"approvals"`
-	}
-	if err := json.Unmarshal(rev.Data, &config); err != nil {
+	if err := opts.checkWorkflow(catalog); err != nil {
 		return err
 	}
-	if *output == "" {
-		*output = filepath.Join(state, "evals", "results.jsonl")
-	}
-	if err := os.MkdirAll(filepath.Dir(*output), 0700); err != nil {
+	versions, err := providerVersions(ctx, c)
+	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(*output, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	results, err := openResults(opts.out)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if closeErr := f.Close(); closeErr != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("close eval results: %w", closeErr))
+		if err := results.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close eval results: %w", err))
 		}
 	}()
-	if err := f.Chmod(0600); err != nil {
-		return err
-	}
-	scratchRoot := filepath.Join(state, "evals")
-	if err := os.MkdirAll(scratchRoot, 0700); err != nil {
+	scratchRoot := filepath.Join(deps.StateDir, "evals")
+	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 		return err
 	}
 	scratch, err := os.MkdirTemp(scratchRoot, "run-")
 	if err != nil {
 		return err
 	}
-	cleanup := true
+	// Removes scratch unless it holds a run kept for inspection.
+	defer os.Remove(scratch)
+
+	branch := defaultBranch
+	if rule := workflows.EffectiveRails(catalog, "", opts.workflow).Git.Integrate; rule != nil {
+		branch = rule.Into[0]
+	}
+	redact := newRedactor(deps.StateDir)
+	run := &runner{
+		client: c, workflow: opts.workflow, approve: opts.approve, branch: branch, versions: versions, redact: redact,
+		saveReport: func(r Result, report client.TaskReport) (string, error) {
+			return saveTaskReport(opts.out, r, redact(deps.FormatReport(report)))
+		},
+	}
+	current := original.ID
 	defer func() {
-		if cleanup {
-			_ = os.RemoveAll(scratch)
-		}
-	}()
-	current := rev.ID
-	defer func() {
-		if current == rev.ID {
+		if current == original.ID {
 			return
 		}
-		_, err := c.PublishConfig(context.WithoutCancel(ctx), client.PublishConfigRequest{Expected: current, Config: rev.Data, Confirm: true})
+		_, err := c.PublishConfig(context.WithoutCancel(ctx), client.PublishConfigRequest{Expected: current, Config: original.Data, Confirm: true})
 		if err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("restore original configuration: %w", err))
 		}
 	}()
-	table := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(table, "CASE\tPASS\tFIXES\tTOKENS IN\tTOKENS OUT\tCOST MICRO USD\tWALL MS")
-	var results []evalResult
-	for i, item := range cases {
-		repo := filepath.Join(scratch, fmt.Sprintf("case-%d", i))
-		if err := copyEvalRepo(filepath.Join(item.dir, "repo"), repo); err != nil {
-			return err
-		}
-		for _, argv := range [][]string{{"init", "--quiet"}, {"add", "."}, {"-c", "user.name=GoWorker Eval", "-c", "user.email=eval@goworker.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial case"}} {
-			cmd := exec.CommandContext(ctx, "git", argv...)
-			cmd.Dir = repo
-			if b, e := cmd.CombinedOutput(); e != nil {
-				return fmt.Errorf("git %v: %w: %s", argv, e, b)
-			}
-		}
-		project := fmt.Sprintf("eval-%d", i)
-		config.Projects[project] = manifest.Project{Root: repo, Check: manifest.Command{Argv: []string{"go", "test", "./..."}, Timeout: item.Timeout}}
-		wf := config.Workflows[workflow]
-		wf.Projects = append(wf.Projects, project)
-		for j := range wf.Steps {
-			if wf.Steps[j].Type == "agent" {
-				wf.Steps[j].Profile = *profile
-			}
-		}
-		config.Workflows[workflow] = wf
-		data, err := json.Marshal(config)
-		if err != nil {
-			return err
-		}
-		published, err := c.PublishConfig(ctx, client.PublishConfigRequest{Expected: current, Config: data, Confirm: true})
-		if err != nil {
-			return err
-		}
-		current = published.ID
-		issue, err := os.ReadFile(filepath.Join(item.dir, "task.md"))
-		if err != nil {
-			return err
-		}
-		inputs, _ := json.Marshal(map[string]string{item.Input: string(issue)})
-		start := time.Now()
-		task, err := c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: workflow, Project: project, Inputs: inputs})
-		if err != nil {
-			return err
-		}
-		deadline, _ := time.ParseDuration(item.Timeout)
-		caseCtx, cancel := context.WithTimeout(ctx, deadline)
-		for {
-			task, err = c.GetTask(caseCtx, task.ID)
+	build, machine := readBuild(), readMachine()
+	table := newProgress(out, opts.cases)
+	var kept []string // scratch repositories of the runs that did not finish
+	index := 0
+	for repeat := 1; repeat <= opts.repeat; repeat++ {
+		for _, item := range opts.cases {
+			name := "eval-" + strconv.Itoa(index)
+			index++
+			repo, err := newScratchRepo(ctx, item, filepath.Join(scratch, name), branch)
 			if err != nil {
-				break
+				return err
 			}
-			if task.Status == client.TaskSucceeded || task.Status == client.TaskFailed || task.Status == client.TaskCancelled || task.Status == client.TaskInterrupted || task.Status == client.TaskRejected || task.Status == client.TaskAwaitingApproval {
-				break
+			timeout := item.timeout
+			if opts.timeout > 0 {
+				timeout = opts.timeout
 			}
-			select {
-			case <-caseCtx.Done():
-				err = caseCtx.Err()
-			case <-time.After(100 * time.Millisecond):
+			project := manifest.Project{Root: repo.dir, Check: manifest.Command{Argv: item.CheckArgv(), Timeout: timeout.String()}}
+			if item.MaxParallel > 0 {
+				project.MaxParallel = &item.MaxParallel
 			}
+			config, err := scratchConfig(original.Data, name, project, opts.workflow, opts.profile)
 			if err != nil {
-				break
+				return err
 			}
-		}
-		cancel()
-		if err != nil {
-			cleanup = false
-			_, _ = c.CancelTask(context.WithoutCancel(ctx), task.ID)
-			return fmt.Errorf("case %s: %w; scratch retained at %s", item.Name, err, scratch)
-		}
-		if task.Status == client.TaskInterrupted {
-			cleanup = false
-			return fmt.Errorf("case %s interrupted; scratch retained at %s", item.Name, scratch)
-		}
-		if task.Status == client.TaskAwaitingApproval {
-			cleanup = false
-			return fmt.Errorf("case %s unexpectedly awaits approval", item.Name)
-		}
-		events, err := c.TaskEvents(ctx, task.ID)
-		if err != nil {
-			return err
-		}
-		r := evalResult{Case: item.Name, WallMS: time.Since(start).Milliseconds()}
-		for _, ev := range events {
-			if ev.Kind == "fix_attempt_started" {
-				r.FixAttempts++
+			published, err := c.PublishConfig(ctx, client.PublishConfigRequest{Expected: current, Config: config, Confirm: true})
+			if err != nil {
+				return err
 			}
-			if ev.Kind == "step_completed" && ev.Step >= 0 && ev.Step < len(w.Steps) && w.Steps[ev.Step].Kind == workflows.StepCheck {
-				r.CheckPass = true
+			current = published.ID
+			text, err := os.ReadFile(filepath.Join(item.dir, "task.md"))
+			if err != nil {
+				return err
 			}
-			if ev.Kind == "check_failed" {
-				r.CheckPass = false
+			inputs, err := json.Marshal(map[string]string{opts.inputOf(item): string(text)})
+			if err != nil {
+				return err
 			}
-		}
-		usageReport, err := c.Usage(ctx, 2)
-		if err != nil {
-			return err
-		}
-		var unknownIn, unknownOut, unknownCost bool
-		for _, a := range usageReport.Attempts {
-			if a.TaskID != task.ID {
+			r := Result{
+				Case: item.Name, Repeat: repeat, Expect: item.Expect, Label: opts.label, Workflow: opts.workflow, Profile: opts.profile,
+				Models: []ModelUsed{}, Build: build, Machine: machine,
+			}
+			if err := run.run(ctx, item, repo, name, inputs, timeout, &r); err != nil {
+				return fmt.Errorf("case %s: %w; scratch retained at %s", item.Name, err, repo.dir)
+			}
+			if err := json.NewEncoder(results).Encode(r); err != nil {
+				return err
+			}
+			table.add(r)
+			if r.Outcome == OutcomeUnfinished {
+				kept = append(kept, repo.dir)
 				continue
 			}
-			unknownIn = unknownIn || a.TokensIn == nil
-			unknownOut = unknownOut || a.TokensOut == nil
-			unknownCost = unknownCost || a.CostMicroUSD == nil
-			r.TokensIn = addEval(r.TokensIn, a.TokensIn)
-			r.TokensOut = addEval(r.TokensOut, a.TokensOut)
-			r.Cost = addEval(r.Cost, a.CostMicroUSD)
-		}
-		if unknownIn {
-			r.TokensIn = nil
-		}
-		if unknownOut {
-			r.TokensOut = nil
-		}
-		if unknownCost {
-			r.Cost = nil
-		}
-		if err := json.NewEncoder(f).Encode(r); err != nil {
-			return err
-		}
-		results = append(results, r)
-		fmt.Fprintf(table, "%s\t%t\t%d\t%s\t%s\t%s\t%d\n", r.Case, r.CheckPass, r.FixAttempts, evalNumber(r.TokensIn), evalNumber(r.TokensOut), evalNumber(r.Cost), r.WallMS)
-	}
-	var total evalResult
-	passed := 0
-	for _, r := range results {
-		if r.CheckPass {
-			passed++
-		}
-		total.FixAttempts += r.FixAttempts
-		total.WallMS += r.WallMS
-		total.TokensIn = addEval(total.TokensIn, r.TokensIn)
-		total.TokensOut = addEval(total.TokensOut, r.TokensOut)
-		total.Cost = addEval(total.Cost, r.Cost)
-	}
-	for _, r := range results {
-		if r.TokensIn == nil {
-			total.TokensIn = nil
-		}
-		if r.TokensOut == nil {
-			total.TokensOut = nil
-		}
-		if r.Cost == nil {
-			total.Cost = nil
+			// A later run must not find the work of this one.
+			if err := os.RemoveAll(repo.dir); err != nil {
+				return err
+			}
 		}
 	}
-	fmt.Fprintf(table, "TOTAL\t%d/%d\t%d\t%s\t%s\t%s\t%d\n", passed, len(results), total.FixAttempts, evalNumber(total.TokensIn), evalNumber(total.TokensOut), evalNumber(total.Cost), total.WallMS)
-	return table.Flush()
+	table.total()
+	if len(kept) > 0 {
+		return fmt.Errorf("%d of %d runs did not finish; scratch retained at %s", len(kept), index, strings.Join(kept, ", "))
+	}
+	return nil
 }
 
-func addEval(a, b *int64) *int64 {
-	if b == nil {
-		return a
+func providerVersions(ctx context.Context, c *client.Client) (map[string]string, error) {
+	report, err := c.Providers(ctx, false)
+	if err != nil {
+		return nil, err
 	}
-	if a == nil {
-		v := *b
-		return &v
+	versions := make(map[string]string)
+	for _, p := range report.Providers {
+		if p.Version != nil {
+			versions[p.ID] = *p.Version
+		}
 	}
-	*a += *b
-	return a
+	return versions, nil
 }
 
-func evalNumber(n *int64) string {
-	if n == nil {
-		return "null"
+func openResults(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
 	}
-	return strconv.FormatInt(*n, 10)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
 }
 
-// CopyRepo copies a case's fixture repository into dst.
-func CopyRepo(c Case, dst string) error { return copyEvalRepo(filepath.Join(c.dir, "repo"), dst) }
+// saveTaskReport writes the full report of a task next to the results file and
+// returns its path relative to it.
+func saveTaskReport(results string, r Result, text string) (string, error) {
+	dir := strings.TrimSuffix(filepath.Base(results), filepath.Ext(results)) + "-tasks"
+	if err := os.MkdirAll(filepath.Join(filepath.Dir(results), dir), 0o700); err != nil {
+		return "", err
+	}
+	// Start times keep the runs of separate invocations apart.
+	name := fmt.Sprintf("%s-%s-%s.txt", fileName(r.Case), r.Task, r.StartedAt.Format("20060102T150405"))
+	rel := filepath.Join(dir, name)
+	return filepath.ToSlash(rel), os.WriteFile(filepath.Join(filepath.Dir(results), rel), []byte(text), 0o600)
+}
 
-func copyEvalRepo(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+// fileName replaces what a file name or a link should not hold.
+func fileName(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
 		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
+		return '-'
+	}, s)
+}
+
+// newRedactor returns a function that replaces the paths of this machine, so
+// results can be shared: the state directory and the user's home.
+func newRedactor(stateDir string) func(string) string {
+	var pairs []string
+	add := func(path, name string) {
+		if path == "" || path == string(filepath.Separator) {
+			return
 		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0700)
+		if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+			pairs = append(pairs, resolved, name)
 		}
-		if !d.Type().IsRegular() {
-			return fmt.Errorf("unsupported case file %s", path)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0600)
-	})
+		pairs = append(pairs, path, name)
+	}
+	add(stateDir, "STATE_DIR")
+	if home, err := os.UserHomeDir(); err == nil {
+		add(home, "~")
+	}
+	return strings.NewReplacer(pairs...).Replace
 }
 
 // evalRequireIdle refuses to run when a task is unfinished, so swapping the

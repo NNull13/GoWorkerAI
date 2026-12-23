@@ -50,7 +50,7 @@ var commandUsage = map[string]string{
 	"token":           usagePrefix + "token create NAME [--expires DURATION] | list | revoke NAME",
 	"whoami":          usagePrefix + "whoami",
 	"mcp":             usagePrefix + "[--state-dir DIR] mcp",
-	"eval":            usagePrefix + "eval list [--cases DIR] | run WORKFLOW --profile P [--cases DIR] [--out FILE]",
+	"eval":            usagePrefix + "eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]",
 	"agent":           usagePrefix + "agent help|tools|describe TOOL|call TOOL --json JSON|note TEXT",
 	"help":            usagePrefix + "help --agent",
 }

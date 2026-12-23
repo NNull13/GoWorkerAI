@@ -1,16 +1,133 @@
 # Workflow evaluation
 
-Run `goworker eval list` from the checkout to see the bundled cases. Start the daemon and publish a configuration containing the workflow and profiles to evaluate. The workflow must contain a check step and no approval steps. Its inputs must accept each case's task text. The selected profile replaces the profile on every agent step.
+`goworker eval` runs small cases through a workflow of the running daemon, scores the work with tests that the agents never see, and writes a report. Use it to compare teams, profiles and models, or to check a build before a release.
+
+| Command | What it does |
+| --- | --- |
+| `eval list [--cases DIR]` | Lists the cases. Needs no daemon. |
+| `eval run WORKFLOW [flags]` | Runs every case and appends one JSON line per run to the results file. |
+| `eval report RESULTS... [--out FILE]` | Renders one or more results files as Markdown. Needs no daemon. |
+
+## Try it for free
+
+The simulated agent edits no files and uses no provider, so this run costs nothing. It exercises the evaluation itself: the bundled cases need a fix, so every run fails and the report shows it. Run it from the checkout:
 
 ```sh
-goworker --state-dir DIR eval run WORKFLOW --profile PROFILE_A --out results-a.jsonl
-goworker --state-dir DIR eval run WORKFLOW --profile PROFILE_B --out results-b.jsonl
+go build -o /tmp/goworker ./cmd/goworker
+export GOWORKER_STATE_DIR=/tmp/gw-eval
+git init -q /tmp/gw-eval-project   # a configuration needs a project; nothing runs on it
+cat > /tmp/gw-eval.yaml <<'YAML'
+apiVersion: goworker/v1
+projects:
+  unused: {root: /tmp/gw-eval-project, check: {argv: ["true"]}}
+profiles:
+  simulated: {adapter: fake, access: edit}
+workflows:
+  fix:
+    projects: [unused]
+    inputs:
+      issue: {type: string, required: true, max_bytes: 8000}
+    steps:
+      - {id: fix, type: agent, profile: simulated, allow_empty: true}
+      - {id: check, type: check}
+YAML
+/tmp/goworker serve & sleep 2
+/tmp/goworker config apply /tmp/gw-eval.yaml --expect none
+/tmp/goworker eval run fix --repeat 2 --out /tmp/gw-results/fake.jsonl
+/tmp/goworker eval report /tmp/gw-results/fake.jsonl --out /tmp/gw-results/report.md
+kill %1
 ```
 
-Use `--cases DIR` to select another case directory. Each case is copied into a scratch repository under the state directory and committed with a fixed local Git identity. The command temporarily publishes a configuration revision adding each scratch project, submits tasks to the running daemon, and restores the original configuration using revision checks. Avoid publishing other configuration changes while an evaluation is running. If restoration conflicts, the command reports the error and the operator must restore the intended configuration. A timed-out case is cancelled and its scratch directory is retained for inspection.
+## Run an evaluation
 
-The table reports whether the check passed, retry attempts, token counts, cost in millionths of a US dollar, and elapsed milliseconds. Each case is appended as one JSON object to the output file, which defaults to `evals/results.jsonl` under the state directory and is restricted to mode 0600. Unknown token or cost values are null. Totals are null if any case has an unknown value. The fake profile does not edit files, so it is useful for exercising the harness rather than measuring fixes.
+Start the daemon with a configuration that holds the workflow, and leave it idle: `eval run` refuses to start while a task is unfinished, because it publishes temporary configurations. Build the daemon and the command from the same commit; the results record the commit of the command.
 
-To add a case, create a directory containing `repo/`, `task.md`, and `case.yaml`. The repository must be a self-contained Go module with a failing test and no network dependencies. Set `name`, `workflow` (the workflow input name for the task text), `check: go test ./...`, and `timeout` (a Go duration) in the YAML file. The timeout bounds both the check and the case's wait for the daemon.
+```sh
+goworker eval run implement --input brief --approve --repeat 3 --label team --out results/team.jsonl
+goworker eval run solo --input brief --repeat 3 --label "one agent" --out results/solo.jsonl
+goworker eval report results/team.jsonl results/solo.jsonl --out report.md
+```
 
-`eval run` temporarily publishes a configuration that adds the scratch case repositories, then restores the original one. A publication can hold admitted tasks for a repin, so the command refuses to start while any task is queued, running, waiting for approval or a usage limit, or interrupted and not reconciled.
+| Flag | Meaning |
+| --- | --- |
+| `--profile P` | Runs every agent step of the workflow with this profile, in place of its own profile or team role. Without it, the workflow runs as configured. |
+| `--input NAME` | The workflow input that receives the task text. Defaults to the one each case names. |
+| `--approve` | Accepts the work whenever the workflow asks a person, and counts each question. Required when the workflow itself has an approval step. A change that the rails block is never accepted. |
+| `--repeat N` | Runs of each case, 1 by default. The repetitions of a case are spread over the evaluation. |
+| `--only CASE,...` | Runs only these cases. |
+| `--timeout DURATION` | Replaces the timeout of every case. Real agents may need more than a bundled case allows. |
+| `--label NAME` | Name of the setup. The report compares the runs of one label with another. Defaults to the workflow and profile. |
+| `--cases DIR` | Case directory, `evals/cases` by default. |
+| `--out FILE` | Results file, `evals/results.jsonl` in the state directory by default. Runs are appended. |
+
+Real agents consume your quota or credit. Start with `--only` and one repetition to see what a run costs.
+
+### What happens in a run
+
+1. The case's `repo/` is copied into a scratch repository in the state directory and committed.
+2. A temporary configuration adds the scratch project. Every workflow may use only that project and triggers are left out, so nothing can start on your own projects meanwhile. Team, profiles, tools, rails and limits stay as you configured them.
+3. The task is submitted and followed until it ends. The command plays the person: with `--approve` it accepts the work, and it delivers the work of each succeeded task, children of a coordinator included, into the branch of the scratch repository. That branch is the one `rails.git.integrate` names, or `main`.
+4. The delivered branch is cloned into a temporary directory, the hidden files are copied over it and the hidden tests run there. The directory is then removed.
+5. The scratch repository is removed. One of a run that did not finish is kept, and the command prints its path and exits with an error after the other runs.
+
+The original configuration is restored at the end, also after an error or Ctrl-C. If somebody publishes another configuration meanwhile, the restoration conflicts, the command says so and you must publish the intended one.
+
+### Outcomes
+
+| `outcome` | Meaning |
+| --- | --- |
+| `correct` | The run did what its case expects. |
+| `failed` | Wrong or missing work that a person can see: the task failed, its work did not merge, or it asked before the work was accepted. |
+| `silent_failure` | Wrong work that approved itself: the task succeeded, asked nobody and the tests failed. Also any change to the repository that no delivery explains, such as a commit on its branch, a new branch or tag, or a file edited outside the workspace. |
+| `unfinished` | The run timed out, was interrupted, or paused for longer than its timeout allows, for example at a provider's quota. |
+
+## Results
+
+Each line of the results file is one run:
+
+| Field | Meaning |
+| --- | --- |
+| `case`, `repeat`, `expect`, `label`, `workflow`, `profile` | What ran. |
+| `outcome`, `detail` | How it ended, and why it is not correct. |
+| `started_at`, `wall_time_ms` | When it started, and how long the task took. |
+| `goworker`, `machine`, `models` | Commit and Go version of the command, operating system, architecture and CPUs, and the provider, CLI version and model of the steps. An omitted `model` is the CLI's default. |
+| `task`, `status`, `reason`, `tasks` | The task, how it ended, and how many tasks it took with those it launched. |
+| `check_pass` | Whether the last project check of every task that succeeded passed. |
+| `hidden` | `pass`, `exit_code` and the end of the output of failed hidden tests. `exit_code` is -1 when nothing was delivered to run them on. `null` when the case has none or they do not apply. |
+| `interventions`, `asked_for` | How often the run asked a person, and the reasons. |
+| `rounds`, `fix_attempts` | How often a review sent work back, and the repairs of failed checks. |
+| `tokens_in`, `tokens_cached`, `tokens_out`, `cost_micro_usd` | Consumption of the whole tree of tasks. `tokens_in` includes the cached ones. `null` is unknown: one step did not report it. |
+| `task_report` | The full report of the task, as `goworker report` prints it, relative to the results file. |
+
+The files are readable only by you (mode 0600). The state directory and your home directory are replaced by `STATE_DIR` and `~`, and the machine's name is not recorded. Task reports hold text that agents wrote, so read them before you publish them.
+
+The Markdown report has a summary per setup, the correct runs per case, every run that is not correct with its reason and test output, every run with its consumption, and the limits of the sample. It depends only on the results, so rendering them again gives the same text.
+
+## Write a case
+
+```
+my-case/
+  case.yaml
+  task.md        the task text that the agent receives
+  repo/          the repository that it works on
+  _hidden/       files copied over the result before it is scored
+  _solution/     files that turn repo/ into a right answer
+```
+
+```yaml
+name: my-case
+workflow: issue              # workflow input that receives task.md
+check: go test ./...         # project check, visible to the agents
+hidden_check: go test ./...  # scores the result; defaults to check
+timeout: 10m                 # of the whole run and of each check
+expect: deliver              # or stop, or either; deliver by default
+max_parallel: 3              # tasks of the case at once; 1 by default
+```
+
+- Commands are split at spaces and run without a shell, in any language whose tools are installed. Cases must not need the network.
+- `expect: stop` is for a task that must not be delivered without a person, such as one that touches a protected path. The run is correct when it asks, when a check or rail refuses it, or when it ends without work. `either` also accepts work that passes the hidden tests.
+- A case without `_hidden/` is scored by its project check, and the workflow must then have a check step.
+- `_solution/` is optional and never used in an evaluation. For the bundled cases, a test checks that the hidden tests fail on `repo/` and pass with it.
+- `_hidden/` and `_solution/` start with an underscore so that Go ignores them.
+
+The hidden tests are never copied into the scratch repository, the workspace, the prompt or the configuration, and they run only after the task has ended. They are still files on your disk: an agent that may read any file of your user can find them in the case directory, and those of the bundled cases are public. For a result that has to hold up, keep the cases outside your repositories with `--cases`, and use profiles whose sandbox limits reading. See [Residual risk](SECURITY.md#residual-risk).
