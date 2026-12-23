@@ -812,12 +812,12 @@ Use `--template coordinator` to generate a role-based team for Codex and Claude 
 
 | Workflow | Input | Steps |
 | --- | --- | --- |
-| `implement` | `brief` | Implementer, project check, reviewer on a different provider, human approval. Change requests go back to the implementer. |
-| `frontend` | `brief` | Frontend implementer, reviewer, human approval. |
+| `implement` | `brief` | Implementer, project check, reviewer on a different provider, approval. A `changes` verdict sends the work back to the implementer up to twice. The reviewer [judges](#risk-based-approval) the approval: with an `approve` verdict, a passing check and no elevated risk it is approved without a person, as in the desktop starter team. Change requests go back to the implementer. |
+| `frontend` | `brief` | Frontend implementer, reviewer, approval, with the same rework and judge as `implement`. It has no check step, so a person always decides. |
 | `simple` | `brief` | Helper, project check. |
 | `design` | `brief` | Read-only design report. |
 | `review` | `diff` | Read-only review of the supplied diff. |
-| `coordinate` | `brief` | Read-only coordinator that can queue up to five `implement` or `frontend` child tasks in the same project. |
+| `coordinate` | `brief` | Read-only coordinator that queues up to five `implement` or `frontend` child tasks in the same project, passing `base_task` when one builds on another, and [wakes](#coordinator-wakes) as they finish until it returns `next: done`. It holds no slot while it waits. |
 
 Both templates pass `goworker config validate`. The coordinator template starts with one dispatch slot and one project reservation. Validation reports the [team sizing warnings](#role-steps-and-member-queues) for these limits.
 

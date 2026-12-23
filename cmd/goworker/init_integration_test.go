@@ -92,6 +92,26 @@ func TestInitCoordinatorTemplate(t *testing.T) {
 	if !reviewer.CrossProvider || approval.Revise != "implement" {
 		t.Errorf("implement review cross_provider = %t, approval revise = %q", reviewer.CrossProvider, approval.Revise)
 	}
+
+	// Like the desktop starter team, a reviewer sends work back and its
+	// verdict judges the approval.
+	for name, author := range map[string]string{"implement": "implement", "frontend": "frontend"} {
+		workflow := catalog.Workflows[name]
+		review, _, _ := workflow.Step("review")
+		approve, _, _ := workflow.Step("approve")
+		if review.Rework == nil || review.Rework.Step != author || review.Rework.Field != workflows.FieldVerdict {
+			t.Errorf("%s: review rework = %+v, want verdict back to %s", name, review.Rework, author)
+		}
+		if approve.Judge != "review" || approve.Revise != author {
+			t.Errorf("%s: approval judge = %q, revise = %q", name, approve.Judge, approve.Revise)
+		}
+	}
+	// The coordinator waits for its children in turns instead of ending
+	// once it has launched them.
+	coordinate, _, _ := catalog.Workflows["coordinate"].Step("coordinate")
+	if coordinate.Wake == nil || !coordinate.Wake.Wakes(workflows.MailboxChildFinished) || !coordinate.Wake.Wakes(workflows.MailboxChildFailed) {
+		t.Errorf("coordinate wake = %+v", coordinate.Wake)
+	}
 }
 
 func TestInitBasicTemplateAndInvalidSelection(t *testing.T) {

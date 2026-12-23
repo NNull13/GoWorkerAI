@@ -61,8 +61,20 @@ workflows:
     steps:
       - {id: implement, type: agent, role: Implementer, prompt: "Implement the brief with the smallest correct change. Summarize the changed files and behavior for the reviewer."}
       - {id: check, type: check}
-      - {id: review, type: agent, role: Reviewer, cross_provider: true, from: [implement, check], prompt: "Review the changed files and check results. Report findings with file references."}
-      - {id: approve, type: approval, of: [implement, check, review], revise: implement}
+      - id: review
+        type: agent
+        role: Reviewer
+        cross_provider: true
+        from: [implement, check]
+        prompt: "Review the changed files and check results. Do not edit files. Set verdict to changes only for problems that must be fixed, and list them in findings with file references. Set needs_human to true when a person should decide, and say why in risk_reasons."
+        output:
+          fields:
+            - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+            - {name: findings, type: string, max_bytes: 4000}
+            - {name: needs_human, type: boolean}
+            - {name: risk_reasons, type: string, max_bytes: 1000}
+        rework: {step: implement, when: {field: verdict, equals: changes}, max_rounds: 2}
+      - {id: approve, type: approval, of: [implement, check, review], revise: implement, judge: review}
 
   frontend:
     projects: [{{.Project}}]
@@ -70,8 +82,19 @@ workflows:
       brief: {type: string, required: true, max_bytes: 8000}
     steps:
       - {id: frontend, type: agent, role: Frontend, prompt: "Implement the frontend changes in the brief. Summarize the changed files and behavior for the reviewer."}
-      - {id: review, type: agent, role: Reviewer, from: [frontend], prompt: "Review the changed files for usability, accessibility, and regressions. Report findings with file references."}
-      - {id: approve, type: approval, of: [frontend, review]}
+      - id: review
+        type: agent
+        role: Reviewer
+        from: [frontend]
+        prompt: "Review the changed files for usability, accessibility, and regressions. Do not edit files. Set verdict to changes only for problems that must be fixed, and list them in findings with file references. Set needs_human to true when a person should decide, and say why in risk_reasons."
+        output:
+          fields:
+            - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+            - {name: findings, type: string, max_bytes: 4000}
+            - {name: needs_human, type: boolean}
+            - {name: risk_reasons, type: string, max_bytes: 1000}
+        rework: {step: frontend, when: {field: verdict, equals: changes}, max_rounds: 2}
+      - {id: approve, type: approval, of: [frontend, review], revise: frontend, judge: review}
 
   simple:
     projects: [{{.Project}}]
@@ -104,9 +127,17 @@ workflows:
         type: agent
         role: Coordinator
         prompt: |
-          Break the brief into concrete changes. Use implement for general changes and frontend for UI changes.
-          Submit up to five child tasks with task.submit. Give each child a self-contained brief, for example:
+          Reach the brief by launching child tasks. Use implement for general changes and frontend for UI changes.
+          Split it only when that helps: one focused change is one task. Give each child a self-contained brief,
+          because whoever does it sees nothing else. Launch with the task.submit tool, for example:
           goworker agent call task.submit --json '{"workflow":"implement","inputs":{"brief":"Describe the change here."}}'
-          Launch only changes that do not build on each other, and report the others: each needs base_task with the ID of the task it builds on, once that one has succeeded.
-          Report the queued child tasks and any submission failures. Finish without waiting for the children.
+          When a change builds on the work of an earlier child, pass that child's ID as base_task, next to workflow, once it has succeeded.
+          Never approve or reject anything, and do not edit files. Return next wait while child tasks are open.
+          When the brief is met or cannot be, return next done with a short summary of what was done and what is left.
+        wake: {on: [child_finished, child_failed, out_of_scope, approval_decided], batch: 2m, max_wakes: 12}
+        output:
+          fields:
+            - {name: next, type: string, required: true, max_bytes: 8, enum: [wait, done]}
+            - {name: notes, type: string, max_bytes: 8000}
+            - {name: summary, type: string, max_bytes: 4000}
 `
