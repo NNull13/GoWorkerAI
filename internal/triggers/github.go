@@ -138,10 +138,11 @@ func (g *GitHub) Poll(ctx context.Context, cursor string, _ time.Time) (Poll, er
 		}
 		reached := len(batch) < githubPageSize
 		for _, e := range batch {
-			if e.ID <= afterID {
-				reached = true
-			} else if fresh(e) {
+			if fresh(e) {
 				events = append(events, e)
+			} else {
+				// Events come newest first, so older ones follow.
+				reached = true
 			}
 		}
 		if reached {

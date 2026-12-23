@@ -125,3 +125,20 @@ func TestScheduleHasSlotWithin(t *testing.T) {
 		t.Error("found a 09:00 slot within one hour after 12:00")
 	}
 }
+
+func TestScheduleCursorAheadOfClock(t *testing.T) {
+	t.Parallel()
+	for _, catchUp := range []string{Skip, Once, All} {
+		t.Run(catchUp, func(t *testing.T) {
+			t.Parallel()
+			s, err := ParseSchedule("* * * * *", "UTC", catchUp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			poll, err := s.Poll(t.Context(), "2026-12-21T12:30:00Z", parseTestTime(t, "2026-12-21T12:10:00Z"))
+			if err != nil || poll.Item.Key != "" || poll.Skipped != "" || poll.Cursor != "" {
+				t.Fatalf("Poll with a clock behind the cursor = %+v, %v, want nothing", poll, err)
+			}
+		})
+	}
+}

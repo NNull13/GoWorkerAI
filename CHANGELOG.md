@@ -8,6 +8,7 @@ User-visible changes on `develop`.
 - The desktop app explains in both languages five errors that it showed only as the English message of the daemon, and a task whose check failed shows the lines that report the failure before the log.
 - A daemon that starts right after another one was killed waits up to two seconds for it to release the state directory, instead of saying that a daemon already runs.
 - `goworker config validate` and `config apply` reject a relative path as the program of a check, such as `./check.sh`. They accepted it, and every task then failed at that check.
+- A GitHub trigger no longer reads ten pages of events on every poll while the repository has more than 100 events from before the trigger was published and none since. It reads the first page and stops, which saves most of the GitHub rate limit.
 - When a check fails and its output is long, the agent that repairs it now also gets the lines that report the failure. It used to get only the last 4 KiB, which could leave the failure out and waste every repair.
 - `goworker config apply FILE` no longer needs `--expect`: without it, it publishes over the current revision, or as the first one. `goworker init` warns when the repository has no commits, and in a terminal it prints the next steps.
 - `goworker --help` and `goworker help` explain the first steps and list every command with a short description, grouped by purpose. `goworker` alone prints the usage line, the first steps and where to find the list.

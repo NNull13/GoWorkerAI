@@ -262,3 +262,22 @@ func TestGitHubSourceKey(t *testing.T) {
 		t.Fatalf("key = %q", got)
 	}
 }
+
+func TestGitHubPollStopsAtPublicationTime(t *testing.T) {
+	t.Parallel()
+	var old []string
+	for id := int64(300); id > 200; id-- {
+		old = append(old, event(id, "labeled", "goworker", "writer", "open", 1, "2026-01-01T10:00:00Z"))
+	}
+	api := &fakeAPI{
+		permissions: map[string]string{"writer": "write"},
+		events:      map[string]string{eventsPath: "[" + strings.Join(old, ",") + "]"},
+	}
+	got, err := newTestGitHub(t, api).Poll(t.Context(), "2026-06-01T00:00:00Z", time.Time{})
+	if err != nil || got.Item.Key != "" || got.Cursor != "" {
+		t.Fatalf("poll = %+v, %v, want nothing new", got, err)
+	}
+	if len(api.calls) != 1 {
+		t.Fatalf("poll read %d paths, want only the first page: %v", len(api.calls), api.calls)
+	}
+}
