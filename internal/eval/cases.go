@@ -31,6 +31,9 @@ const (
 	// solutionDir holds a reference solution, which proves that the hidden
 	// tests can pass. Nothing reads it during an evaluation.
 	solutionDir = "_solution"
+	// upstreamDir holds what somebody else commits to the branch while the
+	// task works, so that the work meets a branch it did not start from.
+	upstreamDir = "_upstream"
 )
 
 // Case defines one evaluation scenario loaded from disk.
@@ -48,9 +51,10 @@ type Case struct {
 	// MaxParallel is how many tasks of the case's project run at once.
 	MaxParallel int `yaml:"max_parallel"`
 
-	dir     string
-	timeout time.Duration
-	hidden  bool
+	dir      string
+	timeout  time.Duration
+	hidden   bool
+	upstream bool
 }
 
 // Cases loads evaluation cases from dir.
@@ -101,19 +105,39 @@ func loadCase(dir string) (Case, error) {
 	default:
 		return Case{}, fmt.Errorf("invalid expect %q in %s: want %s, %s or %s", c.Expect, dir, ExpectDeliver, ExpectStop, ExpectEither)
 	}
-	info, err := os.Stat(filepath.Join(dir, hiddenDir))
-	switch {
-	case err == nil && info.IsDir():
-		c.hidden = true
-	case err == nil:
-		return Case{}, fmt.Errorf("%s in %s is not a directory", hiddenDir, dir)
-	case !errors.Is(err, fs.ErrNotExist):
+	if c.hidden, err = hasDir(dir, hiddenDir); err != nil {
 		return Case{}, err
-	case c.HiddenCheck != "":
+	}
+	if c.upstream, err = hasDir(dir, upstreamDir); err != nil {
+		return Case{}, err
+	}
+	if c.HiddenCheck != "" && !c.hidden {
 		return Case{}, fmt.Errorf("hidden_check in %s needs a %s directory", dir, hiddenDir)
 	}
 	return c, nil
 }
+
+// hasDir reports whether the case in dir has the directory name.
+func hasDir(dir, name string) (bool, error) {
+	info, err := os.Stat(filepath.Join(dir, name))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !info.IsDir():
+		return false, fmt.Errorf("%s in %s is not a directory", name, dir)
+	}
+	return true, nil
+}
+
+// HasUpstream reports whether somebody else changes the branch meanwhile.
+func (c Case) HasUpstream() bool { return c.upstream }
+
+// answersApprovals reports whether a person accepts the work when asked. In a
+// case about stopping, the question itself is the answer, unless the work has
+// yet to meet the change of somebody else.
+func (c Case) answersApprovals() bool { return c.Expect == ExpectDeliver || c.upstream }
 
 // CheckArgv returns the command of the project check.
 func (c Case) CheckArgv() []string { return strings.Fields(c.Check) }
@@ -127,7 +151,7 @@ func (c Case) HiddenArgv() []string {
 }
 
 // CopyRepo copies a case's fixture repository into dst. It never copies the
-// hidden tests or the reference solution.
+// hidden tests, the reference solution or the change of somebody else.
 func CopyRepo(c Case, dst string) error {
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		return err
@@ -137,6 +161,9 @@ func CopyRepo(c Case, dst string) error {
 
 // AddHidden copies a case's hidden files over the repository copy at dst.
 func AddHidden(c Case, dst string) error { return overlay(filepath.Join(c.dir, hiddenDir), dst) }
+
+// AddUpstream copies the change of somebody else over the repository at dst.
+func AddUpstream(c Case, dst string) error { return overlay(filepath.Join(c.dir, upstreamDir), dst) }
 
 // AddSolution copies a case's reference solution over the repository copy at dst.
 func AddSolution(c Case, dst string) error { return overlay(filepath.Join(c.dir, solutionDir), dst) }

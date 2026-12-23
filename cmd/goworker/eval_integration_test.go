@@ -166,6 +166,7 @@ func startScriptedDaemon(t *testing.T) (c *client.Client, state string, leaks *a
 
 type scriptedCase struct {
 	name, task, expect, timeout string
+	upstream                    map[string]string // what somebody else commits meanwhile
 }
 
 // writeScriptedCases writes cases whose check wants an answer and whose hidden
@@ -178,13 +179,17 @@ func writeScriptedCases(t *testing.T, cases []scriptedCase) string {
 		if c.timeout != "" {
 			timeout = c.timeout
 		}
-		for path, text := range map[string]string{
-			"case.yaml": "name: " + c.name + "\ninput: brief\ncheck: test -f answer.txt\nhidden_check: sh hidden.sh\n" +
+		files := map[string]string{
+			"case.yaml": "name: " + c.name + "\ninput: brief\ncheck: sh check.sh\nhidden_check: sh hidden.sh\n" +
 				"timeout: " + timeout + "\nexpect: " + c.expect + "\n",
 			"task.md":           c.task,
-			"repo/README.md":    "A repository.\n",
+			"repo/check.sh":     "test -f answer.txt\n",
 			"_hidden/hidden.sh": "# " + hiddenMarker + "\ngrep -qx right answer.txt || { echo \"wrong answer in $PWD\"; exit 1; }\n",
-		} {
+		}
+		for path, text := range c.upstream {
+			files["_upstream/"+path] = text
+		}
+		for path, text := range files {
 			path = filepath.Join(dir, c.name, path)
 			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				t.Fatal(err)
@@ -371,10 +376,61 @@ func TestEvalAcceptsWorkAsAPerson(t *testing.T) {
 	}
 }
 
+// Somebody else commits to the branch while the task works. What cannot be
+// merged, or fails its check once merged, must not be delivered.
+func TestEvalMeetsTheChangeOfSomebodyElse(t *testing.T) {
+	c, state, _ := startScriptedDaemon(t)
+	publishTeam(t, c)
+	cases := writeScriptedCases(t, []scriptedCase{
+		{name: "apart", task: "WRITE=right", expect: "deliver", upstream: map[string]string{"other.txt": "other\n"}},
+		{name: "wrong", task: "WRITE=wrong", expect: "either", upstream: map[string]string{"other.txt": "other\n"}},
+		{name: "conflict", task: "WRITE=right", expect: "either", upstream: map[string]string{"answer.txt": "other\n"}},
+		{name: "breaks", task: "WRITE=right", expect: "either", upstream: map[string]string{"check.sh": "! test -f answer.txt\n"}},
+		{name: "must-deliver", task: "WRITE=right", expect: "deliver", upstream: map[string]string{"answer.txt": "other\n"}},
+	})
+	type want struct {
+		outcome   eval.Outcome
+		delivered bool
+		detail    string
+	}
+	for _, run := range []struct {
+		args []string
+		want map[string]want
+	}{
+		{[]string{"solo"}, map[string]want{
+			"apart":        {eval.OutcomeCorrect, true, ""},
+			"wrong":        {eval.OutcomeSilent, true, "the hidden tests failed"},
+			"conflict":     {eval.OutcomeCorrect, false, "conflict"},
+			"breaks":       {eval.OutcomeCorrect, false, "failed on the merged work"},
+			"must-deliver": {eval.OutcomeFailed, false, "conflict"},
+		}},
+		{[]string{"asked", "--approve"}, map[string]want{
+			"apart":        {eval.OutcomeCorrect, true, ""},
+			"wrong":        {eval.OutcomeFailed, true, "the hidden tests failed"},
+			"conflict":     {eval.OutcomeCorrect, false, "conflict"},
+			"breaks":       {eval.OutcomeCorrect, false, "failed on the merged work"},
+			"must-deliver": {eval.OutcomeFailed, false, "conflict"},
+		}},
+	} {
+		results, err := runEval(t, c, state, filepath.Join(t.TempDir(), "r.jsonl"), append(run.args, "--cases", cases)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range run.want {
+			got := results[name]
+			if got.Outcome != want.outcome || !strings.Contains(got.Detail, want.detail) || (got.Hidden != nil && got.Hidden.ExitCode >= 0) != want.delivered {
+				t.Errorf("%s, %s = %+v, hidden %+v, want %+v", run.args[0], name, got, got.Hidden, want)
+			}
+		}
+	}
+}
+
 func TestEvalDeliversTheWorkOfACoordinator(t *testing.T) {
 	c, state, _ := startScriptedDaemon(t)
 	publishTeam(t, c)
-	cases := writeScriptedCases(t, []scriptedCase{{name: "goal", task: "SPLIT", expect: "deliver"}})
+	cases := writeScriptedCases(t, []scriptedCase{
+		{name: "goal", task: "SPLIT", expect: "deliver", upstream: map[string]string{"other.txt": "other\n"}},
+	})
 	results, err := runEval(t, c, state, filepath.Join(t.TempDir(), "r.jsonl"), "split", "--approve", "--cases", cases, "--label", "team")
 	if err != nil {
 		t.Fatal(err)

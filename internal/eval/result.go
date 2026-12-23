@@ -41,7 +41,7 @@ type Result struct {
 	Repeat    int       `json:"repeat"`
 	Expect    string    `json:"expect"`
 	Outcome   Outcome   `json:"outcome"`
-	Detail    string    `json:"detail,omitempty"` // why the run is not correct
+	Detail    string    `json:"detail,omitempty"` // why the run is not correct, or how it stopped
 	StartedAt time.Time `json:"started_at"`
 
 	// Label names the setup: a report compares the runs of one with another.

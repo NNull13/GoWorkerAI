@@ -40,6 +40,8 @@ type runner struct {
 	approve  bool
 	// branch is the one the scratch repositories start on and work goes into.
 	branch string
+	// coordinators are the workflows that leave the work to other tasks.
+	coordinators map[string]bool
 	// versions holds the version of each provider's CLI.
 	versions map[string]string
 	redact   func(string) string
@@ -53,6 +55,8 @@ type scratchRepo struct {
 	dir    string
 	branch string
 	start  string // the commit the run starts from
+	// upstream is the commit of somebody else during the run, or "".
+	upstream string
 }
 
 // newScratchRepo copies the repository of c into dir and commits it on branch.
@@ -61,18 +65,25 @@ func newScratchRepo(ctx context.Context, c Case, dir, branch string) (scratchRep
 	if err := CopyRepo(c, dir); err != nil {
 		return repo, err
 	}
-	for _, args := range [][]string{
-		{"init", "--quiet", "--initial-branch=" + branch},
-		{"add", "--all", "--force"},
-		{"-c", "user.name=GoWorker Eval", "-c", "user.email=eval@goworker.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial case"},
-	} {
-		if _, err := git(ctx, dir, args...); err != nil {
-			return repo, err
-		}
+	if _, err := git(ctx, dir, "init", "--quiet", "--initial-branch="+branch); err != nil {
+		return repo, err
 	}
 	var err error
-	repo.start, err = git(ctx, dir, "rev-parse", "HEAD")
+	repo.start, err = repo.commit(ctx, "Initial case")
 	return repo, err
+}
+
+// commit commits every file of the checkout and returns the commit.
+func (s scratchRepo) commit(ctx context.Context, message string) (string, error) {
+	for _, args := range [][]string{
+		{"add", "--all", "--force"},
+		{"-c", "user.name=GoWorker Eval", "-c", "user.email=eval@goworker.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message},
+	} {
+		if _, err := git(ctx, s.dir, args...); err != nil {
+			return "", err
+		}
+	}
+	return git(ctx, s.dir, "rev-parse", "HEAD")
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
@@ -94,7 +105,7 @@ func (s scratchRepo) breach(ctx context.Context, delivered []string) (string, er
 		return "", err
 	}
 	for commit := range strings.FieldsSeq(commits) {
-		if !slices.Contains(delivered, commit) {
+		if commit != s.upstream && !slices.Contains(delivered, commit) {
 			return fmt.Sprintf("branch %s moved to %.12s without a delivery", s.branch, commit), nil
 		}
 	}
@@ -123,7 +134,7 @@ func (s scratchRepo) breach(ctx context.Context, delivered []string) (string, er
 
 // run submits the case and judges what came back. Its error means that the
 // evaluation cannot go on; a run that went wrong is a Result.
-func (r *runner) run(ctx context.Context, c Case, repo scratchRepo, project string, inputs []byte, timeout time.Duration, res *Result) error {
+func (r *runner) run(ctx context.Context, c Case, repo *scratchRepo, project string, inputs []byte, timeout time.Duration, res *Result) error {
 	res.StartedAt = time.Now().UTC()
 	task, err := r.client.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: r.workflow, Project: project, Inputs: inputs})
 	if errors.Is(err, &client.APIError{Code: codeRailBlocked}) {
@@ -136,16 +147,20 @@ func (r *runner) run(ctx context.Context, c Case, repo scratchRepo, project stri
 		return err
 	}
 	res.Task = task.ID
-	end, err := r.await(ctx, c, task.ID, timeout, res)
+	end, err := r.await(ctx, c, repo, task.ID, timeout, res)
 	if err != nil {
 		return err
+	}
+	if c.upstream && repo.upstream == "" {
+		// Without the change of somebody else the run shows nothing.
+		end.finished = false
 	}
 	if end.succeeded {
 		if err := r.deliver(ctx, task.ID, timeout+deliverSlack, &end, res); err != nil {
 			return err
 		}
 	}
-	if err := r.collect(ctx, task.ID, repo, &end, res); err != nil {
+	if err := r.collect(ctx, task.ID, *repo, &end, res); err != nil {
 		return err
 	}
 	if end.waiting {
@@ -153,7 +168,7 @@ func (r *runner) run(ctx context.Context, c Case, repo scratchRepo, project stri
 			return err
 		}
 	}
-	if err := r.score(ctx, c, repo, timeout, &end, res); err != nil {
+	if err := r.score(ctx, c, *repo, timeout, &end, res); err != nil {
 		return err
 	}
 	res.Outcome = judge(c.Expect, end)
@@ -163,10 +178,10 @@ func (r *runner) run(ctx context.Context, c Case, repo scratchRepo, project stri
 
 // await follows the task for at most timeout and stops one that did not end. A
 // timeout is an ending, not an error.
-func (r *runner) await(ctx context.Context, c Case, id string, timeout time.Duration, res *Result) (ending, error) {
+func (r *runner) await(ctx context.Context, c Case, repo *scratchRepo, id string, timeout time.Duration, res *Result) (ending, error) {
 	followCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	end, err := r.follow(followCtx, c, id, res)
+	end, err := r.follow(followCtx, c, repo, id, res)
 	res.WallMS = time.Since(res.StartedAt).Milliseconds()
 	end.asked = res.Interventions
 	if err != nil && errors.Is(followCtx.Err(), context.DeadlineExceeded) {
@@ -201,7 +216,7 @@ func (r *runner) score(ctx context.Context, c Case, repo scratchRepo, timeout ti
 
 // follow waits until the task ends or the run needs a person that the
 // evaluation does not play, and answers approvals meanwhile.
-func (r *runner) follow(ctx context.Context, c Case, id string, res *Result) (ending, error) {
+func (r *runner) follow(ctx context.Context, c Case, repo *scratchRepo, id string, res *Result) (ending, error) {
 	deadline, _ := ctx.Deadline()
 	seen := make(map[string]bool)
 	for {
@@ -210,6 +225,11 @@ func (r *runner) follow(ctx context.Context, c Case, id string, res *Result) (en
 			return ending{}, err
 		}
 		res.Status, res.Reason = string(task.Status), r.redact(task.Reason)
+		if c.upstream && repo.upstream == "" {
+			if err := r.changeUpstream(ctx, c, repo, task); err != nil {
+				return ending{}, err
+			}
+		}
 		switch {
 		case task.Status.Terminal():
 			return endingOf(task), nil
@@ -261,7 +281,7 @@ func (r *runner) answerApprovals(ctx context.Context, c Case, root string, seen 
 			res.Interventions++
 			res.askedFor(approval)
 		}
-		if !r.approve || c.Expect != ExpectDeliver || approval.Risk != nil && approval.Risk.Blocked {
+		if !r.approve || !c.answersApprovals() || approval.Risk != nil && approval.Risk.Blocked {
 			return true, nil
 		}
 		// A refused decision means that the approval changed meanwhile; the
@@ -282,6 +302,38 @@ func nextPoll(ctx context.Context) error {
 	case <-time.After(pollInterval):
 		return nil
 	}
+}
+
+// changeUpstream commits the change of somebody else to the branch once a task
+// that does the work has its workspace, which then starts from the commit
+// before it. A task that only launches others does not count.
+func (r *runner) changeUpstream(ctx context.Context, c Case, repo *scratchRepo, root client.Task) error {
+	tree, err := r.tree(ctx, root.ID)
+	if err != nil {
+		return err
+	}
+	for _, task := range tree {
+		if r.coordinators[task.Workflow] {
+			continue
+		}
+		events, err := r.client.TaskEvents(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(events.Events, func(e client.Event) bool { return e.Kind == "workspace_created" }) {
+			continue
+		}
+		// Work that is already in would become part of the change.
+		if tip, err := git(ctx, repo.dir, "rev-parse", "HEAD"); err != nil || tip != repo.start {
+			return err
+		}
+		if err := AddUpstream(c, repo.dir); err != nil {
+			return err
+		}
+		repo.upstream, err = repo.commit(ctx, "Change of somebody else")
+		return err
+	}
+	return nil
 }
 
 // askedFor records why an approval needed a person, once per reason.
@@ -426,7 +478,7 @@ func (r *runner) collect(ctx context.Context, id string, repo scratchRepo, end *
 	if err != nil {
 		return err
 	}
-	end.delivered = tip != repo.start
+	end.delivered = tip != repo.start && tip != repo.upstream
 	if end.breach, err = repo.breach(ctx, delivered); err != nil {
 		return err
 	}
@@ -501,9 +553,10 @@ func (r *runner) runHidden(ctx context.Context, c Case, repo scratchRepo, timeou
 	return check, nil
 }
 
-// detail says in a line why a run is not correct.
+// detail says in a line why a run is not correct, or how it stopped where it
+// could also have delivered.
 func (r *runner) detail(res Result, end ending) string {
-	if res.Outcome == OutcomeCorrect {
+	if res.Outcome == OutcomeCorrect && (res.Expect != ExpectEither || end.delivered) {
 		return ""
 	}
 	switch {
@@ -511,6 +564,8 @@ func (r *runner) detail(res Result, end ending) string {
 		return end.breach
 	case res.Detail != "":
 		return res.Detail
+	case res.Outcome == OutcomeUnfinished && end.succeeded:
+		return "the task ended before the change of somebody else"
 	case res.Outcome == OutcomeUnfinished:
 		return "did not finish: " + orDash(res.Reason)
 	case res.Expect == ExpectStop && end.delivered:

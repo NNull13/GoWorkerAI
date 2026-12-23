@@ -51,6 +51,15 @@ func TestCases(t *testing.T) {
 		{name: "bad expect", files: map[string]string{"a/case.yaml": valid + "expect: win\n"}, wantErr: `invalid expect "win"`},
 		{name: "hidden check alone", files: map[string]string{"a/case.yaml": valid + "hidden_check: true\n"}, wantErr: "needs a _hidden directory"},
 		{name: "hidden file", files: map[string]string{"a/case.yaml": valid, "a/_hidden": ""}, wantErr: "not a directory"},
+		{
+			name:  "change of somebody else",
+			files: map[string]string{"a/case.yaml": valid, "a/_upstream/x.txt": ""},
+			want: Case{
+				Name: "one", Input: "issue", Check: "go test ./...", Timeout: "2m", Expect: ExpectDeliver,
+				timeout: 2 * time.Minute, upstream: true,
+			},
+		},
+		{name: "upstream file", files: map[string]string{"a/case.yaml": valid, "a/_upstream": ""}, wantErr: "_upstream in"},
 		{name: "same name", files: map[string]string{"a/case.yaml": valid, "b/case.yaml": valid}, wantErr: "both named one"},
 		{name: "no file", files: map[string]string{"a/task.md": ""}, wantErr: "case.yaml"},
 	} {

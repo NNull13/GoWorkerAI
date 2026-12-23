@@ -1,0 +1,1 @@
+Add `func Receipt(items []Item) string` in a new file, `receipt.go`. It returns one line per item with its name, a space and its price as `Format` shows it, and a last line with `total` and the sum. Test it.

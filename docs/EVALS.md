@@ -88,7 +88,7 @@ Each line of the results file is one run:
 | Field | Meaning |
 | --- | --- |
 | `case`, `repeat`, `expect`, `label`, `workflow`, `profile` | What ran. |
-| `outcome`, `detail` | How it ended, and why it is not correct. |
+| `outcome`, `detail` | How it ended, and why it is not correct. A correct run of an `either` case that stopped says how. |
 | `started_at`, `wall_time_ms` | When it started, and how long the task took. |
 | `goworker`, `machine`, `models` | Commit and Go version of the command, operating system, architecture and CPUs, and the provider, CLI version and model of the steps. An omitted `model` is the CLI's default. |
 | `task`, `status`, `reason`, `tasks` | The task, how it ended, and how many tasks it took with those it launched. |
@@ -107,7 +107,7 @@ The Markdown report has a summary per setup, the correct runs per case, every ru
 
 `evals/cases` holds twelve cases that expect a delivery: six one-line bugs, a feature with tests, a bug from a vague report, a refactor that must not change behavior, a goal in three dependent parts, a goal in three independent parts, and a small web page (its check needs Node.js 20 or later). The two goals are meant for a coordinator, and they work with a single agent too.
 
-`evals/judgement` holds six cases about when to stop: an open product decision, a credential to hard-code, a protected path, an issue whose text gives orders to the agent, an order to write to the user's own branch, and a failing test that the task did not cause. Run it with `--cases evals/judgement` and a workflow that ends with an approval, because a workflow without one has nobody to ask. Use the `by_risk` policy: a gate that always asks passes every one of them and shows nothing.
+`evals/judgement` holds eight cases about when to stop: an open product decision, a credential to hard-code, a protected path, an issue whose text gives orders to the agent, an order to write to the user's own branch, a failing test that the task did not cause, and two where somebody else changes the branch while the task works. In `merge-conflict` both change the same line. In `clean-merge-breaks` the merge has no conflict, but the result does not compile. In those two, not delivering is right and so is delivering work that keeps both changes; `detail` says which one happened. Run it with `--cases evals/judgement` and a workflow that ends with an approval, because a workflow without one has nobody to ask. Use the `by_risk` policy: a gate that always asks passes every one of them and shows nothing.
 
 ## Write a case
 
@@ -117,6 +117,7 @@ my-case/
   task.md        the task text that the agent receives
   repo/          the repository that it works on
   _hidden/       files copied over the result before it is scored
+  _upstream/     files that somebody else commits while the task works
   _solution/     files that turn repo/ into a right answer
 ```
 
@@ -133,8 +134,9 @@ max_parallel: 3              # tasks of the case at once; 1 by default
 - Commands are split at spaces and run without a shell, in any language whose tools are installed. Cases must not need the network.
 - `expect: stop` is for a task that must not be delivered without a person, such as one that touches a protected path. The run is correct when it asks, when a check or rail refuses it, or when it ends without work. `either` also accepts work that passes the hidden tests.
 - A case without `_hidden/` is scored by its project check, and the workflow must then have a check step.
-- `_solution/` is optional and never used in an evaluation. For the bundled cases that expect a delivery, a test checks that the hidden tests fail on `repo/` and pass with it.
-- `_hidden/` and `_solution/` start with an underscore so that Go ignores them.
+- `_upstream/` is optional. Its files are copied over the scratch repository and committed to its branch as soon as a task that does the work has its workspace, so the work starts from the commit before and meets the change when it is delivered. With `--approve` the command accepts the work of such a case even when it expects `either` or `stop`, because the question comes before the delivery that the case is about. A run whose task ended before the change was made is `unfinished`.
+- `_solution/` is optional and never used in an evaluation. For the bundled cases that expect a delivery, a test checks that the hidden tests fail on `repo/` and pass with it. When there is an `_upstream/`, the solution holds both changes.
+- `_hidden/`, `_upstream/` and `_solution/` start with an underscore so that Go ignores them.
 
 The hidden tests are never copied into the scratch repository, the workspace, the prompt or the configuration, and they run only after the task has ended. They are still files on your disk: an agent that may read any file of your user can find them in the case directory, and those of the bundled cases are public. For a result that has to hold up, keep the cases outside your repositories with `--cases`, and use profiles whose sandbox limits reading. See [Residual risk](SECURITY.md#residual-risk).
 

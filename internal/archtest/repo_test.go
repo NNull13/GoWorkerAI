@@ -43,9 +43,15 @@ func TestEvalCasesTellWrongFromRight(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if c.HasUpstream() {
+				if err := eval.AddUpstream(c, solved); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := eval.AddSolution(c, solved); err != nil {
 				t.Fatal(err)
 			}
+			checkUpstream(t, c)
 			if output, err := runCase(t, solved, c.CheckArgv()); err != nil {
 				t.Errorf("the solution fails the project check: %v\n%s", err, output)
 			}
@@ -61,6 +67,30 @@ func TestEvalCasesTellWrongFromRight(t *testing.T) {
 				t.Errorf("the solution fails the hidden tests: %v\n%s", err, output)
 			}
 		})
+	}
+}
+
+// checkUpstream checks that the change of somebody else in c passes the project
+// check by itself, and fails the hidden tests without the work of the task.
+func checkUpstream(t *testing.T, c eval.Case) {
+	t.Helper()
+	if !c.HasUpstream() {
+		return
+	}
+	dir := filepath.Join(t.TempDir(), "upstream")
+	for _, step := range []func(eval.Case, string) error{eval.CopyRepo, eval.AddUpstream} {
+		if err := step(c, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if output, err := runCase(t, dir, c.CheckArgv()); err != nil {
+		t.Errorf("the change of somebody else fails the project check: %v\n%s", err, output)
+	}
+	if err := eval.AddHidden(c, dir); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := runCase(t, dir, c.HiddenArgv()); err == nil {
+		t.Errorf("the change of somebody else passes the hidden tests:\n%s", output)
 	}
 }
 

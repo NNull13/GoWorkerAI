@@ -167,7 +167,7 @@ func (opts runOptions) checkWorkflow(catalog workflows.Catalog) error {
 		return slices.ContainsFunc(flow.Steps, func(s workflows.Step) bool { return s.Kind == kind })
 	}
 	for _, c := range opts.cases {
-		if has(workflows.StepApproval) && !opts.approve && c.Expect == ExpectDeliver {
+		if has(workflows.StepApproval) && !opts.approve && c.answersApprovals() {
 			return usage("eval workflow must not contain an approval step unless --approve accepts the work in place of a person")
 		}
 		if !c.hidden && c.Expect != ExpectStop && !has(workflows.StepCheck) {
@@ -179,6 +179,18 @@ func (opts runOptions) checkWorkflow(catalog workflows.Catalog) error {
 		}
 	}
 	return nil
+}
+
+// coordinators returns the workflows with a step that waits for the tasks it
+// launches.
+func coordinators(catalog workflows.Catalog) map[string]bool {
+	names := make(map[string]bool)
+	for name, flow := range catalog.Workflows {
+		if slices.ContainsFunc(flow.Steps, func(s workflows.Step) bool { return s.Wake != nil }) {
+			names[name] = true
+		}
+	}
+	return names
 }
 
 func (opts runOptions) inputOf(c Case) string { return cmp.Or(opts.input, c.Input) }
@@ -269,7 +281,7 @@ func newEvaluation(ctx context.Context, deps Deps, opts runOptions) (*evaluation
 		opts: opts, original: original, current: original.ID, results: results, scratch: scratch,
 		build: readBuild(), machine: readMachine(),
 		runner: &runner{
-			client: c, workflow: opts.workflow, approve: opts.approve, branch: branch, versions: versions, redact: redact,
+			client: c, workflow: opts.workflow, coordinators: coordinators(catalog), approve: opts.approve, branch: branch, versions: versions, redact: redact,
 			saveReport: func(r Result, report client.TaskReport) (string, error) {
 				return saveTaskReport(opts.out, r, redact(deps.FormatReport(report)))
 			},
@@ -336,7 +348,7 @@ func (e *evaluation) runCase(ctx context.Context, c Case, repeat int) (r Result,
 		Case: c.Name, Repeat: repeat, Expect: c.Expect, Label: e.opts.label, Workflow: e.opts.workflow, Profile: e.opts.profile,
 		Models: []ModelUsed{}, Build: e.build, Machine: e.machine,
 	}
-	if err := e.runner.run(ctx, c, repo, name, inputs, timeout, &r); err != nil {
+	if err := e.runner.run(ctx, c, &repo, name, inputs, timeout, &r); err != nil {
 		return r, "", fmt.Errorf("case %s: %w; scratch retained at %s", c.Name, err, repo.dir)
 	}
 	if err := json.NewEncoder(e.results).Encode(r); err != nil {
