@@ -48,6 +48,9 @@ jobs:
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           scripts/service-smoke.sh "$RUNNER_TEMP/goworker"
 
+      - name: Use a daemon through SSH
+        run: scripts/remote-smoke.sh "$RUNNER_TEMP/goworker"
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -184,3 +187,7 @@ jobs:
 
       - name: Run a simulated task, restart, and check the state
         run: scripts/docker-smoke.sh goworker:ci
+
+      - name: Run it in a Kubernetes cluster and delete its pod
+        if: matrix.arch == 'amd64'
+        run: scripts/kubernetes-smoke.sh goworker:ci
