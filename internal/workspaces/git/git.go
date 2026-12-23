@@ -43,6 +43,10 @@ func New() *Workspace { return &Workspace{} }
 // Ensure creates the workspace at path from commit, or from the tip of branch
 // when commit is empty. An empty branch is the one the project has checked out.
 func (*Workspace) Ensure(ctx context.Context, project, path, branch, commit string) (string, error) {
+	// Git would only say that it cannot run in a folder that does not exist.
+	if _, err := os.Stat(project); errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("the project folder is not there: %s", project)
+	}
 	if _, err := os.Stat(path); err == nil {
 		// Nothing uses the workspace between two attempts: a lock there is of a
 		// git that was killed, and it would stop every other one.
@@ -57,7 +61,7 @@ func (*Workspace) Ensure(ctx context.Context, project, path, branch, commit stri
 		// A detached HEAD has no branch: symbolic-ref then exits with status 1.
 		head, err := run(ctx, project, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
 		if err != nil && exitCode(err) != 1 {
-			return "", err
+			return "", explainStart(ctx, project, "HEAD", "", err)
 		}
 		branch = strings.TrimSpace(string(head))
 	}
@@ -68,7 +72,31 @@ func (*Workspace) Ensure(ctx context.Context, project, path, branch, commit stri
 	case branch != "":
 		start = branchRef(branch)
 	}
-	return branch, create(ctx, project, path, start, branch)
+	if err := create(ctx, project, path, start, branch); err != nil {
+		return branch, explainStart(ctx, project, start, branch, err)
+	}
+	return branch, nil
+}
+
+// explainStart replaces cause, the error of a workspace that could not be
+// created, when the project has nothing to start from.
+func explainStart(ctx context.Context, project, start, branch string, cause error) error {
+	missing := func(rev string) bool {
+		_, err := run(ctx, project, nil, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+		return exitCode(err) == 1
+	}
+	if _, err := run(ctx, project, nil, "rev-parse", "--git-dir"); exitCode(err) == 128 {
+		return fmt.Errorf("the project folder is not a Git repository: %s", project)
+	}
+	switch {
+	case !missing(start):
+		return cause
+	case missing("HEAD"):
+		return errors.New("the project has no commit yet; make the first one")
+	case branch != "" && start == branchRef(branch):
+		return fmt.Errorf("the project has no branch %s", branch)
+	}
+	return cause
 }
 
 // Remove deletes the workspace at path and the project ref that kept its

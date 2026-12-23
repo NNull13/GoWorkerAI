@@ -286,10 +286,6 @@ func TestFailures(t *testing.T) {
 	ctx := context.Background()
 	w := New()
 	notRepo := t.TempDir()
-	_, err := w.Ensure(ctx, notRepo, filepath.Join(t.TempDir(), "ws"), "", "")
-	if err == nil || !strings.Contains(err.Error(), "not a git repository") {
-		t.Errorf("Ensure outside repo = %v", err)
-	}
 	artifacts := t.TempDir()
 	if _, err := w.Base(ctx, notRepo, notRepo, artifacts); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
 		t.Errorf("Base outside repo = %v", err)
@@ -612,5 +608,32 @@ func TestChangesOfShape(t *testing.T) {
 				t.Errorf("Deliver = %v with %d changed paths", err, len(tt.want))
 			}
 		})
+	}
+}
+
+func TestEnsureExplainsAProjectItCannotStartFrom(t *testing.T) {
+	t.Parallel()
+	good := repo(t)
+	empty := t.TempDir()
+	gitIn(t, empty, "init", "-q")
+	for _, tt := range []struct{ name, project, branch, commit, want string }{
+		{"moved folder", filepath.Join(t.TempDir(), "gone"), "", "", "the project folder is not there: "},
+		{"no repository", t.TempDir(), "", "", "the project folder is not a Git repository: "},
+		{"no repository with a base branch", t.TempDir(), "main", "", "the project folder is not a Git repository: "},
+		{"no commit", empty, "", "", "the project has no commit yet"},
+		{"branch renamed", good, "renamed", "", "the project has no branch renamed"},
+		{"commit that is gone", good, "", strings.Repeat("a", 40), "git "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := New().Ensure(t.Context(), tt.project, filepath.Join(t.TempDir(), "w"), tt.branch, tt.commit)
+			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Fatalf("Ensure = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	// A task that already has its workspace needs the project too.
+	if _, err := New().Ensure(t.Context(), filepath.Join(t.TempDir(), "gone"), t.TempDir(), "", ""); err == nil || !strings.Contains(err.Error(), "is not there") {
+		t.Fatalf("existing workspace: %v", err)
 	}
 }
