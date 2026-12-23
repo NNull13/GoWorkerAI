@@ -124,6 +124,10 @@ func Run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return usage(agentUsage)
 	}
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		_, err := fmt.Fprintln(os.Stdout, agentUsage)
+		return err
+	}
 	if args[0] == "skill" {
 		_, err := fmt.Fprintln(os.Stdout, "not available yet")
 		return err

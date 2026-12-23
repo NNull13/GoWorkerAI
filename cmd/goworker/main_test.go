@@ -531,6 +531,7 @@ func TestCLIUsageOutput(t *testing.T) {
 		{"report", []string{"report"}},
 		{"storage", []string{"storage"}},
 		{"mcp", []string{"mcp", "extra"}},
+		{"agent", []string{"agent"}},
 		{"help", []string{"help"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
