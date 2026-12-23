@@ -536,3 +536,115 @@ func TestMilestoneQueriesUseTheMilestoneIndex(t *testing.T) {
 		})
 	}
 }
+
+// finishChild claims a child, which must be the next queued task, and ends it.
+func finishChild(t *testing.T, s *Store, id string, status tasks.Status) {
+	t.Helper()
+	child := claimID(t, s, id)
+	if err := s.Finish(t.Context(), child.ID, child.AttemptID, status, "", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChildrenThatEndTogetherAreConsumedByTheirOwnWakes(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "{}")
+	parent := submitProjectTask(t, s, revision, "repo")
+	run := claimID(t, s, parent.ID)
+	first, second := submitChild(t, s, revision, parent, "one"), submitChild(t, s, revision, parent, "two")
+	if err := s.Park(ctx, parent.ID, run.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	finishChild(t, s, first.ID, tasks.Succeeded)
+	// The hub reads the mailbox here; the second child ends before it wakes the coordinator.
+	waiting, err := s.DueWakes(ctx)
+	if err != nil || len(waiting) != 1 || len(waiting[0].Mailbox) != 1 {
+		t.Fatalf("waiting = %+v, %v", waiting, err)
+	}
+	finishChild(t, s, second.ID, tasks.Succeeded)
+	if err := s.Wake(ctx, parent.ID, waiting[0].Mailbox[0].Seq, 3); err != nil {
+		t.Fatal(err)
+	}
+	run = claimID(t, s, parent.ID)
+	if err := s.Park(ctx, parent.ID, run.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err = s.DueWakes(ctx)
+	if err != nil || len(waiting) != 1 || waiting[0].OpenChildren != 0 || len(waiting[0].Mailbox) != 1 {
+		t.Fatalf("waiting after the first wake = %+v, %v", waiting, err)
+	}
+	if entry := mailboxEntries(t, s, parent.ID)[1]; entry.Child != second.ID {
+		t.Fatalf("unread entry = %+v, want the one of %s", entry, second.ID)
+	}
+	round, err := s.MailboxRound(ctx, parent.ID, 0, waiting[0].Mailbox[0].Seq)
+	if err != nil || len(round.Events) != 2 || len(round.Latest) != 2 {
+		t.Fatalf("round = %+v, %v", round, err)
+	}
+}
+
+func TestChildCancelledAtItsApprovalPostsOneFinishedEntry(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "{}")
+	parent := submitProjectTask(t, s, revision, "repo")
+	run := claimID(t, s, parent.ID)
+	first := submitChild(t, s, revision, parent, "one")
+	if err := s.Park(ctx, parent.ID, run.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	child := claimID(t, s, first.ID)
+	gate := storage.Gate{Hash: testHash("gate"), Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour)}
+	if err := s.PauseApproval(ctx, child.ID, child.AttemptID, gate); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Cancel(ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, s, first.ID, tasks.Cancelled)
+	var kinds []string
+	for _, entry := range mailboxEntries(t, s, parent.ID) {
+		kinds = append(kinds, entry.Kind+"/"+entry.Status)
+	}
+	if want := []string{workflows.MailboxApprovalRequested + "/awaiting_approval", workflows.MailboxChildFinished + "/cancelled"}; strings.Join(kinds, " ") != strings.Join(want, " ") {
+		t.Fatalf("mailbox = %v, want %v", kinds, want)
+	}
+	waiting, err := s.DueWakes(ctx)
+	if err != nil || len(waiting) != 1 || waiting[0].OpenChildren != 0 {
+		t.Fatalf("waiting = %+v, %v", waiting, err)
+	}
+}
+
+func TestCancelledCoordinatorIgnoresItsChildAtTheApproval(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, ":memory:")
+	revision := publishTestRevision(t, s, "{}")
+	parent := submitProjectTask(t, s, revision, "repo")
+	run := claimID(t, s, parent.ID)
+	first := submitChild(t, s, revision, parent, "one")
+	if err := s.Park(ctx, parent.ID, run.AttemptID, json.RawMessage(`{"next":"wait"}`)); err != nil {
+		t.Fatal(err)
+	}
+	child := claimID(t, s, first.ID)
+	hash := testHash("gate")
+	if err := s.PauseApproval(ctx, child.ID, child.AttemptID, storage.Gate{Hash: hash, Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Cancel(ctx, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	approval, err := pendingApproval(ctx, s.readDB, child.Seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Decide(ctx, approval.ID, hash, tasks.Reject, "the coordinator is gone"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, s, first.ID, tasks.TaskRejected)
+	if entries := mailboxEntries(t, s, parent.ID); len(entries) != 1 || entries[0].Kind != workflows.MailboxApprovalRequested {
+		t.Fatalf("mailbox of the cancelled coordinator = %+v, want only the entry from before the cancel", entries)
+	}
+	if waiting, err := s.DueWakes(ctx); err != nil || len(waiting) != 0 {
+		t.Fatalf("waiting = %+v, %v", waiting, err)
+	}
+}

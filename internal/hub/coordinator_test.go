@@ -623,3 +623,32 @@ func TestCoordinatorWakesForOutOfScopeWorkOfASucceededChild(t *testing.T) {
 	}
 	waitForStatus(t, rig.db, coordinator.ID, tasks.Succeeded)
 }
+
+func TestDecideWakeHonorsWakeOn(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	event := func(kind string, age time.Duration) storage.MailboxEvent {
+		return storage.MailboxEvent{Seq: 1, Kind: kind, At: now.Add(-age)}
+	}
+	for _, tc := range []struct {
+		name    string
+		on      []string
+		waiting storage.WaitingTask
+		want    wakeAction
+	}{
+		{"a failure outside wake.on is not urgent", []string{workflows.MailboxChildFinished}, storage.WaitingTask{OpenChildren: 1,
+			Mailbox: []storage.MailboxEvent{event(workflows.MailboxChildFailed, time.Hour)}}, wakeNone},
+		{"a failure outside wake.on comes with the last child", []string{workflows.MailboxChildFinished}, storage.WaitingTask{
+			Mailbox: []storage.MailboxEvent{event(workflows.MailboxChildFailed, 0)}}, wakeNow},
+		{"a listed kind wakes after the batch", []string{workflows.MailboxApprovalRequested}, storage.WaitingTask{OpenChildren: 1,
+			Mailbox: []storage.MailboxEvent{event(workflows.MailboxApprovalRequested, 2*time.Minute)}}, wakeNow},
+		{"the batch counts from the oldest waking event", workflows.DefaultWakeOn, storage.WaitingTask{OpenChildren: 2,
+			Mailbox: []storage.MailboxEvent{event(workflows.MailboxApprovalRequested, time.Hour), event(workflows.MailboxChildFinished, time.Minute)}}, wakeNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wake := workflows.Wake{On: tc.on, Batch: 2 * time.Minute, MaxWakes: 3}
+			if got := decideWake(wake, tc.waiting, now); got != tc.want {
+				t.Fatalf("decideWake = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

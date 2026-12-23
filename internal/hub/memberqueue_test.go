@@ -458,3 +458,52 @@ func TestRoleStepAvoidsMemberPausedByAnEarlierTask(t *testing.T) {
 		t.Fatalf("after restart candidates = %+v, skipped = %+v", open, skipped)
 	}
 }
+
+func TestMemberQueueFollowsTheLimitsOfEachWaiter(t *testing.T) {
+	const role = "implementer"
+	old := memberCandidate{name: "ada", limit: 2}
+	lowered := memberCandidate{name: "ada", limit: 1}
+	for _, tt := range []struct {
+		name string
+		// held lists the tasks that hold a place on ada before the waiter joins.
+		held       []string
+		candidates []memberCandidate
+		// releases are the tasks that free their place before the waiter is served.
+		releases   []string
+		wantMember string
+	}{
+		{"a lowered limit waits until the load is under it", []string{"t_0001", "t_0002"}, []memberCandidate{lowered}, []string{"t_0001", "t_0002"}, "ada"},
+		{"the old limit still admits a second task", []string{"t_0001"}, []memberCandidate{old}, nil, "ada"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var q memberQueue
+			for i, task := range tt.held {
+				if _, err := q.acquire(t.Context(), int64(i+1), task, role, []memberCandidate{old}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waiting := make(chan int, 1)
+			granted := make(chan grant, 1)
+			go func() {
+				member, err := q.acquire(t.Context(), 9, "t_0009", role, tt.candidates, func(position int) error {
+					waiting <- position
+					return nil
+				})
+				granted <- grant{"t_0009", member, err}
+			}()
+			if len(tt.releases) > 0 {
+				<-waiting
+				for _, task := range tt.releases[:len(tt.releases)-1] {
+					q.release("ada", task)
+					if !slices.Contains(q.snapshot()["ada"].Queued, "t_0009") {
+						t.Fatalf("waiter served after %s left, with the load still at the limit", task)
+					}
+				}
+				q.release("ada", tt.releases[len(tt.releases)-1])
+			}
+			if got := receiveGrant(t, granted); got.err != nil || got.member != tt.wantMember {
+				t.Fatalf("grant = %+v, want %s", got, tt.wantMember)
+			}
+		})
+	}
+}

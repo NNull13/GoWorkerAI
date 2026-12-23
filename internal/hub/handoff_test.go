@@ -32,6 +32,14 @@ func TestExtractHandoff(t *testing.T) {
 		{"unclosed block", "```json\n{\"verdict\":\"ok\"}", "", "handoff invalid:"},
 		{"oversize", "```json\n{\"verdict\":\"ok\",\"pad\":\"" + long + "\"}\n```", "", "handoff exceeds 128 bytes"},
 		{"oversize whole", `{"verdict":"ok","pad":"` + long + `"}`, "", "handoff exceeds 128 bytes"},
+		{"empty report", "", "", "handoff invalid: the report has no final json block"},
+		{"empty block", "```json\n```", "", "handoff invalid: handoff.verdict: required input is missing"},
+		{"array block", "```json\n[1]\n```", "", "handoff invalid: handoff: payload must be a JSON object"},
+		{"text after the object in the block", "```json\n{\"verdict\":\"ok\"} thanks\n```", "", "handoff invalid: handoff: unexpected data after"},
+		{"duplicate key", "```json\n{\"verdict\":\"ok\",\"verdict\":\"fail\"}\n```", "", "handoff invalid: handoff.verdict: key is defined more than once"},
+		{"object inside prose", `Result: {"verdict":"ok"}`, "", "handoff invalid: the report has no final json block"},
+		{"untagged block", "```\n{\"verdict\":\"ok\"}\n```", "", "handoff invalid: the report has no final json block"},
+		{"windows line ends", "done\r\n```json\r\n{\"verdict\":\"ok\"}\r\n```\r\n", `{"verdict":"ok"}`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := extractHandoff(tt.report, handoffSchema())
