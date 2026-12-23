@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A new push makes the run of the one before it pointless. Hosted macOS runners
+# are scarce, and a job that gets none in time fails the whole run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
