@@ -695,11 +695,11 @@ A submission is refused with `RAIL_BLOCKED` when an agent step that can edit dec
 Submissions, approvals, and other actions by a person still work, including resubmit and recover, and tasks that are queued or running continue. Use `goworker pause` to stop dispatch too. `GET /hub` reports `autonomy_paused`, and the inbox lists it first.
 
 
-## Example: fake smoke
+## Example: simulated agent
 
 The fake adapter returns deterministic typed placeholder handoffs for agent steps with an `output` schema. String fields use the first enum value or `fake`; integer and boolean fields use `0` and `false`.
 
-A minimal hand-written manifest without credentials. The [README quickstart](../README.md#quickstart-fake-smoke) generates a fuller one with `goworker init`. The `root` path must be an existing Git repository with a commit. The fake agent edits no files, so its step needs `allow_empty: true`.
+A minimal hand-written manifest without credentials. The [example with the simulated agent](OPERATING.md#example-with-the-simulated-agent) generates a fuller one with `goworker init`. The `root` path must be an existing Git repository with a commit. The fake agent edits no files, so its step needs `allow_empty: true`.
 
 ```yaml
 apiVersion: goworker/v1

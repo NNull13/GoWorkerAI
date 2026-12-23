@@ -47,5 +47,5 @@ Follow [Effective Go](https://go.dev/doc/effective_go) and [Go Code Review Comme
 - Enable the style checks once per clone with `git config core.hooksPath .githooks`; the pre-commit hook lints the changed code in both modules.
 - Check package dependencies with `internal/archtest` and follow the [dependency rules](docs/ARCHITECTURE.md#dependency-rules).
 - Cover changed behavior and relevant failures. Put unit tests in the matching `<name>_test.go`. Give integration tests their own files.
-- Run `golangci-lint run`, vet, and race tests with coverage in each affected Go module. Review coverage of the changed paths. Run the [fake smoke flow](README.md#quickstart-fake-smoke) for CLI or runtime changes.
+- Run `golangci-lint run`, vet, and race tests with coverage in each affected Go module. Review coverage of the changed paths. Run the [example with the simulated agent](docs/OPERATING.md#example-with-the-simulated-agent) for CLI or runtime changes.
 - Check the diff and verify the acceptance criteria. Report incomplete or skipped checks and record the outcome in the local handoff or task board when available.
