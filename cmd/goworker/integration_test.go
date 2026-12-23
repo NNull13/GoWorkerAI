@@ -475,6 +475,12 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	if problem.Code != "NO_ACTIVE_CONFIG" || !strings.Contains(problem.Message, "no configuration is published yet: run goworker config apply goworker.yaml") {
 		t.Fatalf("missing config = %q: %q", problem.Code, problem.Message)
 	}
+	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{
+		Expected: "missing", Confirm: true, Config: d.manifest(t, "demo", "Initial instructions."),
+	}, http.StatusConflict, &problem)
+	if problem.Code != "REVISION_CONFLICT" || problem.Message != "no configuration is published yet, so revision missing does not exist: apply without --expect" {
+		t.Fatalf("apply over a missing revision = %q: %q", problem.Code, problem.Message)
+	}
 	initial := d.publish(t, "none", "demo", "Initial instructions.")
 	first := d.submit(t, "stable", "original")
 	d.awaitTask(t, first.ID, client.TaskAwaitingApproval)
@@ -485,13 +491,13 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{
 		Expected: initial.ID, Confirm: true, Config: d.manifest(t, "replacement", "Obsolete draft."),
 	}, http.StatusConflict, &problem)
-	if problem.Code != "REVISION_CONFLICT" || !strings.Contains(problem.Message, "the published configuration is not revision "+initial.ID+": look at goworker config show, then apply with --expect current") {
+	if problem.Code != "REVISION_CONFLICT" || !strings.Contains(problem.Message, "the published configuration is not revision "+initial.ID+": look at goworker config show, then apply without --expect to replace it") {
 		t.Fatalf("stale apply = %q: %q", problem.Code, problem.Message)
 	}
 	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{
 		Expected: "none", Confirm: true, Config: d.manifest(t, "replacement", "Obsolete draft."),
 	}, http.StatusConflict, &problem)
-	if problem.Code != "REVISION_CONFLICT" || !strings.Contains(problem.Message, "another configuration is published now: --expect current replaces it after a look at goworker config show") {
+	if problem.Code != "REVISION_CONFLICT" || !strings.Contains(problem.Message, "another configuration is published now: look at goworker config show, then apply without --expect to replace it") {
 		t.Fatalf("apply over a published configuration = %q: %q", problem.Code, problem.Message)
 	}
 	var active client.Revision

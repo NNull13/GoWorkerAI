@@ -469,7 +469,7 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"serve", []string{"serve", "extra"}, "usage: goworker [--state-dir DIR] serve"},
 		{"init", []string{"init", "--unknown"}, "usage: goworker init"},
 		{"config_validate", []string{"config", "validate", doctorManifest, "extra"}, "usage: goworker config validate FILE"},
-		{"config_apply", []string{"config", "apply", doctorManifest}, "--expect REV|none|current"},
+		{"config_apply_empty_expect", []string{"config", "apply", doctorManifest, "--expect", ""}, "[--expect REV|none|current]"},
 		{"config_show", []string{"config", "show", "extra"}, "usage: goworker config"},
 		{"submit", []string{"submit", "demo", "--input", "-"}, "--project ID"},
 		{"resubmit_missing", []string{"resubmit"}, "usage: goworker resubmit"},
@@ -588,7 +588,7 @@ func TestCLIContractSmoke(t *testing.T) {
 	if revision == "" || shown.Revision != revision || shown.Config.Projects["sandbox"].Root != d.repo {
 		t.Fatalf("config apply revision = %q, config show = %+v", revision, shown)
 	}
-	requireCLIFailure(t, 4, "another configuration is published now: --expect current replaces it", append(state, "config", "apply", manifestPath, "--expect", "none")...)
+	requireCLIFailure(t, 4, "another configuration is published now: look at goworker config show", append(state, "config", "apply", manifestPath, "--expect", "none")...)
 
 	for _, args := range [][]string{append(state, "doctor"), append(offline, "doctor", manifestPath)} {
 		profile := cliJSON[map[string]string](t, args...)
@@ -1135,6 +1135,50 @@ func TestApplyExpectCurrent(t *testing.T) {
 	var apiError *client.APIError
 	if !errors.As(err, &apiError) || apiError.Code != "REVISION_CONFLICT" {
 		t.Fatalf("stale expect err = %v, want REVISION_CONFLICT", err)
+	}
+}
+
+func TestApplyWithoutExpectDefaultsToCurrent(t *testing.T) {
+	repo := gitRepo(t, "go.mod")
+	if err := cli.InitCommand(context.Background(), []string{"--dir", repo}); err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(repo, cli.DefaultManifestName)
+	ctx, c := startDaemon(t)
+	apply := func(args ...string) error {
+		return cli.ConfigCommand(ctx, manifestAdapters(), c, append([]string{"apply", manifestPath}, args...))
+	}
+
+	// Nothing is published yet: no flag is needed.
+	if err := apply(); err != nil {
+		t.Fatalf("first apply without --expect: %v", err)
+	}
+	first, err := c.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An empty value given on purpose is still a usage error.
+	var exit cli.ExitError
+	if err := apply("--expect", ""); !errors.As(err, &exit) || exit.Code != 2 {
+		t.Fatalf("empty --expect err = %v, want usage error", err)
+	}
+
+	// A published configuration is replaced against its current revision.
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCLIFixture(t, manifestPath, bytes.Replace(data, []byte("timeout: 10m"), []byte("timeout: 11m"), 1))
+	if err := apply("--yes"); err != nil {
+		t.Fatalf("second apply without --expect: %v", err)
+	}
+	second, err := c.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID == first.ID {
+		t.Fatalf("revision stayed %s after the second apply", first.ID)
 	}
 }
 

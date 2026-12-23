@@ -32,7 +32,7 @@ workflows:
       - {id: check, type: check}
 YAML
 /tmp/goworker serve & sleep 2
-/tmp/goworker config apply /tmp/gw-eval.yaml --expect none
+/tmp/goworker config apply /tmp/gw-eval.yaml
 /tmp/goworker eval run fix --repeat 2 --out /tmp/gw-results/fake.jsonl
 /tmp/goworker eval report /tmp/gw-results/fake.jsonl --out /tmp/gw-results/report.md
 kill %1

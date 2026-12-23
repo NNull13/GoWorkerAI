@@ -21,11 +21,15 @@ func TestInitCoordinatorTemplate(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := gitRepo(t, "go.mod")
-	generated := cliJSON[struct {
+	initOut, initErr := cliSuccess(t, "init", "--dir", root, "--template", "coordinator")
+	if want := "warning: the repository has no commits, and a task starts from one; commit something first\n"; initErr != want {
+		t.Fatalf("init stderr = %q, want %q", initErr, want)
+	}
+	generated := decodeCLIJSON[struct {
 		Manifest  string   `json:"manifest"`
 		Project   string   `json:"project"`
 		Workflows []string `json:"workflows"`
-	}](t, "init", "--dir", root, "--template", "coordinator")
+	}](t, initOut)
 	wantWorkflows := []string{"implement", "frontend", "simple", "design", "review", "coordinate"}
 	if generated.Manifest != filepath.Join(root, "goworker.yaml") || !slices.Equal(generated.Workflows, wantWorkflows) {
 		t.Fatalf("init output = %+v, want workflows %v", generated, wantWorkflows)

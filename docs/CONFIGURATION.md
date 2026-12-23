@@ -842,14 +842,14 @@ A failed validation stores nothing.
 
 ## Publishing
 
-`goworker config apply FILE --expect REVISION|none|current`:
+`goworker config apply FILE [--expect REVISION|none|current]`:
 
 1. Validates the manifest.
 2. Reads `instructions_file` and skill folder contents and stores them in the revision.
 3. Computes the digest of the normalized manifest.
 4. Inside one transaction, checks that the active revision equals `--expect` (`none` means no active revision), then stores the revision, makes it active, and replaces the dispatch limits.
 
-`--expect current` is resolved by the CLI: it reads the active revision and sends its ID as `expected` (or `none` when the daemon answers `NOT_FOUND` because no revision is active; any other error aborts). The daemon still compares inside the publish transaction, so a publish between the read and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
+Without `--expect` the command behaves as `--expect current`, so the first publication needs no flag. An empty `--expect ""` is a usage error. `--expect current` is resolved by the CLI: it reads the active revision and sends its ID as `expected` (or `none` when the daemon answers `NOT_FOUND` because no revision is active; any other error aborts). The daemon still compares inside the publish transaction, so a publish between the read and the write fails with `REVISION_CONFLICT`. Use an explicit ID in scripts that must publish over a specific revision.
 
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 

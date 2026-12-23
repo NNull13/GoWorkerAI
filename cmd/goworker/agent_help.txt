@@ -22,7 +22,7 @@ DAEMON
 
 LOOP
   1. Publish the manifest once (goworker init writes a first one):
-       goworker config apply goworker.yaml --expect current
+       goworker config apply goworker.yaml
   2. Submit. The same --key returns the same task:
        goworker submit WORKFLOW --project ID --input FILE --key KEY
   3. Follow it. watch streams events until the task ends; status shows it once:

@@ -149,7 +149,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 	flags := flag.NewFlagSet("config apply", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	expect := flags.String("expect", "", "expected revision or none")
+	expect := flags.String("expect", "current", "expected revision, none or current")
 	yes := flags.Bool("yes", false, "confirm reviewed authority changes")
 	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *expect == "" {
 		return usage(Usage("config"))
