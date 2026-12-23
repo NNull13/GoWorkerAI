@@ -193,7 +193,8 @@ func TestAutoPruneKeepsPartialWorkOfFailedTasks(t *testing.T) {
 }
 
 // blockingStore holds the first read of task statuses, which every prune
-// makes under the prune lock, until release closes.
+// makes under the prune lock, until release closes. entered holds one signal, so
+// a read that comes before the test listens is not missed.
 type blockingStore struct {
 	storage.Store
 	entered chan struct{}
@@ -218,7 +219,7 @@ func TestAutoPruneWaitsForManualPrune(t *testing.T) {
 	h, db, stateDir := newAutoPruneHub(t, clock, `"retention":{"max_age":"1h"},`)
 	task := submitTaskInStatus(t, db, tasks.Succeeded)
 	path, _ := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("data"), clock.Now().Add(-2*time.Hour))
-	store := &blockingStore{Store: h.db, entered: make(chan struct{}), release: make(chan struct{})}
+	store := &blockingStore{Store: h.db, entered: make(chan struct{}, 1), release: make(chan struct{})}
 	h.db = store
 
 	h.autoPrune(t.Context())
