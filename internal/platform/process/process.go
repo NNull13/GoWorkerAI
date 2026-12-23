@@ -19,6 +19,9 @@
 // goroutine waiting on the leader. Processes that leave the group (setsid,
 // setpgid, daemonizing) are not tracked.
 //
+// A parent that is killed cannot stop its children. Under WithRecords, Run
+// leaves a record of each one, and the next parent ends them with EndLeftovers.
+//
 // The package also bounds what a child can make the daemon keep: Tail, Clip,
 // Log and Capture limit memory, summaries and log files.
 package process
@@ -273,6 +276,12 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 		return o, fmt.Errorf("process: start: %w", err)
 	}
 	pgid := cmd.Process.Pid
+	forget := record(ctx, pgid)
+	defer func() {
+		if !o.uncertain {
+			forget()
+		}
+	}()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	w := &waiter{done: done}

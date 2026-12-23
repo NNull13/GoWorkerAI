@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/api"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -62,6 +64,13 @@ func serve(ctx context.Context, deps serveDeps) error {
 		return err
 	}
 	defer lock.Close()
+
+	// What a killed daemon left running spends quota and writes to workspaces.
+	processes := filepath.Join(dir, "processes")
+	if err := process.EndLeftovers(processes); err != nil {
+		log.Printf("end what the previous daemon left running: %v", err)
+	}
+	ctx = process.WithRecords(ctx, processes)
 
 	db, err := deps.OpenStore(filepath.Join(dir, "state.sqlite"))
 	if err != nil {

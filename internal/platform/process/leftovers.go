@@ -1,0 +1,95 @@
+//go:build unix
+
+package process
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type recordsKey struct{}
+
+// WithRecords returns a context under which Run keeps a file in dir for each
+// process group that it started and has not seen end. A parent that is killed
+// leaves these files behind, and EndLeftovers reads them.
+func WithRecords(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, recordsKey{}, dir)
+}
+
+// EndLeftovers ends the process groups that a killed parent left recorded in
+// dir, all at once, and creates dir if it is missing. It signals a group only
+// if its leader is the process that was recorded, because the system may have
+// given the number to another one. The parent that recorded them must be gone.
+func EndLeftovers(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	errs := make([]error, len(entries))
+	var wg sync.WaitGroup
+	for i, entry := range entries {
+		wg.Go(func() { errs[i] = endLeftover(filepath.Join(dir, entry.Name())) })
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+func endLeftover(path string) error {
+	recorded, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	pid, err := strconv.Atoi(filepath.Base(path))
+	if err != nil || pid <= 1 {
+		return fmt.Errorf("process: %s does not name a process", path)
+	}
+	if started, err := startedAt(pid); err == nil && started == string(recorded) {
+		_ = syscall.Kill(-pid, syscall.SIGTERM)
+		if !awaitGone(pid, DefaultTermGrace) {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			if !awaitGone(pid, DefaultKillWait) {
+				return fmt.Errorf("process %d of the previous daemon: %w", pid, ErrUncertain)
+			}
+		}
+	}
+	return os.Remove(path)
+}
+
+func awaitGone(pgid int, d time.Duration) bool {
+	for deadline := time.Now().Add(d); !groupGone(pgid); time.Sleep(pollInterval) {
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+	return true
+}
+
+// record writes the file of the group that pid leads, if ctx asks for it, and
+// returns what removes it. The file is a safety net: a process that cannot be
+// recorded, for example because the disk is full, runs all the same.
+func record(ctx context.Context, pid int) (forget func()) {
+	dir, ok := ctx.Value(recordsKey{}).(string)
+	if !ok {
+		return func() {}
+	}
+	path := filepath.Join(dir, strconv.Itoa(pid))
+	if started, err := startedAt(pid); err == nil {
+		_ = os.WriteFile(path, []byte(started), 0o600)
+	}
+	return func() {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			_ = os.Truncate(path, 0) // an empty record matches no process
+		}
+	}
+}
