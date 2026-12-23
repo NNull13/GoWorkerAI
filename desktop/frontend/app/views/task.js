@@ -549,7 +549,7 @@ function renderTask(task, approval) {
   appendField(technical, t("task.config_revision"), revision);
   if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
   if (task.reason) appendField(technical, label(GoWorkerLogic.taskStatus(task)), task.reason, "mono");
-  const showInlineReason = Boolean(task.reason) && !["failed", "interrupted", "cancelled", "paused"].includes(task.status);
+  const showInlineReason = Boolean(task.reason) && !["succeeded", "failed", "interrupted", "cancelled", "paused"].includes(task.status);
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
   reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason) }) : "";
@@ -590,20 +590,20 @@ function taskLinkButton(target) {
 // renderTaskChildren lists the tasks this one launched, with their status and progress.
 function renderTaskChildren(children) {
   const section = $("task-children");
-  const list = $("task-children-list");
-  list.replaceChildren();
   section.hidden = children.length === 0;
   if (!children.length) return;
+  const rows = [];
   const progress = GoWorkerLogic.childProgress(children);
   $("task-children-progress").textContent = tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) });
   for (const child of children) {
     const item = element("li", "task-child");
+    item.dataset.key = child.id;
     item.append(badge(GoWorkerLogic.taskStatus(child), child.handled === true), taskLinkButton(child), element("code", "", child.id));
-    list.append(item);
+    rows.push(item);
   }
+  patchChildren($("task-children-list"), rows);
 }
 
-// reasonText explains a known task reason code for people and keeps any other reason as recorded.
 // reasonText is why a task stopped, in the words of the window when it knows the reason.
 function reasonText(reason) {
   if (has(`task.reason_code.${reason}`)) return t(`task.reason_code.${reason}`);

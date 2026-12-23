@@ -73,7 +73,6 @@ let shownWorkKey = "";
 let shownStepsKey = "";
 let quotaCountdownTimer = null;
 let catalogKey = "";
-let queueKey = "";
 let recoveryKey = "";
 let usageLoadedAt = 0;
 let connectionError = null;

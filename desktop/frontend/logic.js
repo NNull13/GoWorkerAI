@@ -313,15 +313,24 @@
     };
   }
 
-  // taskFamily returns the task that launched this one, when the list holds it,
-  // and the tasks this one launched, oldest first.
+  // taskFamilies answers, for the ID of a task, which task of the list launched it, if any,
+  // and the tasks it launched, oldest first.
+  function taskFamilies(tasks) {
+    const byId = new Map();
+    const children = new Map();
+    for (const task of tasks ?? []) {
+      byId.set(task.id, task);
+      if (!task.parent_id) continue;
+      if (!children.has(task.parent_id)) children.set(task.parent_id, []);
+      children.get(task.parent_id).push(task);
+    }
+    for (const list of children.values()) list.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    return (id) => ({ parent: byId.get(byId.get(id)?.parent_id) ?? null, children: children.get(id) ?? [] });
+  }
+
+  // taskFamily is the family of one task.
   function taskFamily(tasks, id) {
-    const list = tasks ?? [];
-    const task = list.find((item) => item.id === id);
-    const parent = task?.parent_id ? list.find((item) => item.id === task.parent_id) ?? null : null;
-    const children = list.filter((item) => item.parent_id && item.parent_id === id)
-      .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-    return { parent, children };
+    return taskFamilies(tasks)(id);
   }
 
   // missionTasks lists a task and every task below it whose status is in cancellable,
@@ -2370,11 +2379,14 @@
       const budget = stepBudgetMs(task, task.step, workflows);
       const position = stepPosition(workflows?.[task.workflow]?.steps, task.step);
       const elapsed = since === null ? null : Math.max(0, nowMs - since);
+      const step = Math.min(task.step, Math.max(steps.length - 1, 0));
       lanes.push({
         taskId: task.id, title: taskTitle(task), project: task.project,
-        profile: profileAt(task, task.step, workflows, members), member: memberOfTask(task, members)?.name ?? null,
+        profile: profileAt(task, task.step, workflows, members), member: memberAt(task, step, events, workflows, members),
         stepId: steps[task.step]?.id ?? null, stepType: steps[task.step]?.type ?? null,
         stepNumber: position.n ?? task.step + 1, stepTotal: position.total || null,
+        // Past its last step, the daemon saves the work and closes the task.
+        finishing: position.total > 0 && position.n === null,
         elapsedMs: elapsed, budgetMs: budget,
         overBudget: elapsed !== null && budget !== null && elapsed > budget,
       });
@@ -2546,7 +2558,8 @@
     for (const command of item.next_actions ?? []) {
       const words = String(command).trim().split(/\s+/);
       const verb = words[1] ?? "";
-      if (words[0] !== "goworker" || !verb || verb === "status") continue;
+      // The banner above every tab recovers an interrupted task.
+      if (words[0] !== "goworker" || !verb || ["status", "recover"].includes(verb)) continue;
       if (item.kind === "approval" && APPROVAL_VERBS[verb]) {
         actions.push({ kind: "decide", mode: APPROVAL_VERBS[verb][0], labelKey: APPROVAL_VERBS[verb][1], verb, command });
       } else if (verb === "handle") {
@@ -2889,6 +2902,7 @@
     stuckQueue,
     boardColumns,
     firstInputLine,
+    taskFamilies,
     taskFamily,
     missionTasks,
     taskOrigin,

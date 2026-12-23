@@ -103,14 +103,18 @@ function renderHubControls(hub) {
   toggle.classList.toggle("action-primary", paused);
   $("hub-toggle-icon").textContent = paused ? "▶" : "⏸";
   $("hub-toggle-label").textContent = t(paused ? "hub.resume_all" : "hub.pause_all");
+  // The daemon refuses to resume while an interrupted task waits for a decision; the banner asks for it.
+  const undecided = paused && heldTasks(hub).size > 0;
+  toggle.disabled = undecided;
+  toggle.title = undecided ? t("hub.resume_blocked") : "";
   const act = () => (paused
     ? sendAction("./resume", undefined, t("hub.resumed"))
     : sendAction("./pause", undefined, t("hub.pause_done")));
   toggle.onclick = act;
-  $("cockpit-hub").hidden = !paused;
+  $("cockpit-hub").hidden = !paused || undecided;
   if (!paused) return;
   const why = hub.paused_why || "";
-  const stateKey = hub.paused_by === "recovery" ? (why ? "hub.state_paused_recovery" : "hub.state_paused_recovery_plain")
+  const stateKey = hub.paused_by === "recovery" ? "hub.state_paused_recovery"
     : (why ? "hub.state_paused_operator" : "hub.state_paused_operator_plain");
   $("cockpit-hub-state").textContent = t(stateKey, { why });
   const button = $("cockpit-hub-button");

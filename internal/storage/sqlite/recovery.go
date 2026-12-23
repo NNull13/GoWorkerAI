@@ -59,7 +59,14 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 		if err := recordFields(ctx, tx, taskNum, 0, task.Step, tasks.EventKind("recovery_"+map[string]string{"discard": "discarded", "keep": "kept", "retry": "retried"}[action]), fields, now); err != nil {
 			return err
 		}
-		return recordFields(ctx, tx, taskNum, 0, task.Step, "reconciled", map[string]string{"action": action}, now)
+		if err := recordFields(ctx, tx, taskNum, 0, task.Step, "reconciled", map[string]string{"action": action}, now); err != nil {
+			return err
+		}
+		if !task.HandledAt.IsZero() {
+			return nil
+		}
+		// The decision is what the task waited for: it leaves the inbox.
+		return markHandled(ctx, tx, taskNum, task.Step, "recovered with "+action, now)
 	})
 	return replacement, err
 }

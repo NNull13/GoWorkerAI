@@ -682,7 +682,26 @@ func TestReconcileReleasesTheHeldProject(t *testing.T) {
 			}
 			assertHeld(t, s, "")
 			claimID(t, s, submitted[1].ID)
+			if task, err := s.Get(t.Context(), submitted[0].ID); err != nil || task.HandledNote != "recovered with "+action {
+				t.Fatalf("note = %q, %v", task.HandledNote, err)
+			}
 		})
+	}
+}
+
+func TestReconcileKeepsTheNoteOfAHandledTask(t *testing.T) {
+	t.Parallel()
+	s, submitted := heldStore(t, ":memory:", "a")
+	id := submitted[0].ID
+	interruptNext(t, s, id, storage.HoldProject)
+	if err := s.Handle(t.Context(), id, "seen"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Reconcile(t.Context(), id, "discard", nil); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := s.Get(t.Context(), id); err != nil || task.HandledNote != "seen" {
+		t.Fatalf("note = %q, %v", task.HandledNote, err)
 	}
 }
 

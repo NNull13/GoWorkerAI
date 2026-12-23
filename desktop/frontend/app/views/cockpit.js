@@ -17,14 +17,14 @@ async function loadCockpitSources(force = false) {
   // Keep the last good value when an endpoint is unavailable; the cockpit never shows invented data.
   if (providers.status === "fulfilled") currentProviders = providers.value;
   if (inbox.status === "fulfilled") currentInbox = inbox.value;
-  renderCockpit();
+  cockpitSoon();
 }
 
 // loadInbox refreshes what needs the operator after the daemon's state changed.
 async function loadInbox() {
   try {
     currentInbox = await request("./inbox");
-    renderCockpit();
+    cockpitSoon();
   } catch {
     // Keep the last inbox; the connection banner already reports an unreachable daemon.
   }
@@ -110,7 +110,7 @@ function renderKpis(kpis) {
     ], kpis.approvals.waiting === 0 ? t("cockpit.kpi.approvals_none")
       : kpis.approvals.oldestMs === null ? "" : t("cockpit.kpi.approvals_oldest", { age: spanText(kpis.approvals.oldestMs) })),
   ];
-  $("cockpit-kpis").replaceChildren(...cards);
+  patchChildren($("cockpit-kpis"), cards);
 }
 
 // The cockpit is the overview; a task opens in the Work tab, where it can be handled.
@@ -160,8 +160,8 @@ function alertActionButton(alert, action) {
     repin: () => sendAction(`./tasks/${id}/repin`, undefined, t("task.repin_requested", { id: alert.taskId })),
     resume: () => sendAction("./resume", undefined, t("hub.resumed")),
     autonomy_resume: resumeAutonomy,
-    handle: () => openHandleDialog(alert.taskId, button),
-    retry: () => retryTask(alert.taskId, button),
+    handle: (opener) => openHandleDialog(alert.taskId, opener),
+    retry: (opener) => retryTask(alert.taskId, opener),
     cancel: () => sendAction(`./tasks/${id}/cancel`, undefined, t("task.cancel_requested", { id: alert.taskId })),
     copy: () => copyCommand(action.command),
   }[action.kind];
@@ -178,21 +178,21 @@ function alertActionButton(alert, action) {
     button.disabled = !daemonLive();
   }
   if (action.kind === "handle") button.dataset.handleKey = `alert-${alert.taskId}`;
-  button.onclick = async () => {
-    await run();
+  button.onclick = async (event) => {
+    await run(event.currentTarget);
     if (action.kind !== "decide" && action.kind !== "copy" && action.kind !== "handle") void loadInbox();
   };
   return button;
 }
 
 function renderAlerts(alerts) {
-  const list = $("cockpit-alert-list");
-  list.replaceChildren();
+  const rows = [];
   $("cockpit-alerts-clear").hidden = alerts.length > 0;
   $("cockpit-alerts").classList.toggle("has-alerts", alerts.length > 0);
   // More than three of one kind collapse into one line that leads to the Work tab.
   for (const alert of GoWorkerLogic.groupAlerts(alerts, 3)) {
     const item = element("li", `cockpit-alert tone-${alert.tone}`);
+    item.dataset.key = `${alert.kind}/${alert.taskId ?? alert.params?.id ?? ""}`;
     let text;
     if (alert.grouped) {
       text = tn(groupedAlertKeys[alert.kind], { count: alert.count });
@@ -227,13 +227,13 @@ function renderAlerts(alerts) {
     if (!alert.grouped) {
       for (const action of alert.actions ?? []) item.append(alertActionButton(alert, action));
     }
-    list.append(item);
+    rows.push(item);
   }
+  patchChildren($("cockpit-alert-list"), rows);
 }
 
 function renderProviders(gauges) {
-  const list = $("cockpit-providers");
-  list.replaceChildren();
+  const rows = [];
   $("cockpit-providers-card").hidden = gauges.length === 0;
   for (const gauge of gauges) {
     const tone = gauge.state === "exhausted" ? "amber" : "neutral";
@@ -250,30 +250,31 @@ function renderProviders(gauges) {
     item.append(element("small", "cockpit-note", gauge.members.length
       ? t("cockpit.providers.members", { members: gauge.members.join(", ") })
       : currentMembers ? t("cockpit.providers.nobody") : ""));
-    list.append(item);
+    rows.push(item);
   }
   if (currentProviders?.checked_at && gauges.length) {
     const foot = element("li", "cockpit-provider-foot");
     foot.append(element("small", "cockpit-note", t("cockpit.providers.checked", { time: formatTime(currentProviders.checked_at) })));
-    list.append(foot);
+    rows.push(foot);
   }
+  patchChildren($("cockpit-providers"), rows);
 }
 
 function renderLanes(lanes) {
-  const list = $("cockpit-lanes");
-  list.replaceChildren();
+  const rows = [];
   $("cockpit-lanes-card").hidden = lanes.length === 0;
   for (const lane of lanes) {
     const item = element("li", `cockpit-lane${lane.overBudget ? " tone-amber is-over" : ""}`);
+    item.dataset.key = lane.taskId;
     const button = element("button", "cockpit-lane-button");
     button.type = "button";
     button.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: lane.taskId }));
     button.onclick = () => openCockpitTask(lane.taskId);
-    const step = lane.stepTotal
+    const step = lane.finishing ? t("cockpit.lanes.finishing") : lane.stepTotal
       ? t("cockpit.lanes.step", { n: lane.stepNumber, total: lane.stepTotal, step: lane.stepId ?? "—" })
       : t("cockpit.lanes.step_short", { n: lane.stepNumber });
     const parts = [step];
-    if (lane.elapsedMs !== null) parts.push(t("cockpit.lanes.in_step", { time: spanText(lane.elapsedMs) }));
+    if (lane.elapsedMs !== null && !lane.finishing) parts.push(t("cockpit.lanes.in_step", { time: spanText(lane.elapsedMs) }));
     const usage = usageByTask[lane.taskId];
     if (usage) parts.push(t("cockpit.lanes.tokens", { tokens: formatUsageTokens(usage) }));
     const head = element("span", "cockpit-lane-head");
@@ -281,13 +282,13 @@ function renderLanes(lanes) {
     if (lane.overBudget) head.append(element("span", "cockpit-over", t("cockpit.lanes.over")));
     button.append(head, element("span", "cockpit-lane-title", lane.title), element("small", "cockpit-note", parts.join(" · ")));
     item.append(button);
-    list.append(item);
+    rows.push(item);
   }
+  patchChildren($("cockpit-lanes"), rows);
 }
 
 function renderWindowPicker() {
-  const group = $("cockpit-window");
-  group.replaceChildren();
+  const buttons = [];
   for (const hours of cockpitWindows) {
     const button = element("button", "action-button cockpit-window-button", t("cockpit.timeline.window_option", { hours }));
     button.type = "button";
@@ -296,31 +297,34 @@ function renderWindowPicker() {
       cockpitWindowHours = hours;
       renderCockpit();
     };
-    group.append(button);
+    buttons.push(button);
   }
+  patchChildren($("cockpit-window"), buttons);
 }
 
 function renderLegend() {
-  const legend = $("cockpit-legend");
-  legend.replaceChildren();
+  const items = [];
   for (const outcome of cockpitOutcomes) {
     const item = element("li", "cockpit-legend-item");
     item.append(element("span", `tl-swatch outcome-${outcome}`), element("span", "", t(`cockpit.outcome.${outcome}`)));
-    legend.append(item);
+    items.push(item);
   }
   for (const kind of cockpitMarks) {
     const item = element("li", "cockpit-legend-item");
     item.append(element("span", `tl-mark mark-${kind} tl-mark-static`), element("span", "", t(`cockpit.mark.${kind}`)));
-    legend.append(item);
+    items.push(item);
   }
+  patchChildren($("cockpit-legend"), items);
 }
 
 function renderTimeline(timeline) {
   const body = $("cockpit-timeline");
-  body.replaceChildren();
   const active = timeline.lanes.filter((lane) => lane.bars.length || lane.marks.length);
   $("cockpit-timeline-empty").hidden = active.length > 0;
-  if (!active.length) return;
+  if (!active.length) {
+    body.replaceChildren();
+    return;
+  }
   const span = timeline.end - timeline.start;
   const pct = (ms) => `${(Math.min(Math.max((ms - timeline.start) / span, 0), 1) * 100).toFixed(3)}%`;
   const axis = element("div", "tl-row tl-axis");
@@ -332,7 +336,7 @@ function renderTimeline(timeline) {
     axisTrack.append(label);
   }
   axis.append(element("div", "tl-label"), axisTrack);
-  body.append(axis);
+  const rows = [axis];
   for (const lane of active) {
     const row = element("div", "tl-row");
     row.append(element("div", "tl-label", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
@@ -350,6 +354,9 @@ function renderTimeline(timeline) {
       rowEnds[sub] = bar.end;
       const node = element("button", `tl-bar outcome-${bar.outcome}${bar.ongoing ? " is-live" : ""}${bar.clipped ? " is-clipped" : ""}`);
       node.type = "button";
+      // The Work tab reaches the same tasks from the keyboard, without a stop per bar.
+      node.tabIndex = -1;
+      node.dataset.key = `${bar.taskId}/${bar.step}/${bar.start}`;
       node.style.top = `${3 + sub * 22}px`;
       const left = (bar.start - timeline.start) / span;
       const width = Math.max((bar.end - bar.start) / span, 0.004);
@@ -369,15 +376,15 @@ function renderTimeline(timeline) {
     }
     track.style.height = `${Math.max(rowEnds.length, 1) * 22 + 4}px`;
     row.append(track);
-    body.append(row);
+    rows.push(row);
   }
+  patchChildren(body, rows);
 }
 
 function renderIntake(intake) {
   $("cockpit-intake-heading").textContent = t("cockpit.intake.heading", { hours: cockpitWindowHours });
   $("cockpit-intake-empty").hidden = intake.total > 0;
-  const list = $("cockpit-intake");
-  list.replaceChildren();
+  const rows = [];
   for (const group of intake.groups) {
     const item = element("li", "cockpit-intake-group");
     const name = {
@@ -393,22 +400,24 @@ function renderIntake(intake) {
     for (const task of group.latest) {
       const open = element("button", "cockpit-link", `${task.id} · ${task.title}`);
       open.type = "button";
+      open.dataset.key = task.id;
       open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: task.id }));
       open.onclick = () => openCockpitTask(task.id);
       item.append(open);
     }
-    list.append(item);
+    rows.push(item);
   }
+  patchChildren($("cockpit-intake"), rows);
 }
 
 function renderAutonomyLog(tasks) {
-  const list = $("cockpit-log");
-  list.replaceChildren();
+  const rows = [];
   $("cockpit-log-empty").hidden = autonomyEvents.length > 0;
   const known = new Set(tasks.map((task) => task.id));
   for (const event of [...autonomyEvents].reverse()) {
     const entry = GoWorkerLogic.autonomyEntry(event);
     const item = element("li", `cockpit-log-row tone-${entry.tone}`);
+    item.dataset.key = event.seq;
     const body = element("div", "cockpit-log-body");
     body.append(timestamp(entry.at), element("strong", "", GoWorkerLogic.autonomyText(entry, t)));
     for (const fact of entry.facts) body.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t, formatDate)));
@@ -420,8 +429,9 @@ function renderAutonomyLog(tasks) {
       open.onclick = () => openCockpitTask(entry.taskId);
       item.append(open);
     }
-    list.append(item);
+    rows.push(item);
   }
+  patchChildren($("cockpit-log"), rows);
 }
 
 // The header chip is separate from Pause all: dispatch can run while nothing may start on its own.
@@ -435,6 +445,16 @@ function renderAutonomyChip(pause) {
   chip.setAttribute("aria-label", `${t("autonomy.chip")}. ${detail}`);
 }
 
+// cockpitSoon redraws the Cockpit once for all the news of a moment.
+let cockpitPending = 0;
+
+function cockpitSoon() {
+  cockpitPending ||= setTimeout(() => {
+    cockpitPending = 0;
+    renderCockpit();
+  }, 100);
+}
+
 function renderCockpit() {
   const section = $("cockpit");
   if (!currentSnapshot) {
@@ -442,14 +462,16 @@ function renderCockpit() {
     return;
   }
   section.hidden = false;
+  const autonomy = currentSnapshot.hub.autonomy_paused;
+  renderAutonomyChip(autonomy);
+  // Opening the tab draws it again.
+  if (activeTab !== "cockpit") return;
   const now = Date.now();
   const tasks = currentSnapshot.tasks ?? [];
   const approvals = currentSnapshot.approvals ?? [];
   const workflows = currentSnapshot.workflows ?? {};
   const lanes = GoWorkerLogic.cockpitLanes({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now });
   const gauges = GoWorkerLogic.providerGauges({ report: currentProviders, members: currentMembers, profiles: currentConfig?.profiles, nowMs: now });
-  const autonomy = currentSnapshot.hub.autonomy_paused;
-  renderAutonomyChip(autonomy);
   renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes, autonomy }));
   renderIntake(GoWorkerLogic.intake({ tasks, eventsByTask: taskEvents, nowMs: now, windowMs: cockpitWindowHours * 3600000 }));
   renderAutonomyLog(tasks);
@@ -457,7 +479,6 @@ function renderCockpit() {
   renderProviders(gauges);
   renderLanes(lanes);
   // Panels without data stay hidden instead of announcing work that is not there.
-  $("cockpit-grid").hidden = gauges.length === 0 && lanes.length === 0;
   $("cockpit-timeline-card").hidden = tasks.length === 0;
   renderWindowPicker();
   renderLegend();
@@ -473,7 +494,6 @@ function startCockpitTimer() {
     if (document.hidden) return;
     if (activeTab === "work" && currentSnapshot) {
       // Waiting ages move without new events.
-      queueKey = "";
       renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
       return;
     }

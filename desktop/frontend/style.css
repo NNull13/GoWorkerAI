@@ -716,7 +716,7 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .submit-actions, .task-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
 .submit-actions p { white-space: pre-wrap; overflow-wrap: anywhere; }
 #action-feedback { margin: 0 0 12px; }
-button:disabled { opacity: .6; cursor: wait; }
+button:disabled { opacity: .5; cursor: not-allowed; }
 
 .transcript { max-height: 370px; overflow: auto; list-style: none; padding: 0; }
 .transcript-entry { padding: 8px 9px; background: var(--inset); border-bottom: 1px solid var(--line); }
@@ -744,7 +744,6 @@ button:disabled { opacity: .6; cursor: wait; }
 }
 .recovery-header h2 { font-size: 15px; font-weight: 680; color: var(--red); }
 .recovery-subtitle { margin-top: 2px; color: var(--muted); font-size: 12px; }
-.recovery-held { list-style: none; padding: 0; margin-top: 4px; font-size: 12px; }
 .recovery-holds { color: var(--muted); }
 .recovery-hub-actions, .recovery-item-actions, .recovery-confirm {
   display: flex;
@@ -1233,7 +1232,7 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .cockpit-stat { display: grid; min-width: 0; }
 .cockpit-stat strong { font-size: 1.4rem; line-height: 1.15; color: var(--tone, var(--text)); }
 .cockpit-stat span { color: var(--muted); font-size: 11px; }
-.cockpit-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; }
+.cockpit-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; align-items: start; }
 .cockpit-card { padding: 10px 14px; }
 .cockpit-providers, .cockpit-lanes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .cockpit-provider { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--tone-line); border-radius: 8px; background: var(--tone-bg); }
@@ -1248,8 +1247,7 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .cockpit-lane-head { display: flex; align-items: center; gap: 8px; }
 .cockpit-lane-title { overflow-wrap: anywhere; }
 .cockpit-over { margin-left: auto; color: var(--amber); font-size: 11px; }
-.cockpit-autonomy { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 10px; align-items: start; }
-.cockpit-autonomy > section { min-width: 0; }
+.cockpit-column { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .cockpit-intake, .cockpit-log { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .cockpit-intake-group { min-width: 0; }
 .cockpit-intake:empty, .cockpit-log:empty { display: none; }
@@ -1294,7 +1292,7 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .cockpit-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .tl-swatch { display: inline-block; width: 14px; height: 8px; border: 1px solid transparent; border-radius: 3px; }
 @media (max-width: 900px) {
-  .cockpit-grid, .cockpit-autonomy { grid-template-columns: minmax(0, 1fr); }
+  .cockpit-grid { grid-template-columns: minmax(0, 1fr); }
   .tl-row { grid-template-columns: 5rem minmax(0, 1fr); }
 }
 

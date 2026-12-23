@@ -4,19 +4,13 @@ function renderFilters(tasks) {
   const options = GoWorkerLogic.taskFilterOptions(tasks);
   const projectSelect = $("filter-project");
   const statusSelect = $("filter-status");
-  projectSelect.replaceChildren(
-    option("", t("filters.all_projects")),
-    ...options.projects.map((p) => option(p, p)),
-  );
+  patchChildren(projectSelect, [option("", t("filters.all_projects")), ...options.projects.map((p) => option(p))]);
   if (options.projects.includes(filterProject)) projectSelect.value = filterProject;
   else {
     filterProject = "";
     projectSelect.value = "";
   }
-  statusSelect.replaceChildren(
-    option("", t("filters.all_statuses")),
-    ...options.statuses.map((s) => option(s, label(s))),
-  );
+  patchChildren(statusSelect, [option("", t("filters.all_statuses")), ...options.statuses.map((s) => option(s, label(s)))]);
   if (options.statuses.includes(filterStatus)) statusSelect.value = filterStatus;
   else {
     filterStatus = "";
@@ -24,12 +18,10 @@ function renderFilters(tasks) {
   }
   projectSelect.onchange = () => {
     filterProject = projectSelect.value;
-    queueKey = "";
     renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
   };
   statusSelect.onchange = () => {
     filterStatus = statusSelect.value;
-    queueKey = "";
     renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
   };
 }
@@ -38,6 +30,8 @@ let needsLookOpen = true;
 let doneOpen = false;
 
 function renderQueue(tasks, approvals) {
+  // Opening the tab draws it again.
+  if (activeTab !== "work") return;
   renderFilters(tasks);
   document.querySelector(".queue-filters").hidden = !GoWorkerLogic.showFilters(tasks.length, filterProject, filterStatus);
   const filtered = GoWorkerLogic.filterTasks(tasks, filterProject, filterStatus);
@@ -91,12 +85,12 @@ const collapsedParents = new Set();
 
 function renderTaskList(list, tasks, ages = new Map()) {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.task : null;
-  list.replaceChildren();
-  const allTasks = currentSnapshot?.tasks ?? tasks;
-  const shown = [];
-  const renderRow = (row, into) => {
+  const families = GoWorkerLogic.taskFamilies(currentSnapshot?.tasks ?? tasks);
+  const rows = [];
+  const taskRow = (row, nested) => {
     const task = row.task;
     const item = element("li");
+    item.dataset.key = task.id;
     const button = element("button", "task-button");
     button.type = "button";
     button.dataset.task = task.id;
@@ -106,7 +100,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
       ? t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ages.get(task.id), formatNumber, formatDecimal) })
       : task.project;
     button.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", project));
-    const family = GoWorkerLogic.taskFamily(allTasks, task.id);
+    const family = families(task.id);
     if (family.children.length) {
       const progress = GoWorkerLogic.childProgress(family.children);
       button.append(element("span", "queue-subtasks", tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) })));
@@ -116,11 +110,12 @@ function renderTaskList(list, tasks, ages = new Map()) {
       button.append(taskOriginNode(task));
     }
     // A subtask shown away from its parent says where it came from.
-    if (task.parent_id && into === list && family.parent) {
+    if (task.parent_id && !nested && family.parent) {
       button.append(element("span", "queue-parent", t("queue.launched_by", { title: taskTitle(family.parent) })));
     }
+    button.onclick = () => selectTask(task.id);
+    button.onkeydown = moveInTaskList;
     item.append(button);
-    shown.push({ button, task });
     if (row.children.length) {
       const collapsed = collapsedParents.has(task.id);
       const toggle = element("button", "subtask-toggle", collapsed
@@ -131,40 +126,38 @@ function renderTaskList(list, tasks, ages = new Map()) {
       toggle.onclick = () => {
         if (collapsedParents.has(task.id)) collapsedParents.delete(task.id);
         else collapsedParents.add(task.id);
-        queueKey = "";
         renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
         list.querySelector(`.subtask-toggle[data-parent="${CSS.escape(task.id)}"]`)?.focus();
       };
       toggle.dataset.parent = task.id;
       item.append(toggle);
       if (!collapsed) {
-        const nested = element("ol", "subtask-list");
-        nested.setAttribute("aria-label", t("queue.subtasks_of", { title: taskTitle(task) }));
-        for (const child of row.children) renderRow(child, nested);
-        item.append(nested);
+        const subtasks = element("ol", "subtask-list");
+        subtasks.setAttribute("aria-label", t("queue.subtasks_of", { title: taskTitle(task) }));
+        for (const child of row.children) subtasks.append(taskRow(child, true));
+        item.append(subtasks);
       }
     }
-    into.append(item);
+    return item;
   };
-  for (const row of GoWorkerLogic.nestTasks(tasks)) renderRow(row, list);
-  const buttons = shown.map((entry) => entry.button);
-  shown.forEach(({ button, task }, index) => {
-    button.onclick = () => selectTask(task.id);
-    button.onkeydown = (event) => {
-      let destination;
-      switch (event.key) {
-        case "ArrowUp": destination = Math.max(0, index - 1); break;
-        case "ArrowDown": destination = Math.min(buttons.length - 1, index + 1); break;
-        case "Home": destination = 0; break;
-        case "End": destination = buttons.length - 1; break;
-        default: return;
-      }
-      event.preventDefault();
-      buttons[destination].focus();
-      selectTask(shown[destination].task.id);
-    };
-    if (button.dataset.task === focused) button.focus({preventScroll: true});
-  });
+  for (const row of GoWorkerLogic.nestTasks(tasks)) rows.push(taskRow(row, false));
+  patchChildren(list, rows);
+  // A row that moved is a new element.
+  if (focused && !list.contains(document.activeElement)) {
+    list.querySelector(`.task-button[data-task="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  }
+}
+
+// moveInTaskList opens the previous, next, first or last task of a list from the keyboard.
+function moveInTaskList(event) {
+  const step = { ArrowUp: -1, ArrowDown: 1, Home: -Infinity, End: Infinity }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const buttons = [...event.currentTarget.closest(".task-list").querySelectorAll(".task-button")];
+  const index = buttons.indexOf(event.currentTarget) + step;
+  const next = buttons[Math.min(Math.max(index, 0), buttons.length - 1)];
+  next.focus();
+  selectTask(next.dataset.task);
 }
 
 const workViewKey = "goworker.workView";
@@ -211,7 +204,7 @@ function renderBoard(tasks) {
   if (board.hidden) return;
   const focused = board.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   const columns = GoWorkerLogic.boardColumns(tasks);
-  board.replaceChildren();
+  const sections = [];
   for (const name of boardColumnOrder) {
     const all = columns[name];
     const shown = name === "done" ? all.slice(0, boardDoneLimit) : all;
@@ -223,6 +216,7 @@ function renderBoard(tasks) {
     const list = element("ol", "board-cards");
     for (const task of shown) {
       const item = element("li");
+      item.dataset.key = task.id;
       const card = element("button", "board-card");
       card.type = "button";
       card.dataset.task = task.id;
@@ -245,9 +239,10 @@ function renderBoard(tasks) {
     column.append(heading, list);
     if (!all.length) column.append(element("p", "empty board-empty", t("work.board.empty")));
     if (all.length > shown.length) column.append(element("p", "board-more", tn("work.board.more", { count: all.length - shown.length })));
-    board.append(column);
+    sections.push(column);
   }
-  if (focused) board.querySelector(`[data-task="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  patchChildren(board, sections);
+  if (focused && !board.contains(document.activeElement)) board.querySelector(`[data-task="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 $("work-view-list").onclick = () => setWorkView("list");

@@ -127,10 +127,14 @@ func TestRecoveryActions(t *testing.T) {
 			}
 			events, err := h.db.Events(ctx, task.ID)
 			wantEvent := map[string]tasks.EventKind{"discard": "recovery_discarded", "keep": "recovery_kept", "retry": "recovery_retried"}[action]
-			if err != nil || events[len(events)-1].Kind != "reconciled" || events[len(events)-2].Kind != wantEvent {
+			if err != nil || len(events) < 3 {
 				t.Fatalf("events = %+v, %v", events, err)
 			}
-			if action == "keep" && (!strings.Contains(string(events[len(events)-2].Data), result.Branch) || !strings.Contains(string(events[len(events)-2].Data), result.Commit)) {
+			decision, reconciled, handled := events[len(events)-3], events[len(events)-2], events[len(events)-1]
+			if decision.Kind != wantEvent || reconciled.Kind != "reconciled" || handled.Kind != tasks.TaskHandled {
+				t.Fatalf("last events = %s, %s, %s", decision.Kind, reconciled.Kind, handled.Kind)
+			}
+			if action == "keep" && (!strings.Contains(string(decision.Data), result.Branch) || !strings.Contains(string(decision.Data), result.Commit)) {
 				t.Fatalf("missing delivery details: %s", events[len(events)-2].Data)
 			}
 			if _, err := h.RecoverAction(ctx, task.ID, action); !errors.Is(err, storage.ErrConflict) {

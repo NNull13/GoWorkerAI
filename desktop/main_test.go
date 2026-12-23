@@ -1151,7 +1151,7 @@ assert.deepEqual(logic.boundedText(undefined, 5), {value: "", bytes: 0, max: 5, 
 const actionKinds = (item) => logic.alertActions(item).map((a) => [a.kind, a.verb]);
 assert.deepEqual(actionKinds({kind: "paused", task_id: "t_1", next_actions: ["goworker resume"]}), [["resume", "resume"]]);
 assert.deepEqual(actionKinds({kind: "coordinator", task_id: "t_1", next_actions: ["goworker status t_1", "goworker cancel t_1 --tree"]}), [["copy", "cancel"]]);
-assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker recover show t_1"]}), [["copy", "recover"]]);
+assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker recover show t_1"]}), []); // the banner recovers it
 assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker approve t_1"]}), [["copy", "approve"]]);
 assert.equal(alerts[1].reason, "check failed\nsecond line");
 assert.equal(alerts[2].params.title, "Gone task");
@@ -1767,19 +1767,19 @@ func TestSubtaskHierarchyIsWired(t *testing.T) {
 
 func TestHeldProjectIsShownAndBilingual(t *testing.T) {
 	html := readFrontend(t, "index.html")
-	for _, id := range []string{"recovery-title", "recovery-subtitle", "recovery-held", "recovery-hub-actions"} {
+	for _, id := range []string{"recovery-title", "recovery-subtitle", "recovery-list", "recovery-hub-actions"} {
 		if !strings.Contains(html, `id="`+id+`"`) {
 			t.Errorf("index.html has no #%s", id)
 		}
 	}
 	recovery := readFrontend(t, "app/views/recovery.js")
-	for _, want := range []string{"snapshot.hub.held", "next_actions", `"recovery.held_title"`, `"recovery.held_subtitle"`, `"recovery.held_project"`, `"recovery.holds"`} {
+	for _, want := range []string{"hub.held", `"recovery.held_title"`, `"recovery.held_subtitle"`, `"recovery.holds"`} {
 		if !strings.Contains(recovery, want) {
 			t.Errorf("recovery.js lacks %s", want)
 		}
 	}
 	c := catalogs(t)
-	for _, key := range []string{"recovery.held_title", "recovery.held_subtitle", "recovery.held_project", "recovery.holds"} {
+	for _, key := range []string{"recovery.held_title", "recovery.held_subtitle", "recovery.choices", "recovery.holds"} {
 		for _, lang := range []string{"en", "es"} {
 			if c[lang][key] == "" {
 				t.Errorf("%s catalog lacks %q", lang, key)
@@ -1810,7 +1810,7 @@ func TestHandBrakeIsWiredAndBilingual(t *testing.T) {
 	c := catalogs(t)
 	for _, key := range []string{
 		"hub.pause_all", "hub.resume_all", "hub.pause_done", "hub.heading",
-		"hub.state_paused_operator", "hub.state_paused_operator_plain", "hub.state_paused_recovery", "hub.state_paused_recovery_plain",
+		"hub.state_paused_operator", "hub.state_paused_operator_plain", "hub.state_paused_recovery",
 		"mission.cancel", "mission.confirm_title", "mission.confirm", "mission.keep", "mission.requested",
 	} {
 		for _, lang := range []string{"en", "es"} {
@@ -2198,11 +2198,11 @@ const row = (lang, kind, data, task_id = "t_1") => {
 const gate = {policy: "by_risk", facts: ["block secrets: private key in a.go"], judge: {verdict: "approve"}};
 const cases = [
   ["approval_auto", {policy: "by_risk", outcome: "approve", facts: [], judge: {verdict: "approve"}},
-    ["Approved automatically (policy by_risk)", "Reviewer's verdict: approve", "No rail facts on this change."],
-    ["Aprobado automáticamente (política by_risk)", "Veredicto del revisor: aprobar", "Este cambio no tiene hechos de las reglas."]],
+    ["Approved automatically", "Reviewer's verdict: approve", "No rail facts on this change."],
+    ["Aprobado automáticamente", "Veredicto del revisor: aprobar", "Este cambio no tiene hechos de las reglas."]],
   ["approval_auto", {...gate, outcome: "request_changes"},
-    ["Changes requested automatically (policy by_risk)", "Reviewer's verdict: approve", "Blocked · secret in the change: private key in a.go"],
-    ["Cambios pedidos automáticamente (política by_risk)", "Veredicto del revisor: aprobar", "Bloquea · secreto en el cambio: private key en a.go"]],
+    ["Changes requested automatically", "Reviewer's verdict: approve", "Blocked · secret in the change: private key in a.go"],
+    ["Cambios pedidos automáticamente", "Veredicto del revisor: aprobar", "Bloquea · secreto en el cambio: private key en a.go"]],
   ["approval_forced", {actor: {kind: "operator"}, reason: "test key", facts: ["block diff.max_lines: 900 changed lines, more than 500"]},
     ["Approved over a rails block by you", "Reason given: test key", "Blocked · change too large: 900 changed lines, limit 500"],
     ["Aprobado pese al bloqueo de las reglas por ti", "Motivo dado: test key", "Bloquea · cambio demasiado grande: 900 líneas cambiadas, límite 500"]],

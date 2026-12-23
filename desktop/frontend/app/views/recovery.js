@@ -1,13 +1,17 @@
 "use strict";
 
-// The banner shows while the hub is paused with interrupted tasks, or while an interrupted task holds
-// its project; then only that project waits and the others keep running.
+// heldTasks maps each interrupted task without a decision to the project it holds.
+function heldTasks(hub) {
+  return new Map((hub.held ?? []).flatMap((project) => project.tasks.map((id) => [id, project.project])));
+}
+
+// The banner lists the interrupted tasks that wait for a decision. Each holds its project; after a
+// crash the whole hub waits too.
 function renderRecoveryBanner(snapshot) {
   const banner = $("recovery-banner");
   const paused = Boolean(snapshot.hub.paused);
-  const held = snapshot.hub.held || [];
-  const holds = new Map(held.flatMap((project) => project.tasks.map((id) => [id, project.project])));
-  const interrupted = snapshot.tasks.filter((item) => item.status === "interrupted" && (paused || holds.has(item.id)));
+  const holds = heldTasks(snapshot.hub);
+  const interrupted = snapshot.tasks.filter((item) => holds.has(item.id));
   const show = interrupted.length > 0;
   banner.hidden = !show;
   if (!show) {
@@ -18,8 +22,7 @@ function renderRecoveryBanner(snapshot) {
   }
   const key = JSON.stringify([
     paused,
-    held,
-    interrupted.map((item) => item.id),
+    [...holds],
     pendingRecoveryConfirm,
     pendingForceConfirm,
     language,
@@ -33,13 +36,6 @@ function renderRecoveryBanner(snapshot) {
     $(id).textContent = t(textKey);
   }
   $("recovery-hub-actions").hidden = !paused;
-  $("recovery-held").replaceChildren(...held.map((project) => {
-    const line = element("li", "", t("recovery.held_project", { project: project.project }));
-    line.append(" ", element("code", "", project.next_actions[1]));
-    return line;
-  }));
-
-  $("recovery-resume-button").onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
   $("recovery-force-button").onclick = () => {
     pendingForceConfirm = true;
     renderRecoveryBanner(snapshot);
@@ -74,7 +70,7 @@ function renderRecoveryBanner(snapshot) {
     if (holds.has(item.id)) info.append(element("span", "recovery-holds", t("recovery.holds", { project: holds.get(item.id) })));
     if (item.reason) info.append(element("span", "recovery-reason", reasonText(item.reason)));
     const actions = element("div", "recovery-item-actions");
-    const discardBtn = element("button", "action-button action-danger", t("recovery.discard"));
+    const discardBtn = element("button", "action-button", t("recovery.discard"));
     discardBtn.type = "button";
     discardBtn.onclick = () => {
       pendingRecoveryConfirm = { id: item.id, action: "discard" };
@@ -93,21 +89,21 @@ function renderRecoveryBanner(snapshot) {
       undefined,
       t("recovery.done_retry", { id: item.id })
     );
-    actions.append(discardBtn, keepBtn, retryBtn);
+    actions.append(retryBtn, keepBtn, discardBtn);
     row.append(info, actions);
 
     if (pendingRecoveryConfirm?.id === item.id) {
       const action = pendingRecoveryConfirm.action;
       const confirmBar = element("div", "recovery-confirm");
       const msgKey = action === "discard" ? "recovery.confirm_discard" : "recovery.confirm_keep";
-      const okBtn = element("button", "action-button action-danger", t("recovery.confirm"));
+      const okBtn = element("button", `action-button ${action === "discard" ? "action-danger" : "action-primary"}`, t("recovery.confirm"));
       okBtn.type = "button";
       okBtn.onclick = async () => {
         pendingRecoveryConfirm = null;
         await sendAction(
           `./tasks/${encodeURIComponent(item.id)}/recovery/${action}`,
           undefined,
-          t(`recovery.done_${action}`, { id: item.id })
+          (answer) => t(`recovery.done_${action}`, { id: item.id, branch: answer?.branch ?? "" })
         );
         renderRecoveryBanner(snapshot);
       };

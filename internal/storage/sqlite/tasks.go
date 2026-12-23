@@ -643,12 +643,15 @@ func (s *Store) Handle(ctx context.Context, id, note string) error {
 		if !task.Status.CanHandle() {
 			return fmt.Errorf("%w: cannot mark task %s handled in state %s", storage.ErrConflict, id, task.Status)
 		}
-		now := s.nowMillis()
-		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET handled_at = ?, handled_note = ? WHERE id = ?", now, note, taskNum); err != nil {
-			return err
-		}
-		return recordFields(ctx, tx, taskNum, 0, task.Step, tasks.TaskHandled, map[string]string{"note": note}, now)
+		return markHandled(ctx, tx, taskNum, task.Step, note, s.nowMillis())
 	})
+}
+
+func markHandled(ctx context.Context, tx *sql.Tx, taskNum int64, step int, note string, now int64) error {
+	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET handled_at = ?, handled_note = ? WHERE id = ?", now, note, taskNum); err != nil {
+		return err
+	}
+	return recordFields(ctx, tx, taskNum, 0, step, tasks.TaskHandled, map[string]string{"note": note}, now)
 }
 
 // Recover interrupts orphaned running or cancelling attempts and durably pauses dispatch.

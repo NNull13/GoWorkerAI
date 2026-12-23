@@ -7,6 +7,42 @@ function element(tag, className, content) {
   return node;
 }
 
+// patchChildren shows the nodes of next inside node and keeps the elements that are already there.
+// Replacing them would lose the keyboard focus and a click pressed before the redraw and released
+// after it. Rows of a list that changes carry data-key, so one row never turns into another.
+// Handlers must be on* properties, and what they act on must show in the element, as text or as an
+// attribute: an element that looks the same keeps the handlers it has.
+function patchChildren(node, next) {
+  const keys = new Set(next.map((fresh) => fresh.dataset?.key).filter(Boolean));
+  next.forEach((fresh, index) => {
+    let old = node.childNodes[index];
+    while (old?.dataset?.key && !keys.has(old.dataset.key)) {
+      old.remove();
+      old = node.childNodes[index];
+    }
+    if (!old || old.dataset?.key !== fresh.dataset?.key) node.insertBefore(fresh, old ?? null);
+    else if (old.nodeName !== fresh.nodeName) old.replaceWith(fresh);
+    else if (!old.isEqualNode(fresh)) patchNode(old, fresh);
+  });
+  while (node.childNodes.length > next.length) node.lastChild.remove();
+}
+
+function patchNode(old, fresh) {
+  if (fresh.nodeType === Node.TEXT_NODE) {
+    old.data = fresh.data;
+    return;
+  }
+  for (const { name } of [...old.attributes]) {
+    if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+  }
+  for (const { name, value } of fresh.attributes) {
+    if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  }
+  old.onclick = fresh.onclick;
+  old.onkeydown = fresh.onkeydown;
+  patchChildren(old, [...fresh.childNodes]);
+}
+
 function option(value, name = value) {
   const node = element("option", "", name);
   node.value = value;

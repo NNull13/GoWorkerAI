@@ -20,12 +20,13 @@ function post(body) {
   return { method: "POST", headers: { "Content-Type": "application/json" }, body };
 }
 
-// sendAction runs an action, says how it went, and answers whether it worked.
+// sendAction runs an action, says how it went, and answers whether it worked. The message can be a
+// function of the answer.
 async function sendAction(url, body, successMessage) {
   setFeedback("");
   try {
-    await request(url, post(body === undefined ? undefined : JSON.stringify(body)));
-    setFeedback(successMessage, "green");
+    const answer = await request(url, post(body === undefined ? undefined : JSON.stringify(body)));
+    setFeedback(typeof successMessage === "function" ? successMessage(answer) : successMessage, "green");
     return true;
   } catch (error) {
     setFeedback(errorText(error), "red");
@@ -73,12 +74,8 @@ async function loadUsage(force = false) {
     const report = await request("./usage?days=7");
     currentUsage = report;
     usageByTask = GoWorkerLogic.taskUsageMap(report);
-    renderCockpit();
+    cockpitSoon();
     if ($("usage-dialog").open) renderUsageDialog();
-    if (currentSnapshot) {
-      queueKey = "";
-      renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
-    }
   } catch {
     // Keep the last rendered usage if the endpoint is unavailable.
   }
@@ -105,12 +102,8 @@ function loadRoster() {
   rosterRequest = request("./team").then((data) => {
     currentMembers = data?.members ?? [];
     if (currentTeam) currentTeam = { ...currentTeam, members: currentMembers };
-    renderCockpit();
+    cockpitSoon();
     refreshTeamActivity();
-    if (activeTab === "work" && currentSnapshot) {
-      queueKey = "";
-      renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
-    }
   }).catch(() => {
     // Keep the last roster; the next snapshot or assignment tries again.
   }).finally(() => {
@@ -219,7 +212,7 @@ async function watchFeed() {
       }
       if (selected.length) appendEvents(selected);
       if (page.events?.length) {
-        renderCockpit();
+        cockpitSoon();
         refreshTeamActivity();
         if (page.events.some((event) => event.kind === "member_assigned" || event.kind === "member_queued")) void loadRoster();
         if (activeTab === "workflows" && page.events.some((event) => event.kind.startsWith("trigger_"))) loadTriggers();

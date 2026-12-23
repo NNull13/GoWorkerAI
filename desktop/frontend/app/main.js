@@ -10,6 +10,7 @@ function setTab(next) {
   }
   if (activeTab === "team") void loadTeam();
   if (activeTab === "workflows") void loadWorkflows();
+  if (activeTab === "cockpit") renderCockpit();
   if (activeTab === "work" && currentSnapshot) renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
 }
 
@@ -78,7 +79,6 @@ onLanguageChange(() => {
   shownStepsKey = "";
   shownTaskId = null;
   catalogKey = "";
-  queueKey = "";
   recoveryKey = "";
   setFeedback("");
   $("submit-feedback").textContent = "";

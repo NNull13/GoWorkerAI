@@ -28,7 +28,7 @@ The store uses schema version 11. Version 8 is the baseline for upgrades. When a
 
 The open recovery decision 2 is settled by the discard, keep, and retry design above.
 
-A `failed`, `cancelled`, or `interrupted` task can be marked handled. `tasks.handled_at` and `tasks.handled_note` (1 to 500 bytes, both set or both null) store the operator's note, and a `handled` event with the note commits in the same transaction. Handling changes neither the task status nor `reconciled_at`.
+A `failed`, `cancelled`, or `interrupted` task can be marked handled. `tasks.handled_at` and `tasks.handled_note` (1 to 500 bytes, both set or both null) store the operator's note, and a `handled` event with the note commits in the same transaction. Handling changes neither the task status nor `reconciled_at`. The other way round, a recovery decision (`discard`, `keep` or `retry`) also marks its task handled, with the note `recovered with ACTION`, unless it had one.
 
 Task transitions and their events commit together. Raw transcripts and diffs are stored in private, bounded files. Diff evidence capture is limited to 4 MiB. A step whose workspace diff exceeds it interrupts the task with a `capture workspace` error that mentions the capture limit, retaining the workspace for recovery. The daemon never stores or approves truncated evidence. A step completion event can include a bounded output excerpt alongside state-relative, slash-separated artifact paths (for example `artifacts/t_0001/implement.log`). Persisted events, evidence, and approval subjects do not store absolute state-directory paths. The API provides read access to existing task events. The store tests cover concurrent admission, FIFO, stale attempts, expiry, cancellation, and rollback on an audit-write failure.
 
