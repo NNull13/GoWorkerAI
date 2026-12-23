@@ -297,7 +297,7 @@ func parseDigest(t *testing.T, prompt string) digestView {
 
 func waitForReason(t *testing.T, db storage.Reader, id string, status tasks.Status, reason string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		task, err := db.Get(t.Context(), id)
 		if err != nil {

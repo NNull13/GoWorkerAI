@@ -155,7 +155,7 @@ func (w blockedEvidenceWorkspace) Evidence(ctx context.Context, _, _, _, _ strin
 }
 
 func TestApprovalChecksPolicyAfterWorkspaceIO(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), testWait)
 	defer cancel()
 	db := openTestStore(t)
 	ws := stubWorkspace{diff: []byte("original workspace")}
@@ -252,7 +252,7 @@ func startHub(t *testing.T, h *Hub) {
 			if runErr != nil {
 				t.Errorf("run hub: %v", runErr)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(testWait):
 			t.Error("hub did not stop after cancellation")
 		}
 	})
@@ -260,7 +260,7 @@ func startHub(t *testing.T, h *Hub) {
 	case <-h.Ready():
 	case <-done:
 		t.Fatalf("hub stopped before recovery: %v", runErr)
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWait):
 		t.Fatal("hub did not finish recovery")
 	}
 }
@@ -276,7 +276,7 @@ func soleApproval(t *testing.T, reader storage.Reader) tasks.Approval {
 
 func waitForStatus(t *testing.T, reader storage.Reader, id string, status tasks.Status) tasks.Task {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		task, err := reader.Get(t.Context(), id)
 		if err != nil {
@@ -470,7 +470,7 @@ func TestApprovalConcurrentCancel(t *testing.T) {
 			}()
 			go func() { <-start; cancelResult <- h.Cancel(t.Context(), task.ID) }()
 			close(start)
-			deadline := time.NewTimer(5 * time.Second)
+			deadline := time.NewTimer(testWait)
 			defer deadline.Stop()
 			var approveErr, cancelErr error
 			for approveResult != nil || cancelResult != nil {
@@ -483,7 +483,7 @@ func TestApprovalConcurrentCancel(t *testing.T) {
 					t.Fatal("concurrent calls did not return")
 				}
 			}
-			end := time.Now().Add(5 * time.Second)
+			end := time.Now().Add(testWait)
 			var result tasks.Task
 			for {
 				var err error
@@ -768,7 +768,7 @@ func TestCancelDuringCheckFixLoop(t *testing.T) {
 	h, db, task := startCheckFixTask(t, &checkFixAgent{entered: entered}, 1, false)
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWait):
 		t.Fatal("fix attempt did not start")
 	}
 	if err := h.Cancel(ctx, task.ID); err != nil {
@@ -1103,7 +1103,7 @@ func TestCancellationDuringContinuationStopsTheTask(t *testing.T) {
 	task := c.submit(t, "repo")
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWait):
 		t.Fatal("continuation never started")
 	}
 	if err := c.Cancel(t.Context(), task.ID); err != nil {
@@ -1662,7 +1662,7 @@ func receiveParallel[T any](t *testing.T, ch <-chan T) (value T) {
 	t.Helper()
 	select {
 	case value = <-ch:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWait):
 		t.Fatal("timed out waiting for worker")
 	}
 	return value
@@ -2205,7 +2205,7 @@ func publishConfig(t *testing.T, h *Hub, config string) {
 // nextApproval waits for the pending approval to be one other than prior.
 func nextApproval(t *testing.T, db storage.Reader, prior string) tasks.Approval {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		items, err := db.Approvals(t.Context())
 		if err != nil {
@@ -2753,7 +2753,7 @@ func TestPolicyChangeWhilePausedHoldsTheTask(t *testing.T) {
 	}
 	clock.Advance(time.Hour)
 	h.notify.signal()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		got, err := db.Get(t.Context(), task.ID)
 		if err != nil {
@@ -3375,7 +3375,7 @@ func waitForApprovals(t *testing.T, db storage.Reader, n int) []tasks.Approval {
 // waitForMemberQueue waits until the tasks queued on member ada are want.
 func waitForMemberQueue(t *testing.T, h *Hub, want []string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		if got := h.MemberLoad()["ada"].Queued; slices.Equal(got, want) {
 			return
@@ -3392,7 +3392,7 @@ func receiveCall(t *testing.T, m *memberAgents) memberCall {
 	select {
 	case call := <-m.started:
 		return call
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWait):
 		t.Fatal("no agent step started")
 		return memberCall{}
 	}
@@ -3550,7 +3550,7 @@ func TestRevisionRerunsOnTheSameMemberAndSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	nextFor := func() tasks.Approval {
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(testWait)
 		for {
 			items, err := db.Approvals(t.Context())
 			if err != nil {

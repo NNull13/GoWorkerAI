@@ -14,7 +14,7 @@ import (
 )
 
 func TestFeedResumesAfterDaemonRestart(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	socket := client.SocketPath(shortDir(t))
 	daemonClient := client.New(socket)
@@ -51,6 +51,9 @@ func TestFeedResumesAfterDaemonRestart(t *testing.T) {
 	}
 	original := start(handler([]client.Event{{Seq: 1}, {Seq: 2}}))
 	feed := newLiveFeed(daemonClient)
+	// A loaded machine can fail several reads before the new daemon listens;
+	// with the default one second doubling, that used up the deadline.
+	feed.firstRetry = 10 * time.Millisecond
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -117,6 +117,9 @@ func TestDaemonCancelKillsStubbornStepAndRunsNext(t *testing.T) {
 }
 
 func TestDaemonCaptureFailureInterruptsAndHoldsProject(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with mode 000, so capture cannot be broken this way")
+	}
 	d := startDaemonTest(t)
 	// A file that nobody may read breaks evidence capture.
 	d.check = []string{"/bin/sh", "-c", "echo secret > unreadable && chmod 000 unreadable"}

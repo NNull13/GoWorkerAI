@@ -290,7 +290,7 @@ func TestRiskGateAsksAPerson(t *testing.T) {
 // given number of revisions.
 func humanApproval(t *testing.T, db storage.Reader, id string, revisions int) tasks.Approval {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		items, err := db.Approvals(t.Context())
 		if err != nil {

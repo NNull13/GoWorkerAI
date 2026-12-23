@@ -33,7 +33,7 @@ func acquireAsync(ctx context.Context, q *memberQueue, seq int64, candidates ...
 
 func waitQueued(t *testing.T, q *memberQueue, member string, want []string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	for {
 		if got := q.snapshot()[member].Queued; slices.Equal(got, want) {
 			return
@@ -50,7 +50,7 @@ func receiveGrant(t *testing.T, ch <-chan grant) grant {
 	select {
 	case g := <-ch:
 		return g
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWait):
 		t.Fatal("no member granted")
 		return grant{}
 	}

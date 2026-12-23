@@ -22,10 +22,13 @@ type liveFeed struct {
 	err                     error
 	// observe sees every page the loop reads, before the next read. Set it before run.
 	observe func(context.Context, []client.Event)
+	// firstRetry is the wait after the first failed read; it doubles up to
+	// nextBackoff's bound. Set it before run.
+	firstRetry time.Duration
 }
 
 func newLiveFeed(api *client.Client) *liveFeed {
-	return &liveFeed{api: api, changed: make(chan struct{})}
+	return &liveFeed{api: api, changed: make(chan struct{}), firstRetry: time.Second}
 }
 
 func nextBackoff(delay time.Duration) time.Duration {
@@ -33,7 +36,7 @@ func nextBackoff(delay time.Duration) time.Duration {
 }
 
 func (f *liveFeed) run(ctx context.Context) {
-	delay := time.Second
+	delay := f.firstRetry
 	var lastSeq int64
 	for ctx.Err() == nil {
 		page, err := f.api.Events(ctx, lastSeq, client.EventsOptions{Wait: feedWait, Limit: feedPageSize})
@@ -45,7 +48,7 @@ func (f *liveFeed) run(ctx context.Context) {
 			if f.observe != nil {
 				f.observe(ctx, page.Events)
 			}
-			delay = time.Second
+			delay = f.firstRetry
 			continue
 		}
 		timer := time.NewTimer(delay)

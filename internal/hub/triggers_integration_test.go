@@ -23,7 +23,7 @@ func TestScheduleRunsFakeWorkflowFromHubRun(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	startHub(t, h)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testWait)
 	var task tasks.Task
 	for time.Now().Before(deadline) {
 		items, err := db.List(t.Context())

@@ -142,7 +142,7 @@ func TestCheckWaitsForProjectSlot(t *testing.T) {
 			} else {
 				// The event is written before the wait begins. Once it exists the
 				// second check holds no slot and cannot start until a release.
-				for deadline := time.Now().Add(5 * time.Second); queuedChecks(t, db, ids) < tt.wantQueued; time.Sleep(5 * time.Millisecond) {
+				for deadline := time.Now().Add(testWait); queuedChecks(t, db, ids) < tt.wantQueued; time.Sleep(5 * time.Millisecond) {
 					if time.Now().After(deadline) {
 						t.Fatal("no check_queued event")
 					}

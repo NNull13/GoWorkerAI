@@ -150,7 +150,7 @@ func TestChangedStepHoldsTaskUntilRepin(t *testing.T) {
 		if !slices.Equal(confirm.Stops, []string{task.ID}) || !strings.Contains(confirm.Error(), task.ID) {
 			t.Fatalf("confirmation = %v, stops %v", confirm, confirm.Stops)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testWait):
 		t.Fatal("the publication needed no confirmation")
 	}
 	// The gate itself did not change, so the approval stands.
