@@ -196,7 +196,9 @@ function openDecisionMode(mode) {
 async function submitDecision(approval) {
   const config = decisionModes[decisionMode];
   const text = $("decision-text");
-  if (!config || !text) return;
+  const confirm = $("decision-confirm");
+  // The keyboard shortcut reaches here while the button is disabled, so it must not send a second decision.
+  if (!config || !text || !confirm || confirm.disabled) return;
   const value = text.value.trim();
   if ((config.required || (decisionMode === "approve" && approval.risk?.blocked)) && !value) {
     showDecisionError(decisionMode === "changes" ? t("errors.FEEDBACK_REQUIRED") : t("errors.REASON_REQUIRED"));
@@ -214,12 +216,12 @@ async function submitDecision(approval) {
     reject: [base, { approve: false, hash: approval.hash, reason: value }, t("approvals.rejected", { id: approval.id })],
     changes: [`${base}/request-changes`, { hash: approval.hash, feedback: value }, t("approvals.changes_sent", { id: approval.id })],
   }[decisionMode];
-  const confirm = $("decision-confirm");
   confirm.disabled = true;
   try {
     await request(url, post(JSON.stringify(body)));
     setFeedback(done, "green");
-    jumpToNextApproval(approval);
+    // Someone who has gone to another task or tab while it was sent stays where they are.
+    if (activeTab === "work" && selectedTaskId === approval.task_id) jumpToNextApproval(approval);
   } catch (error) {
     showDecisionError(errorText(error));
   } finally {

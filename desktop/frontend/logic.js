@@ -25,7 +25,10 @@
       if (typeof value !== "string") continue;
       const line = value.split("\n").map((part) => part.trim()).find(Boolean);
       if (!line) continue;
-      return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+      if (line.length <= 80) return line;
+      // Cutting between the two halves of a character such as an emoji leaves a broken one.
+      const high = line.charCodeAt(78);
+      return `${line.slice(0, high >= 0xd800 && high <= 0xdbff ? 78 : 79).trimEnd()}…`;
     }
     return null;
   }
