@@ -29,6 +29,11 @@ function renderFilters(tasks) {
 let needsLookOpen = true;
 let doneOpen = false;
 
+// showInTaskList unfolds the finished tasks when a person comes from elsewhere to one of them.
+function showInTaskList(id) {
+  if (GoWorkerLogic.groupTasks(currentSnapshot?.tasks).done.some((task) => task.id === id)) doneOpen = true;
+}
+
 function renderQueue(tasks, approvals) {
   // Opening the tab draws it again.
   if (activeTab !== "work") return;
@@ -65,7 +70,6 @@ function renderQueue(tasks, approvals) {
   $("group-needs-look-summary").textContent = `${t("group.needs_look")} (${formatNumber(groups.needsLook.length)})`;
   const details = $("group-done-details");
   details.ontoggle = () => { doneOpen = details.open; };
-  if (groups.done.some((task) => task.id === selectedTaskId)) doneOpen = true;
   details.open = doneOpen;
   $("group-done-summary").textContent = `${t("group.done")} (${formatNumber(groups.done.length)})`;
   const loadOlder = $("load-older");
@@ -182,30 +186,35 @@ function openTask(id) {
 }
 
 const workViewKey = "goworker.workView";
-const boardColumnOrder = ["queued", "working", "waiting", "done", "problems"];
+const boardDoneKey = "goworker.boardDone";
+// What is still open comes first; the finished tasks stay folded at the right edge.
+const boardColumnOrder = ["queued", "working", "waiting", "problems", "done"];
 const boardDoneLimit = 20;
 
-function storedWorkView() {
+function storedChoice(key) {
   try {
-    return localStorage.getItem(workViewKey) === "board" ? "board" : "list";
+    return localStorage.getItem(key) ?? "";
   } catch {
-    return "list";
+    return "";
   }
 }
 
-let workView = storedWorkView();
+function storeChoice(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Without storage the choice lasts until the window closes.
+  }
+}
+
+let workView = storedChoice(workViewKey) === "board" ? "board" : "list";
+let boardDoneOpen = storedChoice(boardDoneKey) === "open";
 
 // setWorkView switches the Work view; remember false opens a task from the board
 // without changing the view the person picked.
 function setWorkView(next, remember = true) {
   workView = next === "board" ? "board" : "list";
-  if (remember) {
-    try {
-      localStorage.setItem(workViewKey, workView);
-    } catch {
-      // Without storage the choice lasts until the window closes.
-    }
-  }
+  if (remember) storeChoice(workViewKey, workView);
   applyWorkView();
 }
 
@@ -218,6 +227,34 @@ function applyWorkView() {
   if (board && currentSnapshot) renderBoard(currentSnapshot.tasks);
 }
 
+// boardHeading names a column and counts its tasks. The one of the finished tasks folds them away.
+function boardHeading(name, count) {
+  const heading = element("h3", "board-heading");
+  heading.id = `board-heading-${name}`;
+  const parts = [element("span", "", t(`work.board.${name}`)), element("span", "board-count numeric", formatNumber(count))];
+  if (name !== "done") {
+    heading.append(...parts);
+    return heading;
+  }
+  const toggle = element("button", "board-fold");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", String(boardDoneOpen));
+  toggle.title = t(boardDoneOpen ? "work.board.hide_done" : "work.board.show_done");
+  toggle.onclick = () => {
+    boardDoneOpen = !boardDoneOpen;
+    storeChoice(boardDoneKey, boardDoneOpen ? "open" : "");
+    renderBoard(currentSnapshot.tasks);
+  };
+  const arrow = element("span", "board-arrow", boardDoneOpen ? "›" : "‹");
+  arrow.setAttribute("aria-hidden", "true");
+  toggle.append(...parts, arrow);
+  heading.append(toggle);
+  return heading;
+}
+
+// The column already says the usual status of its tasks; a card names only another one.
+const boardUsualStatus = { queued: "queued", working: "running", waiting: "awaiting_approval", done: "succeeded" };
+
 // renderBoard draws the Work board: five fixed columns, read-only, with no
 // dragging, because the daemon owns each task's status. A card opens the task.
 function renderBoard(tasks) {
@@ -225,15 +262,20 @@ function renderBoard(tasks) {
   if (board.hidden) return;
   const focused = board.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   const columns = GoWorkerLogic.boardColumns(tasks);
+  board.classList.toggle("is-done-open", boardDoneOpen);
   const sections = [];
   for (const name of boardColumnOrder) {
     const all = columns[name];
+    const folded = name === "done" && !boardDoneOpen;
     const shown = name === "done" ? all.slice(0, boardDoneLimit) : all;
-    const column = element("section", `board-column board-${name}`);
-    const heading = element("h3", "board-heading");
-    heading.id = `board-heading-${name}`;
-    heading.append(element("span", "", t(`work.board.${name}`)), element("span", "board-count numeric", formatNumber(all.length)));
+    const column = element("section", `board-column board-${name}${all.length ? " has-tasks" : ""}`);
+    const heading = boardHeading(name, all.length);
     column.setAttribute("aria-labelledby", heading.id);
+    if (folded) {
+      column.append(heading);
+      sections.push(column);
+      continue;
+    }
     const list = element("ol", "board-cards");
     for (const task of shown) {
       const item = element("li");
@@ -242,7 +284,8 @@ function renderBoard(tasks) {
       card.type = "button";
       card.dataset.task = task.id;
       const top = element("span", "queue-task-top");
-      top.append(element("code", "", task.id), badge(task.status, GoWorkerLogic.isClosed(task)));
+      top.append(element("code", "", task.id));
+      if (task.status !== boardUsualStatus[name]) top.append(badge(task.status, GoWorkerLogic.isClosed(task)));
       card.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", task.project));
       const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step);
       const waitsToStart = task.status === "queued" && task.step === 0;
@@ -250,7 +293,9 @@ function renderBoard(tasks) {
         card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })));
       }
       card.onclick = () => {
+        showInTaskList(task.id);
         setWorkView("list", false);
+        renderQueue(currentSnapshot.tasks, currentSnapshot.approvals);
         selectTask(task.id);
         document.querySelector(`.task-list button[data-task="${CSS.escape(task.id)}"]`)?.focus({ preventScroll: true });
       };

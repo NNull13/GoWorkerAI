@@ -42,16 +42,16 @@ With no configuration published, the window asks for two things:
 
 ## The four tabs
 
-- **Cockpit** lists what needs you, with the reason and the buttons that resolve it. Below are the agents at work, the tokens of the last days, a timeline and the **Autonomy log**: every automatic decision with its facts.
-- **Work** holds the tasks, as a list or a board. A task shows its live transcript, steps, diff, checks and report. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
+- **Cockpit** lists what needs you, with the reason and the buttons that resolve it. Below are the figures of the team, the agents at work, a timeline, the **Automatic decisions** with their facts, and the providers: green works, amber needs you to sign in, red cannot work now.
+- **Work** holds the tasks, as a list or a board; the finished ones stay folded until you open them. A task shows its live transcript, steps, diff, checks and report. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
 - **Team** shows what each member does now, and edits its provider, access, model, tools and instructions.
 - **Flows** edits the workflows and publishes them, and shows, pauses or runs their triggers. **View YAML** shows the result.
 
-**New task** sends work: with a coordinator, write a goal in **Ask the team**, or choose a workflow with **Pick a flow**. **Pause all** in the header stops new work. The gear opens the settings: daemon, notifications, language.
+**New task** sends work: with a coordinator, write a goal in **Ask the team**, or choose a workflow with **Pick a flow**. **Pause all** in the header stops new work. The gear opens the settings: language, notifications, autonomy, connection.
 
 A change that gives an agent more authority asks for confirmation before it is published. If somebody else published meanwhile, the window asks you to reload first.
 
-**Language.** English by default; **EN | ES** in the header switches it. What agents write, diffs and logs are never translated.
+**Language.** English by default; **EN | ES** in the settings switches it. What agents write, diffs and logs are never translated.
 
 ## Notifications
 

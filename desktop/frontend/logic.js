@@ -226,13 +226,17 @@
     return { tasks: active, used: active.length, max: 1 };
   }
 
+  function newestTask(tasks) {
+    return tasks.reduce((latest, task) => ((task.seq ?? 0) > (latest?.seq ?? -1) ? task : latest), undefined);
+  }
+
   // The explicit selection survives refreshes while its task exists. Otherwise prefer
-  // the first running task, then the first task.
+  // the first running task, then the newest task.
   function chooseTask(tasks, selectedId, slots) {
     const list = tasks ?? [];
     return list.find((task) => task.id === selectedId)
       ?? slots?.tasks?.[0]
-      ?? list[0];
+      ?? newestTask(list);
   }
 
   // stuckQueue finds a project whose queue stands still because the tasks that wait for a decision
@@ -2543,6 +2547,14 @@
     return { signed_in: "signed_in", signed_out: "signed_out" }[provider.auth] ?? "unknown";
   }
 
+  // gaugeTone colours a provider: green works, amber needs you to sign in, red cannot work now.
+  // Trouble with a provider that nobody in the team uses is not worth a colour.
+  function gaugeTone(state, idle) {
+    if (state === "signed_in") return "green";
+    if (idle || state === "unknown") return "neutral";
+    return state === "signed_out" ? "amber" : "red";
+  }
+
   // providerGauges merges /providers with the roster so each gauge names who depends on it.
   // A provider that no member and no profile uses (such as the fake test adapter) is left out;
   // while neither the roster nor the profiles are known, nothing can be called unused.
@@ -2552,16 +2564,19 @@
     return (report?.providers ?? []).filter((provider) => !known || used.has(provider.id)).map((provider) => {
       const exhausted = provider.quota?.state === "exhausted";
       const renews = provider.quota?.renews_at ?? null;
+      const state = gaugeState(provider, exhausted);
+      const users = (members ?? []).filter((member) => member.adapter === provider.id).map((member) => member.name);
       return {
         id: provider.id,
         installed: provider.installed !== false,
         auth: provider.auth ?? "",
         exhausted,
-        state: gaugeState(provider, exhausted),
+        state,
+        tone: gaugeTone(state, Array.isArray(members) && users.length === 0),
         renewsAt: renews,
         countdown: exhausted ? quotaCountdown(renews, nowMs) : null,
         reason: provider.quota?.reason ?? "",
-        members: (members ?? []).filter((member) => member.adapter === provider.id).map((member) => member.name),
+        members: users,
       };
     });
   }
@@ -2696,7 +2711,7 @@
       });
     }
     for (const gauge of gauges ?? []) {
-      if (gauge.exhausted) alerts.push({ kind: "provider", tone: "amber", params: { id: gauge.id }, countdown: gauge.countdown });
+      if (gauge.exhausted) alerts.push({ kind: "provider", tone: "red", params: { id: gauge.id }, countdown: gauge.countdown });
     }
     for (const lane of lanes ?? []) {
       if (lane.overBudget) alerts.push({ kind: "stuck", tone: "amber", taskId: lane.taskId, params: { id: lane.taskId, title: lane.title, step: lane.stepId ?? "" }, elapsedMs: lane.elapsedMs, budgetMs: lane.budgetMs });
@@ -2934,6 +2949,7 @@
     statusSummary,
     activeSlots,
     chooseTask,
+    newestTask,
     groupTasks,
     stuckQueue,
     boardColumns,

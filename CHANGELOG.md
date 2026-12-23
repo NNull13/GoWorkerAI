@@ -4,6 +4,10 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The window is calmer. The Cockpit shows each figure once, in one row, and its lists have lines instead of a box per entry. Team and Flows lost their outer frame.
+- Providers have colours in the Cockpit: green works, amber needs you to sign in, red is out of quota or not installed.
+- The Work board keeps the open tasks together, and the finished ones fold into a strip at the right. In the list, the finished tasks can now be closed while one of them is open.
+- **New task** proposes the workflow of the newest task instead of the first by name, and Work opens on the newest task instead of the oldest.
 - A trigger with `source: git` starts a workflow when a branch of the project gets commits. Commits that arrive together start one task, and the work that triggers deliver there does not start more.
 - A change that the policy approves by itself no longer shows up for a moment as an approval that waits for a person, in the inbox, the window, its notices and `goworker wait --until attention`. `goworker eval` also counted it as a question to a person.
 - `goworker init --template starter` writes the team that the window proposes: a coordinator, an implementer and a reviewer, on the agent CLIs it finds. Until now the terminal offered only a simulated agent or the large team.

@@ -50,71 +50,53 @@ function spanText(ms) {
   return GoWorkerLogic.formatStepDuration(ms, formatNumber, formatDecimal);
 }
 
-function kpiCard(titleKey, stats, note, tone, onOpen) {
-  const card = element("section", `panel cockpit-kpi${tone ? ` tone-${tone}` : ""}${onOpen ? " is-link" : ""}`);
-  if (onOpen) {
-    card.tabIndex = 0;
-    card.setAttribute("role", "button");
-    card.setAttribute("aria-label", `${t(titleKey)} · ${t("cockpit.kpi.tokens_open")}`);
-    card.onclick = onOpen;
-    card.onkeydown = (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onOpen();
-      }
-    };
-  }
-  card.append(element("h3", "cockpit-label", t(titleKey)));
-  const row = element("div", "cockpit-stats");
-  for (const stat of stats) {
-    const cell = element("div", `cockpit-stat${stat.tone ? ` tone-${stat.tone}` : ""}`);
-    cell.append(element("strong", "numeric", stat.value), element("span", "", t(stat.label)));
-    row.append(cell);
-  }
-  card.append(row);
-  for (const line of [note].flat().filter(Boolean)) card.append(element("small", "cockpit-note", line));
-  return card;
+// metric is one figure of the summary: what it counts, the number, and one line that explains it.
+// Every figure leads to the screen with its detail.
+function metric({ label: labelKey, value, unit, tone, notes, open, openLabel }) {
+  const node = element("button", "metric");
+  node.type = "button";
+  node.title = t(openLabel);
+  node.onclick = open;
+  const figure = element("span", `metric-figure${tone ? ` tone-${tone}` : ""}`);
+  figure.append(element("strong", "numeric", value), ` ${t(unit)}`);
+  node.append(element("span", "metric-label", t(labelKey)), figure, element("span", "cockpit-note", notes.filter(Boolean).join(" · ")));
+  return node;
 }
 
-function renderKpis(kpis) {
-  const agents = kpis.agents;
-  const count = (n) => formatNumber(n);
-  const usage = kpis.tokens;
-  const tokenCard = (key, window) => {
-    if (!usage.available) {
-      return kpiCard(key, [{ value: "—", label: "cockpit.kpi.tokens_label" }], t("cockpit.kpi.tokens_unavailable"), "", openUsageDialog);
-    }
-    const total = window.fresh + window.cached + window.out;
-    const split = t("cockpit.kpi.tokens_split", { fresh: compactNumber(window.fresh), cached: compactNumber(window.cached), out: compactNumber(window.out) });
-    // Subscriptions report no cost, so a cost line only shows when the daemon knows one.
-    const cost = window.costKnown ? t("cockpit.kpi.cost", { cost: GoWorkerLogic.formatCost(window.cost, formatDecimal) }) : "";
-    return kpiCard(key, [{ value: compactNumber(total), label: "cockpit.kpi.tokens_label" }], [split, cost, t("cockpit.kpi.tokens_open")], "", openUsageDialog);
-  };
-  const cards = [
-    kpiCard("cockpit.kpi.agents", [
-      { value: count(agents.counts.working), label: "cockpit.kpi.agents_working", tone: agents.counts.working ? "blue" : "" },
-      { value: agents.rosterKnown ? count(agents.counts.idle) : "—", label: "cockpit.kpi.agents_idle" },
-      { value: count(agents.counts.waiting), label: "cockpit.kpi.agents_waiting", tone: agents.counts.waiting ? "amber" : "" },
-      { value: count(agents.counts.paused), label: "cockpit.kpi.agents_paused", tone: agents.counts.paused ? "amber" : "" },
-    ], agents.rosterKnown ? "" : t("cockpit.kpi.agents_no_roster")),
-    kpiCard("cockpit.kpi.tasks", [
-      { value: count(kpis.tasks.running), label: "cockpit.kpi.tasks_running", tone: kpis.tasks.running ? "blue" : "" },
-      { value: count(kpis.tasks.queued), label: "cockpit.kpi.tasks_queued" },
-      { value: count(kpis.tasks.awaiting), label: "cockpit.kpi.tasks_awaiting", tone: kpis.tasks.awaiting ? "amber" : "" },
-      { value: count(kpis.tasks.failures), label: "cockpit.kpi.tasks_failures", tone: kpis.tasks.failures ? "red" : "" },
-    ]),
-    tokenCard("cockpit.kpi.tokens_today", usage.today),
-    tokenCard("cockpit.kpi.tokens_week", usage.week),
-    kpiCard("cockpit.kpi.approvals", [
-      { value: count(kpis.approvals.waiting), label: "cockpit.kpi.approvals_waiting", tone: kpis.approvals.waiting ? "amber" : "" },
-    ], kpis.approvals.waiting === 0 ? t("cockpit.kpi.approvals_none")
-      : kpis.approvals.oldestMs === null ? "" : t("cockpit.kpi.approvals_oldest", { age: spanText(kpis.approvals.oldestMs) })),
-  ];
-  patchChildren($("cockpit-kpis"), cards);
+function renderKpis({ agents, tasks, tokens }) {
+  const some = (key, count) => (count ? tn(key, { count }) : "");
+  const tokenMetric = (key, window) => ({
+    label: key, value: tokens.available ? compactNumber(window.fresh + window.cached + window.out) : "—", unit: "cockpit.kpi.tokens_label",
+    notes: tokens.available
+      ? [t("cockpit.kpi.tokens_new", { count: compactNumber(window.fresh + window.out) }),
+        // Subscriptions report no cost, so it only shows when the daemon knows one.
+        window.costKnown && GoWorkerLogic.formatCost(window.cost, formatDecimal)]
+      : [t("cockpit.kpi.tokens_unavailable")],
+    open: openUsageDialog, openLabel: "cockpit.kpi.tokens_open",
+  });
+  patchChildren($("cockpit-kpis"), [
+    {
+      label: "cockpit.kpi.agents", value: formatNumber(agents.counts.working), unit: "cockpit.kpi.agents_working", tone: agents.counts.working ? "blue" : "",
+      notes: [
+        agents.rosterKnown ? tn("cockpit.kpi.agents_idle", { count: agents.counts.idle }) : t("cockpit.kpi.agents_no_roster"),
+        some("cockpit.kpi.agents_waiting", agents.counts.waiting),
+        some("cockpit.kpi.agents_paused", agents.counts.paused),
+      ],
+      open: () => setTab("team"), openLabel: "cockpit.kpi.agents_open",
+    },
+    {
+      label: "cockpit.kpi.tasks", value: formatNumber(tasks.running), unit: "cockpit.kpi.tasks_running", tone: tasks.running ? "blue" : "",
+      notes: [tn("cockpit.kpi.tasks_queued", { count: tasks.queued }), some("cockpit.kpi.tasks_failures", tasks.failures)],
+      open: () => setTab("work"), openLabel: "cockpit.kpi.tasks_open",
+    },
+    tokenMetric("cockpit.kpi.tokens_today", tokens.today),
+    tokenMetric("cockpit.kpi.tokens_week", tokens.week),
+  ].map(metric));
 }
 
 // The cockpit is the overview; a task opens in the Work tab, where it can be handled.
 function openCockpitTask(id) {
+  showInTaskList(id);
   setTab("work");
   selectTask(id);
 }
@@ -185,8 +167,9 @@ function alertActionButton(alert, action) {
   return button;
 }
 
-function renderAlerts(alerts) {
+function renderAlerts(alerts, oldestApprovalMs) {
   const rows = [];
+  $("cockpit-alerts-oldest").textContent = oldestApprovalMs === null ? "" : t("cockpit.kpi.approvals_oldest", { age: spanText(oldestApprovalMs) });
   $("cockpit-alerts-clear").hidden = alerts.length > 0;
   $("cockpit-alerts").classList.toggle("has-alerts", alerts.length > 0);
   // More than three of one kind collapse into one line that leads to the Work tab.
@@ -198,7 +181,7 @@ function renderAlerts(alerts) {
       text = tn(groupedAlertKeys[alert.kind], { count: alert.count });
     } else if (alert.kind === "provider") {
       const time = alert.countdown ? t(alert.countdown.key, alert.countdown.params) : t("cockpit.providers.back_unknown");
-      text = t("cockpit.alert.provider", { id: alert.params.id, time });
+      text = t("cockpit.alert.provider", { id: providerName(alert.params.id), time });
     } else if (alert.kind === "stuck") {
       text = t("cockpit.alert.stuck", { ...alert.params, elapsed: spanText(alert.elapsedMs), budget: spanText(alert.budgetMs) });
     } else if (["budget", "quota"].includes(alert.kind) && alert.resumeAt) {
@@ -236,37 +219,33 @@ function renderProviders(gauges) {
   const rows = [];
   $("cockpit-providers-card").hidden = gauges.length === 0;
   for (const gauge of gauges) {
-    const tone = gauge.state === "exhausted" ? "amber" : "neutral";
-    const item = element("li", `cockpit-provider tone-${tone}`);
-    const head = element("div", "cockpit-provider-head");
+    const item = element("li", `cockpit-provider tone-${gauge.tone}`);
+    item.dataset.key = gauge.id;
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
-    head.append(dot, element("strong", "", gauge.id), element("span", "cockpit-provider-state", t(`cockpit.providers.${gauge.state}`)));
-    item.append(head);
-    if (gauge.exhausted) {
-      const back = gauge.countdown ? t("cockpit.providers.back", { time: t(gauge.countdown.key, gauge.countdown.params) }) : t("cockpit.providers.back_unknown");
-      item.append(element("small", "cockpit-note", back));
-    }
-    item.append(element("small", "cockpit-note", gauge.members.length
-      ? t("cockpit.providers.members", { members: gauge.members.join(", ") })
-      : currentMembers ? t("cockpit.providers.nobody") : ""));
+    const used = gauge.members.length ? tn("cockpit.providers.members", { count: gauge.members.length })
+      : currentMembers ? t("cockpit.providers.nobody") : "";
+    const back = !gauge.exhausted ? ""
+      : gauge.countdown ? t("cockpit.providers.back", { time: t(gauge.countdown.key, gauge.countdown.params) }) : t("cockpit.providers.back_unknown");
+    const name = element("span", "cockpit-provider-name");
+    name.title = gauge.members.join(", ");
+    name.append(element("strong", "", providerName(gauge.id)), element("small", "cockpit-note", used));
+    const state = element("span", "cockpit-provider-state", t(`cockpit.providers.${gauge.state}`));
+    if (back) state.append(element("small", "cockpit-note", back));
+    item.append(dot, name, state);
     rows.push(item);
   }
-  if (currentProviders?.checked_at && gauges.length) {
-    const foot = element("li", "cockpit-provider-foot");
-    foot.append(element("small", "cockpit-note", t("cockpit.providers.checked", { time: formatTime(currentProviders.checked_at) })));
-    rows.push(foot);
-  }
   patchChildren($("cockpit-providers"), rows);
+  $("cockpit-providers-checked").textContent = currentProviders?.checked_at ? t("cockpit.providers.checked", { time: formatTime(currentProviders.checked_at) }) : "";
 }
 
 function renderLanes(lanes) {
   const rows = [];
   $("cockpit-lanes-card").hidden = lanes.length === 0;
   for (const lane of lanes) {
-    const item = element("li", `cockpit-lane${lane.overBudget ? " tone-amber is-over" : ""}`);
+    const item = element("li");
     item.dataset.key = lane.taskId;
-    const button = element("button", "cockpit-lane-button");
+    const button = element("button", "row-button");
     button.type = "button";
     button.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: lane.taskId }));
     button.onclick = () => openCockpitTask(lane.taskId);
@@ -277,8 +256,10 @@ function renderLanes(lanes) {
     if (lane.elapsedMs !== null && !lane.finishing) parts.push(t("cockpit.lanes.in_step", { time: spanText(lane.elapsedMs) }));
     const usage = usageByTask[lane.taskId];
     if (usage) parts.push(t("cockpit.lanes.tokens", { tokens: formatUsageTokens(usage) }));
-    const head = element("span", "cockpit-lane-head");
-    head.append(element("strong", "", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
+    const head = element("span", "row-head tone-blue");
+    const dot = element("span", "dot");
+    dot.setAttribute("aria-hidden", "true");
+    head.append(dot, element("strong", "", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
     if (lane.overBudget) head.append(element("span", "cockpit-over", t("cockpit.lanes.over")));
     button.append(head, element("span", "cockpit-lane-title", lane.title), element("small", "cockpit-note", parts.join(" · ")));
     item.append(button);
@@ -290,7 +271,7 @@ function renderLanes(lanes) {
 function renderWindowPicker() {
   const buttons = [];
   for (const hours of cockpitWindows) {
-    const button = element("button", "action-button cockpit-window-button", t("cockpit.timeline.window_option", { hours }));
+    const button = element("button", "cockpit-window-button", t("cockpit.timeline.window_option", { hours }));
     button.type = "button";
     button.setAttribute("aria-pressed", String(hours === cockpitWindowHours));
     button.onclick = () => {
@@ -302,25 +283,25 @@ function renderWindowPicker() {
   patchChildren($("cockpit-window"), buttons);
 }
 
-function renderLegend() {
-  const items = [];
-  for (const outcome of cockpitOutcomes) {
+// The legend explains only what the timeline shows now.
+function renderLegend(lanes) {
+  const shown = new Set(lanes.flatMap((lane) => [...lane.bars.map((bar) => bar.outcome), ...lane.marks.map((mark) => mark.kind)]));
+  const entry = (swatch, key) => {
     const item = element("li", "cockpit-legend-item");
-    item.append(element("span", `tl-swatch outcome-${outcome}`), element("span", "", t(`cockpit.outcome.${outcome}`)));
-    items.push(item);
-  }
-  for (const kind of cockpitMarks) {
-    const item = element("li", "cockpit-legend-item");
-    item.append(element("span", `tl-mark mark-${kind} tl-mark-static`), element("span", "", t(`cockpit.mark.${kind}`)));
-    items.push(item);
-  }
-  patchChildren($("cockpit-legend"), items);
+    item.append(element("span", swatch), element("span", "", t(key)));
+    return item;
+  };
+  patchChildren($("cockpit-legend"), [
+    ...cockpitOutcomes.filter((outcome) => shown.has(outcome)).map((outcome) => entry(`tl-swatch outcome-${outcome}`, `cockpit.outcome.${outcome}`)),
+    ...cockpitMarks.filter((kind) => shown.has(kind)).map((kind) => entry(`tl-mark mark-${kind} tl-mark-static`, `cockpit.mark.${kind}`)),
+  ]);
 }
 
 function renderTimeline(timeline) {
   const body = $("cockpit-timeline");
   const active = timeline.lanes.filter((lane) => lane.bars.length || lane.marks.length);
   $("cockpit-timeline-empty").hidden = active.length > 0;
+  renderLegend(active);
   if (!active.length) {
     body.replaceChildren();
     return;
@@ -410,28 +391,43 @@ function renderIntake(intake) {
   patchChildren($("cockpit-intake"), rows);
 }
 
+const autonomyLogLimit = 5;
+let autonomyLogOpen = false;
+
 function renderAutonomyLog(tasks) {
   const rows = [];
   $("cockpit-log-empty").hidden = autonomyEvents.length > 0;
   const known = new Set(tasks.map((task) => task.id));
-  for (const event of [...autonomyEvents].reverse()) {
+  const events = [...autonomyEvents].reverse();
+  for (const event of autonomyLogOpen ? events : events.slice(0, autonomyLogLimit)) {
     const entry = GoWorkerLogic.autonomyEntry(event);
-    const item = element("li", `cockpit-log-row tone-${entry.tone}`);
+    const item = element("li", "cockpit-log-row");
     item.dataset.key = event.seq;
-    const body = element("div", "cockpit-log-body");
-    body.append(timestamp(entry.at), element("strong", "", GoWorkerLogic.autonomyText(entry, t)));
-    for (const fact of entry.facts) body.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t, formatDate)));
-    item.append(body);
-    if (known.has(entry.taskId)) {
-      const open = element("button", "action-button", entry.taskId);
-      open.type = "button";
-      open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: entry.taskId }));
-      open.onclick = () => openCockpitTask(entry.taskId);
-      item.append(open);
+    const opens = known.has(entry.taskId);
+    const row = element(opens ? "button" : "div", "row-button");
+    if (opens) {
+      row.type = "button";
+      row.title = t("cockpit.alert.open_aria", { id: entry.taskId });
+      row.onclick = () => openCockpitTask(entry.taskId);
     }
+    const head = element("span", `row-head tone-${entry.tone}`);
+    const dot = element("span", "dot");
+    dot.setAttribute("aria-hidden", "true");
+    head.append(dot, element("strong", "", GoWorkerLogic.autonomyText(entry, t)), timestamp(entry.at));
+    const facts = entry.facts.map((fact) => GoWorkerLogic.autonomyText(fact, t, formatDate));
+    row.append(head, element("small", "cockpit-note", [opens ? entry.taskId : "", ...facts].filter(Boolean).join(" · ")));
+    item.append(row);
     rows.push(item);
   }
   patchChildren($("cockpit-log"), rows);
+  const more = $("cockpit-log-more");
+  more.hidden = events.length <= autonomyLogLimit;
+  more.setAttribute("aria-expanded", String(autonomyLogOpen));
+  more.textContent = autonomyLogOpen ? t("cockpit.log.less") : tn("cockpit.log.more", { count: events.length - autonomyLogLimit });
+  more.onclick = () => {
+    autonomyLogOpen = !autonomyLogOpen;
+    renderAutonomyLog(currentSnapshot?.tasks ?? []);
+  };
 }
 
 // The header chip is separate from Pause all: dispatch can run while nothing may start on its own.
@@ -472,16 +468,16 @@ function renderCockpit() {
   const workflows = currentSnapshot.workflows ?? {};
   const lanes = GoWorkerLogic.cockpitLanes({ tasks, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now });
   const gauges = GoWorkerLogic.providerGauges({ report: currentProviders, members: currentMembers, profiles: currentConfig?.profiles, nowMs: now });
-  renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes, autonomy }));
+  const kpis = GoWorkerLogic.cockpitKpis({ tasks, approvals, members: currentMembers, workflows, usage: currentUsage, eventsByTask: taskEvents, nowMs: now });
+  renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes, autonomy }), kpis.approvals.oldestMs);
   renderIntake(GoWorkerLogic.intake({ tasks, eventsByTask: taskEvents, nowMs: now, windowMs: cockpitWindowHours * 3600000 }));
   renderAutonomyLog(tasks);
-  renderKpis(GoWorkerLogic.cockpitKpis({ tasks, approvals, members: currentMembers, workflows, usage: currentUsage, eventsByTask: taskEvents, nowMs: now }));
+  renderKpis(kpis);
   renderProviders(gauges);
   renderLanes(lanes);
   // Panels without data stay hidden instead of announcing work that is not there.
   $("cockpit-timeline-card").hidden = tasks.length === 0;
   renderWindowPicker();
-  renderLegend();
   const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").flatMap((member) => [member.name, member.profile]);
   const stepped = tasks.map((task) => ({ ...task, steps: taskSteps.get(task.id) ?? task.steps }));
   renderTimeline(GoWorkerLogic.buildTimeline({ tasks: stepped, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now, windowMs: cockpitWindowHours * 3600000, order }));

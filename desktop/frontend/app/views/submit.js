@@ -27,7 +27,9 @@ function renderSubmitForm(snapshot) {
   const ids = Object.keys(workflows).sort();
   const previous = workflow.value;
   workflow.replaceChildren(...ids.map((id) => option(id, workflowName(id, workflows[id]))));
-  if (ids.includes(previous)) workflow.value = previous;
+  // The workflow of the newest task is the likely one, not the first by name.
+  const likely = previous || GoWorkerLogic.newestTask((snapshot.tasks ?? []).filter((task) => ids.includes(task.workflow)))?.workflow;
+  if (ids.includes(likely)) workflow.value = likely;
   $("submit-empty").hidden = ids.length > 0;
   applySubmitMode();
   if (!ids.length) return;

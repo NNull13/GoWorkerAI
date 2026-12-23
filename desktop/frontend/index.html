@@ -31,8 +31,8 @@
       <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
       <div class="masthead-tools">
         <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Autonomy paused</span></span>
-        <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
-        <button type="button" id="hub-toggle-button" class="action-button" aria-pressed="false">
+        <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span></span>
+        <button type="button" id="hub-toggle-button" class="action-button action-danger" aria-pressed="false">
           <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
         </button>
         <button id="new-task-button" type="button" class="action-button action-primary" data-i18n="new.button">+ New task</button>
@@ -41,7 +41,7 @@
     </header>
     <main>
       <section class="load-notice" id="load-notice">
-        <p id="load-status" role="status" data-i18n="load.connecting">Connecting to the daemon…</p>
+        <p id="load-status" role="status" data-i18n="load.connecting">Connecting…</p>
         <div id="load-recovery" class="load-recovery" hidden>
           <p data-i18n="load.start_daemon">To start it, run this in a terminal:</p>
           <div><code id="load-command" translate="no"></code> <button type="button" id="load-copy" class="action-button" data-i18n="settings.copy">Copy</button></div>
@@ -157,13 +157,10 @@
         </nav>
         <div id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit">
         <section id="cockpit" class="cockpit" aria-labelledby="cockpit-heading" hidden>
-          <header class="cockpit-header">
-            <h2 id="cockpit-heading" data-i18n="cockpit.heading">Cockpit</h2>
-            <p class="cockpit-subtitle" data-i18n="cockpit.subtitle">What your agents do, what waits on you and what it costs.</p>
-          </header>
+          <h2 id="cockpit-heading" class="sr-only" data-i18n="cockpit.heading">Cockpit</h2>
           <section id="cockpit-hub" class="panel cockpit-hub" aria-labelledby="cockpit-hub-heading">
             <div class="cockpit-hub-text">
-              <h3 id="cockpit-hub-heading" class="cockpit-label" data-i18n="hub.heading">Dispatch</h3>
+              <h3 id="cockpit-hub-heading" class="cockpit-label" data-i18n="hub.heading">Paused</h3>
               <p id="cockpit-hub-state" role="status"></p>
             </div>
             <div class="cockpit-hub-actions">
@@ -171,16 +168,43 @@
             </div>
           </section>
           <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
-            <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
+            <div class="cockpit-card-head">
+              <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
+              <small id="cockpit-alerts-oldest" class="cockpit-note"></small>
+            </div>
             <ul id="cockpit-alert-list" class="cockpit-alert-list"></ul>
             <p id="cockpit-alerts-clear" class="cockpit-clear" data-i18n="cockpit.alerts.clear">Nothing needs you right now.</p>
           </div>
-          <div id="cockpit-kpis" class="cockpit-kpis"></div>
+          <div id="cockpit-kpis" class="panel cockpit-kpis" role="group" data-i18n-aria-label="cockpit.kpi.label"></div>
           <div class="cockpit-grid">
             <div class="cockpit-column">
+              <section id="cockpit-lanes-card" class="panel cockpit-card" aria-labelledby="cockpit-lanes-heading" hidden>
+                <h3 id="cockpit-lanes-heading" class="cockpit-label" data-i18n="cockpit.lanes.heading">Agents at work</h3>
+                <ul id="cockpit-lanes" class="row-list"></ul>
+              </section>
+              <section id="cockpit-timeline-card" class="panel cockpit-card" aria-labelledby="cockpit-timeline-heading">
+                <div class="cockpit-card-head">
+                  <h3 id="cockpit-timeline-heading" class="cockpit-label" data-i18n="cockpit.timeline.heading">Last hours</h3>
+                  <div id="cockpit-window" class="segmented" role="group" data-i18n-aria-label="cockpit.timeline.window"></div>
+                </div>
+                <div id="cockpit-timeline"></div>
+                <p id="cockpit-timeline-empty" class="empty" data-i18n="cockpit.timeline.empty" hidden>No task activity in this window.</p>
+                <ul id="cockpit-legend" class="cockpit-legend" data-i18n-aria-label="cockpit.timeline.legend"></ul>
+              </section>
+              <section class="panel cockpit-card" aria-labelledby="cockpit-log-heading">
+                <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Automatic decisions</h3>
+                <p id="cockpit-log-empty" class="empty" data-i18n="cockpit.log.empty" hidden>No automatic decisions yet.</p>
+                <ol id="cockpit-log" class="row-list"></ol>
+                <button type="button" id="cockpit-log-more" class="text-button" aria-controls="cockpit-log" hidden></button>
+              </section>
+            </div>
+            <div class="cockpit-column">
               <section id="cockpit-providers-card" class="panel cockpit-card" aria-labelledby="cockpit-providers-heading" hidden>
-                <h3 id="cockpit-providers-heading" class="cockpit-label" data-i18n="cockpit.providers.heading">Providers</h3>
-                <ul id="cockpit-providers" class="cockpit-providers"></ul>
+                <div class="cockpit-card-head">
+                  <h3 id="cockpit-providers-heading" class="cockpit-label" data-i18n="cockpit.providers.heading">Providers</h3>
+                  <small id="cockpit-providers-checked" class="cockpit-note"></small>
+                </div>
+                <ul id="cockpit-providers" class="row-list"></ul>
               </section>
               <section class="panel cockpit-card" aria-labelledby="cockpit-intake-heading">
                 <h3 id="cockpit-intake-heading" class="cockpit-label"></h3>
@@ -188,31 +212,11 @@
                 <ul id="cockpit-intake" class="cockpit-intake"></ul>
               </section>
             </div>
-            <div class="cockpit-column">
-              <section id="cockpit-lanes-card" class="panel cockpit-card" aria-labelledby="cockpit-lanes-heading" hidden>
-                <h3 id="cockpit-lanes-heading" class="cockpit-label" data-i18n="cockpit.lanes.heading">Agents at work</h3>
-                <ul id="cockpit-lanes" class="cockpit-lanes"></ul>
-              </section>
-              <section class="panel cockpit-card" aria-labelledby="cockpit-log-heading">
-                <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Autonomy log</h3>
-                <p id="cockpit-log-empty" class="empty" data-i18n="cockpit.log.empty" hidden>No automatic decisions yet.</p>
-                <ol id="cockpit-log" class="cockpit-log"></ol>
-              </section>
-            </div>
           </div>
-          <section id="cockpit-timeline-card" class="panel cockpit-card cockpit-timeline" aria-labelledby="cockpit-timeline-heading">
-            <div class="cockpit-timeline-head">
-              <h3 id="cockpit-timeline-heading" class="cockpit-label" data-i18n="cockpit.timeline.heading">Last hours</h3>
-              <div id="cockpit-window" class="cockpit-window" role="group" data-i18n-aria-label="cockpit.timeline.window"></div>
-            </div>
-            <div id="cockpit-timeline" class="cockpit-timeline-body"></div>
-            <p id="cockpit-timeline-empty" class="empty" data-i18n="cockpit.timeline.empty" hidden>No task activity in this window.</p>
-            <ul id="cockpit-legend" class="cockpit-legend" data-i18n-aria-label="cockpit.timeline.legend"></ul>
-          </section>
         </section>
         </div>
         <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
-        <div class="work-view-switch" role="group" data-i18n-aria-label="work.view.label"><button type="button" id="work-view-list" aria-pressed="true" data-i18n="work.view.list">List</button><button type="button" id="work-view-board" aria-pressed="false" data-i18n="work.view.board">Board</button></div>
+        <div class="segmented work-view-switch" role="group" data-i18n-aria-label="work.view.label"><button type="button" id="work-view-list" aria-pressed="true" data-i18n="work.view.list">List</button><button type="button" id="work-view-board" aria-pressed="false" data-i18n="work.view.board">Board</button></div>
           <p id="queue-stuck" class="queue-stuck" hidden></p>
         <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
         <div class="workspace-grid">
@@ -668,9 +672,9 @@
         <dialog id="new-task-dialog">
           <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
           <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
-          <div id="submit-modes" class="submit-modes" role="group" data-i18n-aria-label="new.mode_group" hidden>
-            <button type="button" id="mode-ask" class="action-button" aria-pressed="true" data-i18n="new.mode_ask">Ask the team</button>
-            <button type="button" id="mode-advanced" class="action-button" aria-pressed="false" data-i18n="new.mode_advanced">Pick a flow</button>
+          <div id="submit-modes" class="segmented submit-modes" role="group" data-i18n-aria-label="new.mode_group" hidden>
+            <button type="button" id="mode-ask" aria-pressed="true" data-i18n="new.mode_ask">Ask the team</button>
+            <button type="button" id="mode-advanced" aria-pressed="false" data-i18n="new.mode_advanced">Pick a flow</button>
           </div>
           <form id="ask-form" class="ask-form" novalidate hidden>
             <label class="form-field"><span data-i18n="ask.brief">What should the team do?</span><textarea id="ask-brief" rows="5" data-i18n-placeholder="ask.placeholder"></textarea></label>
@@ -696,27 +700,12 @@
             <button type="button" id="settings-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
           </div>
           <div class="drawer-body settings-body">
-            <section class="settings-group" aria-labelledby="settings-conn-heading">
-              <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>
-              <dl>
-                <div><dt data-i18n="settings.daemon">Daemon</dt><dd id="settings-daemon"></dd></div>
-                <div><dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd></div>
-                <div><dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code> <button type="button" id="settings-copy-revision" class="action-button" data-i18n="settings.copy" hidden>Copy</button></dd></div>
-              </dl>
-              <div id="settings-paused" class="settings-paused" hidden>
-                <p data-i18n="settings.paused">The hub is paused.</p>
-                <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
+            <section class="settings-group" aria-labelledby="settings-lang-heading">
+              <h3 id="settings-lang-heading" class="cockpit-label" data-i18n="settings.language">Language</h3>
+              <div class="segmented" role="group" data-i18n-aria-label="lang.group">
+                <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
+                <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
               </div>
-            </section>
-            <section class="settings-group" aria-labelledby="settings-autonomy-heading">
-              <h3 id="settings-autonomy-heading" class="cockpit-label" data-i18n="settings.autonomy">Autonomy</h3>
-              <p id="settings-autonomy-text"></p>
-              <div id="autonomy-reason-field" class="form-field">
-                <label for="autonomy-reason"><span data-i18n="autonomy.pause_reason">Reason (optional)</span></label>
-                <input id="autonomy-reason" type="text" autocomplete="off" aria-describedby="autonomy-reason-hint">
-                <small id="autonomy-reason-hint"></small>
-              </div>
-              <div><button type="button" id="autonomy-toggle-button" class="action-button" data-needs-daemon></button></div>
             </section>
             <section class="settings-group" aria-labelledby="settings-notify-heading">
               <h3 id="settings-notify-heading" class="cockpit-label" data-i18n="settings.notifications">Notifications</h3>
@@ -737,11 +726,26 @@
                 <input id="notify-mission" data-notify="mission" type="checkbox" class="toggle-input" checked>
               </label>
             </section>
-            <section class="settings-group" aria-labelledby="settings-lang-heading">
-              <h3 id="settings-lang-heading" class="cockpit-label" data-i18n="settings.language">Language</h3>
-              <div class="lang-switch" role="group" data-i18n-aria-label="lang.group">
-                <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
-                <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
+            <section class="settings-group" aria-labelledby="settings-autonomy-heading">
+              <h3 id="settings-autonomy-heading" class="cockpit-label" data-i18n="settings.autonomy">Autonomy</h3>
+              <p id="settings-autonomy-text"></p>
+              <div id="autonomy-reason-field" class="form-field">
+                <label for="autonomy-reason"><span data-i18n="autonomy.pause_reason">Reason (optional)</span></label>
+                <input id="autonomy-reason" type="text" autocomplete="off" aria-describedby="autonomy-reason-hint">
+                <small id="autonomy-reason-hint"></small>
+              </div>
+              <div><button type="button" id="autonomy-toggle-button" class="action-button" data-needs-daemon></button></div>
+            </section>
+            <section class="settings-group" aria-labelledby="settings-conn-heading">
+              <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>
+              <dl>
+                <div><dt data-i18n="settings.state">Status</dt><dd id="settings-daemon"></dd></div>
+                <div><dt data-i18n="settings.update">Last update</dt><dd id="snapshot-time"></dd></div>
+                <div><dt data-i18n="settings.config">Configuration</dt><dd><code id="settings-revision"></code> <button type="button" id="settings-copy-revision" class="action-button" data-i18n="settings.copy" hidden>Copy</button></dd></div>
+              </dl>
+              <div id="settings-paused" class="settings-paused" hidden>
+                <p data-i18n="settings.paused">Everything is paused.</p>
+                <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
               </div>
             </section>
           </div>

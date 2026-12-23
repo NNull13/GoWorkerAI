@@ -101,6 +101,7 @@ function renderHubControls(hub) {
   const toggle = $("hub-toggle-button");
   toggle.setAttribute("aria-pressed", String(paused));
   toggle.classList.toggle("action-primary", paused);
+  toggle.classList.toggle("action-danger", !paused);
   $("hub-toggle-icon").textContent = paused ? "▶" : "⏸";
   $("hub-toggle-label").textContent = t(paused ? "hub.resume_all" : "hub.pause_all");
   // The daemon refuses to resume while an interrupted task waits for a decision; the banner asks for it.
@@ -136,6 +137,14 @@ function renderUsageDialog() {
     body.append(element("p", "empty", t("cockpit.kpi.tokens_unavailable")));
     return;
   }
+  const totals = GoWorkerLogic.usageWindows(currentUsage);
+  const split = element("dl", "usage-totals");
+  for (const [key, window] of [["cockpit.kpi.tokens_today", totals.today], ["cockpit.kpi.tokens_week", totals.week]]) {
+    const parts = [t("cockpit.kpi.tokens_split", { fresh: compactNumber(window.fresh), cached: compactNumber(window.cached), out: compactNumber(window.out) })];
+    if (window.costKnown) parts.push(t("cockpit.kpi.cost", { cost: GoWorkerLogic.formatCost(window.cost, formatDecimal) }));
+    appendField(split, t(key), parts.join(" · "));
+  }
+  body.append(split);
   const breakdown = GoWorkerLogic.usageBreakdown(currentUsage, currentSnapshot?.tasks, currentMembers);
   const table = (headingKey, rows, name) => {
     const section = element("section", "usage-section");
@@ -203,10 +212,6 @@ function renderSnapshot(snapshot) {
     if (chosenGroup.needsLook.length) {
       needsLookOpen = true;
       $("group-needs-look-details").open = true;
-    }
-    if (chosenGroup.done.length) {
-      doneOpen = true;
-      $("group-done-details").open = true;
     }
   }
   $("task-detail").hidden = tasks.length === 0;

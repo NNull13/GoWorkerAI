@@ -2,13 +2,6 @@
 
 const knownAdapters = ["codex", "claude", "antigravity", "fake"];
 
-const providerTones = {
-  codex: "green",
-  claude: "amber",
-  antigravity: "blue",
-  fake: "neutral",
-};
-
 const drawerFieldMap = {
   name: { errorId: "error-member-name", controlId: "member-name", advanced: false },
   role: { errorId: "error-member-role", controlId: "member-role", advanced: false },
@@ -39,15 +32,9 @@ function setTeamFeedback(text, tone = "green") {
   node.className = `action-feedback team-feedback tone-${tone}`;
 }
 
-function providerBadgeNode(adapter) {
-  const tone = providerTones[adapter] ?? "neutral";
-  const node = element("span", `badge tone-${tone}`);
-  const dot = element("span", "dot");
-  dot.setAttribute("aria-hidden", "true");
+function providerName(adapter) {
   const key = GoWorkerLogic.providerLabelKey(adapter);
-  const text = key === "team.provider.unknown" && adapter ? adapter : t(key);
-  node.append(dot, text);
-  return node;
+  return key === "team.provider.unknown" && adapter ? adapter : t(key);
 }
 
 function formatMemberTokens(member) {
@@ -206,7 +193,7 @@ function renderTeam() {
       element("p", "member-role", member.role || "—"),
     );
     identity.append(avatar, titles);
-    top.append(identity, providerBadgeNode(member.adapter));
+    top.append(identity);
     card.append(top);
     const live = memberActivityNode(activity.get(member.name));
     avatar.dataset.state = live.dataset.state;
@@ -217,6 +204,8 @@ function renderTeam() {
     }
 
     const facts = element("dl", "member-facts");
+    const providerRow = element("div", "member-fact");
+    providerRow.append(element("dt", "", t("team.field.provider")), element("dd", "", providerName(member.adapter)));
     const permRow = element("div", "member-fact");
     permRow.append(
       element("dt", "", t("team.card.permissions")),
@@ -225,9 +214,9 @@ function renderTeam() {
     const tokRow = element("div", "member-fact");
     tokRow.append(
       element("dt", "", t("team.card.tokens_7d")),
-      element("dd", "mono numeric", formatMemberTokens(member)),
+      element("dd", "numeric", formatMemberTokens(member)),
     );
-    facts.append(permRow, tokRow);
+    facts.append(providerRow, permRow, tokRow);
     card.append(facts);
 
     const actions = element("div", "member-card-actions");

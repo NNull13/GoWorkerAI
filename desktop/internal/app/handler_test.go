@@ -85,7 +85,7 @@ func TestAssetHandlerRoutes(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 		return w
 	}
-	if w := do(http.MethodGet, "/", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Daemon") {
+	if w := do(http.MethodGet, "/", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "GoWorkerAI") {
 		t.Fatalf("frontend: %d", w.Code)
 	}
 	w := do(http.MethodGet, "/snapshot.json", "")

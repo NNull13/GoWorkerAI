@@ -875,7 +875,9 @@ assert.deepEqual(logic.activeSlots(undefined, undefined), {tasks: [], used: 0, m
 slots = logic.activeSlots({active_tasks: ["t_4"], max_slots: 2}, slotTasks);
 assert.equal(logic.chooseTask(slotTasks, "t_5", slots).id, "t_5");
 assert.equal(logic.chooseTask(slotTasks, "gone", slots).id, "t_4");
-assert.equal(logic.chooseTask(slotTasks, null, {tasks: []}).id, "t_1");
+// With nothing chosen and nothing running, the newest task opens.
+assert.equal(logic.chooseTask([{id: "t_1", seq: 1}, {id: "t_3", seq: 3}, {id: "t_2", seq: 2}], null, {tasks: []}).id, "t_3");
+assert.equal(logic.newestTask([{id: "t_2", seq: 2}, {id: "t_9", seq: 9}]).id, "t_9");
 assert.equal(logic.chooseTask([], null, {tasks: []}), undefined);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
@@ -1106,6 +1108,11 @@ assert.deepEqual(logic.providerGauges({members: null, nowMs: now, report: gaugeR
 assert.deepEqual(logic.providerGauges({members: [], profiles: {a: {adapter: "fake"}}, nowMs: now, report: gaugeReport}).map((g) => g.id), ["fake"]);
 // A provider with no recorded quota pause is signed in, never "available".
 assert.deepEqual(gauges.map((g) => [g.id, g.state]), [["codex", "signed_in"], ["claude", "exhausted"], ["agy", "missing"], ["gem", "signed_out"], ["odd", "unknown"]]);
+// Green works, amber needs a sign-in, red cannot work now. Trouble with a provider that nobody uses has no colour.
+const everyone = gaugeReport.providers.map((provider) => ({name: "m-" + provider.id, adapter: provider.id}));
+assert.deepEqual(logic.providerGauges({members: everyone, nowMs: now, report: gaugeReport}).map((g) => [g.id, g.tone]),
+  [["codex", "green"], ["claude", "red"], ["agy", "red"], ["gem", "amber"], ["odd", "neutral"], ["fake", "green"]]);
+assert.deepEqual(gauges.map((g) => [g.id, g.tone]), [["codex", "green"], ["claude", "red"], ["agy", "neutral"], ["gem", "neutral"], ["odd", "neutral"]]);
 assert.deepEqual(gauges[0].members, ["dev-a", "idle"]);
 assert.deepEqual(gauges[1].countdown, {key: "task.countdown.hm", params: {hours: 2, minutes: 5}});
 assert.equal(gauges[0].countdown, null);
@@ -1214,9 +1221,7 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 	// Every cockpit string the view builds from a variable key must exist in both languages.
 	for _, key := range []string{
 		"cockpit.alert.approval", "cockpit.alert.failed", "cockpit.alert.interrupted", "cockpit.alert.provider", "cockpit.alert.stuck",
-		"cockpit.kpi.agents_working", "cockpit.kpi.agents_idle", "cockpit.kpi.agents_waiting", "cockpit.kpi.agents_paused",
-		"cockpit.kpi.tasks_running", "cockpit.kpi.tasks_queued", "cockpit.kpi.tasks_awaiting", "cockpit.kpi.tasks_failures",
-		"cockpit.kpi.tokens_label", "cockpit.kpi.approvals_waiting",
+		"cockpit.kpi.agents_working", "cockpit.kpi.tasks_running", "cockpit.kpi.tokens_label",
 		"cockpit.providers.signed_in", "cockpit.providers.signed_out", "cockpit.providers.unknown", "cockpit.providers.exhausted", "cockpit.providers.missing",
 		"cockpit.alert.quota", "cockpit.alert.coordinator", "cockpit.alert.copy_title", "cockpit.alert.copied", "team.card.tokens_value",
 		"cockpit.outcome.running", "cockpit.outcome.done", "cockpit.outcome.repair", "cockpit.outcome.paused",
@@ -2036,7 +2041,7 @@ assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waitin
 
 func TestWorkBoardIsWired(t *testing.T) {
 	queue := readFrontend(t, "app/views/queue.js")
-	for _, want := range []string{"GoWorkerLogic.boardColumns(", "function renderBoard(", "localStorage.setItem(workViewKey", `setAttribute("aria-pressed"`} {
+	for _, want := range []string{"GoWorkerLogic.boardColumns(", "function renderBoard(", "storeChoice(workViewKey", "storeChoice(boardDoneKey", `setAttribute("aria-pressed"`, `setAttribute("aria-expanded"`} {
 		if !strings.Contains(queue, want) {
 			t.Errorf("queue.js lacks %s", want)
 		}
@@ -2245,8 +2250,8 @@ const row = (lang, kind, data, task_id = "t_1") => {
 const gate = {policy: "by_risk", facts: ["block secrets: private key in a.go"], judge: {verdict: "approve"}};
 const cases = [
   ["approval_auto", {policy: "by_risk", outcome: "approve", facts: [], judge: {verdict: "approve"}},
-    ["Approved automatically", "Reviewer's verdict: approve", "No rail facts on this change."],
-    ["Aprobado automáticamente", "Veredicto del revisor: aprobar", "Este cambio no tiene hechos de las reglas."]],
+    ["Approved automatically", "Reviewer's verdict: approve", "No rule was triggered."],
+    ["Aprobado automáticamente", "Veredicto del revisor: aprobar", "No se activó ninguna regla."]],
   ["approval_auto", {...gate, outcome: "request_changes"},
     ["Changes requested automatically", "Reviewer's verdict: approve", "Blocked · secret in the change: private key in a.go"],
     ["Cambios pedidos automáticamente", "Veredicto del revisor: aprobar", "Bloquea · secreto en el cambio: private key en a.go"]],
