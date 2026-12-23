@@ -78,6 +78,11 @@ assert.deepEqual(logic.statusSummary({paused: false, needsReview: 2, running: 3,
     {key: "summary.working", count: 3}, {key: "summary.waiting", count: 4}],
 });
 assert.deepEqual(logic.groupTasks(null), {attention: [], active: [], needsLook: [], done: []});
+const ordered = logic.groupTasks([
+  {seq: 1, status: "succeeded"}, {seq: 2, status: "failed"}, {seq: 3, status: "queued"}, {seq: 4, status: "running"},
+  {seq: 5, status: "failed"}, {seq: 6, status: "succeeded"}, {seq: 7, status: "queued"},
+]);
+assert.deepEqual([ordered.active, ordered.needsLook, ordered.done].map((list) => list.map((task) => task.seq)), [[4, 3, 7], [5, 2], [6, 1]]);
 const statuses = ["awaiting_approval", "queued", "interrupted", "running", "cancelling", "ready", "paused", "waiting", "succeeded", "failed", "cancelled", "unknown"];
 // A queue that stands still because of the approvals says so, unless something else explains it.
 const queuedTask = {project: "app", status: "queued"}, decision = {project: "app", status: "awaiting_approval"};
@@ -92,7 +97,7 @@ for (const [name, snapshot] of Object.entries({
 })) assert.equal(logic.stuckQueue(snapshot), null, name);
 const grouped = logic.groupTasks([...statuses.map((status) => ({status})), {status: "waiting", reason: "coordinator_budget_spent"}]);
 assert.deepEqual(grouped.attention.map((task) => task.status), ["awaiting_approval", "waiting"]);
-assert.deepEqual(grouped.active.map((task) => task.status), ["queued", "running", "cancelling", "ready", "paused", "waiting"]);
+assert.deepEqual(grouped.active.map((task) => task.status), ["running", "cancelling", "ready", "paused", "waiting", "queued"]);
 assert.deepEqual(grouped.needsLook.map((task) => task.status), ["interrupted", "failed", "cancelled", "unknown"]);
 assert.deepEqual(grouped.done.map((task) => task.status), ["succeeded"]);
 // A handled failure leaves "Needs a look"; the cockpit failure total agrees.

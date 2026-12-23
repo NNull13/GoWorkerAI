@@ -37,7 +37,8 @@ function renderQueue(tasks, approvals) {
   const filtered = GoWorkerLogic.filterTasks(tasks, filterProject, filterStatus);
   $("queue-empty").hidden = tasks.length > 0;
   $("queue-filtered-empty").hidden = tasks.length === 0 || filtered.length > 0;
-  $("task-count").textContent = tn("queue.count", {count: filtered.length});
+  // Older finished tasks stay in the daemon until a person loads them.
+  $("task-count").textContent = tn(currentSnapshot?.next ? "queue.count_loaded" : "queue.count", {count: filtered.length});
   if (!GoWorkerLogic.groupTasks(tasks).needsLook.length) needsLookOpen = true;
   const groups = GoWorkerLogic.groupTasks(filtered);
   // Waiting for you: the approval that has waited longest comes first, with its age.
@@ -113,7 +114,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
     if (task.parent_id && !nested && family.parent) {
       button.append(element("span", "queue-parent", t("queue.launched_by", { title: taskTitle(family.parent) })));
     }
-    button.onclick = () => selectTask(task.id);
+    button.onclick = () => openTask(task.id);
     button.onkeydown = moveInTaskList;
     item.append(button);
     if (row.children.length) {
@@ -157,7 +158,14 @@ function moveInTaskList(event) {
   const index = buttons.indexOf(event.currentTarget) + step;
   const next = buttons[Math.min(Math.max(index, 0), buttons.length - 1)];
   next.focus();
-  selectTask(next.dataset.task);
+  openTask(next.dataset.task);
+}
+
+// openTask shows the start of a task that a person picks, wherever the page was scrolled to.
+function openTask(id) {
+  selectTask(id);
+  const top = $("task-detail").getBoundingClientRect().top;
+  if (top < 0 || top > window.innerHeight * 0.75) $("task-detail").scrollIntoView({ block: "start" });
 }
 
 const workViewKey = "goworker.workView";

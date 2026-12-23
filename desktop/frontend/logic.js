@@ -254,6 +254,10 @@
         : task.status === "succeeded" || isClosed(task) ? "done" : "needsLook";
       groups[group].push(task);
     }
+    // What runs comes before what waits its turn, and what ended last comes first.
+    groups.active.sort((a, b) => (a.status === "queued") - (b.status === "queued") || (a.seq ?? 0) - (b.seq ?? 0));
+    groups.needsLook.sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0));
+    groups.done.sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0));
     return groups;
   }
 

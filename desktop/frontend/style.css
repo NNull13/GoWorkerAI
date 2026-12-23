@@ -460,6 +460,10 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .workspace-grid { display: grid; grid-template-columns: minmax(250px, .84fr) minmax(0, 2.5fr); gap: 18px; align-items: start; }
 .workspace-grid:has(> #task-detail[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+/* The list scrolls on its own, so the task a person picks stays next to it. */
+.work-lists { position: sticky; top: 12px; }
+.queue { max-height: calc(100vh - 24px); overflow-y: auto; }
+.queue-top { position: sticky; top: 0; z-index: 1; border-radius: 10px 10px 0 0; background: var(--panel); }
 .queue-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding: 14px 14px 11px; }
 .queue-heading h2, .section-heading h3 { font-size: 15px; font-weight: 680; letter-spacing: -.01em; }
 .queue-heading p, .section-heading > span { color: var(--muted); font-size: 12px; }
@@ -649,6 +653,8 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
   .masthead { flex-wrap: wrap; }
   .masthead-tools { flex-wrap: wrap; gap: 8px; }
   .workspace-grid { grid-template-columns: minmax(0, 1fr); }
+  .work-lists { position: static; }
+  .queue { max-height: 50vh; }
   .stat:nth-child(3) { border-left: 0; }
   .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
   .task-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }

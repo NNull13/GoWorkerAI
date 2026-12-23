@@ -87,7 +87,10 @@ async function loadTaskHistory(id) {
   try {
     const history = await request(`./tasks/${encodeURIComponent(id)}/events`);
     taskEvents.set(id, GoWorkerLogic.mergeEvents(taskEvents.get(id), history));
-    if (shownTaskId === id) appendEvents(taskEvents.get(id), true);
+    if (shownTaskId === id) {
+      appendEvents(taskEvents.get(id), true);
+      updateSummaryTimes(taskEvents.get(id));
+    }
   } catch {
     // The live feed still shows what it has; the next selection tries again.
   }
