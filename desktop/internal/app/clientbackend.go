@@ -14,19 +14,30 @@ import (
 
 // ClientBackend serves the desktop view from the live daemon.
 type ClientBackend struct {
-	api  *client.Client
-	feed *liveFeed
-	// hint is appended to connection errors so the user can start the daemon by hand.
-	hint string
+	api    *client.Client
+	feed   *liveFeed
+	outage Outage
 
 	catalogMu  sync.Mutex
 	cachedRev  string
 	cachedForm activeCatalog
 }
 
-// NewClientBackend returns a ClientBackend backed by api.
-func NewClientBackend(api *client.Client, hint string) *ClientBackend {
-	return &ClientBackend{api: api, feed: newLiveFeed(api), hint: hint}
+// Outage is what the window shows while the daemon does not answer.
+type Outage struct {
+	Code    string
+	Message string
+	Command string
+	Log     string
+}
+
+// NewClientBackend returns a ClientBackend backed by api that reports outage
+// while the daemon does not answer.
+func NewClientBackend(api *client.Client, outage Outage) *ClientBackend {
+	if outage.Code == "" {
+		outage = Outage{Code: "DAEMON_UNAVAILABLE", Message: "cannot reach the daemon"}
+	}
+	return &ClientBackend{api: api, feed: newLiveFeed(api), outage: outage}
 }
 
 // Notifications returns a notifier that follows the daemon feed and shows
@@ -219,11 +230,10 @@ func (b *ClientBackend) mapError(err error) error {
 	}
 	var transport *client.TransportError
 	if errors.As(err, &transport) {
-		msg := "cannot reach the daemon"
-		if b.hint != "" {
-			msg += ". " + b.hint
+		return &apiError{
+			status: http.StatusServiceUnavailable, Code: b.outage.Code, Message: b.outage.Message,
+			Command: b.outage.Command, Log: b.outage.Log,
 		}
-		return &apiError{status: http.StatusServiceUnavailable, Code: "DAEMON_UNAVAILABLE", Message: msg}
 	}
 	if errors.Is(err, client.ErrInvalidID) || errors.Is(err, client.ErrRequestTooLarge) {
 		return &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: err.Error()}

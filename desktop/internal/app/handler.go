@@ -97,6 +97,8 @@ type apiError struct {
 	Code    string   `json:"code"`
 	Message string   `json:"message"`
 	Path    string   `json:"path,omitempty"`
+	Command string   `json:"command,omitempty"`
+	Log     string   `json:"log,omitempty"`
 	status  int
 }
 

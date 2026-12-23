@@ -72,9 +72,8 @@ function retryButton(retry) {
 
 // The daemon's message is a technical detail in English; known codes are shown in the selected language.
 function formatAPIError(payload, status) {
-  if (payload?.code === "DAEMON_UNAVAILABLE") {
-    const detail = (payload.message ?? "").replace(/^cannot reach the daemon\.?\s*/, "");
-    return [t("errors.DAEMON_UNAVAILABLE"), detail].filter(Boolean).join(" ");
+  if (payload?.code?.startsWith("DAEMON_") && has(`errors.${payload.code}`)) {
+    return [t(`errors.${payload.code}`), payload.log && t("errors.daemon_log", { log: payload.log })].filter(Boolean).join(" ");
   }
   if (payload?.code && has(`errors.${payload.code}`)) return `${t(`errors.${payload.code}`)} (${payload.code})`;
   if (payload?.message) return payload.message;

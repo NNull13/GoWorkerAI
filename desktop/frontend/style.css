@@ -74,6 +74,8 @@ button:focus-visible, summary:focus-visible {
   font-size: 12px;
   font-weight: 600;
 }
+.mode[data-state="live"] { border-color: #375d52; color: var(--green); background: #1a302b; }
+.mode[data-state="offline"] { border-color: #6b403d; color: var(--red); background: #2f1e1e; }
 .masthead-tools { display: flex; align-items: center; gap: 12px; }
 .lang-switch { display: inline-flex; border: 1px solid #3a4452; border-radius: 6px; overflow: hidden; }
 .lang-switch button {
@@ -436,7 +438,11 @@ button.member-activity:focus-visible { outline: 2px solid var(--green); outline-
 }
 
 main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 42px) 32px; }
-.load-status { color: var(--muted); font-size: 12px; }
+.load-notice { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.load-notice.is-offline { max-width: 760px; padding: 16px 18px; border: 1px solid var(--line); border-left: 3px solid var(--red); border-radius: 8px; color: var(--text); }
+.load-recovery { margin-top: 12px; }
+.load-recovery > div { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.load-recovery code { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; user-select: text; }
 
 
 .stat { min-width: 0; padding: 13px 17px; }

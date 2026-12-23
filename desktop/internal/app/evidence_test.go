@@ -147,7 +147,7 @@ func newBackendOver(t *testing.T, mux *http.ServeMux) *ClientBackend {
 	t.Helper()
 	api := client.New(client.SocketPath(stubDaemon(t, mux)))
 	t.Cleanup(api.CloseIdleConnections)
-	return NewClientBackend(api, "")
+	return NewClientBackend(api, Outage{})
 }
 
 func TestFailedStep(t *testing.T) {

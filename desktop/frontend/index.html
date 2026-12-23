@@ -31,7 +31,7 @@
       <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
       <div class="masthead-tools">
         <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Autonomy paused</span></span>
-        <span class="mode" id="mode"><span class="dot" aria-hidden="true"></span><span data-i18n="header.live">Live</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
+        <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span> <span aria-hidden="true">·</span> <span data-i18n="header.daemon">Daemon</span></span>
         <button type="button" id="hub-toggle-button" class="action-button" aria-pressed="false">
           <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
         </button>
@@ -40,7 +40,13 @@
       </div>
     </header>
     <main>
-      <p class="load-status" id="load-status" role="status" data-i18n="load.connecting">Connecting to the daemon…</p>
+      <section class="load-notice" id="load-notice">
+        <p id="load-status" role="status" data-i18n="load.connecting">Connecting to the daemon…</p>
+        <div id="load-recovery" class="load-recovery" hidden>
+          <p data-i18n="load.start_daemon">To start it, run this in a terminal:</p>
+          <div><code id="load-command" translate="no"></code> <button type="button" id="load-copy" class="action-button" data-i18n="settings.copy">Copy</button></div>
+        </div>
+      </section>
       <div id="workspace" hidden>
         <section id="recovery-banner" class="recovery-banner panel" role="alert" hidden>
           <div class="recovery-header">

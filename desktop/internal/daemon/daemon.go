@@ -51,6 +51,8 @@ func (l Launcher) manualCommand() string {
 // on another machine.
 var errRemote = errors.New("the daemon runs on another machine and does not answer")
 
+var errNoBinary = errors.New("the goworker binary was not found next to the app or on PATH")
+
 // Remote reports whether the state directory belongs to a daemon on another
 // machine, reached through a forwarded socket: it holds a socket or a copy of
 // the operator token and no database. A daemon creates its database before
@@ -118,7 +120,7 @@ func (l Launcher) find() (string, error) {
 	}
 	path, err := exec.LookPath("goworker")
 	if err != nil {
-		return "", errors.New("the goworker binary was not found next to the app or on PATH")
+		return "", errNoBinary
 	}
 	return path, nil
 }
@@ -183,13 +185,30 @@ func loginPath(shell string, timeout time.Duration) string {
 	return ""
 }
 
-// StartupHint explains how to recover when the daemon could not be started, or
-// how to reach a remote one again.
-func (l Launcher) StartupHint(err error) string {
-	if l.Remote() {
-		return "It runs on another machine. Open the SSH tunnel to it again; the window reconnects by itself."
+// Outage says why the daemon cannot be reached and how to recover. The window
+// shows Code in the person's language; Message is the same in English, for logs.
+type Outage struct {
+	Code    string
+	Message string
+	// Command starts the daemon by hand. It is empty for a remote one.
+	Command string
+	// Log is the daemon's log when the app started it and it did not answer.
+	Log string
+}
+
+// Outage describes the outage that err, the result of Ensure, left behind, or
+// the one to report if a daemon that answers now stops later.
+func (l Launcher) Outage(err error) Outage {
+	switch {
+	case l.Remote():
+		return Outage{Code: "DAEMON_REMOTE", Message: "the daemon runs on another machine and does not answer; open the SSH tunnel to it again"}
+	case errors.Is(err, errNoBinary):
+		return Outage{Code: "DAEMON_NOT_FOUND", Message: err.Error(), Command: l.manualCommand()}
+	case err != nil:
+		return Outage{Code: "DAEMON_START_FAILED", Message: fmt.Sprintf("the app could not start the daemon: %v", err), Command: l.manualCommand(), Log: l.logPath()}
+	default:
+		return Outage{Code: "DAEMON_UNAVAILABLE", Message: "cannot reach the daemon", Command: l.manualCommand()}
 	}
-	return fmt.Sprintf("The app could not start it (%v). Run this in a terminal: %s", err, l.manualCommand())
 }
 
 func shellQuote(s string) string {

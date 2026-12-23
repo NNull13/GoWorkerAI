@@ -30,16 +30,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	hint := ""
 	err = starter.Ensure(context.Background())
-	if err != nil || starter.Remote() {
-		hint = starter.StartupHint(err)
-	}
+	outage := starter.Outage(err)
 	if err != nil {
-		log.Print(hint)
+		log.Print(outage.Message)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), hint)
+	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), app.Outage(outage))
 	system := newSystemNotifier()
 	notes := data.Notifications(system)
 	var desktopApp *application.App

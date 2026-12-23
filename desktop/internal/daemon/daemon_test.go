@@ -172,9 +172,9 @@ func TestEnsureReportsAMissingBinary(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("ensure error = %v", err)
 	}
-	hint := l.StartupHint(err)
-	if !strings.Contains(hint, "goworker --state-dir "+l.stateDir+" serve") {
-		t.Fatalf("hint %q lacks the manual command", hint)
+	want := Outage{Code: "DAEMON_NOT_FOUND", Message: err.Error(), Command: "goworker --state-dir " + l.stateDir + " serve"}
+	if got := l.Outage(err); got != want {
+		t.Fatalf("outage = %+v, want %+v", got, want)
 	}
 }
 
@@ -239,8 +239,13 @@ func TestEnsureLeavesARemoteDirectoryAlone(t *testing.T) {
 			if _, statErr := os.Stat(filepath.Join(state, "logs")); tt.wantRemote && statErr == nil {
 				t.Fatal("the remote directory was changed")
 			}
-			if got := strings.Contains(l.StartupHint(err), "SSH tunnel"); got != tt.wantRemote {
-				t.Fatalf("hint = %q, want the tunnel named: %v", l.StartupHint(err), tt.wantRemote)
+			want := "DAEMON_START_FAILED"
+			if tt.wantRemote {
+				want = "DAEMON_REMOTE"
+			}
+			got := l.Outage(err)
+			if got.Code != want || (got.Command == "") != tt.wantRemote || (got.Log == "") != tt.wantRemote {
+				t.Fatalf("outage = %+v, want code %s", got, want)
 			}
 		})
 	}

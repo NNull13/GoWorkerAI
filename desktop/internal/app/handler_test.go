@@ -122,10 +122,10 @@ func TestAssetHandlerRoutes(t *testing.T) {
 }
 
 func TestSnapshotRouteReportsAnUnreachableDaemon(t *testing.T) {
-	b := NewClientBackend(client.New(client.SocketPath(shortDir(t))), "Run: goworker serve")
+	b := NewClientBackend(client.New(client.SocketPath(shortDir(t))), Outage{Code: "DAEMON_START_FAILED", Message: "no start", Command: "goworker serve", Log: "daemon.log"})
 	w := httptest.NewRecorder()
 	newTestHandler(t, b).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/snapshot.json", http.NoBody))
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "DAEMON_UNAVAILABLE") {
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "DAEMON_START_FAILED") {
 		t.Fatalf("response %d %s", w.Code, w.Body)
 	}
 }

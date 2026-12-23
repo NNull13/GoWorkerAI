@@ -57,7 +57,7 @@ func TestTeamBackendMappingMatchesCLI(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, "")
+	b := NewClientBackend(daemonClient, Outage{})
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()

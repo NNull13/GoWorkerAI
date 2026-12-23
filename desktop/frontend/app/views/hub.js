@@ -5,11 +5,24 @@ function connectionStatus(error) {
   renderConnection();
 }
 
+// The header always says whether the window is connected. While it is not, the notice says why and
+// offers the command that starts the daemon, and the actions that need the daemon are off.
 function renderConnection() {
-  const status = $("load-status");
-  status.textContent = connectionError ? errorText(connectionError) : t("load.connecting");
-  $("settings-daemon").textContent = connectionError ? errorText(connectionError) : currentSnapshot ? t("header.live") : t("load.connecting");
-  status.hidden = !connectionError && Boolean(currentSnapshot);
+  const state = connectionError ? "offline" : currentSnapshot ? "live" : "connecting";
+  const text = connectionError ? errorText(connectionError) : t("load.connecting");
+  $("mode").dataset.state = state;
+  $("mode-label").dataset.i18n = `header.${state}`;
+  $("mode-label").textContent = t(`header.${state}`);
+  $("settings-daemon").textContent = state === "live" ? t("header.live") : text;
+  $("load-notice").hidden = state === "live";
+  $("load-notice").classList.toggle("is-offline", state === "offline");
+  // The window tries again every second: writing the same text would announce it each time.
+  if ($("load-status").textContent !== text) $("load-status").textContent = text;
+  const command = connectionError?.payload?.command ?? "";
+  $("load-recovery").hidden = !command;
+  $("load-command").textContent = command;
+  $("load-copy").onclick = () => copyCommand(command);
+  for (const id of ["hub-toggle-button", "new-task-button"]) $(id).disabled = state !== "live";
 }
 
 // The settings drawer holds what the pilot rarely needs: the connection, the configuration

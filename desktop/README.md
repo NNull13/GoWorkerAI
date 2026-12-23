@@ -16,7 +16,7 @@ At launch the app asks the daemon on `<state dir>/hub.sock` for its tasks. If no
 
 To use a daemon on another machine, see [A daemon on another machine](../docs/REMOTE.md). In a directory that holds a forwarded socket or a copied token and no database, the app never starts a daemon.
 
-If the daemon cannot be started, the window shows the error and the command to run by hand:
+If the daemon does not answer, the window says why in your language, and shows the command to run by hand:
 
 ```sh
 goworker --state-dir <dir> serve
@@ -174,7 +174,7 @@ Wails handles these routes inside its webview asset handler. The backend reads e
 - `POST /triggers/{id}/pause` and `POST /triggers/{id}/resume` pause or resume a trigger.
 - `POST /triggers/{id}/fire` runs a `source: fire` trigger once with a new request ID and returns the admitted task.
 
-Task, event, and approval shapes follow the [control socket API](../docs/API.md). Daemon error codes reach the window unchanged; an unreachable daemon is reported as `DAEMON_UNAVAILABLE`.
+Task, event, and approval shapes follow the [control socket API](../docs/API.md). Daemon error codes reach the window unchanged; while the daemon does not answer, the code is `DAEMON_UNAVAILABLE`, `DAEMON_START_FAILED`, `DAEMON_NOT_FOUND`, or `DAEMON_REMOTE`, with the `command` that starts it and its `log` when they help.
 
 ## Verify
 

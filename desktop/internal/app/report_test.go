@@ -30,7 +30,7 @@ func TestTaskReportRoute(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	api := client.New(client.SocketPath(dir))
 	t.Cleanup(api.CloseIdleConnections)
-	b := NewClientBackend(api, "")
+	b := NewClientBackend(api, Outage{})
 
 	report, err := b.TaskReport(t.Context(), "t_0001")
 	if err != nil || report.Task.ID != "t_0001" || !report.Truncated || len(report.Steps) != 1 {

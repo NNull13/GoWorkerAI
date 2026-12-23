@@ -134,7 +134,7 @@ func newStubBackend(t *testing.T) (*ClientBackend, *recorder) {
 	dir := stubDaemon(t, stubMux(rec))
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	return NewClientBackend(daemonClient, "Run: goworker serve"), rec
+	return NewClientBackend(daemonClient, Outage{Code: "DAEMON_START_FAILED", Message: "no start", Command: "goworker serve", Log: "daemon.log"}), rec
 }
 
 func TestSnapshotReadsTheDaemon(t *testing.T) {
@@ -202,7 +202,7 @@ func TestSnapshotUsesHubPauseEvenWithInterruptedTasks(t *testing.T) {
 		reply(w, 200, client.HubStatus{Paused: false})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), "")
+	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
 	snap, err := b.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -345,16 +345,16 @@ func TestAPIErrorsKeepCodeAndStatus(t *testing.T) {
 	}
 }
 
-func TestTransportErrorShowsTheHint(t *testing.T) {
+func TestTransportErrorSaysHowToRecover(t *testing.T) {
 	dir := shortDir(t) // nothing listens here
-	b := NewClientBackend(client.New(client.SocketPath(dir)), "Run: goworker serve")
+	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{Code: "DAEMON_START_FAILED", Message: "no start", Command: "goworker serve", Log: "daemon.log"})
 	_, err := b.Snapshot(t.Context())
 	var apiErr *apiError
-	if !errors.As(err, &apiErr) || apiErr.Code != "DAEMON_UNAVAILABLE" || apiErr.status != http.StatusServiceUnavailable {
+	if !errors.As(err, &apiErr) || apiErr.Code != "DAEMON_START_FAILED" || apiErr.status != http.StatusServiceUnavailable {
 		t.Fatalf("snapshot error = %#v", err)
 	}
-	if !strings.Contains(apiErr.Message, "Run: goworker serve") {
-		t.Fatalf("message %q lacks the hint", apiErr.Message)
+	if apiErr.Command != "goworker serve" || apiErr.Log != "daemon.log" {
+		t.Fatalf("error %#v lacks the command or the log", apiErr)
 	}
 }
 
@@ -385,7 +385,7 @@ func TestConfigBackend(t *testing.T) {
 		reply(w, 200, client.Revision{ID: "next", Data: []byte(`{}`)})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), "")
+	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
 	v, err := b.Config(t.Context())
 	if err != nil || v.Revision != "rev" || string(v.Config) != `{"x":1}` {
 		t.Fatalf("view: %+v %v", v, err)
@@ -405,7 +405,7 @@ func TestConfigBackendWithoutActiveConfigAndErrors(t *testing.T) {
 		reply(w, 409, map[string]string{"code": "AUTHORITY_CONFIRMATION", "message": "authority changed in profile agent"})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), "")
+	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
 	v, err := b.Config(t.Context())
 	if err != nil || v.Revision != "" || v.Config != nil {
 		t.Fatalf("view: %+v %v", v, err)
@@ -423,7 +423,7 @@ func TestConfigBackendWithoutPublishedRevision(t *testing.T) {
 		reply(w, 404, map[string]string{"code": "NOT_FOUND", "message": "not found"})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), "")
+	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
 	v, err := b.Config(t.Context())
 	if err != nil || v.Revision != "" || v.Config != nil {
 		t.Fatalf("view: %+v %v", v, err)
@@ -436,7 +436,7 @@ func TestRequestChangesValidationAndHappyPath(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, "")
+	b := NewClientBackend(daemonClient, Outage{})
 
 	for name, tc := range map[string]struct {
 		hash     string
@@ -524,7 +524,7 @@ func TestRecoveryRecoverAndResumeForce(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, "")
+	b := NewClientBackend(daemonClient, Outage{})
 
 	info, err := b.Recovery(t.Context(), "t_1")
 	if err != nil {
@@ -653,7 +653,7 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, "")
+	b := NewClientBackend(daemonClient, Outage{})
 
 	report, err := b.Usage(t.Context(), 14)
 	if err != nil {
@@ -709,7 +709,7 @@ func TestProvidersRouteMapsQuotaState(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	h := newTestHandler(t, NewClientBackend(daemonClient, ""))
+	h := newTestHandler(t, NewClientBackend(daemonClient, Outage{}))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers", http.NoBody))
 	if w.Code != http.StatusOK {
@@ -756,7 +756,7 @@ func TestTaskDetailCarriesStepsAndResumeAt(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, "")
+	b := NewClientBackend(daemonClient, Outage{})
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()
@@ -790,7 +790,7 @@ func TestTaskEventsAndInboxRoutes(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	h := newTestHandler(t, NewClientBackend(daemonClient, ""))
+	h := newTestHandler(t, NewClientBackend(daemonClient, Outage{}))
 	tests := []struct {
 		name, path, want string
 	}{
@@ -821,7 +821,7 @@ func TestSnapshotKeepsTheDaemonsSupersededFlags(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	snap, err := NewClientBackend(daemonClient, "").Snapshot(t.Context())
+	snap, err := NewClientBackend(daemonClient, Outage{}).Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -840,7 +840,7 @@ func TestOlderTasksAsksTheDaemonForTheNextPage(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	page, err := NewClientBackend(daemonClient, "").OlderTasks(t.Context(), "t_9")
+	page, err := NewClientBackend(daemonClient, Outage{}).OlderTasks(t.Context(), "t_9")
 	if err != nil {
 		t.Fatal(err)
 	}
