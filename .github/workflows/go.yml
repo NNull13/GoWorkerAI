@@ -40,6 +40,14 @@ jobs:
       - name: Vulnerability check
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+      # The runner has no login session, so its user manager needs linger.
+      - name: Run as a systemd service
+        run: |
+          go build -o "$RUNNER_TEMP/goworker" ./cmd/goworker
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          scripts/service-smoke.sh "$RUNNER_TEMP/goworker"
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -107,7 +115,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev \
+            dbus xvfb xdotool imagemagick
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -121,8 +130,8 @@ jobs:
       - name: Test
         run: go -C desktop test ./...
 
-      - name: Build
-        run: go -C desktop build -tags production -o /dev/null .
+      - name: Build and open the window
+        run: scripts/window-smoke.sh
 
   # Builds the release archives as release.yml does, without publishing them.
   release-rehearsal:
