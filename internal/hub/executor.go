@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
@@ -1122,9 +1123,10 @@ func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Deliver
 func deliverySubject(task tasks.Task) string {
 	var inputs map[string]any
 	_ = json.Unmarshal(task.Inputs, &inputs)
-	subject := tasks.FirstLine(inputs["summary"])
+	subject := printableLine(tasks.FirstLine(inputs["summary"]))
 	if subject == "" {
-		_, subject = tasks.MainText(inputs)
+		_, text := tasks.MainText(inputs)
+		subject = printableLine(text)
 	}
 	if subject == "" {
 		subject = task.Workflow + ": task " + task.ID
@@ -1133,6 +1135,19 @@ func deliverySubject(task tasks.Task) string {
 		subject = strings.TrimSpace(string(runes[:72]))
 	}
 	return subject
+}
+
+// printableLine replaces control and bidirectional formatting characters with
+// spaces and collapses the spaces. Task text can come from an issue or a
+// trigger: escape sequences would repaint the terminals that show the commit,
+// bidi marks would reorder what they show, and Git refuses a NUL byte.
+func printableLine(text string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return ' '
+		}
+		return r
+	}, text)), " ")
 }
 
 // projectRoot returns the directory of the task's project in its own revision.
