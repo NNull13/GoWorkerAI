@@ -200,7 +200,7 @@ Script schemas support `type` (object, string, number, integer, boolean, array),
 | `root` | yes | Absolute path to the repository. |
 | `base_branch` | no | Local branch that task workspaces start from. By default they start from the branch checked out in `root` at that moment. Either way the task records the branch, and `goworker deliver` uses it by default. Part of project and workflow authority; omitting it leaves the project's authority unchanged. A change does not hold tasks that already run. |
 | `max_parallel` | no | Project reservation limit, from 1 to 64. Defaults to 1. |
-| `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. |
+| `check.argv` | for check steps | Fixed command as an argv array. The program must be an absolute path or a name on `PATH`. Run a script of the project with its interpreter, such as `["sh", "check.sh"]`. |
 | `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
 | `check.timeout` | no | Timeout for the check process group. Defaults to `10m` when a check command is configured. |
 | `check.max_parallel` | no | How many tasks of the project may run this check at once, from `1` to the project's `max_parallel`. Defaults to `1`. A check that finds every slot taken waits: the task stays `running` at the check, records `check_queued`, and neither fails nor uses a fix attempt. Cancelling the task ends the wait. The slot is held through `check.lint` and freed when the check passes or fails. Needs `check.argv`. Part of project and workflow authority; omitting it leaves the project's authority unchanged. |
@@ -929,7 +929,7 @@ Task and approval IDs in examples are illustrative.
 | `REQUIRED` | A required field or section is missing. |
 | `INVALID_VALUE` | A value is out of range or inconsistent, for example `timeout` without `argv` or an empty argument. |
 | `INVALID_ID` | An ID does not match the allowed pattern. |
-| `INVALID_PATH` | A path is not allowed: wrong manifest extension, a project root at `/`, or an `instructions_file` outside the manifest directory. |
+| `INVALID_PATH` | A path is not allowed: wrong manifest extension, a relative path as the program of a check, a project root at `/`, or an `instructions_file` outside the manifest directory. |
 | `INVALID_DURATION` | A duration cannot be parsed or is out of range. |
 | `CONFLICT` | Mutually exclusive fields, such as `instructions` and `instructions_file`. |
 | `UNSUPPORTED` | A setting the MVP does not support, such as native MCP or `container` isolation. |

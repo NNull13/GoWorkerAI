@@ -6,6 +6,7 @@ User-visible changes on `develop`.
 
 - A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own.
 - The desktop app explains in both languages five errors that it showed only as the English message of the daemon, and a task whose check failed shows the lines that report the failure before the log.
+- `goworker config validate` and `config apply` reject a relative path as the program of a check, such as `./check.sh`. They accepted it, and every task then failed at that check.
 - When a check fails and its output is long, the agent that repairs it now also gets the lines that report the failure. It used to get only the last 4 KiB, which could leave the failure out and waste every repair.
 - `goworker config apply FILE` no longer needs `--expect`: without it, it publishes over the current revision, or as the first one. `goworker init` warns when the repository has no commits, and in a terminal it prints the next steps.
 - `goworker --help` and `goworker help` explain the first steps and list every command with a short description, grouped by purpose. `goworker` alone prints the usage line, the first steps and where to find the list.

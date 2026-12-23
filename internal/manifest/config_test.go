@@ -118,6 +118,12 @@ func TestValidateRejects(t *testing.T) {
 			c.Projects["docs"] = Project{Root: "/d", Check: Command{Format: workflows.CheckFormatGoTest}}
 		}, CodeInvalidValue},
 		{"check timeout without argv", func(c *configDTO) { c.Projects["docs"] = Project{Root: "/d", Check: Command{Timeout: "1m"}} }, CodeInvalidValue},
+		{"relative check program", func(c *configDTO) {
+			c.Projects["docs"] = Project{Root: "/d", Check: Command{Argv: []string{"./check.sh"}}}
+		}, CodeInvalidPath},
+		{"relative lint program", func(c *configDTO) {
+			c.Projects["docs"] = Project{Root: "/d", Check: Command{Argv: []string{"make"}, Lint: &Command{Argv: []string{"bin/lint"}}}}
+		}, CodeInvalidPath},
 		{"empty argument", func(c *configDTO) {
 			c.Projects["docs"] = Project{Root: "/d", Check: Command{Argv: []string{"make", ""}}}
 		}, CodeInvalidValue},

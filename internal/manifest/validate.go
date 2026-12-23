@@ -205,6 +205,9 @@ func (cmd Command) validate(errs *Errors, path string) {
 	if len(cmd.Argv) > MaxArgs {
 		errs.add(CodeTooLarge, argvPath, "argv has %d entries, more than %d", len(cmd.Argv), MaxArgs)
 	}
+	if program := cmd.Argv[0]; strings.Contains(program, "/") && !filepath.IsAbs(program) {
+		errs.add(CodeInvalidPath, indexPath(argvPath, 0), "program %q must be an absolute path or a name on PATH; for a script of the project, use its interpreter, such as [\"sh\", %q]", program, program)
+	}
 	for i, arg := range cmd.Argv {
 		if arg == "" {
 			errs.add(CodeInvalidValue, indexPath(argvPath, i), "argument must not be empty")
