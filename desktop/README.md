@@ -22,6 +22,10 @@ If the daemon does not answer, the window says why in your language, and shows t
 goworker --state-dir <dir> serve
 ```
 
+## Run it
+
+From the repository root, `scripts/start.sh` checks the requirements, builds the app and the `goworker` CLI into `dist/`, and opens the window. The next sections do the same by hand.
+
 ## Run on macOS
 
 Install Go 1.27 or later and the Xcode Command Line Tools. From the repository root, run:

@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- `scripts/start.sh` builds the window and the command line from a checkout and opens the window. It says what to install if something is missing.
 - `goworker init --template coordinator` now writes a team that fits the machine: it looks for `claude` and `codex` on `PATH`, and with only one it uses that CLI for every member and turns `cross_provider` off. With none it warns on stderr. `max_slots` and `max_parallel` match the team, so `goworker config validate` prints no warning for the file.
 - The commands of an `edit_and_run` step on Claude Code can no longer read the workspaces of other tasks nor their deliveries in progress, only their own.
 - A task that ended shows its **Result** in the desktop app: what the agent said and the change it made, next to the button that delivers it. Until now the window showed the change only while an approval was open.

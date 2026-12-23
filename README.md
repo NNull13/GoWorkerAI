@@ -21,19 +21,28 @@ By default the daemon runs one task at a time, and a project has one unfinished 
 
 ## Install
 
-Status today: there is no published release, so no download exists yet, and there is no Homebrew formula. Build from source, or build the app bundle or Docker image yourself.
+Status today: there is no published release, so no download exists yet, and there is no Homebrew formula. Build it from source, on macOS or Linux (amd64 and arm64), with [Go](https://go.dev/dl/) 1.27 or later. Windows is not supported.
 
-- **From source.** `goworker` is one binary for macOS and Linux (amd64 and arm64). Windows is not supported. With Go 1.27 or later:
+- **The window and the command line.** This builds both and opens the window. It says what to install if something is missing.
 
   ```sh
   git clone --branch develop https://github.com/NNull13/GoWorkerAI.git
   cd GoWorkerAI
+  scripts/start.sh
+  ```
+
+  Run `scripts/start.sh` again to open it another day. The binaries stay in `dist/`. The daemon goes on working when you close the window.
+- **Only the command line.** From the same checkout:
+
+  ```sh
   go install ./cmd/goworker
   ```
 
+  Go puts `goworker` in `$(go env GOPATH)/bin`. If your terminal does not find it, add that directory to your `PATH`.
+
   `go install github.com/NNull13/GoWorkerAI/v2/cmd/goworker@VERSION` works without a checkout once a `v2` release is tagged. Until then it fails for any version, `@develop` included, because Go finds no release of the module.
 - **Releases.** A release workflow builds archives and `checksums.txt` for `v*` tags and creates a draft release for the maintainer to publish. After the first one is published, the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases) will have them. The binary is unsigned and not notarized, so macOS Gatekeeper quarantines a downloaded copy: run `xattr -d com.apple.quarantine goworker`.
-- **Desktop app.** Releases will not include it. Build it from source on macOS or Linux as the [desktop guide](desktop/README.md) describes. On macOS, `desktop/package-macos.sh` builds `GoWorkerAI.app` with the CLI inside. It is ad-hoc signed and not notarized; see [Application bundle](desktop/README.md#application-bundle).
+- **Desktop app.** Releases will not include it: use `scripts/start.sh`, or build it by hand as the [desktop guide](desktop/README.md) describes. On macOS, `desktop/package-macos.sh` builds `GoWorkerAI.app` with the CLI inside. It is ad-hoc signed and not notarized; see [Application bundle](desktop/README.md#application-bundle).
 - **Docker (Linux).** No image is published. Build it with `docker build -t goworker:local .`; see [Docker](docs/DOCKER.md). The image has the `fake` agent only.
 - **Kubernetes (experimental).** One daemon as a single-replica StatefulSet; see [Kubernetes](docs/KUBERNETES.md).
 
@@ -45,7 +54,7 @@ You need a Git repository with at least one commit. The daemon gives each task i
 
 ### With the desktop app
 
-1. Install `goworker` and build the app (see above). Put `goworker` on your `PATH` or beside the app, and open the app.
+1. Run `scripts/start.sh` (see [Install](#install)).
 2. On first run, choose your repository folder. The app detects its test command.
 3. Confirm the proposed team, which uses the agent CLIs that are ready, and click **Start**.
 4. In **New task**, describe the work and submit it.
