@@ -301,9 +301,11 @@ func TestLoginPath(t *testing.T) {
 		{"shell hangs", `sleep 600`, 50 * time.Millisecond, ""},
 		{"no shell", "", time.Minute, ""},
 	}
+	// The cases run one after the other: a fake shell written while a parallel
+	// case forks can still be open for writing in that child, and executing it
+	// then fails with "text file busy".
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			shell := ""
 			if tt.shell != "" {
 				shell = filepath.Join(t.TempDir(), "shell")

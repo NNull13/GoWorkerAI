@@ -62,6 +62,10 @@ func TestFeedResumesAfterDaemonRestart(t *testing.T) {
 	if err != nil || first.Next != 2 || len(first.Events) != 2 {
 		t.Fatalf("first page = %+v, %v", first, err)
 	}
+	// Stop accepting first: a feed that reconnects between closing the
+	// connections and closing the listener would wait out a long poll on the
+	// old server, past the deadline.
+	_ = original.Listener.Close()
 	original.CloseClientConnections()
 	original.Close()
 	if _, err := feed.read(ctx, 2); err == nil {
