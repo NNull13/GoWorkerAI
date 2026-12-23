@@ -23,8 +23,9 @@ type Trigger struct {
 	Repository string
 	Label      string
 	// Branch configures a git trigger.
-	Branch string
-	Limits TriggerLimits
+	Branch     string
+	Conditions triggers.Conditions
+	Limits     TriggerLimits
 }
 
 // TriggerLimits caps admissions per trigger. Zero leaves a limit unset.
@@ -39,6 +40,7 @@ func (t Trigger) widens(prior Trigger) bool {
 		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch ||
 		prior.Timezone != t.Timezone || !maps.Equal(prior.Inputs, t.Inputs) ||
 		catchUpRank(t.CatchUp) > catchUpRank(prior.CatchUp) ||
+		len(prior.Conditions.Rules) > 0 && !prior.Conditions.Equal(t.Conditions) ||
 		limitRaised(prior.Limits.MaxPerHour, t.Limits.MaxPerHour) ||
 		limitRaised(prior.Limits.MaxPerDay, t.Limits.MaxPerDay) ||
 		limitRaised(prior.Limits.MaxOpen, t.Limits.MaxOpen)

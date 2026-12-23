@@ -321,7 +321,9 @@
       github: () => ({ repository: form.repository.trim(), label: form.label.trim() }),
     }[form.source]();
     const inputs = Object.fromEntries(Object.entries(form.inputs).filter(([, text]) => text.trim()));
-    return { source: form.source, project: form.project, ...own, target: { workflow: form.workflow, inputs }, limits };
+    const rules = (form.rules ?? []).map(({ field, is, value }) => ({ field, is, value: value.trim() })).filter(({ value }) => value);
+    const conditions = rules.length ? { conditions: { match: form.match === "any" ? "any" : "all", rules } } : {};
+    return { source: form.source, project: form.project, ...own, ...conditions, target: { workflow: form.workflow, inputs }, limits };
   }
 
   // withTrigger is the configuration with a trigger added or changed, or removed when it is null.
@@ -1960,6 +1962,7 @@
     "catch_up: skip": "autonomy.skip.catch_up",
     "catch_up: once": "autonomy.skip.catch_up",
     "schedule changed": "autonomy.skip.schedule_changed",
+    conditions: "autonomy.skip.conditions",
   };
 
   function budgetLevel(level) {

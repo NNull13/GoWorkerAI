@@ -10,6 +10,11 @@ const triggerValues = {
   github: ["title", "body", "author", "number", "url"],
 };
 
+// What the conditions of each source can look at, and how. A schedule has nothing to look at.
+const ruleFields = { schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"] };
+const ruleTests = ["contains", "not_contains", "equals", "not_equals", "starts_with", "not_starts_with", "ends_with", "not_ends_with"];
+const maxRules = 10;
+
 // triggerForm is the open form: its workflow, the ID of the trigger it edits, and its inputs.
 let triggerForm = null;
 
@@ -17,7 +22,8 @@ function openTriggerDialog(workflow, id, opener) {
   const trigger = id ? currentConfig.triggers[id] : null;
   const definition = currentConfig?.workflows?.[workflow];
   if (!definition) return;
-  triggerForm = { workflow, id, trigger, definition, opener, source: trigger?.source ?? "schedule", fields: [], textField: null };
+  triggerForm = { workflow, id, trigger, definition, opener, source: trigger?.source ?? "schedule", fields: [], textField: null,
+    match: trigger?.conditions?.match ?? "all", rules: (trigger?.conditions?.rules ?? []).map((rule) => ({ ...rule })) };
   $("trigger-title").textContent = t(id ? "triggers.title_edit" : "triggers.title_new", { workflow });
 
   const choice = GoWorkerLogic.readCron(trigger?.cron ?? "0 9 * * *");
@@ -104,7 +110,51 @@ function setTriggerSource(source) {
     button.onclick = () => insertTriggerValue(value);
     return button;
   }));
+  const fields = ruleFields[source];
+  $("trigger-conditions").hidden = !fields.length;
+  for (const rule of triggerForm.rules) if (fields.length && !fields.includes(rule.field)) rule.field = fields[0];
+  renderTriggerRules();
   syncTriggerRepeat();
+}
+
+function renderTriggerRules() {
+  const { rules, source, match } = triggerForm;
+  $("trigger-match").hidden = rules.length < 2;
+  for (const button of $("trigger-match").children) button.setAttribute("aria-pressed", String(button.dataset.match === match));
+  $("trigger-add-rule").hidden = rules.length >= maxRules;
+  $("trigger-rules").replaceChildren(...rules.map((rule, index) => {
+    const row = element("div", "trigger-rule");
+    const field = element("select");
+    field.append(...ruleFields[source].map((name) => option(name, t(`triggers.value.${name}`))));
+    const test = element("select");
+    test.append(...ruleTests.map((name) => option(name, t(`triggers.rule.${name}`))));
+    const value = element("input");
+    value.required = true;
+    value.maxLength = 512;
+    value.placeholder = t(`triggers.rule.example.${rule.field === "files" ? "files" : rule.field === "author" ? "author" : "text"}`);
+    for (const [control, key, name] of [[field, "field", "triggers.rule.field"], [test, "is", "triggers.rule.test"], [value, "value", "triggers.rule.value"]]) {
+      control.value = rule[key];
+      control.setAttribute("aria-label", t(name, { number: index + 1 }));
+      control.oninput = () => { rule[key] = control.value; };
+    }
+    field.onchange = renderTriggerRules;
+    const remove = element("button", "icon-close", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", t("triggers.rule.remove", { number: index + 1 }));
+    remove.onclick = () => {
+      rules.splice(index, 1);
+      renderTriggerRules();
+      $("trigger-add-rule").focus();
+    };
+    row.append(field, test, value, remove);
+    return row;
+  }));
+}
+
+function addTriggerRule() {
+  triggerForm.rules.push({ field: ruleFields[triggerForm.source][0], is: "contains", value: "" });
+  renderTriggerRules();
+  $("trigger-rules").lastElementChild.querySelector("input").focus();
 }
 
 function insertTriggerValue(value) {
@@ -138,6 +188,7 @@ function readTriggerForm() {
     repeat: value("repeat"), weekday: value("weekday"), day: value("day"), time: value("time"), cron: value("cron"),
     timezone: value("timezone"), catchUp: value("catch-up"),
     branch: value("branch"), repository: value("repository"), label: value("label"),
+    match: triggerForm.match, rules: ruleFields[triggerForm.source].length ? triggerForm.rules : [],
     maxOpen: value("max-open"), maxPerDay: value("max-day"),
     inputs: Object.fromEntries(triggerForm.fields.map(({ name, control }) => [name, control.value])),
   };
@@ -149,8 +200,8 @@ async function submitTriggerForm(event) {
   const missing = missingTriggerField();
   if (missing) {
     const field = missing.closest(".form-field");
-    const title = field.querySelector(".field-head > :first-child") ?? field.querySelector("span");
-    $("trigger-error").textContent = t("submit.field_required", { name: title.textContent });
+    const title = missing.getAttribute("aria-label") ?? (field.querySelector(".field-head > :first-child") ?? field.querySelector("span")).textContent;
+    $("trigger-error").textContent = t("submit.field_required", { name: title });
     missing.focus();
     return;
   }
@@ -212,8 +263,16 @@ function triggerErrorText(error) {
 
 function initTriggerForm() {
   for (const button of $("trigger-sources").children) button.addEventListener("click", () => setTriggerSource(button.dataset.source));
+  for (const button of $("trigger-match").children) {
+    button.addEventListener("click", () => {
+      triggerForm.match = button.dataset.match;
+      renderTriggerRules();
+    });
+  }
+  $("trigger-add-rule").addEventListener("click", addTriggerRule);
   $("trigger-repeat").addEventListener("change", syncTriggerRepeat);
   $("trigger-form").addEventListener("submit", submitTriggerForm);
+  $("trigger-form").addEventListener("input", () => { $("trigger-error").textContent = ""; });
   $("trigger-remove").addEventListener("click", removeTrigger);
   $("trigger-remove").addEventListener("blur", disarmTriggerRemoval);
   $("trigger-close").addEventListener("click", () => $("trigger-dialog").close());

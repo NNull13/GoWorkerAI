@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ type triggerDTO struct {
 	Cron       string                  `json:"cron,omitempty" yaml:"cron,omitempty"`
 	Timezone   string                  `json:"timezone,omitempty" yaml:"timezone,omitempty"`
 	CatchUp    string                  `json:"catch_up,omitempty" yaml:"catch_up,omitempty"`
+	Conditions triggers.Conditions     `json:"conditions,omitzero" yaml:"conditions,omitempty"`
 	Target     triggerTarget           `json:"target" yaml:"target"`
 	Limits     workflows.TriggerLimits `json:"limits,omitzero" yaml:"limits,omitempty"`
 	Sample     map[string]any          `json:"sample,omitempty" yaml:"sample,omitempty"`
@@ -43,6 +45,7 @@ func (t triggerDTO) normalized() triggerDTO {
 	}
 	t.Target.Inputs = maps.Clone(t.Target.Inputs)
 	t.Sample = maps.Clone(t.Sample)
+	t.Conditions.Rules = slices.Clone(t.Conditions.Rules)
 	return t
 }
 
@@ -68,13 +71,16 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 	result := workflows.Trigger{
 		Source: t.Source, Project: t.Project, Workflow: t.Target.Workflow,
 		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp, Repository: t.Repository, Label: t.Label, Branch: t.Branch,
-		Inputs: maps.Clone(t.Target.Inputs), Limits: t.Limits,
+		Conditions: t.Conditions, Inputs: maps.Clone(t.Target.Inputs), Limits: t.Limits,
 	}
 	if t.Limits.MaxPerHour < 0 || t.Limits.MaxPerDay < 0 || t.Limits.MaxOpen < 0 {
 		return workflows.Trigger{}, errors.New("limits must be nonnegative")
 	}
 	if t.Branch != "" && t.Source != triggers.GitSource {
 		return result, errors.New("branch is only supported for git triggers")
+	}
+	if err := t.Conditions.Validate(t.Source); err != nil {
+		return result, err
 	}
 	var sample map[string]any
 	switch t.Source {
@@ -115,7 +121,7 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 		if !validBranch(t.Branch) {
 			return result, errors.New("branch must name a local branch of the project")
 		}
-		result.Git = triggers.NewGit(t.Project, t.Branch)
+		result.Git = triggers.NewGit(t.Project, t.Branch).WithConditions(t.Conditions)
 		sample = result.Git.Fields()
 	case triggers.FireSource:
 		if t.Repository != "" || t.Label != "" {

@@ -300,8 +300,9 @@ context.CSS = {escape: String};
 vm.runInContext('let currentConfig = null;', context);
 load(context, process.argv[1]);
 const text = (name, required) => ({name, schema: {type: "string", required}, control: {tagName: "TEXTAREA", value: ""}});
-context.form = {fields: [text("issue", true), text("summary", false)], source: "schedule", textField: null};
+context.form = {rules: [], match: "all", fields: [text("issue", true), text("summary", false)], source: "schedule", textField: null};
 $("trigger-sources").children = [];
+$("trigger-match").children = [];
 $("trigger-form").querySelectorAll = () => [];
 run('triggerForm = form; syncTriggerRepeat = () => {}; element = () => ({});');
 const values = () => context.form.fields.map(({control}) => control.value);
@@ -313,6 +314,11 @@ assert.deepEqual(values(), ["triggers.default.github", "{{.title}}"], "a propose
 context.form.fields[0].control.value = "Mine";
 run('setTriggerSource("git")');
 assert.deepEqual(values(), ["Mine", "{{.title}}"], "what the person wrote stays");
+// A condition on what the other source does not have moves to its first field.
+context.form.rules.push({field: "files", is: "contains", value: "docs/"});
+run('renderTriggerRules = () => {}; setTriggerSource("github")');
+assert.equal(context.form.rules[0].field, "title");
+run('setTriggerSource("git")');
 run('setTriggerSource("schedule")');
 assert.deepEqual(values(), ["Mine", ""], "a schedule proposes nothing");
 

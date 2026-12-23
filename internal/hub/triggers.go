@@ -302,6 +302,11 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 			return h.failTriggerPoll(ctx, state, now, triggerEvent(id, "", tasks.TriggerError, triggerDiagnostic("source polling failed", err)))
 		}
 		item = result.Item
+		if item.Key != "" && !t.Conditions.Met(item.Fields) {
+			// Nothing to retry: the next poll goes on from the item.
+			state.Cursor, state.LastError, state.Failures = item.Key, "", 0
+			return h.db.SaveTrigger(ctx, &state, triggerEvent(id, item.Key, tasks.TriggerSkipped, "conditions"))
+		}
 		var events []storage.TriggerEvent
 		if result.Skipped != "" {
 			events = append(events, triggerEvent(id, result.Skipped, tasks.TriggerSkipped, "catch_up: "+t.CatchUp))
@@ -359,7 +364,7 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 // configured reader when one is set.
 func (h *Hub) triggerSource(cat workflows.Catalog, t workflows.Trigger) triggers.Source {
 	if t.Git != nil {
-		return t.Git.WithLog(h.commitLog(cat.Projects[t.Project].Root, t.Branch))
+		return t.Git.WithLog(h.commitLog(cat.Projects[t.Project].Root, t.Branch, t.Git.ReadsFiles()))
 	}
 	if t.GitHub != nil {
 		if h.githubAPI != nil {
@@ -372,19 +377,19 @@ func (h *Hub) triggerSource(cat workflows.Catalog, t workflows.Trigger) triggers
 
 // commitReader reads the commits that reach a branch.
 type commitReader interface {
-	NewCommits(ctx context.Context, project, branch, after, until string) (end string, commits []triggers.Commit, err error)
+	NewCommits(ctx context.Context, project, branch, after, until string, files bool) (end string, commits []triggers.Commit, err error)
 }
 
 // commitLog reads a branch of the project at root. It leaves out what the hub
 // delivered there for a task that a trigger started: otherwise a trigger on the
 // branch that receives its own work would start tasks without end.
-func (h *Hub) commitLog(root, branch string) triggers.CommitLog {
+func (h *Hub) commitLog(root, branch string, files bool) triggers.CommitLog {
 	return func(ctx context.Context, after, until string) (string, []triggers.Commit, error) {
 		git, ok := h.ws.(commitReader)
 		if !ok {
 			return "", nil, errors.New("workspace does not support git triggers")
 		}
-		end, commits, err := git.NewCommits(ctx, root, branch, after, until)
+		end, commits, err := git.NewCommits(ctx, root, branch, after, until, files)
 		if err != nil || len(commits) == 0 {
 			return end, nil, err
 		}

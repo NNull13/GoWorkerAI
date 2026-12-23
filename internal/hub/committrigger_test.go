@@ -2,6 +2,8 @@ package hub
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -83,6 +85,58 @@ func TestCommitTriggerStartsOneTaskPerArrival(t *testing.T) {
 	f.want(f.nextPoll(), "1 on develop: another (test)", "2 on develop: third (test)")
 }
 
+func withConditions(definition, conditions string) string {
+	return strings.Replace(definition, `"target"`, `"conditions":`+conditions+`,"target"`, 1)
+}
+
+func (f *commitFixture) commitFile(name, title string) {
+	f.t.Helper()
+	path := filepath.Join(f.repo, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(title), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+	failureGit(f.t, f.repo, "add", "--all")
+	f.commit(title)
+}
+
+func TestCommitTriggerStartsOnlyWhenItsConditionsAreMet(t *testing.T) {
+	f := newCommitFixture(t, withConditions(commitTrigger, `{"rules":[{"field":"title","is":"starts_with","value":"release"}]}`))
+	f.nextPoll()
+	f.commit("fix")
+	f.want(f.nextPoll())
+	events, err := f.db.TriggerEvents(t.Context(), "intake", 1)
+	if err != nil || len(events) != 1 || events[0].Kind != tasks.TriggerSkipped || !strings.Contains(string(events[0].Data), `"conditions"`) {
+		t.Fatalf("events = %+v, %v", events, err)
+	}
+
+	// The task speaks of the commit that met them, though a newer one came with it.
+	f.commit("Release 2")
+	f.commit("typo")
+	f.want(f.nextPoll(), "2 on develop: Release 2 (test)")
+	f.want(f.nextPoll(), "2 on develop: Release 2 (test)")
+}
+
+func TestCommitTriggerReadsTheFilesOfACommit(t *testing.T) {
+	f := newCommitFixture(t, withConditions(commitTrigger, `{"rules":[{"field":"files","is":"starts_with","value":"docs/"}]}`))
+	f.nextPoll()
+	f.commitFile("main.go", "code")
+	f.want(f.nextPoll())
+	f.commitFile("docs/guía de uso.md", "guide")
+	f.commitFile("other.go", "more code")
+	f.commit("empty")
+	f.want(f.nextPoll(), "3 on develop: guide (test)")
+
+	// A merge brings the files of its branch.
+	failureGit(t, f.repo, "checkout", "-q", "-b", "side")
+	f.commitFile("docs/b.md", "side")
+	failureGit(t, f.repo, "checkout", "-q", "develop")
+	failureGit(t, f.repo, "merge", "-q", "--no-ff", "-m", "merged", "side")
+	f.want(f.nextPoll(), "1 on develop: merged (test)", "3 on develop: guide (test)")
+}
+
 func TestCommitTriggerLeavesOutTheWorkOfTriggers(t *testing.T) {
 	f := newCommitFixture(t, commitTrigger)
 	f.nextPoll()
@@ -158,6 +212,8 @@ func TestCommitTriggerConfigurationErrors(t *testing.T) {
 		"no branch":        {strings.Replace(commitTrigger, `"branch":"develop",`, "", 1), "branch must name"},
 		"bad branch":       {strings.Replace(commitTrigger, "develop", "a..b", 1), "branch must name"},
 		"cron":             {strings.Replace(commitTrigger, `"branch"`, `"cron":"* * * * *","branch"`, 1), "take only a branch"},
+		"files template":   {strings.Replace(commitTrigger, "{{.count}}", "{{.files}}", 1), "files"},
+		"condition":        {withConditions(commitTrigger, `{"rules":[{"field":"nope","is":"contains","value":"x"}]}`), "field must be one of"},
 		"unknown field":    {strings.Replace(commitTrigger, "{{.count}}", "{{.nope}}", 1), "nope"},
 		"branch of a cron": {strings.Replace(minuteTrigger, `"cron"`, `"branch":"develop","cron"`, 1), "only supported for git"},
 	} {

@@ -2055,6 +2055,10 @@ assert.deepEqual(logic.buildTrigger({...form, source: "schedule"}),
   {source: "schedule", project: "app", cron: "0 9 * * *", timezone: "UTC", catch_up: "once", target: {workflow: "fix", inputs: {issue: "{{.title}}"}}, limits: {max_open: 1}});
 assert.deepEqual(logic.buildTrigger({...form, source: "github", repository: "octo/widgets", label: "go"}).label, "go");
 
+assert.deepEqual(logic.buildTrigger({...form, match: "any", rules: [{field: "title", is: "contains", value: " release "}, {field: "title", is: "equals", value: " "}]}).conditions,
+  {match: "any", rules: [{field: "title", is: "contains", value: "release"}]}, "an empty condition is left out");
+assert.equal("conditions" in logic.buildTrigger(form), false);
+
 const config = {projects: {app: {}}, triggers: {old: {source: "fire"}}};
 const added = logic.withTrigger(config, "new", {source: "git"});
 assert.deepEqual(Object.keys(added.triggers), ["old", "new"]);

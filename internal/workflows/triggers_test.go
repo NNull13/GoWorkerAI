@@ -3,12 +3,15 @@ package workflows
 import (
 	"slices"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
 )
 
 func TestTriggerAuthorityChanges(t *testing.T) {
 	prior := Trigger{Source: "schedule", Project: "repo", Workflow: "review",
 		Cron: "0 9 * * *", Timezone: "UTC", CatchUp: "once",
-		Inputs: map[string]string{"brief": "{{.slot}}"}, Limits: TriggerLimits{MaxOpen: 3}}
+		Inputs: map[string]string{"brief": "{{.slot}}"}, Limits: TriggerLimits{MaxOpen: 3},
+		Conditions: triggers.Conditions{Rules: []triggers.Rule{{Field: "title", Is: "contains", Value: "release"}}}}
 	with := func(trigger Trigger) Catalog {
 		return Catalog{Triggers: map[string]Trigger{"review": trigger}}
 	}
@@ -27,6 +30,9 @@ func TestTriggerAuthorityChanges(t *testing.T) {
 		{"unlimited", func(t *Trigger) { t.Limits.MaxOpen = 0 }, true},
 		{"raise limit", func(t *Trigger) { t.Limits.MaxOpen++ }, true},
 		{"lower limit", func(t *Trigger) { t.Limits.MaxOpen-- }, false},
+		{"same conditions", func(t *Trigger) { t.Conditions.Rules = slices.Clone(t.Conditions.Rules) }, false},
+		{"other conditions", func(t *Trigger) { t.Conditions.Match = triggers.MatchAny }, true},
+		{"no conditions", func(t *Trigger) { t.Conditions = triggers.Conditions{} }, true},
 		{"set limit", func(t *Trigger) { t.Limits.MaxPerHour = 2 }, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

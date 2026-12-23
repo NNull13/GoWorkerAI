@@ -711,6 +711,16 @@
                 <small class="field-hint" data-i18n="triggers.field.label_hint">Putting this label on an open issue starts one task. Only people who can write to the repository count.</small>
               </div>
             </div>
+            <div id="trigger-conditions" class="form-field">
+              <span data-i18n="triggers.conditions">Only if</span>
+              <div id="trigger-match" class="segmented" role="group" data-i18n-aria-label="triggers.conditions">
+                <button type="button" data-match="all" data-i18n="triggers.match.all">All are met</button>
+                <button type="button" data-match="any" data-i18n="triggers.match.any">Any is met</button>
+              </div>
+              <div id="trigger-rules" class="trigger-rules"></div>
+              <button type="button" id="trigger-add-rule" class="action-button" data-i18n="triggers.add_rule">+ Condition</button>
+              <small class="field-hint" data-i18n="triggers.conditions_hint">Checked on this computer without calling an agent, so what does not meet them spends nothing. Upper and lower case are the same. Without conditions, everything starts a task.</small>
+            </div>
             <label class="form-field"><span data-i18n="submit.project">Project</span><select id="trigger-project"></select></label>
             <div id="trigger-inputs" class="submit-fields"></div>
             <div id="trigger-values" class="trigger-values"></div>

@@ -21,6 +21,8 @@ const (
 // Commit is a commit that reached the branch of a git trigger.
 type Commit struct {
 	Hash, Title, Message, Author string
+	// Files are the paths it changes, read only for conditions that need them.
+	Files []string
 }
 
 // CommitLog returns the commits that reached the branch after the commit after,
@@ -32,6 +34,7 @@ type CommitLog func(ctx context.Context, after, until string) (end string, commi
 // together make one item, named by the newest.
 type Git struct {
 	project, branch string
+	conditions      Conditions
 	log             CommitLog
 }
 
@@ -54,10 +57,23 @@ func (g *Git) WithLog(log CommitLog) *Git {
 	return &copied
 }
 
+// WithConditions returns a copy whose items describe the newest commit that
+// meets the conditions, if any does.
+func (g *Git) WithConditions(c Conditions) *Git {
+	copied := *g
+	copied.conditions = c
+	return &copied
+}
+
+// ReadsFiles reports whether the conditions need the files of each commit.
+func (g *Git) ReadsFiles() bool { return g.conditions.reads(filesField) }
+
 // Fields returns representative values for validating input templates.
 func (g *Git) Fields() map[string]any {
 	hash := strings.Repeat("0", commitKeyLen)
-	return g.item(hash, []Commit{{Hash: hash, Title: "Example title", Message: "Example title", Author: "Author"}}).Fields
+	fields := g.item(hash, []Commit{{Hash: hash, Title: "Example title", Message: "Example title", Author: "Author"}}).Fields
+	delete(fields, filesField)
+	return fields
 }
 
 // Poll reports the commits after cursor, the last commit handled. The first
@@ -90,11 +106,22 @@ func (g *Git) Resolve(ctx context.Context, key, cursor string) (Item, error) {
 
 func (g *Git) item(previous string, commits []Commit) Item {
 	newest := commits[0]
-	return Item{Key: commitKey(newest.Hash), Fields: map[string]any{
-		"branch": g.branch, "commit": newest.Hash, "previous": previous, "count": len(commits),
-		"title": Trunc(maxCommitTitle, newest.Title), "message": Trunc(maxCommitMessage, newest.Message),
-		"author": Trunc(maxCommitAuthor, newest.Author),
-	}}
+	fields := newest.fields()
+	for _, c := range commits {
+		if candidate := c.fields(); g.conditions.Met(candidate) {
+			fields = candidate
+			break
+		}
+	}
+	fields["branch"], fields["commit"], fields["previous"], fields["count"] = g.branch, newest.Hash, previous, len(commits)
+	return Item{Key: commitKey(newest.Hash), Fields: fields}
+}
+
+func (c Commit) fields() map[string]any {
+	return map[string]any{
+		"title": Trunc(maxCommitTitle, c.Title), "message": Trunc(maxCommitMessage, c.Message),
+		"author": Trunc(maxCommitAuthor, c.Author), filesField: c.Files,
+	}
 }
 
 func commitKey(hash string) string { return hash[:min(len(hash), commitKeyLen)] }

@@ -57,7 +57,8 @@ function triggerStateText(trigger) {
   if (trigger.next_at) return t("triggers.state.next_at", { time: formatDate(trigger.next_at) });
   const last = GoWorkerLogic.triggerLastEvent(trigger);
   if (last?.at && has(`triggers.event.${last.kind}`)) {
-    return t("triggers.state.last", { event: t(`triggers.event.${last.kind}`), time: formatDate(last.at) });
+    const unmet = last.kind === "trigger_skipped" && last.data?.reason === "conditions";
+    return t("triggers.state.last", { event: t(unmet ? "autonomy.skip.conditions" : `triggers.event.${last.kind}`), time: formatDate(last.at) });
   }
   return t("triggers.state.ready");
 }
@@ -106,7 +107,8 @@ function workflowTriggersNode(workflow) {
     const glyph = element("span", "task-origin-glyph", originGlyphs.trigger);
     glyph.setAttribute("aria-hidden", "true");
     head.append(glyph, text);
-    const state = element("span", "workflow-start-state", triggerStateText(trigger));
+    const rules = config?.conditions?.rules?.length ?? 0;
+    const state = element("span", "workflow-start-state", [rules && tn("triggers.rules", { count: rules }), triggerStateText(trigger)].filter(Boolean).join(" · "));
     const actions = element("span", "workflow-start-actions");
     const toggle = element("button", "action-button", t(trigger.paused ? "triggers.resume" : "triggers.pause"));
     toggle.type = "button";
