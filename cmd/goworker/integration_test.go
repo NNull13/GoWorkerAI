@@ -312,9 +312,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				finished.Delivery.Commit != strings.TrimSpace(string(runGit("rev-parse", branch))) {
 				t.Fatalf("successful task delivery = %+v", finished.Delivery)
 			}
-			if _, err := os.Stat(workspace); !os.IsNotExist(err) {
-				t.Fatalf("delivered workspace still exists: %v", err)
-			}
+			awaitRemoval(t, workspace)
 			var subject tasks.Subject[workflows.StepEvidence]
 			if err := json.Unmarshal(approval.Subject, &subject); err != nil {
 				t.Fatal(err)
@@ -687,6 +685,19 @@ func (d *daemonTestClient) submit(t *testing.T, key, issue string) client.Task {
 		t.Fatal("submission returned an empty task ID")
 	}
 	return task
+}
+
+// awaitRemoval waits for path to go: a workspace goes right after its task ends.
+func awaitRemoval(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still there", path)
+		}
+	}
 }
 
 func (d *daemonTestClient) awaitTask(t *testing.T, id string, status client.TaskStatus) client.Task {

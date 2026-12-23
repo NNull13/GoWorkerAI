@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -100,9 +99,7 @@ func TestUpgradeFinishesLinkedWorktrees(t *testing.T) {
 	if done.Delivery == nil || recoveryGit(t, root, "show", done.Delivery.Branch+":result") != "new" {
 		t.Fatalf("delivery = %+v", done.Delivery)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("workspace remains: %v", err)
-	}
+	waitForNoFile(t, path)
 	if got := recoveryGit(t, root, "worktree", "list", "--porcelain"); strings.Count(got, "worktree ") != 1 {
 		t.Errorf("worktree remains registered:\n%s", got)
 	}

@@ -107,8 +107,8 @@ func (h *Hub) wakeCoordinator(ctx context.Context, w storage.WaitingTask, now ti
 	}
 }
 
-// endWaiting delivers and removes a waiting coordinator's workspace like a
-// finished attempt, then ends the task.
+// endWaiting delivers a waiting coordinator's workspace like a finished
+// attempt, ends the task and removes the workspace.
 func (h *Hub) endWaiting(ctx context.Context, task tasks.Task, cfg workflows.Catalog, status tasks.Status, cause error) error {
 	root := cfg.Projects[task.Project].Root
 	status, reason, delivery, hold := h.settle(task, root, status, cause)
@@ -119,6 +119,7 @@ func (h *Hub) endWaiting(ctx context.Context, task tasks.Task, cfg workflows.Cat
 		h.pending.end(task.ID)
 		return err
 	}
+	h.dropWorkspace(task.ID, root, status)
 	h.notify.signal()
 	h.autoDeliver(ctx, task.ID)
 	return nil

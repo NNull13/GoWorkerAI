@@ -247,14 +247,13 @@ func TestDeliverySubject(t *testing.T) {
 	}
 }
 
-type failingRemoveWorkspace struct {
-	workspaces.Workspace
-	err error
+type failingDeliverWorkspace struct{ workspaces.Workspace }
+
+func (failingDeliverWorkspace) Base(context.Context, string, string, string) (string, error) {
+	return "", errors.New("name already taken")
 }
 
-func (w failingRemoveWorkspace) Remove(context.Context, string, string) error { return w.err }
-
-// TestCompleteHoldsByCause checks that a cleanup failure of one task holds
+// TestCompleteHoldsByCause checks that a failed delivery of one task holds
 // only its project, while an unverified process termination pauses all.
 func TestCompleteHoldsByCause(t *testing.T) {
 	t.Parallel()
@@ -262,10 +261,9 @@ func TestCompleteHoldsByCause(t *testing.T) {
 		name       string
 		status     tasks.Status
 		cause      error
-		removeErr  error
 		wantPaused bool
 	}{
-		{name: "failed workspace cleanup", status: tasks.Cancelled, removeErr: errors.New("name already taken")},
+		{name: "failed delivery", status: tasks.Succeeded},
 		{name: "unverified process termination", status: tasks.Interrupted, cause: fmt.Errorf("kill: %w", agents.ErrUncertain), wantPaused: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -292,7 +290,7 @@ func TestCompleteHoldsByCause(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h := New(Deps{Store: db, Workspace: failingRemoveWorkspace{err: tt.removeErr}, StateDir: t.TempDir()})
+			h := New(Deps{Store: db, Workspace: failingDeliverWorkspace{}, StateDir: t.TempDir()})
 			h.complete(task, "project", tt.status, tt.cause)
 			if got, err := db.Get(ctx, task.ID); err != nil || got.Status != tasks.Interrupted {
 				t.Fatalf("completed task = %+v, %v", got, err)
@@ -363,7 +361,7 @@ func TestCompleteRetriesUntilTheOutcomeIsStored(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := &fullStore{Store: db, full: tt.full, tried: make(chan struct{}, tt.tries)}
-			h := New(Deps{Store: store, Workspace: failingRemoveWorkspace{}, StateDir: t.TempDir()})
+			h := New(Deps{Store: store, Workspace: stubWorkspace{}, StateDir: t.TempDir()})
 			h.maintenanceEvery = testMaintenanceEvery
 			if tt.stop {
 				h.maintenanceEvery = time.Hour

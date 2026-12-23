@@ -49,6 +49,11 @@ func (h *Hub) run(ctx context.Context, task tasks.Task) {
 	output := &attemptOutput{hub: h, task: task}
 	output.resume = parseSessionRef(task.SessionID)
 	status, err := h.execute(ctx, task, cfg, project, workflow, workspace, output)
+	if status == tasks.Failed && ctx.Err() != nil {
+		// A stop kills what the step ran, such as git, and the error need not
+		// name the cancellation. The step goes on when a daemon starts.
+		status, err = tasks.Cancelled, fmt.Errorf("%w: %w", ctx.Err(), err)
+	}
 	switch status {
 	case tasks.AwaitingApproval, tasks.Waiting:
 		h.recordPendingUsage(task, &output.attemptLedger)
@@ -100,6 +105,9 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	evidence, approved, revision, err := h.restore(ctx, task.ID, workflow)
 	if err != nil {
 		return executionFailure(err), err
+	}
+	if branch != "" && (task.Step > 0 || revision != nil) {
+		return tasks.Failed, errWorkspaceGone
 	}
 	if approved != nil {
 		if !h.checkSnapshot(ctx, project.Root, workspace, artifacts, base, approved.Snapshot) || approved.Policy != policy {
@@ -920,6 +928,8 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 				revision = nil
 			}
 		case tasks.ApprovalApproved:
+			// The stop cut the approval, not the step that follows it.
+			evidence.cut = false
 			var data struct {
 				ID string `json:"approval_id"`
 			}
@@ -973,6 +983,7 @@ func (h *Hub) restore(ctx context.Context, id string, workflow workflows.Workflo
 				approved = nil
 			}
 		case tasks.ApprovalChangesRequested:
+			evidence.cut = false
 			var data struct {
 				ID string `json:"approval_id"`
 			}
@@ -1075,18 +1086,37 @@ func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cau
 	if status == tasks.Succeeded {
 		delivery = h.holdDelivery(task, project, delivery)
 	}
-	h.untilStored(task.ID, func(ctx context.Context) error {
+	stored := h.untilStored(task.ID, func(ctx context.Context) error {
 		if status == tasks.Interrupted {
 			return h.db.Interrupt(ctx, task.ID, task.AttemptID, reason, delivery, hold, usage...)
 		}
 		return h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...)
 	})
+	if stored {
+		h.dropWorkspace(task.ID, project, status)
+	}
+}
+
+// errWorkspaceGone fails a task whose workspace had to be created again after
+// some of its steps: the next ones would run without the work of those.
+var errWorkspaceGone = errors.New("the workspace of the task is gone, and with it the work of its earlier steps; submit the task again")
+
+// dropWorkspace removes the workspace of a task whose end is stored, unless it
+// was interrupted. Before that, a daemon killed halfway would go on without the
+// work. cleanupTerminal retries a removal that fails.
+func (h *Hub) dropWorkspace(id, project string, status tasks.Status) {
+	if status == tasks.Interrupted || project == "" {
+		return
+	}
+	if err := h.removeWorkspace(context.Background(), project, filepath.Join(h.stateDir, "workspaces", id)); err != nil {
+		log.Printf("remove the workspace of task %s, will retry: %v", id, err)
+	}
 }
 
 // untilStored calls write until it stores the end of an attempt, finds that
-// the task moved on, or the hub stops. An outcome that is lost, as on a full
+// the task moved on, or the hub stops, and reports whether it was stored. An outcome that is lost, as on a full
 // disk, would leave the task running and its slot taken until a restart.
-func (h *Hub) untilStored(id string, write func(context.Context) error) {
+func (h *Hub) untilStored(id string, write func(context.Context) error) bool {
 	for retried := false; ; retried = true {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		err := write(ctx)
@@ -1094,27 +1124,26 @@ func (h *Hub) untilStored(id string, write func(context.Context) error) {
 		switch {
 		case err == nil && retried:
 			log.Printf("finish task %s: stored after retrying", id)
-			return
+			return true
 		case err == nil:
-			return
+			return true
 		case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrNotFound):
 			log.Printf("finish task %s: %v", id, err)
-			return
+			return false
 		case !retried:
 			log.Printf("finish task %s, retrying: %v", id, err)
 		}
 		select {
 		case <-h.stopping.Done():
-			return
+			return false
 		case <-time.After(h.maintenanceEvery):
 		}
 	}
 }
 
-// settle delivers a succeeding task's workspace and removes the workspace
-// unless the task is interrupted. It returns the final status and reason,
-// and the hold of an interruption: a failed delivery, evidence capture or
-// cleanup of this task holds only its project, while an interruption it was
+// settle delivers a succeeding task's workspace, or saves the work of a failed
+// one. It returns the final status and reason, and the hold of an
+// interruption: a failed delivery or evidence capture of this task holds only its project, while an interruption it was
 // given, such as an unverified process termination, holds every project.
 func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause error) (tasks.Status, string, tasks.Delivery, storage.Hold) {
 	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
@@ -1139,12 +1168,6 @@ func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause
 		if err := h.preserveFailedWork(context.Background(), task, project, workspace); err != nil {
 			status = tasks.Interrupted
 			cause = errors.Join(cause, err)
-		}
-	}
-	if status != tasks.Interrupted && project != "" {
-		if err := h.removeWorkspace(context.Background(), project, workspace); err != nil {
-			status = tasks.Interrupted
-			cause = errors.Join(cause, fmt.Errorf("cleanup workspace: %w", err))
 		}
 	}
 	reason := ""

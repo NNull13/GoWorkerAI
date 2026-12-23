@@ -1598,6 +1598,7 @@ for (const [reason, code, params] of [
   ["incomplete: step fix is still incomplete after 2 continuations; see artifacts/t_1/fix.log", "incomplete", {step: "fix", why: ""}],
   ["check_failed: step test.2 failed with exit status 1; see artifacts/t_1/test.2.log\nFAIL", "check_failed", {step: "test.2", why: ""}],
   ["check_failed_out_of_scope: step test; see artifacts/t_1/test.log", "check_out_of_scope", {step: "test", why: ""}],
+  ["the workspace of the task is gone, and with it", "workspace_gone", {step: "", why: ""}],
   ["the daemon was killed 4 times during this step", "killed", {step: "", why: ""}],
   ["handoff exceeds 512 bytes", "report", {step: "", why: ""}],
   ["step fix failed with exit status 1; see artifacts/t_1/fix.log", "step", {step: "fix", why: ""}],

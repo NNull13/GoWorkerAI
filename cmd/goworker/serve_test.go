@@ -252,9 +252,7 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 	if got := runGit("show", delivered.Delivery.Branch+":smoke-result.txt"); got != "smoke passed\n" {
 		t.Fatalf("delivered file = %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(state, "workspaces", task.ID)); !os.IsNotExist(err) {
-		t.Fatalf("worktree remains after delivery: %v", err)
-	}
+	awaitRemoval(t, filepath.Join(state, "workspaces", task.ID))
 }
 
 func TestLockFailure(t *testing.T) {

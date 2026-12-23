@@ -4,6 +4,10 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A power cut right after a task saved its work in a branch no longer leaves the task as one without changes: the daemon goes on and delivers the same branch. A workspace that cannot be removed no longer interrupts its task either; the daemon tries again later.
+- A task whose workspace was deleted by hand fails and says so. It used to go on in a fresh copy, without the work of its earlier steps.
+- A task no longer fails when the daemon stops while it captures the changes of a step, as it did when the stop killed `git` there. The task goes on at the same step when a daemon starts, like any other task that was running.
+- After a stop at an approval, the agent step that follows the approval is no longer told that it was cut when the daemon stopped, which sent it to inspect changes that were not partial.
 - The rails `budgets.children_per_objective` and `budgets.wakes_per_objective` now limit a coordinator. They were accepted and shown but had no effect.
 - A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own. `goworker inbox` keeps to the first line.
 - Work goes on by itself after a stop, a crash or a power cut. When the daemon starts again, each task that was running repeats the step it was in, on the changes it had already made. Before, those tasks ended `interrupted`, and after a crash nothing started until a person recovered them and ran `goworker resume`. That is now only for an agent that could not be ended, and for a step that was running in four crashes in a row.

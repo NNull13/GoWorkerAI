@@ -286,3 +286,256 @@ func TestStopDuringAStepAfterAnApproval(t *testing.T) {
 		t.Errorf("agent runs = %d, want 3: only the cut step runs again", got)
 	}
 }
+
+// killedWorkspace is a workspace whose git is killed by the stop: the error
+// it returns does not wrap the cancellation.
+type killedWorkspace struct {
+	stubWorkspace
+	capturing chan struct{}
+}
+
+func (w killedWorkspace) Evidence(ctx context.Context, _, _, _, _ string) ([]byte, error) {
+	w.capturing <- struct{}{}
+	<-ctx.Done()
+	return nil, errors.New("git diff: signal: terminated")
+}
+
+// A stop that kills the git of the evidence capture does not fail the task:
+// it goes on at the same step.
+func TestStopDuringEvidenceCaptureReadiesTask(t *testing.T) {
+	db := openTestStore(t)
+	capturing := make(chan struct{}, 1)
+	h := New(Deps{
+		StateDir: t.TempDir(), Store: db, Workspace: killedWorkspace{capturing: capturing}, Specs: testAdapters(),
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return funcAgent(func(context.Context, agents.Step, func(agents.Event)) (agents.Result, error) {
+				return agents.Result{Message: "done", Output: "done"}, nil
+			}), nil
+		},
+	})
+	if _, err := h.Publish(t.Context(), []byte(runConfig), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	receiveParallel(t, capturing)
+	stop()
+	if err = receiveParallel(t, done); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.Get(t.Context(), task.ID)
+	if err != nil || got.Status != tasks.Ready || got.Step != 0 {
+		t.Fatalf("task after the stop = %+v, %v; want ready at step 0", got, err)
+	}
+}
+
+// gateWorkspace stops at the third look at the workspace, which is the one of
+// the approval, until the stop.
+type gateWorkspace struct {
+	deliveryWorkspace
+	looks  atomic.Int32
+	atGate chan struct{}
+}
+
+func (w *gateWorkspace) Evidence(ctx context.Context, _, _, _, _ string) ([]byte, error) {
+	if w.looks.Add(1) == 3 {
+		close(w.atGate)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return []byte("approved"), nil
+}
+
+// The step after an approval was not cut when the stop came at the approval.
+func TestStopAtAnApprovalDoesNotCutTheNextStep(t *testing.T) {
+	db := openTestStore(t)
+	ws := &gateWorkspace{atGate: make(chan struct{})}
+	prompts := make(chan string, 8)
+	newHub := func() *Hub {
+		return New(Deps{
+			StateDir: t.TempDir(), Store: db, Workspace: ws, Specs: testAdapters(),
+			NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+				return funcAgent(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+					if name == agents.Fake {
+						prompts <- step.Prompt
+					}
+					return agents.Result{Message: "done", Output: "done"}, nil
+				}), nil
+			},
+		})
+	}
+	h := newHub()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	<-h.Ready()
+	config := strings.Replace(runConfig, `"of":["implement","verify"]}`, `"of":["implement","verify"]},{"id":"polish","type":"agent","profile":"agent"}`, 1)
+	config = strings.Replace(config, `{"adapter":"fake"}`, `{"adapter":"fake","access":"edit"}`, 1)
+	if _, err := h.Publish(t.Context(), []byte(config), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task := acceptanceSubmit(t, h)
+	receiveParallel(t, ws.atGate)
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	startHub(t, newHub())
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	item := soleApproval(t, db)
+	if _, err := h.Decide(t.Context(), item.ID, item.Hash, tasks.Approve, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, db, task.ID, tasks.Succeeded)
+	var last string
+	for len(prompts) > 0 {
+		last = <-prompts
+	}
+	if strings.Contains(last, cutPreamble) {
+		t.Errorf("the step after the approval was told that it was cut: %q", last)
+	}
+}
+
+// The usage of the cut run is counted once, and the run that goes on adds its
+// own.
+func TestStopCountsTheUsageOfTheCutRunOnce(t *testing.T) {
+	db := openTestStore(t)
+	cut := make(chan struct{})
+	var runs atomic.Int32
+	newHub := func() *Hub {
+		return New(Deps{
+			StateDir: t.TempDir(), Store: db, Workspace: stubWorkspace{diff: []byte("changed")}, Specs: testAdapters(),
+			NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+				return funcAgent(func(ctx context.Context, _ agents.Step, sink func(agents.Event)) (agents.Result, error) {
+					if name != agents.Fake {
+						return agents.Result{Message: "done", Output: "done"}, nil
+					}
+					sink(agents.Event{Kind: agents.EventUsage, Usage: agents.Usage{Known: true, TokensIn: 10, TokensOut: 5}})
+					if runs.Add(1) == 1 {
+						close(cut)
+						<-ctx.Done()
+						return agents.Result{}, ctx.Err()
+					}
+					return agents.Result{Message: "done", Output: "done"}, nil
+				}), nil
+			},
+		})
+	}
+	h := newHub()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	<-h.Ready()
+	if _, err := h.Publish(t.Context(), []byte(runConfig), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task := acceptanceSubmit(t, h)
+	receiveParallel(t, cut)
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	steps, err := db.TaskSteps(t.Context(), task.ID)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("usage after the stop = %+v, %v; want the cut run once", steps, err)
+	}
+	startHub(t, newHub())
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	if steps, err = db.TaskSteps(t.Context(), task.ID); err != nil || len(steps) != 2 {
+		t.Errorf("usage after the run that went on = %+v, %v; want two runs", steps, err)
+	}
+}
+
+// A task whose end was not stored keeps its workspace, so the daemon that goes
+// on with it delivers the work instead of finding no changes.
+func TestWorkIsKeptUntilTheEndIsStored(t *testing.T) {
+	db, root, state := openTestStore(t), parallelRepo(t), t.TempDir()
+	newHub := func(store storage.Store) *Hub {
+		return New(Deps{Store: store, StateDir: state, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: writerFactory(nil)})
+	}
+	store := &fullStore{Store: db, full: -1, tried: make(chan struct{}, 8)}
+	h := newHub(store)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	<-h.Ready()
+	if _, err := h.Publish(t.Context(), []byte(writerConfig(root, 1)), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task := acceptanceSubmit(t, h)
+	receiveParallel(t, store.tried)
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	startHub(t, newHub(db))
+	ended := waitForStatus(t, db, task.ID, tasks.Succeeded)
+	if ended.Delivery == nil || ended.Delivery.Branch != "goworker/"+task.ID || recoveryGit(t, root, "show", ended.Delivery.Branch+":result") != "new" {
+		t.Fatalf("delivery = %+v, reason %q", ended.Delivery, ended.Reason)
+	}
+	waitForNoFile(t, filepath.Join(state, "workspaces", task.ID))
+}
+
+// The work of the earlier steps was in the workspace: without it the next ones
+// must not run on a fresh copy as if nothing had happened.
+func TestTaskFailsWhenItsWorkspaceIsGone(t *testing.T) {
+	db, root, state := openTestStore(t), parallelRepo(t), t.TempDir()
+	second := make(chan struct{})
+	newHub := func() *Hub {
+		return New(Deps{Store: db, StateDir: state, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: writerFactory(second)})
+	}
+	h := newHub()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	<-h.Ready()
+	if _, err := h.Publish(t.Context(), []byte(writerConfig(root, 2)), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task := acceptanceSubmit(t, h)
+	receiveParallel(t, second)
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(state, "workspaces", task.ID)); err != nil {
+		t.Fatal(err)
+	}
+	startHub(t, newHub())
+	if failed := waitForStatus(t, db, task.ID, tasks.Failed); failed.Reason != errWorkspaceGone.Error() {
+		t.Fatalf("reason = %q", failed.Reason)
+	}
+}
+
+// writerConfig has steps agent steps in the repository at root.
+func writerConfig(root string, steps int) string {
+	list := make([]string, steps)
+	for i := range list {
+		list[i] = fmt.Sprintf(`{"id":"write-%d","type":"agent","profile":"agent"}`, i+1)
+	}
+	return fmt.Sprintf(`{"apiVersion":"goworker/v1","projects":{"repo":{"root":%q}},"profiles":{"agent":{"adapter":"fake"}},"workflows":{"demo":{"projects":["repo"],"steps":[%s]}}}`,
+		root, strings.Join(list, ","))
+}
+
+// writerFactory makes agents that write a result. With second, the second run
+// closes it and lasts until the stop.
+func writerFactory(second chan struct{}) func(string, agents.Options) (agents.Agent, error) {
+	var runs atomic.Int32
+	return func(string, agents.Options) (agents.Agent, error) {
+		return funcAgent(func(ctx context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+			if runs.Add(1) == 2 && second != nil {
+				close(second)
+				<-ctx.Done()
+				return agents.Result{}, ctx.Err()
+			}
+			return agents.Result{}, os.WriteFile(filepath.Join(step.Workspace, "result"), []byte("new"), 0o600)
+		}), nil
+	}
+}

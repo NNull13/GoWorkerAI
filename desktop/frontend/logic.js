@@ -2750,6 +2750,7 @@
     ["check_out_of_scope", /^check_failed_out_of_scope: step ([^;\s]+)/],
     ["check_failed", /^check_failed: step (\S+) failed with exit status -?\d+/],
     ["report", /^handoff (?:invalid|exceeds)/],
+    ["workspace_gone", /^the workspace of the task is gone/],
     ["killed", /^the daemon was killed \d+ times during this step/],
     ["step", /^step (\S+) failed with exit status -?\d+/],
   ];

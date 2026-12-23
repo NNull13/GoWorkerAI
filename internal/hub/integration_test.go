@@ -274,6 +274,19 @@ func soleApproval(t *testing.T, reader storage.Reader) tasks.Approval {
 	return items[0]
 }
 
+// waitForNoFile waits for path to go: a workspace goes right after its task ends.
+func waitForNoFile(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(testWait); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is still there", path)
+		}
+	}
+}
+
 func waitForStatus(t *testing.T, reader storage.Reader, id string, status tasks.Status) tasks.Task {
 	t.Helper()
 	deadline := time.Now().Add(testWait)
@@ -1860,9 +1873,7 @@ func TestParallelWorkersIsolateAttemptsAndDeliverSameRepository(t *testing.T) {
 		if done.Delivery == nil || recoveryGit(t, repo, "show", done.Delivery.Branch+":result") != task.ID {
 			t.Fatalf("delivery = %+v", done)
 		}
-		if _, err := os.Stat(running[task.ID].step.Workspace); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("worktree remains: %v", err)
-		}
+		waitForNoFile(t, running[task.ID].step.Workspace)
 	}
 	closedIDs := map[string]bool{}
 	for range 2 {
@@ -1913,11 +1924,11 @@ func TestParallelDeliveryOnCollisionOrCleanupFailure(t *testing.T) {
 				}
 				return
 			}
-			done := waitForStatus(t, db, task.ID, tasks.Interrupted)
+			done := waitForStatus(t, db, task.ID, tasks.Succeeded)
 			if _, err := os.Stat(filepath.Join(state, "workspaces", task.ID, "result")); err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(done.Reason, "test removal failure") || done.Delivery == nil || recoveryGit(t, root, "show", branch+":result") != "new" {
+			if done.Delivery == nil || recoveryGit(t, root, "show", branch+":result") != "new" {
 				t.Fatalf("cleanup = %+v", done)
 			}
 		})
