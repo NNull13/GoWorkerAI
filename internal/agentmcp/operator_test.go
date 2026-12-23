@@ -261,15 +261,15 @@ func TestOperatorToolRouting(t *testing.T) {
 		t.Fatalf("submit without project must fail: %+v", r)
 	}
 
-	r := f.call(t, "task_list", `{"status":"failed","limit":1}`)
+	listed := f.call(t, "task_list", `{"status":"failed","limit":1}`)
 	var list struct{ Tasks []taskSummary }
-	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0].ID != "t_3" || list.Tasks[0].Summary != "do it" || len(list.Tasks[0].Reason) > operatorReasonLimit+4 {
-		t.Fatalf("task_list = %+v %v", r, list)
+	if err := json.Unmarshal([]byte(listed.Text), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0].ID != "t_3" || list.Tasks[0].Summary != "do it" || len(list.Tasks[0].Reason) > operatorReasonLimit+4 {
+		t.Fatalf("task_list = %+v %v", listed, list)
 	}
-	r = f.call(t, "task_list", `{"status":"failed"}`)
+	listed = f.call(t, "task_list", `{"status":"failed"}`)
 	list.Tasks = nil
-	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list.Tasks) != 2 || list.Tasks[0].ID != "t_3" || list.Tasks[1].ID != "t_1" {
-		t.Fatalf("task_list failed beyond the first page = %s %v", r.Text, err)
+	if err := json.Unmarshal([]byte(listed.Text), &list); err != nil || len(list.Tasks) != 2 || list.Tasks[0].ID != "t_3" || list.Tasks[1].ID != "t_1" {
+		t.Fatalf("task_list failed beyond the first page = %s %v", listed.Text, err)
 	}
 	if r := f.call(t, "task_list", `{}`); !strings.HasPrefix(r.Text, `{"tasks":[{"id":"t_3"`) {
 		t.Fatalf("task_list newest first: %s", r.Text)
@@ -293,12 +293,12 @@ func TestOperatorToolRouting(t *testing.T) {
 	if r := f.call(t, "task_logs", `{}`); !r.IsError {
 		t.Fatalf("task_logs without id must fail: %+v", r)
 	}
-	r = f.call(t, "task_status", `{"id":"t_1"}`)
+	shown := f.call(t, "task_status", `{"id":"t_1"}`)
 	var st struct {
 		Events []client.Event `json:"events"`
 	}
-	if err := json.Unmarshal([]byte(r.Text), &st); err != nil || len(st.Events) != 10 || !strings.Contains(r.Text, `"task"`) {
-		t.Fatalf("task_status = %s %v", r.Text, err)
+	if err := json.Unmarshal([]byte(shown.Text), &st); err != nil || len(st.Events) != 10 || !strings.Contains(shown.Text, `"task"`) {
+		t.Fatalf("task_status = %s %v", shown.Text, err)
 	}
 
 	if r := f.call(t, "task_resubmit", `{"id":"t_1"}`); r.IsError || !strings.Contains(r.Text, "t_new") {
@@ -318,7 +318,7 @@ func TestOperatorToolRouting(t *testing.T) {
 	if r := f.call(t, "approvals_list", `{}`); r.IsError || r.Text != `{"approvals":[]}` {
 		t.Fatalf("approvals_list = %+v", r)
 	}
-	r = f.call(t, "approval_show", `{"id":"ap1"}`)
+	r := f.call(t, "approval_show", `{"id":"ap1"}`)
 	var show struct {
 		Hash     string `json:"hash"`
 		Evidence []struct {

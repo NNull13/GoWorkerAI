@@ -19,7 +19,7 @@ import (
 
 func TestHandlerRejectsInvalidRequests(t *testing.T) {
 	handler := NewHandler(nil, nil, testOperatorToken)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, path, body, message string
 	}{
 		{"unknown field", "/tasks", `{"unknown":true}`, `json: unknown field "unknown"`},
@@ -29,13 +29,13 @@ func TestHandlerRejectsInvalidRequests(t *testing.T) {
 		{"submission limit", "/tasks", strings.Repeat(" ", 128<<10) + "{}", "http: request body too large"},
 		{"decision limit", "/approvals/id", strings.Repeat(" ", 32<<10) + "{}", "http: request body too large"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, operatorRequest(http.MethodPost, tc.path, strings.NewReader(tc.body)))
+			handler.ServeHTTP(response, operatorRequest(http.MethodPost, tt.path, strings.NewReader(tt.body)))
 			if response.Code != http.StatusBadRequest || response.Header().Get("Content-Type") != "application/json" {
 				t.Fatalf("response = %d %v, want JSON bad request", response.Code, response.Header())
 			}
-			want := fmt.Sprintf("{\"code\":\"INVALID_REQUEST\",\"message\":%q}\n", tc.message)
+			want := fmt.Sprintf("{\"code\":\"INVALID_REQUEST\",\"message\":%q}\n", tt.message)
 			if response.Body.String() != want {
 				t.Errorf("body = %q, want %q", response.Body.String(), want)
 			}
@@ -44,7 +44,7 @@ func TestHandlerRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestUsageDaysQuery(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		query string
 		days  int
 		bad   bool
@@ -53,13 +53,13 @@ func TestUsageDaysQuery(t *testing.T) {
 		{"days=0", 0, true}, {"days=-1", 0, true}, {"days=x", 0, true},
 		{"days=1&days=2", 0, true}, {"limit=1", 0, true},
 	} {
-		query, err := url.ParseQuery(tc.query)
+		query, err := url.ParseQuery(tt.query)
 		if err != nil {
 			t.Fatal(err)
 		}
 		days, err := usageDays(query)
-		if (err != nil) != tc.bad || days != tc.days {
-			t.Errorf("usageDays(%q) = %d, %v", tc.query, days, err)
+		if (err != nil) != tt.bad || days != tt.days {
+			t.Errorf("usageDays(%q) = %d, %v", tt.query, days, err)
 		}
 	}
 	response := httptest.NewRecorder()
@@ -87,7 +87,7 @@ func TestOperatorRoutesRequireOperatorToken(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
 	for _, route := range operatorPaths {
-		for _, tc := range []struct {
+		for _, tt := range []struct {
 			name    string
 			headers []string
 			status  int
@@ -99,14 +99,14 @@ func TestOperatorRoutesRequireOperatorToken(t *testing.T) {
 			{"basic", []string{"Basic " + testOperatorToken}, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID"},
 			{"duplicate", []string{"Bearer " + testOperatorToken, "Bearer " + testOperatorToken}, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID"},
 		} {
-			t.Run(route.method+" "+route.path+" "+tc.name, func(t *testing.T) {
+			t.Run(route.method+" "+route.path+" "+tt.name, func(t *testing.T) {
 				r := httptest.NewRequest(route.method, route.path, strings.NewReader("{"))
-				for _, header := range tc.headers {
+				for _, header := range tt.headers {
 					r.Header.Add("Authorization", header)
 				}
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, r)
-				if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) {
+				if w.Code != tt.status || !strings.Contains(w.Body.String(), `"code":"`+tt.code+`"`) {
 					t.Fatalf("response = %d %s", w.Code, w.Body.String())
 				}
 			})
@@ -232,7 +232,7 @@ func TestOperatorGuardFollowsTheMatchedRoute(t *testing.T) {
 }
 
 func TestDecideRequestResolvesDecision(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name string
 		req  client.DecisionRequest
 		want tasks.Decision
@@ -245,16 +245,16 @@ func TestDecideRequestResolvesDecision(t *testing.T) {
 		{"unknown decision", client.DecisionRequest{Decision: "maybe"}, "", "unknown decision"},
 		{"feedback with approve", client.DecisionRequest{Decision: "approve", Feedback: "x"}, "", "only valid with request_changes"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := decisionOf(tc.req)
-			if tc.bad != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.bad) {
-					t.Fatalf("decision error = %v, want %q", err, tc.bad)
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := decisionOf(tt.req)
+			if tt.bad != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.bad) {
+					t.Fatalf("decision error = %v, want %q", err, tt.bad)
 				}
 				return
 			}
-			if err != nil || got != tc.want {
-				t.Fatalf("decision = %q, %v, want %q", got, err, tc.want)
+			if err != nil || got != tt.want {
+				t.Fatalf("decision = %q, %v, want %q", got, err, tt.want)
 			}
 		})
 	}
@@ -278,7 +278,7 @@ func TestDecideEndpointRefusesUnclearBodies(t *testing.T) {
 }
 
 func TestRevisionErrorsMapToProblems(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		kind   hub.ErrorKind
 		status int
 		code   string
@@ -287,28 +287,28 @@ func TestRevisionErrorsMapToProblems(t *testing.T) {
 		{hub.RevisionLimit, http.StatusConflict, "REVISION_LIMIT"},
 	} {
 		response := httptest.NewRecorder()
-		respond(response, nil, &hub.Error{Kind: tc.kind, Err: errors.New("detail")})
-		if response.Code != tc.status || !strings.Contains(response.Body.String(), `"code":"`+tc.code+`"`) {
-			t.Errorf("kind %d: response = %d %s", tc.kind, response.Code, response.Body.String())
+		respond(response, nil, &hub.Error{Kind: tt.kind, Err: errors.New("detail")})
+		if response.Code != tt.status || !strings.Contains(response.Body.String(), `"code":"`+tt.code+`"`) {
+			t.Errorf("kind %d: response = %d %s", tt.kind, response.Code, response.Body.String())
 		}
 	}
 }
 
 func TestAuthorityProblemChanges(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		code string
 		want bool
 	}{{"AUTHORITY_CONFIRMATION", true}, {"OTHER", false}} {
 		w := httptest.NewRecorder()
-		problem(w, 409, tc.code, &hub.Error{Kind: hub.AuthorityConfirmation, Err: errors.New("changed"), Changes: []string{"profile/a", "workflow/b"}, Stops: []string{"t_0001"}})
+		problem(w, 409, tt.code, &hub.Error{Kind: hub.AuthorityConfirmation, Err: errors.New("changed"), Changes: []string{"profile/a", "workflow/b"}, Stops: []string{"t_0001"}})
 		var body map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
 		got, ok := body["changes"]
 		stops, listed := body["stops"]
-		if ok != tc.want || listed != tc.want || (ok && (!reflect.DeepEqual(got, []any{"profile/a", "workflow/b"}) || !reflect.DeepEqual(stops, []any{"t_0001"}))) {
-			t.Fatalf("%s: %v", tc.code, body)
+		if ok != tt.want || listed != tt.want || (ok && (!reflect.DeepEqual(got, []any{"profile/a", "workflow/b"}) || !reflect.DeepEqual(stops, []any{"t_0001"}))) {
+			t.Fatalf("%s: %v", tt.code, body)
 		}
 	}
 }

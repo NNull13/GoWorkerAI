@@ -73,7 +73,7 @@ func TestCheckLint(t *testing.T) {
 				t.Fatalf("check_failed events = %d, %v, want %d", len(events), err, tt.wantFailed)
 			}
 			for _, event := range events {
-				var failure checkFailure
+				var failure checkError
 				if err := json.Unmarshal(event.Data, &failure); err != nil {
 					t.Fatal(err)
 				}
@@ -216,7 +216,7 @@ func TestFailedCheckKeepsTheLinesThatReportTheFailure(t *testing.T) {
 			if err != nil || len(events) != 1 {
 				t.Fatalf("check_failed events = %d, %v, want 1", len(events), err)
 			}
-			var failure checkFailure
+			var failure checkError
 			if err := json.Unmarshal(events[0].Data, &failure); err != nil {
 				t.Fatal(err)
 			}

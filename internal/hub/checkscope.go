@@ -239,7 +239,7 @@ func (h *Hub) checkLog(rel string) string {
 	return string(data)
 }
 
-func (h *Hub) checkOutput(failed *checkFailure, executable string, argv []string) (string, bool) {
+func (h *Hub) checkOutput(failed *checkError, executable string, argv []string) (string, bool) {
 	data := h.checkLog(failed.Log)
 	header, output, found := strings.Cut(data, "\n---\n")
 	want := fmt.Sprintf("adapter: command\nargv: %q\n", append([]string{executable}, argv[1:]...))
@@ -249,7 +249,7 @@ func (h *Hub) checkOutput(failed *checkFailure, executable string, argv []string
 	return body, complete
 }
 
-func (h *Hub) classifyCheck(ctx context.Context, failed *checkFailure, project workflows.Project, touches []string, workspace, artifacts, base string, retry bool) error {
+func (h *Hub) classifyCheck(ctx context.Context, failed *checkError, project workflows.Project, touches []string, workspace, artifacts, base string, retry bool) error {
 	failed.ScopeResult = scopeUnknown
 	if err := context.Cause(ctx); err != nil {
 		return err

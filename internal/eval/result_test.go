@@ -86,7 +86,7 @@ func TestReadResults(t *testing.T) {
 func TestReadResultsHalfWrittenLine(t *testing.T) {
 	t.Parallel()
 	const a, b = `{"case":"a","outcome":"correct"}`, `{"case":"b","outcome":"failed"}`
-	for name, tc := range map[string]struct {
+	for name, tt := range map[string]struct {
 		text      string
 		want, cut int
 	}{
@@ -94,11 +94,11 @@ func TestReadResultsHalfWrittenLine(t *testing.T) {
 		"cut last line":                    {a + "\n" + b[:20], 1, 1},
 		"cut line followed by a valid one": {a[:15] + "\n" + b + "\n", 1, 1},
 	} {
-		got, cut, err := readResults(strings.NewReader(tc.text))
-		if err != nil || len(got) != tc.want || cut != tc.cut {
+		got, cut, err := readResults(strings.NewReader(tt.text))
+		if err != nil || len(got) != tt.want || cut != tt.cut {
 			t.Errorf("%s: results = %+v, %d cut, %v", name, got, cut, err)
 		}
-		if note := "1 more run left out"; len(got) > 0 && strings.Contains(markdown(got, cut), note) != (tc.cut > 0) {
+		if note := "1 more run left out"; len(got) > 0 && strings.Contains(markdown(got, cut), note) != (tt.cut > 0) {
 			t.Errorf("%s: the report must say %q only when a result was cut", name, note)
 		}
 	}

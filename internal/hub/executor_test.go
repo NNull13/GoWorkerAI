@@ -68,7 +68,7 @@ func TestStepOutputCapStopsStorageAndCancels(t *testing.T) {
 	const limit = 100
 	var canceled bool
 	var cause error
-	agent := funcAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+	agent := funcAgent(func(ctx context.Context, _ agents.Step, sink func(agents.Event)) (agents.Result, error) {
 		sink(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("a", 60)})
 		sink(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("b", 60)})
 		select {
@@ -131,7 +131,7 @@ func TestStepOutputCapStopsStorageAndCancels(t *testing.T) {
 
 func TestStepOutputCapPreservesErrUncertain(t *testing.T) {
 	_, h, task := openCapTestTask(t)
-	agent := funcAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+	agent := funcAgent(func(_ context.Context, _ agents.Step, sink func(agents.Event)) (agents.Result, error) {
 		sink(agents.Event{Kind: agents.EventMessage, Text: strings.Repeat("x", 200)})
 		return agents.Result{ExitCode: -1}, fmt.Errorf("kill: %w", agents.ErrUncertain)
 	})

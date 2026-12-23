@@ -16,7 +16,7 @@ func wakeOutput() *Output {
 }
 
 func TestValidateWake(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, field, code, message string
 		edit                       func(*Step)
 	}{
@@ -36,21 +36,21 @@ func TestValidateWake(t *testing.T) {
 		}},
 		{"bad batch", "steps[0].wake.batch", CodeInvalidDuration, "invalid duration", func(s *Step) { s.Wake.Batch = "soon" }},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			c := validConfig()
 			editWorkflow(&c, func(w *Workflow) {
 				w.Steps[0].Output = wakeOutput()
 				w.Steps[0].Wake = &StepWake{}
-				tc.edit(&w.Steps[0])
+				tt.edit(&w.Steps[0])
 			})
 			err := c.Validate(testAdapters)
-			if tc.code == "" {
+			if tt.code == "" {
 				if err != nil {
 					t.Fatal(err)
 				}
 				return
 			}
-			requireManifestProblem(t, err, "workflows.fix."+tc.field, tc.code, tc.message)
+			requireManifestProblem(t, err, "workflows.fix."+tt.field, tt.code, tt.message)
 		})
 	}
 	c := validConfig()

@@ -31,7 +31,7 @@ func TestValidateDispatchLimits(t *testing.T) {
 }
 
 func TestValidateImplicitCheck(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, field, code, message string
 		edit                       func(*Workflow)
 	}{
@@ -59,7 +59,7 @@ func TestValidateImplicitCheck(t *testing.T) {
 			w.Steps[0].Check = new(false)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			c := validConfig()
 			editProfile(&c, "dev", func(p *Profile) { p.Access = AccessEditAndRun })
 			editWorkflow(&c, func(w *Workflow) {
@@ -68,16 +68,16 @@ func TestValidateImplicitCheck(t *testing.T) {
 				w.Steps[0].MaxFixAttempts = new(2)
 				w.Steps[1].From = nil
 				w.Steps[2].Of = []string{"implement"}
-				tc.edit(w)
+				tt.edit(w)
 			})
 			err := c.Validate(testAdapters)
-			if tc.code == "" {
+			if tt.code == "" {
 				if err != nil {
 					t.Fatal(err)
 				}
 				return
 			}
-			requireManifestProblem(t, err, "workflows.fix."+tc.field, tc.code, tc.message)
+			requireManifestProblem(t, err, "workflows.fix."+tt.field, tt.code, tt.message)
 		})
 	}
 }
@@ -121,7 +121,7 @@ const teamRoleManifest = `{
 }`
 
 func TestValidateRoleSteps(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, old, new, path, code, message string
 	}{
 		{"valid", "", "", "", "", ""},
@@ -137,11 +137,11 @@ func TestValidateRoleSteps(t *testing.T) {
 		{"revise requires every member to edit", `"profile":"fake-edit","role":"editor"`, `"profile":"fake-read","role":"editor"`, "workflows.fix.steps[2].revise", CodeInvalidValue, `member "grace"`},
 		{"nested submit grant via role", `"profile":"fake-edit","role":"editor"`, `"profile":"coord","role":"editor"`, "tools[0].workflows[0]", CodeConflict, `profile "coord"`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data := strings.Replace(teamRoleManifest, tc.old, tc.new, 1)
+		t.Run(tt.name, func(t *testing.T) {
+			data := strings.Replace(teamRoleManifest, tt.old, tt.new, 1)
 			cat, _, err := ParseSnapshot([]byte(data), testAdapters)
-			if tc.code != "" {
-				requireManifestProblem(t, err, tc.path, tc.code, tc.message)
+			if tt.code != "" {
+				requireManifestProblem(t, err, tt.path, tt.code, tt.message)
 				return
 			}
 			if err != nil {

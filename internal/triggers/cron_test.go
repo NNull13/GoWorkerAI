@@ -101,7 +101,7 @@ func TestScheduleCatchUpOnceReportsOlderSlot(t *testing.T) {
 func TestScheduleHasSlotWithin(t *testing.T) {
 	from := parseTestTime(t, "2026-12-21T12:00:00Z")
 	until := from.AddDate(5, 0, 0)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		cron, zone string
 		want       bool
 	}{
@@ -112,12 +112,12 @@ func TestScheduleHasSlotWithin(t *testing.T) {
 		{"0 0 31 2 1", "UTC", true},
 		{"30 2 14 3 *", "America/New_York", true},
 	} {
-		s, err := ParseSchedule(tc.cron, tc.zone, Skip)
+		s, err := ParseSchedule(tt.cron, tt.zone, Skip)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := s.HasSlotWithin(from, until); got != tc.want {
-			t.Errorf("HasSlotWithin(%q) = %t, want %t", tc.cron, got, tc.want)
+		if got := s.HasSlotWithin(from, until); got != tt.want {
+			t.Errorf("HasSlotWithin(%q) = %t, want %t", tt.cron, got, tt.want)
 		}
 	}
 	s, _ := ParseSchedule("0 9 * * *", "UTC", Skip)

@@ -99,11 +99,11 @@ func TestArgv(t *testing.T) {
 		{"unknown access", agents.Step{Prompt: "p", Access: "workspace"}, ""},
 		{"bypass name", agents.Step{Prompt: "p", Access: "bypassPermissions"}, ""},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.step.Workspace = t.TempDir()
-			res, err := a.Run(context.Background(), tc.step, nil)
-			if tc.want == "" {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.step.Workspace = t.TempDir()
+			res, err := a.Run(context.Background(), tt.step, nil)
+			if tt.want == "" {
 				if err == nil || !strings.Contains(err.Error(), "unsupported access") || res.ExitCode != -1 {
 					t.Fatalf("%+v, %v; want unsupported access", res, err)
 				}
@@ -112,7 +112,7 @@ func TestArgv(t *testing.T) {
 			if err != nil || res.ExitCode != 0 {
 				t.Fatalf("%+v, %v", res, err)
 			}
-			mustContain(t, res.Message, tc.want)
+			mustContain(t, res.Message, tt.want)
 			if strings.Contains(res.Message, "bypassPermissions") || strings.Contains(res.Message, "dangerously") {
 				t.Errorf("broad bypass in argv: %s", res.Message)
 			}
@@ -149,12 +149,12 @@ func TestInvalidSteps(t *testing.T) {
 		{"model flag", agents.Step{Prompt: "p", Model: "--dangerously-skip-permissions"}, "invalid model"},
 		{"model space", agents.Step{Prompt: "p", Model: "a b"}, "invalid model"},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.step.Workspace = t.TempDir()
-			res, err := a.Run(context.Background(), tc.step, nil)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || res.ExitCode != -1 {
-				t.Fatalf("%+v, %v; want error containing %q", res, err, tc.want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.step.Workspace = t.TempDir()
+			res, err := a.Run(context.Background(), tt.step, nil)
+			if err == nil || !strings.Contains(err.Error(), tt.want) || res.ExitCode != -1 {
+				t.Fatalf("%+v, %v; want error containing %q", res, err, tt.want)
 			}
 		})
 	}
@@ -281,11 +281,11 @@ func TestAuthStatus(t *testing.T) {
 		{"garbage", `echo nope`, "unknown"},
 		{"no field", `echo '{}'`, "unknown"},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := AuthStatus(context.Background(), script(t, tc.body).executable)
-			if err != nil || got != tc.want {
-				t.Fatalf("%q, %v; want %q", got, err, tc.want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := AuthStatus(context.Background(), script(t, tt.body).executable)
+			if err != nil || got != tt.want {
+				t.Fatalf("%q, %v; want %q", got, err, tt.want)
 			}
 		})
 	}
@@ -437,7 +437,7 @@ func TestContinuationInvocation(t *testing.T) {
 		"--disallowedTools", "NotebookEdit,WebFetch,WebSearch", "--settings",
 		`{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false,"autoAllowBashIfSandboxed":true}}`,
 		"--strict-mcp-config", "--setting-sources", "user"}
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, session, output string
 		persist               bool
 		in, out, microUSD     int64
@@ -446,27 +446,27 @@ func TestContinuationInvocation(t *testing.T) {
 		{"initial", "", string(initial), true, 44112, 60, 113528},
 		{"resume", id, resumed, true, 8, 2, 500000},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a, err := New(agenttest.RecordingCLI(t, "claude", tc.output))
+		t.Run(tt.name, func(t *testing.T) {
+			a, err := New(agenttest.RecordingCLI(t, "claude", tt.output))
 			if err != nil {
 				t.Fatal(err)
 			}
 			workspace, logs := t.TempDir(), t.TempDir()
-			step := agents.Step{Workspace: workspace, LogPath: filepath.Join(logs, "run.log"), Prompt: "Prompt for " + tc.name + "\n",
-				Model: "sonnet", Access: "edit_and_run", MaxTurns: 7, Session: tc.session, PersistSession: tc.persist,
+			step := agents.Step{Workspace: workspace, LogPath: filepath.Join(logs, "run.log"), Prompt: "Prompt for " + tt.name + "\n",
+				Model: "sonnet", Access: "edit_and_run", MaxTurns: 7, Session: tt.session, PersistSession: tt.persist,
 				MCPServers: []agents.MCPServer{{Name: "search", Command: "test-server"}}}
 			res, err := a.Run(t.Context(), step, nil)
-			if err != nil || res.ExitCode != 0 || res.SessionID != id || !res.Usage.Known || res.Usage.TokensIn != tc.in ||
-				res.Usage.TokensOut != tc.out || res.Usage.Cost != (agents.Cost{Known: true, MicroUSD: tc.microUSD}) {
+			if err != nil || res.ExitCode != 0 || res.SessionID != id || !res.Usage.Known || res.Usage.TokensIn != tt.in ||
+				res.Usage.TokensOut != tt.out || res.Usage.Cost != (agents.Cost{Known: true, MicroUSD: tt.microUSD}) {
 				t.Fatalf("result = %+v, %v", res, err)
 			}
 			argv := slices.Clone(base)
-			if !tc.persist {
+			if !tt.persist {
 				argv = append(argv, "--no-session-persistence")
 			}
 			argv = append(argv, "--model", "sonnet", "--max-turns", "7", "--mcp-config", filepath.Join(logs, "mcp.json"))
-			if tc.persist && tc.session != "" {
-				argv = append(argv, "--resume", tc.session)
+			if tt.persist && tt.session != "" {
+				argv = append(argv, "--resume", tt.session)
 			}
 			agenttest.CheckInvocation(t, workspace, step.Prompt, argv)
 			if memory, err := os.ReadFile(filepath.Join(workspace, "recorded-auto-memory")); err != nil || string(memory) != "1" {
@@ -491,7 +491,7 @@ func TestRejectsInvalidResumeIDBeforeLaunch(t *testing.T) {
 }
 
 func TestUsageLimitResult(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, result string
 		exit         int
 		want         time.Time
@@ -504,10 +504,10 @@ func TestUsageLimitResult(t *testing.T) {
 		{"api usage limit", `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"api_error":"usage_limit_reached","result":"You hit your 5-hour limit · out of usage credits"}`, 1, time.Time{}, false},
 		{"normal result text", `{"type":"result","subtype":"success","result":"I documented the usage limit."}`, 0, time.Time{}, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a := script(t, emit(tc.exit, tc.result))
+		t.Run(tt.name, func(t *testing.T) {
+			a := script(t, emit(tt.exit, tt.result))
 			_, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
-			if tc.ok {
+			if tt.ok {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -517,15 +517,15 @@ func TestUsageLimitResult(t *testing.T) {
 			if !errors.Is(err, agents.ErrQuota) || !errors.As(err, &quota) {
 				t.Fatalf("want quota error, got %v", err)
 			}
-			if !quota.ResumeAt.Equal(tc.want) {
-				t.Fatalf("resume at %v, want %v", quota.ResumeAt, tc.want)
+			if !quota.ResumeAt.Equal(tt.want) {
+				t.Fatalf("resume at %v, want %v", quota.ResumeAt, tt.want)
 			}
 		})
 	}
 }
 
 func TestLoginRequiredResult(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, result string
 		login        bool
 	}{
@@ -535,11 +535,11 @@ func TestLoginRequiredResult(t *testing.T) {
 		{"other failure", `{"type":"result","subtype":"success","is_error":true,"result":"overloaded"}`, false},
 		{"result text about login", `{"type":"result","subtype":"success","result":"I added a /login route."}`, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a := script(t, emit(1, tc.result))
+		t.Run(tt.name, func(t *testing.T) {
+			a := script(t, emit(1, tt.result))
 			_, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
-			if got := errors.Is(err, agents.ErrLoginRequired); got != tc.login {
-				t.Fatalf("login required = %t for %v, want %t", got, err, tc.login)
+			if got := errors.Is(err, agents.ErrLoginRequired); got != tt.login {
+				t.Fatalf("login required = %t for %v, want %t", got, err, tt.login)
 			}
 		})
 	}
@@ -616,45 +616,45 @@ func TestReplayFixtures(t *testing.T) {
 	if err := os.CopyFS(replays, testdata); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			base := prefix + tc.name
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := prefix + tt.name
 			raw, err := testdata.ReadFile(base + ".exit")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if code, _ := strconv.Atoi(strings.TrimSpace(string(raw))); code != tc.exit {
-				t.Fatalf(".exit holds %d, case expects %d", code, tc.exit)
+			if code, _ := strconv.Atoi(strings.TrimSpace(string(raw))); code != tt.exit {
+				t.Fatalf(".exit holds %d, case expects %d", code, tt.exit)
 			}
 			kinds := map[agents.EventKind]int{}
 			step := agents.Step{Workspace: t.TempDir(), Prompt: "replay"}
-			res, err := fixtureAgent(t, filepath.Join(replays, base), tc.exit).Run(context.Background(), step,
+			res, err := fixtureAgent(t, filepath.Join(replays, base), tt.exit).Run(context.Background(), step,
 				func(e agents.Event) { kinds[e.Kind]++ })
 			switch {
-			case tc.login && !errors.Is(err, agents.ErrLoginRequired):
+			case tt.login && !errors.Is(err, agents.ErrLoginRequired):
 				t.Fatalf("err = %v, want login required", err)
-			case !tc.login && err != nil:
+			case !tt.login && err != nil:
 				t.Fatalf("err = %v", err)
 			}
-			if res.ExitCode != tc.exit || res.SessionID != tc.session {
-				t.Fatalf("exit %d session %q, want %d %q", res.ExitCode, res.SessionID, tc.exit, tc.session)
+			if res.ExitCode != tt.exit || res.SessionID != tt.session {
+				t.Fatalf("exit %d session %q, want %d %q", res.ExitCode, res.SessionID, tt.exit, tt.session)
 			}
-			if tc.message != "" && res.Message != tc.message {
-				t.Fatalf("message %q, want %q", res.Message, tc.message)
+			if tt.message != "" && res.Message != tt.message {
+				t.Fatalf("message %q, want %q", res.Message, tt.message)
 			}
 			if res.Message == "" {
 				t.Fatal("empty message")
 			}
-			mustContain(t, res.Output, tc.output)
-			if res.Usage != tc.usage {
-				t.Fatalf("usage %+v, want %+v", res.Usage, tc.usage)
+			mustContain(t, res.Output, tt.output)
+			if res.Usage != tt.usage {
+				t.Fatalf("usage %+v, want %+v", res.Usage, tt.usage)
 			}
-			if len(kinds) != len(tc.kinds) {
-				t.Fatalf("event kinds %v, want %v", kinds, tc.kinds)
+			if len(kinds) != len(tt.kinds) {
+				t.Fatalf("event kinds %v, want %v", kinds, tt.kinds)
 			}
-			for k, n := range tc.kinds {
+			for k, n := range tt.kinds {
 				if kinds[k] != n {
-					t.Fatalf("event kinds %v, want %v", kinds, tc.kinds)
+					t.Fatalf("event kinds %v, want %v", kinds, tt.kinds)
 				}
 			}
 		})
@@ -667,7 +667,7 @@ func TestTextResetTimes(t *testing.T) {
 		t.Skip(err)
 	}
 	now := time.Date(2026, 12, 21, 19, 0, 0, 0, zone)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, result string
 		want         time.Time
 	}{
@@ -680,13 +680,13 @@ func TestTextResetTimes(t *testing.T) {
 		{"unknown zone", "resets 9:50pm (Nowhere/Land)", time.Time{}},
 		{"no reset", "You've hit your 5-hour limit", time.Time{}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			q := resultQuotaAt(tc.result, true, "usage_limit_reached", now)
+		t.Run(tt.name, func(t *testing.T) {
+			q := resultQuotaAt(tt.result, true, "usage_limit_reached", now)
 			if q == nil {
 				t.Fatal("want quota")
 			}
-			if !q.ResumeAt.Equal(tc.want) {
-				t.Fatalf("resume at %v, want %v", q.ResumeAt, tc.want)
+			if !q.ResumeAt.Equal(tt.want) {
+				t.Fatalf("resume at %v, want %v", q.ResumeAt, tt.want)
 			}
 		})
 	}

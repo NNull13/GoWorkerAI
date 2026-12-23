@@ -149,9 +149,9 @@ func (*Workspace) Base(ctx context.Context, project, path, artifacts string) (st
 	file := filepath.Join(artifacts, "base")
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+		gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 		defer cancel()
-		if data, err = run(ctx, project, nil, "rev-parse", "--verify", pinRef(path)); err == nil {
+		if data, err = run(gitCtx, project, nil, "rev-parse", "--verify", pinRef(path)); err == nil {
 			if err = os.MkdirAll(artifacts, 0o700); err == nil {
 				err = writeAtomic(file, data)
 			}

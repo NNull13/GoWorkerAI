@@ -91,7 +91,8 @@ func TestPauseRecordsWhoAndWhy(t *testing.T) {
 	if err := s.Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if status, err := s.HubStatus(ctx); err != nil || status.Paused || status.PausedBy != "" || status.PausedWhy != "" {
+	status, err = s.HubStatus(ctx)
+	if err != nil || status.Paused || status.PausedBy != "" || status.PausedWhy != "" {
 		t.Fatalf("status after resume = %+v, %v", status, err)
 	}
 

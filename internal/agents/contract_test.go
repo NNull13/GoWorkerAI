@@ -25,7 +25,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
-func TestHelperProcess(t *testing.T) { agenttest.Main() }
+func TestHelperProcess(_ *testing.T) { agenttest.Main() }
 
 // harness builds the three agents the contract needs from one adapter: one
 // that succeeds, one that runs until stopped, and one with large output.
@@ -37,6 +37,7 @@ type harness struct {
 }
 
 func mustCommand(t *testing.T, mode string) agents.Agent {
+	t.Helper()
 	a, err := command.New(agenttest.Argv(t, mode))
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +46,7 @@ func mustCommand(t *testing.T, mode string) agents.Agent {
 }
 
 func mustCodex(t *testing.T, mode string) agents.Agent {
+	t.Helper()
 	a, err := codex.New(agenttest.FakeCodex(t, mode))
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +57,7 @@ func mustCodex(t *testing.T, mode string) agents.Agent {
 // mustClaude builds a Claude agent whose executable is a /bin/sh script: ok
 // replays a recorded run, hang sleeps, big prints 2 MiB of lines.
 func mustClaude(t *testing.T, mode string) agents.Agent {
+	t.Helper()
 	body := map[string]string{
 		"ok":   "cat >/dev/null; cat '" + claudeFixture(t) + "'",
 		"hang": "cat >/dev/null; exec sleep 60",
@@ -73,6 +76,7 @@ func mustClaude(t *testing.T, mode string) agents.Agent {
 var claudeReplay []byte
 
 func claudeFixture(t *testing.T) string {
+	t.Helper()
 	p := filepath.Join(t.TempDir(), "replay.jsonl")
 	if err := os.WriteFile(p, claudeReplay, 0o600); err != nil {
 		t.Fatal(err)
@@ -186,10 +190,12 @@ func TestContract(t *testing.T) {
 }
 
 func step(t *testing.T) agents.Step {
+	t.Helper()
 	return agents.Step{Workspace: t.TempDir(), Prompt: "contract"}
 }
 
 func contractEvents(t *testing.T, h harness, a agents.Agent) {
+	t.Helper()
 	var (
 		events   []agents.Event
 		returned atomic.Bool

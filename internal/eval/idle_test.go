@@ -21,7 +21,7 @@ func TestEvalRequireIdleAcceptsRejectedHistory(t *testing.T) {
 	if err != nil {
 		t.Skipf("unix socket unavailable: %v", err)
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"tasks":[{"id":"t_1","status":"rejected"},{"id":"t_2","status":"failed"}]}`))
 	})}

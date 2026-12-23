@@ -232,7 +232,7 @@ func TestParkHonorsCancellation(t *testing.T) {
 }
 
 func TestTerminalMailboxKind(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		status tasks.Status
 		reason string
 		want   string
@@ -244,8 +244,8 @@ func TestTerminalMailboxKind(t *testing.T) {
 		{tasks.TaskRejected, "not needed", workflows.MailboxChildFailed},
 		{tasks.Failed, "check_failed_out_of_scope: step c", workflows.MailboxOutOfScope},
 	} {
-		if got := terminalMailboxKind(tc.status, tc.reason); got != tc.want {
-			t.Errorf("terminalMailboxKind(%s, %q) = %s, want %s", tc.status, tc.reason, got, tc.want)
+		if got := terminalMailboxKind(tt.status, tt.reason); got != tt.want {
+			t.Errorf("terminalMailboxKind(%s, %q) = %s, want %s", tt.status, tt.reason, got, tt.want)
 		}
 	}
 	if got := clipUTF8("ééé", 4); got != "…" {

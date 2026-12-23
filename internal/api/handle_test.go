@@ -63,7 +63,7 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"ok"}`, ""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "OPERATOR_TOKEN_REQUIRED") {
 		t.Fatalf("missing token: %d %s", w.Code, w.Body.String())
 	}
-	for name, tc := range map[string]struct {
+	for name, tt := range map[string]struct {
 		path, body, code string
 		status           int
 	}{
@@ -74,8 +74,8 @@ func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
 		"open task":    {"/tasks/" + queued.ID + "/handle", `{"note":"x"}`, "CONFLICT", http.StatusConflict},
 		"missing task": {"/tasks/t_9999/handle", `{"note":"x"}`, "NOT_FOUND", http.StatusNotFound},
 	} {
-		w := postJSON(handler, tc.path, tc.body, testOperatorToken)
-		if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) {
+		w := postJSON(handler, tt.path, tt.body, testOperatorToken)
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), `"code":"`+tt.code+`"`) {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
 		}
 	}

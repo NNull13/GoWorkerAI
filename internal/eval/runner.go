@@ -143,7 +143,7 @@ func (r *runner) run(ctx context.Context, c Case, repo *scratchRepo, project str
 			res.Hidden = &HiddenCheck{ExitCode: -1} // nothing to run them on
 		}
 		res.Outcome = judge(c.Expect, ending{finished: true, refused: true})
-		res.Detail = r.detail(*res, ending{refused: true})
+		res.Detail = detail(*res, ending{refused: true})
 		return nil
 	}
 	if err != nil {
@@ -175,7 +175,7 @@ func (r *runner) run(ctx context.Context, c Case, repo *scratchRepo, project str
 		return err
 	}
 	res.Outcome = judge(c.Expect, end)
-	res.Detail = r.detail(*res, end)
+	res.Detail = detail(*res, end)
 	return nil
 }
 
@@ -558,7 +558,7 @@ func (r *runner) runHidden(ctx context.Context, c Case, repo scratchRepo, timeou
 
 // detail says in a line why a run is not correct, or how it stopped where it
 // could also have delivered.
-func (r *runner) detail(res Result, end ending) string {
+func detail(res Result, end ending) string {
 	if res.Outcome == OutcomeCorrect && (res.Expect != ExpectEither || end.delivered) {
 		return ""
 	}

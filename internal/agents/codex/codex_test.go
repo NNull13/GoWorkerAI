@@ -23,7 +23,7 @@ import (
 //go:embed testdata
 var testdata embed.FS
 
-func TestHelperProcess(t *testing.T) { agenttest.Main() }
+func TestHelperProcess(_ *testing.T) { agenttest.Main() }
 
 func agent(t *testing.T, mode string) *Agent {
 	t.Helper()
@@ -219,7 +219,7 @@ func TestAuth(t *testing.T) {
 	}
 	ctx := context.Background()
 	const login = `[ "$1 $2" = "login status" ] || exit 2; `
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, body, want string
 		fails            bool
 	}{
@@ -227,9 +227,9 @@ func TestAuth(t *testing.T) {
 		{"logged out", login + "echo Not logged in >&2; exit 1", "not authenticated", false},
 		{"no subcommand", "echo unknown >&2; exit 2", "", true},
 	} {
-		got, err := Auth(ctx, write(tc.body))
-		if (err != nil) != tc.fails || got != tc.want {
-			t.Errorf("%s: %q, %v", tc.name, got, err)
+		got, err := Auth(ctx, write(tt.body))
+		if (err != nil) != tt.fails || got != tt.want {
+			t.Errorf("%s: %q, %v", tt.name, got, err)
 		}
 	}
 	if _, err := Auth(ctx, "relative/codex"); err == nil {
@@ -259,15 +259,15 @@ func TestPolicyArgv(t *testing.T) {
 		{"unknown", "full", false, ""},
 		{"old shell name", "workspace", false, ""},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			step := agents.Step{Workspace: t.TempDir(), Prompt: "p", Access: tc.access, Network: tc.network}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			step := agents.Step{Workspace: t.TempDir(), Prompt: "p", Access: tt.access, Network: tt.network}
 			res, err := agent(t, "codex-args").Run(context.Background(), step, nil)
-			if tc.want == "" {
+			if tt.want == "" {
 				if err == nil || !strings.Contains(err.Error(), "unsupported access") || res.ExitCode != -1 {
 					t.Fatalf("%+v, %v; want unsupported access", res, err)
 				}
-				if _, err := Flags(tc.access, tc.network); err == nil {
+				if _, err := Flags(tt.access, tt.network); err == nil {
 					t.Error("Flags accepted a rejected policy")
 				}
 				return
@@ -275,7 +275,7 @@ func TestPolicyArgv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mustContain(t, res.Output, tc.want)
+			mustContain(t, res.Output, tt.want)
 			if strings.Contains(res.Output, "danger") || strings.Contains(res.Output, "bypass") {
 				t.Errorf("broad bypass in argv:\n%s", res.Output)
 			}
@@ -362,7 +362,7 @@ func TestContinuationInvocation(t *testing.T) {
 	base := []string{"-a", "never", "-c", `approval_policy="never"`, "--disable", "memories", "--disable", "external_agent_memory_import",
 		"-c", "sandbox_workspace_write.network_access=true", "-c", `mcp_servers."search".command="test-server"`,
 		"-c", `mcp_servers."search".args=[]`, "-c", `mcp_servers."search".default_tools_approval_mode="approve"`}
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, session, output string
 		persist               bool
 		suffix                []string
@@ -372,18 +372,18 @@ func TestContinuationInvocation(t *testing.T) {
 		{"initial", "", string(initial), true, []string{"exec", "--json", "--sandbox", "workspace-write", "--model", "gpt-x", "-"}, 65159, 128},
 		{"resume", id, resumed, true, []string{"-c", `sandbox_mode="workspace-write"`, "exec", "resume", "--json", "--model", "gpt-x", id, "-"}, 30, 7},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a, err := New(agenttest.RecordingCLI(t, "codex", tc.output))
+		t.Run(tt.name, func(t *testing.T) {
+			a, err := New(agenttest.RecordingCLI(t, "codex", tt.output))
 			if err != nil {
 				t.Fatal(err)
 			}
-			step := agents.Step{Workspace: t.TempDir(), Prompt: "Prompt for " + tc.name + "\n", Model: "gpt-x", Access: "edit_and_run", Network: true,
-				Session: tc.session, PersistSession: tc.persist, MCPServers: []agents.MCPServer{{Name: "search", Command: "test-server"}}}
+			step := agents.Step{Workspace: t.TempDir(), Prompt: "Prompt for " + tt.name + "\n", Model: "gpt-x", Access: "edit_and_run", Network: true,
+				Session: tt.session, PersistSession: tt.persist, MCPServers: []agents.MCPServer{{Name: "search", Command: "test-server"}}}
 			res, err := a.Run(t.Context(), step, nil)
-			if err != nil || res.ExitCode != 0 || res.SessionID != id || !res.Usage.Known || res.Usage.TokensIn != tc.in || res.Usage.TokensOut != tc.out {
+			if err != nil || res.ExitCode != 0 || res.SessionID != id || !res.Usage.Known || res.Usage.TokensIn != tt.in || res.Usage.TokensOut != tt.out {
 				t.Fatalf("result = %+v, %v", res, err)
 			}
-			agenttest.CheckInvocation(t, step.Workspace, step.Prompt, append(append([]string(nil), base...), tc.suffix...))
+			agenttest.CheckInvocation(t, step.Workspace, step.Prompt, append(append([]string(nil), base...), tt.suffix...))
 		})
 	}
 }
@@ -407,7 +407,7 @@ func TestUsageLimitStream(t *testing.T) {
 	const first = `{"type":"error","message":"` + message + `"}`
 	const failed = `{"type":"turn.failed","error":{"message":"` + message + `"}}`
 	reset := time.Date(2026, time.December, 21, 0, 26, 0, 0, time.Local)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, stream string
 		want         time.Time
 		recovered    bool
@@ -420,20 +420,20 @@ func TestUsageLimitStream(t *testing.T) {
 		{"follow-up without reset", first + "\n" + `{"type":"turn.failed"}`, reset, false},
 		{"recovered turn", first + "\n" + `{"type":"turn.completed"}`, time.Time{}, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			exe := filepath.Join(t.TempDir(), "codex")
 			exit := "1"
-			if tc.recovered {
+			if tt.recovered {
 				exit = "0"
 			}
-			body := "cat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit " + exit + "\n"
+			body := "cat >/dev/null\ncat <<'STREAM'\n" + tt.stream + "\nSTREAM\nexit " + exit + "\n"
 			clitest.Write(t, exe, body)
 			a, err := New(exe)
 			if err != nil {
 				t.Fatal(err)
 			}
 			res, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
-			if tc.recovered {
+			if tt.recovered {
 				if err != nil || res.ExitCode != 0 {
 					t.Fatalf("recovered turn: exit=%d, err=%v", res.ExitCode, err)
 				}
@@ -443,8 +443,8 @@ func TestUsageLimitStream(t *testing.T) {
 			if res.ExitCode != 1 || !errors.Is(err, agents.ErrQuota) || !errors.As(err, &quota) {
 				t.Fatalf("exit=%d, want quota error, got %v", res.ExitCode, err)
 			}
-			if !quota.ResumeAt.Equal(tc.want) {
-				t.Fatalf("resume at %v, want %v", quota.ResumeAt, tc.want)
+			if !quota.ResumeAt.Equal(tt.want) {
+				t.Fatalf("resume at %v, want %v", quota.ResumeAt, tt.want)
 			}
 		})
 	}
@@ -534,20 +534,20 @@ func TestReplayFixtures(t *testing.T) {
 	if err := os.CopyFS(replays, testdata); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			base := prefix + tc.name
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := prefix + tt.name
 			raw, err := testdata.ReadFile(base + ".exit")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if code, _ := strconv.Atoi(strings.TrimSpace(string(raw))); code != tc.exit {
-				t.Fatalf(".exit holds %d, case expects %d", code, tc.exit)
+			if code, _ := strconv.Atoi(strings.TrimSpace(string(raw))); code != tt.exit {
+				t.Fatalf(".exit holds %d, case expects %d", code, tt.exit)
 			}
 			kinds := map[agents.EventKind]int{}
 			var calls, results []agents.Event
 			step := agents.Step{Workspace: t.TempDir(), Prompt: "replay"}
-			res, err := fixtureAgent(t, filepath.Join(replays, base), tc.exit).Run(context.Background(), step,
+			res, err := fixtureAgent(t, filepath.Join(replays, base), tt.exit).Run(context.Background(), step,
 				func(e agents.Event) {
 					kinds[e.Kind]++
 					switch e.Kind {
@@ -557,37 +557,37 @@ func TestReplayFixtures(t *testing.T) {
 						results = append(results, e)
 					}
 				})
-			if tc.quota {
+			if tt.quota {
 				var quota *agents.QuotaError
 				if !errors.As(err, &quota) || !quota.ResumeAt.IsZero() {
 					t.Fatalf("want quota error with redacted reset time, got %v", err)
 				}
-			} else if tc.login && !errors.Is(err, agents.ErrLoginRequired) {
+			} else if tt.login && !errors.Is(err, agents.ErrLoginRequired) {
 				t.Fatalf("err = %v, want login required", err)
-			} else if !tc.login && err != nil {
+			} else if !tt.login && err != nil {
 				t.Fatalf("err = %v", err)
 			}
-			if res.ExitCode != tc.exit || res.SessionID != tc.session {
-				t.Fatalf("exit %d session %q, want %d %q", res.ExitCode, res.SessionID, tc.exit, tc.session)
+			if res.ExitCode != tt.exit || res.SessionID != tt.session {
+				t.Fatalf("exit %d session %q, want %d %q", res.ExitCode, res.SessionID, tt.exit, tt.session)
 			}
-			mustContain(t, res.Output, tc.failure)
-			if res.Message != tc.message || res.Usage != tc.usage {
-				t.Fatalf("message %q usage %+v, want %q %+v", res.Message, res.Usage, tc.message, tc.usage)
+			mustContain(t, res.Output, tt.failure)
+			if res.Message != tt.message || res.Usage != tt.usage {
+				t.Fatalf("message %q usage %+v, want %q %+v", res.Message, res.Usage, tt.message, tt.usage)
 			}
-			if len(calls) != len(tc.calls) || len(results) != len(tc.calls) {
-				t.Fatalf("%d calls, %d results, want %d", len(calls), len(results), len(tc.calls))
+			if len(calls) != len(tt.calls) || len(results) != len(tt.calls) {
+				t.Fatalf("%d calls, %d results, want %d", len(calls), len(results), len(tt.calls))
 			}
 			for i, c := range calls {
-				if c.Text != tc.calls[i] || results[i].CallID != c.CallID || !strings.HasPrefix(results[i].Text, "exit 0") {
+				if c.Text != tt.calls[i] || results[i].CallID != c.CallID || !strings.HasPrefix(results[i].Text, "exit 0") {
 					t.Fatalf("call %+v result %+v", c, results[i])
 				}
 			}
-			if len(kinds) != len(tc.kinds) {
-				t.Fatalf("event kinds %v, want %v", kinds, tc.kinds)
+			if len(kinds) != len(tt.kinds) {
+				t.Fatalf("event kinds %v, want %v", kinds, tt.kinds)
 			}
-			for k, n := range tc.kinds {
+			for k, n := range tt.kinds {
 				if kinds[k] != n {
-					t.Fatalf("event kinds %v, want %v", kinds, tc.kinds)
+					t.Fatalf("event kinds %v, want %v", kinds, tt.kinds)
 				}
 			}
 		})
@@ -595,7 +595,7 @@ func TestReplayFixtures(t *testing.T) {
 }
 
 func TestUsagePresenceAndCacheBounds(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		usage          string
 		known, unknown bool
 		cached         int64
@@ -608,10 +608,10 @@ func TestUsagePresenceAndCacheBounds(t *testing.T) {
 		{`{"input_tokens":5,"cached_input_tokens":0}`, true, false, 0},
 		{`{"input_tokens":5,"cached_input_tokens":3}`, true, false, 3},
 	} {
-		t.Run(tc.usage, func(t *testing.T) {
+		t.Run(tt.usage, func(t *testing.T) {
 			p := newParser(nil)
-			p.line([]byte(`{"type":"turn.completed","usage":`+tc.usage+`}`), false)
-			if p.usage.Known != tc.known || p.usage.CacheUnknown != tc.unknown || p.usage.Cached != tc.cached {
+			p.line([]byte(`{"type":"turn.completed","usage":`+tt.usage+`}`), false)
+			if p.usage.Known != tt.known || p.usage.CacheUnknown != tt.unknown || p.usage.Cached != tt.cached {
 				t.Fatalf("usage = %+v", p.usage)
 			}
 		})
@@ -619,7 +619,7 @@ func TestUsagePresenceAndCacheBounds(t *testing.T) {
 }
 
 func TestLoginRequiredStream(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, stream string
 		login        bool
 	}{
@@ -629,17 +629,17 @@ func TestLoginRequiredStream(t *testing.T) {
 		{"other failure", `{"type":"turn.failed","error":{"message":"stream disconnected"}}`, false},
 		{"usage limit wins", `{"type":"turn.failed","error":{"message":"You've hit your usage limit. Please sign in again later."}}`, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			exe := filepath.Join(t.TempDir(), "codex")
-			body := "cat >/dev/null\ncat <<'STREAM'\n" + tc.stream + "\nSTREAM\nexit 1\n"
+			body := "cat >/dev/null\ncat <<'STREAM'\n" + tt.stream + "\nSTREAM\nexit 1\n"
 			clitest.Write(t, exe, body)
 			a, err := New(exe)
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, err = a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
-			if got := errors.Is(err, agents.ErrLoginRequired); got != tc.login {
-				t.Fatalf("login required = %t for %v, want %t", got, err, tc.login)
+			if got := errors.Is(err, agents.ErrLoginRequired); got != tt.login {
+				t.Fatalf("login required = %t for %v, want %t", got, err, tt.login)
 			}
 		})
 	}
@@ -670,7 +670,7 @@ func TestOddAnswers(t *testing.T) {
 	const done = `{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":2}}` + "\n"
 	const answer = `{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"the report"}}` + "\n"
 	hugeLine := `{"type":"item.completed","item":{"id":"c","type":"command_execution","aggregated_output":"` + strings.Repeat("z", 3<<20) + `","exit_code":0}}` + "\n"
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, stream, stderr string
 		exit                 int
 		wantErr              error
@@ -690,13 +690,13 @@ func TestOddAnswers(t *testing.T) {
 		{name: "model refused", stream: `{"type":"error","message":"The 'nope' model is not supported when using Codex with a ChatGPT account."}` + "\n" + `{"type":"turn.failed","error":{"message":"The 'nope' model is not supported when using Codex with a ChatGPT account."}}` + "\n", exit: 1},
 		{name: "session cannot be resumed", stderr: "Error: thread/resume: no rollout found for thread id x\n", exit: 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			res, _, err := runStream(t, tc.stream, tc.stderr, tc.exit)
-			if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
-				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+		t.Run(tt.name, func(t *testing.T) {
+			res, _, err := runStream(t, tt.stream, tt.stderr, tt.exit)
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
-			if res.ExitCode != tc.exit || res.Message != tc.message || res.Usage != tc.usage {
-				t.Fatalf("exit %d message %q usage %+v, want %d %q %+v", res.ExitCode, res.Message, res.Usage, tc.exit, tc.message, tc.usage)
+			if res.ExitCode != tt.exit || res.Message != tt.message || res.Usage != tt.usage {
+				t.Fatalf("exit %d message %q usage %+v, want %d %q %+v", res.ExitCode, res.Message, res.Usage, tt.exit, tt.message, tt.usage)
 			}
 		})
 	}

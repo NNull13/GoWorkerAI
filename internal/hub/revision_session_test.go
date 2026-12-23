@@ -40,7 +40,7 @@ func assertNeverReviewerSession(t *testing.T, calls []agents.Step) {
 }
 
 func TestRevisionStartsFreshWhenTheStepCannotKeepASession(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name   string
 		config string
 	}{
@@ -57,8 +57,8 @@ func TestRevisionStartsFreshWhenTheStepCannotKeepASession(t *testing.T) {
 			return config[:start] + "}," + config[end+len(`]}},`):]
 		}()},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := startContinueHub(t, tc.config, sequence(
+		t.Run(tt.name, func(t *testing.T) {
+			c := startContinueHub(t, tt.config, sequence(
 				reply(doneReport, "implementer-session", 1), reply("review done", "reviewer-session", 1),
 				reply(doneReport, "implementer-session-2", 1), reply("review done", "reviewer-session-2", 1)))
 			task := c.submit(t, "repo")
@@ -129,7 +129,7 @@ const teamReviseConfig = `{
 }`
 
 func TestRoleRevisionResumesOnlyTheMemberThatWroteTheCheckpoint(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name    string
 		wrap    func(storage.Store) storage.Store
 		resumes bool
@@ -142,9 +142,9 @@ func TestRoleRevisionResumesOnlyTheMemberThatWroteTheCheckpoint(t *testing.T) {
 			return rewriteCheckpoint{Store: db, segment: 0, value: "other-profile"}
 		}, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			c := startContinueHubOn(t, teamReviseConfig, sequence(
-				reply(doneReport, "implementer-session", 1), reply(doneReport, "implementer-session-2", 1)), "original", tc.wrap)
+				reply(doneReport, "implementer-session", 1), reply(doneReport, "implementer-session-2", 1)), "original", tt.wrap)
 			task := c.submit(t, "repo")
 			if gated := waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval); gated.ReviseSession == "" {
 				t.Fatalf("the role step stored no checkpoint: %+v", gated)
@@ -155,7 +155,7 @@ func TestRoleRevisionResumesOnlyTheMemberThatWroteTheCheckpoint(t *testing.T) {
 				t.Fatalf("invocations = %d, want 2", len(calls))
 			}
 			want := ""
-			if tc.resumes {
+			if tt.resumes {
 				want = "implementer-session"
 			}
 			if calls[1].Session != want || !strings.Contains(calls[1].Prompt, "Add a test.") {

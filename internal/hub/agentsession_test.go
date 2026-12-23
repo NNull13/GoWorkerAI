@@ -238,11 +238,11 @@ func TestAgentSubmitTaskRequiresGrant(t *testing.T) {
 		{"unlisted workflow", `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`, "member", "other"},
 		{"refused definition", `{"name": "task.submit", "kind": "hub"}`, "member", "child"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h, db, parent, _, catalog := submitTestHub(t, tc.tool)
-			sess := bindTestProfile(t, h, parent, catalog, tc.profile)
-			if _, err := h.AgentSubmitTask(ctx, sess, tc.workflow, "", childInputs(1)); !errors.Is(err, tools.ErrNotGranted) {
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			h, db, parent, _, catalog := submitTestHub(t, tt.tool)
+			sess := bindTestProfile(t, h, parent, catalog, tt.profile)
+			if _, err := h.AgentSubmitTask(ctx, sess, tt.workflow, "", childInputs(1)); !errors.Is(err, tools.ErrNotGranted) {
 				t.Fatalf("err = %v, want not granted", err)
 			}
 			if launched, err := db.Children(ctx, parent.ID); err != nil || len(launched) != 0 {

@@ -13,7 +13,7 @@ import (
 )
 
 func TestLoginFailurePausesUntilOperatorResumes(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name  string
 		fail  error
 		exit  int
@@ -23,12 +23,12 @@ func TestLoginFailurePausesUntilOperatorResumes(t *testing.T) {
 		{"probe finds signed out", errors.New("exit status 1"), -1, agents.AuthSignedOut},
 		{"nonzero exit with signed out probe", nil, 1, agents.AuthSignedOut},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			db := openTestStore(t)
 			var runs atomic.Int32
 			h := New(Deps{Store: db, Workspace: deliveryWorkspace{stubWorkspace{diff: []byte("changed")}}, StateDir: t.TempDir(), Specs: testAdapters(),
 				ProviderProbes: map[string]func(context.Context) agents.Connection{"fake": func(context.Context) agents.Connection {
-					return agents.Connection{Installed: true, Auth: tc.probe}
+					return agents.Connection{Installed: true, Auth: tt.probe}
 				}},
 				NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
 					if name == checkAdapter {
@@ -36,7 +36,7 @@ func TestLoginFailurePausesUntilOperatorResumes(t *testing.T) {
 					}
 					return funcAgent(func(context.Context, agents.Step, func(agents.Event)) (agents.Result, error) {
 						if runs.Add(1) == 1 {
-							return agents.Result{ExitCode: tc.exit}, tc.fail
+							return agents.Result{ExitCode: tt.exit}, tt.fail
 						}
 						return agents.Result{Message: "done"}, nil
 					}), nil

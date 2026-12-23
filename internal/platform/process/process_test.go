@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 
 // TestHelperProcess is a child process only when invoked with "-- mode".
 // The environment allowlist strips custom variables, so the mode travels in argv.
-func TestHelperProcess(t *testing.T) {
+func TestHelperProcess(_ *testing.T) {
 	args := os.Args
 	for len(args) > 0 && args[0] != "--" {
 		args = args[1:]
@@ -175,6 +175,7 @@ func (w *readyWriter) Write(p []byte) (int, error) {
 }
 
 func spec(t *testing.T, mode string) Spec {
+	t.Helper()
 	return Spec{Argv: helperArgv(t, mode), Dir: t.TempDir()}
 }
 

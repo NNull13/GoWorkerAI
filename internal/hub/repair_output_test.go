@@ -31,7 +31,7 @@ func TestRepairOutput(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(state, "check.log"), []byte(log), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			failed := &checkFailure{ExitCode: 1}
+			failed := &checkError{ExitCode: 1}
 			failed.Log, failed.Output = "check.log", process.Clip(tt.body, process.OutputLimit)
 			got := New(Deps{StateDir: state}).repairOutput(failed)
 			if tt.exact && got != failed.Output {
@@ -53,7 +53,7 @@ func TestRepairOutput(t *testing.T) {
 }
 
 func TestRepairOutputWithoutLog(t *testing.T) {
-	failed := &checkFailure{ExitCode: 1}
+	failed := &checkError{ExitCode: 1}
 	failed.Log, failed.Output = "missing.log", "the end"
 	if got := New(Deps{StateDir: t.TempDir()}).repairOutput(failed); got != "the end" {
 		t.Errorf("output = %q, want the end", got)
@@ -163,7 +163,7 @@ func TestRepairOutputDoesNotRepeatTheShortExcerpt(t *testing.T) {
 	const goFail = "--- FAIL: TestApply (0.25s)\n    main_test.go:1177: revision stayed\n"
 	body := goFail + strings.Repeat("noise\n", 1000) + strings.Repeat("error: later\n", 3) + strings.Repeat("noise\n", 600)
 	h, rel := writeCheckLog(t, body)
-	failed := &checkFailure{ExitCode: 1}
+	failed := &checkError{ExitCode: 1}
 	failed.Log, failed.Output = rel, h.keepOutput(rel, process.Clip(body, process.OutputLimit))
 	if !strings.HasPrefix(failed.Output, failureHeading) {
 		t.Fatalf("kept output = %q, want the failure lines first", failed.Output)

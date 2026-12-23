@@ -110,7 +110,7 @@ func personRequired(w http.ResponseWriter, err error) {
 	problem(w, http.StatusForbidden, "PERSON_REQUIRED", err)
 }
 
-func (s *server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
+func (*server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 	who := callerOf(r)
 	respond(w, client.Identity{Actor: client.Actor(who.Actor), Scope: who.scope, ExpiresAt: who.expires}, nil)
 }

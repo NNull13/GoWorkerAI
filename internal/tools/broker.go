@@ -15,6 +15,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
+// Why a call to a tool did not run.
 var (
 	ErrNotGranted    = errors.New("tool not granted")
 	ErrNeedsApproval = errors.New("tool needs approval")
@@ -23,6 +24,7 @@ var (
 	ErrUnknownTool   = errors.New("unknown tool")
 )
 
+// MaxOutput is the most bytes of a tool result that an agent receives.
 const MaxOutput = 64 * 1024
 
 // Request identifies a call and the caller's profile grants.

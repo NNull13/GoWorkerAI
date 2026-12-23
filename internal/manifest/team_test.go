@@ -98,18 +98,18 @@ func TestTeamValidationErrors(t *testing.T) {
 			wantPath: "team.ada.role",
 		},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
 			data := []byte(`{
 				"apiVersion": "goworker/v1",
 				"projects": {"app": {"root": "/work/app"}},
 				"profiles": {"dev": {"adapter": "fake", "access": "read_only"}},
-				"team": ` + tc.teamJSON + `,
+				"team": ` + tt.teamJSON + `,
 				"workflows": {"wf": {"projects": ["app"], "steps": [{"id": "s1", "type": "agent", "profile": "dev"}]}}
 			}`)
 			_, err := Parse(data, testAdapters)
 			if err == nil {
-				t.Fatalf("expected error %s at %s, got nil", tc.wantCode, tc.wantPath)
+				t.Fatalf("expected error %s at %s, got nil", tt.wantCode, tt.wantPath)
 			}
 			var errs Errors
 			if !errors.As(err, &errs) {
@@ -117,13 +117,13 @@ func TestTeamValidationErrors(t *testing.T) {
 			}
 			found := false
 			for _, e := range errs {
-				if e.Code == tc.wantCode && e.Path == tc.wantPath {
+				if e.Code == tt.wantCode && e.Path == tt.wantPath {
 					found = true
 					break
 				}
 			}
 			if !found {
-				t.Fatalf("errors = %v, want %s at %s", errs, tc.wantCode, tc.wantPath)
+				t.Fatalf("errors = %v, want %s at %s", errs, tt.wantCode, tt.wantPath)
 			}
 		})
 	}
@@ -180,7 +180,7 @@ func TestRoleAuthorityWithPublishedSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, old, new string
 		changed        bool
 	}{
@@ -190,8 +190,8 @@ func TestRoleAuthorityWithPublishedSnapshots(t *testing.T) {
 		{"change reviewer limit", `"role":"reviewer","description":"Reviews."`, `"role":"reviewer","description":"Reviews.","max_parallel":2`, false},
 		{"change unused role", `"role":"coordinator"`, `"role":"dispatcher"`, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data := strings.Replace(teamRoleManifest, tc.old, tc.new, 1)
+		t.Run(tt.name, func(t *testing.T) {
+			data := strings.Replace(teamRoleManifest, tt.old, tt.new, 1)
 			if data == teamRoleManifest {
 				t.Fatal("fixture was unchanged")
 			}
@@ -200,7 +200,7 @@ func TestRoleAuthorityWithPublishedSnapshots(t *testing.T) {
 				t.Fatal(err)
 			}
 			var want []string
-			if tc.changed {
+			if tt.changed {
 				want = []string{"workflow/fix/app"}
 			}
 			if got := workflows.AuthorityChanges(prior, next); !slices.Equal(got, want) {
@@ -211,13 +211,13 @@ func TestRoleAuthorityWithPublishedSnapshots(t *testing.T) {
 }
 
 func TestTeamRequiresMemberWithConfiguredSubmitGrant(t *testing.T) {
-	for _, tc := range []struct{ name, old, new string }{
+	for _, tt := range []struct{ name, old, new string }{
 		{"grant belongs to a nonmember", `"profile":"coord","role":"coordinator"`, `"profile":"fake-read","role":"coordinator"`},
 		{"allowlist omitted", `,"workflows":["fix"]`, ""},
 		{"allowlist empty", `"workflows":["fix"]`, `"workflows":[]`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := ParseSnapshot([]byte(strings.Replace(teamRoleManifest, tc.old, tc.new, 1)), testAdapters)
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := ParseSnapshot([]byte(strings.Replace(teamRoleManifest, tt.old, tt.new, 1)), testAdapters)
 			requireManifestProblem(t, err, "team", CodeRequired, "task.submit with workflows")
 		})
 	}

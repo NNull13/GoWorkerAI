@@ -12,7 +12,7 @@ func TestTriggerAuthorityChanges(t *testing.T) {
 	with := func(trigger Trigger) Catalog {
 		return Catalog{Triggers: map[string]Trigger{"review": trigger}}
 	}
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name   string
 		change func(*Trigger)
 		widens bool
@@ -29,12 +29,12 @@ func TestTriggerAuthorityChanges(t *testing.T) {
 		{"lower limit", func(t *Trigger) { t.Limits.MaxOpen-- }, false},
 		{"set limit", func(t *Trigger) { t.Limits.MaxPerHour = 2 }, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			next := prior
-			tc.change(&next)
+			tt.change(&next)
 			got := AuthorityChanges(with(prior), with(next))
 			var want []string
-			if tc.widens {
+			if tt.widens {
 				want = []string{"trigger/review"}
 			}
 			if !slices.Equal(got, want) {

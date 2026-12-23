@@ -221,7 +221,7 @@ func TestFireTriggerDeduplicationAndRollingLimits(t *testing.T) {
 
 func TestTriggerPublishValidatesMapping(t *testing.T) {
 	h := New(Deps{Store: openTestStore(t), Specs: testAdapters()})
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, config, want string
 	}{
 		{"syntax", strings.Replace(minuteTrigger, "{{.slot}}", "{{", 1), "unclosed action"},
@@ -232,11 +232,11 @@ func TestTriggerPublishValidatesMapping(t *testing.T) {
 		{"sample", strings.Replace(manualTrigger, `"title":"example"`, `"other":"example"`, 1), "map has no entry"},
 		{"no slot", strings.Replace(minuteTrigger, `"* * * * *"`, `"0 0 31 2 *"`, 1), "no slot in the next 5 years"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := h.Publish(t.Context(), triggerConfig(tc.config), "none", true)
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := h.Publish(t.Context(), triggerConfig(tt.config), "none", true)
 			var failure *Error
-			if !errors.As(err, &failure) || failure.Kind != ConfigInvalid || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Publish = %v, want CONFIG_INVALID containing %q", err, tc.want)
+			if !errors.As(err, &failure) || failure.Kind != ConfigInvalid || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Publish = %v, want CONFIG_INVALID containing %q", err, tt.want)
 			}
 		})
 	}
@@ -458,7 +458,7 @@ func TestTriggerErrorBackoffRetainsScheduleSlot(t *testing.T) {
 }
 
 func TestScheduleRateLimitsDeferOnceAndRecover(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		limit         string
 		stillDeferred time.Duration
 		recovered     time.Duration
@@ -466,28 +466,28 @@ func TestScheduleRateLimitsDeferOnceAndRecover(t *testing.T) {
 		{"max_per_hour", 30 * time.Minute, time.Hour},
 		{"max_per_day", 2 * time.Hour, 24 * time.Hour},
 	} {
-		t.Run(tc.limit, func(t *testing.T) {
+		t.Run(tt.limit, func(t *testing.T) {
 			ctx := t.Context()
 			db := openTestStore(t)
 			start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 			now := start
-			config := strings.Replace(minuteTrigger, `"catch_up":"all"`, `"catch_up":"all","limits":{"`+tc.limit+`":1}`, 1)
+			config := strings.Replace(minuteTrigger, `"catch_up":"all"`, `"catch_up":"all","limits":{"`+tt.limit+`":1}`, 1)
 			h := newTriggerHub(t, db, &now, config)
 			for range 4 {
 				now = now.Add(time.Minute)
 				pollTimes(t, h, 1)
 			}
-			now = start.Add(time.Minute + tc.stillDeferred)
+			now = start.Add(time.Minute + tt.stillDeferred)
 			pollTimes(t, h, 1)
 			state, err := db.TriggerState(ctx, "intake")
-			if err != nil || state.Cursor != "2026-12-21T12:01:00Z" || state.Pending != "2026-12-21T12:02:00Z" || state.Deferred != tc.limit {
+			if err != nil || state.Cursor != "2026-12-21T12:01:00Z" || state.Pending != "2026-12-21T12:02:00Z" || state.Deferred != tt.limit {
 				t.Fatalf("deferred state = %+v, %v", state, err)
 			}
 			skips := triggerEvents(t, db, tasks.TriggerSkipped)
-			if len(skips) != 1 || skips[0]["reason"] != tc.limit || skips[0]["item"] != "2026-12-21T12:02:00Z" {
+			if len(skips) != 1 || skips[0]["reason"] != tt.limit || skips[0]["item"] != "2026-12-21T12:02:00Z" {
 				t.Fatalf("deferral must be audited once, got %+v", skips)
 			}
-			now = start.Add(time.Minute + tc.recovered)
+			now = start.Add(time.Minute + tt.recovered)
 			pollTimes(t, h, 1)
 			state, err = db.TriggerState(ctx, "intake")
 			if err != nil || state.Cursor != "2026-12-21T12:02:00Z" || state.Pending != "" || state.Deferred != "" {
@@ -501,7 +501,7 @@ func TestScheduleRateLimitsDeferOnceAndRecover(t *testing.T) {
 }
 
 func TestScheduleCatchUpSkipAndAll(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		mode    string
 		want    []string
 		skipped string
@@ -509,11 +509,11 @@ func TestScheduleCatchUpSkipAndAll(t *testing.T) {
 		{"skip", []string{"12:05"}, "2026-12-21T12:04:00Z"},
 		{"all", []string{"12:01", "12:02", "12:03", "12:04", "12:05"}, ""},
 	} {
-		t.Run(tc.mode, func(t *testing.T) {
+		t.Run(tt.mode, func(t *testing.T) {
 			ctx := t.Context()
 			db := openTestStore(t)
 			now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-			h := newTriggerHub(t, db, &now, strings.Replace(minuteTrigger, `"all"`, `"`+tc.mode+`"`, 1))
+			h := newTriggerHub(t, db, &now, strings.Replace(minuteTrigger, `"all"`, `"`+tt.mode+`"`, 1))
 			if err := h.PauseTrigger(ctx, "intake", true); err != nil {
 				t.Fatal(err)
 			}
@@ -523,15 +523,15 @@ func TestScheduleCatchUpSkipAndAll(t *testing.T) {
 			}
 			pollTimes(t, h, 7)
 			var want []string
-			for _, slot := range tc.want {
+			for _, slot := range tt.want {
 				want = append(want, `{"brief":"2026-12-21T`+slot+`:00Z"}`)
 			}
 			if got := taskInputs(t, db); !slices.Equal(got, want) {
 				t.Fatalf("tasks = %v, want %v", got, want)
 			}
 			skips := triggerEvents(t, db, tasks.TriggerSkipped)
-			if tc.skipped == "" && len(skips) != 0 ||
-				tc.skipped != "" && (len(skips) != 1 || skips[0]["item"] != tc.skipped || skips[0]["reason"] != "catch_up: "+tc.mode) {
+			if tt.skipped == "" && len(skips) != 0 ||
+				tt.skipped != "" && (len(skips) != 1 || skips[0]["item"] != tt.skipped || skips[0]["reason"] != "catch_up: "+tt.mode) {
 				t.Fatalf("skipped events = %+v", skips)
 			}
 		})

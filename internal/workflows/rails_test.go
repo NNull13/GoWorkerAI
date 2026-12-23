@@ -82,12 +82,12 @@ func TestEffectiveRailsInheritance(t *testing.T) {
 			want:     func(*Rails) {},
 		},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			want := defaults
 			want.InheritDefaults = new(true)
-			tc.want(&want)
-			got := EffectiveRails(railsCatalog(tc.top, tc.project, tc.workflow), "repo", "flow")
+			tt.want(&want)
+			got := EffectiveRails(railsCatalog(tt.top, tt.project, tt.workflow), "repo", "flow")
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("EffectiveRails =\n%+v\nwant\n%+v", got, want)
 			}
@@ -165,16 +165,16 @@ func TestRailsWidened(t *testing.T) {
 		},
 			[]string{"budgets.children_per_objective", "budgets.tasks_per_day", "budgets.tokens_per_day", "budgets.wakes_per_objective"}},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			next := base
 			next.Git.Integrate = new(*base.Git.Integrate)
-			tc.edit(&next)
+			tt.edit(&next)
 			// Daily budgets are counted per level, so they stay at the top.
 			top := Rails{Budgets: BudgetRails{TokensPerDay: next.Budgets.TokensPerDay, TasksPerDay: next.Budgets.TasksPerDay}}
 			got := RailsWidened(railsCatalog(base, Rails{}, Rails{}), railsCatalog(top, Rails{}, next))
 			var want []string
-			for _, field := range tc.want {
+			for _, field := range tt.want {
 				want = append(want, "rails/flow/repo/"+field)
 			}
 			slices.Sort(want)
@@ -218,7 +218,7 @@ func TestRailsStayOutOfAuthority(t *testing.T) {
 }
 
 func TestAccessAbove(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		access, ceiling string
 		want            bool
 	}{
@@ -228,8 +228,8 @@ func TestAccessAbove(t *testing.T) {
 		{AccessEdit, AccessReadOnly, true},
 		{AccessReadOnly, AccessReadOnly, false},
 	} {
-		if got := AccessAbove(tc.access, tc.ceiling); got != tc.want {
-			t.Errorf("AccessAbove(%q, %q) = %v", tc.access, tc.ceiling, got)
+		if got := AccessAbove(tt.access, tt.ceiling); got != tt.want {
+			t.Errorf("AccessAbove(%q, %q) = %v", tt.access, tt.ceiling, got)
 		}
 	}
 }

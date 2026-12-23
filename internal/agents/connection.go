@@ -18,6 +18,7 @@ import (
 // AuthState describes the authentication state reported by a provider.
 type AuthState string
 
+// What a provider says about its session. AuthUnknown is any other answer.
 const (
 	AuthSignedIn  AuthState = "signed_in"
 	AuthSignedOut AuthState = "signed_out"
@@ -63,12 +64,12 @@ func (runner probeRunner) probe(ctx context.Context, executable, provider string
 	result = Connection{Auth: AuthUnknown}
 	path, err := exec.LookPath(executable)
 	if err != nil {
-		return
+		return result
 	}
 	result.Installed = true
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return
+		return result
 	}
 	run := func(capture bool, args ...string) (string, int, bool) {
 		out := &probeOutput{}
@@ -130,12 +131,12 @@ func (runner probeRunner) probe(ctx context.Context, executable, provider string
 				}
 			}
 		}
-		return
+		return result
 	case "antigravity":
 		var help string
 		help, code, ok = run(true, "login", "--help")
 		if !ok || code != 0 || !regexp.MustCompile(`(^|[^[:alnum:]_-])--status([^[:alnum:]_-]|$)`).MatchString(help) {
-			return
+			return result
 		}
 		_, code, ok = run(false, "login", "--status")
 	}
@@ -147,7 +148,7 @@ func (runner probeRunner) probe(ctx context.Context, executable, provider string
 			result.Auth = AuthSignedOut
 		}
 	}
-	return
+	return result
 }
 
 type probeOutput struct {

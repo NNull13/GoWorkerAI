@@ -99,7 +99,7 @@ func TestApprovalsTimeoutIsRailsAlias(t *testing.T) {
 }
 
 func TestRailsDecodeErrors(t *testing.T) {
-	for name, tc := range map[string]struct{ yaml, code, path string }{
+	for name, tt := range map[string]struct{ yaml, code, path string }{
 		"unknown field":           {"rails: {paths: {allow: [x]}}", CodeUnknownField, "rails.paths.allow"},
 		"wrong type":              {"rails: {diff: {max_lines: many}}", CodeInvalidType, "rails.diff.max_lines"},
 		"inherit_defaults type":   {"rails: {inherit_defaults: nope}", CodeInvalidType, "rails.inherit_defaults"},
@@ -107,8 +107,8 @@ func TestRailsDecodeErrors(t *testing.T) {
 		"unknown integrate field": {"rails: {git: {integrate: {into: [develop], fast_forward: true}}}", CodeUnknownField, "rails.git.integrate.fast_forward"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := decode([]byte(tc.yaml), formatYAML)
-			requireCodeAt(t, err, tc.code, tc.path)
+			_, err := decode([]byte(tt.yaml), formatYAML)
+			requireCodeAt(t, err, tt.code, tt.path)
 		})
 	}
 }
@@ -156,11 +156,11 @@ func TestRailsValidationErrors(t *testing.T) {
 			editWorkflow(c, func(w *Workflow) { w.Rails = &Rails{Approval: &RailsApproval{Policy: "auto"}} })
 		}, CodeInvalidValue, "workflows.fix.rails.approval.policy"},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			c := validConfig()
-			tc.mutate(&c)
-			requireCodeAt(t, c.Validate(testAdapters), tc.code, tc.path)
+			tt.mutate(&c)
+			requireCodeAt(t, c.Validate(testAdapters), tt.code, tt.path)
 		})
 	}
 }
@@ -235,14 +235,14 @@ func TestRailsCeilingsAtPublish(t *testing.T) {
 			c.Rails = &Rails{Git: &RailsGit{ProtectedBranches: []string{"release"}, Integrate: &RailsIntegrate{Into: []string{"main"}}}}
 		}, "workflows.fix.rails", `protected branch "main"`},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			c := validConfig()
-			tc.mutate(&c)
+			tt.mutate(&c)
 			err := c.Validate(testAdapters)
-			requireCodeAt(t, err, CodeRailCeiling, tc.path)
-			if !strings.Contains(err.Error(), tc.text) {
-				t.Fatalf("error %v does not mention %q", err, tc.text)
+			requireCodeAt(t, err, CodeRailCeiling, tt.path)
+			if !strings.Contains(err.Error(), tt.text) {
+				t.Fatalf("error %v does not mention %q", err, tt.text)
 			}
 			// Stored revisions stay loadable: Parse skips publication rules.
 			data, mErr := marshalCanonical(c.normalized())

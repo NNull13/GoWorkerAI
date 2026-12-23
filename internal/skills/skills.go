@@ -14,8 +14,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const MaxFiles = 64
-const MaxBytes = 256 << 10
+// Limits of one skill.
+const (
+	MaxFiles = 64
+	MaxBytes = 256 << 10
+)
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 

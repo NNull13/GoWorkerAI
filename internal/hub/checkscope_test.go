@@ -21,7 +21,7 @@ func TestParseCheckOutput(t *testing.T) {
 	const text = "--- FAIL: TestOne (0.00s)\n    --- FAIL: TestOne/sub (0.00s)\nFAIL\nFAIL\texample.org/one\t0.001s\n" //nolint:dupword // go test prints a binary FAIL line before the package FAIL line
 	const jsonTest = `{"Action":"fail","Package":"example.org/one","Test":"TestOne/sub"}` + "\n"
 	const jsonPackage = `{"Action":"fail","Package":"example.org/one"}` + "\n"
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, output   string
 		json, complete bool
 		packages       int
@@ -45,18 +45,18 @@ func TestParseCheckOutput(t *testing.T) {
 		{"json conflicts", jsonTest + jsonPackage + `{"Action":"pass","Package":"example.org/one"}`, true, false, 1},
 		{"json build", jsonTest + jsonPackage + `{"Action":"build-fail","ImportPath":"example.org/two"}`, true, false, 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, complete := parseCheckOutput(tc.output, tc.json)
-			if len(got) != tc.packages || complete != tc.complete {
+		t.Run(tt.name, func(t *testing.T) {
+			got, complete := parseCheckOutput(tt.output, tt.json)
+			if len(got) != tt.packages || complete != tt.complete {
 				t.Fatalf("parse = %+v, %v", got, complete)
 			}
-			if tc.name == "text" && strings.Join(got[0].Tests, ",") != "TestOne,TestOne/sub" {
+			if tt.name == "text" && strings.Join(got[0].Tests, ",") != "TestOne,TestOne/sub" {
 				t.Fatalf("tests = %v", got[0].Tests)
 			}
-			if tc.name == "json" && strings.Join(got[0].Tests, ",") != "TestOne/sub" {
+			if tt.name == "json" && strings.Join(got[0].Tests, ",") != "TestOne/sub" {
 				t.Fatalf("tests = %v", got[0].Tests)
 			}
-			if strings.HasPrefix(tc.name, "printed failure") && len(got[0].Tests) != 0 {
+			if strings.HasPrefix(tt.name, "printed failure") && len(got[0].Tests) != 0 {
 				t.Fatalf("test leaked across package boundary: %+v", got)
 			}
 		})
@@ -133,7 +133,7 @@ func TestClassifyCheck(t *testing.T) {
 	argv := []string{"go", "test", "./..."}
 	const agentFail = "--- FAIL: TestOne (0.00s)\nFAIL github.com/NNull13/GoWorkerAI/v2/internal/agents 0.01s\n"
 	const rootFail = "--- FAIL: TestRoot (0.00s)\nFAIL github.com/NNull13/GoWorkerAI/v2 0.01s\n"
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, output, want string
 		touches, paths     []string
 		err                error
@@ -163,24 +163,24 @@ func TestClassifyCheck(t *testing.T) {
 		{"undeclared", agentFail, scopeUnknown, nil, nil, nil},
 		{"truncated", agentFail + "\n[log truncated]\n", scopeUnknown, []string{"internal/hub/"}, nil, nil},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			failed := checkFailure{ExitCode: 1}
+		t.Run(tt.name, func(t *testing.T) {
+			failed := checkError{ExitCode: 1}
 			failed.Log = "check.log"
 			failed.Output = "excerpt without tests"
-			log := fmt.Sprintf("adapter: command\nargv: %q\nprompt: 0 bytes\n---\n%s\n---\nstatus: exit status 1\n", append([]string{goPath}, argv[1:]...), tc.output)
+			log := fmt.Sprintf("adapter: command\nargv: %q\nprompt: 0 bytes\n---\n%s\n---\nstatus: exit status 1\n", append([]string{goPath}, argv[1:]...), tt.output)
 			if err := os.WriteFile(filepath.Join(state, failed.Log), []byte(log), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			h := New(Deps{StateDir: state, Workspace: scopeTestWorkspace{paths: tc.paths, err: tc.err}})
-			if err := h.classifyCheck(t.Context(), &failed, workflows.Project{Check: workflows.Command{Argv: argv}}, tc.touches, root, "", "", true); err != nil || failed.ScopeResult != tc.want {
-				t.Fatalf("classification = %+v, %v, want %s", failed, err, tc.want)
+			h := New(Deps{StateDir: state, Workspace: scopeTestWorkspace{paths: tt.paths, err: tt.err}})
+			if err := h.classifyCheck(t.Context(), &failed, workflows.Project{Check: workflows.Command{Argv: argv}}, tt.touches, root, "", "", true); err != nil || failed.ScopeResult != tt.want {
+				t.Fatalf("classification = %+v, %v, want %s", failed, err, tt.want)
 			}
-			if want := tc.name != "truncated"; failed.parsed != want || (len(failed.Failures) != 0) != want {
+			if want := tt.name != "truncated"; failed.parsed != want || (len(failed.Failures) != 0) != want {
 				t.Fatalf("parsed = %v, diagnostics = %+v, want diagnostics %t", failed.parsed, failed.Failures, want)
 			}
 		})
 	}
-	failed := checkFailure{Output: agentFail, ExitCode: 1}
+	failed := checkError{Output: agentFail, ExitCode: 1}
 	h := New(Deps{StateDir: state, Workspace: scopeTestWorkspace{}})
 	if err := h.classifyCheck(t.Context(), &failed, workflows.Project{Check: workflows.Command{Argv: argv}}, []string{"internal/hub/"}, root, "", "", true); err != nil || failed.ScopeResult != scopeUnknown || len(failed.Failures) != 0 {
 		t.Fatalf("unreadable log classified as %+v, %v", failed, err)

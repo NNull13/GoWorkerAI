@@ -129,7 +129,7 @@ func TestMCPEvents(t *testing.T) {
 func TestQuotaResetWordings(t *testing.T) {
 	now := time.Date(2026, time.December, 21, 10, 0, 0, 0, time.Local)
 	const limit = "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or "
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, message string
 		want          time.Time
 	}{
@@ -142,12 +142,12 @@ func TestQuotaResetWordings(t *testing.T) {
 		{"no time", limit + "try again later.", time.Time{}},
 		{"redacted", limit + "try again at <RESET_TIME>.", time.Time{}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			p := newParser(nil)
 			p.now = func() time.Time { return now }
-			feed(p, `{"type":"turn.failed","error":{"message":"`+tc.message+`"}}`)
-			if p.quota == nil || !p.quota.ResumeAt.Equal(tc.want) {
-				t.Fatalf("quota %+v, want resume at %v", p.quota, tc.want)
+			feed(p, `{"type":"turn.failed","error":{"message":"`+tt.message+`"}}`)
+			if p.quota == nil || !p.quota.ResumeAt.Equal(tt.want) {
+				t.Fatalf("quota %+v, want resume at %v", p.quota, tt.want)
 			}
 		})
 	}

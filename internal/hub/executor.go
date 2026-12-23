@@ -135,7 +135,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 	// checked is the timing of the check run by the latest runStep, zero for any
 	// other step.
 	var checked checkTiming
-	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkFailure) (workflows.StepEvidence, string, error) {
+	runStep := func(step workflows.Step, index, fixAttempt int, failure *checkError) (workflows.StepEvidence, string, error) {
 		checked = checkTiming{}
 		member := step.Profile
 		if step.Kind == workflows.StepAgent && step.Role != "" {
@@ -236,7 +236,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			fixStep = workflow.Steps[index-1]
 		}
 		for attempt := 1; err != nil; attempt++ {
-			var failed *checkFailure
+			var failed *checkError
 			if !errors.As(err, &failed) {
 				break
 			}
@@ -345,7 +345,7 @@ type checkTiming struct {
 	QueuedMS   int64 `json:"queued_ms,omitempty"`
 }
 
-type checkFailure struct {
+type checkError struct {
 	workflows.StepEvidence
 	checkTiming
 	ExitCode    int                          `json:"exit_code"`
@@ -356,7 +356,7 @@ type checkFailure struct {
 }
 
 // runLint runs the project lint command after its check passed. A nonzero exit
-// is returned as a *checkFailure that carries the lint log and output.
+// is returned as a *checkError that carries the lint log and output.
 func (h *Hub) runLint(ctx context.Context, stream *stepOutput, lint workflows.Command, stepID, artifacts, workspace string) error {
 	agent, err := h.newAgent(checkAdapter, agents.Options{Argv: lint.Argv})
 	if err != nil {
@@ -375,10 +375,10 @@ func (h *Hub) runLint(ctx context.Context, stream *stepOutput, lint workflows.Co
 		return err
 	}
 	evidence := workflows.StepEvidence{Step: stepID, Log: logRel, Output: h.keepOutput(logRel, process.Clip(result.Output, process.OutputLimit))}
-	return &checkFailure{StepEvidence: evidence, ExitCode: result.ExitCode, lint: true}
+	return &checkError{StepEvidence: evidence, ExitCode: result.ExitCode, lint: true}
 }
 
-func (e *checkFailure) Error() string {
+func (e *checkError) Error() string {
 	return fmt.Sprintf("check_failed: step %s failed with exit status %d; see %s\n%s", e.Step, e.ExitCode, e.Log, e.Output)
 }
 
@@ -390,7 +390,7 @@ func (h *Hub) recordStepObservation(ctx context.Context, task tasks.Task, kind t
 	return h.db.RecordAgentEvents(ctx, task.ID, task.AttemptID, []tasks.Event{{Kind: kind, Step: index, Data: payload}})
 }
 
-func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, failure *checkFailure, feedback string) (workflows.StepEvidence, error) {
+func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, failure *checkError, feedback string) (workflows.StepEvidence, error) {
 	if step.Kind == workflows.StepAgent && step.Profile == "" {
 		// Role steps reach this point with the assigned member's profile.
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: no team member is assigned to role %q", step.ID, step.Role)
@@ -592,7 +592,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			if step.Kind == workflows.StepCheck {
 				stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
 				data.Output = h.keepOutput(logRel, process.Clip(data.Output, process.OutputLimit))
-				return workflows.StepEvidence{}, &checkFailure{StepEvidence: data, ExitCode: result.ExitCode}
+				return workflows.StepEvidence{}, &checkError{StepEvidence: data, ExitCode: result.ExitCode}
 			}
 			err = fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
 			if step.Kind == workflows.StepAgent {
@@ -673,7 +673,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		}
 		stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
 		if lintErr != nil {
-			var failed *checkFailure
+			var failed *checkError
 			if errors.As(lintErr, &failed) {
 				return workflows.StepEvidence{}, lintErr
 			}

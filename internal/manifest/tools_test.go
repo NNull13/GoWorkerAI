@@ -30,15 +30,15 @@ func TestToolManifestValidation(t *testing.T) {
 		{"invalid timeout", strings.TrimSuffix(base, "}") + `,"timeout":"soon"}`, "", false},
 		{"mcp wildcard", `{"name":"server","kind":"mcp","command":"/bin/server","protocol_version":"v1","mode":"brokered","expose":["read"],"effect":false}`, "server.*", true}, {"kind", strings.Replace(base, `"script"`, `"other"`, 1), "", false}, {"path", strings.Replace(base, `/bin/echo`, `echo`, 1), "", false}, {"env", strings.Replace(base, `env:SOURCE`, `literal`, 1), "", false}, {"effect", strings.Replace(base, `,"effect":false`, ``, 1), "", false}, {"timeout", strings.TrimSuffix(base, "}") + `,"timeout":"11m"}`, "", false}, {"schema", strings.Replace(base, `"maxLength"`, `"pattern"`, 1), "", false}, {"grant", base, "missing", false}, {"mcp protocol", `{"name":"s","kind":"mcp","command":"/bin/x","mode":"brokered","expose":["x"],"effect":false}`, "", false}, {"mcp mode", `{"name":"s","kind":"mcp","command":"/bin/x","protocol_version":"v","mode":"other","expose":["x"],"effect":false}`, "", false}, {"mcp expose", `{"name":"s","kind":"mcp","command":"/bin/x","protocol_version":"v","mode":"brokered","effect":false}`, "", false},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
 			grants := `[]`
-			if tc.grant != "" {
-				grants = `["` + tc.grant + `"]`
+			if tt.grant != "" {
+				grants = `["` + tt.grant + `"]`
 			}
-			data := []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":` + grants + `}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[` + tc.tool + `]}`)
+			data := []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"p":{"adapter":"fake","tools":` + grants + `}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}},"tools":[` + tt.tool + `]}`)
 			_, err := Parse(data, testAdapters)
-			if (err == nil) != tc.valid {
+			if (err == nil) != tt.valid {
 				t.Fatalf("validation: %v", err)
 			}
 
@@ -109,9 +109,12 @@ func TestDirectMCPWarnings(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	warnings, err := LoadWarnings(path, testAdapters)
-	if err != nil || len(warnings) != 1 || warnings[0] != "direct MCP server docs bypasses the broker: calls are not checked or audited by GoWorkerAI" {
-		t.Fatalf("warnings %v, error %v", warnings, err)
+	catalog, err := Load(path, testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := Warnings(catalog); len(warnings) != 1 || warnings[0] != "direct MCP server docs bypasses the broker: calls are not checked or audited by GoWorkerAI" {
+		t.Fatalf("warnings = %q", warnings)
 	}
 }
 
@@ -149,18 +152,18 @@ func TestTaskSubmitToolValidation(t *testing.T) {
 		{"other hub tool", `{"name":"task.status","kind":"hub","workflows":["build"]},{"name":"task.submit","kind":"hub"}`, "tools[0].workflows", CodeUnsupported},
 		{"script max children", `{"name":"task.submit","kind":"hub"},{"name":"run","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false,"max_children":2}`, "tools[1].max_children", CodeUnsupported},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse(submitManifest(tc.tool), testAdapters)
-			if tc.path == "" {
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse(submitManifest(tt.tool), testAdapters)
+			if tt.path == "" {
 				if err != nil {
 					t.Fatalf("validation: %v", err)
 				}
 				return
 			}
 			var errs Errors
-			if !errors.As(err, &errs) || !slices.ContainsFunc(errs, func(e *Error) bool { return e.Path == tc.path && e.Code == tc.code }) {
-				t.Fatalf("error = %v, want %s at %s", err, tc.code, tc.path)
+			if !errors.As(err, &errs) || !slices.ContainsFunc(errs, func(e *Error) bool { return e.Path == tt.path && e.Code == tt.code }) {
+				t.Fatalf("error = %v, want %s at %s", err, tt.code, tt.path)
 			}
 		})
 	}

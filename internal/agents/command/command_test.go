@@ -15,7 +15,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/internal/agenttest"
 )
 
-func TestHelperProcess(t *testing.T) { agenttest.Main() }
+func TestHelperProcess(_ *testing.T) { agenttest.Main() }
 
 func agent(t *testing.T, mode string) *Agent {
 	t.Helper()

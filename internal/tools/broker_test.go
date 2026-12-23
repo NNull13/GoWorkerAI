@@ -27,18 +27,18 @@ func (runner) Close(string) {}
 func TestBrokerPolicyAndAudit(t *testing.T) {
 	a := &recorder{}
 	b := New(workflows.Catalog{Tools: []workflows.Tool{{Name: "read", Kind: "test", InputSchema: map[string]any{"type": "object"}}, {Name: "write", Kind: "test", Effect: true}}}, map[string]Runner{"test": runner{}}, a)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name   string
 		req    Request
 		want   error
 		status string
 	}{{"grant", Request{Tool: "read", Input: json.RawMessage(`{}`)}, ErrNotGranted, "denied"}, {"effect", Request{Tool: "write", Grants: []string{"write"}, Input: json.RawMessage(`{}`)}, ErrNeedsApproval, "denied"}, {"schema", Request{Tool: "read", Grants: []string{"read"}, Input: json.RawMessage(`[]`)}, ErrInvalidInput, "invalid"}, {"ok", Request{Tool: "read", Grants: []string{"read"}, Input: json.RawMessage(`{}`)}, nil, "ok"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := b.Call(context.Background(), tc.req)
-			if !errors.Is(err, tc.want) {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := b.Call(context.Background(), tt.req)
+			if !errors.Is(err, tt.want) {
 				t.Fatalf("error %v", err)
 			}
-			if a.calls[len(a.calls)-1].Result != tc.status {
+			if a.calls[len(a.calls)-1].Result != tt.status {
 				t.Fatal(a.calls)
 			}
 		})

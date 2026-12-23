@@ -190,7 +190,7 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		v, err := data.PublishConfig(r.Context(), req)
 		writeResult(w, v, err)
 	})
-	mux.HandleFunc("/config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/config", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	})
@@ -206,7 +206,7 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		page, err := data.OlderTasks(r.Context(), r.URL.Query().Get("before"))
 		writeResult(w, page, err)
 	})
-	mux.HandleFunc("/snapshot.json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/snapshot.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Allow", http.MethodGet)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	})

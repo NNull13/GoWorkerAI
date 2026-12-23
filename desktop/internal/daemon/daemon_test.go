@@ -24,7 +24,7 @@ import (
 var (
 	fakeOnce sync.Once
 	fakeBin  string
-	fakeErr  error
+	errFake  error
 )
 
 // fakeGoworker builds the stand-in daemon once per test run.
@@ -40,17 +40,17 @@ func fakeGoworker(t *testing.T) string {
 	fakeOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "gwfake")
 		if err != nil {
-			fakeErr = err
+			errFake = err
 			return
 		}
 		fakeBin = filepath.Join(dir, "goworker")
 		out, err := exec.Command("go", "build", "-o", fakeBin, source).CombinedOutput()
 		if err != nil {
-			fakeErr = &buildError{err, string(out)}
+			errFake = &buildError{err, string(out)}
 		}
 	})
-	if fakeErr != nil {
-		t.Fatal(fakeErr)
+	if errFake != nil {
+		t.Fatal(errFake)
 	}
 	return fakeBin
 }

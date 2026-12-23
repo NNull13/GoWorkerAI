@@ -118,14 +118,14 @@ func TestWirePausedTaskAndUsage(t *testing.T) {
 }
 
 func TestBrokerErrorsHTTP(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		err    error
 		status int
 	}{{tools.ErrNotGranted, 403}, {tools.ErrNeedsApproval, 403}, {tools.ErrInvalidInput, 400}, {tools.ErrUnknownTool, 404}, {tools.ErrTimeout, 504}} {
 		w := httptest.NewRecorder()
-		respond(w, nil, tc.err)
-		if w.Code != tc.status {
-			t.Errorf("%v: %d", tc.err, w.Code)
+		respond(w, nil, tt.err)
+		if w.Code != tt.status {
+			t.Errorf("%v: %d", tt.err, w.Code)
 		}
 	}
 }

@@ -18,13 +18,13 @@ import (
 // denied path.
 const reasonPathsDeny = "paths_deny"
 
-// railRefusal says why the rails refuse to admit a submission.
-type railRefusal struct {
+// railError says why the rails refuse to admit a submission.
+type railError struct {
 	code, detail string
 	facts        []string
 }
 
-func (e *railRefusal) Error() string { return e.detail }
+func (e *railError) Error() string { return e.detail }
 
 // admitRails refuses a submission whose editing steps declare a path the
 // rails deny. A refused agent submission is audited on its parent; a trigger
@@ -35,7 +35,7 @@ func (h *Hub) admitRails(ctx context.Context, cat workflows.Catalog, req storage
 		return nil
 	}
 	fact := workflows.RiskFact{Level: workflows.RiskBlock, Rule: "paths.deny", Detail: clip(touch+" matches "+pattern, maxRiskDetailBytes)}
-	refusal := &railRefusal{
+	refusal := &railError{
 		code:   reasonPathsDeny,
 		detail: clip(fmt.Sprintf("rails block workflow %s on project %s: declared path %q matches paths.deny %q", req.Workflow, req.Project, touch, pattern), maxTriggerDiagnostic),
 		facts:  []string{fact.String()},

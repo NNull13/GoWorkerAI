@@ -181,7 +181,7 @@ const (
 func triggerOutcome(id, item string, duplicate bool, err error) (admission, storage.TriggerEvent) {
 	var failure *Error
 	var limit *storage.TriggerLimitError
-	var refusal *railRefusal
+	var refusal *railError
 	switch {
 	case duplicate, errors.As(err, &failure) && failure.Kind == IdempotencyConflict:
 		return admitted, triggerEvent(id, item, tasks.TriggerSkipped, "duplicate")

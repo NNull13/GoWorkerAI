@@ -163,16 +163,16 @@ func TestStatusOnlyShortcutKeepsHandoffLimitsAndStrictParsing(t *testing.T) {
 	padded := "```json\n{\"status\":\"incomplete\"" + strings.Repeat(" ", workflows.DefaultHandoffBytes) + "}\n```"
 	duplicate := "```json\n{\"status\":\"incomplete\",\"status\":\"incomplete\"}\n```"
 	for _, budget := range []int{0, 2} {
-		for name, tc := range map[string]struct{ report, reason string }{
+		for name, tt := range map[string]struct{ report, reason string }{
 			"oversized": {padded, "handoff exceeds"},
 			"duplicate": {duplicate, "handoff invalid"},
 		} {
 			t.Run(fmt.Sprintf("%s/budget %d", name, budget), func(t *testing.T) {
-				c := startContinueHub(t, continueConfig(budget, ""), sequence(reply(tc.report, "s", 1)))
+				c := startContinueHub(t, continueConfig(budget, ""), sequence(reply(tt.report, "s", 1)))
 				task := c.submit(t, "repo")
 				failed := waitForStatus(t, c.db, task.ID, tasks.Failed)
-				if !strings.HasPrefix(failed.Reason, tc.reason) {
-					t.Fatalf("reason = %q, want prefix %q", failed.Reason, tc.reason)
+				if !strings.HasPrefix(failed.Reason, tt.reason) {
+					t.Fatalf("reason = %q, want prefix %q", failed.Reason, tt.reason)
 				}
 				if got := len(c.continued(t, task.ID)); got != 0 {
 					t.Errorf("step_continued events = %d, want 0", got)

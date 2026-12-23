@@ -54,7 +54,7 @@ func TestRoleAuthoritySortsMembersByName(t *testing.T) {
 
 func TestAuthorityChangesOnRoleSteps(t *testing.T) {
 	prior := roleAuthorityFixture()
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name string
 		edit func(Catalog)
 		want []string
@@ -85,11 +85,11 @@ func TestAuthorityChangesOnRoleSteps(t *testing.T) {
 			c.Team["lin"] = TeamMember{Profile: "editor", Role: "unused"}
 		}, nil},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			next := roleAuthorityFixture()
-			tc.edit(next)
-			if got := AuthorityChanges(prior, next); !slices.Equal(got, tc.want) {
-				t.Fatalf("AuthorityChanges = %v, want %v", got, tc.want)
+			tt.edit(next)
+			if got := AuthorityChanges(prior, next); !slices.Equal(got, tt.want) {
+				t.Fatalf("AuthorityChanges = %v, want %v", got, tt.want)
 			}
 		})
 	}

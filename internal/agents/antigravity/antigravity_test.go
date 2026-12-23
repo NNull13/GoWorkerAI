@@ -24,7 +24,7 @@ func TestPoliciesAndArgv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			args, err := (&Agent{}).argv(agents.Step{Prompt: "secret", Model: "model", Access: p.Access, Network: p.Network}, "/workspace", "/home/test", "/tmp/attempt", "/home/test/.local/bin/agy")
+			args, err := argv(agents.Step{Prompt: "secret", Model: "model", Access: p.Access, Network: p.Network}, "/workspace", "/home/test", "/tmp/attempt", "/home/test/.local/bin/agy")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +109,7 @@ fi
 	const initSession = `{"event":"init","conversation_id":"review-id"}` + "\n"
 	const report = `{"event":"result","result":{"status":"SUCCESS","response":"final report","usage":{"input_tokens":7}}}` + "\n"
 	withUsage := strings.Replace(string(denied), `"denied_actions":`, `"usage":{"input_tokens":3},"denied_actions":`, 1)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, initial, retry, access, session, wantError string
 		cancel                                           bool
 		turns                                            int
@@ -122,9 +122,9 @@ fi
 		{name: "cancelled", initial: initSession + string(denied), cancel: true, turns: 1},
 		{name: "editable successful", initial: report, access: workflows.AccessEdit, turns: 1, tokens: 7},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			for file, data := range map[string]string{"agy": script, "initial": tc.initial, "retry": tc.retry, "expected-session": tc.session} {
+			for file, data := range map[string]string{"agy": script, "initial": tt.initial, "retry": tt.retry, "expected-session": tt.session} {
 				if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -138,7 +138,7 @@ fi
 			defer cancel()
 			var lastMessage string
 			var usage agents.Usage
-			step := agents.Step{Access: tc.access, Session: tc.session, Prompt: "Original review", Timeout: 5 * time.Second}
+			step := agents.Step{Access: tt.access, Session: tt.session, Prompt: "Original review", Timeout: 5 * time.Second}
 			spec := process.Spec{Argv: []string{"/bin/sh", "agy"}, Dir: dir}
 			res, err := runTurns(ctx, step, spec, log, func(e agents.Event) {
 				if e.Kind == agents.EventUsage {
@@ -146,22 +146,22 @@ fi
 				}
 				if e.Kind == agents.EventMessage {
 					lastMessage = e.Text
-					if tc.cancel {
+					if tt.cancel {
 						cancel()
 					}
 				}
 			})
 			switch {
-			case tc.cancel:
+			case tt.cancel:
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("error = %v, want cancellation", err)
 				}
-			case tc.wantError != "":
-				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-					t.Fatalf("error = %v, want %q", err, tc.wantError)
+			case tt.wantError != "":
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("error = %v, want %q", err, tt.wantError)
 				}
 			default:
-				if err != nil || res.ExitCode != 0 || res.Message != "final report" || lastMessage != res.Message || res.Usage.TokensIn != tc.tokens || res.Usage != usage {
+				if err != nil || res.ExitCode != 0 || res.Message != "final report" || lastMessage != res.Message || res.Usage.TokensIn != tt.tokens || res.Usage != usage {
 					t.Fatalf("result = %+v, last message = %q, error = %v", res, lastMessage, err)
 				}
 			}
@@ -170,17 +170,17 @@ fi
 				t.Fatal(err)
 			}
 			first := step.Prompt
-			if tc.access == "" {
+			if tt.access == "" {
 				first = readOnlyPreamble + "\n\n" + first
 			}
 			expected := promptMessage(first)
-			if tc.turns == 2 {
+			if tt.turns == 2 {
 				expected += promptMessage(reportOnlyPrompt)
 			}
 			if string(prompts) != expected {
 				t.Fatalf("prompts = %q, want %q", prompts, expected)
 			}
-			if tc.turns == 2 {
+			if tt.turns == 2 {
 				raw, err := os.ReadFile(logPath)
 				if err != nil || !strings.Contains(string(raw), `"--conversation" "review-id"`) || strings.Count(string(raw), `"event":"result"`) != 2 {
 					t.Fatalf("raw log = %q, error = %v", raw, err)
@@ -219,7 +219,7 @@ func TestOddAnswers(t *testing.T) {
 	const retryable = `AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 1h.","status":"RESOURCE_EXHAUSTED","error_code":429,"retryable":true}` + "\n"
 	used := agents.Usage{Known: true, TokensIn: 4, TokensOut: 2}
 	huge := `{"event":"step_update","step_update":{"step_index":1,"step_type":"tool","state":"DONE","tool_name":"read_file","tool_info":{"output":"` + strings.Repeat("z", 3<<20) + `"}}}` + "\n"
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, stdout, stderr string
 		exit                 int
 		wantErr, wantIs      error
@@ -241,14 +241,14 @@ func TestOddAnswers(t *testing.T) {
 		{name: "signed out", stderr: "Error: not logged in. Run `agy login`.\n", exit: 1, wantIs: agents.ErrLoginRequired},
 		{name: "model refused", stderr: "unknown model \"nope\"\n", exit: 2},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			for file, data := range map[string]string{"stdout": tc.stdout, "stderr": tc.stderr} {
+			for file, data := range map[string]string{"stdout": tt.stdout, "stderr": tt.stderr} {
 				if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			script := "cat >/dev/null\ncat stdout\ncat stderr >&2\nexit " + strconv.Itoa(tc.exit) + "\n"
+			script := "cat >/dev/null\ncat stdout\ncat stderr >&2\nexit " + strconv.Itoa(tt.exit) + "\n"
 			if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(script), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -259,19 +259,19 @@ func TestOddAnswers(t *testing.T) {
 			step := agents.Step{Access: workflows.AccessEdit, Prompt: "p", Timeout: 5 * time.Second}
 			res, err := runTurns(t.Context(), step, process.Spec{Argv: []string{"/bin/sh", "agy"}, Dir: dir}, log, nil)
 			switch {
-			case tc.wantIs != nil:
-				if !errors.Is(err, tc.wantIs) {
-					t.Fatalf("err = %v, want %v", err, tc.wantIs)
+			case tt.wantIs != nil:
+				if !errors.Is(err, tt.wantIs) {
+					t.Fatalf("err = %v, want %v", err, tt.wantIs)
 				}
-			case tc.wantText != "":
-				if err == nil || !strings.Contains(err.Error(), tc.wantText) {
-					t.Fatalf("err = %v, want %q", err, tc.wantText)
+			case tt.wantText != "":
+				if err == nil || !strings.Contains(err.Error(), tt.wantText) {
+					t.Fatalf("err = %v, want %q", err, tt.wantText)
 				}
 			case err != nil:
 				t.Fatalf("err = %v", err)
 			}
-			if res.Message != tc.message || res.Usage != tc.usage || (tc.wantIs == nil && tc.wantText == "" && res.ExitCode != tc.exit) {
-				t.Fatalf("exit %d message %q usage %+v, want %d %q %+v", res.ExitCode, res.Message, res.Usage, tc.exit, tc.message, tc.usage)
+			if res.Message != tt.message || res.Usage != tt.usage || (tt.wantIs == nil && tt.wantText == "" && res.ExitCode != tt.exit) {
+				t.Fatalf("exit %d message %q usage %+v, want %d %q %+v", res.ExitCode, res.Message, res.Usage, tt.exit, tt.message, tt.usage)
 			}
 		})
 	}

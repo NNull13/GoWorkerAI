@@ -18,17 +18,11 @@ import (
 )
 
 // DefaultManifestName is the file that init writes inside the chosen directory.
-const DefaultManifestName = defaultManifestName
+const DefaultManifestName = "goworker.yaml"
 
-// defaultManifestName is the file that init writes inside the chosen directory.
-const defaultManifestName = "goworker.yaml"
-
-// CheckPlaceholder fails on purpose when a project's check command was not detected.
-var CheckPlaceholder = checkPlaceholder
-
-// checkPlaceholder fails on purpose: a project whose check command was not
+// CheckPlaceholder fails on purpose: a project whose check command was not
 // detected must be edited before any task can pass its check.
-var checkPlaceholder = []string{"sh", "-c", "echo 'goworker: set projects.<id>.check.argv in goworker.yaml' >&2; exit 1"}
+var CheckPlaceholder = []string{"sh", "-c", "echo 'goworker: set projects.<id>.check.argv in goworker.yaml' >&2; exit 1"}
 
 // initManifest is the data that fills the generated manifest.
 type initManifest struct {
@@ -268,7 +262,7 @@ func renderManifest(manifest *template.Template, root, file string, team starter
 	argv := repository.DetectCheck(root)
 	detected := argv != nil
 	if !detected {
-		argv = checkPlaceholder
+		argv = CheckPlaceholder
 	}
 	check, err := json.Marshal(argv)
 	if err != nil {
@@ -309,7 +303,7 @@ func InitCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return usage(err.Error())
 	}
-	path := filepath.Join(root, defaultManifestName)
+	path := filepath.Join(root, DefaultManifestName)
 	var team starterTeam
 	if *templateName != "basic" {
 		claude, codex := installed("claude"), installed("codex")
@@ -321,7 +315,7 @@ func InitCommand(ctx context.Context, args []string) error {
 			team.Parallel = 3
 		}
 	}
-	data, err := renderManifest(selected.manifest, root, defaultManifestName, team)
+	data, err := renderManifest(selected.manifest, root, DefaultManifestName, team)
 	if err != nil {
 		return fmt.Errorf("render manifest: %w", err)
 	}
@@ -399,7 +393,7 @@ func replaceManifest(path string, data []byte) error {
 	case !info.Mode().IsRegular():
 		return refusedError(path + " is not a regular file; refusing to overwrite it")
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+defaultManifestName+".*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+DefaultManifestName+".*")
 	if err != nil {
 		return err
 	}

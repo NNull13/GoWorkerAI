@@ -647,7 +647,7 @@ func TestPublishDispatchLimits(t *testing.T) {
 	}
 
 	data := []byte(`{"updated":true}`)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name    string
 		limits  storage.DispatchLimits
 		message string
@@ -656,9 +656,9 @@ func TestPublishDispatchLimits(t *testing.T) {
 		{"project shrink", storage.DispatchLimits{MaxSlots: 2, MaxParallel: map[string]int{"a": 1}}, "projects.a.max_parallel 1 is below 2 reservations"},
 		{"project removed", storage.DispatchLimits{MaxSlots: 2}, "projects.a.max_parallel 1 is below 2 reservations"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := s.Publish(ctx, revision.ID, data, tc.limits); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), tc.message) {
-				t.Fatalf("Publish = %v, want conflict containing %q", err, tc.message)
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := s.Publish(ctx, revision.ID, data, tt.limits); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), tt.message) {
+				t.Fatalf("Publish = %v, want conflict containing %q", err, tt.message)
 			}
 			if active, err := s.Active(ctx); err != nil || active.ID != revision.ID {
 				t.Fatalf("active revision after conflict = %s, %v", active.ID, err)

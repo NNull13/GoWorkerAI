@@ -459,7 +459,7 @@ func TestProfileLimits(t *testing.T) {
 
 func TestContinuationProfileLimits(t *testing.T) {
 	supported := continuationAdapters()
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, field string
 		adapters    Adapters
 		want        string
@@ -468,18 +468,18 @@ func TestContinuationProfileLimits(t *testing.T) {
 		{"above maximum", `"max_continues": 5`, supported, CodeInvalidValue},
 		{"unsupported", `"max_continues": 1`, testAdapters, CodeUnsupported},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data := strings.Replace(specJSON, `"adapter": "codex",`, `"adapter": "codex", `+tc.field+`,`, 1)
-			_, _, err := ParseSnapshot([]byte(data), tc.adapters)
+		t.Run(tt.name, func(t *testing.T) {
+			data := strings.Replace(specJSON, `"adapter": "codex",`, `"adapter": "codex", `+tt.field+`,`, 1)
+			_, _, err := ParseSnapshot([]byte(data), tt.adapters)
 			var problems Errors
 			if errors.As(err, &problems) {
 				for _, p := range problems {
-					if p.Path == "profiles.senior-dev.max_continues" && p.Code == tc.want {
+					if p.Path == "profiles.senior-dev.max_continues" && p.Code == tt.want {
 						return
 					}
 				}
 			}
-			t.Fatalf("error = %v, want %s", err, tc.want)
+			t.Fatalf("error = %v, want %s", err, tt.want)
 		})
 	}
 }
@@ -509,19 +509,19 @@ func continuationManifest(limit string, fields string) string {
 
 func TestContinuationSnapshotAndAuthority(t *testing.T) {
 	var baseline, authority string
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		limit string
 		want  int
 	}{{"", 0}, {"0", 0}, {"1", 1}, {"4", 4}} {
-		cat, snapshot, err := ParseSnapshot([]byte(continuationManifest(tc.limit, continuationStatus)), continuationAdapters())
-		if err != nil || cat.Profiles["senior-dev"].MaxContinues != tc.want {
-			t.Fatalf("limit %q: profile = %+v, err = %v", tc.limit, cat.Profiles["senior-dev"], err)
+		cat, snapshot, err := ParseSnapshot([]byte(continuationManifest(tt.limit, continuationStatus)), continuationAdapters())
+		if err != nil || cat.Profiles["senior-dev"].MaxContinues != tt.want {
+			t.Fatalf("limit %q: profile = %+v, err = %v", tt.limit, cat.Profiles["senior-dev"], err)
 		}
 		hash, ok := workflows.Authority(cat, "backend", "fix")
 		if !ok {
 			t.Fatal("missing workflow authority")
 		}
-		switch tc.limit {
+		switch tt.limit {
 		case "":
 			baseline, authority = string(snapshot), hash
 			if strings.Contains(baseline, "max_continues") {
@@ -533,7 +533,7 @@ func TestContinuationSnapshotAndAuthority(t *testing.T) {
 			}
 		default:
 			if !strings.Contains(string(snapshot), "max_continues") || hash == authority {
-				t.Fatalf("limit %s missing from snapshot or authority", tc.limit)
+				t.Fatalf("limit %s missing from snapshot or authority", tt.limit)
 			}
 			authority = hash
 		}
@@ -541,7 +541,7 @@ func TestContinuationSnapshotAndAuthority(t *testing.T) {
 }
 
 func TestContinuationStepValidation(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, limit, fields, workflowFresh, stepFresh, want string
 	}{
 		{name: "valid", limit: "1", fields: continuationStatus},
@@ -558,27 +558,27 @@ func TestContinuationStepValidation(t *testing.T) {
 		{name: "workflow fresh with step false", limit: "1", fields: continuationStatus, workflowFresh: "true", stepFresh: "false", want: "fresh_session"},
 		{name: "step fresh", limit: "1", fields: continuationStatus, workflowFresh: "false", stepFresh: "true", want: "fresh_session"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			data := continuationManifest(tc.limit, tc.fields)
-			if tc.workflowFresh != "" {
-				data = strings.Replace(data, `"fix": {`, `"fix": {"fresh_session":`+tc.workflowFresh+",", 1)
+		t.Run(tt.name, func(t *testing.T) {
+			data := continuationManifest(tt.limit, tt.fields)
+			if tt.workflowFresh != "" {
+				data = strings.Replace(data, `"fix": {`, `"fix": {"fresh_session":`+tt.workflowFresh+",", 1)
 			}
-			if tc.stepFresh != "" {
-				data = strings.Replace(data, `"profile": "senior-dev"`, `"profile": "senior-dev","fresh_session":`+tc.stepFresh, 1)
+			if tt.stepFresh != "" {
+				data = strings.Replace(data, `"profile": "senior-dev"`, `"profile": "senior-dev","fresh_session":`+tt.stepFresh, 1)
 			}
 			_, _, err := ParseSnapshot([]byte(data), continuationAdapters())
-			if tc.want == "" && err == nil {
+			if tt.want == "" && err == nil {
 				return
 			}
 			var problems Errors
-			if errors.As(err, &problems) && tc.want != "" {
+			if errors.As(err, &problems) && tt.want != "" {
 				for _, p := range problems {
-					if p.Code == CodeInvalidValue && p.Path == "workflows.fix.steps[0]."+tc.want {
+					if p.Code == CodeInvalidValue && p.Path == "workflows.fix.steps[0]."+tt.want {
 						return
 					}
 				}
 			}
-			t.Fatalf("error = %v, want invalid field %q", err, tc.want)
+			t.Fatalf("error = %v, want invalid field %q", err, tt.want)
 		})
 	}
 }
@@ -666,20 +666,20 @@ func TestFreshSessionManifest(t *testing.T) {
 	if !w.FreshSession || !w.Steps[0].FreshSession {
 		t.Fatalf("workflow = %+v", w)
 	}
-	for _, tc := range []struct{ id, path string }{{"test", "steps[1]"}, {"review", "steps[2]"}} {
-		data := strings.Replace(specJSON, `"id": "`+tc.id+`"`, `"id": "`+tc.id+`", "fresh_session": false`, 1)
+	for _, tt := range []struct{ id, path string }{{"test", "steps[1]"}, {"review", "steps[2]"}} {
+		data := strings.Replace(specJSON, `"id": "`+tt.id+`"`, `"id": "`+tt.id+`", "fresh_session": false`, 1)
 		_, _, err := ParseSnapshot([]byte(data), testAdapters)
 		found := false
 		var problems Errors
 		if errors.As(err, &problems) {
 			for _, p := range problems {
-				if p.Path == "workflows.fix."+tc.path+".fresh_session" && p.Code == CodeInvalidValue {
+				if p.Path == "workflows.fix."+tt.path+".fresh_session" && p.Code == CodeInvalidValue {
 					found = true
 				}
 			}
 		}
 		if !found {
-			t.Fatalf("%s: %v", tc.id, err)
+			t.Fatalf("%s: %v", tt.id, err)
 		}
 	}
 }
@@ -928,7 +928,7 @@ func TestAllowEmptyIsAgentOnly(t *testing.T) {
 }
 
 func TestModelListValidation(t *testing.T) {
-	for _, test := range []struct {
+	for _, tt := range []struct {
 		name     string
 		model    *string
 		models   []string
@@ -951,18 +951,18 @@ func TestModelListValidation(t *testing.T) {
 		{name: "strategy on singleton", models: []string{"a"}, strategy: "fallback", code: CodeInvalidValue},
 		{name: "strategy on scalar", model: new("a"), strategy: "rotate", code: CodeInvalidValue},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			cfg := validConfig()
 			editProfile(&cfg, "dev", func(p *Profile) {
-				p.Model, p.Models, p.ModelStrategy = test.model, test.models, test.strategy
+				p.Model, p.Models, p.ModelStrategy = tt.model, tt.models, tt.strategy
 			})
 			adapters := slices.Clone(testAdapters)
 			for i := range adapters {
 				adapters[i].ValidModel = func(model string) bool { return !strings.HasPrefix(model, "-") }
 			}
 			_, err := cfg.Canonical(adapters)
-			if test.code != "" {
-				requireCode(t, err, test.code)
+			if tt.code != "" {
+				requireCode(t, err, tt.code)
 			} else if err != nil {
 				t.Fatal(err)
 			}

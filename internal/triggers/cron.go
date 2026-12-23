@@ -12,6 +12,8 @@ import (
 	_ "time/tzdata"
 )
 
+// Manifest names of the sources without a file of their own, and of what a
+// schedule does with the slots it missed.
 const (
 	ScheduleSource = "schedule"
 	FireSource     = "fire"

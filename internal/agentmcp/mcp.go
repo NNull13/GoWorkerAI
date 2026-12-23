@@ -40,10 +40,6 @@ type mcpToolDef struct {
 
 // ServeMCP serves the JSON-RPC MCP stdio protocol backed by ac.
 func ServeMCP(ctx context.Context, ac *Client, in io.Reader, out io.Writer) error {
-	return serveAgentMCP(ctx, ac, in, out)
-}
-
-func serveAgentMCP(ctx context.Context, ac *Client, in io.Reader, out io.Writer) error {
 	return serve(ctx, in, out, func(ctx context.Context, req mcpRequest) mcpResponse {
 		return handleAgentMCP(ctx, ac, req)
 	})

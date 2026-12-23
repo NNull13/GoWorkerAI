@@ -75,7 +75,7 @@ func (a scriptedAgent) Run(ctx context.Context, step agents.Step, _ func(agents.
 	return result, nil
 }
 
-func (a scriptedAgent) coordinate(ctx context.Context, step agents.Step, result agents.Result) (agents.Result, error) {
+func (scriptedAgent) coordinate(ctx context.Context, step agents.Step, result agents.Result) (agents.Result, error) {
 	next := "wait"
 	switch {
 	case !strings.Contains(step.Prompt, `"children"`):

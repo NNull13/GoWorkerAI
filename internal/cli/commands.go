@@ -126,11 +126,11 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 	payload, err := manifest.LoadSnapshot(args[1], adapters)
 	if err != nil {
-		return invalidFile{err}
+		return invalidFileError{err}
 	}
 	catalog, err := manifest.Parse(payload, adapters)
 	if err != nil {
-		return invalidFile{err}
+		return invalidFileError{err}
 	}
 	warnings := manifest.Warnings(catalog)
 	if args[0] == "validate" {
@@ -738,7 +738,8 @@ func ReadFeedback(path string) (string, error) {
 	return string(bytes.TrimPrefix(data, utf8BOM)), err
 }
 
-type adapterProbe struct {
+// AdapterProbe is what doctor found out about an adapter. Its profiles share it.
+type AdapterProbe struct {
 	Version string
 	Auth    string
 }
@@ -748,7 +749,7 @@ func doctor(ctx context.Context, deps Deps, c *client.Client, args []string) err
 	if err != nil {
 		return err
 	}
-	probes := make(map[string]adapterProbe, len(cfg.Profiles))
+	probes := make(map[string]AdapterProbe, len(cfg.Profiles))
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
 		line, err := DoctorProfileRow(ctx, deps, cfg, name, cfg.Profiles[name], probes)
 		if err != nil {
@@ -772,11 +773,8 @@ func loadDoctorCatalog(ctx context.Context, adapters manifest.Adapters, c *clien
 	return manifest.Parse(active.Data, adapters)
 }
 
-// AdapterProbe caches per-adapter doctor probe results across profiles.
-type AdapterProbe = adapterProbe
-
 // DoctorProfileRow renders one profile diagnostic row for goworker doctor.
-func DoctorProfileRow(ctx context.Context, deps Deps, cfg workflows.Catalog, name string, profile workflows.Profile, probes map[string]adapterProbe) (map[string]string, error) {
+func DoctorProfileRow(ctx context.Context, deps Deps, cfg workflows.Catalog, name string, profile workflows.Profile, probes map[string]AdapterProbe) (map[string]string, error) {
 	probe, ok := probes[profile.Adapter]
 	if !ok {
 		var err error
@@ -808,12 +806,12 @@ func DoctorProfileRow(ctx context.Context, deps Deps, cfg workflows.Catalog, nam
 	return line, nil
 }
 
-func probeAdapter(ctx context.Context, deps Deps, adapter, executable string) (adapterProbe, error) {
-	probe := adapterProbe{Version: "built-in"}
+func probeAdapter(ctx context.Context, deps Deps, adapter, executable string) (AdapterProbe, error) {
+	probe := AdapterProbe{Version: "built-in"}
 	if entry, ok := deps.Registry.Lookup(adapter); ok && entry.Version != nil {
 		version, err := entry.Version(ctx, executable)
 		if err != nil {
-			return adapterProbe{}, err
+			return AdapterProbe{}, err
 		}
 		probe.Version = version
 	}

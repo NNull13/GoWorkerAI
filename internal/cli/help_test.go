@@ -43,7 +43,7 @@ func TestWithUsage(t *testing.T) {
 		{"adds usage", "status", usage("bad"), "bad\n" + Usage("status")},
 		{"keeps usage", "status", usage(Usage("watch")), Usage("watch")},
 		{"unknown command keeps its own text", "nope", usage("unknown command: nope"), "unknown command: nope"},
-		{"a file with errors", "config", invalidFile{other}, "boom"},
+		{"a file with errors", "config", invalidFileError{other}, "boom"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

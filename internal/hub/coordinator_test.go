@@ -25,7 +25,7 @@ func TestDecideWake(t *testing.T) {
 	event := func(kind string, age time.Duration) storage.MailboxEvent {
 		return storage.MailboxEvent{Seq: 1, Kind: kind, At: now.Add(-age)}
 	}
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name    string
 		waiting storage.WaitingTask
 		want    wakeAction
@@ -52,9 +52,9 @@ func TestDecideWake(t *testing.T) {
 		{"due wake keeps its policy", storage.WaitingTask{Task: tasks.Task{Reason: storage.WakeDue}, OpenChildren: 1,
 			Mailbox: []storage.MailboxEvent{event(workflows.MailboxChildFinished, 2*time.Minute)}}, wakeNow},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := decideWake(wake, tc.waiting, now); got != tc.want {
-				t.Fatalf("decideWake = %d, want %d", got, tc.want)
+		t.Run(tt.name, func(t *testing.T) {
+			if got := decideWake(wake, tt.waiting, now); got != tt.want {
+				t.Fatalf("decideWake = %d, want %d", got, tt.want)
 			}
 		})
 	}
@@ -324,7 +324,7 @@ func TestCoordinatorWakesWithADigestAndFinishes(t *testing.T) {
 			first, second = submit("A"), submit("B")
 			return "wait", "launched A and B"
 		},
-		func(t *testing.T, prompt string, submit func(string) tasks.Task) (string, string) {
+		func(t *testing.T, _ string, submit func(string) tasks.Task) (string, string) {
 			again := submit("A")
 			if again.ID != first.ID || !again.Deduplicated {
 				t.Errorf("resubmitted child = %+v, want %s deduplicated", again, first.ID)
@@ -629,7 +629,7 @@ func TestDecideWakeHonorsWakeOn(t *testing.T) {
 	event := func(kind string, age time.Duration) storage.MailboxEvent {
 		return storage.MailboxEvent{Seq: 1, Kind: kind, At: now.Add(-age)}
 	}
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name    string
 		on      []string
 		waiting storage.WaitingTask
@@ -644,10 +644,10 @@ func TestDecideWakeHonorsWakeOn(t *testing.T) {
 		{"the batch counts from the oldest waking event", workflows.DefaultWakeOn, storage.WaitingTask{OpenChildren: 2,
 			Mailbox: []storage.MailboxEvent{event(workflows.MailboxApprovalRequested, time.Hour), event(workflows.MailboxChildFinished, time.Minute)}}, wakeNone},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			wake := workflows.Wake{On: tc.on, Batch: 2 * time.Minute, MaxWakes: 3}
-			if got := decideWake(wake, tc.waiting, now); got != tc.want {
-				t.Fatalf("decideWake = %d, want %d", got, tc.want)
+		t.Run(tt.name, func(t *testing.T) {
+			wake := workflows.Wake{On: tt.on, Batch: 2 * time.Minute, MaxWakes: 3}
+			if got := decideWake(wake, tt.waiting, now); got != tt.want {
+				t.Fatalf("decideWake = %d, want %d", got, tt.want)
 			}
 		})
 	}

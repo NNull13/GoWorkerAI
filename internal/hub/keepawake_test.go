@@ -62,7 +62,7 @@ func TestKeepAwakeNeededUsesSlotHoldersAndDispatchState(t *testing.T) {
 		"projects":{"repo":{"root":"/repo"}},
 		"profiles":{"fake":{"adapter":"fake"}},
 		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"run","type":"agent","profile":"fake"}]}}}`
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name   string
 		status storage.HubStatus
 		want   bool
@@ -74,12 +74,12 @@ func TestKeepAwakeNeededUsesSlotHoldersAndDispatchState(t *testing.T) {
 		{name: "waiting on intervention", status: storage.HubStatus{Paused: true, Revision: &id}},
 		{name: "no revision even with queue", status: storage.HubStatus{Queued: 1}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db := &keepAwakeStore{status: tc.status, revision: tasks.Revision{ID: id, Data: []byte(data)}}
+		t.Run(tt.name, func(t *testing.T) {
+			db := &keepAwakeStore{status: tt.status, revision: tasks.Revision{ID: id, Data: []byte(data)}}
 			h := Hub{db: db, specs: testAdapters()}
 			got, err := h.KeepAwakeNeeded(t.Context())
-			if err != nil || got != tc.want {
-				t.Fatalf("KeepAwakeNeeded = %t, %v, want %t", got, err, tc.want)
+			if err != nil || got != tt.want {
+				t.Fatalf("KeepAwakeNeeded = %t, %v, want %t", got, err, tt.want)
 			}
 		})
 	}
@@ -88,15 +88,15 @@ func TestKeepAwakeNeededUsesSlotHoldersAndDispatchState(t *testing.T) {
 func TestKeepAwakeNeededReturnsReadErrors(t *testing.T) {
 	id := "r_0001"
 	failed := errors.New("read failed")
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name string
 		db   *keepAwakeStore
 	}{
 		{name: "status", db: &keepAwakeStore{statusErr: failed}},
 		{name: "revision", db: &keepAwakeStore{status: storage.HubStatus{Queued: 1, Revision: &id}, revisionErr: failed}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := Hub{db: tc.db}
+		t.Run(tt.name, func(t *testing.T) {
+			h := Hub{db: tt.db}
 			if _, err := h.KeepAwakeNeeded(t.Context()); !errors.Is(err, failed) {
 				t.Fatalf("error = %v, want %v", err, failed)
 			}

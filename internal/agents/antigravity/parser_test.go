@@ -42,9 +42,9 @@ func TestReplay(t *testing.T) {
 			want(t, ev, agents.EventError, func(agents.Event) bool { return true })
 		}},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			data, err := testdata.ReadFile("testdata/" + c.name + ".jsonl")
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := testdata.ReadFile("testdata/" + tt.name + ".jsonl")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -55,13 +55,13 @@ func TestReplay(t *testing.T) {
 			if !p.result || p.session != "session-1" {
 				t.Fatalf("result %t session %q", p.result, p.session)
 			}
-			if (c.failure == "") != (p.failure == "") || !strings.Contains(p.failure, c.failure) {
-				t.Fatalf("failure %q, want %q", p.failure, c.failure)
+			if (tt.failure == "") != (p.failure == "") || !strings.Contains(p.failure, tt.failure) {
+				t.Fatalf("failure %q, want %q", p.failure, tt.failure)
 			}
-			if c.name != "error" && (!p.usage.Known || p.usage.TokensIn == 0) {
+			if tt.name != "error" && (!p.usage.Known || p.usage.TokensIn == 0) {
 				t.Fatalf("usage %+v message %q", p.usage, p.message)
 			}
-			c.check(t, events)
+			tt.check(t, events)
 		})
 	}
 }
@@ -102,7 +102,7 @@ func TestUnknown(t *testing.T) {
 func TestAGYErrorQuota(t *testing.T) {
 	const fixture = `AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h44m31s.","status":"RESOURCE_EXHAUSTED","error_code":429,"code_kind":"http","retryable":true}`
 	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, line string
 		stderr     bool
 		want       time.Time
@@ -114,25 +114,25 @@ func TestAGYErrorQuota(t *testing.T) {
 		{"invalid duration", strings.ReplaceAll(fixture, "3h44m31s", "99999999999999999999h"), true, time.Time{}},
 		{"status only", `AGY_ERROR: {"status":"RESOURCE_EXHAUSTED"}`, false, time.Time{}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			p := newParser("/workspace", nil)
 			var stderr string
-			if tc.stderr {
-				stderr = tc.line
+			if tt.stderr {
+				stderr = tt.line
 			} else {
-				p.lines.Write([]byte(tc.line + "\n"))
+				p.lines.Write([]byte(tt.line + "\n"))
 				p.lines.Flush()
 			}
 			q := p.quotaError(stderr, now)
-			if q == nil || !q.ResumeAt.Equal(tc.want) {
-				t.Fatalf("quota %+v, want resume at %v", q, tc.want)
+			if q == nil || !q.ResumeAt.Equal(tt.want) {
+				t.Fatalf("quota %+v, want resume at %v", q, tt.want)
 			}
 		})
 	}
 }
 
 func TestLoginError(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, text string
 		login      bool
 	}{
@@ -141,10 +141,10 @@ func TestLoginError(t *testing.T) {
 		{"session expired", "Your session expired", true},
 		{"ordinary error", "model refused", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := loginError(tc.text)
-			if got := errors.Is(err, agents.ErrLoginRequired); got != tc.login {
-				t.Fatalf("login required = %t for %v, want %t", got, err, tc.login)
+		t.Run(tt.name, func(t *testing.T) {
+			err := loginError(tt.text)
+			if got := errors.Is(err, agents.ErrLoginRequired); got != tt.login {
+				t.Fatalf("login required = %t for %v, want %t", got, err, tt.login)
 			}
 		})
 	}

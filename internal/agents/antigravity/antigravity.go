@@ -126,7 +126,7 @@ func ValidModel(model string) bool {
 	return !strings.HasPrefix(model, "-") && !strings.ContainsAny(model, " \t\r\n")
 }
 
-func (a *Agent) argv(s agents.Step, workspace, home, tmp, exe string) ([]string, error) {
+func argv(s agents.Step, workspace, home, tmp, exe string) ([]string, error) {
 	if s.Prompt == "" || s.Timeout < 0 {
 		return nil, errors.New("antigravity: prompt required and timeout must not be negative")
 	}
@@ -142,66 +142,66 @@ func (a *Agent) argv(s agents.Step, workspace, home, tmp, exe string) ([]string,
 }
 
 // Run executes a sandboxed step and reports normalized events.
-func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
-	res.ExitCode = -1
-	if err = process.CheckDir(s.Workspace); err != nil {
-		return
+func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event)) (agents.Result, error) {
+	res := agents.Result{ExitCode: -1}
+	if err := process.CheckDir(s.Workspace); err != nil {
+		return res, err
 	}
-	ws, e := resolve(s.Workspace)
-	if e != nil {
-		return res, e
+	ws, err := resolve(s.Workspace)
+	if err != nil {
+		return res, err
 	}
-	tempRoot, e := resolve(os.TempDir())
-	if e != nil {
-		return res, e
+	tempRoot, err := resolve(os.TempDir())
+	if err != nil {
+		return res, err
 	}
 	if inside(ws, tempRoot) {
 		return res, errors.New("antigravity: workspace cannot be inside the system temporary directory")
 	}
-	home, e := os.UserHomeDir()
-	if e != nil {
-		return res, e
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return res, err
 	}
-	home, e = resolve(home)
-	if e != nil {
-		return res, e
+	home, err = resolve(home)
+	if err != nil {
+		return res, err
 	}
-	exe, e := exec.LookPath(cmp.Or(a.executable, "agy"))
-	if e != nil {
-		return res, e
+	exe, err := exec.LookPath(cmp.Or(a.executable, "agy"))
+	if err != nil {
+		return res, err
 	}
-	exe, e = resolve(exe)
-	if e != nil {
-		return res, e
+	exe, err = resolve(exe)
+	if err != nil {
+		return res, err
 	}
 	if s.LogPath == "" {
 		return res, errors.New("antigravity: log path is required for temporary directory")
 	}
-	dir, e := resolve(filepath.Dir(s.LogPath))
-	if e != nil {
-		return res, e
+	dir, err := resolve(filepath.Dir(s.LogPath))
+	if err != nil {
+		return res, err
 	}
 	if inside(dir, ws) || !inside(dir, home) {
 		return res, errors.New("antigravity: log directory must be inside home and outside the workspace")
 	}
-	tmp, e := os.MkdirTemp(dir, "agy-tmp-")
-	if e != nil {
-		return res, e
+	tmp, err := os.MkdirTemp(dir, "agy-tmp-")
+	if err != nil {
+		return res, err
 	}
 	defer os.RemoveAll(tmp)
-	tmp, e = resolve(tmp)
-	if e != nil {
-		return res, e
+	tmp, err = resolve(tmp)
+	if err != nil {
+		return res, err
 	}
-	argv, e := a.argv(s, ws, home, tmp, exe)
-	if e != nil {
-		return res, e
+	command, err := argv(s, ws, home, tmp, exe)
+	if err != nil {
+		return res, err
 	}
-	log, e := process.OpenLog(s.LogPath, 0)
-	if e != nil {
-		return res, e
+	log, err := process.OpenLog(s.LogPath, 0)
+	if err != nil {
+		return res, err
 	}
-	return runTurns(ctx, s, process.Spec{Argv: argv, Dir: ws, TempDir: tmp}, log, sink)
+	return runTurns(ctx, s, process.Spec{Argv: command, Dir: ws, TempDir: tmp}, log, sink)
 }
 
 func runTurns(ctx context.Context, s agents.Step, spec process.Spec, log *process.Log, sink func(agents.Event)) (agents.Result, error) {

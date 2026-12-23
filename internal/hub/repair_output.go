@@ -58,7 +58,7 @@ func (h *Hub) keepOutput(rel, output string) string {
 // repairOutput returns what a repair sees of a failed check: the end of the
 // output and, when it is long, the lines before it that report a failure, up
 // to failureLimit.
-func (h *Hub) repairOutput(failed *checkFailure) string {
+func (h *Hub) repairOutput(failed *checkError) string {
 	end := failed.Output
 	if _, after, found := strings.Cut(end, "\n"+endHeading); found && strings.HasPrefix(end, failureHeading) {
 		end = after

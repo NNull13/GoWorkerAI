@@ -12,6 +12,7 @@ linters:
     - dupword
     - durationcheck
     - errcheck
+    - errname
     - errorlint
     - fatcontext
     - gocritic
@@ -20,6 +21,7 @@ linters:
     - intrange
     - makezero
     - misspell
+    - nakedret
     - nilnesserr
     - nolintlint
     - perfsprint
@@ -79,6 +81,8 @@ linters:
         - name: time-naming
         - name: unnecessary-stmt
         - name: unreachable-code
+        - name: unused-parameter
+        - name: unused-receiver
         - name: useless-break
         - name: var-naming
 

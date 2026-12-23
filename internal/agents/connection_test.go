@@ -56,12 +56,12 @@ func TestProbeFixtures(t *testing.T) {
 		{"antigravity", `echo no-option`, AuthUnknown, false},
 		{"claude", `head -c 17000 /dev/zero | tr '\0' x`, AuthUnknown, false},
 	}
-	for _, tc := range cases {
-		t.Run(tc.provider+strconv.Itoa(len(tc.script)), func(t *testing.T) {
+	for _, tt := range cases {
+		t.Run(tt.provider+strconv.Itoa(len(tt.script)), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "cli")
-			clitest.Write(t, path, tc.script)
-			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tc.provider)
-			if !got.Installed || got.Auth != tc.auth || (got.Version != nil) != tc.version {
+			clitest.Write(t, path, tt.script)
+			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tt.provider)
+			if !got.Installed || got.Auth != tt.auth || (got.Version != nil) != tt.version {
 				t.Fatalf("got %+v", got)
 			}
 			text := fmt.Sprintf("%+v", got)
@@ -101,18 +101,18 @@ func TestProbeProcessTimeout(t *testing.T) {
 }
 
 func TestProbeArgv(t *testing.T) {
-	for _, tc := range []struct{ provider, want, version string }{
+	for _, tt := range []struct{ provider, want, version string }{
 		{"codex", "--version\nlogin status\n", "codex-cli 1.2.3"},
 		{"claude", "--version\nauth status --json\n", "1.2.3 (Claude Code)"},
 		{"antigravity", "--version\nlogin --help\nlogin --status\n", "1.2.3"},
 	} {
-		t.Run(tc.provider, func(t *testing.T) {
+		t.Run(tt.provider, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "cli")
 			record := filepath.Join(dir, "argv")
-			scriptBody := fmt.Sprintf("printf '%%s\\n' \"$*\" >> %q\ncase \"$*\" in\n--version) echo %q;;\n'login --help') echo --status;;\n'auth status --json') echo '{\"loggedIn\":true}';;\nesac\n", record, tc.version)
+			scriptBody := fmt.Sprintf("printf '%%s\\n' \"$*\" >> %q\ncase \"$*\" in\n--version) echo %q;;\n'login --help') echo --status;;\n'auth status --json') echo '{\"loggedIn\":true}';;\nesac\n", record, tt.version)
 			clitest.Write(t, path, scriptBody)
-			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tc.provider)
+			got := (probeRunner{timeout: 30 * time.Second}).probe(context.Background(), path, tt.provider)
 			b, err := os.ReadFile(record)
 			if err != nil {
 				t.Fatal(err)
@@ -120,7 +120,7 @@ func TestProbeArgv(t *testing.T) {
 			// Version and sign-in probes run concurrently, so only the set of
 			// commands is fixed; agy's help check must still precede its status.
 			gotLines := strings.Split(strings.TrimSpace(string(b)), "\n")
-			wantLines := strings.Split(strings.TrimSpace(tc.want), "\n")
+			wantLines := strings.Split(strings.TrimSpace(tt.want), "\n")
 			if slices.Index(gotLines, "login --help") > slices.Index(gotLines, "login --status") {
 				t.Fatalf("agy status ran before its help check: %q", b)
 			}

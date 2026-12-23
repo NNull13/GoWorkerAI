@@ -200,15 +200,6 @@ func readBounded(f *os.File, limit int64, path string) ([]byte, *Error) {
 	return data, nil
 }
 
-// LoadWarnings reports direct servers granted to profiles in a valid manifest.
-func LoadWarnings(path string, adapters Adapters) ([]string, error) {
-	c, err := Load(path, adapters)
-	if err != nil {
-		return nil, err
-	}
-	return Warnings(c), nil
-}
-
 // Warnings reports direct servers granted to profiles and dispatch limits
 // that leave team members idle in a validated catalog.
 func Warnings(c workflows.Catalog) []string {

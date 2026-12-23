@@ -19,7 +19,7 @@ func TestSessionRef(t *testing.T) {
 }
 
 func TestRevisionSessionID(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, checkpoint, profile, member, want string
 	}{
 		{"match", "dev:ada:sess-1", "dev", "ada", "sess-1"},
@@ -33,9 +33,9 @@ func TestRevisionSessionID(t *testing.T) {
 		{"empty id segment", "dev:ada:", "dev", "ada", ""},
 		{"empty ref", "", "dev", "ada", ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := revisionSessionID(tc.checkpoint, tc.profile, tc.member); got != tc.want {
-				t.Errorf("revisionSessionID(%q, %q, %q) = %q, want %q", tc.checkpoint, tc.profile, tc.member, got, tc.want)
+		t.Run(tt.name, func(t *testing.T) {
+			if got := revisionSessionID(tt.checkpoint, tt.profile, tt.member); got != tt.want {
+				t.Errorf("revisionSessionID(%q, %q, %q) = %q, want %q", tt.checkpoint, tt.profile, tt.member, got, tt.want)
 			}
 		})
 	}

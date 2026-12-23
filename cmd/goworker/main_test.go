@@ -855,7 +855,7 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 	scriptBody := "[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 1\nprintf '%s\\n' 'codex-cli 9.9.9'\n"
 	clitest.Write(t, executable, scriptBody)
 
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name    string
 		path    string
 		binding map[string]string
@@ -863,10 +863,10 @@ func TestDoctorResolvesCodexExecutable(t *testing.T) {
 		{name: "PATH", path: filepath.Dir(executable)},
 		{name: "absolute path", path: t.TempDir(), binding: map[string]string{agents.Codex: executable}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("PATH", tc.path)
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PATH", tt.path)
 			root := t.TempDir()
-			path := writeDoctorManifest(t, root, agents.Codex, tc.binding)
+			path := writeDoctorManifest(t, root, agents.Codex, tt.binding)
 			if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
 				t.Fatal(err)
 			}
@@ -915,20 +915,20 @@ func writeDoctorPolicyManifest(t *testing.T, root, adapter string, binding map[s
 }
 
 func TestDoctorReportsCodexAuth(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name, login, want string
 	}{
 		{"authenticated", "exit 0", `"auth":"authenticated"`},
 		{"not authenticated", "exit 1", `"auth":"not authenticated"`},
 		{"unknown", "exit 2", `"auth":"unknown (`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			executable := filepath.Join(t.TempDir(), "codex")
 			scriptBody := "[ \"$1\" = --version ] && { echo 'codex-cli 9.9.9'; exit 0; }\n" +
-				"[ \"$1 $2\" = \"login status\" ] || exit 9\n" + tc.login + "\n"
+				"[ \"$1 $2\" = \"login status\" ] || exit 9\n" + tt.login + "\n"
 			clitest.Write(t, executable, scriptBody)
-			if got := codexAuth(context.Background(), executable); !strings.HasPrefix(`"auth":"`+got+`"`, tc.want) {
-				t.Fatalf("auth = %q, want %s", got, tc.want)
+			if got := codexAuth(context.Background(), executable); !strings.HasPrefix(`"auth":"`+got+`"`, tt.want) {
+				t.Fatalf("auth = %q, want %s", got, tt.want)
 			}
 		})
 	}
@@ -949,11 +949,11 @@ func TestClaudeAuthRow(t *testing.T) {
 		{"unreadable", write(`echo nope`), "unknown"},
 		{"missing", "/nonexistent/claude", "unknown ("},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := claudeAuth(context.Background(), tc.exe)
-			if !strings.HasPrefix(got, tc.auth) {
-				t.Fatalf("auth = %q, want %q", got, tc.auth)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := claudeAuth(context.Background(), tt.exe)
+			if !strings.HasPrefix(got, tt.auth) {
+				t.Fatalf("auth = %q, want %q", got, tt.auth)
 			}
 			if strings.Contains(got, "x@y.z") {
 				t.Fatal("auth leaks the account")
@@ -1018,7 +1018,7 @@ func TestDoctorPrintsPolicyAndFlags(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tool")
 	body := "if [ \"$1\" = --version ]; then echo '1.0.0'; else exit 1; fi\n"
 	clitest.Write(t, exe, body)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		adapter, access string
 		network         bool
 		want            []string
@@ -1028,18 +1028,18 @@ func TestDoctorPrintsPolicyAndFlags(t *testing.T) {
 		{claude.Name, "edit", false, []string{`"access":"edit"`, `--tools Read,Grep,Glob,Edit,Write`, `--disallowedTools Bash,NotebookEdit,WebFetch,WebSearch`}},
 		{agents.Fake, "edit", true, []string{`"access":"edit"`, `"network":"true"`, `"flags":""`}},
 	} {
-		t.Run(tc.adapter+"/"+tc.access, func(t *testing.T) {
+		t.Run(tt.adapter+"/"+tt.access, func(t *testing.T) {
 			root := t.TempDir()
-			path := writeDoctorPolicyManifest(t, root, tc.adapter, map[string]string{tc.adapter: exe}, tc.access, tc.network)
-			if tc.adapter == agents.Fake {
-				path = writeDoctorPolicyManifest(t, root, tc.adapter, nil, tc.access, tc.network)
+			path := writeDoctorPolicyManifest(t, root, tt.adapter, map[string]string{tt.adapter: exe}, tt.access, tt.network)
+			if tt.adapter == agents.Fake {
+				path = writeDoctorPolicyManifest(t, root, tt.adapter, nil, tt.access, tt.network)
 			}
 			out := captureStdout(t, func() {
 				if err := run(context.Background(), []string{"--state-dir", root, "doctor", path}); err != nil {
 					t.Fatal(err)
 				}
 			})
-			for _, want := range tc.want {
+			for _, want := range tt.want {
 				if !strings.Contains(out, want) {
 					t.Errorf("doctor output missing %s:\n%s", want, out)
 				}
@@ -1382,7 +1382,7 @@ func initAndLoad(t *testing.T, root string) workflows.Catalog {
 }
 
 func TestInitDetectsEcosystems(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name  string
 		files []string
 		want  []string
@@ -1394,12 +1394,12 @@ func TestInitDetectsEcosystems(t *testing.T) {
 		{"go", []string{"go.mod"}, []string{"go", "test", "./..."}},
 		{"placeholder", nil, cli.CheckPlaceholder},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := gitRepo(t, tc.files...)
+		t.Run(tt.name, func(t *testing.T) {
+			root := gitRepo(t, tt.files...)
 			cfg := initAndLoad(t, root)
 			got := cfg.Projects[repository.ProjectID(root)].Check.Argv
-			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
-				t.Fatalf("check argv = %q, want %q", got, tc.want)
+			if strings.Join(got, "\x00") != strings.Join(tt.want, "\x00") {
+				t.Fatalf("check argv = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -1499,7 +1499,7 @@ func TestInitForceReplacesAtomically(t *testing.T) {
 }
 
 func TestInitForceRefusesSymlinkAndNonRegular(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name  string
 		setup func(t *testing.T, path string) (guard string)
 	}{
@@ -1527,10 +1527,10 @@ func TestInitForceRefusesSymlinkAndNonRegular(t *testing.T) {
 			return ""
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			root := gitRepo(t)
 			path := filepath.Join(root, cli.DefaultManifestName)
-			guard := tc.setup(t, path)
+			guard := tt.setup(t, path)
 			err := cli.InitCommand(context.Background(), []string{"--dir", root, "--force"})
 			var ee cli.ExitError
 			if !errors.As(err, &ee) || ee.Code != 2 {
@@ -1572,7 +1572,7 @@ func TestInitGitDetectionErrors(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name string
 		dir  string
 		want string
@@ -1582,15 +1582,15 @@ func TestInitGitDetectionErrors(t *testing.T) {
 		{"not a directory", file, "is not a directory", "not inside a Git repository"},
 		{"not a repository", notRepo, "not inside a Git repository", ""},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(tc.dir))
-			err := cli.InitCommand(context.Background(), []string{"--dir", tc.dir})
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(tt.dir))
+			err := cli.InitCommand(context.Background(), []string{"--dir", tt.dir})
 			var ee cli.ExitError
 			if !errors.As(err, &ee) || ee.Code != 2 {
 				t.Fatalf("err = %v, want exit 2", err)
 			}
-			if !strings.Contains(err.Error(), tc.want) || (tc.deny != "" && strings.Contains(err.Error(), tc.deny)) {
-				t.Fatalf("err = %q, want %q without %q", err, tc.want, tc.deny)
+			if !strings.Contains(err.Error(), tt.want) || (tt.deny != "" && strings.Contains(err.Error(), tt.deny)) {
+				t.Fatalf("err = %q, want %q without %q", err, tt.want, tt.deny)
 			}
 		})
 	}
@@ -1614,12 +1614,12 @@ func gitRepo(t *testing.T, files ...string) string {
 }
 
 func TestInitWritesValidManifest(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name  string
 		files []string
 	}{{"go", []string{"go.mod"}}, {"placeholder", nil}} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := gitRepo(t, tc.files...)
+		t.Run(tt.name, func(t *testing.T) {
+			root := gitRepo(t, tt.files...)
 			sub := filepath.Join(root, "pkg")
 			if err := os.Mkdir(sub, 0o700); err != nil {
 				t.Fatal(err)
@@ -1691,7 +1691,7 @@ func TestExamplesValidate(t *testing.T) {
 }
 
 func TestPrintDecisionHints(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name    string
 		globals string
 		want    []string
@@ -1702,10 +1702,10 @@ func TestPrintDecisionHints(t *testing.T) {
 			`goworker --state-dir /s/dir reject a_1 --reason "..."`,
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			cli.PrintDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, tc.globals)
-			for _, want := range tc.want {
+			cli.PrintDecisionHints(&buf, client.Approval{ID: "a_1", Hash: "abc123"}, tt.globals)
+			for _, want := range tt.want {
 				if !strings.Contains(buf.String(), want) {
 					t.Errorf("hints missing %q: %s", want, buf.String())
 				}
@@ -1715,7 +1715,7 @@ func TestPrintDecisionHints(t *testing.T) {
 }
 
 func TestGlobalArgs(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name string
 		args []string
 		want string
@@ -1724,18 +1724,18 @@ func TestGlobalArgs(t *testing.T) {
 		{"plain", []string{"--state-dir", "/var/gw"}, "--state-dir /var/gw "},
 		{"spaces and quote", []string{"--state-dir", "/a b/it's"}, `--state-dir '/a b/it'\''s' `},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			flags := flag.NewFlagSet("goworker", flag.ContinueOnError)
 			flags.String("state-dir", "", "")
-			if err := flags.Parse(tc.args); err != nil {
+			if err := flags.Parse(tt.args); err != nil {
 				t.Fatal(err)
 			}
 			state := "/default"
-			if len(tc.args) == 2 {
-				state = tc.args[1]
+			if len(tt.args) == 2 {
+				state = tt.args[1]
 			}
-			if got := globalArgs(flags, state); got != tc.want {
-				t.Fatalf("globalArgs = %q, want %q", got, tc.want)
+			if got := globalArgs(flags, state); got != tt.want {
+				t.Fatalf("globalArgs = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -2253,13 +2253,13 @@ func TestParsedManifestCarriesConfigDefaultTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct{ got, want time.Duration }{
+	for name, tt := range map[string]struct{ got, want time.Duration }{
 		"profile":  {cfg.Profiles["a"].Timeout, manifest.DefaultProfileTimeout},
 		"check":    {cfg.Projects["p"].Check.Timeout, manifest.DefaultCheckTimeout},
 		"approval": {workflows.EffectiveRails(cfg, "p", "w").Approval.Timeout, manifest.DefaultApprovalTimeout},
 	} {
-		if tc.got != tc.want {
-			t.Errorf("%s timeout = %s, want %s", name, tc.got, tc.want)
+		if tt.got != tt.want {
+			t.Errorf("%s timeout = %s, want %s", name, tt.got, tt.want)
 		}
 	}
 }
@@ -2370,13 +2370,13 @@ func TestWatchPrintsContinuationEvents(t *testing.T) {
 	id := "t_0001"
 	data := `{"step":"implement","profile":"dev","provider":"fake","ordinal":1,"fix_attempt":0,"previous_log":"artifacts/t_0001/implement.log"}`
 	mux := http.NewServeMux()
-	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/events", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(client.EventsPage{Next: 2, Events: []client.Event{
 			{Seq: 1, TaskID: &id, Kind: "step_continued", Step: 0, Data: json.RawMessage(data)},
 			{Seq: 2, TaskID: &id, Kind: "failed", Step: 0, Data: json.RawMessage(`{}`)},
 		}})
 	})
-	mux.HandleFunc("/tasks/"+id, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/tasks/"+id, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(client.Task{ID: id, Status: client.TaskFailed, Reason: "continuation_limit_reached: step implement"})
 	})
 	server := &http.Server{Handler: mux}

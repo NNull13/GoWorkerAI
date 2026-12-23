@@ -426,7 +426,7 @@ func newTestHandler(t *testing.T, data backend) http.Handler {
 
 func TestConfigBackend(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.Revision{ID: "rev", Data: []byte(`{"x":1}`)})
 	})
 	mux.HandleFunc("POST /config", func(w http.ResponseWriter, r *http.Request) {
@@ -450,10 +450,10 @@ func TestConfigBackend(t *testing.T) {
 
 func TestConfigBackendWithoutActiveConfigAndErrors(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 400, map[string]string{"code": "NO_ACTIVE_CONFIG", "message": "no configuration"})
 	})
-	mux.HandleFunc("POST /config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /config", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 409, map[string]string{"code": "AUTHORITY_CONFIRMATION", "message": "authority changed in profile agent"})
 	})
 	dir := stubDaemon(t, mux)
@@ -471,7 +471,7 @@ func TestConfigBackendWithoutActiveConfigAndErrors(t *testing.T) {
 
 func TestConfigBackendWithoutPublishedRevision(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 404, map[string]string{"code": "NOT_FOUND", "message": "not found"})
 	})
 	dir := stubDaemon(t, mux)
@@ -490,7 +490,7 @@ func TestRequestChangesValidationAndHappyPath(t *testing.T) {
 	t.Cleanup(daemonClient.CloseIdleConnections)
 	b := NewClientBackend(daemonClient, daemon.Outage{})
 
-	for name, tc := range map[string]struct {
+	for name, tt := range map[string]struct {
 		hash     string
 		feedback string
 		wantCode string
@@ -499,10 +499,10 @@ func TestRequestChangesValidationAndHappyPath(t *testing.T) {
 		"too long feedback":   {hash: "fullhash", feedback: strings.Repeat("x", maxFeedbackLength+1), wantCode: "FEEDBACK_REQUIRED"},
 		"missing subjecthash": {hash: "", feedback: "please fix", wantCode: "INVALID_REQUEST"},
 	} {
-		err := b.RequestChanges(t.Context(), "a_1", tc.hash, tc.feedback)
+		err := b.RequestChanges(t.Context(), "a_1", tt.hash, tt.feedback)
 		var apiErr *apiError
-		if !errors.As(err, &apiErr) || apiErr.Code != tc.wantCode || apiErr.status != http.StatusBadRequest {
-			t.Errorf("%s: got %#v, want code %s", name, err, tc.wantCode)
+		if !errors.As(err, &apiErr) || apiErr.Code != tt.wantCode || apiErr.status != http.StatusBadRequest {
+			t.Errorf("%s: got %#v, want code %s", name, err, tt.wantCode)
 		}
 	}
 	if rec.has("POST /approvals/a_1") {

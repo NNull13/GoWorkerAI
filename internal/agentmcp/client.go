@@ -191,7 +191,7 @@ func Run(ctx context.Context, args []string) error {
 		if len(args) != 1 {
 			return usage("usage: goworker agent mcp")
 		}
-		return serveAgentMCP(ctx, ac, os.Stdin, os.Stdout)
+		return ServeMCP(ctx, ac, os.Stdin, os.Stdout)
 	default:
 		return usage(Usage)
 	}

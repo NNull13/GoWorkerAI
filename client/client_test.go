@@ -155,7 +155,7 @@ func TestResourceIDs(t *testing.T) {
 }
 
 func TestStructuredError(t *testing.T) {
-	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"code":"REVISION_CONFLICT","message":"stale revision","changes":["profile/a"],"stops":["t_1"]}`)
 	}))
@@ -190,7 +190,7 @@ func TestTransportError(t *testing.T) {
 
 func TestContextCancellation(t *testing.T) {
 	started := make(chan struct{})
-	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := startSocket(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-r.Context().Done()
 	}))
@@ -236,7 +236,7 @@ func TestRequestLimits(t *testing.T) {
 }
 
 func TestOversizedResponse(t *testing.T) {
-	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "[]")
 		w.(http.Flusher).Flush()
 		padding := strings.Repeat(" ", 64<<10)
@@ -253,7 +253,7 @@ func TestOversizedResponse(t *testing.T) {
 
 func TestInvalidResponse(t *testing.T) {
 	t.Run("trailing JSON", func(t *testing.T) {
-		c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := startSocket(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, "[] {}")
 		}))
 		if _, err := c.ListTasks(t.Context(), client.ListTasksOptions{}); err == nil {
@@ -463,7 +463,7 @@ func TestOperatorRefusalRetriesOnceWithTheNewCredential(t *testing.T) {
 func TestOperatorRefusalIsRetriedOnlyOnce(t *testing.T) {
 	socket := socketPath(t)
 	requests := 0
-	c := startSocketAt(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := startSocketAt(t, socket, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests++
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)

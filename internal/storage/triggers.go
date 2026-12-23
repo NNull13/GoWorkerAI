@@ -17,7 +17,7 @@ type TriggerLimitError struct{ Limit string }
 func (e *TriggerLimitError) Error() string { return ErrTriggerLimit.Error() + ": " + e.Limit }
 
 // Is reports whether target is ErrTriggerLimit.
-func (e *TriggerLimitError) Is(target error) bool { return target == ErrTriggerLimit }
+func (*TriggerLimitError) Is(target error) bool { return target == ErrTriggerLimit }
 
 // ErrTriggerPaused reports that the trigger is paused.
 var ErrTriggerPaused = errors.New("trigger is paused")

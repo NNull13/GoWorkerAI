@@ -40,7 +40,7 @@ func TestInvalidRequestsFailBeforeStorage(t *testing.T) {
 	_, _, missingWorkflow := h.Submit(ctx, storage.Request{Project: "repo"})
 	_, _, badInputs := h.Submit(ctx, storage.Request{Workflow: "demo", Project: "repo", Inputs: []byte("[]")})
 	_, missingReason := h.Decide(ctx, "approval", "hash", tasks.Reject, " ")
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		err  error
 		kind ErrorKind
 	}{
@@ -51,8 +51,8 @@ func TestInvalidRequestsFailBeforeStorage(t *testing.T) {
 		{missingReason, ReasonRequired},
 	} {
 		var failure *Error
-		if !errors.As(tc.err, &failure) || failure.Kind != tc.kind {
-			t.Errorf("error = %v, want kind %d", tc.err, tc.kind)
+		if !errors.As(tt.err, &failure) || failure.Kind != tt.kind {
+			t.Errorf("error = %v, want kind %d", tt.err, tt.kind)
 		}
 	}
 }

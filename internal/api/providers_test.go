@@ -24,18 +24,18 @@ func TestProviderQueryValidation(t *testing.T) {
 
 func TestProvidersRouteGuardAndMethod(t *testing.T) {
 	handler := NewHandler(nil, nil, testOperatorToken)
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		method, authorization string
 		want                  int
 	}{{http.MethodGet, "Bearer token", http.StatusUnauthorized}, {http.MethodPost, "Bearer " + testOperatorToken, http.StatusMethodNotAllowed}} {
-		r := httptest.NewRequest(tc.method, "/providers", http.NoBody)
-		if tc.authorization != "" {
-			r.Header.Set("Authorization", tc.authorization)
+		r := httptest.NewRequest(tt.method, "/providers", http.NoBody)
+		if tt.authorization != "" {
+			r.Header.Set("Authorization", tt.authorization)
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		if w.Code != tc.want {
-			t.Errorf("%s: %d", tc.method, w.Code)
+		if w.Code != tt.want {
+			t.Errorf("%s: %d", tt.method, w.Code)
 		}
 	}
 }

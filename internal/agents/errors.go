@@ -54,7 +54,7 @@ func (e *QuotaError) Error() string {
 }
 
 // Is makes errors.Is(err, ErrQuota) match.
-func (e *QuotaError) Is(target error) bool { return target == ErrQuota }
+func (*QuotaError) Is(target error) bool { return target == ErrQuota }
 
 // ContainsAny reports whether text holds one of the lowercase markers, ignoring case.
 func ContainsAny(text string, markers []string) bool {

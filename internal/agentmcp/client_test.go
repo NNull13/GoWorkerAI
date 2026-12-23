@@ -99,7 +99,7 @@ func TestNewClientFromEnv(t *testing.T) {
 	}
 }
 
-func TestClientCloseWithoutHTTPClient(t *testing.T) {
+func TestClientCloseWithoutHTTPClient(_ *testing.T) {
 	(&Client{}).Close()
 }
 

@@ -478,7 +478,7 @@ func TestSkillsSnapshotAndAuthority(t *testing.T) {
 }
 
 func TestSkillsValidation(t *testing.T) {
-	for _, tc := range []struct {
+	for _, tt := range []struct {
 		name     string
 		setup    func(*testing.T, string)
 		manifest string
@@ -509,14 +509,14 @@ func TestSkillsValidation(t *testing.T) {
 		}, skillManifest, "file limit"},
 		{"duplicate", func(t *testing.T, d string) { writeFile(t, d, "skill/SKILL.md", skillDocument) }, strings.Replace(skillManifest, "skills: [review]", "skills: [review, review]", 1), "profiles.dev.skills[1]"},
 		{"unknown", func(t *testing.T, d string) { writeFile(t, d, "skill/SKILL.md", skillDocument) }, strings.Replace(skillManifest, "skills: [review]", "skills: [missing]", 1), "profiles.dev.skills[0]"},
-		{"traversal", func(t *testing.T, d string) {}, strings.Replace(skillManifest, "path: skill", "path: skill/../skill", 1), "skills.review.path"},
+		{"traversal", func(_ *testing.T, _ string) {}, strings.Replace(skillManifest, "path: skill", "path: skill/../skill", 1), "skills.review.path"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			d := t.TempDir()
-			tc.setup(t, d)
-			_, err := Load(writeFile(t, d, "goworker.yaml", tc.manifest), testAdapters)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("error %v; want %q", err, tc.want)
+			tt.setup(t, d)
+			_, err := Load(writeFile(t, d, "goworker.yaml", tt.manifest), testAdapters)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error %v; want %q", err, tt.want)
 			}
 		})
 	}
