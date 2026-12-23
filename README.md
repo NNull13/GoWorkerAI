@@ -35,6 +35,7 @@ Status today: there is no published release, so no download exists yet, and ther
 - **Releases.** A release workflow builds archives and `checksums.txt` for `v*` tags and creates a draft release for the maintainer to publish. After the first one is published, the [GitHub releases](https://github.com/NNull13/GoWorkerAI/releases) will have them. The binary is unsigned and not notarized, so macOS Gatekeeper quarantines a downloaded copy: run `xattr -d com.apple.quarantine goworker`.
 - **Desktop app.** Releases will not include it. Build it from source on macOS or Linux as the [desktop guide](desktop/README.md) describes. On macOS, `desktop/package-macos.sh` builds `GoWorkerAI.app` with the CLI inside. It is ad-hoc signed and not notarized; see [Application bundle](desktop/README.md#application-bundle).
 - **Docker (Linux).** No image is published. Build it with `docker build -t goworker:local .`; see [Docker](docs/DOCKER.md). The image has the `fake` agent only.
+- **Kubernetes (experimental).** One daemon as a single-replica StatefulSet; see [Kubernetes](docs/KUBERNETES.md).
 
 The Codex and Claude Code adapters need those CLIs installed and signed in; `goworker doctor` checks them. The Antigravity adapter runs on macOS only.
 
