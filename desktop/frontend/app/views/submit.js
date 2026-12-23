@@ -209,7 +209,7 @@ async function openNewTask(workflowId) {
     workflow.value = workflowId;
     workflow.onchange?.();
   }
-  if (!$("ask-form").hidden) $("ask-brief").focus();
+  ($("ask-form").hidden ? workflow : $("ask-brief")).focus();
 }
 
 $("mode-ask").onclick = () => setSubmitMode("ask");

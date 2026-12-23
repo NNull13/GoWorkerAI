@@ -292,7 +292,7 @@ func TestMemberSizingWarnings(t *testing.T) {
 		t.Fatalf("warnings for sized limits = %q", got)
 	}
 	cat.Team["ada"] = workflows.TeamMember{Profile: "codex-edit", Role: "editor", MaxParallel: 2}
-	if got := Warnings(cat); len(got) != 2 || !strings.Contains(got[0], "below the 5 places") {
+	if got := Warnings(cat); len(got) != 2 || !strings.Contains(got[0], "set max_slots to 5") {
 		t.Fatalf("warnings after raising a member limit = %q", got)
 	}
 }

@@ -75,9 +75,6 @@ function renderQueue(tasks, approvals) {
   renderTaskList($("group-active").querySelector("ol"), groups.active);
   renderTaskList($("group-needs-look"), groups.needsLook);
   renderTaskList($("group-done"), groups.done);
-  for (const button of document.querySelectorAll(".task-list button")) {
-    if (button.dataset.task === selectedTaskId) button.setAttribute("aria-current", "true");
-  }
   if (workView === "board") renderBoard(tasks);
 }
 
@@ -87,14 +84,18 @@ const collapsedParents = new Set();
 function renderTaskList(list, tasks, ages = new Map()) {
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   const families = GoWorkerLogic.taskFamilies(currentSnapshot?.tasks ?? tasks);
-  const rows = [];
-  const taskRow = (row, nested) => {
+  const nested = GoWorkerLogic.nestTasks(tasks);
+  // Tab stops once per list, at the open task or the first one; the arrows walk the rest.
+  const tabStop = tasks.some((task) => task.id === selectedTaskId) ? selectedTaskId : nested[0]?.task.id;
+  const taskRow = (row, isSubtask) => {
     const task = row.task;
     const item = element("li");
     item.dataset.key = task.id;
     const button = element("button", "task-button");
     button.type = "button";
     button.dataset.task = task.id;
+    button.tabIndex = task.id === tabStop ? 0 : -1;
+    if (task.id === selectedTaskId) button.setAttribute("aria-current", "true");
     const top = element("span", "queue-task-top");
     top.append(element("code", "", task.id), badge(GoWorkerLogic.taskStatus(task), GoWorkerLogic.isClosed(task)));
     const project = ages.has(task.id)
@@ -111,7 +112,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
       button.append(taskOriginNode(task));
     }
     // A subtask shown away from its parent says where it came from.
-    if (task.parent_id && !nested && family.parent) {
+    if (task.parent_id && !isSubtask && family.parent) {
       button.append(element("span", "queue-parent", t("queue.launched_by", { title: taskTitle(family.parent) })));
     }
     button.onclick = () => openTask(task.id);
@@ -141,8 +142,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
     }
     return item;
   };
-  for (const row of GoWorkerLogic.nestTasks(tasks)) rows.push(taskRow(row, false));
-  patchChildren(list, rows);
+  patchChildren(list, nested.map((row) => taskRow(row, false)));
   // A row that moved is a new element.
   if (focused && !list.contains(document.activeElement)) {
     list.querySelector(`.task-button[data-task="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
@@ -159,6 +159,19 @@ function moveInTaskList(event) {
   const next = buttons[Math.min(Math.max(index, 0), buttons.length - 1)];
   next.focus();
   openTask(next.dataset.task);
+}
+
+// markOpenTask marks the open task in the lists and moves the Tab stop of its list to it.
+function markOpenTask(id) {
+  for (const list of document.querySelectorAll(".task-list")) {
+    const buttons = [...list.querySelectorAll(".task-button")];
+    const holdsTask = buttons.some((button) => button.dataset.task === id);
+    for (const button of buttons) {
+      if (button.dataset.task === id) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+      if (holdsTask) button.tabIndex = button.dataset.task === id ? 0 : -1;
+    }
+  }
 }
 
 // openTask shows the start of a task that a person picks, wherever the page was scrolled to.

@@ -7,7 +7,7 @@ User-visible changes on `develop`.
 - After the daemon stopped in the middle of work, the desktop app explains it once, says what Retry, Keep and Discard do, and names the branch that keeps the work. It no longer offers a Resume that always failed, nor buttons for tasks already decided.
 - Deciding what to do with an interrupted task (`recover retry`, `keep` or `discard`) also marks it handled, so it leaves the inbox.
 - The Cockpit and the Work lists of the desktop app keep the keyboard focus while agents work; before, each new event took it away and could swallow a click. They also draw faster, and only while they are on screen.
-- In the Work tab of the desktop app the list scrolls next to the task it opens, and each group starts with its latest tasks. The count says when older tasks are not loaded.
+- In the Work tab of the desktop app the list scrolls next to the task it opens, and each group starts with its latest tasks. The count says when older tasks are not loaded. From the keyboard, Tab stops once per group and the arrows walk its tasks; it used to stop at every task.
 - The desktop app no longer notifies about an approval that the policy already gave.
 - `goworker config validate` says how much to raise `max_slots` and `max_parallel` when the team is larger than they allow.
 - On the board of the desktop app, a queued task that has not started no longer says "Step 1".

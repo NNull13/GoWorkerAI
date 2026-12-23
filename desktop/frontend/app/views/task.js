@@ -630,8 +630,5 @@ function selectTask(id, clearFeedback = true) {
   if (clearFeedback) setFeedback("");
   const approvals = currentSnapshot.approvals.filter((item) => item.task_id === id);
   renderTask(task, approvals.find((item) => item.state === "pending") ?? approvals[0]);
-  for (const button of document.querySelectorAll(".task-list button")) {
-    if (button.dataset.task === id) button.setAttribute("aria-current", "true");
-    else button.removeAttribute("aria-current");
-  }
+  markOpenTask(id);
 }
