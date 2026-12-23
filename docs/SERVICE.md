@@ -1,6 +1,6 @@
 # Run the daemon on a Linux server
 
-How to keep the daemon running on a machine that nobody looks at. The commands use systemd and the default state directory, `~/.config/goworker`; for another one, pass `--state-dir DIR` right after `goworker`. To work from your own machine, see [Remote](REMOTE.md).
+How to keep the daemon running on a machine that nobody looks at. The commands use systemd and the default state directory, `~/.config/goworker` (`$XDG_CONFIG_HOME/goworker` when that is set). For another one, pass `--state-dir DIR` right after `goworker`. To work from your own machine, see [Remote](REMOTE.md).
 
 ## Install the service
 
@@ -15,15 +15,21 @@ goworker service status
 
 ## After a restart
 
-The daemon starts at boot and goes on with its queue. Nothing needs you, also after a power cut: a task that was running repeats the step it was in, on the changes it had already made. `goworker inbox` shows the exceptions; see [When something goes wrong](OPERATING.md#when-something-goes-wrong).
+With linger, the daemon starts at boot. Without it, the daemon starts at your first login. Either way it goes on with its queue, also after a power cut. A task that was running repeats the step it was in, on the changes it had already made. After a crash, systemd starts the daemon again after 5 seconds. `goworker inbox` shows the exceptions. See [When something goes wrong](OPERATING.md#when-something-goes-wrong).
 
 ## Disk space
 
-The state directory holds the database, the logs and diffs of each task, and a workspace for each open task: a checkout of the project plus what its checks build. Workspaces take the most and go when the task ends. Logs are pruned after 30 days or above 5 GiB by default; [Retention](CONFIGURATION.md#retention) changes that, and `goworker storage stats` shows their size.
+The state directory holds the database, the logs and diffs of each task, and a workspace for each open task: a checkout of the project plus what its checks build. Workspaces take the most and go when the task ends. The daemon prunes step logs and diffs after 30 days or above 5 GiB by default. [Retention](CONFIGURATION.md#retention) changes that, and `goworker storage stats` shows their size.
 
-With a full disk nothing already stored is lost. New submissions fail with `database or disk is full`, a task that ends stays `running` until there is space, and a daemon that is starting says that the disk is full and tries again every 5 seconds. Free some space and it goes on by itself. You can delete old backups, `state.sqlite.v*.bak`. Never delete `state.sqlite`, or the `-wal` and `-shm` files next to it.
+With a full disk nothing already stored is lost.
 
-Nothing rotates `logs/daemon.log`, which holds only startup errors and warnings. You can empty it while the daemon runs:
+- New submissions fail with `database or disk is full`.
+- A task that ends stays `running` until there is space.
+- A daemon that is starting says that the disk is full and exits. systemd starts it again every 5 seconds.
+
+Free some space and it goes on by itself. You can delete old backups, `state.sqlite.v*.bak`. Never delete `state.sqlite`, or the `-wal` and `-shm` files next to it.
+
+Nothing rotates `logs/daemon.log`. It holds what the daemon prints: startup errors, warnings, and one line for events such as a paused task or an automatic prune. You can empty it while the daemon runs:
 
 ```sh
 truncate -s 0 ~/.config/goworker/logs/daemon.log
@@ -48,7 +54,7 @@ What happened after the upgrade is lost.
 
 ## Back up or move the state
 
-Copy the state directory only while the daemon is stopped, and keep the copy private: it holds everything your tasks read and wrote.
+Copy the state directory only while the daemon is stopped. Keep the copy private: it holds everything your tasks read and wrote, and the secrets of your scoped tokens.
 
 ```sh
 goworker service uninstall
