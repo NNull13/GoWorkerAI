@@ -160,7 +160,7 @@ func (h *Hub) pauseTask(task tasks.Task, ledger *attemptLedger, cause error) boo
 		resumeAt, reason, notice = time.Time{}, tasks.PauseConfigChanged, storage.QuotaNotice{}
 	case errors.Is(cause, agents.ErrLoginRequired):
 		resumeAt, reason = time.Time{}, tasks.PauseLoginRequired
-	case errors.As(cause, &quota) && !quota.ResumeAt.IsZero():
+	case errors.As(cause, &quota) && quota.ResumeAt.After(h.now()):
 		resumeAt, reason = quota.ResumeAt, tasks.PauseProviderLimit
 	}
 	if notice.Reason == "" {

@@ -151,3 +151,14 @@ func TestUsageEventSplitAndOrdinals(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaResetInThePastWaitsFifteenMinutes(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
+	spy := &quotaAgents{resumeAt: clock.Now().Add(-time.Hour)}
+	h, db := startQuotaHub(t, clock, spy)
+	task := submitDemo(t, h)
+	paused := waitForStatus(t, db, task.ID, tasks.Paused)
+	if want := clock.Now().Add(defaultQuotaPause); !paused.ResumeAt.Equal(want) {
+		t.Fatalf("resume at %v, want %v", paused.ResumeAt, want)
+	}
+}

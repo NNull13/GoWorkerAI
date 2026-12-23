@@ -675,6 +675,8 @@ func TestTextResetTimes(t *testing.T) {
 		{"tomorrow", "You've hit your 5-hour limit · resets 6am (America/Montevideo)", time.Date(2026, 12, 22, 6, 0, 0, 0, zone)},
 		{"noon", "resets 12pm (America/Montevideo)", time.Date(2026, 12, 22, 12, 0, 0, 0, zone)},
 		{"dated", "You've hit your weekly limit · resets Dec 27, 9am (America/Montevideo)", time.Date(2026, 12, 27, 9, 0, 0, 0, zone)},
+		{"dated next year", "resets Jan 3, 9am (America/Montevideo)", time.Date(2027, 1, 3, 9, 0, 0, 0, zone)},
+		{"dated just passed", "resets Dec 21, 6pm (America/Montevideo)", time.Date(2026, 12, 21, 18, 0, 0, 0, zone)},
 		{"unknown zone", "resets 9:50pm (Nowhere/Land)", time.Time{}},
 		{"no reset", "You've hit your 5-hour limit", time.Time{}},
 	} {

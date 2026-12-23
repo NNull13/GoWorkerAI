@@ -5,6 +5,7 @@ package claude
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -30,6 +31,7 @@ type parser struct {
 	quota     *agents.QuotaError
 	login     error
 	message   string
+	sent      string // text of the last message event emitted
 	session   string
 	usage     agents.Usage
 	tools     map[string]string // tool_use id → tool name
@@ -74,6 +76,9 @@ func newParser(sink func(agents.Event)) *parser {
 }
 
 func (p *parser) emit(ev agents.Event) {
+	if ev.Kind == agents.EventMessage {
+		p.sent = ev.Text
+	}
 	if p.sink != nil {
 		p.sink(ev)
 	}
@@ -85,9 +90,12 @@ func (p *parser) line(line []byte, tooLong bool) {
 		return
 	}
 	var ev event
-	if json.Unmarshal(line, &ev) != nil || ev.Type == "" {
+	// A field of another type, as a newer version may send, leaves the rest of
+	// the event decoded; only a line that is not a JSON object is unparsed.
+	err := json.Unmarshal(line, &ev)
+	if (err != nil && !errors.As(err, new(*json.UnmarshalTypeError))) || ev.Type == "" {
 		p.bad++
-		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
+		p.unknown(line)
 		return
 	}
 	p.events++
@@ -104,6 +112,14 @@ func (p *parser) line(line []byte, tooLong bool) {
 	case "result":
 		p.final(ev)
 	default:
+		p.unknown(line)
+	}
+}
+
+// unknown shows a line this parser does not understand as a message. After the
+// result it is dropped: the hub reads the report from the last message.
+func (p *parser) unknown(line []byte) {
+	if !p.result {
 		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
 	}
 }
@@ -166,6 +182,11 @@ func (p *parser) final(ev event) {
 	}
 	if ev.Result != "" {
 		p.message = ev.Result
+		// An unknown line between the last answer and the result would stand in
+		// for the answer as the last message.
+		if !ev.IsError && ev.Result != p.sent {
+			p.emit(agents.Event{Kind: agents.EventMessage, Text: ev.Result})
+		}
 	}
 	if ev.IsError || ev.Subtype != "success" || p.quota != nil {
 		p.failure = ev.Result
@@ -258,8 +279,12 @@ func textReset(result string, now time.Time) time.Time {
 			return time.Time{}
 		}
 		at := time.Date(local.Year(), month.Month(), day, hour, minute, 0, 0, loc)
-		if !at.After(now) {
+		// The text has no year: take the nearest date, which may have just passed.
+		switch half := 183 * 24 * time.Hour; {
+		case now.Sub(at) > half:
 			at = at.AddDate(1, 0, 0)
+		case at.Sub(now) > half:
+			at = at.AddDate(-1, 0, 0)
 		}
 		return at
 	}

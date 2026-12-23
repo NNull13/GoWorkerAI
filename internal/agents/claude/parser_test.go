@@ -90,7 +90,7 @@ func TestParseOversizedAndBounded(t *testing.T) {
 		huge,
 		`{"type":"result","subtype":"success","result":"ok"}`,
 	)
-	if len(evs) != 4 || !p.ok() {
+	if len(evs) != 5 || !p.ok() {
 		t.Fatalf("%d events, ok=%v", len(evs), p.ok())
 	}
 	for i, e := range evs {
@@ -127,5 +127,80 @@ func TestMCPEvents(t *testing.T) {
 	p.lines.Flush()
 	if len(events) != 2 || events[0].Kind != agents.EventToolCall || events[1].Kind != agents.EventToolResult || events[0].Tool != "mcp__srv__read" || events[1].Tool != "mcp__srv__read" {
 		t.Fatalf("events: %+v", events)
+	}
+}
+
+func TestParseFieldOfAnotherType(t *testing.T) {
+	tests := []struct {
+		name    string
+		line    string
+		wantOK  bool
+		message string
+		failure string
+	}{
+		{"usage count as text", `{"type":"result","subtype":"success","result":"done","usage":{"input_tokens":"5","output_tokens":2}}`, true, "done", ""},
+		{"usage count with a fraction", `{"type":"result","subtype":"success","result":"done","usage":{"input_tokens":5.5,"output_tokens":2}}`, true, "done", ""},
+		{"cost as text", `{"type":"result","subtype":"success","result":"done","total_cost_usd":"0.1"}`, true, "done", ""},
+		{"api error as object", `{"type":"result","subtype":"success","result":"done","api_error":{"type":"overloaded"}}`, true, "done", ""},
+		{"session as number", `{"type":"result","subtype":"success","result":"done","session_id":7}`, true, "done", ""},
+		{"failure with api error as object", `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom","api_error":{"type":"overloaded"}}`, false, "boom", "boom"},
+		{"type itself of another type", `{"type":7,"result":"done"}`, false, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p, _ := parse(tt.line)
+			if p.ok() != tt.wantOK || p.message != tt.message || p.failure != tt.failure {
+				t.Fatalf("ok=%t message=%q failure=%q bad=%d", p.ok(), p.message, p.failure, p.bad)
+			}
+		})
+	}
+}
+
+func TestParseLastMessageIsTheAnswer(t *testing.T) {
+	tests := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"nothing after the answer", []string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"report"}]}}`,
+			`{"type":"result","subtype":"success","result":"report"}`,
+		}, "report"},
+		{"unknown event after the answer", []string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"report"}]}}`,
+			`{"type":"future_event","x":1}`,
+			`{"type":"result","subtype":"success","result":"report"}`,
+		}, "report"},
+		{"text that is not JSON after the answer", []string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"report"}]}}`,
+			`warning: something on standard output`,
+			`{"type":"result","subtype":"success","result":"report"}`,
+		}, "report"},
+		{"unknown lines after the result", []string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"report"}]}}`,
+			`{"type":"result","subtype":"success","result":"report"}`,
+			`{"type":"future_event","x":1}`,
+			`bye`,
+		}, "report"},
+		{"failed result is not a message", []string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"partial"}]}}`,
+			`{"type":"result","subtype":"success","is_error":true,"result":"boom"}`,
+		}, "partial"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, evs := parse(tt.lines...)
+			last := ""
+			for _, ev := range evs {
+				if ev.Kind == agents.EventMessage {
+					last = ev.Text
+				}
+			}
+			if last != tt.want {
+				t.Fatalf("last message %q, want %q", last, tt.want)
+			}
+		})
 	}
 }
