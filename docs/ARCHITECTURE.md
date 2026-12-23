@@ -18,6 +18,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, and execution authority policy. |
+| `internal/rules` | Rules that compare a value with a text, for the conditions of triggers. A filter reads a missing value as an empty one; a strict reading answers that it cannot tell. |
 | `internal/triggers` | Cron schedule evaluation, commits on a branch, GitHub label events, manual event data, and input templates. |
 | `internal/skills` | Skill values, front matter validation, and private installation. |
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
@@ -46,7 +47,7 @@ The daemon recovers orphaned attempts before it serves requests. The dispatcher 
 
 For imports between GoWorkerAI packages, apply these rules to production code.
 
-1. Domain packages may import only the Go standard library. The workflow catalog also uses values from `internal/skills` and `internal/triggers`. The skills package uses YAML for front matter.
+1. Domain packages may import only the Go standard library. The workflow catalog also uses values from `internal/skills` and `internal/triggers`. The workflow catalog and the triggers share the rules of `internal/rules`. The skills package uses YAML for front matter.
 2. Capability packages (`internal/agents`, `internal/tools`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
 3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.

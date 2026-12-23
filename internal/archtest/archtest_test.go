@@ -49,6 +49,7 @@ func classify(path string) packageRole {
 		{"internal/tasks", domain},
 		{"internal/workflows", domain},
 		{"internal/triggers", domain},
+		{"internal/rules", domain},
 		{"internal/skills", domain},
 		{"internal/agents", capability},
 		{"internal/tools", capability},
@@ -90,6 +91,9 @@ func classify(path string) packageRole {
 
 func permitsImport(from, to packageRole, source, target string, standard bool) bool {
 	if source == modulePrefix+"internal/workflows" && (target == modulePrefix+"internal/skills" || target == modulePrefix+"internal/triggers") {
+		return true
+	}
+	if target == modulePrefix+"internal/rules" && (source == modulePrefix+"internal/workflows" || source == modulePrefix+"internal/triggers") {
 		return true
 	}
 	if source == modulePrefix+"internal/skills" && target == "gopkg.in/yaml.v3" {
