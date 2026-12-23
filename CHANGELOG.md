@@ -16,7 +16,7 @@ User-visible changes on `develop`.
 - `goworker init` and the desktop app keep a trailing space in the name of the repository directory; they used to cut it and fail to find the repository.
 - In the desktop app, a task named by a long first line that has an emoji at the cut no longer shows a broken character at the end of its title.
 - In the desktop app, pressing the shortcut that confirms a decision twice no longer sends the decision twice, which showed an error for the second. After a decision, the app opens the next approval only if you are still on that task, and no longer pulls you away from the task or tab you moved to.
-- A Claude Code answer is no longer rejected as incomplete when its final event has a field of another type than expected, such as a token count written as text. The rest of the event is still read, including its usage-limit and sign-in failures.
+- An answer of Claude Code or Codex is no longer rejected as incomplete when its final event has a field of another type than expected, such as a token count written as text. The rest of the event is still read, including its usage-limit and sign-in failures.
 - When Claude Code prints an unknown event or a stray line after its last answer, the report of the step is still that answer. Before, a step that must end with a handoff could fail on a good answer.
 - A usage limit whose reset time is already in the past now waits 15 minutes, like one without a reset time. Before, the task resumed at once and hit the limit again, or waited a year when Claude Code gave the reset as a date without a year.
 - `goworker config validate` and `config apply` reject a relative path as the program of a check, such as `./check.sh`. They accepted it, and every task then failed at that check.

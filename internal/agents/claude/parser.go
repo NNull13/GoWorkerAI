@@ -5,7 +5,6 @@ package claude
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -90,15 +89,16 @@ func (p *parser) line(line []byte, tooLong bool) {
 		return
 	}
 	var ev event
-	// A field of another type, as a newer version may send, leaves the rest of
-	// the event decoded; only a line that is not a JSON object is unparsed.
-	err := json.Unmarshal(line, &ev)
-	if (err != nil && !errors.As(err, new(*json.UnmarshalTypeError))) || ev.Type == "" {
+	ok, exact := agents.DecodeEvent(line, &ev)
+	if !ok || ev.Type == "" {
 		p.bad++
 		p.unknown(line)
 		return
 	}
 	p.events++
+	if !exact {
+		ev.TokenUsage = nil // unknown is better than a wrong number
+	}
 	switch ev.Type {
 	case "system":
 		if ev.Subtype == "init" && ev.Session != "" {

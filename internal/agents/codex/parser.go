@@ -3,7 +3,6 @@
 package codex
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -75,12 +74,16 @@ func (p *parser) line(line []byte, tooLong bool) {
 		return
 	}
 	var ev event
-	if json.Unmarshal(line, &ev) != nil || ev.Type == "" {
+	ok, exact := agents.DecodeEvent(line, &ev)
+	if !ok || ev.Type == "" {
 		p.bad++
 		p.emit(agents.Event{Kind: agents.EventMessage, Text: raw(line)})
 		return
 	}
 	p.events++
+	if !exact {
+		ev.Usage = nil // unknown is better than a wrong number
+	}
 	switch ev.Type {
 	case "thread.started":
 		if ev.ThreadID != "" {

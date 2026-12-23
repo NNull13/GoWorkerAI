@@ -150,8 +150,8 @@ func TestParseFieldOfAnotherType(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			p, _ := parse(tt.line)
-			if p.ok() != tt.wantOK || p.message != tt.message || p.failure != tt.failure {
-				t.Fatalf("ok=%t message=%q failure=%q bad=%d", p.ok(), p.message, p.failure, p.bad)
+			if p.usage.Known || p.ok() != tt.wantOK || p.message != tt.message || p.failure != tt.failure {
+				t.Fatalf("ok=%t message=%q failure=%q bad=%d usage=%+v", p.ok(), p.message, p.failure, p.bad, p.usage)
 			}
 		})
 	}

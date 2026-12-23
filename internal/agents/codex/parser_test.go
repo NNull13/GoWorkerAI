@@ -51,6 +51,14 @@ func TestTransientErrorBeforeCompletionDoesNotFail(t *testing.T) {
 	}
 }
 
+func TestCompletionWithAFieldOfAnotherType(t *testing.T) {
+	p := newParser(nil)
+	feed(p, `{"type":"turn.completed","usage":{"input_tokens":"3","output_tokens":2}}`)
+	if !p.ok() || p.usage.Known {
+		t.Fatalf("status %q, usage %+v, want a finished run without usage", p.status(), p.usage)
+	}
+}
+
 func TestErrorWithoutCompletionFails(t *testing.T) {
 	p := newParser(nil)
 	feed(p, `{"type":"error","message":"Reconnecting… 5/5"}`)
