@@ -113,7 +113,7 @@ function renderTaskList(list, tasks, ages = new Map()) {
     }
     // A subtask shown away from its parent says where it came from.
     if (task.parent_id && !isSubtask && family.parent) {
-      button.append(element("span", "queue-parent", t(GoWorkerLogic.taskOrigin(task.source).kind === "recovery" ? "queue.retry_of" : "queue.launched_by", { title: taskTitle(family.parent) })));
+      button.append(element("span", "queue-parent", t(GoWorkerLogic.isRetry(task) ? "queue.retry_of" : "queue.launched_by", { title: taskTitle(family.parent) })));
     }
     button.onclick = () => openTask(task.id);
     button.onkeydown = moveInTaskList;

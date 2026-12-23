@@ -4,7 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
-- The desktop app calls the retry of an interrupted task a retry. It said that a coordinator had launched it.
+- The desktop app shows the retry of an interrupted task as a task of its own, with a link to the first one and back. It showed it as a subtask that a coordinator had launched.
 - After the daemon stopped in the middle of work, the desktop app explains it once, says what Retry, Keep and Discard do, and names the branch that keeps the work. It no longer offers a Resume that always failed, nor buttons for tasks already decided.
 - Deciding what to do with an interrupted task (`recover retry`, `keep` or `discard`) also marks it handled, so it leaves the inbox.
 - The Cockpit and the Work lists of the desktop app keep the keyboard focus while agents work; before, each new event took it away and could swallow a click. They also draw faster, and only while they are on screen.

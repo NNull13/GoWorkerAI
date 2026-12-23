@@ -1744,7 +1744,11 @@ assert.equal(family.parent, null);
 assert.deepEqual(family.children.map((task) => task.id), ["t_2", "t_3"], "children oldest first");
 assert.equal(logic.taskFamily(tasks, "t_4").parent.id, "t_3");
 assert.equal(logic.taskFamily(tasks, "t_5").parent, null, "missing parent");
-assert.deepEqual(logic.taskFamily(tasks, "gone"), {parent: null, children: []});
+assert.deepEqual(logic.taskFamily(tasks, "gone"), {parent: null, children: [], retry: null});
+const retried = [{id: "a", status: "interrupted"}, {id: "b", parent_id: "a", source: "recovery"}];
+assert.deepEqual(ids(logic.nestTasks(retried)), [["a", []], ["b", []]], "a retry is not a subtask");
+assert.deepEqual(logic.taskFamily(retried, "a"), {parent: null, children: [], retry: retried[1]});
+assert.equal(logic.taskFamily(retried, "b").parent.id, "a");
 
 // A mission is the task and its descendants that can still be cancelled, parents first.
 const cancellable = new Set(["queued", "running", "awaiting_approval", "ready", "paused"]);

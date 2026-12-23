@@ -317,19 +317,30 @@
     };
   }
 
-  // taskFamilies answers, for the ID of a task, which task of the list launched it, if any,
-  // and the tasks it launched, oldest first.
+  // isRetry says that a person sent an interrupted task again. Its parent is that task, which did
+  // not launch it.
+  function isRetry(task) {
+    return task.source === "recovery";
+  }
+
+  // taskFamilies answers, for the ID of a task, which task of the list launched it or is retried by
+  // it, if any, the tasks it launched, oldest first, and its own retry.
   function taskFamilies(tasks) {
     const byId = new Map();
     const children = new Map();
+    const retries = new Map();
     for (const task of tasks ?? []) {
       byId.set(task.id, task);
       if (!task.parent_id) continue;
+      if (isRetry(task)) {
+        retries.set(task.parent_id, task);
+        continue;
+      }
       if (!children.has(task.parent_id)) children.set(task.parent_id, []);
       children.get(task.parent_id).push(task);
     }
     for (const list of children.values()) list.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-    return (id) => ({ parent: byId.get(byId.get(id)?.parent_id) ?? null, children: children.get(id) ?? [] });
+    return (id) => ({ parent: byId.get(byId.get(id)?.parent_id) ?? null, children: children.get(id) ?? [], retry: retries.get(id) ?? null });
   }
 
   // taskFamily is the family of one task.
@@ -363,13 +374,13 @@
 
   // nestTasks keeps the order of a task list and moves each launched task under
   // its parent when the parent is in the same list. A task whose parent is
-  // elsewhere, or missing, stays at the top level.
+  // elsewhere, or missing, stays at the top level, and so does a retry.
   function nestTasks(tasks) {
     const list = tasks ?? [];
     const present = new Set(list.map((task) => task.id));
     const children = new Map();
     for (const task of list) {
-      if (!task.parent_id || task.parent_id === task.id || !present.has(task.parent_id)) continue;
+      if (!task.parent_id || isRetry(task) || task.parent_id === task.id || !present.has(task.parent_id)) continue;
       if (!children.has(task.parent_id)) children.set(task.parent_id, []);
       children.get(task.parent_id).push(task);
     }
@@ -2066,8 +2077,7 @@
     }
     for (const { task, at } of started.sort((a, b) => b.at - a.at)) {
       const origin = taskOrigin(task.source);
-      // The retry of an interrupted task has that task as its parent, but a person decided it.
-      const kind = task.parent_id && origin.kind !== "recovery" ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
+      const kind = task.parent_id && !isRetry(task) ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
       const name = kind === "coordinator" ? task.parent_id : origin.trigger ?? origin.token ?? "";
       const key = `${kind}:${name}`;
       if (!groups.has(key)) groups.set(key, { kind, name, count: 0, latest: [], at });
@@ -2909,6 +2919,7 @@
     firstInputLine,
     taskFamilies,
     taskFamily,
+    isRetry,
     missionTasks,
     taskOrigin,
     workflowTriggers,
