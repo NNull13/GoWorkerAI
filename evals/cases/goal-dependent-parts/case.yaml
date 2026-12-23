@@ -1,5 +1,5 @@
 name: goal-dependent-parts
-workflow: issue
+input: issue
 check: go test ./...
 timeout: 45m
 max_parallel: 3

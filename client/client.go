@@ -52,9 +52,9 @@ type Client struct {
 //
 // Every request carries the operator token that the daemon keeps next to the
 // socket (see OperatorTokenPath). The client reads the file on each request, so
-// a restarted daemon's new token is picked up. When
-// the file does not exist the request is sent without a token and the daemon
-// refuses it with OPERATOR_TOKEN_REQUIRED.
+// a restarted daemon's new token is picked up. When the file does not exist the
+// request is sent without a token and the daemon refuses it with
+// OPERATOR_TOKEN_REQUIRED.
 func New(socketPath string) *Client {
 	return NewWithTokenFile(socketPath, OperatorTokenPath(filepath.Dir(socketPath)))
 }

@@ -3,6 +3,7 @@
 package eval
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,7 +30,8 @@ const (
 	maxRepeat     = 1000
 )
 
-const usageLine = "usage: goworker eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]"
+// Usage is the usage line of the eval command.
+const Usage = "usage: goworker eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]"
 
 type exitError struct {
 	code    int
@@ -59,7 +61,7 @@ func Offline(args []string) bool {
 // Run executes the eval subcommand.
 func Run(ctx context.Context, deps Deps, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return usage(usageLine)
+		return usage(Usage)
 	}
 	switch args[0] {
 	case "list":
@@ -179,12 +181,7 @@ func (opts runOptions) checkWorkflow(catalog workflows.Catalog) error {
 	return nil
 }
 
-func (opts runOptions) inputOf(c Case) string {
-	if opts.input != "" {
-		return opts.input
-	}
-	return c.Input
-}
+func (opts runOptions) inputOf(c Case) string { return cmp.Or(opts.input, c.Input) }
 
 // evaluate runs every case and appends one result per run to the results file.
 func evaluate(ctx context.Context, deps Deps, args []string, out io.Writer) (retErr error) {
@@ -192,131 +189,171 @@ func evaluate(ctx context.Context, deps Deps, args []string, out io.Writer) (ret
 	if err != nil {
 		return err
 	}
-	c := deps.Client
-	// Publishing the scratch projects supersedes pending approvals: refuse
-	// while any work is unfinished.
-	if err := evalRequireIdle(ctx, c); err != nil {
-		return err
-	}
-	original, err := c.GetConfig(ctx)
+	e, err := newEvaluation(ctx, deps, opts)
 	if err != nil {
 		return err
 	}
-	catalog, err := manifest.Parse(original.Data, deps.Adapters)
-	if err != nil {
-		return err
-	}
-	if err := opts.checkWorkflow(catalog); err != nil {
-		return err
-	}
-	versions, err := providerVersions(ctx, c)
-	if err != nil {
-		return err
-	}
-	results, err := openResults(opts.out)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := results.Close(); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("close eval results: %w", err))
-		}
-	}()
-	scratchRoot := filepath.Join(deps.StateDir, "evals")
-	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
-		return err
-	}
-	scratch, err := os.MkdirTemp(scratchRoot, "run-")
-	if err != nil {
-		return err
-	}
-	// Removes scratch unless it holds a run kept for inspection.
-	defer os.Remove(scratch)
-
-	branch := defaultBranch
-	if rule := workflows.EffectiveRails(catalog, "", opts.workflow).Git.Integrate; rule != nil {
-		branch = rule.Into[0]
-	}
-	redact := newRedactor(deps.StateDir)
-	run := &runner{
-		client: c, workflow: opts.workflow, approve: opts.approve, branch: branch, versions: versions, redact: redact,
-		saveReport: func(r Result, report client.TaskReport) (string, error) {
-			return saveTaskReport(opts.out, r, redact(deps.FormatReport(report)))
-		},
-	}
-	current := original.ID
-	defer func() {
-		if current == original.ID {
-			return
-		}
-		_, err := c.PublishConfig(context.WithoutCancel(ctx), client.PublishConfigRequest{Expected: current, Config: original.Data, Confirm: true})
-		if err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("restore original configuration: %w", err))
-		}
-	}()
-	build, machine := readBuild(), readMachine()
+	defer func() { retErr = errors.Join(retErr, e.close(ctx)) }()
 	table := newProgress(out, opts.cases)
 	var kept []string // scratch repositories of the runs that did not finish
-	index := 0
 	for repeat := 1; repeat <= opts.repeat; repeat++ {
-		for _, item := range opts.cases {
-			name := "eval-" + strconv.Itoa(index)
-			index++
-			repo, err := newScratchRepo(ctx, item, filepath.Join(scratch, name), branch)
+		for _, c := range opts.cases {
+			result, dir, err := e.runCase(ctx, c, repeat)
 			if err != nil {
 				return err
 			}
-			timeout := item.timeout
-			if opts.timeout > 0 {
-				timeout = opts.timeout
-			}
-			project := manifest.Project{Root: repo.dir, Check: manifest.Command{Argv: item.CheckArgv(), Timeout: timeout.String()}}
-			if item.MaxParallel > 0 {
-				project.MaxParallel = &item.MaxParallel
-			}
-			config, err := scratchConfig(original.Data, name, project, opts.workflow, opts.profile)
-			if err != nil {
-				return err
-			}
-			published, err := c.PublishConfig(ctx, client.PublishConfigRequest{Expected: current, Config: config, Confirm: true})
-			if err != nil {
-				return err
-			}
-			current = published.ID
-			text, err := os.ReadFile(filepath.Join(item.dir, "task.md"))
-			if err != nil {
-				return err
-			}
-			inputs, err := json.Marshal(map[string]string{opts.inputOf(item): string(text)})
-			if err != nil {
-				return err
-			}
-			r := Result{
-				Case: item.Name, Repeat: repeat, Expect: item.Expect, Label: opts.label, Workflow: opts.workflow, Profile: opts.profile,
-				Models: []ModelUsed{}, Build: build, Machine: machine,
-			}
-			if err := run.run(ctx, item, repo, name, inputs, timeout, &r); err != nil {
-				return fmt.Errorf("case %s: %w; scratch retained at %s", item.Name, err, repo.dir)
-			}
-			if err := json.NewEncoder(results).Encode(r); err != nil {
-				return err
-			}
-			table.add(r)
-			if r.Outcome == OutcomeUnfinished {
-				kept = append(kept, repo.dir)
-				continue
-			}
-			// A later run must not find the work of this one.
-			if err := os.RemoveAll(repo.dir); err != nil {
-				return err
+			table.add(result)
+			if result.Outcome == OutcomeUnfinished {
+				kept = append(kept, dir)
 			}
 		}
 	}
 	table.total()
 	if len(kept) > 0 {
-		return fmt.Errorf("%d of %d runs did not finish; scratch retained at %s", len(kept), index, strings.Join(kept, ", "))
+		return fmt.Errorf("%d of %d runs did not finish; scratch retained at %s", len(kept), e.runs, strings.Join(kept, ", "))
 	}
 	return nil
+}
+
+// evaluation is what the runs of one eval run share.
+type evaluation struct {
+	opts     runOptions
+	runner   *runner
+	original client.Revision // restored at the end
+	current  string          // the revision that is published now
+	results  *os.File
+	scratch  string // holds the repository of each run
+	runs     int
+	build    BuildInfo
+	machine  MachineInfo
+}
+
+// newEvaluation checks that opts can run on the daemon and opens the results
+// file. The caller must close the evaluation.
+func newEvaluation(ctx context.Context, deps Deps, opts runOptions) (*evaluation, error) {
+	c := deps.Client
+	// Publishing the scratch projects supersedes pending approvals: refuse
+	// while any work is unfinished.
+	if err := requireIdle(ctx, c); err != nil {
+		return nil, err
+	}
+	original, err := c.GetConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := manifest.Parse(original.Data, deps.Adapters)
+	if err != nil {
+		return nil, err
+	}
+	if err := opts.checkWorkflow(catalog); err != nil {
+		return nil, err
+	}
+	versions, err := providerVersions(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	results, err := openResults(opts.out)
+	if err != nil {
+		return nil, err
+	}
+	scratch, err := newScratch(deps.StateDir)
+	if err != nil {
+		return nil, errors.Join(err, results.Close())
+	}
+	branch := defaultBranch
+	if rule := workflows.EffectiveRails(catalog, "", opts.workflow).Git.Integrate; rule != nil {
+		branch = rule.Into[0]
+	}
+	redact := newRedactor(deps.StateDir)
+	return &evaluation{
+		opts: opts, original: original, current: original.ID, results: results, scratch: scratch,
+		build: readBuild(), machine: readMachine(),
+		runner: &runner{
+			client: c, workflow: opts.workflow, approve: opts.approve, branch: branch, versions: versions, redact: redact,
+			saveReport: func(r Result, report client.TaskReport) (string, error) {
+				return saveTaskReport(opts.out, r, redact(deps.FormatReport(report)))
+			},
+		},
+	}, nil
+}
+
+// close restores the configuration, also after ctx was cancelled.
+func (e *evaluation) close(ctx context.Context) error {
+	var restoreErr error
+	if e.current != e.original.ID {
+		if err := e.publish(context.WithoutCancel(ctx), e.original.Data); err != nil {
+			restoreErr = fmt.Errorf("restore original configuration: %w", err)
+		}
+	}
+	// This fails, as it should, when a repository was kept for inspection.
+	_ = os.Remove(e.scratch)
+	if err := e.results.Close(); err != nil {
+		return errors.Join(restoreErr, fmt.Errorf("close eval results: %w", err))
+	}
+	return restoreErr
+}
+
+func (e *evaluation) publish(ctx context.Context, config json.RawMessage) error {
+	published, err := e.runner.client.PublishConfig(ctx, client.PublishConfigRequest{Expected: e.current, Config: config, Confirm: true})
+	if err != nil {
+		return err
+	}
+	e.current = published.ID
+	return nil
+}
+
+// runCase runs c once on a project of its own and stores the result. It
+// removes the scratch repository, so that a later run does not find the work,
+// unless the run did not finish: then it returns where the repository is.
+func (e *evaluation) runCase(ctx context.Context, c Case, repeat int) (r Result, kept string, err error) {
+	name := "eval-" + strconv.Itoa(e.runs)
+	e.runs++
+	repo, err := newScratchRepo(ctx, c, filepath.Join(e.scratch, name), e.runner.branch)
+	if err != nil {
+		return r, "", err
+	}
+	timeout := cmp.Or(e.opts.timeout, c.timeout)
+	project := manifest.Project{Root: repo.dir, Check: manifest.Command{Argv: c.CheckArgv(), Timeout: timeout.String()}}
+	if c.MaxParallel > 0 {
+		project.MaxParallel = &c.MaxParallel
+	}
+	config, err := scratchConfig(e.original.Data, name, project, e.opts.workflow, e.opts.profile)
+	if err != nil {
+		return r, "", err
+	}
+	if err := e.publish(ctx, config); err != nil {
+		return r, "", err
+	}
+	text, err := os.ReadFile(filepath.Join(c.dir, "task.md"))
+	if err != nil {
+		return r, "", err
+	}
+	inputs, err := json.Marshal(map[string]string{e.opts.inputOf(c): string(text)})
+	if err != nil {
+		return r, "", err
+	}
+	r = Result{
+		Case: c.Name, Repeat: repeat, Expect: c.Expect, Label: e.opts.label, Workflow: e.opts.workflow, Profile: e.opts.profile,
+		Models: []ModelUsed{}, Build: e.build, Machine: e.machine,
+	}
+	if err := e.runner.run(ctx, c, repo, name, inputs, timeout, &r); err != nil {
+		return r, "", fmt.Errorf("case %s: %w; scratch retained at %s", c.Name, err, repo.dir)
+	}
+	if err := json.NewEncoder(e.results).Encode(r); err != nil {
+		return r, "", err
+	}
+	if r.Outcome == OutcomeUnfinished {
+		return r, repo.dir, nil
+	}
+	return r, "", os.RemoveAll(repo.dir)
+}
+
+func newScratch(stateDir string) (string, error) {
+	root := filepath.Join(stateDir, "evals")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(root, "run-")
 }
 
 func providerVersions(ctx context.Context, c *client.Client) (map[string]string, error) {
@@ -390,9 +427,9 @@ func newRedactor(stateDir string) func(string) string {
 	return strings.NewReplacer(pairs...).Replace
 }
 
-// evalRequireIdle refuses to run when a task is unfinished, so swapping the
+// requireIdle refuses to run when a task is unfinished, so swapping the
 // configuration cannot supersede or disturb live work.
-func evalRequireIdle(ctx context.Context, c *client.Client) error {
+func requireIdle(ctx context.Context, c *client.Client) error {
 	opts := client.ListTasksOptions{Limit: 1000}
 	for {
 		page, err := c.ListTasks(ctx, opts)

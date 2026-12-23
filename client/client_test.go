@@ -22,7 +22,7 @@ func TestEndpoints(t *testing.T) {
 	const task = `{"id":"t_0001","seq":1,"revision":"rev1","workflow":"plan","project":"demo","inputs":{"active":true},"status":"queued","handled":false,"step":0,"attempt_id":"a1","reason":"example","deduplicated":true,"source":"agent","parent_id":"t_0000"}`
 	const taskDetail = `{"id":"t_0000","seq":0,"revision":"rev1","workflow":"plan","project":"demo","inputs":{},"status":"running","handled":false,"step":0,"steps":[{"step":0,"step_id":"plan","profile":"lead","provider":"fake","duration_ms":5,"tokens_in":10,"tokens_out":2,"tokens_cached":8,"cost_micro_usd":null}],"deduplicated":false,"source":"operator","children":["t_0001"]}`
 	const event = `{"seq":1,"task_id":"t_0001","kind":"submitted","step":0,"data":{"action":"queue"},"at":"2026-12-19T12:00:00Z"}`
-	const approval = `{"id":"ap1","task_id":"t_0001","attempt_id":"a1","step":2,"hash":"full-hash","subject":{"step":2},"state":"pending","expires":"2026-12-19T12:00:00Z"}`
+	const approval = `{"id":"ap1","task_id":"t_0001","attempt_id":"a1","step":2,"hash":"full-hash","subject":{"step":2},"state":"pending","expires_at":"2026-12-19T12:00:00Z"}`
 
 	tests := []struct {
 		name, method, path, request, response string
@@ -57,8 +57,8 @@ func TestEndpoints(t *testing.T) {
 			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
 				return c.GetTask(ctx, "t_0000")
 			})},
-		{"task events", http.MethodGet, "/tasks/t_0001/events", "", "[" + event + "]",
-			asAny(func(c *client.Client, ctx context.Context) ([]client.Event, error) {
+		{"task events", http.MethodGet, "/tasks/t_0001/events", "", `{"events":[` + event + `]}`,
+			asAny(func(c *client.Client, ctx context.Context) (client.EventList, error) {
 				return c.TaskEvents(ctx, "t_0001")
 			})},
 		{"repin task", http.MethodPost, "/tasks/t_0001/repin", "", task,
@@ -69,14 +69,14 @@ func TestEndpoints(t *testing.T) {
 			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
 				return c.CancelTask(ctx, "t_0001")
 			})},
-		{"list approvals", http.MethodGet, "/approvals", "", "[" + approval + "]", asAny((*client.Client).ListApprovals)},
+		{"list approvals", http.MethodGet, "/approvals", "", `{"approvals":[` + approval + `]}`, asAny((*client.Client).ListApprovals)},
 		{"get approval", http.MethodGet, "/approvals/ap1", "", approval,
 			asAny(func(c *client.Client, ctx context.Context) (client.Approval, error) {
 				return c.GetApproval(ctx, "ap1")
 			})},
-		{"decide approval", http.MethodPost, "/approvals/ap1", `{"approve":false,"hash":"full-hash","reason":"declined"}`, `{"accepted":true}`,
+		{"decide approval", http.MethodPost, "/approvals/ap1", `{"decision":"reject","hash":"full-hash","reason":"declined"}`, `{"accepted":true}`,
 			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
-				return c.DecideApproval(ctx, "ap1", client.DecideApprovalRequest{Hash: "full-hash", Reason: "declined"})
+				return c.Decide(ctx, "ap1", client.DecisionRequest{Decision: client.DecisionReject, Hash: "full-hash", Reason: "declined"})
 			})},
 		{"request changes", http.MethodPost, "/approvals/ap1", `{"decision":"request_changes","hash":"full-hash","feedback":"rename it"}`, `{"accepted":true}`,
 			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
@@ -139,7 +139,7 @@ func TestResourceIDs(t *testing.T) {
 				if got := r.PathValue("id"); got != id || r.URL.RawQuery != "" {
 					t.Errorf("routed ID = %q, query = %q, want ID %q", got, r.URL.RawQuery, id)
 				}
-				_, _ = io.WriteString(w, "[]")
+				_, _ = io.WriteString(w, `{"events":[]}`)
 			})
 			c := startSocket(t, mux)
 			if _, err := c.TaskEvents(t.Context(), id); err != nil {
@@ -226,7 +226,7 @@ func TestRequestLimits(t *testing.T) {
 	ctx := t.Context()
 	_, publishErr := c.PublishConfig(ctx, client.PublishConfigRequest{Config: json.RawMessage(`"` + strings.Repeat("a", 2<<20) + `"`)})
 	_, submitErr := c.SubmitTask(ctx, client.SubmitTaskRequest{Inputs: json.RawMessage(`"` + strings.Repeat("a", 128<<10) + `"`)})
-	_, decideErr := c.DecideApproval(ctx, "ap1", client.DecideApprovalRequest{Reason: strings.Repeat("<", 8<<10)})
+	_, decideErr := c.Decide(ctx, "ap1", client.DecisionRequest{Reason: strings.Repeat("<", 8<<10)})
 	for method, err := range map[string]error{"publish": publishErr, "submit": submitErr, "decide": decideErr} {
 		if !errors.Is(err, client.ErrRequestTooLarge) {
 			t.Errorf("%s: expected ErrRequestTooLarge, got %v", method, err)

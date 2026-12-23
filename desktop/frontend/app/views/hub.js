@@ -149,7 +149,7 @@ function renderSnapshot(snapshot) {
     }
     // Without a choice yet, open the approval that has waited longest.
     const oldest = GoWorkerLogic.pendingApprovals({ tasks, approvals, eventsByTask: taskEvents, nowMs: Date.now() })[0]?.task;
-    const chosen = tasks.find((task) => task.id === selectedTaskId) ?? oldest ?? GoWorkerLogic.chooseTask(tasks, selectedTaskId, snapshot.hub, slots);
+    const chosen = tasks.find((task) => task.id === selectedTaskId) ?? oldest ?? GoWorkerLogic.chooseTask(tasks, selectedTaskId, slots);
     selectTask(chosen.id, false);
     const chosenGroup = GoWorkerLogic.groupTasks([chosen]);
     if (chosenGroup.needsLook.length) {

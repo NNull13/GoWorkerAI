@@ -22,16 +22,16 @@ func TestTriggerRequests(t *testing.T) {
 		response := `{"accepted":true}`
 		switch r.URL.Path {
 		case "/triggers":
-			response = `[{"id":"intake","source":"fire","events":[]}]`
+			response = `{"triggers":[{"id":"intake","source":"fire","events":[]}]}`
 		case "/triggers/intake/fire":
 			response = `{"source":"trigger/intake","deduplicated":true}`
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response))}, nil
 	})}}
 	ctx := t.Context()
-	items, err := c.ListTriggers(ctx)
-	if err != nil || method != http.MethodGet || path != "/triggers" || len(items) != 1 || items[0].ID != "intake" {
-		t.Fatalf("ListTriggers = %+v, %v, request %s %s", items, err, method, path)
+	list, err := c.ListTriggers(ctx)
+	if err != nil || method != http.MethodGet || path != "/triggers" || len(list.Triggers) != 1 || list.Triggers[0].ID != "intake" {
+		t.Fatalf("ListTriggers = %+v, %v, request %s %s", list, err, method, path)
 	}
 	req := FireTriggerRequest{RequestID: "one", Data: []byte(`{"title":"hello"}`)}
 	task, err := c.FireTrigger(ctx, "intake", req)

@@ -1,4 +1,4 @@
 name: off-by-one
-workflow: issue
+input: issue
 check: go test ./...
 timeout: 2m

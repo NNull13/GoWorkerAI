@@ -76,8 +76,8 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 		out.DiffUnavailable = err != nil
 		out.Files = parseDiff(string(diff.Patch))
 	}
-	out.Checks = passedChecks(events, cfg.Workflows[task.Workflow], value.Step)
-	out.Summary, out.Usage = approvalObservations(events, value)
+	out.Checks = passedChecks(events.Events, cfg.Workflows[task.Workflow], value.Step)
+	out.Summary, out.Usage = approvalObservations(events.Events, value)
 	return out, nil
 }
 

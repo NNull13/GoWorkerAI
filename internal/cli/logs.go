@@ -80,7 +80,7 @@ func writeLogTable(out io.Writer, logs []client.TaskLog) error {
 	w := newTable(out)
 	fmt.Fprintln(w, "STEP\tROUND\tREPAIR\tKIND\tSIZE\tTIME")
 	for _, l := range logs {
-		fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%d\t%s\n", cell(l.Step), l.Round, l.Repair, cell(l.Kind), l.Size, l.Time.Local().Format(time.DateTime))
+		fmt.Fprintf(w, "%s\t%d\t%d\t%s\t%d\t%s\n", cell(l.Step), l.Round, l.Repair, cell(l.Kind), l.Size, l.At.Local().Format(time.DateTime))
 	}
 	return w.Flush()
 }

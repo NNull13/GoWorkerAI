@@ -68,7 +68,7 @@ type approval struct {
 	Hash         string          `json:"hash"`
 	Subject      json.RawMessage `json:"subject"`
 	State        string          `json:"state"`
-	Expires      time.Time       `json:"expires"`
+	ExpiresAt    time.Time       `json:"expires_at"`
 	Revisions    int             `json:"revisions,omitempty"`
 	MaxRevisions int             `json:"max_revisions,omitempty"`
 	Feedback     string          `json:"feedback,omitempty"`

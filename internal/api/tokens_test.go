@@ -205,7 +205,7 @@ func TestTokenDecidesNothingAtAnApproval(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{"decision":"approve","hash":"` + hash + `"}`, `{"decision":"reject","hash":"` + hash + `","reason":"no"}`,
-		`{"approve":true,"hash":"` + hash + `"}`, `{"approve":false,"hash":"` + hash + `","reason":"no"}`,
+		`{"decision":"approve","hash":"` + hash + `"}`, `{"decision":"reject","hash":"` + hash + `","reason":"no"}`,
 	} {
 		requireProblem(t, f.post("/approvals/ap_0001", body, f.secret), http.StatusForbidden, "PERSON_REQUIRED")
 	}
@@ -272,7 +272,7 @@ func TestExpiredAndRevokedTokensAreRefusedEverywhere(t *testing.T) {
 				t.Fatalf("message = %s", w.Body)
 			}
 		}
-		tokens := getFeedJSON[[]client.Token](t, f.handler, "/tokens")
+		tokens := getFeedJSON[client.TokenList](t, f.handler, "/tokens").Tokens
 		if len(tokens) != 1 || tokens[0].State != state || tokens[0].Path != "" {
 			t.Fatalf("tokens = %+v", tokens)
 		}

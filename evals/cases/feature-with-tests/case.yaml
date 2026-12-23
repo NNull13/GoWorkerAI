@@ -1,4 +1,4 @@
 name: feature-with-tests
-workflow: issue
+input: issue
 check: go test ./...
 timeout: 20m

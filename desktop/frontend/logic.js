@@ -210,12 +210,11 @@
   }
 
   // The explicit selection survives refreshes while its task exists. Otherwise prefer
-  // the first running task, then the legacy active task, then the first task.
-  function chooseTask(tasks, selectedId, hub, slots) {
+  // the first running task, then the first task.
+  function chooseTask(tasks, selectedId, slots) {
     const list = tasks ?? [];
     return list.find((task) => task.id === selectedId)
       ?? slots?.tasks?.[0]
-      ?? list.find((task) => task.id === hub?.active_task)
       ?? list[0];
   }
 
@@ -2287,7 +2286,7 @@
       const targets = [result.week];
       if (row.day === today) targets.push(result.today);
       for (const target of targets) {
-        const cached = Number(row.cached ?? 0);
+        const cached = Number(row.tokens_cached ?? 0);
         target.fresh += Math.max(0, Number(row.tokens_in ?? 0) - cached);
         target.cached += cached;
         target.out += Number(row.tokens_out ?? 0);

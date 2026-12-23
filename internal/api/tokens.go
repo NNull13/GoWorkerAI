@@ -117,7 +117,7 @@ func (s *server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleTokens(w http.ResponseWriter, r *http.Request) {
 	tokens, err := s.hub.Tokens(r.Context())
-	respond(w, wireList(tokens, s.wireToken), err)
+	respond(w, client.TokenList{Tokens: wireList(tokens, s.wireToken)}, err)
 }
 
 func (s *server) handleCreateToken(w http.ResponseWriter, r *http.Request) {

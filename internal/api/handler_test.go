@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -197,49 +198,40 @@ func TestOperatorGuardFollowsTheMatchedRoute(t *testing.T) {
 }
 
 func TestDecideRequestResolvesDecision(t *testing.T) {
-	yes, no := true, false
 	for _, tc := range []struct {
 		name string
-		req  decideRequest
+		req  client.DecisionRequest
 		want tasks.Decision
 		bad  string
 	}{
-		{"legacy approve", decideRequest{Approve: &yes}, tasks.Approve, ""},
-		{"legacy reject", decideRequest{Approve: &no}, tasks.Reject, ""},
-		{"neither field rejects", decideRequest{}, tasks.Reject, ""},
-		{"approve decision", decideRequest{Decision: "approve"}, tasks.Approve, ""},
-		{"reject decision", decideRequest{Decision: "reject"}, tasks.Reject, ""},
-		{"request changes", decideRequest{Decision: "request_changes", Feedback: "fix it"}, tasks.RequestChanges, ""},
-		{"agreeing fields", decideRequest{Approve: &yes, Decision: "approve"}, tasks.Approve, ""},
-		{"agreeing reject", decideRequest{Approve: &no, Decision: "reject"}, tasks.Reject, ""},
-		{"approve true with reject", decideRequest{Approve: &yes, Decision: "reject"}, "", "disagree"},
-		{"approve false with approve", decideRequest{Approve: &no, Decision: "approve"}, "", "disagree"},
-		{"approve true with changes", decideRequest{Approve: &yes, Decision: "request_changes"}, "", "disagree"},
-		{"approve false with changes", decideRequest{Approve: &no, Decision: "request_changes"}, "", "disagree"},
-		{"unknown decision", decideRequest{Decision: "maybe"}, "", "unknown decision"},
-		{"feedback with approve", decideRequest{Decision: "approve", Feedback: "x"}, "", "only valid with request_changes"},
-		{"feedback without decision", decideRequest{Approve: &yes, Feedback: "x"}, "", "only valid with request_changes"},
+		{"approve", client.DecisionRequest{Decision: "approve"}, tasks.Approve, ""},
+		{"reject", client.DecisionRequest{Decision: "reject"}, tasks.Reject, ""},
+		{"request changes", client.DecisionRequest{Decision: "request_changes", Feedback: "fix it"}, tasks.RequestChanges, ""},
+		{"no decision", client.DecisionRequest{}, "", "decision is required"},
+		{"unknown decision", client.DecisionRequest{Decision: "maybe"}, "", "unknown decision"},
+		{"feedback with approve", client.DecisionRequest{Decision: "approve", Feedback: "x"}, "", "only valid with request_changes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.req.decision()
+			got, err := decisionOf(tc.req)
 			if tc.bad != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.bad) {
-					t.Fatalf("decision() error = %v, want %q", err, tc.bad)
+					t.Fatalf("decision error = %v, want %q", err, tc.bad)
 				}
 				return
 			}
 			if err != nil || got != tc.want {
-				t.Fatalf("decision() = %q, %v, want %q", got, err, tc.want)
+				t.Fatalf("decision = %q, %v, want %q", got, err, tc.want)
 			}
 		})
 	}
 }
 
-func TestDecideEndpointRefusesDisagreeingFields(t *testing.T) {
+// A body without a decision must never reject the work.
+func TestDecideEndpointRefusesUnclearBodies(t *testing.T) {
 	handler := NewHandler(nil, nil, testOperatorToken)
 	for _, body := range []string{
-		`{"approve":true,"decision":"request_changes","hash":"h","feedback":"x"}`,
-		`{"approve":false,"decision":"approve","hash":"h"}`,
+		`{"hash":"h"}`,
+		`{"approve":true,"hash":"h"}`,
 		`{"decision":"sideways","hash":"h"}`,
 		`{"decision":"reject","hash":"h","reason":"no","feedback":"x"}`,
 	} {

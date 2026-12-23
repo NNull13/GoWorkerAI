@@ -254,26 +254,27 @@ func visibleTasks(list []client.Task, all bool) []client.Task {
 
 // listTasks lists every unfinished task and the newest finished ones. When
 // older finished tasks remain, it says on stderr how to read them.
-func listTasks(ctx context.Context, c *client.Client, args []string) ([]client.Task, error) {
+func listTasks(ctx context.Context, c *client.Client, args []string) (client.TaskPage, error) {
 	flags := flag.NewFlagSet("list", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	all := flags.Bool("all", false, "include handled tasks")
 	before := flags.String("before", "", "list finished tasks older than TASK")
 	commit := flags.String("commit", "", "find the task whose work a commit brought")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *commit != "" && (*all || *before != "") {
-		return nil, usage(Usage("list"))
+		return client.TaskPage{}, usage(Usage("list"))
 	}
 	if *commit != "" {
 		return tasksOfCommit(ctx, c, *commit)
 	}
 	page, err := c.ListTasks(ctx, client.ListTasksOptions{Before: *before})
 	if err != nil {
-		return nil, err
+		return client.TaskPage{}, err
 	}
 	if page.Next != "" {
 		fmt.Fprintf(os.Stderr, "older finished tasks: goworker list --before %s\n", page.Next)
 	}
-	return visibleTasks(page.Tasks, *all), nil
+	page.Tasks = visibleTasks(page.Tasks, *all)
+	return page, nil
 }
 
 // minCommitPrefix is the shortest commit ID that tasksOfCommit looks for, as
@@ -283,16 +284,16 @@ const minCommitPrefix = 7
 // tasksOfCommit finds, in the whole history, the task that commit belongs to:
 // it is the commit of the task's branch or the one that brought the work into
 // another branch. commit may be a prefix of the ID.
-func tasksOfCommit(ctx context.Context, c *client.Client, commit string) ([]client.Task, error) {
+func tasksOfCommit(ctx context.Context, c *client.Client, commit string) (client.TaskPage, error) {
 	if len(commit) < minCommitPrefix {
-		return nil, usage(fmt.Sprintf("--commit needs at least %d characters", minCommitPrefix))
+		return client.TaskPage{}, usage(fmt.Sprintf("--commit needs at least %d characters", minCommitPrefix))
 	}
 	var found []client.Task
 	opts := client.ListTasksOptions{Limit: 1000}
 	for {
 		page, err := c.ListTasks(ctx, opts)
 		if err != nil {
-			return nil, err
+			return client.TaskPage{}, err
 		}
 		for _, task := range page.Tasks {
 			if task.Delivery != nil && strings.HasPrefix(task.Delivery.Commit, commit) ||
@@ -306,9 +307,9 @@ func tasksOfCommit(ctx context.Context, c *client.Client, commit string) ([]clie
 		opts.Before = page.Next
 	}
 	if len(found) == 0 {
-		return nil, ExitError{Code: 3, Message: "no task has commit " + commit}
+		return client.TaskPage{}, ExitError{Code: 3, Message: "no task has commit " + commit}
 	}
-	return found, nil
+	return client.TaskPage{Tasks: found}, nil
 }
 
 func handleTask(ctx context.Context, c *client.Client, args []string) error {
@@ -582,9 +583,11 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	} else if err := checkHash(approval, *hash); err != nil {
 		return err
 	}
-	response, err := c.DecideApproval(ctx, approval.ID, client.DecideApprovalRequest{
-		Approve: approve, Hash: approval.Hash, Reason: *reason,
-	})
+	decision := client.DecisionReject
+	if approve {
+		decision = client.DecisionApprove
+	}
+	response, err := c.Decide(ctx, approval.ID, client.DecisionRequest{Decision: decision, Hash: approval.Hash, Reason: *reason})
 	if err != nil {
 		return err
 	}
@@ -607,11 +610,11 @@ func resolveApproval(ctx context.Context, c *client.Client, ref string) (client.
 	if err != nil {
 		return client.Approval{}, err
 	}
-	i := slices.IndexFunc(pending, func(a client.Approval) bool { return a.TaskID == ref })
+	i := slices.IndexFunc(pending.Approvals, func(a client.Approval) bool { return a.TaskID == ref })
 	if i < 0 {
 		return client.Approval{}, ExitError{Code: 3, Message: "task " + ref + " has no pending approval"}
 	}
-	return pending[i], nil
+	return pending.Approvals[i], nil
 }
 
 // checkHash accepts an empty hash or a prefix of the approval's current hash

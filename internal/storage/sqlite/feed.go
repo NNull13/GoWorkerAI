@@ -79,20 +79,13 @@ func (s *Store) Deliveries(ctx context.Context) (map[string]tasks.Event, error) 
 
 // HubStatus reads queue and dispatch state in one SQLite snapshot.
 // ActiveTasks lists slot holders in ascending slot order and is never nil.
-// ActiveTask is the legacy single-task projection: the first slot holder,
-// otherwise the oldest awaiting-approval or ready task. Held is sorted by
-// project and never nil.
+// Held is sorted by project and never nil.
 func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	var status storage.HubStatus
-	var activeTask sql.NullInt64
 	var holders, pause, held string
 	var autonomy bool
 	var by, reason string
 	err := s.readDB.QueryRowContext(ctx, `SELECT paused,
-		COALESCE(
-			(SELECT task_id FROM slots ORDER BY slot_id LIMIT 1),
-			(SELECT id FROM tasks WHERE status IN ('awaiting_approval', 'ready') ORDER BY id LIMIT 1)
-		),
 		(SELECT COALESCE(json_group_array(task_id), '[]') FROM (SELECT task_id FROM slots ORDER BY slot_id)),
 		max_slots,
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), active_revision_id,
@@ -101,7 +94,7 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		(SELECT COALESCE(json_group_array(json_object('project', project, 'id', id)), '[]') FROM (
 			SELECT project, id FROM tasks INDEXED BY tasks_unreconciled
 			WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY project, id))
-		FROM hub_state`).Scan(&status.Paused, &activeTask, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
+		FROM hub_state`).Scan(&status.Paused, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
 		&autonomy, &by, &reason, &held)
 	if err != nil {
 		return status, err
@@ -121,10 +114,6 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 	status.ActiveTasks = make([]string, 0, len(ids))
 	for _, id := range ids {
 		status.ActiveTasks = append(status.ActiveTasks, formatID(taskPrefix, id))
-	}
-	if activeTask.Valid {
-		formatted := formatID(taskPrefix, activeTask.Int64)
-		status.ActiveTask = &formatted
 	}
 	var interrupted []struct {
 		Project string

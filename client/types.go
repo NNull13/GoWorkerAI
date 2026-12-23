@@ -29,13 +29,6 @@ type SubmitTaskRequest struct {
 	BaseTask string `json:"base_task,omitempty"`
 }
 
-// DecideApprovalRequest contains a decision and the full hash of its subject.
-type DecideApprovalRequest struct {
-	Approve bool   `json:"approve"`
-	Hash    string `json:"hash"`
-	Reason  string `json:"reason,omitempty"` // Required when rejecting an approval.
-}
-
 // Decision is the action an operator takes at an approval gate.
 type Decision string
 
@@ -47,12 +40,11 @@ const (
 )
 
 // DecisionRequest contains a decision and the full hash of the subject it applies to.
-// It is the request body of [Client.Decide]; the wire format also accepts
-// [DecideApprovalRequest] for approve and reject.
+// It is the request body of [Client.Decide].
 type DecisionRequest struct {
 	Decision Decision `json:"decision"`
 	Hash     string   `json:"hash"`
-	Reason   string   `json:"reason,omitempty"`   // Required when rejecting an approval.
+	Reason   string   `json:"reason,omitempty"`   // Required when rejecting, or approving what the rails block.
 	Feedback string   `json:"feedback,omitempty"` // Required, up to 8 KiB, when requesting changes.
 }
 
@@ -230,6 +222,11 @@ type Event struct {
 	At     time.Time       `json:"at"`
 }
 
+// EventList is a complete list of events. The feed returns an [EventsPage].
+type EventList struct {
+	Events []Event `json:"events"`
+}
+
 // EventsOptions controls an event feed request. Zero values use the default
 // page size, return immediately, and include events from all tasks and the hub.
 type EventsOptions struct {
@@ -249,7 +246,6 @@ type HubStatus struct {
 	Paused      bool     `json:"paused"`
 	PausedBy    string   `json:"paused_by,omitempty"`  // "operator" or "recovery"
 	PausedWhy   string   `json:"paused_why,omitempty"` // reason given with the pause
-	ActiveTask  *string  `json:"active_task"`
 	ActiveTasks []string `json:"active_tasks"`
 	MaxSlots    int      `json:"max_slots"`
 	Queued      int      `json:"queued"`
@@ -305,7 +301,7 @@ type Approval struct {
 	Hash      string          `json:"hash"`
 	Subject   json.RawMessage `json:"subject"` // Binds execution authority, the workspace snapshot, and ordered step evidence.
 	State     ApprovalState   `json:"state"`
-	Expires   time.Time       `json:"expires"`
+	ExpiresAt time.Time       `json:"expires_at"`
 	// Revisions counts the revisions requested at this gate before this approval. Omitted when zero.
 	Revisions int `json:"revisions,omitempty"`
 	// MaxRevisions is the number of revisions the gate allows.
@@ -318,6 +314,11 @@ type Approval struct {
 	Findings string `json:"findings,omitempty"`
 	// Risk is the risk gate's assessment, when the gate made one.
 	Risk *ApprovalRisk `json:"risk,omitempty"`
+}
+
+// ApprovalList is the pending approvals, oldest first.
+type ApprovalList struct {
+	Approvals []Approval `json:"approvals"`
 }
 
 // ApprovalRisk is why the risk gate left an approval to a person.
@@ -376,18 +377,20 @@ type ErrorResponse struct {
 // UsageAttempt is what one attempt consumed. A null count or cost is unknown,
 // which is not the same as zero.
 type UsageAttempt struct {
-	TaskID       string    `json:"task_id"`
-	Attempt      int       `json:"attempt"`
-	Member       string    `json:"member,omitempty"`
-	Profile      string    `json:"profile"`
-	Provider     string    `json:"provider"`
-	StartedAt    time.Time `json:"started_at"`
-	DurationMS   int64     `json:"duration_ms"`
-	TokensIn     *int64    `json:"tokens_in"`
-	TokensOut    *int64    `json:"tokens_out"`
-	Cached       *int64    `json:"cached"`
-	Reasoning    *int64    `json:"reasoning"`
-	CostMicroUSD *int64    `json:"cost_micro_usd"`
+	TaskID     string    `json:"task_id"`
+	Attempt    int       `json:"attempt"`
+	Member     string    `json:"member,omitempty"`
+	Profile    string    `json:"profile"`
+	Provider   string    `json:"provider"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
+	TokensIn   *int64    `json:"tokens_in"`
+	TokensOut  *int64    `json:"tokens_out"`
+	// TokensCached counts input tokens served from the provider cache, and
+	// TokensReasoning the output tokens spent on reasoning.
+	TokensCached    *int64 `json:"tokens_cached"`
+	TokensReasoning *int64 `json:"tokens_reasoning"`
+	CostMicroUSD    *int64 `json:"cost_micro_usd"`
 }
 
 // UsageTotal sums the attempts that started on one UTC day for one profile
@@ -402,8 +405,8 @@ type UsageTotal struct {
 	UnknownCostAttempts int    `json:"unknown_cost_attempts"` // attempts with no cost
 	TokensIn            int64  `json:"tokens_in"`
 	TokensOut           int64  `json:"tokens_out"`
-	Cached              int64  `json:"cached"`
-	Reasoning           int64  `json:"reasoning"`
+	TokensCached        int64  `json:"tokens_cached"`
+	TokensReasoning     int64  `json:"tokens_reasoning"`
 	CostMicroUSD        int64  `json:"cost_micro_usd"`
 	DurationMS          int64  `json:"duration_ms"`
 }
@@ -478,7 +481,7 @@ type TaskLog struct {
 	Repair int       `json:"repair,omitempty"`
 	Kind   string    `json:"kind"` // LogAgent, LogCheck, LogLint or LogDeliver
 	Size   int64     `json:"size"`
-	Time   time.Time `json:"time"`
+	At     time.Time `json:"at"` // when it was last written
 }
 
 // TaskLogList is the logs of a task in the order they were written.

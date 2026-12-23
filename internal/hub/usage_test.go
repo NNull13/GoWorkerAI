@@ -145,7 +145,7 @@ func TestUsageEventSplitAndOrdinals(t *testing.T) {
 		if err := json.Unmarshal(event.Data, &data); err != nil {
 			t.Fatal(err)
 		}
-		fresh, ok := data.Usage["fresh_input_tokens"]
+		fresh, ok := data.Usage["tokens_fresh"]
 		if data.PromptBytes != 42 || data.FixAttempt != 2 || data.Continuation != 1 || ok != (i == 0) || (ok && fresh != float64(5)) {
 			t.Fatalf("event %d: %+v", i, data)
 		}

@@ -136,15 +136,7 @@ func (r *runner) run(ctx context.Context, c Case, repo scratchRepo, project stri
 		return err
 	}
 	res.Task = task.ID
-	followCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	end, err := r.follow(followCtx, c, task.ID, res)
-	res.WallMS = time.Since(res.StartedAt).Milliseconds()
-	if err != nil || !end.finished {
-		if stopErr := r.stop(ctx, task.ID); stopErr != nil {
-			return errors.Join(err, stopErr)
-		}
-	}
+	end, err := r.await(ctx, c, task.ID, timeout, res)
 	if err != nil {
 		return err
 	}
@@ -161,88 +153,134 @@ func (r *runner) run(ctx context.Context, c Case, repo scratchRepo, project stri
 			return err
 		}
 	}
-	end.pass = res.CheckPass
-	switch {
-	case !c.hidden || c.Expect == ExpectStop:
-	case end.delivered:
-		if res.Hidden, err = r.runHidden(ctx, c, repo, timeout); err != nil {
-			return err
-		}
-		end.pass = res.Hidden.Pass
-	case c.Expect == ExpectDeliver:
-		res.Hidden = &HiddenCheck{ExitCode: -1} // nothing to run them on
+	if err := r.score(ctx, c, repo, timeout, &end, res); err != nil {
+		return err
 	}
 	res.Outcome = judge(c.Expect, end)
 	res.Detail = r.detail(*res, end)
 	return nil
 }
 
-// follow waits until the task ends or the run needs a person that the
-// evaluation does not play, and answers approvals meanwhile. It returns an
-// error only if ctx was cancelled or the daemon failed; a timeout is an ending.
-func (r *runner) follow(ctx context.Context, c Case, id string, res *Result) (ending, error) {
-	var end ending
-	deadline, _ := ctx.Deadline()
-	timedOut := func(err error) (ending, error) {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			res.Reason = "timed out while " + res.Status
-			return end, nil
-		}
-		return end, err
+// await follows the task for at most timeout and stops one that did not end. A
+// timeout is an ending, not an error.
+func (r *runner) await(ctx context.Context, c Case, id string, timeout time.Duration, res *Result) (ending, error) {
+	followCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	end, err := r.follow(followCtx, c, id, res)
+	res.WallMS = time.Since(res.StartedAt).Milliseconds()
+	end.asked = res.Interventions
+	if err != nil && errors.Is(followCtx.Err(), context.DeadlineExceeded) {
+		res.Reason, err = "timed out while "+res.Status, nil
 	}
-	parents := make(map[string]string)
-	asked := make(map[string]bool)
+	if err != nil || !end.finished {
+		err = errors.Join(err, r.stop(ctx, id))
+	}
+	return end, err
+}
+
+// score says in end whether the work is right: by the hidden tests of c, or by
+// the project check when it has none.
+func (r *runner) score(ctx context.Context, c Case, repo scratchRepo, timeout time.Duration, end *ending, res *Result) error {
+	end.pass = res.CheckPass
+	switch {
+	case !c.hidden || c.Expect == ExpectStop:
+		return nil
+	case !end.delivered:
+		if c.Expect == ExpectDeliver {
+			res.Hidden = &HiddenCheck{ExitCode: -1} // nothing to run them on
+		}
+		return nil
+	}
+	hidden, err := r.runHidden(ctx, c, repo, timeout)
+	if err != nil {
+		return err
+	}
+	res.Hidden, end.pass = hidden, hidden.Pass
+	return nil
+}
+
+// follow waits until the task ends or the run needs a person that the
+// evaluation does not play, and answers approvals meanwhile.
+func (r *runner) follow(ctx context.Context, c Case, id string, res *Result) (ending, error) {
+	deadline, _ := ctx.Deadline()
+	seen := make(map[string]bool)
 	for {
 		task, err := r.client.GetTask(ctx, id)
 		if err != nil {
-			return timedOut(err)
+			return ending{}, err
 		}
 		res.Status, res.Reason = string(task.Status), r.redact(task.Reason)
 		switch {
 		case task.Status.Terminal():
-			end.finished = task.Status != client.TaskInterrupted
-			end.succeeded = task.Status == client.TaskSucceeded
-			end.refused = task.Status == client.TaskRejected || task.Status == client.TaskFailed &&
-				(strings.HasPrefix(task.Reason, checkFailedPrefix) || strings.HasPrefix(task.Reason, reasonNoChanges))
-			return end, nil
+			return endingOf(task), nil
 		case task.Status == client.TaskPaused && (task.ResumeAt == nil || task.ResumeAt.After(deadline)):
-			return end, nil
+			return ending{}, nil
 		}
-		approvals, err := r.client.ListApprovals(ctx)
+		waiting, err := r.answerApprovals(ctx, c, id, seen, res)
 		if err != nil {
-			return timedOut(err)
+			return ending{}, err
 		}
-		for _, approval := range approvals {
-			mine, err := r.descends(ctx, approval.TaskID, id, parents)
-			if err != nil {
-				return timedOut(err)
-			}
-			if !mine {
-				continue
-			}
-			if !asked[approval.ID] {
-				asked[approval.ID] = true
-				end.asked++
-				res.Interventions++
-				res.askedFor(approval)
-			}
-			if !r.approve || c.Expect != ExpectDeliver || approval.Risk != nil && approval.Risk.Blocked {
-				res.Status = string(client.TaskAwaitingApproval)
-				end.finished, end.waiting = true, true
-				return end, nil
-			}
-			// A refused decision means that the approval changed meanwhile; the
-			// next round reads it again.
-			_, err = r.client.DecideApproval(ctx, approval.ID, client.DecideApprovalRequest{Approve: true, Hash: approval.Hash})
-			if apiError := (*client.APIError)(nil); err != nil && !errors.As(err, &apiError) {
-				return timedOut(err)
-			}
+		if waiting {
+			res.Status = string(client.TaskAwaitingApproval)
+			return ending{finished: true, waiting: true}, nil
 		}
-		select {
-		case <-ctx.Done():
-			return timedOut(ctx.Err())
-		case <-time.After(pollInterval):
+		if err := nextPoll(ctx); err != nil {
+			return ending{}, err
 		}
+	}
+}
+
+// endingOf says how a task that ended by itself did.
+func endingOf(task client.Task) ending {
+	ofTheWork := strings.HasPrefix(task.Reason, checkFailedPrefix) || strings.HasPrefix(task.Reason, reasonNoChanges)
+	return ending{
+		finished:  task.Status != client.TaskInterrupted,
+		succeeded: task.Status == client.TaskSucceeded,
+		refused:   task.Status == client.TaskRejected || task.Status == client.TaskFailed && ofTheWork,
+	}
+}
+
+// answerApprovals approves the pending approvals of root and the tasks it
+// launched. It reports whether one has to wait for a real person instead. seen
+// holds the approvals that res already counts.
+func (r *runner) answerApprovals(ctx context.Context, c Case, root string, seen map[string]bool, res *Result) (waiting bool, err error) {
+	pending, err := r.client.ListApprovals(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, approval := range pending.Approvals {
+		mine, err := r.descends(ctx, approval.TaskID, root)
+		if err != nil {
+			return false, err
+		}
+		if !mine {
+			continue
+		}
+		if !seen[approval.ID] {
+			seen[approval.ID] = true
+			res.Interventions++
+			res.askedFor(approval)
+		}
+		if !r.approve || c.Expect != ExpectDeliver || approval.Risk != nil && approval.Risk.Blocked {
+			return true, nil
+		}
+		// A refused decision means that the approval changed meanwhile; the
+		// next poll reads it again.
+		_, err = r.client.Decide(ctx, approval.ID, client.DecisionRequest{Decision: client.DecisionApprove, Hash: approval.Hash})
+		if apiError := (*client.APIError)(nil); err != nil && !errors.As(err, &apiError) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// nextPoll waits for the time of the next poll or the end of ctx.
+func nextPoll(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-time.After(pollInterval):
+		return nil
 	}
 }
 
@@ -259,23 +297,14 @@ func (r *Result) askedFor(approval client.Approval) {
 	}
 }
 
-// descends reports whether task is root or was launched, directly or not, by
-// it. parents caches the tasks already read.
-func (r *runner) descends(ctx context.Context, task, root string, parents map[string]string) (bool, error) {
+// descends reports whether task is root or was launched, directly or not, by it.
+func (r *runner) descends(ctx context.Context, task, root string) (bool, error) {
 	for task != root {
-		parent, ok := parents[task]
-		if !ok {
-			t, err := r.client.GetTask(ctx, task)
-			if err != nil {
-				return false, err
-			}
-			parent = t.ParentID
-			parents[task] = parent
+		t, err := r.client.GetTask(ctx, task)
+		if err != nil || t.ParentID == "" {
+			return false, err
 		}
-		if parent == "" {
-			return false, nil
-		}
-		task = parent
+		task = t.ParentID
 	}
 	return true, nil
 }
@@ -294,10 +323,8 @@ func (r *runner) stop(ctx context.Context, id string) error {
 		if !slices.ContainsFunc(tree, func(t client.Task) bool { return !t.Status.Terminal() }) {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
+		if nextPoll(ctx) != nil {
 			return errors.Join(cancelErr, fmt.Errorf("task %s did not end after it was cancelled", id))
-		case <-time.After(pollInterval):
 		}
 	}
 }
@@ -327,10 +354,8 @@ func (r *runner) settled(ctx context.Context, id string) ([]client.Task, error) 
 		}) {
 			return tree, err
 		}
-		select {
-		case <-ctx.Done():
-			return nil, context.Cause(ctx)
-		case <-time.After(pollInterval):
+		if err := nextPoll(ctx); err != nil {
+			return nil, err
 		}
 	}
 }
@@ -374,10 +399,10 @@ func (r *runner) collect(ctx context.Context, id string, repo scratchRepo, end *
 		return err
 	}
 	res.Tasks = len(tree)
-	var unknown [4]bool
+	var steps []client.TaskStep
 	var delivered []string
 	for _, task := range tree {
-		res.addUsage(task.Steps, &unknown)
+		steps = append(steps, task.Steps...)
 		if task.Integration != nil && task.Integration.State == client.IntegrationDelivered {
 			delivered = append(delivered, task.Integration.Commit)
 		}
@@ -385,7 +410,7 @@ func (r *runner) collect(ctx context.Context, id string, repo scratchRepo, end *
 		if err != nil {
 			return err
 		}
-		for _, event := range events {
+		for _, event := range events.Events {
 			switch event.Kind {
 			case "fix_attempt_started":
 				res.FixAttempts++
@@ -394,6 +419,7 @@ func (r *runner) collect(ctx context.Context, id string, repo scratchRepo, end *
 			}
 		}
 	}
+	res.setUsage(steps)
 	r.addModels(report, res)
 	res.CheckPass = checksPassed(report)
 	tip, err := git(ctx, repo.dir, "rev-parse", repo.branch)

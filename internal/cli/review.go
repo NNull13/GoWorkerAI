@@ -128,9 +128,9 @@ func statusTask(ctx context.Context, c *client.Client, id string, printHints fun
 		fmt.Fprintf(os.Stderr, "reviews unavailable: %v\n", err)
 	}
 	printHints(task)
-	reviews := stepReviews(evidenceOf(events))
+	reviews := stepReviews(evidenceOf(events.Events))
 	printReviews(os.Stderr, reviews)
-	decisions := gateDecisions(events)
+	decisions := gateDecisions(events.Events)
 	printGateDecisions(os.Stderr, decisions)
 	return printJSON(taskStatus{Task: task, Reviews: reviews, Gate: decisions})
 }

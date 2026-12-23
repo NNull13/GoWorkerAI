@@ -1,4 +1,4 @@
 name: error-check
-workflow: issue
+input: issue
 check: go test ./...
 timeout: 2m

@@ -1,4 +1,4 @@
 name: string-trim
-workflow: issue
+input: issue
 check: go test ./...
 timeout: 2m

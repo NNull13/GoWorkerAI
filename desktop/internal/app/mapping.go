@@ -36,7 +36,7 @@ func viewApproval(a client.Approval) approval {
 		Hash:         a.Hash,
 		Subject:      a.Subject,
 		State:        string(a.State),
-		Expires:      a.Expires,
+		ExpiresAt:    a.ExpiresAt,
 		Revisions:    a.Revisions,
 		MaxRevisions: a.MaxRevisions,
 		Feedback:     a.Feedback,

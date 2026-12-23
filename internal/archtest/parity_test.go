@@ -36,7 +36,7 @@ var parityRoutes = map[string][]string{
 	"POST /tasks/{id}/recovery/{action}": {"Recover"},
 	"GET /approvals":                     {"ListApprovals"},
 	"GET /approvals/{id}":                {"GetApproval"},
-	"POST /approvals/{id}":               {"DecideApproval", "Decide"},
+	"POST /approvals/{id}":               {"Decide"},
 	"GET /usage":                         {"Usage"},
 	"GET /team":                          {"Team"},
 	"GET /storage":                       {"StorageStats"},
@@ -114,7 +114,7 @@ func TestEveryActionIsReachableFromEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	var routes []string
-	for _, m := range regexp.MustCompile(`\{"((?:GET|POST) /[^"]*)", (?:open|operate|person),`).FindAllSubmatch(handler, -1) {
+	for _, m := range regexp.MustCompile(`\{"((?:GET|POST) /[^"]*)", (?:operate|person),`).FindAllSubmatch(handler, -1) {
 		routes = append(routes, string(m[1]))
 	}
 	if len(routes) == 0 {

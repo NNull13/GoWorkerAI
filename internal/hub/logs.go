@@ -126,7 +126,7 @@ func (h *Hub) taskLogFiles(ctx context.Context, id string) ([]taskLogFile, error
 		}
 	}
 	slices.SortFunc(files, func(a, b taskLogFile) int {
-		return cmp.Or(a.Time.Compare(b.Time), cmp.Compare(a.Repair, b.Repair), cmp.Compare(a.Step, b.Step), cmp.Compare(a.Round, b.Round))
+		return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Repair, b.Repair), cmp.Compare(a.Step, b.Step), cmp.Compare(a.Round, b.Round))
 	})
 	return files, nil
 }
@@ -165,7 +165,7 @@ func appendLog(files []taskLogFile, entry os.DirEntry, dir string, repair int, k
 		kind = client.LogCheck
 	}
 	return append(files, taskLogFile{
-		TaskLog: client.TaskLog{Step: step, Round: round, Repair: repair, Kind: kind, Size: info.Size(), Time: info.ModTime().UTC()},
+		TaskLog: client.TaskLog{Step: step, Round: round, Repair: repair, Kind: kind, Size: info.Size(), At: info.ModTime().UTC()},
 		path:    filepath.Join(dir, entry.Name()),
 	})
 }

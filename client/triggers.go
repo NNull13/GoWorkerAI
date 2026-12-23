@@ -30,9 +30,14 @@ type FireTriggerRequest struct {
 	Data      json.RawMessage `json:"data,omitempty"`
 }
 
+// TriggerList is the active triggers.
+type TriggerList struct {
+	Triggers []Trigger `json:"triggers"`
+}
+
 // ListTriggers returns active triggers with their recent audit history.
-func (c *Client) ListTriggers(ctx context.Context) ([]Trigger, error) {
-	return call[[]Trigger](ctx, c, http.MethodGet, "/triggers", nil, 0)
+func (c *Client) ListTriggers(ctx context.Context) (TriggerList, error) {
+	return call[TriggerList](ctx, c, http.MethodGet, "/triggers", nil, 0)
 }
 
 // FireTrigger submits a manual event to a fire trigger.

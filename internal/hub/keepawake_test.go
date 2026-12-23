@@ -69,7 +69,7 @@ func TestKeepAwakeNeededUsesSlotHoldersAndDispatchState(t *testing.T) {
 	}{
 		{name: "paused but slots held", status: storage.HubStatus{Paused: true, ActiveTasks: []string{task}, Revision: &id}, want: true},
 		{name: "paused with queue only", status: storage.HubStatus{Paused: true, Queued: 1, Revision: &id}},
-		{name: "waiting on approval", status: storage.HubStatus{ActiveTask: &task, Revision: &id}},
+		{name: "waiting on approval", status: storage.HubStatus{Revision: &id}},
 		{name: "waiting on quota", status: storage.HubStatus{Revision: &id}},
 		{name: "waiting on intervention", status: storage.HubStatus{Paused: true, Revision: &id}},
 		{name: "no revision even with queue", status: storage.HubStatus{Queued: 1}},

@@ -15,6 +15,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
@@ -75,14 +76,14 @@ func stubMux(rec *recorder) *http.ServeMux {
 		}, Next: "t_1"})
 	}))
 	mux.HandleFunc("GET /tasks/{id}/events", wrap(func(w http.ResponseWriter, r *http.Request) {
-		reply(w, 200, []client.Event{{Seq: 1, Kind: "started", Data: json.RawMessage(`{"for":"` + r.PathValue("id") + `"}`), At: at}})
+		reply(w, 200, client.EventList{Events: []client.Event{{Seq: 1, Kind: "started", Data: json.RawMessage(`{"for":"` + r.PathValue("id") + `"}`), At: at}}})
 	}))
 	mux.HandleFunc("GET /approvals", wrap(func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, 200, []client.Approval{{ID: "a_1", TaskID: "t_2", Hash: "fullhash", State: client.ApprovalPending, Subject: json.RawMessage(`{}`), Expires: at}})
+		reply(w, 200, client.ApprovalList{Approvals: []client.Approval{{ID: "a_1", TaskID: "t_2", Hash: "fullhash", State: client.ApprovalPending, Subject: json.RawMessage(`{}`), ExpiresAt: at}}})
 	}))
 	mux.HandleFunc("GET /hub", wrap(func(w http.ResponseWriter, _ *http.Request) {
-		revision, active := "rev1", "t_2"
-		reply(w, 200, client.HubStatus{Revision: &revision, ActiveTask: &active, ActiveTasks: []string{"t_1", "t_2"}, MaxSlots: 3, Queued: 3})
+		revision := "rev1"
+		reply(w, 200, client.HubStatus{Revision: &revision, ActiveTasks: []string{"t_1", "t_2"}, MaxSlots: 3, Queued: 3})
 	}))
 	mux.HandleFunc("POST /tasks", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 400, client.ErrorResponse{Code: "INPUT_INVALID", Message: "INPUT_INVALID at inputs.issue: required input is missing"})
@@ -134,7 +135,7 @@ func newStubBackend(t *testing.T) (*ClientBackend, *recorder) {
 	dir := stubDaemon(t, stubMux(rec))
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	return NewClientBackend(daemonClient, Outage{Code: "DAEMON_START_FAILED", Message: "no start", Command: "goworker serve", Log: "daemon.log"}), rec
+	return NewClientBackend(daemonClient, daemon.Outage{Code: "DAEMON_START_FAILED", Message: "no start", Command: "goworker serve", Log: "daemon.log"}), rec
 }
 
 func TestSnapshotReadsTheDaemon(t *testing.T) {
@@ -152,7 +153,7 @@ func TestSnapshotReadsTheDaemon(t *testing.T) {
 	if len(snap.Approvals) != 1 || snap.Approvals[0].Hash != "fullhash" {
 		t.Fatalf("approvals = %+v", snap.Approvals)
 	}
-	if !rec.has("GET /hub") || snap.Hub.Queued != 3 || snap.Hub.ActiveTask == nil || *snap.Hub.ActiveTask != "t_2" {
+	if !rec.has("GET /hub") || snap.Hub.Queued != 3 || !slices.Equal(snap.Hub.ActiveTasks, []string{"t_1", "t_2"}) {
 		t.Fatalf("hub = %+v, requests = %v", snap.Hub, rec.reqs)
 	}
 }
@@ -188,11 +189,11 @@ func TestSnapshotUsesHubPauseEvenWithInterruptedTasks(t *testing.T) {
 	})
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) {
 		at := time.Now()
-		reply(w, 200, []client.Approval{
-			{ID: "late", Expires: at.Add(time.Minute)},
-			{ID: "older", Expires: at},
-			{ID: "newer", Expires: at},
-		})
+		reply(w, 200, client.ApprovalList{Approvals: []client.Approval{
+			{ID: "late", ExpiresAt: at.Add(time.Minute)},
+			{ID: "older", ExpiresAt: at},
+			{ID: "newer", ExpiresAt: at},
+		}})
 	})
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
 		// The daemon reports an unpublished configuration as NOT_FOUND.
@@ -202,7 +203,7 @@ func TestSnapshotUsesHubPauseEvenWithInterruptedTasks(t *testing.T) {
 		reply(w, 200, client.HubStatus{Paused: false})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
+	b := NewClientBackend(client.New(client.SocketPath(dir)), daemon.Outage{})
 	snap, err := b.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +237,7 @@ func TestDecideApprovalSendsTheFullHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := rec.body["POST /approvals/a_1"]
-	if !strings.Contains(body, `"approve":true`) || !strings.Contains(body, `"hash":"fullhash"`) {
+	if !strings.Contains(body, `"decision":"approve"`) || !strings.Contains(body, `"hash":"fullhash"`) {
 		t.Fatalf("approve body = %s", body)
 	}
 }
@@ -255,7 +256,7 @@ func TestRejectNeedsAReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := rec.body["POST /approvals/a_1"]
-	if !strings.Contains(body, `"approve":false`) || !strings.Contains(body, `"reason":"too risky"`) {
+	if !strings.Contains(body, `"decision":"reject"`) || !strings.Contains(body, `"reason":"too risky"`) {
 		t.Fatalf("reject body = %s", body)
 	}
 }
@@ -347,7 +348,7 @@ func TestAPIErrorsKeepCodeAndStatus(t *testing.T) {
 
 func TestTransportErrorSaysHowToRecover(t *testing.T) {
 	dir := shortDir(t) // nothing listens here
-	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{Code: "DAEMON_START_FAILED", Message: "no start", Command: "goworker serve", Log: "daemon.log"})
+	b := NewClientBackend(client.New(client.SocketPath(dir)), daemon.Outage{Code: "DAEMON_START_FAILED", Message: "no start", Command: "goworker serve", Log: "daemon.log"})
 	_, err := b.Snapshot(t.Context())
 	var apiErr *apiError
 	if !errors.As(err, &apiErr) || apiErr.Code != "DAEMON_START_FAILED" || apiErr.status != http.StatusServiceUnavailable {
@@ -385,7 +386,7 @@ func TestConfigBackend(t *testing.T) {
 		reply(w, 200, client.Revision{ID: "next", Data: []byte(`{}`)})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
+	b := NewClientBackend(client.New(client.SocketPath(dir)), daemon.Outage{})
 	v, err := b.Config(t.Context())
 	if err != nil || v.Revision != "rev" || string(v.Config) != `{"x":1}` {
 		t.Fatalf("view: %+v %v", v, err)
@@ -405,7 +406,7 @@ func TestConfigBackendWithoutActiveConfigAndErrors(t *testing.T) {
 		reply(w, 409, map[string]string{"code": "AUTHORITY_CONFIRMATION", "message": "authority changed in profile agent"})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
+	b := NewClientBackend(client.New(client.SocketPath(dir)), daemon.Outage{})
 	v, err := b.Config(t.Context())
 	if err != nil || v.Revision != "" || v.Config != nil {
 		t.Fatalf("view: %+v %v", v, err)
@@ -423,7 +424,7 @@ func TestConfigBackendWithoutPublishedRevision(t *testing.T) {
 		reply(w, 404, map[string]string{"code": "NOT_FOUND", "message": "not found"})
 	})
 	dir := stubDaemon(t, mux)
-	b := NewClientBackend(client.New(client.SocketPath(dir)), Outage{})
+	b := NewClientBackend(client.New(client.SocketPath(dir)), daemon.Outage{})
 	v, err := b.Config(t.Context())
 	if err != nil || v.Revision != "" || v.Config != nil {
 		t.Fatalf("view: %+v %v", v, err)
@@ -436,7 +437,7 @@ func TestRequestChangesValidationAndHappyPath(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, Outage{})
+	b := NewClientBackend(daemonClient, daemon.Outage{})
 
 	for name, tc := range map[string]struct {
 		hash     string
@@ -524,7 +525,7 @@ func TestRecoveryRecoverAndResumeForce(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, Outage{})
+	b := NewClientBackend(daemonClient, daemon.Outage{})
 
 	info, err := b.Recovery(t.Context(), "t_1")
 	if err != nil {
@@ -653,7 +654,7 @@ func TestUsageMappingIncludingNulls(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, Outage{})
+	b := NewClientBackend(daemonClient, daemon.Outage{})
 
 	report, err := b.Usage(t.Context(), 14)
 	if err != nil {
@@ -709,7 +710,7 @@ func TestProvidersRouteMapsQuotaState(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	h := newTestHandler(t, NewClientBackend(daemonClient, Outage{}))
+	h := newTestHandler(t, NewClientBackend(daemonClient, daemon.Outage{}))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/providers", http.NoBody))
 	if w.Code != http.StatusOK {
@@ -756,7 +757,7 @@ func TestTaskDetailCarriesStepsAndResumeAt(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, Outage{})
+	b := NewClientBackend(daemonClient, daemon.Outage{})
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()
@@ -790,7 +791,7 @@ func TestTaskEventsAndInboxRoutes(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	h := newTestHandler(t, NewClientBackend(daemonClient, Outage{}))
+	h := newTestHandler(t, NewClientBackend(daemonClient, daemon.Outage{}))
 	tests := []struct {
 		name, path, want string
 	}{
@@ -816,12 +817,12 @@ func TestSnapshotKeepsTheDaemonsSupersededFlags(t *testing.T) {
 			{ID: "t_2", Seq: 2, Status: client.TaskQueued, Workflow: "w", Project: "p"},
 		}})
 	})
-	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, []client.Approval{}) })
+	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, client.ApprovalList{}) })
 	mux.HandleFunc("GET /hub", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, client.HubStatus{}) })
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	snap, err := NewClientBackend(daemonClient, Outage{}).Snapshot(t.Context())
+	snap, err := NewClientBackend(daemonClient, daemon.Outage{}).Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -840,7 +841,7 @@ func TestOlderTasksAsksTheDaemonForTheNextPage(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	page, err := NewClientBackend(daemonClient, Outage{}).OlderTasks(t.Context(), "t_9")
+	page, err := NewClientBackend(daemonClient, daemon.Outage{}).OlderTasks(t.Context(), "t_9")
 	if err != nil {
 		t.Fatal(err)
 	}

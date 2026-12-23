@@ -44,7 +44,7 @@ func (b *ClientBackend) Triggers(ctx context.Context) ([]triggerView, error) {
 	if err != nil {
 		return nil, b.mapError(err)
 	}
-	return viewTriggers(list), nil
+	return viewTriggers(list.Triggers), nil
 }
 
 func (b *ClientBackend) SetTriggerPaused(ctx context.Context, id string, paused bool) error {

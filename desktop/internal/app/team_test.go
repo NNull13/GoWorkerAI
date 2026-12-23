@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
@@ -57,7 +58,7 @@ func TestTeamBackendMappingMatchesCLI(t *testing.T) {
 	dir := stubDaemon(t, mux)
 	daemonClient := client.New(client.SocketPath(dir))
 	t.Cleanup(daemonClient.CloseIdleConnections)
-	b := NewClientBackend(daemonClient, Outage{})
+	b := NewClientBackend(daemonClient, daemon.Outage{})
 
 	h := newTestHandler(t, b)
 	w := httptest.NewRecorder()

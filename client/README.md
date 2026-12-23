@@ -2,7 +2,7 @@
 
 Import `github.com/NNull13/GoWorkerAI/v2/client` to call a running GoWorkerAI daemon from Go. Create
 a client with the daemon's Unix socket path, typically `STATE_DIR/hub.sock`,
-and reuse it across requests. `client.DefaultStateDir` returns the default state directory (`GOWORKER_STATE_DIR`, else `goworker` in the user config directory) and `client.SocketPath` maps a state directory to its socket. Requests that change state send the operator token from `client.OperatorTokenPath`, the `operator.token` file next to the socket, which the client reads on each such request; without that file the daemon refuses them with `OPERATOR_TOKEN_REQUIRED`. `client.NewWithTokenFile` uses another token file, such as one that `CreateToken` returned for an agent, and `WhoAmI` says what the token allows. The client is safe for concurrent use and uses
+and reuse it across requests. `client.DefaultStateDir` returns the default state directory (`GOWORKER_STATE_DIR`, else `goworker` in the user config directory) and `client.SocketPath` maps a state directory to its socket. Every request sends the operator token from `client.OperatorTokenPath`, the `operator.token` file next to the socket, which the client reads each time; without that file the daemon refuses the request with `OPERATOR_TOKEN_REQUIRED`. `client.NewWithTokenFile` uses another token file, such as one that `CreateToken` returned for an agent, and `WhoAmI` says what the token allows. The client is safe for concurrent use and uses
 only the Go standard library.
 
 ```go
@@ -40,4 +40,4 @@ earlier context deadlines.
 pass its `Next` cursor to the next call. `EventsOptions` controls the task filter,
 page size, and long-poll wait. The timeout for this call allows up to five seconds
 beyond the requested server wait, which is capped at 60 seconds. `Hub` returns the
-current pause, active task, queue size, and configuration revision.
+current pause, active tasks, queue size, and configuration revision.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
@@ -60,7 +61,7 @@ func TestApprovalReadsTheReviewedDiffFromTheDaemon(t *testing.T) {
 				reply(w, http.StatusOK, client.Task{ID: r.PathValue("id"), Inputs: json.RawMessage(`{}`)})
 			})
 			mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, _ *http.Request) {
-				reply(w, http.StatusOK, []client.Event{})
+				reply(w, http.StatusOK, client.EventList{})
 			})
 			mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
 				reply(w, http.StatusOK, client.Revision{ID: "rev1", Data: []byte(`{}`)})
@@ -147,7 +148,7 @@ func newBackendOver(t *testing.T, mux *http.ServeMux) *ClientBackend {
 	t.Helper()
 	api := client.New(client.SocketPath(stubDaemon(t, mux)))
 	t.Cleanup(api.CloseIdleConnections)
-	return NewClientBackend(api, Outage{})
+	return NewClientBackend(api, daemon.Outage{})
 }
 
 func TestFailedStep(t *testing.T) {

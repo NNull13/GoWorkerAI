@@ -298,7 +298,7 @@ func opTaskList(ctx context.Context, c *client.Client, raw json.RawMessage) (any
 			Step: t.Step, Reason: truncateText(t.Reason, operatorReasonLimit),
 		})
 	}
-	return out, nil
+	return map[string]any{"tasks": out}, nil
 }
 
 func opTaskReport(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
@@ -341,10 +341,11 @@ func opTaskStatus(ctx context.Context, c *client.Client, raw json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
-	events, err := c.TaskEvents(ctx, id)
+	list, err := c.TaskEvents(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	events := list.Events
 	if len(events) > operatorEventsInTask {
 		events = events[len(events)-operatorEventsInTask:]
 	}
@@ -428,7 +429,7 @@ func opApprovalShow(ctx context.Context, c *client.Client, raw json.RawMessage) 
 	}
 	return map[string]any{
 		"id": ap.ID, "task_id": ap.TaskID, "step": ap.Step, "hash": ap.Hash, "state": ap.State,
-		"expires": ap.Expires, "revisions": ap.Revisions, "max_revisions": ap.MaxRevisions,
+		"expires_at": ap.ExpiresAt, "revisions": ap.Revisions, "max_revisions": ap.MaxRevisions,
 		"feedback": ap.Feedback, "evidence": ev,
 	}, nil
 }
@@ -463,11 +464,11 @@ func opRequestChanges(ctx context.Context, c *client.Client, raw json.RawMessage
 		if err != nil {
 			return nil, err
 		}
-		i := slices.IndexFunc(pending, func(p client.Approval) bool { return p.TaskID == a.Task })
+		i := slices.IndexFunc(pending.Approvals, func(p client.Approval) bool { return p.TaskID == a.Task })
 		if i < 0 {
 			return nil, fmt.Errorf("task %s has no pending approval", a.Task)
 		}
-		a.ID, a.Hash = pending[i].ID, pending[i].Hash
+		a.ID, a.Hash = pending.Approvals[i].ID, pending.Approvals[i].Hash
 	}
 	return c.Decide(ctx, a.ID, client.DecisionRequest{Decision: client.DecisionRequestChanges, Hash: a.Hash, Feedback: a.Feedback})
 }

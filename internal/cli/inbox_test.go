@@ -51,7 +51,7 @@ func startDecisionDaemon(t *testing.T, inbox client.Inbox) (*client.Client, *dec
 		Subject: json.RawMessage(`{"evidence":[{"step":"implement"}]}`)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode([]client.Approval{approval})
+		_ = json.NewEncoder(w).Encode(client.ApprovalList{Approvals: []client.Approval{approval}})
 	})
 	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != approval.ID {
@@ -103,13 +103,13 @@ func TestDecideByTaskOrApproval(t *testing.T) {
 		wantExit int
 		want     map[string]any // subset of the posted decision; nil means none is posted
 	}{
-		{"approve by task with full hash", []string{"approve", "t_0001", "--hash", testHash}, 0, map[string]any{"id": "ap_0001", "approve": true, "hash": testHash}},
-		{"approve by approval with prefix", []string{"approve", "ap_0001", "--hash", testHash[:12]}, 0, map[string]any{"id": "ap_0001", "approve": true, "hash": testHash}},
+		{"approve by task with full hash", []string{"approve", "t_0001", "--hash", testHash}, 0, map[string]any{"id": "ap_0001", "decision": "approve", "hash": testHash}},
+		{"approve by approval with prefix", []string{"approve", "ap_0001", "--hash", testHash[:12]}, 0, map[string]any{"id": "ap_0001", "decision": "approve", "hash": testHash}},
 		{"approve with a prefix that is too short", []string{"approve", "t_0001", "--hash", testHash[:11]}, 2, nil},
 		{"approve with a stale hash", []string{"approve", "t_0001", "--hash", "ffffffffffffffff"}, 4, nil},
 		{"approve without hash and without a terminal", []string{"approve", "t_0001"}, 2, nil},
 		{"approve a task without an approval", []string{"approve", "t_0002", "--hash", testHash}, 3, nil},
-		{"reject by task", []string{"reject", "t_0001", "--reason", "no"}, 0, map[string]any{"id": "ap_0001", "approve": false, "hash": testHash, "reason": "no"}},
+		{"reject by task", []string{"reject", "t_0001", "--reason", "no"}, 0, map[string]any{"id": "ap_0001", "decision": "reject", "hash": testHash, "reason": "no"}},
 		{"reject needs a reason", []string{"reject", "t_0001"}, 2, nil},
 		{"reject with a stale hash", []string{"reject", "t_0001", "--reason", "no", "--hash", "ffffffffffffffff"}, 4, nil},
 		{"request changes by task", []string{"request-changes", "t_0001", "--feedback", "rename it"}, 0, map[string]any{"id": "ap_0001", "decision": "request_changes", "hash": testHash, "feedback": "rename it"}},

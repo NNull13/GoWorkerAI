@@ -18,7 +18,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
-const agentUsage = "usage: goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--base TASK]|task status <id>|note <text|->|mcp|skill|team"
+// Usage is the usage line of the agent command.
+const Usage = "usage: goworker agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--base TASK]|task status <id>|note <text|->|mcp|skill|team"
 
 // Client talks to the daemon's agent HTTP endpoints over a Unix socket.
 type Client struct {
@@ -122,10 +123,10 @@ func printJSON(value any) error { return json.NewEncoder(os.Stdout).Encode(value
 // Run executes the goworker agent subcommand.
 func Run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usage(agentUsage)
+		return usage(Usage)
 	}
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		_, err := fmt.Fprintln(os.Stdout, agentUsage)
+		_, err := fmt.Fprintln(os.Stdout, Usage)
 		return err
 	}
 	if args[0] == "skill" {
@@ -192,7 +193,7 @@ func Run(ctx context.Context, args []string) error {
 		}
 		return serveAgentMCP(ctx, ac, os.Stdin, os.Stdout)
 	default:
-		return usage(agentUsage)
+		return usage(Usage)
 	}
 }
 

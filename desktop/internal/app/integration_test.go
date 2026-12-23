@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
@@ -88,7 +89,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	backend := NewClientBackend(daemonClient, Outage{})
+	backend := NewClientBackend(daemonClient, daemon.Outage{})
 	// A fresh daemon with no published config must still serve a clean empty snapshot.
 	if emptySnap, err := backend.Snapshot(ctx); err != nil || emptySnap.Hub.Revision != nil || len(emptySnap.Workflows) != 0 {
 		t.Fatalf("fresh unconfigured snapshot = %+v, %v", emptySnap, err)
@@ -166,7 +167,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 		t.Fatalf("missing transcript events: %v", seen)
 	}
 	call("GET", "/snapshot.json", "", &snap)
-	if len(snap.Approvals) != 1 || snap.Hub.ActiveTask == nil || *snap.Hub.ActiveTask != submitted.ID {
+	if len(snap.Approvals) != 1 || len(snap.Hub.ActiveTasks) != 0 {
 		t.Fatalf("awaiting approval: %+v", snap)
 	}
 	pending := snap.Approvals[0]

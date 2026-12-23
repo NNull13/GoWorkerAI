@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
@@ -18,11 +19,11 @@ func triggerDaemon(t *testing.T) (*ClientBackend, *recorder) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /triggers", func(w http.ResponseWriter, r *http.Request) {
 		rec.add(r, "")
-		reply(w, http.StatusOK, []client.Trigger{
+		reply(w, http.StatusOK, client.TriggerList{Triggers: []client.Trigger{
 			{ID: "nightly", Source: "schedule", Project: "repo", Workflow: "fix", Failures: 1, LastError: "boom",
 				Events: []client.Event{{Seq: 4, Kind: "trigger_admitted"}}},
 			{ID: "deploy", Source: "fire", Project: "repo", Workflow: "ship", Paused: true},
-		})
+		}})
 	})
 	for _, action := range []string{"pause", "resume"} {
 		mux.HandleFunc("POST /triggers/{id}/"+action, func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +47,7 @@ func triggerDaemon(t *testing.T) (*ClientBackend, *recorder) {
 	dir := stubDaemon(t, mux)
 	api := client.New(client.SocketPath(dir))
 	t.Cleanup(api.CloseIdleConnections)
-	return NewClientBackend(api, Outage{}), rec
+	return NewClientBackend(api, daemon.Outage{}), rec
 }
 
 func TestTriggersBackend(t *testing.T) {

@@ -49,8 +49,8 @@ type operatorRoute struct {
 
 // operatorRoutes lists every operator route. It is the only place that says
 // what a scoped token may do: it may read everything, and a route that needs
-// client.ScopeAll is for a person. A handler narrows
-// client.ScopeOperate further where the table says so.
+// client.ScopeAll is for a person. A handler narrows client.ScopeOperate
+// further where the table says so.
 func (s *server) operatorRoutes() []operatorRoute {
 	const (
 		operate = client.ScopeOperate
@@ -72,7 +72,8 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"GET /tasks/{id}/events", operate, func(w http.ResponseWriter, r *http.Request) {
 			id := r.PathValue("id")
 			value, err := s.reader.Events(r.Context(), id)
-			respond(w, wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) }), err)
+			events := wireList(value, func(event tasks.Event) client.Event { return wireEvent(event, &id) })
+			respond(w, client.EventList{Events: events}, err)
 		}},
 		{"GET /tasks/{id}/diff", operate, s.handleTaskDiff},
 		{"GET /tasks/{id}/logs", operate, s.handleTaskLogs},
@@ -88,7 +89,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /tasks/{id}/recovery/{action}", person, s.handleRecoverAction},
 		{"GET /approvals", operate, func(w http.ResponseWriter, r *http.Request) {
 			value, err := s.reader.Approvals(r.Context())
-			respond(w, wireList(value, wireApproval), err)
+			respond(w, client.ApprovalList{Approvals: wireList(value, wireApproval)}, err)
 		}},
 		{"GET /approvals/{id}", operate, func(w http.ResponseWriter, r *http.Request) {
 			value, err := s.reader.Approval(r.Context(), r.PathValue("id"))
@@ -164,55 +165,34 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	respond(w, result, err)
 }
 
-// decideRequest is the body of POST /approvals/{id}. Older callers send only
-// approve; newer ones send decision, and may send both if they agree.
-type decideRequest struct {
-	Approve  *bool  `json:"approve"`
-	Decision string `json:"decision"`
-	Hash     string `json:"hash"`
-	Reason   string `json:"reason"`
-	Feedback string `json:"feedback"`
-}
-
-// decision resolves the request into one decision. With neither field the
-// request rejects, as it always has.
-func (r decideRequest) decision() (tasks.Decision, error) {
+// decisionOf returns the decision that req asks for. A request that names none
+// is an error, never a rejection.
+func decisionOf(req client.DecisionRequest) (tasks.Decision, error) {
 	var decision tasks.Decision
-	switch client.Decision(r.Decision) {
-	case "":
-		decision = tasks.Reject
-		if r.Approve != nil && *r.Approve {
-			decision = tasks.Approve
-		}
-		if r.Feedback != "" {
-			return "", errors.New("feedback is only valid with request_changes")
-		}
-		return decision, nil
+	switch req.Decision {
 	case client.DecisionApprove:
 		decision = tasks.Approve
 	case client.DecisionReject:
 		decision = tasks.Reject
 	case client.DecisionRequestChanges:
 		decision = tasks.RequestChanges
+	case "":
+		return "", errors.New("decision is required: approve, reject or request_changes")
 	default:
-		return "", fmt.Errorf("unknown decision %q", r.Decision)
+		return "", fmt.Errorf("unknown decision %q", req.Decision)
 	}
-	// approve: true means approve and approve: false means reject, as before decision existed.
-	if r.Approve != nil && (*r.Approve && decision != tasks.Approve || !*r.Approve && decision != tasks.Reject) {
-		return "", errors.New("approve and decision disagree")
-	}
-	if r.Feedback != "" && decision != tasks.RequestChanges {
+	if req.Feedback != "" && decision != tasks.RequestChanges {
 		return "", errors.New("feedback is only valid with request_changes")
 	}
 	return decision, nil
 }
 
 func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
-	var req decideRequest
+	var req client.DecisionRequest
 	if !decode(w, r, &req, client.MaxDecideApprovalBytes) {
 		return
 	}
-	decision, err := req.decision()
+	decision, err := decisionOf(req)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
 		return

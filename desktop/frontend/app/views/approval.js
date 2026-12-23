@@ -30,7 +30,7 @@ function renderApproval(approval, task) {
   const subjectDetails = element("details", "subject-details");
   const subjectFields = element("dl", "subject-fields");
   const expiry = element("span");
-  expiry.append(timestamp(approval.expires));
+  expiry.append(timestamp(approval.expires_at));
   appendField(subjectFields, t("approvals.id"), approval.id, "mono");
   appendField(subjectFields, t("approvals.expires"), expiry);
   appendField(subjectFields, t("approvals.hash"), approval.hash, "mono");
@@ -63,7 +63,7 @@ function buildDecisionPanel(panel, approval, task) {
   checks.id = "decision-checks";
   head.append(checks);
   const meta = element("span", "decision-meta");
-  meta.append(t("approvals.expires"), " ", timestamp(approval.expires));
+  meta.append(t("approvals.expires"), " ", timestamp(approval.expires_at));
   if (approval.max_revisions > 0) {
     meta.append(" · ", t("approvals.revisions_used", { used: formatNumber(approval.revisions ?? 0), max: formatNumber(approval.max_revisions) }));
   }

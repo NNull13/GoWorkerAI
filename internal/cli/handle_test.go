@@ -116,17 +116,17 @@ func TestRunHandleThenListHidesAndAllIncludes(t *testing.T) {
 	defer func() { _ = srv.Close() }()
 	c := client.New(socket)
 	ids := func(args ...string) []string {
-		var list []client.Task
+		var page client.TaskPage
 		out := captureStdout(t, func() {
 			if err := Run(t.Context(), Deps{}, c, args, ""); err != nil {
 				t.Fatalf("%v: %v", args, err)
 			}
 		})
-		if err := json.Unmarshal([]byte(out), &list); err != nil {
+		if err := json.Unmarshal([]byte(out), &page); err != nil {
 			t.Fatalf("%v output %q: %v", args, out, err)
 		}
 		var got []string
-		for _, task := range list {
+		for _, task := range page.Tasks {
 			got = append(got, task.ID)
 		}
 		return got
@@ -225,12 +225,12 @@ func TestListFindsTheTaskOfACommit(t *testing.T) {
 		{"with another flag", []string{"--commit", branch, "--all"}, 2, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			list, err := listTasks(t.Context(), client.New(socket), tt.args)
+			page, err := listTasks(t.Context(), client.New(socket), tt.args)
 			if got := exitCode(err); got != tt.wantExit {
 				t.Fatalf("exit = %d (%v), want %d", got, err, tt.wantExit)
 			}
-			if tt.want != "" && (len(list) != 1 || list[0].ID != tt.want) {
-				t.Errorf("tasks = %+v, want only %s", list, tt.want)
+			if tt.want != "" && (len(page.Tasks) != 1 || page.Tasks[0].ID != tt.want) {
+				t.Errorf("tasks = %+v, want only %s", page.Tasks, tt.want)
 			}
 		})
 	}

@@ -841,18 +841,17 @@ assert.deepEqual([slots.tasks.length, slots.used, slots.max], [0, 0, 2]);
 slots = logic.activeSlots({active_tasks: ["t_1", "t_9"], max_slots: 1}, slotTasks);
 assert.deepEqual([slots.tasks.length, slots.used, slots.max], [1, 2, 2]);
 // Older daemon: derive from the task list with capacity 1.
-for (const hub of [{active_task: "t_2"}, {active_tasks: null, max_slots: 5}]) {
+for (const hub of [{}, {active_tasks: null, max_slots: 5}]) {
   slots = logic.activeSlots(hub, slotTasks);
   assert.deepEqual(slots.tasks.map((task) => task.id), ["t_1", "t_3", "t_4"]);
   assert.deepEqual([slots.used, slots.max], [3, 1]);
 }
 assert.deepEqual(logic.activeSlots(undefined, undefined), {tasks: [], used: 0, max: 1});
 slots = logic.activeSlots({active_tasks: ["t_4"], max_slots: 2}, slotTasks);
-assert.equal(logic.chooseTask(slotTasks, "t_5", {active_task: "t_4"}, slots).id, "t_5");
-assert.equal(logic.chooseTask(slotTasks, "gone", {active_task: "t_2"}, slots).id, "t_4");
-assert.equal(logic.chooseTask(slotTasks, null, {active_task: "t_2"}, {tasks: []}).id, "t_2");
-assert.equal(logic.chooseTask(slotTasks, null, {}, {tasks: []}).id, "t_1");
-assert.equal(logic.chooseTask([], null, {}, {tasks: []}), undefined);
+assert.equal(logic.chooseTask(slotTasks, "t_5", slots).id, "t_5");
+assert.equal(logic.chooseTask(slotTasks, "gone", slots).id, "t_4");
+assert.equal(logic.chooseTask(slotTasks, null, {tasks: []}).id, "t_1");
+assert.equal(logic.chooseTask([], null, {tasks: []}), undefined);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {
@@ -1015,8 +1014,8 @@ assert.deepEqual(wide.lanes[0].bars.map((b) => [b.start === wide.start, b.clippe
 
 // Usage windows: today is the UTC day, fresh excludes cached, unknown cost stays unknown.
 const report = {totals: [
-  {day: "2026-12-21", attempts: 2, unknown_cost_attempts: 0, tokens_in: 1000, cached: 400, tokens_out: 100, cost_micro_usd: 2500000},
-  {day: "2026-12-20", attempts: 1, unknown_cost_attempts: 1, tokens_in: 500, cached: 0, tokens_out: 50, cost_micro_usd: 0},
+  {day: "2026-12-21", attempts: 2, unknown_cost_attempts: 0, tokens_in: 1000, tokens_cached: 400, tokens_out: 100, cost_micro_usd: 2500000},
+  {day: "2026-12-20", attempts: 1, unknown_cost_attempts: 1, tokens_in: 500, tokens_cached: 0, tokens_out: 50, cost_micro_usd: 0},
 ]};
 const usage = logic.usageWindows(report, now);
 assert.deepEqual([usage.today.fresh, usage.today.cached, usage.today.out, usage.today.cost, usage.today.costKnown], [600, 400, 100, 2500000, true]);

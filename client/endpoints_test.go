@@ -36,9 +36,9 @@ func TestEventsUsesRequestSpecificTimeout(t *testing.T) {
 	if err != nil || page.Next != 8 || page.Events == nil || len(page.Events) != 0 {
 		t.Fatalf("events page = %+v, %v", page, err)
 	}
-	c.http.Transport = check("/hub", "", `{"paused":true,"active_task":null,"queued":1,"revision":"rev"}`, 12*time.Second)
+	c.http.Transport = check("/hub", "", `{"paused":true,"queued":1,"revision":"rev"}`, 12*time.Second)
 	status, err := c.Hub(t.Context())
-	if err != nil || !status.Paused || status.ActiveTask != nil || status.Queued != 1 || status.Revision == nil || *status.Revision != "rev" {
+	if err != nil || !status.Paused || status.Queued != 1 || status.Revision == nil || *status.Revision != "rev" {
 		t.Fatalf("hub status = %+v, %v", status, err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -54,7 +54,7 @@ func TestUsageRequestsAndDecodesUnknownAsNull(t *testing.T) {
 	c := &Client{http: &http.Client{Timeout: time.Second}}
 	c.http.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
 		got = r.URL.RequestURI()
-		body := `{"days":3,"attempts":[{"task_id":"t_0001","attempt":1,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":5,"tokens_in":0,"tokens_out":null,"cached":null,"reasoning":null,"cost_micro_usd":null}],"totals":[]}`
+		body := `{"days":3,"attempts":[{"task_id":"t_0001","attempt":1,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":5,"tokens_in":0,"tokens_out":null,"tokens_cached":null,"tokens_reasoning":null,"cost_micro_usd":null}],"totals":[]}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	report, err := c.Usage(t.Context(), 3)

@@ -122,7 +122,7 @@ my-case/
 
 ```yaml
 name: my-case
-workflow: issue              # workflow input that receives task.md
+input: issue                 # workflow input that receives task.md
 check: go test ./...         # project check, visible to the agents
 hidden_check: go test ./...  # scores the result; defaults to check
 timeout: 10m                 # of the whole run and of each check

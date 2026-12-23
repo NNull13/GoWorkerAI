@@ -10,7 +10,7 @@ import (
 
 func (s *server) handleTriggers(w http.ResponseWriter, r *http.Request) {
 	items, err := s.hub.Triggers(r.Context())
-	respond(w, wireList(items, func(item hub.TriggerStatus) client.Trigger {
+	respond(w, client.TriggerList{Triggers: wireList(items, func(item hub.TriggerStatus) client.Trigger {
 		state := item.State
 		return client.Trigger{
 			ID: state.ID, Source: item.Source, Project: item.Project, Workflow: item.Workflow,
@@ -18,7 +18,7 @@ func (s *server) handleTriggers(w http.ResponseWriter, r *http.Request) {
 			NextPollAt: state.NextPollAt, LastPolledAt: state.LastPolledAt, LastError: state.LastError,
 			Events: wireList(item.Events, func(event tasks.Event) client.Event { return wireEvent(event, nil) }),
 		}
-	}), err)
+	})}, err)
 }
 
 func (s *server) handleTriggerFire(w http.ResponseWriter, r *http.Request) {

@@ -157,7 +157,7 @@ func TestHubStatusJSONShape(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	if string(raw["active_tasks"]) != "[]" || string(raw["active_task"]) != "null" || string(raw["max_slots"]) != "1" {
+	if string(raw["active_tasks"]) != "[]" || string(raw["max_slots"]) != "1" {
 		t.Fatalf("idle hub JSON = %s", rec.Body.String())
 	}
 }
@@ -166,7 +166,7 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 	db := openFeedStore(t)
 	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
 	empty := getFeedJSON[client.HubStatus](t, handler, "/hub")
-	if empty.Paused || empty.ActiveTask != nil || empty.Queued != 0 || empty.Revision != nil ||
+	if empty.Paused || empty.Queued != 0 || empty.Revision != nil ||
 		empty.ActiveTasks == nil || len(empty.ActiveTasks) != 0 || empty.MaxSlots != 1 {
 		t.Fatalf("initial hub = %+v", empty)
 	}
@@ -189,8 +189,7 @@ func TestHubStatusAcrossInterruptionAndResume(t *testing.T) {
 		status := getFeedJSON[client.HubStatus](t, handler, "/hub")
 		if status.Paused != paused || status.Queued != 1 || status.Revision == nil || *status.Revision != revision.ID ||
 			status.MaxSlots != 1 || status.ActiveTasks == nil ||
-			(activeID == "" && status.ActiveTask != nil) ||
-			(activeID != "" && (status.ActiveTask == nil || *status.ActiveTask != activeID)) {
+			strings.Join(status.ActiveTasks, " ") != activeID {
 			t.Fatalf("hub while paused=%v active=%q: %+v", paused, activeID, status)
 		}
 	}

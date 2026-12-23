@@ -12,7 +12,11 @@ Go programs can use the [typed socket client](../client/README.md). The CLI uses
   - A path or method that matches no endpoint gets the router's plain `404` or `405` before any token check.
 
   The CLI, the desktop app, `goworker mcp`, and the [Go client](../client/README.md) read the file on each request. The CLI and `goworker mcp` read the file named by `GOWORKER_OPERATOR_TOKEN_FILE` instead when it is set. Agent routes under `/agent/v1/` use per-attempt agent tokens instead. See [Security](SECURITY.md) for what this protects against.
-- **Encoding:** JSON request and response bodies on the endpoints below. Unknown request fields are rejected.
+- **Encoding:** JSON request and response bodies on the endpoints below. Unknown request fields are rejected. A list is always in a named field of an object, such as `{"approvals":[...]}`.
+
+## Stability
+
+Within v2, endpoints, fields, error codes, and CLI exit codes are only added, never removed, renamed, or given another meaning. The same holds for the JSON that the CLI prints. Ignore the fields, event kinds, and values that you do not know: new ones can appear in any release. Tables and other text for people can change at any time, and so can the text of `message` and `reason`.
 
 ## Errors
 
@@ -66,7 +70,7 @@ To keep the list small, a listed task's `inputs` holds only what a list shows, e
 
 ```text
 Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, base_task?, children?, integration?, handled, handled_at?, handled_note?, superseded?}
-Approval  {id, task_id, attempt_id, step, hash, subject, state, expires, revisions?, max_revisions?, feedback?}
+Approval  {id, task_id, attempt_id, step, hash, subject, state, expires_at, revisions?, max_revisions?, feedback?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
 ```
@@ -111,54 +115,54 @@ An event without `actor` is the daemon moving its own work along, or was recorde
 
 In the **Token** column, `Required` is the operator token and `operate` also accepts a [scoped token](SECURITY.md#scoped-tokens).
 
-| Method and path | Purpose | Token | Status |
-| --- | --- | --- | --- |
-| `GET /config` | Active revision. 404 when none. | `operate` | Implemented |
-| `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required | Implemented |
-| `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | `operate` | Implemented |
-| `GET /hub` | Read the hub's dispatch state and active revision. | `operate` | Implemented |
-| `GET /whoami` | The `{actor, scope, expires_at?}` of the token the request carries; `scope` is `all` or `operate`. | Any | Implemented |
-| `GET /tokens` | Every scoped token as `{name, scope, state, created_at, expires_at, revoked_at?}`; `state` is `active`, `expired`, or `revoked`. | `operate` | Implemented |
-| `POST /tokens` | Create a scoped token with `{name, expires_in?}`, a Go duration (default `720h`). Returns it with `path`, the file that holds the secret. A name already used returns `CONFLICT`. Body limit 4 KiB. | Required | Implemented |
-| `POST /tokens/{name}/revoke` | Revoke a scoped token and delete its file. Repeating it succeeds. | Required | Implemented |
-| `GET /triggers` | Active trigger state and recent audit events. | `operate` | Implemented |
-| `POST /triggers/{id}/fire` | Admit a manual event with `{request_id, data?}`. Body limit 128 KiB. | `operate` | Implemented |
-| `POST /triggers/{id}/pause` | Pause a trigger. | Required | Implemented |
-| `POST /triggers/{id}/resume` | Resume a trigger. | Required | Implemented |
-| `GET /tasks` | Every unfinished task and a page of the newest finished ones, in `seq` order, as `{tasks, next?}` with clipped `inputs`. See [Task list](#task-list). Query `limit`, `before`. | `operate` | Implemented |
-| `POST /tasks` | Submit `{workflow, project, inputs?, key?, base_task?}`. Omitted inputs default to an empty object. `base_task` is the ID of the task to [build on](CONFIGURATION.md#building-on-another-task); one that cannot be built on returns `INPUT_INVALID` with the reason. Replies after commit. Body limit 128 KiB. | `operate` | Implemented |
-| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded the tasks it launched in `children`, and `integration` when it left work to deliver. | `operate` | Implemented |
-| `GET /tasks/{id}/events` | Events of one task, in order. | `operate` | Implemented |
-| `GET /tasks/{id}/diff` | The latest diff a step of the task stored, or with `?snapshot=DIGEST` the one an approval or step names. See [Stored diffs](#stored-diffs). Query `snapshot`. | `operate` | Implemented |
-| `GET /tasks/{id}/logs` | The logs of a task, or with `?step=ID` the end of one. See [Task logs](#task-logs). Query `step`, `round`, `repair`, `tail`. | `operate` | Implemented |
-| `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | `operate` | Implemented |
-| `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). A scoped token can only cancel a task it submitted, without `tree`. | `operate` | Implemented |
-| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. | `operate` | Implemented |
-| `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required | Implemented |
-| `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | `operate` | Implemented |
-| `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | `operate` | Implemented |
-| `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required | Implemented |
-| `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, and interrupted tasks that hold their project even if handled, then succeeded tasks whose last delivery failed, then `paused` tasks (those without `resume_at` first, then by `resume_at`), then coordinators that used every wake. A paused autonomy comes before all of them as an item of kind `autonomy_paused` with no task, the pause reason as `reason`, and the action `goworker autonomy resume`. A task paused on a spent budget is listed with the paused tasks as kind `budget`, with `resume_at` and no `reason`. Each item has `kind` (`approval`, `failure`, `delivery`, `paused`, `budget`, `coordinator`, `autonomy_paused`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. A failure item that holds its project names it in `holds`, with the `goworker recover show`, `retry`, `keep` and `discard` actions. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`, and `verdict`, `findings`, and `risk` as on an approval; an approval whose change the rails block has the `reason` `rail_blocked` and the action `goworker approve TASK --reason "..."`; a paused item's `reason` is the pause reason and its `next_actions` are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit, which also adds `resume_at`. | `operate` | Implemented |
-| `GET /approvals` | Pending approvals. Each has `verdict` and `findings` when one of its reviewed steps returned a typed handoff with a string `verdict` field: the last such handoff's verdict and its `findings` field, or `summary` when `findings` is empty, cut at 2 KiB. Each has `risk` when the risk gate assessed it: `policy`, `outcome` (`human`, or the automatic decision the hub could not complete), `blocked` when a rail blocks the change, `reasons`, the facts and rules that need a person, and `codes`, one stable code per reason in the same order: `rail_blocked`, `rails_require`, `judge_needs_human`, `judge_verdict`, `policy_always`, `elevated_risk`, `check_not_passed`, `unconfined`, or `autonomy_paused`. | `operate` | Implemented |
-| `GET /approvals/{id}` | One approval with its subject, and `verdict` and `findings` as in `GET /approvals`. | `operate` | Implemented |
-| `POST /approvals/{id}` | Decide `{approve, hash, reason?}` or `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. A body that sets both `approve` and `decision` must agree (`approve: true` with `approve`, `approve: false` with `reject`) or fails with `INVALID_REQUEST`. A body with neither rejects, as before. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. A scoped token can only request changes. | `operate` | Implemented |
-| `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | `operate` | Implemented |
-| `GET /team` | Team roster sorted by name with profile, adapter, model, models, model strategy, model state, access, network, tools, MCP server names (never env or args), skills, 7-day usage of that member (`null` when unknown), and load: `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order; a task that may run on any member of its role is listed under each of them). | `operate` | Implemented |
-| `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | `operate` | Implemented |
-| `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | `operate` | Implemented |
-| `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required | Implemented |
-| `POST /pause` | Stop dispatching new work until resume; optional `?reason=` (at most 200 bytes). Answers `{"paused":true}`. See [Pause and cancel mission](#pause-and-cancel-mission). | Required | Implemented |
-| `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Required | Implemented |
-| `POST /autonomy/pause` | Stop automatic approvals, coordinator wakes, and trigger admissions; optional `?reason=` (at most 200 bytes). Answers `{"paused":true}`. See [Autonomy pause](CONFIGURATION.md#autonomy-pause). | Required | Implemented |
-| `POST /autonomy/resume` | Allow them again. Answers `{"paused":false}`. | Required | Implemented |
-| `GET /agent/v1/help` | Agent profile, granted tools summary, and available commands. Requires `Authorization: Bearer`. | Agent token | Implemented |
-| `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Agent token | Implemented |
-| `GET /agent/v1/tools/{name}` | Tool description and input schema (404 if not granted). | Agent token | Implemented |
-| `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. | Agent token | Implemented |
-| `POST /agent/v1/tasks` | Submit `{workflow, inputs?, base_task?}` as a child task in the same project. `base_task` must be a task of the same mission. The calling profile needs the `task.submit` grant with the workflow listed in its definition (`TOOL_DENIED` otherwise). Replies `{id, workflow, project, status, step, source: agent/<task_id>, parent_id, deduplicated?}`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Agent token | Implemented |
-| `GET /agent/v1/tasks/{id}` | Status of the calling task or the children it launched (404 otherwise). | Agent token | Implemented |
-| `POST /agent/v1/notes` | Append `{text}` (max 4 KiB) as an `agent_note` event on the calling task. | Agent token | Implemented |
-| `GET /agent/v1/team` | List team members with only `{name, role, description}`. Never exposes profiles, tools, MCP servers, skills, models, or usage. | Agent token | Implemented |
+| Method and path | Purpose | Token |
+| --- | --- | --- |
+| `GET /config` | Active revision. 404 when none. | `operate` |
+| `POST /config` | Publish `{expected, config, confirm?}`. Use `"none"` for the first revision and send a self-contained normalized manifest as the `config` object. Body limit 2 MiB. | Required |
+| `GET /events` | Read the durable audit feed, optionally filtered by task and long-polled. | `operate` |
+| `GET /hub` | Read the hub's dispatch state and active revision. | `operate` |
+| `GET /whoami` | The `{actor, scope, expires_at?}` of the token the request carries; `scope` is `all` or `operate`. | Any |
+| `GET /tokens` | `{tokens}`, every scoped token as `{name, scope, state, created_at, expires_at, revoked_at?}`; `state` is `active`, `expired`, or `revoked`. | `operate` |
+| `POST /tokens` | Create a scoped token with `{name, expires_in?}`, a Go duration (default `720h`). Returns it with `path`, the file that holds the secret. A name already used returns `CONFLICT`. Body limit 4 KiB. | Required |
+| `POST /tokens/{name}/revoke` | Revoke a scoped token and delete its file. Repeating it succeeds. | Required |
+| `GET /triggers` | `{triggers}`, the active ones with their state and recent audit events. See [Triggers](#triggers). | `operate` |
+| `POST /triggers/{id}/fire` | Admit a manual event with `{request_id, data?}`. Body limit 128 KiB. | `operate` |
+| `POST /triggers/{id}/pause` | Pause a trigger. | Required |
+| `POST /triggers/{id}/resume` | Resume a trigger. | Required |
+| `GET /tasks` | Every unfinished task and a page of the newest finished ones, in `seq` order, as `{tasks, next?}` with clipped `inputs`. See [Task list](#task-list). Query `limit`, `before`. | `operate` |
+| `POST /tasks` | Submit `{workflow, project, inputs?, key?, base_task?}`. Omitted inputs default to an empty object. `base_task` is the ID of the task to [build on](CONFIGURATION.md#building-on-another-task); one that cannot be built on returns `INPUT_INVALID` with the reason. Replies after commit. Body limit 128 KiB. | `operate` |
+| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded, the tasks it launched in `children`, and `integration` when it left work to deliver. | `operate` |
+| `GET /tasks/{id}/events` | `{events}`, every event of one task, in order. | `operate` |
+| `GET /tasks/{id}/diff` | The latest diff a step of the task stored, or with `?snapshot=DIGEST` the one an approval or step names. See [Stored diffs](#stored-diffs). Query `snapshot`. | `operate` |
+| `GET /tasks/{id}/logs` | The logs of a task, or with `?step=ID` the end of one. See [Task logs](#task-logs). Query `step`, `round`, `repair`, `tail`. | `operate` |
+| `GET /tasks/{id}/report` | Audit report of the task and the tasks it launched. See [Task report](#task-report). | `operate` |
+| `POST /tasks/{id}/cancel` | Request cancellation. `?tree=true` also cancels every non-terminal task below it (`parent_id`) and answers `{"accepted":true,"cancelled":[...]}` with the IDs it asked to stop, the task first. See [Pause and cancel mission](#pause-and-cancel-mission). A scoped token can only cancel a task it submitted, without `tree`. | `operate` |
+| `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. | `operate` |
+| `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required |
+| `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | `operate` |
+| `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. | `operate` |
+| `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. | Required |
+| `GET /inbox` | What needs the operator: `{items}` with pending approvals first, then open `failed` or `interrupted` tasks that are not handled, and interrupted tasks that hold their project even if handled, then succeeded tasks whose last delivery failed, then `paused` tasks (those without `resume_at` first, then by `resume_at`), then coordinators that used every wake. A paused autonomy comes before all of them as an item of kind `autonomy_paused` with no task, the pause reason as `reason`, and the action `goworker autonomy resume`. A task paused on a spent budget is listed with the paused tasks as kind `budget`, with `resume_at` and no `reason`. Each item has `kind` (`approval`, `failure`, `delivery`, `paused`, `budget`, `coordinator`, `autonomy_paused`), `task_id`, `workflow`, `project`, `summary`, `status`, `reason`, and `next_actions`, the exact `goworker` commands that resolve it. A failure item that holds its project names it in `holds`, with the `goworker recover show`, `retry`, `keep` and `discard` actions. An approval item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions` and `max_revisions`, and `verdict`, `findings`, and `risk` as on an approval; an approval whose change the rails block has the `reason` `rail_blocked` and the action `goworker approve TASK --reason "..."`; a paused item's `reason` is the pause reason and its `next_actions` are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit, which also adds `resume_at`. | `operate` |
+| `GET /approvals` | `{approvals}`, the pending ones. Each has `verdict` and `findings` when one of its reviewed steps returned a typed handoff with a string `verdict` field: the last such handoff's verdict and its `findings` field, or `summary` when `findings` is empty, cut at 2 KiB. Each has `risk` when the risk gate assessed it: `policy`, `outcome` (`human`, or the automatic decision the hub could not complete), `blocked` when a rail blocks the change, `reasons`, the facts and rules that need a person, and `codes`, one stable code per reason in the same order: `rail_blocked`, `rails_require`, `judge_needs_human`, `judge_verdict`, `policy_always`, `elevated_risk`, `check_not_passed`, `unconfined`, or `autonomy_paused`. | `operate` |
+| `GET /approvals/{id}` | One approval with its subject, and `verdict` and `findings` as in `GET /approvals`. | `operate` |
+| `POST /approvals/{id}` | Decide with `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`, and a body without it fails with `INVALID_REQUEST`. Send the full subject hash for every decision, a reason when rejecting, and feedback when requesting changes. `feedback` is only valid with `request_changes`. Body limit 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. A scoped token can only request changes. | `operate` |
+| `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | `operate` |
+| `GET /team` | Team roster sorted by name with profile, adapter, model, models, model strategy, model state, access, network, tools, MCP server names (never env or args), skills, 7-day usage of that member (`null` when unknown), and load: `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order; a task that may run on any member of its role is listed under each of them). | `operate` |
+| `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | `operate` |
+| `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | `operate` |
+| `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required |
+| `POST /pause` | Stop dispatching new work until resume; optional `?reason=` (at most 200 bytes). Answers `{"paused":true}`. See [Pause and cancel mission](#pause-and-cancel-mission). | Required |
+| `POST /resume` | Unpause after reconciliation; `?force=true` overrides unresolved interruptions. | Required |
+| `POST /autonomy/pause` | Stop automatic approvals, coordinator wakes, and trigger admissions; optional `?reason=` (at most 200 bytes). Answers `{"paused":true}`. See [Autonomy pause](CONFIGURATION.md#autonomy-pause). | Required |
+| `POST /autonomy/resume` | Allow them again. Answers `{"paused":false}`. | Required |
+| `GET /agent/v1/help` | Agent profile, granted tools summary, and available commands. Requires `Authorization: Bearer`. | Agent token |
+| `GET /agent/v1/tools?query=` | Granted tools for the calling agent profile. | Agent token |
+| `GET /agent/v1/tools/{name}` | Tool description and input schema (404 if not granted). | Agent token |
+| `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. | Agent token |
+| `POST /agent/v1/tasks` | Submit `{workflow, inputs?, base_task?}` as a child task in the same project. `base_task` must be a task of the same mission. The calling profile needs the `task.submit` grant with the workflow listed in its definition (`TOOL_DENIED` otherwise). Replies `{id, workflow, project, status, step, source: agent/<task_id>, parent_id, deduplicated?}`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Agent token |
+| `GET /agent/v1/tasks/{id}` | Status of the calling task or the children it launched (404 otherwise). | Agent token |
+| `POST /agent/v1/notes` | Append `{text}` (max 4 KiB) as an `agent_note` event on the calling task. | Agent token |
+| `GET /agent/v1/team` | List team members with only `{name, role, description}`. Never exposes profiles, tools, MCP servers, skills, models, or usage. | Agent token |
 
 ### Recovery
 
@@ -231,7 +235,7 @@ Agent event kinds are `agent_message`, `agent_tool_call`, `agent_tool_result`, `
 | `agent_message`, `agent_error` | `text` |
 | `agent_tool_call`, `agent_tool_result` | `tool`, `call_id`, `text` |
 | `agent_file_change` | `path`, `change` |
-| `agent_usage` | `prompt_bytes`, `fix_attempt`, `continuation`, and `usage` with `known`, `tokens_in`, `tokens_out`, `cached`, `reasoning`, and `cost` (`known`, `micro_usd`); `fresh_input_tokens` is present when the cache split is known |
+| `agent_usage` | `prompt_bytes`, `fix_attempt`, `continuation`, and `usage` with `known`, `tokens_in`, `tokens_out`, `tokens_cached`, `tokens_reasoning`, and `cost` (`known`, `micro_usd`); `tokens_fresh`, the input tokens that no cache served, is present when the cache split is known |
 | `agent_session` | `session_id` |
 
 Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated: true` when text or another field is shortened. Consecutive message chunks can share an event. Per attempt the feed keeps the first 500 observations, up to 100 additional tool calls, and up to 50 sampled observations from the rest. One usage event is recorded per agent invocation, including invocations without reported usage. Initial fix and continuation ordinals are zero; prompt bytes count the actual invocation prompt. Events correspond to step usage rows in invocation order within each task attempt and step. For Codex, absent or invalid input is unknown; absent or invalid cache counts leave the split unknown. Newly observed unknown cache counts are stored as null. Historical zero cache counts are ambiguous when the raw log is unavailable. Agent observations do not change task state.
@@ -274,9 +278,9 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 
 ### Task logs
 
-`GET /tasks/{id}/logs` returns `{"logs":[...]}`, the logs the task's steps wrote, in the order they were written (an empty list when the task has none or they were pruned). Each entry is `{step, round, repair?, kind, size, time}`: `step` is the step ID, `round` is 1 for the first run of a step and grows when the step runs again after a usage-limit pause, `repair` is the number of the repair attempt that wrote it and is omitted for the original run, `kind` is `agent`, `check`, `lint` or `deliver`, `size` is in bytes, and `time` is when the log was last written. The log of a check's lint command has the step ID of the check plus `.lint`, and an implicit check has the step ID plus `.check`. The files themselves are named `<step>.log`, `<step>.<round>.log` from the second round, and live in `.fix-<n>/` for a repair; callers never name them.
+`GET /tasks/{id}/logs` returns `{"logs":[...]}`, the logs the task's steps wrote, in the order they were written (an empty list when the task has none or they were pruned). Each entry is `{step, round, repair?, kind, size, at}`: `step` is the step ID, `round` is 1 for the first run of a step and grows when the step runs again after a usage-limit pause, `repair` is the number of the repair attempt that wrote it and is omitted for the original run, `kind` is `agent`, `check`, `lint` or `deliver`, `size` is in bytes, and `at` is when the log was last written. The log of a check's lint command has the step ID of the check plus `.lint`, and an implicit check has the step ID plus `.check`. The files themselves are named `<step>.log`, `<step>.<round>.log` from the second round, and live in `.fix-<n>/` for a repair; callers never name them.
 
-`GET /tasks/{id}/logs?step=ID` returns the end of one log as `{step, round, repair?, kind, size, time, text, truncated}`. `size` is the size of the whole log. Without `round` and `repair` it reads the latest log of the step; `round=N` (from 1) and `repair=N` (from 0, the original run) pick another one. `tail=BYTES` (from 1) asks for fewer bytes than the bound of 64 KiB, which is also the default, and a larger value is cut to the bound. When the log is longer than that, `text` is the last bytes from the start of a line, so it can be shorter than `tail`; when one line is longer than the window it is cut inside that line, at the start of a character, and `truncated` is `true`. `round`, `repair` and `tail` need `step`; an unknown or repeated parameter, an empty `step`, or a value that is not a whole number in range returns `INVALID_REQUEST`. A task or step without a log, a pruned log, and a step ID that is not one of the task's logs return `NOT_FOUND`.
+`GET /tasks/{id}/logs?step=ID` returns the end of one log as `{step, round, repair?, kind, size, at, text, truncated}`. `size` is the size of the whole log. Without `round` and `repair` it reads the latest log of the step; `round=N` (from 1) and `repair=N` (from 0, the original run) pick another one. `tail=BYTES` (from 1) asks for fewer bytes than the bound of 64 KiB, which is also the default, and a larger value is cut to the bound. When the log is longer than that, `text` is the last bytes from the start of a line, so it can be shorter than `tail`; when one line is longer than the window it is cut inside that line, at the start of a character, and `truncated` is `true`. `round`, `repair` and `tail` need `step`; an unknown or repeated parameter, an empty `step`, or a value that is not a whole number in range returns `INVALID_REQUEST`. A task or step without a log, a pruned log, and a step ID that is not one of the task's logs return `NOT_FOUND`.
 
 The daemon reads only the task's own artifacts directory and the `.fix-<n>` directories in it, and only regular files whose names it recognizes. It matches `step` against that listing and never builds a path from the request, and it skips and refuses symbolic links.
 
@@ -298,8 +302,8 @@ A later round of a step replaces its diff, so the daemon checks the stored conte
 
 ```json
 {"days":7,
- "attempts":[{"task_id":"t_0001","attempt":1,"member":"coder","profile":"agent","provider":"codex","started_at":"2026-12-20T10:00:00Z","duration_ms":4200,"tokens_in":1200,"tokens_out":340,"cached":0,"reasoning":0,"cost_micro_usd":null}],
- "totals":[{"day":"2026-12-20","profile":"agent","provider":"codex","attempts":1,"unknown_attempts":0,"unknown_cost_attempts":1,"tokens_in":1200,"tokens_out":340,"cached":0,"reasoning":0,"cost_micro_usd":0,"duration_ms":4200}]}
+ "attempts":[{"task_id":"t_0001","attempt":1,"member":"coder","profile":"agent","provider":"codex","started_at":"2026-12-20T10:00:00Z","duration_ms":4200,"tokens_in":1200,"tokens_out":340,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":null}],
+ "totals":[{"day":"2026-12-20","profile":"agent","provider":"codex","attempts":1,"unknown_attempts":0,"unknown_cost_attempts":1,"tokens_in":1200,"tokens_out":340,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":0,"duration_ms":4200}]}
 ```
 
 `attempt` is the 1-based position among the task's attempts. Usage rows are aggregated per `(task, attempt, member, profile, provider)`, so an attempt that used two members or profiles yields two rows. `member` is omitted for a step that named a profile directly. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group rows by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts rows with no token usage and `unknown_cost_attempts` counts rows with no cost, so a total of `0` with a nonzero unknown count means no data, not free. Within a single profile and provider, an attempt that ran several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
@@ -325,10 +329,10 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 `GET /hub` returns one snapshot from the store.
 
 ```json
-{"paused":false,"active_task":null,"active_tasks":[],"max_slots":1,"queued":0,"revision":null,"held":[]}
+{"paused":false,"active_tasks":[],"max_slots":1,"queued":0,"revision":null,"held":[]}
 ```
 
-`paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. `active_task` is kept for older clients: the first entry of `active_tasks`, otherwise the oldest awaiting-approval or ready task, otherwise `null`. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
+`paused` indicates that dispatch is suspended until resume. `active_tasks` lists the tasks that hold an execution slot (running or cancelling) in ascending slot order, and is `[]` when idle. `max_slots` is the number of slots the active configuration allows. A waiting approval does not hold a slot, and a queued task of another project can run while it waits. `queued` counts tasks in the `queued` state. A `paused` task is not counted and does not hold a slot. `revision` is the active configuration ID or `null` before the first publication.
 
 `paused_by` and `paused_why` appear while `paused` is true: `operator` with the reason given to `POST /pause` (possibly empty), or `recovery` with the interrupted task.
 
@@ -344,7 +348,7 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 
 ## Triggers
 
-`GET /triggers` returns a list sorted by ID. Each entry includes `id`, `source`, `project`, `workflow`, `paused`, `failures`, and an `events` array with up to 20 recent trigger events, newest first. Schedule state can also include `cursor`, `pending`, `deferred` (the limit holding back the pending slot: `max_per_hour`, `max_per_day`, or `max_open`), `next_poll_at`, `last_polled_at`, and `last_error` (one line of at most 300 bytes, kept until a slot is admitted).
+`GET /triggers` returns `{"triggers":[...]}`, sorted by ID. Each entry includes `id`, `source`, `project`, `workflow`, `paused`, `failures`, and an `events` array with up to 20 recent trigger events, newest first. Schedule state can also include `cursor`, `pending`, `deferred` (the limit holding back the pending slot: `max_per_hour`, `max_per_day`, or `max_open`), `next_poll_at`, `last_polled_at`, and `last_error` (one line of at most 300 bytes, kept until a slot is admitted).
 
 `POST /triggers/{id}/fire` accepts events for triggers configured with `source: fire`. Its JSON body contains a required `request_id` and an optional `data` object. Request IDs start with an ASCII letter or digit and may also contain dots, underscores, or hyphens. The full key `trig/<trigger-id>/<request-id>` is limited to 128 bytes. The `trig/` key prefix is reserved for trigger admissions. The response is the admitted task. Repeating a request ID with the same mapped inputs returns the original task with `deduplicated: true`, while different mapped inputs return `IDEMPOTENCY_CONFLICT`.
 

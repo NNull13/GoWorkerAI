@@ -124,7 +124,7 @@ func TestTaskLogsListsInOrderWithKinds(t *testing.T) {
 	var got []row
 	for _, l := range logs {
 		got = append(got, row{l.Step, l.Round, l.Repair, l.Kind, l.Size})
-		if l.Time.IsZero() {
+		if l.At.IsZero() {
 			t.Errorf("%+v has no time", l)
 		}
 	}

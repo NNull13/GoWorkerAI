@@ -29,7 +29,7 @@ func TestEvalRequireIdleAcceptsRejectedHistory(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 	c := client.New(sock)
 	defer c.CloseIdleConnections()
-	if err := evalRequireIdle(t.Context(), c); err != nil {
+	if err := requireIdle(t.Context(), c); err != nil {
 		t.Fatalf("a rejected task must not block eval: %v", err)
 	}
 }

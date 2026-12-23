@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
@@ -16,27 +17,16 @@ import (
 type ClientBackend struct {
 	api    *client.Client
 	feed   *liveFeed
-	outage Outage
+	outage daemon.Outage
 
 	catalogMu  sync.Mutex
 	cachedRev  string
 	cachedForm activeCatalog
 }
 
-// Outage is what the window shows while the daemon does not answer.
-type Outage struct {
-	Code    string
-	Message string
-	Command string
-	Log     string
-}
-
 // NewClientBackend returns a ClientBackend backed by api that reports outage
 // while the daemon does not answer.
-func NewClientBackend(api *client.Client, outage Outage) *ClientBackend {
-	if outage.Code == "" {
-		outage = Outage{Code: "DAEMON_UNAVAILABLE", Message: "cannot reach the daemon"}
-	}
+func NewClientBackend(api *client.Client, outage daemon.Outage) *ClientBackend {
 	return &ClientBackend{api: api, feed: newLiveFeed(api), outage: outage}
 }
 
@@ -74,10 +64,10 @@ func (b *ClientBackend) Snapshot(ctx context.Context) (snapshot, error) {
 		}
 	}
 	// ListApprovals returns age order. Preserve it for equal expiry times.
-	slices.SortStableFunc(approvals, func(a, b client.Approval) int { return a.Expires.Compare(b.Expires) })
+	slices.SortStableFunc(approvals.Approvals, func(a, b client.Approval) int { return a.ExpiresAt.Compare(b.ExpiresAt) })
 	return snapshot{
 		Mode: "live", At: time.Now().UTC(), Hub: status,
-		Tasks: viewTasks(page.Tasks), Next: page.Next, Approvals: viewApprovals(approvals), Workflows: cfg.Workflows,
+		Tasks: viewTasks(page.Tasks), Next: page.Next, Approvals: viewApprovals(approvals.Approvals), Workflows: cfg.Workflows,
 	}, nil
 }
 
@@ -112,7 +102,11 @@ func (b *ClientBackend) DecideApproval(ctx context.Context, d approvalDecision) 
 	if !d.Approve && reason == "" {
 		return &apiError{status: http.StatusBadRequest, Code: "REASON_REQUIRED", Message: "give a reason to reject an approval"}
 	}
-	_, err := b.api.DecideApproval(ctx, d.ID, client.DecideApprovalRequest{Approve: d.Approve, Hash: d.Hash, Reason: reason})
+	decision := client.DecisionReject
+	if d.Approve {
+		decision = client.DecisionApprove
+	}
+	_, err := b.api.Decide(ctx, d.ID, client.DecisionRequest{Decision: decision, Hash: d.Hash, Reason: reason})
 	return b.mapError(err)
 }
 
@@ -168,7 +162,7 @@ func (b *ClientBackend) Providers(ctx context.Context, refresh bool) (client.Pro
 // TaskEvents returns the full recorded history of one task.
 func (b *ClientBackend) TaskEvents(ctx context.Context, id string) ([]client.Event, error) {
 	events, err := b.api.TaskEvents(ctx, id)
-	return events, b.mapError(err)
+	return events.Events, b.mapError(err)
 }
 
 // Inbox returns what needs the operator, as the daemon computes it for the CLI.

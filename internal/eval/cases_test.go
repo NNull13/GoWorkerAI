@@ -25,7 +25,7 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 
 func TestCases(t *testing.T) {
 	t.Parallel()
-	const valid = "name: one\nworkflow: issue\ncheck: go test ./...\ntimeout: 2m\n"
+	const valid = "name: one\ninput: issue\ncheck: go test ./...\ntimeout: 2m\n"
 	for _, tt := range []struct {
 		name    string
 		files   map[string]string

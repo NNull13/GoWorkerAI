@@ -15,8 +15,7 @@ import (
 func wireHub(value storage.HubStatus) client.HubStatus {
 	status := client.HubStatus{
 		Paused: value.Paused, PausedBy: value.PausedBy, PausedWhy: value.PausedWhy,
-		ActiveTask: value.ActiveTask, ActiveTasks: value.ActiveTasks,
-		MaxSlots: value.MaxSlots, Queued: value.Queued, Revision: value.Revision,
+		ActiveTasks: value.ActiveTasks, MaxSlots: value.MaxSlots, Queued: value.Queued, Revision: value.Revision,
 	}
 	if a := value.AutonomyPaused; a != nil {
 		status.AutonomyPaused = &client.Autonomy{By: a.By, Why: a.Why}
@@ -78,7 +77,7 @@ func wireUsage(report hub.UsageReport) client.UsageReport {
 		out.Attempts = append(out.Attempts, client.UsageAttempt{
 			TaskID: a.TaskID, Attempt: a.Attempt, Member: a.Member, Profile: a.Profile, Provider: a.Provider,
 			StartedAt: a.StartedAt, DurationMS: a.Duration.Milliseconds(),
-			TokensIn: a.TokensIn, TokensOut: a.TokensOut, Cached: a.Cached, Reasoning: a.Reasoning,
+			TokensIn: a.TokensIn, TokensOut: a.TokensOut, TokensCached: a.Cached, TokensReasoning: a.Reasoning,
 			CostMicroUSD: a.CostMicroUSD,
 		})
 	}
@@ -86,7 +85,7 @@ func wireUsage(report hub.UsageReport) client.UsageReport {
 		out.Totals = append(out.Totals, client.UsageTotal{
 			Day: d.Day, Profile: d.Profile, Provider: d.Provider, Attempts: d.Attempts,
 			UnknownAttempts: d.UnknownAttempts, UnknownCostAttempts: d.UnknownCostAttempts,
-			TokensIn: d.TokensIn, TokensOut: d.TokensOut, Cached: d.Cached, Reasoning: d.Reasoning,
+			TokensIn: d.TokensIn, TokensOut: d.TokensOut, TokensCached: d.Cached, TokensReasoning: d.Reasoning,
 			CostMicroUSD: d.CostMicroUSD, DurationMS: d.Duration.Milliseconds(),
 		})
 	}
@@ -105,7 +104,7 @@ func wireApproval(value tasks.Approval) client.Approval {
 	result := client.Approval{
 		ID: value.ID, TaskID: value.TaskID, AttemptID: value.AttemptID,
 		Step: value.Step, Hash: value.Hash, Subject: value.Subject,
-		State: client.ApprovalState(value.State), Expires: value.Expires,
+		State: client.ApprovalState(value.State), ExpiresAt: value.Expires,
 		Revisions: value.Revisions, MaxRevisions: value.MaxRevisions, Feedback: value.Feedback,
 	}
 	var subject tasks.Subject[workflows.StepEvidence]

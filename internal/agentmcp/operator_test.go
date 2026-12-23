@@ -45,7 +45,7 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "s")
-	f := &operatorFixture{bodies: map[string]string{}, status: "running", tokenPath: client.OperatorTokenPath(dir), inbox: `{"items":[]}`, approvals: `[]`}
+	f := &operatorFixture{bodies: map[string]string{}, status: "running", tokenPath: client.OperatorTokenPath(dir), inbox: `{"items":[]}`, approvals: `{"approvals":[]}`}
 	// Like the daemon, the fixture keeps an operator token next to the socket
 	// and refuses mutations that do not carry it.
 	if err := os.WriteFile(f.tokenPath, []byte(fixtureOperatorToken+"\n"), 0o600); err != nil {
@@ -75,13 +75,13 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET /hub":
-			_, _ = w.Write([]byte(`{"paused":false,"active_task":null,"active_tasks":[],"max_slots":1,"queued":0,"revision":"r1"}`))
+			_, _ = w.Write([]byte(`{"paused":false,"active_tasks":[],"max_slots":1,"queued":0,"revision":"r1"}`))
 		case "GET /providers":
 			_, _ = w.Write([]byte(`{"checked_at":"2026-12-21T00:00:00Z","providers":[]}`))
 		case "GET /team":
 			_, _ = w.Write([]byte(`{"members":[]}`))
 		case "GET /triggers":
-			_, _ = w.Write([]byte(`[{"id":"intake","source":"fire","events":[]}]`))
+			_, _ = w.Write([]byte(`{"triggers":[{"id":"intake","source":"fire","events":[]}]}`))
 		case "POST /triggers/intake/fire":
 			_, _ = w.Write([]byte(task("t_new", "queued")))
 		case "POST /tasks":
@@ -99,10 +99,10 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(`{"task":{"id":"t_1","workflow":"w","status":"failed"},"steps":[],"checks":[],"handoffs":[],"approvals":[],"out_of_scope":[],"totals":{"tasks":1},"tree_totals":{"tasks":1}}`))
 		case "GET /tasks/t_1/logs":
 			if r.URL.Query().Get("step") == "" {
-				_, _ = w.Write([]byte(`{"logs":[{"step":"implement","round":1,"kind":"agent","size":9,"time":"2026-12-21T00:00:00Z"}]}`))
+				_, _ = w.Write([]byte(`{"logs":[{"step":"implement","round":1,"kind":"agent","size":9,"at":"2026-12-21T00:00:00Z"}]}`))
 				break
 			}
-			_, _ = w.Write([]byte(`{"step":"implement","round":1,"kind":"agent","size":9,"time":"2026-12-21T00:00:00Z","text":"{}\n","truncated":false}`))
+			_, _ = w.Write([]byte(`{"step":"implement","round":1,"kind":"agent","size":9,"at":"2026-12-21T00:00:00Z","text":"{}\n","truncated":false}`))
 		case "GET /tasks/t_run":
 			_, _ = w.Write([]byte(task("t_run", status)))
 		case "GET /tasks/t_rej":
@@ -116,7 +116,7 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			for i := 1; i <= 15; i++ {
 				evs = append(evs, `{"seq":`+string(rune('0'+i%10))+`,"task_id":"t_1","kind":"k","step":0,"data":{},"at":"2026-12-21T00:00:00Z"}`)
 			}
-			_, _ = w.Write([]byte("[" + strings.Join(evs, ",") + "]"))
+			_, _ = w.Write([]byte(`{"events":[` + strings.Join(evs, ",") + "]}"))
 		case "GET /events":
 			// A long poll with nothing new ends when the caller gives up.
 			if r.URL.Query().Has("wait") {
@@ -129,7 +129,7 @@ func newOperatorFixture(t *testing.T) *operatorFixture {
 			_, _ = w.Write([]byte(inbox))
 		case "GET /approvals/ap1":
 			out, _ := json.Marshal(strings.Repeat("o", 5000))
-			_, _ = w.Write([]byte(`{"id":"ap1","task_id":"t_1","attempt_id":"a","step":2,"hash":"H","subject":{"evidence":[{"step":"s","report":"rep","output":` + string(out) + `}]},"state":"pending","expires":"2026-12-21T00:00:00Z"}`))
+			_, _ = w.Write([]byte(`{"id":"ap1","task_id":"t_1","attempt_id":"a","step":2,"hash":"H","subject":{"evidence":[{"step":"s","report":"rep","output":` + string(out) + `}]},"state":"pending","expires_at":"2026-12-21T00:00:00Z"}`))
 		case "POST /approvals/ap1":
 			_, _ = w.Write([]byte(`{"accepted":true}`))
 		case "GET /usage":
@@ -262,16 +262,16 @@ func TestOperatorToolRouting(t *testing.T) {
 	}
 
 	r := f.call(t, "task_list", `{"status":"failed","limit":1}`)
-	var list []taskSummary
-	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list) != 1 || list[0].ID != "t_3" || list[0].Summary != "do it" || len(list[0].Reason) > operatorReasonLimit+4 {
+	var list struct{ Tasks []taskSummary }
+	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list.Tasks) != 1 || list.Tasks[0].ID != "t_3" || list.Tasks[0].Summary != "do it" || len(list.Tasks[0].Reason) > operatorReasonLimit+4 {
 		t.Fatalf("task_list = %+v %v", r, list)
 	}
 	r = f.call(t, "task_list", `{"status":"failed"}`)
-	list = nil
-	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list) != 2 || list[0].ID != "t_3" || list[1].ID != "t_1" {
+	list.Tasks = nil
+	if err := json.Unmarshal([]byte(r.Text), &list); err != nil || len(list.Tasks) != 2 || list.Tasks[0].ID != "t_3" || list.Tasks[1].ID != "t_1" {
 		t.Fatalf("task_list failed beyond the first page = %s %v", r.Text, err)
 	}
-	if r := f.call(t, "task_list", `{}`); !strings.HasPrefix(r.Text, `[{"id":"t_3"`) {
+	if r := f.call(t, "task_list", `{}`); !strings.HasPrefix(r.Text, `{"tasks":[{"id":"t_3"`) {
 		t.Fatalf("task_list newest first: %s", r.Text)
 	}
 
@@ -315,7 +315,7 @@ func TestOperatorToolRouting(t *testing.T) {
 		t.Fatalf("task_repin = %+v", r)
 	}
 
-	if r := f.call(t, "approvals_list", `{}`); r.IsError || r.Text != "[]" {
+	if r := f.call(t, "approvals_list", `{}`); r.IsError || r.Text != `{"approvals":[]}` {
 		t.Fatalf("approvals_list = %+v", r)
 	}
 	r = f.call(t, "approval_show", `{"id":"ap1"}`)
@@ -467,7 +467,7 @@ func TestOperatorInboxAndNext(t *testing.T) {
 func TestOperatorRequestChangesByTask(t *testing.T) {
 	f := newOperatorFixture(t)
 	f.mu.Lock()
-	f.approvals = `[{"id":"ap1","task_id":"t_1","hash":"H","state":"pending","expires":"2026-12-21T00:00:00Z"}]`
+	f.approvals = `{"approvals":[{"id":"ap1","task_id":"t_1","hash":"H","state":"pending","expires_at":"2026-12-21T00:00:00Z"}]}`
 	f.mu.Unlock()
 	if r := f.call(t, "approval_request_changes", `{"task":"t_1","feedback":"fix it"}`); r.IsError {
 		t.Fatalf("by task = %+v", r)

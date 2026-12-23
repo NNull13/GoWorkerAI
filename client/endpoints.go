@@ -82,12 +82,12 @@ func (c *Client) GetTask(ctx context.Context, id string) (Task, error) {
 }
 
 // TaskEvents returns the events of a task in sequence order.
-func (c *Client) TaskEvents(ctx context.Context, id string) ([]Event, error) {
+func (c *Client) TaskEvents(ctx context.Context, id string) (EventList, error) {
 	path, err := resourcePath("tasks", id)
 	if err != nil {
-		return nil, err
+		return EventList{}, err
 	}
-	return call[[]Event](ctx, c, http.MethodGet, path+"/events", nil, 0)
+	return call[EventList](ctx, c, http.MethodGet, path+"/events", nil, 0)
 }
 
 // TaskDiff returns the diff of a task with the given snapshot, or the latest
@@ -185,8 +185,8 @@ func (c *Client) DeliverTask(ctx context.Context, id string, req DeliverTaskRequ
 }
 
 // ListApprovals returns pending approvals.
-func (c *Client) ListApprovals(ctx context.Context) ([]Approval, error) {
-	return call[[]Approval](ctx, c, http.MethodGet, "/approvals", nil, 0)
+func (c *Client) ListApprovals(ctx context.Context) (ApprovalList, error) {
+	return call[ApprovalList](ctx, c, http.MethodGet, "/approvals", nil, 0)
 }
 
 // GetApproval returns an approval and its subject.
@@ -196,15 +196,6 @@ func (c *Client) GetApproval(ctx context.Context, id string) (Approval, error) {
 		return Approval{}, err
 	}
 	return call[Approval](ctx, c, http.MethodGet, path, nil, 0)
-}
-
-// DecideApproval submits a decision for an approval with the specified ID.
-func (c *Client) DecideApproval(ctx context.Context, id string, req DecideApprovalRequest) (Acceptance, error) {
-	path, err := resourcePath("approvals", id)
-	if err != nil {
-		return Acceptance{}, err
-	}
-	return call[Acceptance](ctx, c, http.MethodPost, path, req, MaxDecideApprovalBytes)
 }
 
 // Decide submits an approve, reject, or request_changes decision for an

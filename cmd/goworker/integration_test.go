@@ -264,7 +264,7 @@ printf '%s\n' '{"type":"turn.completed"}'
 	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 	approval := d.pendingApproval(t, task.ID)
 	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
-		client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+		client.DecisionRequest{Decision: client.DecisionApprove, Hash: approval.Hash}, http.StatusOK, nil)
 	d.awaitTask(t, task.ID, client.TaskSucceeded)
 }
 
@@ -296,7 +296,7 @@ func TestDaemonDeliversApprovedEvidence(t *testing.T) {
 				runGit("branch", branch)
 			}
 			d.call(t, http.MethodPost, "/approvals/"+approval.ID,
-				client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+				client.DecisionRequest{Decision: client.DecisionApprove, Hash: approval.Hash}, http.StatusOK, nil)
 			workspace := filepath.Join(d.state, "workspaces", task.ID)
 			finished := d.awaitTask(t, task.ID, client.TaskSucceeded)
 			if collision {
@@ -393,7 +393,7 @@ func TestDaemonRunsInOrderAcrossApproval(t *testing.T) {
 	}
 
 	d.call(t, http.MethodPost, "/approvals/"+pending.ID,
-		client.DecideApprovalRequest{Approve: true, Hash: pending.Hash}, http.StatusOK, nil)
+		client.DecisionRequest{Decision: client.DecisionApprove, Hash: pending.Hash}, http.StatusOK, nil)
 	done := d.awaitTask(t, first.ID, client.TaskSucceeded)
 	if done.Delivery != nil || done.Reason != "no changes to deliver" {
 		t.Fatalf("unchanged task = %+v", done)
@@ -485,7 +485,7 @@ func TestDaemonDeniesApprovalAfterWorkspaceChanges(t *testing.T) {
 	}
 	var problem client.ErrorResponse
 	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
-		client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusConflict, &problem)
+		client.DecisionRequest{Decision: client.DecisionApprove, Hash: approval.Hash}, http.StatusConflict, &problem)
 	if problem.Code != "EVIDENCE_CHANGED" {
 		t.Fatalf("changed evidence code = %q", problem.Code)
 	}
@@ -669,8 +669,9 @@ func (d *daemonTestClient) awaitTask(t *testing.T, id string, status client.Task
 
 func (d *daemonTestClient) pendingApproval(t *testing.T, id string) client.Approval {
 	t.Helper()
-	var approvals []client.Approval
-	d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &approvals)
+	var list client.ApprovalList
+	d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &list)
+	approvals := list.Approvals
 	if len(approvals) != 1 || approvals[0].TaskID != id || approvals[0].State != "pending" {
 		t.Fatalf("pending approvals for %s = %+v", id, approvals)
 	}
@@ -679,9 +680,9 @@ func (d *daemonTestClient) pendingApproval(t *testing.T, id string) client.Appro
 
 func (d *daemonTestClient) events(t *testing.T, id string) []client.Event {
 	t.Helper()
-	var events []client.Event
-	d.call(t, http.MethodGet, "/tasks/"+id+"/events", nil, http.StatusOK, &events)
-	return events
+	var list client.EventList
+	d.call(t, http.MethodGet, "/tasks/"+id+"/events", nil, http.StatusOK, &list)
+	return list.Events
 }
 
 func (d *daemonTestClient) call(t *testing.T, method, path string, body any, status int, result any) {
@@ -732,7 +733,7 @@ func TestWatchPrintsFakeAgentEventsAndExits(t *testing.T) {
 	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
 	pending := d.pendingApproval(t, task.ID)
 	d.call(t, http.MethodPost, "/approvals/"+pending.ID,
-		client.DecideApprovalRequest{Approve: true, Hash: pending.Hash}, http.StatusOK, nil)
+		client.DecisionRequest{Decision: client.DecisionApprove, Hash: pending.Hash}, http.StatusOK, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	output := captureStdout(t, func() {

@@ -108,7 +108,6 @@ type HubStatus struct {
 	Paused      bool
 	PausedBy    string // who paused: "operator" or "recovery"; empty unless Paused
 	PausedWhy   string // free-text reason of the pause; may be empty
-	ActiveTask  *string
 	ActiveTasks []string
 	MaxSlots    int
 	Queued      int

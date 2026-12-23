@@ -26,7 +26,7 @@ func reportCommand(args []string, out io.Writer) error {
 	// Accept the flag before or after the files.
 	for rest := args; ; {
 		if flags.Parse(rest) != nil {
-			return usage(usageLine)
+			return usage(Usage)
 		}
 		if flags.NArg() == 0 {
 			break
@@ -112,8 +112,13 @@ type totals struct {
 }
 
 func totalsOf(runs []Result) totals {
-	t := totals{runs: len(runs), outcomes: make(map[Outcome]int)}
-	var in, cached, out, cost []*int64
+	t := totals{
+		runs: len(runs), outcomes: make(map[Outcome]int),
+		tokensIn:     sumOf(runs, func(r Result) *int64 { return r.TokensIn }),
+		tokensCached: sumOf(runs, func(r Result) *int64 { return r.TokensCached }),
+		tokensOut:    sumOf(runs, func(r Result) *int64 { return r.TokensOut }),
+		cost:         sumOf(runs, func(r Result) *int64 { return r.CostMicroUSD }),
+	}
 	for _, r := range runs {
 		t.outcomes[r.Outcome]++
 		if r.Hidden != nil {
@@ -127,22 +132,8 @@ func totalsOf(runs []Result) totals {
 		t.repairs += r.FixAttempts
 		t.wallMS += r.WallMS
 		t.walls = append(t.walls, r.WallMS)
-		in, cached = append(in, r.TokensIn), append(cached, r.TokensCached)
-		out, cost = append(out, r.TokensOut), append(cost, r.CostMicroUSD)
 	}
-	t.tokensIn, t.tokensCached, t.tokensOut, t.cost = sumAll(in), sumAll(cached), sumAll(out), sumAll(cost)
 	return t
-}
-
-// sumAll returns nil if any value is unknown or there is none.
-func sumAll(values []*int64) (total *int64) {
-	if slices.Contains(values, nil) {
-		return nil
-	}
-	for _, v := range values {
-		total = sum(total, v)
-	}
-	return total
 }
 
 func (t totals) medianMS() int64 {

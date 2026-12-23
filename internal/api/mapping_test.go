@@ -39,7 +39,7 @@ func TestStateWireFormat(t *testing.T) {
 			Hash: "subject-hash", Subject: json.RawMessage(`{"step":1}`),
 			State: "pending", Expires: now,
 		}
-		assertJSONRoundTrip(t, wireApproval(approval), `{"id":"ap_0001","task_id":"t_0001","attempt_id":"attempt","step":1,"hash":"subject-hash","subject":{"step":1},"state":"pending","expires":"2026-12-19T12:30:00Z"}`)
+		assertJSONRoundTrip(t, wireApproval(approval), `{"id":"ap_0001","task_id":"t_0001","attempt_id":"attempt","step":1,"hash":"subject-hash","subject":{"step":1},"state":"pending","expires_at":"2026-12-19T12:30:00Z"}`)
 	})
 	t.Run("revision", func(t *testing.T) {
 		revision := tasks.Revision{ID: "revision", Data: []byte("{}")}
@@ -111,9 +111,9 @@ func TestWirePausedTaskAndUsage(t *testing.T) {
 		Totals: []hub.UsageDay{{Day: "2026-12-19", Profile: "p", Provider: "fake", Attempts: 2, UnknownAttempts: 1, UnknownCostAttempts: 2, Duration: time.Second}},
 	}
 	assertJSONRoundTrip(t, wireUsage(report), `{"days":7,"attempts":[`+
-		`{"task_id":"t_0001","attempt":1,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":1500,"tokens_in":0,"tokens_out":0,"cached":0,"reasoning":0,"cost_micro_usd":null},`+
-		`{"task_id":"t_0001","attempt":2,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":0,"tokens_in":null,"tokens_out":null,"cached":null,"reasoning":null,"cost_micro_usd":null}],`+
-		`"totals":[{"day":"2026-12-19","profile":"p","provider":"fake","attempts":2,"unknown_attempts":1,"unknown_cost_attempts":2,"tokens_in":0,"tokens_out":0,"cached":0,"reasoning":0,"cost_micro_usd":0,"duration_ms":1000}]}`)
+		`{"task_id":"t_0001","attempt":1,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":1500,"tokens_in":0,"tokens_out":0,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":null},`+
+		`{"task_id":"t_0001","attempt":2,"profile":"p","provider":"fake","started_at":"2026-12-19T12:30:00Z","duration_ms":0,"tokens_in":null,"tokens_out":null,"tokens_cached":null,"tokens_reasoning":null,"cost_micro_usd":null}],`+
+		`"totals":[{"day":"2026-12-19","profile":"p","provider":"fake","attempts":2,"unknown_attempts":1,"unknown_cost_attempts":2,"tokens_in":0,"tokens_out":0,"tokens_cached":0,"tokens_reasoning":0,"cost_micro_usd":0,"duration_ms":1000}]}`)
 	assertJSONRoundTrip(t, wireUsage(hub.UsageReport{Days: 7}), `{"days":7,"attempts":[],"totals":[]}`)
 }
 
@@ -135,7 +135,7 @@ func TestWireApprovalCarriesRevisions(t *testing.T) {
 		ID: "ap_0002", TaskID: "t_0001", State: tasks.ChangesRequested, Expires: time.Date(2026, 12, 19, 12, 30, 0, 0, time.UTC),
 		Revisions: 1, MaxRevisions: 2, Feedback: "rename it", Subject: []byte(`{}`),
 	}
-	assertJSONRoundTrip(t, wireApproval(approval), `{"id":"ap_0002","task_id":"t_0001","attempt_id":"","step":0,"hash":"","subject":{},"state":"changes_requested","expires":"2026-12-19T12:30:00Z","revisions":1,"max_revisions":2,"feedback":"rename it"}`)
+	assertJSONRoundTrip(t, wireApproval(approval), `{"id":"ap_0002","task_id":"t_0001","attempt_id":"","step":0,"hash":"","subject":{},"state":"changes_requested","expires_at":"2026-12-19T12:30:00Z","revisions":1,"max_revisions":2,"feedback":"rename it"}`)
 }
 
 func TestWireApprovalCarriesTheReviewerVerdict(t *testing.T) {

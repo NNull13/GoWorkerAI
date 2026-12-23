@@ -179,7 +179,7 @@ func writeScriptedCases(t *testing.T, cases []scriptedCase) string {
 			timeout = c.timeout
 		}
 		for path, text := range map[string]string{
-			"case.yaml": "name: " + c.name + "\nworkflow: brief\ncheck: test -f answer.txt\nhidden_check: sh hidden.sh\n" +
+			"case.yaml": "name: " + c.name + "\ninput: brief\ncheck: test -f answer.txt\nhidden_check: sh hidden.sh\n" +
 				"timeout: " + timeout + "\nexpect: " + c.expect + "\n",
 			"task.md":           c.task,
 			"repo/README.md":    "A repository.\n",

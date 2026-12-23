@@ -64,16 +64,16 @@ func TestTriggerRoutes(t *testing.T) {
 	request(http.MethodPost, fire, `{"request_id":"two"}`, http.StatusTooManyRequests)
 	request(http.MethodPost, fire, `{"request_id":"bad-data","data":[]}`, http.StatusBadRequest)
 	raw := request(http.MethodGet, "/triggers", "", http.StatusOK)
-	var list []client.Trigger
-	if err := json.Unmarshal(raw, &list); err != nil || len(list) != 1 || list[0].Paused || len(list[0].Events) != 10 {
+	var list client.TriggerList
+	if err := json.Unmarshal(raw, &list); err != nil || len(list.Triggers) != 1 || list.Triggers[0].Paused || len(list.Triggers[0].Events) != 10 {
 		t.Fatalf("trigger list = %s, %v", raw, err)
 	}
-	for _, event := range list[0].Events {
+	for _, event := range list.Triggers[0].Events {
 		if event.TaskID != nil {
 			t.Fatalf("expected a hub audit event, got %+v", event)
 		}
 	}
-	if oldest := list[0].Events[8:]; oldest[0].Kind != "trigger_resumed" || oldest[1].Kind != "trigger_paused" {
+	if oldest := list.Triggers[0].Events[8:]; oldest[0].Kind != "trigger_resumed" || oldest[1].Kind != "trigger_paused" {
 		t.Fatalf("pause audit = %+v", oldest)
 	}
 }

@@ -53,15 +53,20 @@ func TestJudge(t *testing.T) {
 	}
 }
 
-func TestAddUsageKeepsUnknownCountsUnknown(t *testing.T) {
+func TestSetUsageKeepsUnknownCountsUnknown(t *testing.T) {
 	t.Parallel()
 	var r Result
-	var unknown [4]bool
-	r.addUsage([]client.TaskStep{{TokensIn: new(int64(3)), TokensOut: new(int64(1))}}, &unknown)
-	r.addUsage([]client.TaskStep{{TokensIn: new(int64(4)), TokensCached: new(int64(2))}}, &unknown)
-	r.addUsage([]client.TaskStep{{TokensIn: new(int64(5)), TokensOut: new(int64(9)), TokensCached: new(int64(9))}}, &unknown)
+	r.setUsage([]client.TaskStep{
+		{TokensIn: new(int64(3)), TokensOut: new(int64(1))},
+		{TokensIn: new(int64(4)), TokensCached: new(int64(2))},
+		{TokensIn: new(int64(5)), TokensOut: new(int64(9)), TokensCached: new(int64(9))},
+	})
 	if r.TokensIn == nil || *r.TokensIn != 12 || r.TokensOut != nil || r.TokensCached != nil || r.CostMicroUSD != nil {
 		t.Errorf("result = %+v", r)
+	}
+	r.setUsage(nil)
+	if r.TokensIn != nil {
+		t.Errorf("tokens of a run without steps = %d, want unknown", *r.TokensIn)
 	}
 }
 

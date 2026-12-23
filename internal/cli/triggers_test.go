@@ -40,10 +40,10 @@ func startTriggerDaemon(t *testing.T) (*fakeTriggerDaemon, *client.Client) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.requests = append(d.requests, "list")
-		_ = json.NewEncoder(w).Encode([]client.Trigger{
+		_ = json.NewEncoder(w).Encode(client.TriggerList{Triggers: []client.Trigger{
 			{ID: "nightly", Source: "schedule", Paused: d.paused["nightly"], Events: []client.Event{{Seq: 3, Kind: "trigger_admitted"}}},
 			{ID: "manual", Source: "fire", Events: []client.Event{{Seq: 5, Kind: "trigger_fired"}, {Seq: 1, Kind: "trigger_paused"}}},
-		})
+		}})
 	})
 	mux.HandleFunc("POST /triggers/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
@@ -88,13 +88,13 @@ func runJSON[T any](t *testing.T, c *client.Client, args ...string) T {
 
 func TestTriggersCommandListPauseResumeFire(t *testing.T) {
 	d, c := startTriggerDaemon(t)
-	if list := runJSON[[]client.Trigger](t, c, "triggers", "list"); len(list) != 2 || list[0].ID != "nightly" || list[0].Paused {
+	if list := runJSON[client.TriggerList](t, c, "triggers", "list").Triggers; len(list) != 2 || list[0].ID != "nightly" || list[0].Paused {
 		t.Fatalf("list = %+v", list)
 	}
 	if got := runJSON[client.Acceptance](t, c, "triggers", "pause", "nightly"); !got.Accepted {
 		t.Fatalf("pause = %+v", got)
 	}
-	if list := runJSON[[]client.Trigger](t, c, "triggers", "list"); !list[0].Paused {
+	if list := runJSON[client.TriggerList](t, c, "triggers", "list").Triggers; !list[0].Paused {
 		t.Fatalf("list after pause = %+v", list)
 	}
 	if got := runJSON[client.Acceptance](t, c, "triggers", "resume", "nightly"); !got.Accepted {
@@ -114,10 +114,10 @@ func TestTriggersCommandListPauseResumeFire(t *testing.T) {
 		t.Fatalf("fired = %+v", d.fired)
 	}
 
-	if events := runJSON[[]client.Event](t, c, "triggers", "log"); len(events) != 3 || events[0].Seq != 5 || events[2].Seq != 1 {
+	if events := runJSON[client.EventList](t, c, "triggers", "log").Events; len(events) != 3 || events[0].Seq != 5 || events[2].Seq != 1 {
 		t.Fatalf("log = %+v, want all events newest first", events)
 	}
-	if events := runJSON[[]client.Event](t, c, "triggers", "log", "nightly"); len(events) != 1 || events[0].Seq != 3 {
+	if events := runJSON[client.EventList](t, c, "triggers", "log", "nightly").Events; len(events) != 1 || events[0].Seq != 3 {
 		t.Fatalf("log nightly = %+v", events)
 	}
 	if err := Run(t.Context(), Deps{}, c, []string{"triggers", "log", "missing"}, ""); ExitStatus(err) == 0 {

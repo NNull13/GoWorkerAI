@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/agentmcp"
 	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
+	"github.com/NNull13/GoWorkerAI/v2/internal/eval"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 )
 
@@ -27,6 +29,17 @@ func TestHelpAgentPrintsTheEmbeddedText(t *testing.T) {
 	}
 	for _, args := range [][]string{{"help"}, {"help", "--agents"}, {"help", "--agent", "extra"}} {
 		requireCLIFailure(t, 2, cli.Usage("help"), append([]string{"--state-dir", t.TempDir()}, args...)...)
+	}
+}
+
+// The packages behind two commands print their own usage line, and the CLI may
+// not import them to share it.
+func TestUsageLinesAgree(t *testing.T) {
+	t.Parallel()
+	for command, want := range map[string]string{"agent": agentmcp.Usage, "eval": eval.Usage} {
+		if got := cli.Usage(command); got != want {
+			t.Errorf("usage of %s = %q in the CLI and %q in its package", command, got, want)
+		}
 	}
 }
 

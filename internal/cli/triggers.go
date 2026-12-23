@@ -43,25 +43,25 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 	}
 }
 
+// triggerLog prints the history of one trigger, or of all of them, newest first.
 func triggerLog(ctx context.Context, c *client.Client, args []string) error {
-	items, err := c.ListTriggers(ctx)
+	list, err := c.ListTriggers(ctx)
 	if err != nil {
 		return err
 	}
-	events := make([]client.Event, 0)
-	for _, item := range items {
-		if len(args) == 0 || args[0] == item.ID {
-			events = append(events, item.Events...)
-		}
-		if len(args) == 1 && args[0] == item.ID {
-			return printJSON(events)
+	triggers := list.Triggers
+	if len(args) == 1 {
+		triggers = slices.DeleteFunc(triggers, func(t client.Trigger) bool { return t.ID != args[0] })
+		if len(triggers) == 0 {
+			return &client.APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND", Message: "trigger not found"}
 		}
 	}
-	if len(args) == 1 {
-		return &client.APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND", Message: "trigger not found"}
+	events := make([]client.Event, 0)
+	for _, t := range triggers {
+		events = append(events, t.Events...)
 	}
 	slices.SortFunc(events, func(a, b client.Event) int { return cmp.Compare(b.Seq, a.Seq) })
-	return printJSON(events)
+	return printJSON(client.EventList{Events: events})
 }
 
 func printResult[T any](value T, err error) error {

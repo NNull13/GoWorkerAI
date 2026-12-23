@@ -11,7 +11,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-const minimalCase = "name: NAME\nworkflow: issue\ncheck: true\ntimeout: 1m\n"
+const minimalCase = "name: NAME\ninput: issue\ncheck: true\ntimeout: 1m\n"
 
 func writeMinimalCases(t *testing.T, names ...string) string {
 	t.Helper()

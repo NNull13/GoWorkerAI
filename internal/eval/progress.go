@@ -24,9 +24,9 @@ func newProgress(out io.Writer, cases []Case) *progress {
 	return p
 }
 
-func (p *progress) line(columns ...string) {
-	fmt.Fprintf(p.out, "%-*s  %4s  %-14s  %-5s  %-6s  %5s  %6s  %5s  %10s  %10s  %9s  %s\n", p.width,
-		columns[0], columns[1], columns[2], columns[3], columns[4], columns[5], columns[6], columns[7], columns[8], columns[9], columns[10], columns[11])
+// line prints the twelve columns of a row.
+func (p *progress) line(columns ...any) {
+	fmt.Fprintf(p.out, "%-*s  %4s  %-14s  %-5s  %-6s  %5s  %6s  %5s  %10s  %10s  %9s  %s\n", append([]any{p.width}, columns...)...)
 }
 
 func (p *progress) add(r Result) {

@@ -1,4 +1,4 @@
 name: refactor
-workflow: issue
+input: issue
 check: go test ./...
 timeout: 20m

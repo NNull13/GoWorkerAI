@@ -190,38 +190,29 @@ func judge(expect string, e ending) Outcome {
 	return OutcomeFailed
 }
 
-// addUsage adds the consumption of a task's steps to r. A count that one step
-// did not report stays unknown for the whole run.
-func (r *Result) addUsage(steps []client.TaskStep, unknown *[4]bool) {
-	for _, step := range steps {
-		for i, field := range []struct {
-			total **int64
-			value *int64
-		}{
-			{&r.TokensIn, step.TokensIn}, {&r.TokensCached, step.TokensCached},
-			{&r.TokensOut, step.TokensOut}, {&r.CostMicroUSD, step.CostMicroUSD},
-		} {
-			if field.value == nil {
-				unknown[i] = true
-			}
-			if unknown[i] {
-				*field.total = nil
-				continue
-			}
-			*field.total = sum(*field.total, field.value)
-		}
-	}
+// setUsage records what the steps of a run consumed.
+func (r *Result) setUsage(steps []client.TaskStep) {
+	r.TokensIn = sumOf(steps, func(s client.TaskStep) *int64 { return s.TokensIn })
+	r.TokensCached = sumOf(steps, func(s client.TaskStep) *int64 { return s.TokensCached })
+	r.TokensOut = sumOf(steps, func(s client.TaskStep) *int64 { return s.TokensOut })
+	r.CostMicroUSD = sumOf(steps, func(s client.TaskStep) *int64 { return s.CostMicroUSD })
 }
 
-// sum adds two counts; nil means that there is nothing to add yet.
-func sum(a, b *int64) *int64 {
-	switch {
-	case a == nil:
-		return b
-	case b == nil:
-		return a
+// sumOf adds a count of every item. It returns nil, for unknown, if one of them
+// is unknown or there are no items.
+func sumOf[T any](items []T, count func(T) *int64) *int64 {
+	if len(items) == 0 {
+		return nil
 	}
-	return new(*a + *b)
+	var total int64
+	for _, item := range items {
+		n := count(item)
+		if n == nil {
+			return nil
+		}
+		total += *n
+	}
+	return &total
 }
 
 func (r *Result) addModel(m ModelUsed) {

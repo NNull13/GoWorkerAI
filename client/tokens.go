@@ -72,9 +72,14 @@ func (c *Client) CreateToken(ctx context.Context, req CreateTokenRequest) (Token
 	return call[Token](ctx, c, http.MethodPost, "/tokens", req, MaxCreateTokenBytes)
 }
 
+// TokenList is every scoped token, revoked and expired ones too.
+type TokenList struct {
+	Tokens []Token `json:"tokens"`
+}
+
 // ListTokens returns every scoped token, revoked and expired ones too.
-func (c *Client) ListTokens(ctx context.Context) ([]Token, error) {
-	return call[[]Token](ctx, c, http.MethodGet, "/tokens", nil, 0)
+func (c *Client) ListTokens(ctx context.Context) (TokenList, error) {
+	return call[TokenList](ctx, c, http.MethodGet, "/tokens", nil, 0)
 }
 
 // RevokeToken ends a scoped token at once.

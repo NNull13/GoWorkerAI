@@ -620,12 +620,12 @@ func TestCLIContractSmoke(t *testing.T) {
 		}
 	})
 	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
-	listed := cliJSON[[]client.Task](t, append(state, "list")...)
+	listed := cliJSON[client.TaskPage](t, append(state, "list")...).Tasks
 	if len(listed) != 1 || listed[0].ID != task.ID || listed[0].Status != client.TaskAwaitingApproval {
 		t.Fatalf("list output = %+v", listed)
 	}
 
-	approvals := cliJSON[[]client.Approval](t, append(state, "approvals", "list")...)
+	approvals := cliJSON[client.ApprovalList](t, append(state, "approvals", "list")...).Approvals
 	if len(approvals) != 1 || approvals[0].TaskID != task.ID || approvals[0].State != client.ApprovalPending ||
 		approvals[0].ID == "" || approvals[0].Hash == "" {
 		t.Fatalf("approvals list output = %+v", approvals)
@@ -644,7 +644,7 @@ func TestCLIContractSmoke(t *testing.T) {
 		"approve: goworker --state-dir "+cli.ShellQuote(d.state)+" approve "+approval.ID+" --hash "+approval.Hash,
 		"reject:  goworker --state-dir "+cli.ShellQuote(d.state)+" reject "+approval.ID+" --reason \"...\"")
 	unauthenticated, err := d.Post("http://daemon/approvals/"+approval.ID, "application/json",
-		strings.NewReader(`{"approve":true,"hash":"`+approval.Hash+`"}`))
+		strings.NewReader(`{"decision":"approve","hash":"`+approval.Hash+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +665,7 @@ func TestCLIContractSmoke(t *testing.T) {
 	requireCLIWatch(t, stdout, task.ID, client.TaskSucceeded)
 	hubOut, _ := cliSuccess(t, append(state, "status")...)
 	hubStatus := decodeCLIJSON[client.HubStatus](t, hubOut)
-	if hubStatus.ActiveTasks == nil || len(hubStatus.ActiveTasks) != 0 || hubStatus.MaxSlots < 1 || hubStatus.ActiveTask != nil {
+	if hubStatus.ActiveTasks == nil || len(hubStatus.ActiveTasks) != 0 || hubStatus.MaxSlots < 1 {
 		t.Fatalf("hub status output = %s", hubOut)
 	}
 	statusOut, statusErr := cliSuccess(t, append(state, "status", task.ID)...)
@@ -716,7 +716,7 @@ func TestGeneratedManifestReachesApproval(t *testing.T) {
 		// A project holds one unfinished task, so settle this one before the next.
 		approval := d.pendingApproval(t, task.ID)
 		d.call(t, http.MethodPost, "/approvals/"+approval.ID,
-			client.DecideApprovalRequest{Approve: false, Hash: approval.Hash, Reason: "starter smoke"}, http.StatusOK, nil)
+			client.DecisionRequest{Decision: client.DecisionReject, Hash: approval.Hash, Reason: "starter smoke"}, http.StatusOK, nil)
 		d.awaitTask(t, task.ID, client.TaskRejected)
 	}
 }
@@ -820,8 +820,8 @@ func TestCLIWatchErrorExits(t *testing.T) {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(lock), 0o700), os.WriteFile(lock, nil, 0o600)); err != nil {
 			t.Fatal(err)
 		}
-		d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecideApprovalRequest{
-			Approve: true, Hash: approval.Hash,
+		d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecisionRequest{
+			Decision: client.DecisionApprove, Hash: approval.Hash,
 		}, http.StatusOK, nil)
 		task = d.awaitTask(t, task.ID, client.TaskInterrupted)
 		stdout, stderr := cliProcess(t, 12, append(state, "watch", task.ID)...)
@@ -1232,7 +1232,7 @@ func evalCases(t *testing.T) string {
 			t.Fatal(err)
 		}
 		for path, content := range map[string]string{
-			filepath.Join(dir, name, "case.yaml"): "name: " + name + "\nworkflow: issue\ncheck: go test ./...\ntimeout: 2m\n",
+			filepath.Join(dir, name, "case.yaml"): "name: " + name + "\ninput: issue\ncheck: go test ./...\ntimeout: 2m\n",
 			filepath.Join(dir, name, "task.md"):   "Fix it",
 			filepath.Join(repo, "go.mod"):         "module example.com/eval\n\ngo 1.27.0\n",
 		} {
@@ -1862,9 +1862,9 @@ func (d *daemonTestClient) nextPending(t *testing.T, prior string) client.Approv
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		var approvals []client.Approval
-		d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &approvals)
-		if len(approvals) == 1 && approvals[0].ID != prior {
+		var list client.ApprovalList
+		d.call(t, http.MethodGet, "/approvals", nil, http.StatusOK, &list)
+		if approvals := list.Approvals; len(approvals) == 1 && approvals[0].ID != prior {
 			return approvals[0]
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -1921,20 +1921,6 @@ func TestCLIRequestChangesFlow(t *testing.T) {
 	if !cliJSON[client.Acceptance](t, append(state, "approve", third.ID, "--hash", third.Hash)...).Accepted {
 		t.Fatal("approve did not report acceptance")
 	}
-	d.awaitTask(t, task.ID, client.TaskSucceeded)
-}
-
-func TestRequestChangesLegacyApproveBodyStillWorks(t *testing.T) {
-	d := startDaemonTest(t)
-	d.check = []string{"/bin/sh", "-c", "echo changed > result.txt"}
-	d.publish(t, "none", "demo", "Implement the request.")
-	task := d.submit(t, "legacy", "Review this request")
-	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
-	approval := d.pendingApproval(t, task.ID)
-	d.call(t, http.MethodPost, "/approvals/"+approval.ID, map[string]any{
-		"approve": true, "decision": "request_changes", "hash": approval.Hash, "feedback": "x",
-	}, http.StatusBadRequest, nil)
-	d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
 	d.awaitTask(t, task.ID, client.TaskSucceeded)
 }
 
@@ -2417,7 +2403,7 @@ func TestScopedTokenThroughTheCLIAndTheOperatorMCP(t *testing.T) {
 
 	cliSuccess(t, append(state, "token", "revoke", "bot")...)
 	listed, _ := cliSuccess(t, append(state, "token", "list")...)
-	if tokens := decodeCLIJSON[[]client.Token](t, listed); len(tokens) != 1 || tokens[0].State != "revoked" {
+	if tokens := decodeCLIJSON[client.TokenList](t, listed).Tokens; len(tokens) != 1 || tokens[0].State != "revoked" {
 		t.Fatalf("token list = %s", listed)
 	}
 	if strings.Contains(listed, strings.TrimSpace(string(secret))) {

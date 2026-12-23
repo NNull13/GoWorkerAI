@@ -37,7 +37,7 @@ const (
 type Case struct {
 	Name string `yaml:"name"`
 	// Input names the workflow input that receives the task text.
-	Input string `yaml:"workflow"`
+	Input string `yaml:"input"`
 	// Check is the project check the agents can see and run, split at spaces.
 	Check string `yaml:"check"`
 	// HiddenCheck runs on the result with the hidden files in place. It

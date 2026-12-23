@@ -36,7 +36,7 @@ func main() {
 		log.Print(outage.Message)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), app.Outage(outage))
+	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), outage)
 	system := newSystemNotifier()
 	notes := data.Notifications(system)
 	var desktopApp *application.App

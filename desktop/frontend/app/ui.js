@@ -46,7 +46,7 @@ function showUsage(value) {
   if (!value || value.known === false) return t("usage.unavailable");
   return [
     ["usage.input", value.tokens_in], ["usage.output", value.tokens_out],
-    ["usage.cached", value.cached], ["usage.reasoning", value.reasoning],
+    ["usage.cached", value.tokens_cached], ["usage.reasoning", value.tokens_reasoning],
   ].filter(([, count]) => count !== undefined && count !== null)
     .map(([name, count]) => `${t(name)} ${formatNumber(count)}`).join(" · ") || t("usage.unavailable");
 }

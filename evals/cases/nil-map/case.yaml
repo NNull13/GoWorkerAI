@@ -1,4 +1,4 @@
 name: nil-map
-workflow: issue
+input: issue
 check: go test ./...
 timeout: 2m

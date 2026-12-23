@@ -179,12 +179,12 @@ func (a *attemptOutput) flushUsage(ctx context.Context) {
 		AttemptID: a.task.AttemptID, StepID: last.stepID,
 		Usage: map[string]any{
 			"known": u.Known, "tokens_in": u.TokensIn, "tokens_out": u.TokensOut,
-			"cached": u.Cached, "reasoning": u.Reasoning,
+			"tokens_cached": u.Cached, "tokens_reasoning": u.Reasoning,
 			"cost": map[string]any{"known": u.Cost.Known, "micro_usd": u.Cost.MicroUSD},
 		},
 	}
 	if u.Known && !u.CacheUnknown && u.Cached >= 0 && u.Cached <= u.TokensIn {
-		payload.Usage["fresh_input_tokens"] = u.TokensIn - u.Cached
+		payload.Usage["tokens_fresh"] = u.TokensIn - u.Cached
 	}
 	payload.PromptBytes, payload.FixAttempt, payload.Continuation = &last.promptBytes, &last.fixAttempt, &last.continuation
 	a.persist(ctx, []tasks.Event{payload.event(tasks.AgentUsage, last.step)})

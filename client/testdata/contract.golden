@@ -73,7 +73,7 @@ type Actor.Kind string json:"kind"
 type Actor.Name string json:"name,omitempty"
 type Approval struct
 type Approval.AttemptID string json:"attempt_id"
-type Approval.Expires time.Time json:"expires"
+type Approval.ExpiresAt time.Time json:"expires_at"
 type Approval.Feedback string json:"feedback,omitempty"
 type Approval.Findings string json:"findings,omitempty"
 type Approval.Hash string json:"hash"
@@ -86,6 +86,8 @@ type Approval.Step int json:"step"
 type Approval.Subject json.RawMessage json:"subject"
 type Approval.TaskID string json:"task_id"
 type Approval.Verdict string json:"verdict,omitempty"
+type ApprovalList struct
+type ApprovalList.Approvals []Approval json:"approvals"
 type ApprovalRisk struct
 type ApprovalRisk.Blocked bool json:"blocked,omitempty"
 type ApprovalRisk.Codes []string json:"codes,omitempty"
@@ -102,10 +104,6 @@ type Client struct
 type CreateTokenRequest struct
 type CreateTokenRequest.ExpiresIn string json:"expires_in,omitempty"
 type CreateTokenRequest.Name string json:"name"
-type DecideApprovalRequest struct
-type DecideApprovalRequest.Approve bool json:"approve"
-type DecideApprovalRequest.Hash string json:"hash"
-type DecideApprovalRequest.Reason string json:"reason,omitempty"
 type Decision string
 type DecisionRequest struct
 type DecisionRequest.Decision Decision json:"decision"
@@ -133,6 +131,8 @@ type Event.Kind string json:"kind"
 type Event.Seq int64 json:"seq"
 type Event.Step int json:"step"
 type Event.TaskID *string json:"task_id"
+type EventList struct
+type EventList.Events []Event json:"events"
 type EventsOptions struct
 type EventsOptions.Limit int json:""
 type EventsOptions.Task string json:""
@@ -150,7 +150,6 @@ type HeldProject.NextActions []string json:"next_actions"
 type HeldProject.Project string json:"project"
 type HeldProject.Tasks []string json:"tasks"
 type HubStatus struct
-type HubStatus.ActiveTask *string json:"active_task"
 type HubStatus.ActiveTasks []string json:"active_tasks"
 type HubStatus.AutonomyPaused *Autonomy json:"autonomy_paused,omitempty"
 type HubStatus.Held []HeldProject json:"held"
@@ -385,12 +384,12 @@ type TaskDiff.Patch []byte json:"patch"
 type TaskDiff.Snapshot string json:"snapshot"
 type TaskDiff.Step string json:"step"
 type TaskLog struct
+type TaskLog.At time.Time json:"at"
 type TaskLog.Kind string json:"kind"
 type TaskLog.Repair int json:"repair,omitempty"
 type TaskLog.Round int json:"round"
 type TaskLog.Size int64 json:"size"
 type TaskLog.Step string json:"step"
-type TaskLog.Time time.Time json:"time"
 type TaskLogList struct
 type TaskLogList.Logs []TaskLog json:"logs"
 type TaskLogOptions struct
@@ -473,6 +472,8 @@ type Token.Path string json:"path,omitempty"
 type Token.RevokedAt *time.Time json:"revoked_at,omitempty"
 type Token.Scope string json:"scope"
 type Token.State string json:"state"
+type TokenList struct
+type TokenList.Tokens []Token json:"tokens"
 type TransportError struct
 type TransportError.Err error json:""
 type Trigger struct
@@ -489,34 +490,36 @@ type Trigger.Pending string json:"pending,omitempty"
 type Trigger.Project string json:"project"
 type Trigger.Source string json:"source"
 type Trigger.Workflow string json:"workflow"
+type TriggerList struct
+type TriggerList.Triggers []Trigger json:"triggers"
 type UsageAttempt struct
 type UsageAttempt.Attempt int json:"attempt"
-type UsageAttempt.Cached *int64 json:"cached"
 type UsageAttempt.CostMicroUSD *int64 json:"cost_micro_usd"
 type UsageAttempt.DurationMS int64 json:"duration_ms"
 type UsageAttempt.Member string json:"member,omitempty"
 type UsageAttempt.Profile string json:"profile"
 type UsageAttempt.Provider string json:"provider"
-type UsageAttempt.Reasoning *int64 json:"reasoning"
 type UsageAttempt.StartedAt time.Time json:"started_at"
 type UsageAttempt.TaskID string json:"task_id"
+type UsageAttempt.TokensCached *int64 json:"tokens_cached"
 type UsageAttempt.TokensIn *int64 json:"tokens_in"
 type UsageAttempt.TokensOut *int64 json:"tokens_out"
+type UsageAttempt.TokensReasoning *int64 json:"tokens_reasoning"
 type UsageReport struct
 type UsageReport.Attempts []UsageAttempt json:"attempts"
 type UsageReport.Days int json:"days"
 type UsageReport.Totals []UsageTotal json:"totals"
 type UsageTotal struct
 type UsageTotal.Attempts int json:"attempts"
-type UsageTotal.Cached int64 json:"cached"
 type UsageTotal.CostMicroUSD int64 json:"cost_micro_usd"
 type UsageTotal.Day string json:"day"
 type UsageTotal.DurationMS int64 json:"duration_ms"
 type UsageTotal.Profile string json:"profile"
 type UsageTotal.Provider string json:"provider"
-type UsageTotal.Reasoning int64 json:"reasoning"
+type UsageTotal.TokensCached int64 json:"tokens_cached"
 type UsageTotal.TokensIn int64 json:"tokens_in"
 type UsageTotal.TokensOut int64 json:"tokens_out"
+type UsageTotal.TokensReasoning int64 json:"tokens_reasoning"
 type UsageTotal.UnknownAttempts int json:"unknown_attempts"
 type UsageTotal.UnknownCostAttempts int json:"unknown_cost_attempts"
 type WaitOptions struct

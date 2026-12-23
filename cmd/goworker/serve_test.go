@@ -220,7 +220,7 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 		t.Fatalf("idempotent submission returned %s, want %s", again.ID, task.ID)
 	}
 	approval := d.pendingApproval(t, task.ID)
-	d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecideApprovalRequest{Approve: true, Hash: approval.Hash}, http.StatusOK, nil)
+	d.call(t, http.MethodPost, "/approvals/"+approval.ID, client.DecisionRequest{Decision: client.DecisionApprove, Hash: approval.Hash}, http.StatusOK, nil)
 	delivered := d.awaitTask(t, task.ID, client.TaskSucceeded)
 	if delivered.Delivery == nil || delivered.Delivery.Branch != "goworker/"+task.ID {
 		t.Fatalf("delivery = %+v", delivered.Delivery)

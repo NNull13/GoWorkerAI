@@ -53,13 +53,13 @@ func startLogsDaemon(t *testing.T, truncated bool) (*client.Client, func() []str
 		mu.Unlock()
 		if !r.URL.Query().Has("step") {
 			_ = json.NewEncoder(w).Encode(client.TaskLogList{Logs: []client.TaskLog{
-				{Step: "implement", Round: 1, Kind: client.LogAgent, Size: 1234, Time: at},
-				{Step: "test", Round: 1, Repair: 1, Kind: client.LogCheck, Size: 7, Time: at},
+				{Step: "implement", Round: 1, Kind: client.LogAgent, Size: 1234, At: at},
+				{Step: "test", Round: 1, Repair: 1, Kind: client.LogCheck, Size: 7, At: at},
 			}})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(client.TaskLogText{
-			TaskLog: client.TaskLog{Step: "implement", Round: 1, Kind: client.LogAgent, Size: 1234, Time: at},
+			TaskLog: client.TaskLog{Step: "implement", Round: 1, Kind: client.LogAgent, Size: 1234, At: at},
 			Text:    "line one\nline two\n", Truncated: truncated,
 		})
 	})
@@ -142,8 +142,8 @@ func TestWriteLogTable(t *testing.T) {
 	}{
 		{"no logs", nil, []string{"No logs."}},
 		{"rows", []client.TaskLog{
-			{Step: "implement", Round: 2, Kind: client.LogAgent, Size: 1234, Time: at},
-			{Step: "test\x1b[2J", Round: 1, Repair: 1, Kind: client.LogCheck, Size: 7, Time: at},
+			{Step: "implement", Round: 2, Kind: client.LogAgent, Size: 1234, At: at},
+			{Step: "test\x1b[2J", Round: 1, Repair: 1, Kind: client.LogCheck, Size: 7, At: at},
 		}, []string{"STEP", "implement", `test\x1b[2J`}},
 	}
 	for _, tt := range tests {
