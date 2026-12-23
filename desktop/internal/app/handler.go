@@ -143,6 +143,7 @@ type backend interface {
 	Team(context.Context) (teamView, error)
 	Triggers(context.Context) ([]triggerView, error)
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
+	SetTriggerPassword(ctx context.Context, id, password string) error
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
 	TaskWork(context.Context, string) (workView, error)
@@ -318,6 +319,14 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	})
 	mux.HandleFunc("POST /triggers/{id}/resume", func(w http.ResponseWriter, r *http.Request) {
 		err := data.SetTriggerPaused(r.Context(), r.PathValue("id"), false)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /triggers/{id}/password", func(w http.ResponseWriter, r *http.Request) {
+		var req client.TriggerPasswordRequest
+		if !decodeJSON(w, r, &req, client.MaxTriggerPasswordBytes) {
+			return
+		}
+		err := data.SetTriggerPassword(r.Context(), r.PathValue("id"), req.Password)
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
 	mux.HandleFunc("POST /triggers/{id}/fire", func(w http.ResponseWriter, r *http.Request) {

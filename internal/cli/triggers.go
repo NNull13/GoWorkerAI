@@ -1,12 +1,18 @@
 package cli
 
 import (
+	"bufio"
 	"cmp"
 	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"slices"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
@@ -21,6 +27,12 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 		return printResult(c.PauseTrigger(ctx, args[1]))
 	case len(args) == 2 && args[0] == "resume":
 		return printResult(c.ResumeTrigger(ctx, args[1]))
+	case len(args) == 2 && args[0] == "password":
+		password, err := readPassword()
+		if err != nil {
+			return usage(err.Error())
+		}
+		return printResult(c.SetTriggerPassword(ctx, args[1], password))
 	case len(args) >= 2 && (args[0] == "run" || args[0] == "fire"):
 		flags := flag.NewFlagSet("triggers "+args[0], flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
@@ -41,6 +53,35 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 	default:
 		return usage(Usage("triggers"))
 	}
+}
+
+// readPassword reads one line of stdin. On a terminal it asks for it and hides
+// what the person types.
+func readPassword() (string, error) {
+	if promptIsTTY() {
+		fmt.Fprint(promptOut, "Password of the mailbox: ")
+		if err := terminalEcho("-echo"); err != nil {
+			return "", fmt.Errorf("hide the password: %w", err)
+		}
+		defer func() {
+			_ = terminalEcho("echo")
+			fmt.Fprintln(promptOut)
+		}()
+	}
+	line, err := bufio.NewReader(io.LimitReader(promptIn, 1<<10)).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if line = strings.TrimSpace(line); line == "" {
+		return "", errors.New("write the password on stdin")
+	}
+	return line, nil
+}
+
+func terminalEcho(mode string) error {
+	cmd := exec.Command("stty", mode)
+	cmd.Stdin = os.Stdin
+	return cmd.Run()
 }
 
 // triggerLog prints the history of one trigger, or of all of them, newest first.

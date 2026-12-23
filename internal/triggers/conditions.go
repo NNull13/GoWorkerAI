@@ -47,6 +47,7 @@ type Rule struct {
 var conditionFields = map[string][]string{
 	GitSource:    {"title", "message", "author", filesField},
 	GitHubSource: {"title", "body", "author"},
+	MailSource:   {"subject", "body", "from"},
 }
 
 // Validate checks the rules against the fields of a source.

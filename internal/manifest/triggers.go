@@ -19,6 +19,7 @@ type triggerDTO struct {
 	Repository string                  `json:"repository,omitempty" yaml:"repository,omitempty"`
 	Label      string                  `json:"label,omitempty" yaml:"label,omitempty"`
 	Branch     string                  `json:"branch,omitempty" yaml:"branch,omitempty"`
+	Mail       *triggers.MailConfig    `json:"mail,omitempty" yaml:"mail,omitempty"`
 	Cron       string                  `json:"cron,omitempty" yaml:"cron,omitempty"`
 	Timezone   string                  `json:"timezone,omitempty" yaml:"timezone,omitempty"`
 	CatchUp    string                  `json:"catch_up,omitempty" yaml:"catch_up,omitempty"`
@@ -79,6 +80,9 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 	if t.Branch != "" && t.Source != triggers.GitSource {
 		return result, errors.New("branch is only supported for git triggers")
 	}
+	if (t.Mail != nil) != (t.Source == triggers.MailSource) {
+		return result, errors.New("mail triggers, and only they, take a mail section")
+	}
 	if err := t.Conditions.Validate(t.Source); err != nil {
 		return result, err
 	}
@@ -123,6 +127,16 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 		}
 		result.Git = triggers.NewGit(t.Project, t.Branch).WithConditions(t.Conditions)
 		sample = result.Git.Fields()
+	case triggers.MailSource:
+		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
+			return result, errors.New("mail triggers take only a mail section")
+		}
+		source, err := triggers.NewMail(*t.Mail)
+		if err != nil {
+			return result, fmt.Errorf("mail: %w", err)
+		}
+		result.Mail, result.MailConfig = source, *t.Mail
+		sample = source.Fields()
 	case triggers.FireSource:
 		if t.Repository != "" || t.Label != "" {
 			return result, errors.New("repository and label are only supported for github triggers")
@@ -142,7 +156,7 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 			return result, fmt.Errorf("sample: %w", err)
 		}
 	default:
-		return result, errors.New("source must be schedule, git, github, or fire")
+		return result, errors.New("source must be schedule, git, github, mail, or fire")
 	}
 	fields := make(map[string]triggers.Field, len(w.Inputs))
 	for _, in := range w.Inputs {

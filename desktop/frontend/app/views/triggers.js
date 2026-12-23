@@ -40,6 +40,7 @@ const weekdayName = (day) => dateFormatter({ weekday: "long", timeZone: "UTC" })
 function triggerText(id, source, config) {
   if (source === "git") return t("triggers.when.git", { branch: config?.branch ?? id });
   if (source === "github") return t("triggers.when.github", { label: config?.label ?? id, repository: config?.repository ?? "GitHub" });
+  if (source === "mail") return t("triggers.when.mail", { address: config?.mail?.address ?? id });
   if (source !== "schedule" || !config) return t(source === "fire" ? "triggers.when.fire" : "triggers.when.schedule", { id });
   const choice = GoWorkerLogic.readCron(config.cron);
   const text = t(`triggers.when.${choice.repeat}`, { ...choice, weekday: weekdayName(choice.weekday) });
@@ -52,15 +53,24 @@ function localTimezone() {
 
 function triggerStateText(trigger) {
   if (trigger.paused) return t("triggers.state.paused");
-  if (trigger.last_error) return t("triggers.state.error", { error: trigger.last_error });
+  if (trigger.last_error) return t("triggers.state.error", { error: mailErrorText(trigger.last_error) ?? trigger.last_error });
   if (trigger.deferred) return t(`triggers.state.${trigger.deferred}`);
   if (trigger.next_at) return t("triggers.state.next_at", { time: formatDate(trigger.next_at) });
   const last = GoWorkerLogic.triggerLastEvent(trigger);
-  if (last?.at && has(`triggers.event.${last.kind}`)) {
-    const unmet = last.kind === "trigger_skipped" && last.data?.reason === "conditions";
-    return t("triggers.state.last", { event: t(unmet ? "autonomy.skip.conditions" : `triggers.event.${last.kind}`), time: formatDate(last.at) });
+  // A source that could not be read and answers again is ready.
+  const recovered = last?.kind === "trigger_error" && /^source polling failed/.test(last.data?.reason ?? "");
+  if (last?.at && !recovered && has(`triggers.event.${last.kind}`)) {
+    const skips = { conditions: "autonomy.skip.conditions", sender_not_verified: "autonomy.skip.sender_not_verified" };
+    const skip = last.kind === "trigger_skipped" ? skips[last.data?.reason] : null;
+    return t("triggers.state.last", { event: t(skip ?? `triggers.event.${last.kind}`), time: formatDate(last.at) });
   }
   return t("triggers.state.ready");
+}
+
+// mailErrorText puts in words the two errors of a mailbox that the person can fix.
+function mailErrorText(message) {
+  if (/refused the address or the password/.test(message)) return t("triggers.error.mail_login");
+  return /has no password yet/.test(message) ? t("triggers.error.mail_password") : null;
 }
 
 async function triggerAction(trigger, action, button) {

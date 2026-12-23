@@ -2055,6 +2055,13 @@ assert.deepEqual(logic.buildTrigger({...form, source: "schedule"}),
   {source: "schedule", project: "app", cron: "0 9 * * *", timezone: "UTC", catch_up: "once", target: {workflow: "fix", inputs: {issue: "{{.title}}"}}, limits: {max_open: 1}});
 assert.deepEqual(logic.buildTrigger({...form, source: "github", repository: "octo/widgets", label: "go"}).label, "go");
 
+const mail = {...form, source: "mail", address: " bot@gmail.com ", from: "ana@example.com, luis@example.com;", server: "", verifier: " ", folder: "Tareas"};
+assert.deepEqual(logic.buildTrigger(mail).mail, {address: "bot@gmail.com", from: ["ana@example.com", "luis@example.com"], folder: "Tareas"}, "what the daemon knows is left out");
+assert.equal(logic.newTriggerID({}, "fix", "mail"), "fix-mail");
+for (const [address, needed] of [["", false], ["ana@", false], ["ana@exa", false], ["Ana@Gmail.com", false], ["ana@me.com", false], ["ana@example.com", true]]) {
+  assert.equal(logic.needsMailServer(address), needed, address);
+}
+
 assert.deepEqual(logic.buildTrigger({...form, match: "any", rules: [{field: "title", is: "contains", value: " release "}, {field: "title", is: "equals", value: " "}]}).conditions,
   {match: "any", rules: [{field: "title", is: "contains", value: "release"}]}, "an empty condition is left out");
 assert.equal("conditions" in logic.buildTrigger(form), false);

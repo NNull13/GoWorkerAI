@@ -671,6 +671,7 @@
               <button type="button" data-source="schedule" data-i18n="triggers.source.schedule">On a schedule</button>
               <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>
               <button type="button" data-source="github" data-i18n="triggers.source.github">GitHub issue</button>
+              <button type="button" data-source="mail" data-i18n="triggers.source.mail">Mail</button>
             </div>
             <div class="submit-fields" data-for="schedule">
               <label class="form-field"><span data-i18n="triggers.field.repeat">Repeat</span>
@@ -711,6 +712,35 @@
                 <small class="field-hint" data-i18n="triggers.field.label_hint">Putting this label on an open issue starts one task. Only people who can write to the repository count.</small>
               </div>
             </div>
+            <div class="submit-fields" data-for="mail">
+              <div class="form-field">
+                <label for="trigger-address"><span data-i18n="triggers.field.address">Mailbox</span></label>
+                <input id="trigger-address" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.address_placeholder" type="email" required>
+                <small class="field-hint" data-i18n="triggers.field.address_hint">The mail address that GoWorkerAI reads. It looks once a minute, only at mail that arrives from now on, and changes nothing in the mailbox.</small>
+              </div>
+              <div class="form-field">
+                <label for="trigger-password"><span data-i18n="triggers.field.password">App password</span></label>
+                <input id="trigger-password" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.password_placeholder" type="password" maxlength="256">
+                <small class="field-hint" data-i18n="triggers.field.password_hint">Not your usual password. Gmail: turn on 2-Step Verification and create one at myaccount.google.com/apppasswords. iCloud: account.apple.com, App-Specific Passwords. Outlook.com no longer offers them. It is kept in a private file on this computer, and nobody can read it from here.</small>
+              </div>
+              <div class="form-field">
+                <label for="trigger-from"><span data-i18n="triggers.field.from">Who can start tasks</span></label>
+                <input id="trigger-from" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.from_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.from_hint">Addresses separated by commas. Mail from anyone else is ignored, and so is mail whose sender the mail server could not verify.</small>
+              </div>
+            </div>
+            <div id="trigger-mail-server" class="submit-fields">
+              <div class="form-field">
+                <label for="trigger-server"><span data-i18n="triggers.field.server">IMAP server</span></label>
+                <input id="trigger-server" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.server_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.server_hint">The incoming mail server that your provider gives you. The connection is always encrypted.</small>
+              </div>
+              <div class="form-field">
+                <label for="trigger-verifier"><span data-i18n="triggers.field.verifier">Name of the verifier</span></label>
+                <input id="trigger-verifier" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.verifier_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.verifier_hint">Open the source of a mail you received and copy the first word after Authentication-Results. It is how GoWorkerAI knows that your server checked the sender.</small>
+              </div>
+            </div>
             <div id="trigger-conditions" class="form-field">
               <span data-i18n="triggers.conditions">Only if</span>
               <div id="trigger-match" class="segmented" role="group" data-i18n-aria-label="triggers.conditions">
@@ -737,6 +767,13 @@
                   <label for="trigger-max-day"><span data-i18n="triggers.field.max_day">Tasks per day</span></label>
                   <input id="trigger-max-day" type="number" min="0" step="1" inputmode="numeric" data-i18n-placeholder="triggers.no_limit">
                   <small class="field-hint" data-i18n="triggers.field.max_day_hint">The most tasks it starts in 24 hours, to bound what it spends. Empty means no limit.</small>
+                </div>
+              </div>
+              <div class="submit-fields" data-for="mail">
+                <div class="form-field">
+                  <label for="trigger-folder"><span data-i18n="triggers.field.folder">Mail folder</span></label>
+                  <input id="trigger-folder" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.folder_placeholder">
+                  <small class="field-hint" data-i18n="triggers.field.folder_hint">Empty is the inbox. In Gmail, a label is a folder: with a filter you can send there only what matters.</small>
                 </div>
               </div>
               <div class="submit-fields" data-for="schedule">

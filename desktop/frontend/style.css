@@ -710,7 +710,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .trigger-rules:empty { display: none; }
 .trigger-rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center; }
 #trigger-add-rule { justify-self: start; }
+.form-field:has(> #trigger-from) { grid-column: 1 / -1; }
 @media (max-width: 480px) {
+  #trigger-sources button { padding-inline: 8px; }
   .trigger-rule { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .trigger-rule > input { grid-area: 2 / 1 / auto / span 2; }
   .trigger-rule > button { grid-area: 1 / 3; }

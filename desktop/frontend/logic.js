@@ -300,12 +300,24 @@
 
   // newTriggerID names a trigger after its workflow and what starts it.
   function newTriggerID(taken, workflow, source) {
-    const suffix = { schedule: "schedule", git: "commits", github: "issues" }[source] ?? source;
+    const suffix = { schedule: "schedule", git: "commits", github: "issues", mail: "mail" }[source] ?? source;
     const base = `${workflow.slice(0, 48)}-${suffix}`;
     for (let n = 1; ; n++) {
       const id = n === 1 ? base : `${base}-${n}`;
       if (!Object.hasOwn(taken ?? {}, id)) return id;
     }
+  }
+
+  // mailSection leaves out what the daemon fills in by itself.
+  function mailSection({ address, from, server, verifier, folder }) {
+    const optional = Object.entries({ server, verifier, folder }).map(([name, text]) => [name, text.trim()]).filter(([, text]) => text);
+    return { address: address.trim(), from: from.split(/[\s,;]+/).filter(Boolean), ...Object.fromEntries(optional) };
+  }
+
+  // needsMailServer reports whether the provider of an address is one that the daemon does not know.
+  function needsMailServer(address) {
+    const [, domain = ""] = address.trim().toLowerCase().split("@");
+    return /\.[a-z]{2,}$/.test(domain) && !["gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com"].includes(domain);
   }
 
   // buildTrigger turns the trigger form into its configuration. It keeps the limits that the form does not show.
@@ -319,6 +331,7 @@
       schedule: () => ({ cron: writeCron(form), timezone: form.timezone, catch_up: form.catchUp }),
       git: () => ({ branch: form.branch.trim() }),
       github: () => ({ repository: form.repository.trim(), label: form.label.trim() }),
+      mail: () => ({ mail: mailSection(form) }),
     }[form.source]();
     const inputs = Object.fromEntries(Object.entries(form.inputs).filter(([, text]) => text.trim()));
     const rules = (form.rules ?? []).map(({ field, is, value }) => ({ field, is, value: value.trim() })).filter(({ value }) => value);
@@ -2956,6 +2969,7 @@
     writeCron,
     newTriggerID,
     buildTrigger,
+    needsMailServer,
     withTrigger,
     triggerLastEvent,
     reportFacts,

@@ -27,7 +27,7 @@ goworker token revoke reviewer-bot
 
 - With `GOWORKER_OPERATOR_TOKEN_FILE` set, the CLI and `goworker mcp` use that file and never fall back to `operator.token`. The desktop app ignores the variable.
 - There is one scope, `operate`: submit, resubmit, and repin tasks, mark them handled, fire triggers, request changes at an approval, and cancel the tasks that this same token submitted (without `--tree`). It also reads everything the operator can.
-- Everything else needs `operator.token` and is answered with `403 PERSON_REQUIRED` (CLI exit 6): approve, reject, deliver, apply configuration, stop, resume, pause, recover, prune, autonomy, pausing or resuming triggers, and creating or revoking tokens. A scoped token can still list tokens. The [endpoint table](API.md#endpoints) lists each route.
+- Everything else needs `operator.token` and is answered with `403 PERSON_REQUIRED` (CLI exit 6): approve, reject, deliver, apply configuration, stop, resume, pause, recover, prune, autonomy, pausing or resuming triggers, giving a trigger its mail password, and creating or revoking tokens. A scoped token can still list tokens. The [endpoint table](API.md#endpoints) lists each route.
 - A token expires after 30 days unless `--expires` says otherwise. An expired or revoked token is refused from the next request on.
 - A name is 1 to 32 lowercase letters, digits, hyphens, or underscores, and starts with a letter or digit. A name is never reused, so a name in the audit log always means the same token.
 - The secret is written once to `STATE_DIR/tokens/NAME.token` (mode 0600, never over an existing file). The store keeps its SHA-256, never the secret. Neither appears in output, events, or logs. Revoking deletes the file.
@@ -72,6 +72,16 @@ What is not isolated:
 - **Programs that you configured.** Git filters from your own or the project's configuration, such as Git LFS, run on the workspace files with your permissions, as the project check does. If such a command names a script by a path relative to the checkout, it runs the version in the workspace, which an agent may have changed.
 - **Workspaces from earlier versions.** A task that started before an upgrade from linked worktrees finishes in its worktree, which shares your repository until the task ends.
 
+## Mail passwords
+
+A [mail trigger](CONFIGURATION.md#triggers) signs in with an app password that you give once.
+
+- The daemon keeps it in `STATE_DIR/mail`, in a file with mode 0600 that is not encrypted. It is not in the configuration, the database, the logs, or any answer of the API.
+- The file belongs to one address on one server. After a change of either, the password is asked again, so a configuration cannot send it to another server. It is deleted when no trigger uses the mailbox.
+- The connection always uses TLS with a valid certificate, and no command that changes the mailbox is ever sent.
+- An app password opens the whole mailbox, and what can read files as you can read it; see [Residual risk](#residual-risk). A mailbox made only for GoWorkerAI limits what is at stake, and you can revoke the password at your provider at any time.
+- Who can write from an allowed address can start tasks with any text. The [rails](CONFIGURATION.md#admission-rails), the limits of the trigger and your approvals apply to them like to any other task.
+
 ## Residual risk
 
 The operator token stops a process from performing operator actions just because it can reach the socket. It is not a boundary between processes of the same OS user:
@@ -80,8 +90,8 @@ The operator token stops a process from performing operator actions just because
 - Withholding `GOWORKER_STATE_DIR` does not hide the default location. When the daemon uses the default state directory, an agent with a shell and `isolation: none` can run the ordinary CLI, such as `goworker approve`, and the CLI loads the token from that directory on its own, exactly as it does for the operator. The same holds for the confirmation of a protected branch: the daemon checks that the request names the branch, not that a person typed it.
 - The same process can read any file in `STATE_DIR/tokens` and act under that name. The audit names the token that was used, not who used it: `operator` means someone who could read `operator.token`, not proof of a person.
 - What keeps `operator.token` from an agent is its provider's own limits.
-  - **Claude Code.** Its file tools stay in the workspace. For `edit_and_run` the daemon tells its command sandbox to refuse reads of `operator.token`, `tokens`, `deliveries`, the database and its backups, and the artifacts and workspaces of other tasks.
-  - **Codex.** GoWorkerAI uses no such setting. Its commands can read any file you can, the token and the database included.
+  - **Claude Code.** Its file tools stay in the workspace. For `edit_and_run` the daemon tells its command sandbox to refuse reads of `operator.token`, `tokens`, `mail`, `deliveries`, the database and its backups, and the artifacts and workspaces of other tasks.
+  - **Codex.** GoWorkerAI uses no such setting. Its commands can read any file you can, the token, the mail passwords and the database included.
   - **Antigravity.** It runs only on macOS. Its sandbox hides your home directory except for its workspace and sign-in, so keep the state directory inside your home.
   - Keep secrets out of task inputs.
 - A scoped token still spends your quota: it can submit work and fire triggers up to the [rails](CONFIGURATION.md#admission-rails) and budgets you set, and automatic approval and delivery treat that work like any other.

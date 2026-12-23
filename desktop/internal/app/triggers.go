@@ -57,6 +57,13 @@ func (b *ClientBackend) SetTriggerPaused(ctx context.Context, id string, paused 
 	return b.mapError(err)
 }
 
+// SetTriggerPassword signs in to the mailbox of a mail trigger and keeps the
+// password when the server accepts it.
+func (b *ClientBackend) SetTriggerPassword(ctx context.Context, id, password string) error {
+	_, err := b.api.SetTriggerPassword(ctx, id, password)
+	return b.mapError(err)
+}
+
 // FireTrigger runs a fire trigger once with a fresh request ID, so each press
 // of Run now admits one task.
 func (b *ClientBackend) FireTrigger(ctx context.Context, id string) (task, error) {

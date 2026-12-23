@@ -19,6 +19,9 @@ type Trigger struct {
 	Schedule *triggers.Schedule
 	GitHub   *triggers.GitHub
 	Git      *triggers.Git
+	Mail     *triggers.Mail
+	// MailConfig is the mailbox of a mail trigger as the manifest writes it.
+	MailConfig triggers.MailConfig
 	// Repository and Label configure a github trigger.
 	Repository string
 	Label      string
@@ -37,7 +40,7 @@ type TriggerLimits struct {
 
 func (t Trigger) widens(prior Trigger) bool {
 	return prior.Source != t.Source || prior.Project != t.Project || prior.Workflow != t.Workflow ||
-		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch ||
+		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch || !prior.MailConfig.Equal(t.MailConfig) ||
 		prior.Timezone != t.Timezone || !maps.Equal(prior.Inputs, t.Inputs) ||
 		catchUpRank(t.CatchUp) > catchUpRank(prior.CatchUp) ||
 		len(prior.Conditions.Rules) > 0 && !prior.Conditions.Equal(t.Conditions) ||

@@ -51,6 +51,21 @@ func (c *Client) FireTrigger(ctx context.Context, id string, req FireTriggerRequ
 	return call[Task](ctx, c, http.MethodPost, path+"/fire", req, MaxSubmitTaskBytes)
 }
 
+// TriggerPasswordRequest carries the password of the mailbox of a mail trigger.
+type TriggerPasswordRequest struct {
+	Password string `json:"password"`
+}
+
+// SetTriggerPassword signs in to the mailbox of a mail trigger and, when the
+// server accepts it, keeps the password. No call returns it.
+func (c *Client) SetTriggerPassword(ctx context.Context, id, password string) (Acceptance, error) {
+	path, err := resourcePath("triggers", id)
+	if err != nil {
+		return Acceptance{}, err
+	}
+	return call[Acceptance](ctx, c, http.MethodPost, path+"/password", TriggerPasswordRequest{Password: password}, MaxTriggerPasswordBytes)
+}
+
 // PauseTrigger durably pauses a trigger.
 func (c *Client) PauseTrigger(ctx context.Context, id string) (Acceptance, error) {
 	return c.setTriggerPause(ctx, id, "pause")

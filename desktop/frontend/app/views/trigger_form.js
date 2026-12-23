@@ -1,17 +1,18 @@
 "use strict";
 
 // The form that chooses when a workflow starts by itself: on a schedule, with
-// new commits, or with a labelled GitHub issue.
+// new commits, with a labelled GitHub issue, or with a mail.
 
 // What each source can fill in, as the daemon names it in templates.
 const triggerValues = {
   schedule: ["local_slot"],
   git: ["title", "message", "author", "commit", "previous"],
   github: ["title", "body", "author", "number", "url"],
+  mail: ["subject", "body", "from", "date"],
 };
 
 // What the conditions of each source can look at, and how. A schedule has nothing to look at.
-const ruleFields = { schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"] };
+const ruleFields = { schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"], mail: ["subject", "body", "from"] };
 const ruleTests = ["contains", "not_contains", "equals", "not_equals", "starts_with", "not_starts_with", "ends_with", "not_ends_with"];
 const maxRules = 10;
 
@@ -36,6 +37,8 @@ function openTriggerDialog(workflow, id, opener) {
     repeat: choice.repeat, weekday: choice.weekday, day: choice.day, time: choice.time, cron: choice.cron, timezone: zone,
     "catch-up": trigger?.catch_up ?? "once",
     branch: trigger?.branch ?? "", repository: trigger?.repository ?? "", label: trigger?.label ?? "",
+    address: trigger?.mail?.address ?? "", from: (trigger?.mail?.from ?? []).join(", "), password: "",
+    server: trigger?.mail?.server ?? "", verifier: trigger?.mail?.verifier ?? "", folder: trigger?.mail?.folder ?? "",
     "max-open": trigger ? trigger.limits?.max_open || "" : "1", "max-day": trigger?.limits?.max_per_day || "",
   })) $(`trigger-${name}`).value = value;
 
@@ -85,7 +88,7 @@ function triggerDefaults(source) {
   const main = texts.find(({ schema }) => schema.required) ?? texts[0];
   if (!main || source === "schedule") return {};
   const defaults = { [main.name]: t(`triggers.default.${source}`) };
-  if (main.name !== "summary" && texts.some(({ name }) => name === "summary")) defaults.summary = "{{.title}}";
+  if (main.name !== "summary" && texts.some(({ name }) => name === "summary")) defaults.summary = source === "mail" ? "{{.subject}}" : "{{.title}}";
   return defaults;
 }
 
@@ -115,6 +118,7 @@ function setTriggerSource(source) {
   for (const rule of triggerForm.rules) if (fields.length && !fields.includes(rule.field)) rule.field = fields[0];
   renderTriggerRules();
   syncTriggerRepeat();
+  syncTriggerMail();
 }
 
 function renderTriggerRules() {
@@ -131,7 +135,7 @@ function renderTriggerRules() {
     const value = element("input");
     value.required = true;
     value.maxLength = 512;
-    value.placeholder = t(`triggers.rule.example.${rule.field === "files" ? "files" : rule.field === "author" ? "author" : "text"}`);
+    value.placeholder = t(`triggers.rule.example.${["files", "author", "from"].includes(rule.field) ? rule.field : "text"}`);
     for (const [control, key, name] of [[field, "field", "triggers.rule.field"], [test, "is", "triggers.rule.test"], [value, "value", "triggers.rule.value"]]) {
       control.value = rule[key];
       control.setAttribute("aria-label", t(name, { number: index + 1 }));
@@ -175,6 +179,18 @@ function syncTriggerRepeat() {
   ]) $(id).closest(".form-field").hidden = !shown;
 }
 
+// syncTriggerMail asks for a password when none is known for the mailbox, and
+// for the server when the address does not tell it.
+function syncTriggerMail() {
+  const saved = triggerForm.trigger?.mail;
+  const same = (name) => (saved?.[name] ?? "") === $(`trigger-${name}`).value.trim();
+  const kept = Boolean(saved) && !triggerForm.passwordRefused && same("address") && same("server");
+  $("trigger-password").required = !kept;
+  $("trigger-password").placeholder = t(kept ? "triggers.password_keep" : "triggers.field.password_placeholder");
+  const custom = GoWorkerLogic.needsMailServer($("trigger-address").value) || $("trigger-server").value || $("trigger-verifier").value;
+  $("trigger-mail-server").hidden = triggerForm.source !== "mail" || !custom;
+}
+
 // missingTriggerField is the first visible field that needs a value.
 function missingTriggerField() {
   return [...$("trigger-form").querySelectorAll("input, select, textarea")]
@@ -188,6 +204,7 @@ function readTriggerForm() {
     repeat: value("repeat"), weekday: value("weekday"), day: value("day"), time: value("time"), cron: value("cron"),
     timezone: value("timezone"), catchUp: value("catch-up"),
     branch: value("branch"), repository: value("repository"), label: value("label"),
+    address: value("address"), from: value("from"), server: value("server"), verifier: value("verifier"), folder: value("folder"),
     match: triggerForm.match, rules: ruleFields[triggerForm.source].length ? triggerForm.rules : [],
     maxOpen: value("max-open"), maxPerDay: value("max-day"),
     inputs: Object.fromEntries(triggerForm.fields.map(({ name, control }) => [name, control.value])),
@@ -241,6 +258,7 @@ async function publishTrigger(id, trigger, message) {
     opener: save,
     onPublished: async (response) => {
       await adoptConfig(response, config);
+      if (trigger?.source === "mail" && !await saveTriggerPassword(id, trigger)) return;
       $("trigger-dialog").close();
       setWorkflowsFeedback(message, "green");
     },
@@ -252,6 +270,37 @@ async function publishTrigger(id, trigger, message) {
   });
   save.disabled = remove.disabled = false;
   save.textContent = t("triggers.save");
+}
+
+// saveTriggerPassword hands over the password that the person wrote, if any. When
+// the server refuses it, the form stays open on the trigger, which is saved by now.
+async function saveTriggerPassword(id, trigger) {
+  const password = $("trigger-password").value;
+  if (!password) return true;
+  const save = $("trigger-save");
+  save.disabled = true;
+  save.textContent = t("triggers.password_saving");
+  try {
+    await request(`./triggers/${encodeURIComponent(id)}/password`, post(JSON.stringify({ password })));
+    return true;
+  } catch (error) {
+    const message = error.payload?.message ?? "";
+    const text = t("triggers.error.mail_kept", { error: mailErrorText(message) ?? (message || errorText(error)) });
+    if (!triggerForm) {
+      setWorkflowsFeedback(text, "red");
+      return false;
+    }
+    Object.assign(triggerForm, { id, trigger, passwordRefused: true });
+    $("trigger-remove").hidden = false;
+    syncTriggerMail();
+    $("trigger-error").textContent = text;
+    $("trigger-password").focus();
+    return false;
+  } finally {
+    save.disabled = false;
+    save.textContent = t("triggers.save");
+    void loadTriggers();
+  }
 }
 
 // The daemon says exactly what is wrong with a trigger. A cron is the common slip, so it has its own words.
@@ -271,6 +320,7 @@ function initTriggerForm() {
   }
   $("trigger-add-rule").addEventListener("click", addTriggerRule);
   $("trigger-repeat").addEventListener("change", syncTriggerRepeat);
+  for (const name of ["address", "server", "verifier"]) $(`trigger-${name}`).addEventListener("input", syncTriggerMail);
   $("trigger-form").addEventListener("submit", submitTriggerForm);
   $("trigger-form").addEventListener("input", () => { $("trigger-error").textContent = ""; });
   $("trigger-remove").addEventListener("click", removeTrigger);
@@ -280,6 +330,7 @@ function initTriggerForm() {
   $("trigger-dialog").addEventListener("close", () => {
     const { workflow, opener } = triggerForm;
     triggerForm = null;
+    $("trigger-password").value = "";
     // Saving draws the cards again, so the button that opened the form may be gone.
     const add = document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
     (opener.isConnected ? opener : add)?.focus();

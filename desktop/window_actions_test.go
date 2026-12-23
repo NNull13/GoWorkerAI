@@ -304,7 +304,7 @@ context.form = {rules: [], match: "all", fields: [text("issue", true), text("sum
 $("trigger-sources").children = [];
 $("trigger-match").children = [];
 $("trigger-form").querySelectorAll = () => [];
-run('triggerForm = form; syncTriggerRepeat = () => {}; element = () => ({});');
+run('triggerForm = form; syncTriggerRepeat = syncTriggerMail = () => {}; element = () => ({});');
 const values = () => context.form.fields.map(({control}) => control.value);
 
 run('setTriggerSource("git")');
@@ -321,11 +321,58 @@ assert.equal(context.form.rules[0].field, "title");
 run('setTriggerSource("git")');
 run('setTriggerSource("schedule")');
 assert.deepEqual(values(), ["Mine", ""], "a schedule proposes nothing");
+run('setTriggerSource("mail")');
+assert.deepEqual(values(), ["Mine", "{{.subject}}"], "a mail has a subject, not a title");
 
 context.errorText = () => "general";
 const errorFor = (payload) => { context.payload = payload; return run('triggerErrorText({payload})'); };
 assert.equal(errorFor({code: "CONFIG_INVALID", message: "cron requires five fields"}), "triggers.error.cron");
 assert.equal(errorFor({code: "CONFIG_INVALID", message: "branch must name a local branch"}), "branch must name a local branch");
 assert.equal(errorFor({code: "REVISION_CONFLICT", message: "x"}), "general");
+`, "app/views/trigger_form.js")
+}
+
+func TestTriggerPassword(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const win = makeWindow();
+const {context, $} = win;
+const run = (code) => vm.runInContext(code, context);
+load(context, process.argv[1]);
+context.GoWorkerLogic = {needsMailServer: () => false};
+context.errorText = () => "general";
+context.mailErrorText = (message) => message === "refused" ? "wrong password" : null;
+context.post = (body) => body;
+context.loadTriggers = () => {};
+const sent = [];
+context.request = async (url, body) => { sent.push([url, body]); if (context.failure) throw context.failure; };
+const fill = (address, server, password) => { for (const [name, value] of Object.entries({address, server, password, verifier: ""})) $("trigger-" + name).value = value; };
+context.trigger = {source: "mail", mail: {address: "me@gmail.com", from: ["a@b.co"]}};
+
+run('triggerForm = {source: "mail", trigger: null}');
+fill("me@gmail.com", "", "");
+run('syncTriggerMail()');
+assert.equal($("trigger-password").required, true, "a new mailbox needs its password");
+run('triggerForm = {source: "mail", id: "in", trigger}; syncTriggerMail()');
+assert.equal($("trigger-password").required, false, "an edit keeps the password");
+fill("me@gmail.com", "imap.other.com", "");
+run('syncTriggerMail()');
+assert.equal($("trigger-password").required, true, "another server needs it again");
+
+(async () => {
+  assert.equal(await run('saveTriggerPassword("in", trigger)'), true);
+  assert.deepEqual(sent, [], "an empty password is not sent");
+  fill("me@gmail.com", "", "abcd efgh");
+  assert.equal(await run('saveTriggerPassword("in", trigger)'), true);
+  assert.deepEqual(sent, [["./triggers/in/password", JSON.stringify({password: "abcd efgh"})]]);
+
+  run('triggerForm = {source: "mail", trigger: null}');
+  context.failure = {payload: {message: "refused"}};
+  assert.equal(await run('saveTriggerPassword("in", trigger)'), false);
+  assert.equal(run('triggerForm.id'), "in", "the form goes on with the saved trigger, so trying again adds no second one");
+  assert.equal($("trigger-password").required, true);
+  assert.equal($("trigger-save").disabled, false);
+  assert.match($("trigger-error").textContent, /mail_kept/);
+})().catch((error) => { console.error(error); process.exit(1); });
 `, "app/views/trigger_form.js")
 }

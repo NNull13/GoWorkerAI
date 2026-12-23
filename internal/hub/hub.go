@@ -39,7 +39,8 @@ type Deps struct {
 	ArtifactsDir   string
 	SocketPath     string
 	Now            func() time.Time
-	GitHubAPI      triggers.GitHubAPI // Reads GitHub for github triggers; nil uses the gh command.
+	GitHubAPI      triggers.GitHubAPI  // Reads GitHub for github triggers; nil uses the gh command.
+	MailDialer     triggers.MailDialer // Connects to the server of mail triggers; nil uses TLS.
 	// Uncertain says that a process of the previous daemon may still run, so
 	// the tasks it left wait for a person instead of going on.
 	Uncertain bool
@@ -66,6 +67,7 @@ type Hub struct {
 	socketPath     string
 	now            func() time.Time
 	githubAPI      triggers.GitHubAPI
+	mailDialer     triggers.MailDialer
 	catalogs       catalogMemo
 	notify         notifier
 	feed           Feed
@@ -123,7 +125,7 @@ func New(deps Deps) *Hub {
 	h := &Hub{
 		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
 		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs, uncertain: deps.Uncertain,
-		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI,
+		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI, mailDialer: deps.MailDialer,
 		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 		maintenanceEvery: time.Second,
@@ -243,6 +245,7 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: err}
 	}
 	if err == nil {
+		h.pruneMailPasswords(next)
 		h.notify.signal()
 	}
 	return revision, err

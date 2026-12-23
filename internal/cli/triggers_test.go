@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -254,7 +255,7 @@ func TestTriggersCommandDaemonError(t *testing.T) {
 }
 
 func TestTriggersCommandUsageLine(t *testing.T) {
-	const wantLine = "usage: goworker triggers list | log [ID] | pause ID | resume ID | run|fire ID --request-id ID [--input FILE|-]"
+	const wantLine = "usage: goworker triggers list | log [ID] | pause ID | resume ID | password ID | run|fire ID --request-id ID [--input FILE|-]"
 	for _, args := range [][]string{
 		{"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
 		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "bogus"},
@@ -267,5 +268,44 @@ func TestTriggersCommandUsageLine(t *testing.T) {
 		if len(seen()) != 0 {
 			t.Errorf("%q sent %+v", args, seen())
 		}
+	}
+}
+
+func TestTriggerPasswordComesFromStdin(t *testing.T) {
+	received := make(chan string, 1)
+	dir, err := os.MkdirTemp("", "gw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req client.TriggerPasswordRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		received <- r.URL.Path + " " + req.Password
+		_ = json.NewEncoder(w).Encode(client.Acceptance{Accepted: true})
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	prior := promptIn
+	t.Cleanup(func() { promptIn = prior })
+	tty := promptIsTTY
+	promptIsTTY = func() bool { return false }
+	t.Cleanup(func() { promptIsTTY = tty })
+	promptIn = strings.NewReader("abcd efgh\nrest\n")
+	if err := triggersCommand(t.Context(), client.New(socket), []string{"password", "inbox"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-received; got != "/triggers/inbox/password abcd efgh" {
+		t.Fatalf("request = %q", got)
+	}
+	promptIn = strings.NewReader("\n")
+	if err := triggersCommand(t.Context(), client.New(socket), []string{"password", "inbox"}); err == nil {
+		t.Fatal("an empty password was sent")
 	}
 }

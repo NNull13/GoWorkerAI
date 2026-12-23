@@ -37,6 +37,15 @@ func (s *server) handleTriggerFire(w http.ResponseWriter, r *http.Request) {
 	respond(w, result, err)
 }
 
+func (s *server) handleTriggerPassword(w http.ResponseWriter, r *http.Request) {
+	var req client.TriggerPasswordRequest
+	if !decode(w, r, &req, client.MaxTriggerPasswordBytes) {
+		return
+	}
+	err := s.hub.SetTriggerPassword(r.Context(), r.PathValue("id"), req.Password)
+	respond(w, client.Acceptance{Accepted: err == nil}, err)
+}
+
 func (s *server) handleTriggerPause(paused bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := s.hub.PauseTrigger(r.Context(), r.PathValue("id"), paused)

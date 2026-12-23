@@ -290,7 +290,7 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 	if state.Pending != "" {
 		item, err = source.Resolve(ctx, state.Pending, state.Cursor)
 		if err != nil {
-			// A pending key that cannot be read can never be admitted.
+			// The cursor stays, so the next poll finds the item again if it is still there.
 			event := triggerEvent(id, state.Pending, tasks.TriggerError, triggerDiagnostic("pending slot is unreadable", err))
 			state.Pending, state.Deferred, state.NextPollAt = "", "", nil
 			state.LastError, state.Failures = event.Reason, 0
@@ -302,10 +302,14 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 			return h.failTriggerPoll(ctx, state, now, triggerEvent(id, "", tasks.TriggerError, triggerDiagnostic("source polling failed", err)))
 		}
 		item = result.Item
-		if item.Key != "" && !t.Conditions.Met(item.Fields) {
+		skip := item.Refused
+		if skip == "" && item.Key != "" && !t.Conditions.Met(item.Fields) {
+			skip = "conditions"
+		}
+		if skip != "" {
 			// Nothing to retry: the next poll goes on from the item.
 			state.Cursor, state.LastError, state.Failures = item.Key, "", 0
-			return h.db.SaveTrigger(ctx, &state, triggerEvent(id, item.Key, tasks.TriggerSkipped, "conditions"))
+			return h.db.SaveTrigger(ctx, &state, triggerEvent(id, item.Key, tasks.TriggerSkipped, skip))
 		}
 		var events []storage.TriggerEvent
 		if result.Skipped != "" {
@@ -365,6 +369,9 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 func (h *Hub) triggerSource(cat workflows.Catalog, t workflows.Trigger) triggers.Source {
 	if t.Git != nil {
 		return t.Git.WithLog(h.commitLog(cat.Projects[t.Project].Root, t.Branch, t.Git.ReadsFiles()))
+	}
+	if t.Mail != nil {
+		return h.mailbox(t.Mail)
 	}
 	if t.GitHub != nil {
 		if h.githubAPI != nil {

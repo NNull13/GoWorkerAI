@@ -1,0 +1,465 @@
+package triggers
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net"
+	"net/mail"
+	"net/textproto"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// MailSource is the manifest name of the mail trigger source.
+const MailSource = "mail"
+
+const (
+	maxMailSenders = 20
+	maxMailPerPoll = 50
+	maxMailRange   = 5000
+	maxMailHeader  = 128 << 10
+	maxMailRead    = 256 << 10
+	maxMailBody    = 16 << 10
+	maxMailSubject = 512
+	maxMailParts   = 50
+	maxMailDepth   = 5
+	mailPort       = "993"
+	// checkTimeout is shorter than what a client of the daemon waits.
+	checkTimeout = 10 * time.Second
+	gmailServer  = "imap.gmail.com:" + mailPort
+)
+
+// ErrMailPassword reports that nobody gave the password of the mailbox yet.
+var ErrMailPassword = errors.New("the mailbox has no password yet: edit the trigger in the window, or run goworker triggers password")
+
+// mailProvider is what the providers that take an app password need.
+type mailProvider struct {
+	domains          []string
+	server, verifier string
+}
+
+var mailProviders = []mailProvider{
+	{[]string{"gmail.com", "googlemail.com"}, gmailServer, "mx.google.com"},
+	{[]string{"icloud.com", "me.com", "mac.com"}, "imap.mail.me.com:" + mailPort, "dmarc.icloud.com"},
+}
+
+// MailConfig names a mailbox and who can start tasks by writing to it.
+type MailConfig struct {
+	Address string   `json:"address" yaml:"address"`
+	Server  string   `json:"server,omitempty" yaml:"server,omitempty"`
+	Folder  string   `json:"folder,omitempty" yaml:"folder,omitempty"`
+	From    []string `json:"from" yaml:"from"`
+	// Verifier is the name that the mail server signs its checks of the
+	// sender with, the first word of its Authentication-Results headers.
+	Verifier string `json:"verifier,omitempty" yaml:"verifier,omitempty"`
+}
+
+// Equal reports whether both name the same mailbox and senders.
+func (c MailConfig) Equal(other MailConfig) bool {
+	return c.Address == other.Address && c.Server == other.Server && c.Folder == other.Folder &&
+		c.Verifier == other.Verifier && slices.Equal(c.From, other.From)
+}
+
+// Mail reports the mail that arrives to a folder from the allowed senders. It
+// only reads, and it only believes a sender that the mail server verified.
+type Mail struct {
+	config   MailConfig
+	password string
+	dial     MailDialer
+}
+
+// NewMail validates the mailbox and fills in what its provider needs.
+func NewMail(config MailConfig) (*Mail, error) {
+	config.From = slices.Clone(config.From)
+	domain, err := mailDomain(config.Address)
+	if err != nil {
+		return nil, fmt.Errorf("address: %w", err)
+	}
+	for _, p := range mailProviders {
+		if slices.Contains(p.domains, domain) && config.Server == "" {
+			config.Server = p.server
+		}
+	}
+	if config.Server == "" {
+		return nil, errors.New("server must name the IMAP server of the mailbox")
+	}
+	host, port, err := net.SplitHostPort(config.Server)
+	if err != nil {
+		host, port = config.Server, mailPort
+	}
+	if !mailHost.MatchString(host) {
+		return nil, errors.New("server must be a host name, with an optional port")
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return nil, errors.New("server has an invalid port")
+	}
+	config.Server = net.JoinHostPort(strings.ToLower(host), port)
+	for _, p := range mailProviders {
+		if p.server == config.Server && config.Verifier == "" {
+			config.Verifier = p.verifier
+		}
+	}
+	config.Verifier = strings.ToLower(config.Verifier)
+	if !mailHost.MatchString(config.Verifier) {
+		return nil, errors.New("verifier must be the name that starts the Authentication-Results headers of the mail server")
+	}
+	config.Folder = cmp.Or(config.Folder, "INBOX")
+	if !printableASCII(config.Folder) || len(config.Folder) > 200 {
+		return nil, errors.New("folder must have 1 to 200 characters without accents")
+	}
+	if len(config.From) == 0 || len(config.From) > maxMailSenders {
+		return nil, fmt.Errorf("from must list 1 to %d allowed senders", maxMailSenders)
+	}
+	for i, sender := range config.From {
+		if _, err := mailDomain(sender); err != nil {
+			return nil, fmt.Errorf("from: %w", err)
+		}
+		config.From[i] = strings.ToLower(sender)
+	}
+	return &Mail{config: config, dial: dialMail}, nil
+}
+
+var mailHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+
+// mailDomain checks a bare address and returns its domain in lower case.
+func mailDomain(address string) (string, error) {
+	parsed, err := mail.ParseAddress(address)
+	if err != nil || parsed.Address != address || !printableASCII(address) || len(address) > 254 {
+		return "", fmt.Errorf("%q is not a mail address", Trunc(100, address))
+	}
+	return strings.ToLower(address[strings.LastIndexByte(address, '@')+1:]), nil
+}
+
+// Account names the mailbox and the server that its password is for.
+func (m *Mail) Account() string {
+	return strings.ToLower(m.config.Address) + " " + m.config.Server
+}
+
+// SourceKey identifies the folder, so changing it restarts the trigger from
+// the newest mail that the new one has.
+func (m *Mail) SourceKey() string {
+	return MailSource + "/" + m.Account() + "/" + m.config.Folder
+}
+
+// WithPassword returns a copy that signs in with password.
+func (m *Mail) WithPassword(password string) *Mail {
+	copied := *m
+	copied.password = password
+	return &copied
+}
+
+// WithDialer returns a copy that connects through dial.
+func (m *Mail) WithDialer(dial MailDialer) *Mail {
+	copied := *m
+	copied.dial = dial
+	return &copied
+}
+
+// Fields returns representative values for validating input templates.
+func (m *Mail) Fields() map[string]any {
+	return map[string]any{"subject": "Example subject", "body": "Example body", "from": m.config.From[0], "date": "2026-01-01T00:00:00Z"}
+}
+
+// Check signs in and opens the folder.
+func (m *Mail) Check(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	s, _, _, err := m.open(ctx)
+	if err == nil {
+		s.close()
+	}
+	return err
+}
+
+func (m *Mail) open(ctx context.Context) (s *imapSession, validity, next uint32, err error) {
+	if m.password == "" {
+		return nil, 0, 0, ErrMailPassword
+	}
+	password := m.password
+	if m.config.Server == gmailServer {
+		// Google shows an app password in groups of four letters.
+		password = strings.ReplaceAll(password, " ", "")
+	}
+	if !printableASCII(password) {
+		return nil, 0, 0, ErrMailLogin
+	}
+	return openIMAP(ctx, m.dial, m.config.Server, m.config.Address, password, m.config.Folder)
+}
+
+// Poll returns the oldest mail after cursor from an allowed sender. The cursor
+// is the UIDVALIDITY of the folder and the last UID handled; before the first
+// one, or when the server numbers the folder again, it starts after the newest
+// mail. Mail from anyone else is passed over by returning a newer cursor.
+func (m *Mail) Poll(ctx context.Context, cursor string, _ time.Time) (Poll, error) {
+	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
+	defer cancel()
+	s, validity, next, err := m.open(ctx)
+	if err != nil {
+		return Poll{}, err
+	}
+	defer s.close()
+	known, last, ok := parseMailKey(cursor)
+	if !ok || known != validity {
+		return Poll{Cursor: mailKey(validity, next-1)}, nil
+	}
+	if last >= next-1 {
+		return Poll{}, nil
+	}
+	newest := min(next-1, last+min(maxMailRange, next-1-last))
+	uids, err := s.between(last+1, newest)
+	if err != nil {
+		return Poll{}, err
+	}
+	slices.Sort(uids)
+	for _, uid := range uids[:min(len(uids), maxMailPerPoll)] {
+		item, ok, err := m.read(s, validity, uid)
+		if err != nil && uid != uids[0] {
+			// Keep what this poll examined, so a slow server cannot stop it for good.
+			return Poll{Cursor: mailKey(validity, last)}, nil
+		}
+		if err != nil {
+			return Poll{}, err
+		}
+		if ok {
+			return Poll{Item: item}, nil
+		}
+		last = uid
+	}
+	if len(uids) <= maxMailPerPoll {
+		last = newest
+	}
+	return Poll{Cursor: mailKey(validity, last)}, nil
+}
+
+// Resolve reads a pending mail again.
+func (m *Mail) Resolve(ctx context.Context, key, _ string) (Item, error) {
+	validity, uid, ok := parseMailKey(key)
+	if !ok {
+		return Item{}, errors.New("mail key is not a mail number")
+	}
+	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
+	defer cancel()
+	s, current, _, err := m.open(ctx)
+	if err != nil {
+		return Item{}, err
+	}
+	defer s.close()
+	if current != validity {
+		return Item{}, errors.New("the mail server numbered the folder again")
+	}
+	item, ok, err := m.read(s, validity, uid)
+	if err == nil && (!ok || item.Refused != "") {
+		err = errors.New("the mail is gone or no longer qualifies")
+	}
+	return item, err
+}
+
+// read returns a mail of an allowed sender. ok is false for any other mail.
+func (m *Mail) read(s *imapSession, validity, uid uint32) (item Item, ok bool, err error) {
+	raw, err := s.fetch(uid, "HEADER", maxMailHeader)
+	if err != nil || raw == nil {
+		return Item{}, false, err
+	}
+	message, err := mail.ReadMessage(io.MultiReader(bytes.NewReader(raw), strings.NewReader("\r\n\r\n")))
+	if err != nil {
+		return Item{}, false, nil
+	}
+	sender, ok := m.sender(message.Header)
+	if !ok {
+		return Item{}, false, nil
+	}
+	item = Item{Key: mailKey(validity, uid)}
+	verified := verifiedSender(message.Header, m.config.Verifier, sender)
+	if !verified && m.config.Server == gmailServer && sender == strings.ToLower(m.config.Address) {
+		// Gmail delivers what the account sends to itself without checking it.
+		if verified, err = s.sent(uid); err != nil {
+			return Item{}, false, err
+		}
+	}
+	if !verified {
+		item.Refused = "sender_not_verified"
+		return item, true, nil
+	}
+	if raw, err = s.fetch(uid, "", maxMailRead); err != nil || raw == nil {
+		return Item{}, false, err
+	}
+	message, err = mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return Item{}, false, nil
+	}
+	subject, err := (&mime.WordDecoder{CharsetReader: charsetReader}).DecodeHeader(message.Header.Get("Subject"))
+	if err != nil {
+		subject = message.Header.Get("Subject")
+	}
+	parts := maxMailParts
+	date := ""
+	if at, err := message.Header.Date(); err == nil {
+		date = at.UTC().Format(time.RFC3339)
+	}
+	item.Fields = map[string]any{
+		"subject": Trunc(maxMailSubject, strings.Join(strings.Fields(cleanText(subject)), " ")),
+		"body":    Trunc(maxMailBody, strings.TrimSpace(plainText(textproto.MIMEHeader(message.Header), message.Body, maxMailDepth, &parts))),
+		"from":    sender, "date": date,
+	}
+	return item, true, nil
+}
+
+// sender returns the address of the only sender when it is an allowed one.
+func (m *Mail) sender(header mail.Header) (string, bool) {
+	from := header["From"]
+	if len(from) != 1 {
+		return "", false
+	}
+	list, err := (&mail.AddressParser{WordDecoder: &mime.WordDecoder{CharsetReader: charsetReader}}).ParseList(from[0])
+	if err != nil || len(list) != 1 {
+		return "", false
+	}
+	address := strings.ToLower(list[0].Address)
+	return address, slices.Contains(m.config.From, address)
+}
+
+var (
+	mailComment = regexp.MustCompile(`\([^()]*\)`)
+	mailQuoted  = regexp.MustCompile(`"[a-z0-9+/=._-]*"`)
+	mailResult  = regexp.MustCompile(`^(\w+)\s*=\s*(\w+)`)
+)
+
+// verifiedSender reports whether the mail server vouches for the domain of the
+// sender. Anyone can write an Authentication-Results header, so only the
+// topmost one with the name of the server counts: servers put their own above
+// what the mail brought.
+func verifiedSender(header mail.Header, verifier, sender string) bool {
+	domain := sender[strings.LastIndexByte(sender, '@')+1:]
+	for _, value := range header["Authentication-Results"] {
+		value = strings.ToLower(value)
+		name, results, _ := strings.Cut(value, ";")
+		if words := strings.Fields(name); len(words) == 0 || words[0] != verifier {
+			continue
+		}
+		results = mailQuoted.ReplaceAllString(results, "")
+		if strings.ContainsAny(results, "\"\\") {
+			// The address of the sender can carry quoted text, which could
+			// end a comment and pass for a result of the server.
+			return false
+		}
+		for stripped := ""; stripped != results; {
+			stripped = results
+			results = mailComment.ReplaceAllString(results, " ")
+		}
+		if strings.ContainsAny(results, "()") {
+			return false
+		}
+		for _, result := range strings.Split(results, ";") {
+			match := mailResult.FindStringSubmatch(strings.TrimSpace(result))
+			if len(match) != 3 || match[2] != "pass" {
+				continue
+			}
+			properties := strings.Fields(result)
+			switch match[1] {
+			case "dmarc":
+				if slices.Contains(properties, "header.from="+domain) {
+					return true
+				}
+			case "dkim":
+				if slices.Contains(properties, "header.d="+domain) || slices.Contains(properties, "header.i=@"+domain) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// plainText returns the first text/plain part that is not an attachment. A
+// part cut by the read limit keeps what was read.
+func plainText(header textproto.MIMEHeader, body io.Reader, depth int, parts *int) string {
+	mediaType, params, err := mime.ParseMediaType(cmp.Or(header.Get("Content-Type"), "text/plain"))
+	if err != nil {
+		return ""
+	}
+	if disposition, _, _ := mime.ParseMediaType(header.Get("Content-Disposition")); disposition == "attachment" {
+		return ""
+	}
+	if strings.HasPrefix(mediaType, "multipart/") {
+		if depth == 0 || params["boundary"] == "" {
+			return ""
+		}
+		reader := multipart.NewReader(body, params["boundary"])
+		for ; *parts > 0; *parts-- {
+			part, err := reader.NextRawPart()
+			if err != nil {
+				return ""
+			}
+			if text := plainText(part.Header, part, depth-1, parts); text != "" {
+				return text
+			}
+		}
+		return ""
+	}
+	if mediaType != "text/plain" {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(header.Get("Content-Transfer-Encoding"))) {
+	case "base64":
+		body = base64.NewDecoder(base64.StdEncoding, body)
+	case "quoted-printable":
+		body = quotedprintable.NewReader(body)
+	}
+	if body, err = charsetReader(params["charset"], body); err != nil {
+		return ""
+	}
+	data, _ := io.ReadAll(io.LimitReader(body, maxMailRead))
+	return cleanText(string(data))
+}
+
+// charsetReader reads the character sets that mail in our languages uses.
+func charsetReader(charset string, input io.Reader) (io.Reader, error) {
+	switch strings.ToLower(charset) {
+	case "", "utf-8", "us-ascii":
+		return input, nil
+	case "iso-8859-1", "iso-8859-15", "windows-1252":
+		data, err := io.ReadAll(io.LimitReader(input, maxMailRead))
+		text := make([]rune, len(data))
+		for i, b := range data {
+			text[i] = rune(b)
+		}
+		if len(data) > 0 {
+			err = nil
+		}
+		return strings.NewReader(string(text)), err
+	default:
+		return nil, fmt.Errorf("unsupported character set %q", Trunc(40, charset))
+	}
+}
+
+// cleanText leaves valid text with plain line ends and no control characters.
+func cleanText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(text, "�"))
+}
+
+func mailKey(validity, uid uint32) string { return fmt.Sprintf("%d-%d", validity, uid) }
+
+func parseMailKey(key string) (validity, uid uint32, ok bool) {
+	first, second, _ := strings.Cut(key, "-")
+	v, errV := strconv.ParseUint(first, 10, 32)
+	u, errU := strconv.ParseUint(second, 10, 32)
+	return uint32(v), uint32(u), errV == nil && errU == nil && v > 0
+}

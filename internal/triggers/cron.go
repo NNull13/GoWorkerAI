@@ -26,6 +26,8 @@ const (
 type Item struct {
 	Key    string
 	Fields map[string]any
+	// Refused says why the item can start nothing. The trigger passes over it.
+	Refused string
 }
 
 // Poll reports the next item and, when catch-up passes over missed slots, the
