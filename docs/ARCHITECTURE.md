@@ -49,7 +49,7 @@ For imports between GoWorkerAI packages, apply these rules to production code.
 5. Application packages (`internal/hub`, `internal/api`, `internal/cli`, `internal/eval`, and `internal/agentmcp`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` may also import the hub.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.
 7. The public `client` and its subpackages may import only the Go standard library.
-8. The composition root (`cmd/goworker`) may import any package.
+8. The composition root (`cmd/goworker`) and the endurance program (`evals/endurance`) may import any package.
 
 Shared test helpers under a capability's nested `internal/` directory may import their parent capability, domain packages, and `internal/clitest`, which writes the scripts that stand in for provider CLIs in tests. The desktop module uses the public client and cannot import core `internal/` packages.
 

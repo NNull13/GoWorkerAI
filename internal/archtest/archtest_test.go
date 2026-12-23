@@ -64,6 +64,7 @@ func classify(path string) packageRole {
 		{"internal/archtest", testHelper},
 		{"internal/clitest", testHelper},
 		{"examples", testHelper},
+		{"evals/endurance", root},
 		{"client", public},
 		{"cmd/goworker", root},
 	}
