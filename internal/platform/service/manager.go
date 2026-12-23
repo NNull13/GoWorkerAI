@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -159,6 +160,16 @@ func (m Manager) Status(ctx context.Context) (Status, error) {
 	}
 	status.Running = err == nil && strings.TrimSpace(string(out)) == "active"
 	return status, err
+}
+
+// EndsAtLogout reports whether the system stops the service when the last
+// session of the user ends. It is false when the system does not say.
+func (m Manager) EndsAtLogout(ctx context.Context) bool {
+	if m.GOOS != "linux" {
+		return false
+	}
+	out, err := m.command(ctx, "loginctl", "show-user", strconv.Itoa(m.UID), "--property=Linger", "--value")
+	return err == nil && strings.TrimSpace(string(out)) == "no"
 }
 
 func (m Manager) launchdState(ctx context.Context) (running, loaded bool, err error) {

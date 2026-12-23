@@ -32,7 +32,10 @@ func RunService(ctx context.Context, c serviceTaskLister, args []string, stateDi
 	}
 	switch args[0] {
 	case "install":
-		return installService(ctx, manager, stateDir)
+		if err := installService(ctx, manager, stateDir); err != nil {
+			return err
+		}
+		return printLogoutNote(ctx, w, manager)
 	case "uninstall":
 		return manager.Uninstall(ctx)
 	default:
@@ -78,6 +81,18 @@ func printServiceStatus(ctx context.Context, w io.Writer, manager service.Manage
 	}
 	_, err = fmt.Fprintf(w, "installed: %s\nrunning: %s\nreachable: %s\n",
 		yesNo(status.Installed), yesNo(status.Running), yesNo(probeErr == nil))
+	if err != nil || !status.Installed {
+		return err
+	}
+	return printLogoutNote(ctx, w, manager)
+}
+
+// printLogoutNote warns when the daemon will not outlive the user's sessions.
+func printLogoutNote(ctx context.Context, w io.Writer, manager service.Manager) error {
+	if !manager.EndsAtLogout(ctx) {
+		return nil
+	}
+	_, err := fmt.Fprintln(w, "note: the daemon stops when your last session ends, SSH included, and does not start at boot; to keep it running: sudo loginctl enable-linger \"$USER\"")
 	return err
 }
 

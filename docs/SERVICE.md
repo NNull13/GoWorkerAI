@@ -10,7 +10,7 @@ sudo loginctl enable-linger "$USER"
 goworker service status
 ```
 
-Run `install` in a terminal where the agent CLIs work, because the service keeps its `PATH`. Without `enable-linger`, systemd stops your services a few seconds after your last session ends, SSH included, and starts none at boot.
+Run `install` in a terminal where the agent CLIs work, because the service keeps its `PATH`. Without `enable-linger`, systemd stops your services a few seconds after your last session ends, SSH included, and starts none at boot; `goworker service status` says so when that is your case.
 
 ## After a restart
 
