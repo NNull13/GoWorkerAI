@@ -4,13 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
@@ -47,7 +43,6 @@ type diffFile struct {
 
 type stepEvidence struct {
 	Step   string `json:"step"`
-	Report string `json:"report"`
 	Output string `json:"output"`
 }
 
@@ -69,18 +64,17 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 		return approvalDetail{}, err
 	}
 	var subject struct {
-		Evidence []stepEvidence `json:"evidence"`
+		Snapshot string `json:"snapshot"`
 	}
 	if err := json.Unmarshal(value.Subject, &subject); err != nil {
 		return approvalDetail{}, errors.New("could not read the approval subject")
 	}
 	out := approvalDetail{Approval: viewApproval(value)}
-	if n := len(subject.Evidence); n > 0 {
-		// Step reports are cumulative. The last report is bound to the gate snapshot.
-		last := subject.Evidence[n-1]
-		patch, _, err := readArtifact(b.stateDir, task.ID, last.Step, ".diff", last.Report, 4<<20, false)
+	if subject.Snapshot != "" {
+		// The gate snapshot names the change under review, not a later one.
+		diff, err := b.api.TaskDiff(ctx, task.ID, subject.Snapshot)
 		out.DiffUnavailable = err != nil
-		out.Files = parseDiff(patch)
+		out.Files = parseDiff(string(diff.Patch))
 	}
 	out.Checks = passedChecks(events, cfg.Workflows[task.Workflow], value.Step)
 	out.Summary, out.Usage = approvalObservations(events, value)
@@ -160,77 +154,61 @@ func (b *ClientBackend) TaskCheck(ctx context.Context, id string) (checkResult, 
 		return checkResult{}, nil
 	}
 	// A failing process never commits step evidence or reaches its approval.
-	// Only open the log named by the failure record for this task and step.
+	// Only read the log named by the failure record of this task.
 	step, log, ok := failedStep(task.Reason)
 	if !ok {
 		return checkResult{}, nil
 	}
-	output, truncated, err := readArtifact(b.stateDir, task.ID, step, ".log", log, 16<<10, true)
-	return checkResult{Step: step, Status: checkFailed, Output: output, Truncated: truncated, Unavailable: err != nil}, nil
+	text, err := b.api.TaskLog(ctx, task.ID, log)
+	return checkResult{Step: step, Status: checkFailed, Output: text.Text, Truncated: text.Truncated, Unavailable: err != nil}, nil
 }
 
-func failedStep(reason string) (step, log string, ok bool) {
+// checkLogTail is how much of the end of a failed step's log the window shows.
+const checkLogTail = 16 << 10
+
+// failedStep reads the step and its log from the reason of a failed task.
+func failedStep(reason string) (step string, log client.TaskLogOptions, ok bool) {
 	// A check that exhausted its fix attempts is prefixed with "check_failed: "
 	// and carries the last check output after the log path.
 	reason, _, _ = strings.Cut(strings.TrimPrefix(reason, "check_failed: "), "\n")
 	rest, ok := strings.CutPrefix(reason, "step ")
 	if !ok {
-		return "", "", false
+		return "", client.TaskLogOptions{}, false
 	}
 	step, rest, ok = strings.Cut(rest, " failed with exit status ")
 	if !ok {
-		return "", "", false
+		return "", client.TaskLogOptions{}, false
 	}
-	code, log, ok := strings.Cut(rest, "; see ")
-	_, err := strconv.Atoi(code)
-	return step, log, ok && err == nil
+	code, logPath, ok := strings.Cut(rest, "; see ")
+	if _, err := strconv.Atoi(code); !ok || err != nil {
+		return "", client.TaskLogOptions{}, false
+	}
+	log, ok = logOptions(logPath)
+	return step, log, ok
 }
 
-// readArtifact reads a task artifact named by its state-relative slash path.
-// With tail, it keeps the last limit bytes and reports truncated when it dropped some.
-func readArtifact(stateDir, taskID, step, ext, recordedPath string, limit int64, tail bool) (content string, truncated bool, err error) {
-	if !singlePathSegment(taskID) || !singlePathSegment(step) {
-		return "", false, errors.New("invalid artifact name")
+// logOptions turns the path of a log, artifacts/TASK/[.fix-N/]STEP[.ROUND].log,
+// into the request that reads it.
+func logOptions(logPath string) (client.TaskLogOptions, bool) {
+	dir, file := path.Split(logPath)
+	name, ok := strings.CutSuffix(file, ".log")
+	if !ok || name == "" {
+		return client.TaskLogOptions{}, false
 	}
-	rel := path.Join("artifacts", taskID, step+ext)
-	if recordedPath != rel {
-		return "", false, errors.New("artifact path does not match the task")
-	}
-	root, err := os.OpenRoot(stateDir)
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = root.Close() }()
-	file, err := root.OpenFile(filepath.FromSlash(rel), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return "", false, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return "", false, err
-	}
-	if !info.Mode().IsRegular() {
-		return "", false, errors.New("artifact is not a regular file")
-	}
-	if tail && info.Size() > limit {
-		if _, err := file.Seek(info.Size()-limit, io.SeekStart); err != nil {
-			return "", false, err
+	opts := client.TaskLogOptions{Step: name, Round: 1, Repair: new(int), Tail: checkLogTail}
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		if round, err := strconv.Atoi(name[i+1:]); err == nil && round >= 2 {
+			opts.Step, opts.Round = name[:i], round
 		}
-		truncated = true
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return "", false, err
+	if number, repaired := strings.CutPrefix(path.Base(dir), ".fix-"); repaired {
+		repair, err := strconv.Atoi(number)
+		if err != nil {
+			return client.TaskLogOptions{}, false
+		}
+		opts.Repair = &repair
 	}
-	if int64(len(raw)) > limit {
-		return "", false, errors.New("artifact exceeds the display limit")
-	}
-	return string(raw), truncated, nil
-}
-
-func singlePathSegment(name string) bool {
-	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
+	return opts, true
 }
 
 func parseDiff(patch string) []diffFile {

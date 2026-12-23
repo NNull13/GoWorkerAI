@@ -24,7 +24,7 @@ func TestActiveCatalogMapsWorkflowForm(t *testing.T) {
    },"steps":[{"id":"implement","type":"agent","profile":"dev","check":true},{"id":"verify","type":"check"},{"id":"plan","type":"agent","role":"coordinator"}]}}
   }`)})
 	}))
-	b := NewClientBackend(client.New(client.SocketPath(dir)), dir, "")
+	b := NewClientBackend(client.New(client.SocketPath(dir)), "")
 	cfg, err := b.config(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestConfigTreatsNotFoundAsUnconfiguredAndCachesRevision(t *testing.T) {
 			Data: []byte(`{"projects":{"repo":{"root":"/tmp/repo"}},"workflows":{"fix":{"projects":["repo"]}}}`),
 		})
 	}))
-	b := NewClientBackend(client.New(client.SocketPath(dir)), dir, "")
+	b := NewClientBackend(client.New(client.SocketPath(dir)), "")
 	cfg, err := b.config(t.Context())
 	if err != nil || len(cfg.Workflows) != 0 {
 		t.Fatalf("unconfigured daemon config = %+v, %v", cfg, err)

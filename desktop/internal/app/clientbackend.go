@@ -14,9 +14,8 @@ import (
 
 // ClientBackend serves the desktop view from the live daemon.
 type ClientBackend struct {
-	api      *client.Client
-	feed     *liveFeed
-	stateDir string
+	api  *client.Client
+	feed *liveFeed
 	// hint is appended to connection errors so the user can start the daemon by hand.
 	hint string
 
@@ -26,8 +25,8 @@ type ClientBackend struct {
 }
 
 // NewClientBackend returns a ClientBackend backed by api.
-func NewClientBackend(api *client.Client, stateDir, hint string) *ClientBackend {
-	return &ClientBackend{api: api, feed: newLiveFeed(api), stateDir: stateDir, hint: hint}
+func NewClientBackend(api *client.Client, hint string) *ClientBackend {
+	return &ClientBackend{api: api, feed: newLiveFeed(api), hint: hint}
 }
 
 // Notifications returns a notifier that follows the daemon feed and shows

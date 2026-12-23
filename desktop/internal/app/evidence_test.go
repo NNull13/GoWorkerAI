@@ -2,8 +2,8 @@ package app
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -34,57 +34,155 @@ func TestParseDiffSplitsFilesAndKeepsRawPatch(t *testing.T) {
 	}
 }
 
-func TestReadArtifactRejectsOutsidePathsAndSymlinks(t *testing.T) {
-	dir := t.TempDir()
-	artifacts := filepath.Join(dir, "artifacts", "t1")
-	if err := os.MkdirAll(artifacts, 0o700); err != nil {
-		t.Fatal(err)
+func TestApprovalReadsTheReviewedDiffFromTheDaemon(t *testing.T) {
+	t.Parallel()
+	const patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+caf\xe9\n"
+	tests := []struct {
+		name            string
+		subject         string
+		wantFiles       int
+		wantUnavailable bool
+		wantRequest     string
+	}{
+		{"reviewed diff", `{"snapshot":"ab12","evidence":[{"step":"implement","snapshot":"older"}]}`, 1, false, "GET /tasks/t_2/diff?snapshot=ab12"},
+		{"pruned diff", `{"snapshot":"gone"}`, 0, true, "GET /tasks/t_2/diff?snapshot=gone"},
+		{"no snapshot", `{}`, 0, false, ""},
 	}
-	outside := filepath.Join(dir, "outside")
-	if err := os.WriteFile(outside, []byte("private"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	log := filepath.Join(artifacts, "verify.log")
-	if err := os.Symlink(outside, log); err != nil {
-		t.Fatal(err)
-	}
-	rel := "artifacts/t1/verify.log"
-	for _, path := range []string{outside, log, "../artifacts/t1/verify.log", "artifacts/t1/../t1/verify.log", rel} {
-		if _, _, err := readArtifact(dir, "t1", "verify", ".log", path, 20, true); err == nil {
-			t.Fatalf("read disallowed path %s", path)
-		}
-	}
-	if err := os.Remove(log); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(log, []byte("discarded\nfailed"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := readArtifact(dir, "t1", "verify", ".log", log, 6, true); err == nil {
-		t.Fatalf("read absolute path %s", log)
-	}
-	output, truncated, err := readArtifact(dir, "t1", "verify", ".log", rel, 6, true)
-	if err != nil || output != "failed" || !truncated {
-		t.Fatalf("tail = %q, truncated %v, %v", output, truncated, err)
-	}
-	output, truncated, err = readArtifact(dir, "t1", "verify", ".log", rel, 64, true)
-	if err != nil || output != "discarded\nfailed" || truncated {
-		t.Fatalf("whole log = %q, truncated %v, %v", output, truncated, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var requests []string
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, _ *http.Request) {
+				reply(w, http.StatusOK, client.Approval{ID: "ap_1", TaskID: "t_2", Subject: json.RawMessage(tt.subject)})
+			})
+			mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+				reply(w, http.StatusOK, client.Task{ID: r.PathValue("id"), Inputs: json.RawMessage(`{}`)})
+			})
+			mux.HandleFunc("GET /tasks/{id}/events", func(w http.ResponseWriter, _ *http.Request) {
+				reply(w, http.StatusOK, []client.Event{})
+			})
+			mux.HandleFunc("GET /config", func(w http.ResponseWriter, _ *http.Request) {
+				reply(w, http.StatusOK, client.Revision{ID: "rev1", Data: []byte(`{}`)})
+			})
+			mux.HandleFunc("GET /tasks/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
+				requests = append(requests, r.Method+" "+r.URL.RequestURI())
+				if r.URL.Query().Get("snapshot") != "ab12" {
+					reply(w, http.StatusNotFound, client.ErrorResponse{Code: "NOT_FOUND", Message: "the diff was pruned"})
+					return
+				}
+				reply(w, http.StatusOK, client.TaskDiff{Step: "implement", Snapshot: "ab12", Patch: []byte(patch)})
+			})
+			got, err := newBackendOver(t, mux).Approval(t.Context(), "ap_1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Files) != tt.wantFiles || got.DiffUnavailable != tt.wantUnavailable {
+				t.Fatalf("files = %+v, unavailable %v", got.Files, got.DiffUnavailable)
+			}
+			if tt.wantFiles == 1 && (got.Files[0].Path != "a.txt" || got.Files[0].Patch != patch) {
+				t.Fatalf("file = %+v", got.Files[0])
+			}
+			if strings.Join(requests, "\n") != tt.wantRequest {
+				t.Fatalf("requests = %q, want %q", requests, tt.wantRequest)
+			}
+		})
 	}
 }
 
-func TestFailedStepReadsBothReasonFormats(t *testing.T) {
-	for _, reason := range []string{
-		"step test failed with exit status 1; see artifacts/t_1/test.log",
-		"check_failed: step test failed with exit status 1; see artifacts/t_1/test.log\nFAIL e2e\n",
-	} {
-		step, log, ok := failedStep(reason)
-		if !ok || step != "test" || log != "artifacts/t_1/test.log" {
-			t.Errorf("failedStep(%q) = %q, %q, %v", reason, step, log, ok)
-		}
+func TestTaskCheckReadsTheFailedLogFromTheDaemon(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		task        client.Task
+		want        checkResult
+		wantRequest string
+	}{
+		{
+			name:        "repaired check",
+			task:        client.Task{Status: client.TaskFailed, Reason: "check_failed: step test failed with exit status 1; see artifacts/t_1/.fix-2/test.log\nFAIL"},
+			want:        checkResult{Step: "test", Status: checkFailed, Output: "FAIL\n", Truncated: true},
+			wantRequest: "/tasks/t_1/logs?repair=2&round=1&step=test&tail=16384",
+		},
+		{
+			name:        "pruned log",
+			task:        client.Task{Status: client.TaskFailed, Reason: "step gone failed with exit status 2; see artifacts/t_1/gone.log"},
+			want:        checkResult{Step: "gone", Status: checkFailed, Unavailable: true},
+			wantRequest: "/tasks/t_1/logs?repair=0&round=1&step=gone&tail=16384",
+		},
+		{name: "another failure", task: client.Task{Status: client.TaskFailed, Reason: "timeout"}},
+		{name: "not failed", task: client.Task{Status: client.TaskSucceeded}},
 	}
-	if _, _, ok := failedStep("cancelled by operator"); ok {
-		t.Error("an unrelated reason parsed as a step failure")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var request string
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+				task := tt.task
+				task.ID, task.Inputs = r.PathValue("id"), json.RawMessage(`{}`)
+				reply(w, http.StatusOK, task)
+			})
+			mux.HandleFunc("GET /tasks/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
+				request = r.URL.RequestURI()
+				if r.URL.Query().Get("step") == "gone" {
+					reply(w, http.StatusNotFound, client.ErrorResponse{Code: "NOT_FOUND", Message: "the log was pruned"})
+					return
+				}
+				reply(w, http.StatusOK, client.TaskLogText{Text: "FAIL\n", Truncated: true})
+			})
+			got, err := newBackendOver(t, mux).TaskCheck(t.Context(), "t_1")
+			if err != nil || got != tt.want {
+				t.Fatalf("check = %+v, %v; want %+v", got, err, tt.want)
+			}
+			if request != tt.wantRequest {
+				t.Fatalf("request = %q, want %q", request, tt.wantRequest)
+			}
+		})
+	}
+}
+
+// newBackendOver returns a backend whose daemon answers with mux.
+func newBackendOver(t *testing.T, mux *http.ServeMux) *ClientBackend {
+	t.Helper()
+	api := client.New(client.SocketPath(stubDaemon(t, mux)))
+	t.Cleanup(api.CloseIdleConnections)
+	return NewClientBackend(api, "")
+}
+
+func TestFailedStep(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		reason string
+		step   string
+		log    string // step, round and repair of the log
+		wantOK bool
+	}{
+		{"step", "step test failed with exit status 1; see artifacts/t_1/test.log", "test", "test 1 0", true},
+		{"check with output", "check_failed: step test failed with exit status 1; see artifacts/t_1/test.log\nFAIL e2e\n", "test", "test 1 0", true},
+		{"later round", "step test failed with exit status 1; see artifacts/t_1/test.3.log", "test", "test 3 0", true},
+		{"lint of a repair", "check_failed: step a.check failed with exit status 1; see artifacts/t_1/.fix-2/a.check.lint.log\nx", "a.check", "a.check.lint 1 2", true},
+		{"dot with a low number", "step v1.0 failed with exit status 1; see artifacts/t_1/v1.0.log", "v1.0", "v1.0 1 0", true},
+		{"unrelated reason", "cancelled by operator", "", "", false},
+		{"no exit status", "step test failed with exit status x; see artifacts/t_1/test.log", "", "", false},
+		{"no log", "step test failed with exit status 1", "", "", false},
+		{"not a log", "step test failed with exit status 1; see artifacts/t_1/test.diff", "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			step, log, ok := failedStep(tt.reason)
+			if ok != tt.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
+			}
+			if !ok {
+				return
+			}
+			if got := fmt.Sprintf("%s %d %d", log.Step, log.Round, *log.Repair); step != tt.step || got != tt.log || log.Tail != checkLogTail {
+				t.Fatalf("failedStep = %q, %q (tail %d); want %q, %q", step, got, log.Tail, tt.step, tt.log)
+			}
+		})
 	}
 }
 

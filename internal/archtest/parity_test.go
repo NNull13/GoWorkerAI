@@ -93,8 +93,6 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
-		"GET /tasks/{id}/diff":       "Not offered yet: the window reads diffs from the local state directory, which a remote daemon would not have.",
-		"GET /tasks/{id}/logs":       "Not offered yet: the window reads step logs from the local state directory, which a remote daemon would not have.",
 		"POST /tasks/{id}/handle":    "Not offered yet: the window cannot mark a task handled.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",

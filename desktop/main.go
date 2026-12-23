@@ -36,7 +36,7 @@ func main() {
 		log.Print(hint)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), stateDir, hint)
+	data := app.NewClientBackend(client.New(client.SocketPath(stateDir)), hint)
 	system := newSystemNotifier()
 	notes := data.Notifications(system)
 	var desktopApp *application.App

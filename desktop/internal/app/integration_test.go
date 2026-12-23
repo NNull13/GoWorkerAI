@@ -88,7 +88,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	backend := NewClientBackend(daemonClient, state, "")
+	backend := NewClientBackend(daemonClient, "")
 	// A fresh daemon with no published config must still serve a clean empty snapshot.
 	if emptySnap, err := backend.Snapshot(ctx); err != nil || emptySnap.Hub.Revision != nil || len(emptySnap.Workflows) != 0 {
 		t.Fatalf("fresh unconfigured snapshot = %+v, %v", emptySnap, err)

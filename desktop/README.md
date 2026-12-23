@@ -144,7 +144,7 @@ After the configuration is published, the app handles submission, monitoring, an
 
 ## Webview routes
 
-Wails handles these routes inside its webview asset handler. The backend uses the daemon’s Unix socket and reads recorded evidence from the task’s local artifacts.
+Wails handles these routes inside its webview asset handler. The backend reads everything it shows of a task, diffs and logs included, through the daemon’s Unix socket.
 
 - `POST /project/choose` opens the native folder dialog and returns `{path}`, empty when cancelled.
 - `POST /project/inspect` (`{path}`) returns `{root, name, subfolder, check: {argv, detected}}` for the Git repository containing an absolute path, or a `PROJECT_*` error code.

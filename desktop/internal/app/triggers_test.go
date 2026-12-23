@@ -46,7 +46,7 @@ func triggerDaemon(t *testing.T) (*ClientBackend, *recorder) {
 	dir := stubDaemon(t, mux)
 	api := client.New(client.SocketPath(dir))
 	t.Cleanup(api.CloseIdleConnections)
-	return NewClientBackend(api, dir, ""), rec
+	return NewClientBackend(api, ""), rec
 }
 
 func TestTriggersBackend(t *testing.T) {
