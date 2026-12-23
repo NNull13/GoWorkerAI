@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -145,13 +146,21 @@ func (p *pendingDeliveries) wait(ctx context.Context, root string) error {
 }
 
 // holdDelivery marks the automatic delivery of a task that is about to succeed
-// as pending, before the task frees its slot. autoDeliver ends the mark.
-func (h *Hub) holdDelivery(task tasks.Task, root string) {
+// as pending, before the task frees its slot. autoDeliver ends the mark. It
+// returns work with the target of that delivery, which the store records with
+// the success: a daemon that dies before the delivery starts finds it again.
+func (h *Hub) holdDelivery(task tasks.Task, root string, work tasks.Delivery) tasks.Delivery {
 	ctx := context.Background()
 	_, rails, err := h.deliveryRails(ctx, task)
-	if err == nil && rails.Git.Integrate != nil {
-		h.pending.begin(task.ID, root)
+	if err != nil || rails.Git.Integrate == nil {
+		return work
 	}
+	h.pending.begin(task.ID, root)
+	if work.Branch != "" && !h.autonomyPaused(ctx) {
+		work.Into = rails.Git.Integrate.Into[0]
+		work.Method = cmp.Or(rails.Git.Integrate.Method, workflows.IntegrateMerge)
+	}
+	return work
 }
 
 // waitForDelivery holds the creation of a task's workspace until the automatic
@@ -186,11 +195,15 @@ func (h *Hub) startAutoDelivery(ctx context.Context, id string) bool {
 		return false
 	}
 	_, rails, err := h.deliveryRails(readCtx, task)
-	if err != nil {
-		log.Printf("task %s: automatic delivery: %v", id, err)
-		return false
+	switch {
+	case err != nil:
+	case rails.Git.Integrate == nil:
+		err = errors.New("rails.git.integrate was removed before the delivery started")
+	case h.autonomyPaused(readCtx):
+		err = errors.New("autonomy was paused before the delivery started")
 	}
-	if rails.Git.Integrate == nil || h.autonomyPaused(readCtx) {
+	if err != nil {
+		h.dropAutoDelivery(readCtx, task, err)
 		return false
 	}
 	h.background.Go(func() {
@@ -200,6 +213,19 @@ func (h *Hub) startAutoDelivery(ctx context.Context, id string) bool {
 		}
 	})
 	return true
+}
+
+// dropAutoDelivery fails on record the delivery that was announced when task
+// succeeded and that cause now prevents. Without one there is nothing to say.
+func (h *Hub) dropAutoDelivery(ctx context.Context, task tasks.Task, cause error) {
+	last, err := h.lastDelivery(ctx, task.ID)
+	if err == nil && (last == nil || last.State != client.IntegrationRunning) {
+		return
+	}
+	if err == nil {
+		err = h.failDelivery(ctx, delivery{Integration: *last, task: task}, cause)
+	}
+	log.Printf("task %s: automatic delivery: %v", task.ID, err)
 }
 
 func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.DeliverTaskRequest, actor string) (client.Integration, error) {
@@ -248,8 +274,11 @@ func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.Deliv
 		d.State = client.IntegrationPending
 		return d.Integration, nil
 	}
-	if err := h.recordDelivery(ctx, d, tasks.DeliveryStarted); err != nil {
-		return client.Integration{}, err
+	// The success of the task already announced its automatic delivery.
+	if last == nil || last.State != client.IntegrationRunning || actor != deliveredAuto {
+		if err := h.recordDelivery(ctx, d, tasks.DeliveryStarted); err != nil {
+			return client.Integration{}, err
+		}
 	}
 	if err := h.integrate(ctx, &d); err != nil {
 		return client.Integration{}, h.failDelivery(ctx, d, err)
@@ -516,12 +545,10 @@ func (h *Hub) stillAllowed(ctx context.Context, d delivery) error {
 	return nil
 }
 
-// finishDelivery records a delivery whose target has the work, then deletes
-// the task branch unless it is kept.
+// finishDelivery deletes the task branch of a delivery whose target has the
+// work, unless it is kept, and records the delivery. The record comes last, so
+// a daemon that dies in between finishes both when it starts again.
 func (h *Hub) finishDelivery(ctx context.Context, d delivery) (client.Integration, error) {
-	if err := h.recordDelivery(ctx, d, tasks.Delivered); err != nil {
-		return client.Integration{}, err
-	}
 	if !d.KeepBranch {
 		h.gitMu.Lock()
 		err := d.git.DeleteBranch(context.WithoutCancel(ctx), d.project.Root, d.task.Delivery.Branch, d.task.Delivery.Commit)
@@ -529,6 +556,9 @@ func (h *Hub) finishDelivery(ctx context.Context, d delivery) (client.Integratio
 		if err != nil {
 			log.Printf("task %s: the delivered task branch stays: %v", d.task.ID, err)
 		}
+	}
+	if err := h.recordDelivery(ctx, d, tasks.Delivered); err != nil {
+		return client.Integration{}, err
 	}
 	d.State = client.IntegrationDelivered
 	return d.Integration, nil

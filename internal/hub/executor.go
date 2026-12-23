@@ -1050,7 +1050,7 @@ func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cau
 	}
 	status, reason, delivery, hold := h.settle(task, project, status, cause)
 	if status == tasks.Succeeded {
-		h.holdDelivery(task, project)
+		delivery = h.holdDelivery(task, project, delivery)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()

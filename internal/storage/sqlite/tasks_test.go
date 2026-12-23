@@ -424,6 +424,44 @@ func TestAdvanceReworkCountsRoundsAndWritesNothingAtTheLimit(t *testing.T) {
 	}
 }
 
+func TestFinishRecordsTheDeliveryThatFollows(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		cancel bool
+		into   string
+		want   string
+	}{
+		{name: "automatic delivery", into: "work", want: `{"actor":{"kind":"auto"},"into":"work","method":"merge"}`},
+		{name: "no delivery"},
+		{name: "cancelled", cancel: true, into: "work"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openTestStore(t, ":memory:")
+			claimed := claimTestTask(t, s)
+			if tt.cancel {
+				if err := s.Cancel(t.Context(), claimed.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			work := tasks.Delivery{Branch: "goworker/" + claimed.ID, Commit: "abc", Into: tt.into, Method: "merge"}
+			if err := s.Finish(t.Context(), claimed.ID, claimed.AttemptID, tasks.Succeeded, "", work); err != nil {
+				t.Fatal(err)
+			}
+			events, err := s.Events(t.Context(), claimed.ID, tasks.DeliveryStarted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data strings.Builder
+			for _, event := range events {
+				data.Write(event.Data)
+			}
+			if got := data.String(); got != tt.want {
+				t.Errorf("delivery_started = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
 // A cancel can arrive while the hub creates the task's branch.
 func TestFinishAfterCancelDropsTheDelivery(t *testing.T) {
 	s := openTestStore(t, ":memory:")

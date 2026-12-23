@@ -117,7 +117,7 @@ func (h *Hub) endWaiting(ctx context.Context, task tasks.Task, cfg workflows.Cat
 	root := cfg.Projects[task.Project].Root
 	status, reason, delivery, hold := h.settle(task, root, status, cause)
 	if status == tasks.Succeeded {
-		h.holdDelivery(task, root)
+		delivery = h.holdDelivery(task, root, delivery)
 	}
 	if err := h.db.EndWaiting(ctx, task.ID, status, reason, delivery, hold); err != nil {
 		h.pending.end(task.ID)

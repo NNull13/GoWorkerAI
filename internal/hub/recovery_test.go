@@ -107,10 +107,17 @@ func TestRecoveryActions(t *testing.T) {
 				if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), "recovery/"+task.ID) {
 					t.Fatalf("retry source = %+v, %v", events, err)
 				}
-			} else {
-				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("workspace still present: %v", err)
+				if patch, err := os.ReadFile(filepath.Join(h.artifactsDir, task.ID, partialWorkFile)); err != nil || !strings.Contains(string(patch), "+retained") {
+					t.Fatalf("partial work = %q, %v", patch, err)
 				}
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("workspace still present: %v", err)
+			}
+			if refs := recoveryGit(t, project, "for-each-ref", "refs/goworker"); refs != "" {
+				t.Fatalf("project keeps %s", refs)
+			}
+			if action != "retry" {
 				if action == "keep" && recoveryGit(t, project, "show", "goworker/"+task.ID+"-recovered:changed") != "retained" {
 					t.Fatal("recovered content missing")
 				}
@@ -131,6 +138,41 @@ func TestRecoveryActions(t *testing.T) {
 			}
 			if err := h.Resume(ctx); err != nil {
 				t.Fatalf("resume reconciled: %v", err)
+			}
+		})
+	}
+}
+
+// A daemon can stop between a retry and the removal of the old workspace, or
+// while it creates one.
+func TestStartRemovesTheWorkspacesOfRetriedTasks(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		retry bool
+		// halfway leaves the workspace as if it was never completed.
+		halfway bool
+	}{{"retried", true, false}, {"retried while it was created", true, true}, {"not recovered yet", false, false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, task, project, path := recoveryFixture(t)
+			left := path
+			if tt.halfway {
+				left = path + ".new"
+				if err := os.Rename(path, left); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.retry {
+				if _, err := h.db.Reconcile(t.Context(), task.ID, "retry", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			startHub(t, h)
+			_, err := os.Stat(left)
+			if gone := errors.Is(err, os.ErrNotExist); gone != tt.retry {
+				t.Errorf("workspace is gone = %t, want %t", gone, tt.retry)
+			}
+			if refs := recoveryGit(t, project, "for-each-ref", "refs/goworker"); (refs == "") != tt.retry {
+				t.Errorf("project refs = %q", refs)
 			}
 		})
 	}

@@ -516,15 +516,66 @@ func TestAutomaticDeliveryNeedsAutonomyAndTheActiveRule(t *testing.T) {
 	}
 }
 
+// The daemon can stop after a task succeeded and before its delivery starts.
+func TestAnnouncedDeliveryIsNotForgotten(t *testing.T) {
+	t.Parallel()
+	const integrate = `"git":{"integrate":{"into":["develop"]}}`
+	for _, tt := range []struct {
+		name string
+		// meanwhile runs between the success and the delivery.
+		meanwhile func(t *testing.T, f *deliverFixture, id string)
+		reason    string
+	}{
+		{"daemon stopped", func(t *testing.T, f *deliverFixture, _ string) {
+			startHub(t, New(Deps{Store: f.db, StateDir: f.stateDir, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: fakeFactory}))
+		}, "the daemon stopped"},
+		{"autonomy paused", func(t *testing.T, f *deliverFixture, id string) {
+			if err := f.PauseAutonomy(t.Context(), "stop"); err != nil {
+				t.Fatal(err)
+			}
+			f.autoDeliver(t.Context(), id)
+		}, "autonomy was paused"},
+		{"rule removed", func(t *testing.T, f *deliverFixture, id string) {
+			f.publish(t, "", "")
+			f.autoDeliver(t.Context(), id)
+		}, "integrate was removed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDeliverFixture(t, "", integrate)
+			submitted, _, err := f.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := f.db.Claim(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.run(t.Context(), claimed)
+			if last, err := f.lastDelivery(t.Context(), submitted.ID); err != nil || last == nil || last.State != client.IntegrationRunning || last.Into != "develop" || last.Actor.Kind != deliveredAuto {
+				t.Fatalf("after the success = %+v, %v; want an announced delivery", last, err)
+			}
+			tt.meanwhile(t, f, submitted.ID)
+			last, err := f.lastDelivery(t.Context(), submitted.ID)
+			if err != nil || last.State != client.IntegrationFailed || !strings.Contains(last.Reason, tt.reason) {
+				t.Fatalf("delivery = %+v, %v; want it failed because %s", last, err, tt.reason)
+			}
+		})
+	}
+}
+
 func TestDeliveryRecoversAfterARestart(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name  string
 		moved bool
-		state string
+		// deleted says that the task branch was gone too.
+		deleted bool
+		state   string
 	}{
-		{"branch had moved", true, client.IntegrationDelivered},
-		{"branch had not moved", false, client.IntegrationFailed},
+		{"branch had moved", true, false, client.IntegrationDelivered},
+		{"task branch was deleted", true, true, client.IntegrationDelivered},
+		{"branch had not moved", false, false, client.IntegrationFailed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -555,6 +606,11 @@ func TestDeliveryRecoversAfterARestart(t *testing.T) {
 			}
 			if tt.moved {
 				if err := d.git.Land(t.Context(), f.root, "develop", tip, merged); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.deleted {
+				if err := d.git.DeleteBranch(t.Context(), f.root, task.Delivery.Branch, task.Delivery.Commit); err != nil {
 					t.Fatal(err)
 				}
 			}

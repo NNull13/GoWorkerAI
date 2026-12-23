@@ -104,6 +104,10 @@ func (s Status) CanHandle() bool {
 type Delivery struct {
 	Branch string
 	Commit string
+	// Into and Method are the target of the automatic delivery that follows
+	// the success of the task. Empty means that none does.
+	Into   string
+	Method string
 }
 
 // Approval records the subject and decision state for one task step.

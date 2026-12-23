@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -116,7 +118,10 @@ func (h *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 		return RecoveryActionResult{}, fmt.Errorf("%w: unknown recovery action", storage.ErrConflict)
 	}
 	fields := map[string]string{}
-	if action != "retry" {
+	remove := func() {}
+	if action == "retry" {
+		remove = h.saveRetried(context.WithoutCancel(ctx), task)
+	} else {
 		root, err := h.projectRoot(ctx, task)
 		if err != nil {
 			return RecoveryActionResult{}, err
@@ -134,8 +139,47 @@ func (h *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 	replacement, err := h.db.Reconcile(ctx, id, action, fields)
 	if err == nil {
 		h.notify.signal()
+		remove()
 	}
 	return RecoveryActionResult{Task: replacement, Branch: fields["branch"], Commit: fields["commit"]}, err
+}
+
+// saveRetried saves the changes of an interrupted task that another one is about
+// to replace, as the partial work of a failed task. It returns a function that
+// removes the workspace once the replacement exists. A workspace whose changes
+// cannot be saved stays.
+func (h *Hub) saveRetried(ctx context.Context, task tasks.Task) (remove func()) {
+	path := filepath.Join(h.stateDir, "workspaces", task.ID)
+	stays := func(err error) { log.Printf("task %s: the workspace of the retried task stays: %v", task.ID, err) }
+	root, err := h.projectRoot(ctx, task)
+	if err == nil {
+		err = h.preserveFailedWork(ctx, task, root, path)
+	}
+	if err != nil {
+		return func() { stays(err) }
+	}
+	return func() {
+		if err := h.removeWorkspace(ctx, root, path); err != nil {
+			stays(err)
+		}
+	}
+}
+
+// clearRetriedWorkspaces removes the workspaces that a daemon left when it
+// stopped between a retry and their removal.
+func (h *Hub) clearRetriedWorkspaces(ctx context.Context) {
+	entries, err := os.ReadDir(filepath.Join(h.stateDir, "workspaces"))
+	if err != nil {
+		return // none was created yet, or the first task reports it
+	}
+	for _, entry := range entries {
+		// A workspace that was still being created has a suffix.
+		id, _, _ := strings.Cut(entry.Name(), ".")
+		task, _, reconciled, err := h.recoveryTask(ctx, id)
+		if err == nil && reconciled {
+			h.saveRetried(ctx, task)()
+		}
+	}
 }
 
 // RecoverAction owns recovery before this method takes the Git lock.

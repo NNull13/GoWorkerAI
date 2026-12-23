@@ -559,6 +559,12 @@ func (s *Store) finish(ctx context.Context, tx *sql.Tx, task tasks.Task, attempt
 	if err := recordFields(ctx, tx, task.Seq, attemptNum, task.Step, tasks.EventKind(status), fields, now); err != nil {
 		return err
 	}
+	if status == tasks.Succeeded && delivery.Into != "" {
+		target := map[string]string{"into": delivery.Into, "method": delivery.Method}
+		if err := recordFields(tasks.WithActor(ctx, tasks.Actor{Kind: tasks.ActorAuto}), tx, task.Seq, attemptNum, task.Step, tasks.DeliveryStarted, target, now); err != nil {
+			return err
+		}
+	}
 	return postMailbox(ctx, tx, task, terminalMailboxKind(status, reason), status, reason, "", delivery, now)
 }
 

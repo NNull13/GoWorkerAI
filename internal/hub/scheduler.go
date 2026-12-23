@@ -30,6 +30,7 @@ func (h *Hub) Run(ctx context.Context) error {
 	}
 	defer context.AfterFunc(ctx, h.stop)()
 	h.recoverDeliveries(ctx)
+	h.clearRetriedWorkspaces(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	var poller sync.WaitGroup
 	poller.Go(func() { h.runTriggers(ctx) })
