@@ -644,3 +644,60 @@ func TestLoginRequiredStream(t *testing.T) {
 		})
 	}
 }
+
+// runStream runs the adapter against a stand-in CLI that prints stream, then
+// stderr on standard error, and exits with exit.
+func runStream(t *testing.T, stream, stderr string, exit int) (agents.Result, []agents.Event, error) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, data := range map[string]string{"stdout": stream, "stderr": stderr} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe := filepath.Join(dir, "codex")
+	clitest.Write(t, exe, fmt.Sprintf("cat >/dev/null\ncat '%s/stdout'\ncat '%s/stderr' >&2\nexit %d\n", dir, dir, exit))
+	a, err := New(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []agents.Event
+	res, err := a.Run(t.Context(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, func(e agents.Event) { events = append(events, e) })
+	return res, events, err
+}
+
+func TestOddAnswers(t *testing.T) {
+	const done = `{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":2}}` + "\n"
+	const answer = `{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"the report"}}` + "\n"
+	hugeLine := `{"type":"item.completed","item":{"id":"c","type":"command_execution","aggregated_output":"` + strings.Repeat("z", 3<<20) + `","exit_code":0}}` + "\n"
+	for _, tc := range []struct {
+		name, stream, stderr string
+		exit                 int
+		wantErr              error
+		message              string
+		usage                agents.Usage
+	}{
+		{name: "empty answer", exit: 0, wantErr: ErrIncomplete},
+		{name: "cut in the middle", stream: answer + `{"type":"turn.compl`, exit: 0, wantErr: ErrIncomplete, message: "the report"},
+		{name: "cut message", stream: `{"type":"item.completed","item":{"type":"agent_message","text":"the rep`, exit: 0, wantErr: ErrIncomplete},
+		{name: "line of megabytes", stream: hugeLine + answer + done, message: "the report", usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2, CacheUnknown: true}},
+		{name: "unknown kinds and fields", stream: `{"type":"future.event","x":{"y":1}}` + "\n" + `{"type":"item.completed","extra":true,"item":{"type":"agent_message","text":"ok","new":[1]}}` + "\n" + `{"type":"turn.completed","new":1,"usage":{"input_tokens":5,"output_tokens":2,"new_tokens":9}}` + "\n", message: "ok", usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2, CacheUnknown: true}},
+		{name: "success then error", stream: answer + done + `{"type":"error","message":"late"}` + "\n", wantErr: ErrIncomplete, message: "the report", usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2, CacheUnknown: true}},
+		{name: "usage repeated", stream: answer + done + done, message: "the report", usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2, CacheUnknown: true}},
+		{name: "usage unknown", stream: answer + `{"type":"turn.completed"}` + "\n", message: "the report"},
+		{name: "answer with failing exit", stream: answer + done, exit: 7, message: "the report", usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2, CacheUnknown: true}},
+		{name: "warning on stderr", stream: answer + done, stderr: "ERROR: something 429 failed, usage limit, not logged in\n", message: "the report", usage: agents.Usage{Known: true, TokensIn: 5, TokensOut: 2, CacheUnknown: true}},
+		{name: "model refused", stream: `{"type":"error","message":"The 'nope' model is not supported when using Codex with a ChatGPT account."}` + "\n" + `{"type":"turn.failed","error":{"message":"The 'nope' model is not supported when using Codex with a ChatGPT account."}}` + "\n", exit: 1},
+		{name: "session cannot be resumed", stderr: "Error: thread/resume: no rollout found for thread id x\n", exit: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, _, err := runStream(t, tc.stream, tc.stderr, tc.exit)
+			if !errors.Is(err, tc.wantErr) || (tc.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if res.ExitCode != tc.exit || res.Message != tc.message || res.Usage != tc.usage {
+				t.Fatalf("exit %d message %q usage %+v, want %d %q %+v", res.ExitCode, res.Message, res.Usage, tc.exit, tc.message, tc.usage)
+			}
+		})
+	}
+}

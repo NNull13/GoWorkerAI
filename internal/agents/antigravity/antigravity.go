@@ -276,7 +276,9 @@ func runTurn(ctx context.Context, spec process.Spec, session, prompt string, raw
 	if e := agents.FromProcess(o.Err()); e != nil {
 		return res, "", e
 	}
-	if q := p.quotaError(stderr, time.Now()); q != nil {
+	// A retried AGY_ERROR or a warning on stderr is not a limit when the turn finished.
+	failed := res.ExitCode != 0 || !p.result || p.failure != ""
+	if q := p.quotaError(stderr, time.Now()); q != nil && failed {
 		return res, "", q
 	}
 	if res.ExitCode != 0 || !p.result {

@@ -8,6 +8,8 @@ User-visible changes on `develop`.
 - Pressing the same action of the window twice, such as Cancel by mouse and keyboard, no longer sends it twice. The second request failed with a conflict and the window showed that error instead of the success of the first.
 - A decision started in the window, with the reason or feedback typed so far, now stays when the language changes. The change of language closed the form and emptied the text.
 - The advanced form of a new task no longer sends a text made only of spaces: a required field asks for text, and an optional one is left out. It also empties its fields after the task is sent, as the brief of "Ask the team" did.
+- A task that Codex stops with a usage limit that lifts later the same day (`try again at 3:04 PM`) now waits until that time. It used to wait 15 minutes and try again, as if the time were unknown.
+- A finished Antigravity step is no longer paused as a usage limit because an earlier retried error, or a warning on standard error, mentioned `RESOURCE_EXHAUSTED` or a number with `429`.
 - A YAML configuration indented with a tab now fails with the line and says to use spaces.
 - A task of a project whose folder was moved, cannot be read by the daemon, is not a Git repository, has no commit, or lacks its base branch now says exactly that. It used to fail with an error of Git, for a moved folder even one that said `git` was missing.
 - A moved or renamed file no longer counts as deleted for `diff.max_deleted_files`, so moving many files does not block a task. Both of its paths are still checked against the path rules.

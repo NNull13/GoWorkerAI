@@ -27,6 +27,7 @@ type parser struct {
 	message   string
 	session   string
 	usage     agents.Usage
+	now       func() time.Time
 }
 
 type event struct {
@@ -57,7 +58,7 @@ type event struct {
 }
 
 func newParser(sink func(agents.Event)) *parser {
-	p := &parser{sink: sink}
+	p := &parser{sink: sink, now: time.Now}
 	p.lines = process.NewLines(p.line)
 	return p
 }
@@ -128,6 +129,8 @@ func (p *parser) line(line []byte, tooLong bool) {
 
 var quotaResetPattern = regexp.MustCompile(`(?i)try again at ([a-z]{3} \d{1,2})(?:st|nd|rd|th)(, \d{4} \d{1,2}:\d{2} [ap]m)\b`)
 
+var sameDayResetPattern = regexp.MustCompile(`(?i)try again at (\d{1,2}:\d{2} [ap]m)\b`)
+
 // loginMarkers are the lowercase fragments Codex reports when it is not
 // signed in or its ChatGPT session expired or was revoked, for example
 // "Your access token could not be refreshed because your refresh token was
@@ -142,6 +145,12 @@ func (p *parser) reportFailure() {
 		q := &agents.QuotaError{Message: process.Clip(p.failure, 300)}
 		if m := quotaResetPattern.FindStringSubmatch(p.failure); m != nil {
 			q.ResumeAt, _ = time.ParseInLocation("Jan 2, 2006 3:04 PM", strings.ToUpper(m[1]+m[2]), time.Local)
+		} else if same := sameDayResetPattern.FindStringSubmatch(p.failure); same != nil {
+			// Codex leaves the date out when the limit lifts on the day it is reported.
+			if t, err := time.ParseInLocation("3:04 PM", strings.ToUpper(same[1]), time.Local); err == nil {
+				today := p.now().In(time.Local)
+				q.ResumeAt = time.Date(today.Year(), today.Month(), today.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
+			}
 		}
 		// A follow-up error may omit the reset already reported for this turn.
 		if p.quota == nil || !q.ResumeAt.IsZero() {

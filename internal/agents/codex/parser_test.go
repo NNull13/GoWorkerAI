@@ -5,6 +5,7 @@ package codex
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
@@ -122,5 +123,32 @@ func TestMCPEvents(t *testing.T) {
 	feed(p, `{"type":"item.started","item":{"id":"1","type":"mcp_tool_call","server":"srv","tool":"read"}}`, `{"type":"item.completed","item":{"id":"1","type":"mcp_tool_call","server":"srv","tool":"read"}}`)
 	if len(events) != 2 || events[0].Kind != agents.EventToolCall || events[1].Kind != agents.EventToolResult || events[0].Tool != "srv.read" || events[1].Tool != "srv.read" {
 		t.Fatalf("events: %+v", events)
+	}
+}
+
+func TestQuotaResetWordings(t *testing.T) {
+	now := time.Date(2026, time.December, 21, 10, 0, 0, 0, time.Local)
+	const limit = "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or "
+	for _, tc := range []struct {
+		name, message string
+		want          time.Time
+	}{
+		{"later today", limit + "try again at 3:04 PM.", time.Date(2026, time.December, 21, 15, 4, 0, 0, time.Local)},
+		{"later today lowercase", limit + "try again at 11:30 pm.", time.Date(2026, time.December, 21, 23, 30, 0, 0, time.Local)},
+		{"earlier today", limit + "try again at 9:15 AM.", time.Date(2026, time.December, 21, 9, 15, 0, 0, time.Local)},
+		{"another day", limit + "try again at Dec 24th, 2026 1:07 PM.", time.Date(2026, time.December, 24, 13, 7, 0, 0, time.Local)},
+		{"past date", limit + "try again at Jan 2nd, 2020 1:07 PM.", time.Date(2020, time.January, 2, 13, 7, 0, 0, time.Local)},
+		{"impossible time", limit + "try again at 13:99 PM.", time.Time{}},
+		{"no time", limit + "try again later.", time.Time{}},
+		{"redacted", limit + "try again at <RESET_TIME>.", time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newParser(nil)
+			p.now = func() time.Time { return now }
+			feed(p, `{"type":"turn.failed","error":{"message":"`+tc.message+`"}}`)
+			if p.quota == nil || !p.quota.ResumeAt.Equal(tc.want) {
+				t.Fatalf("quota %+v, want resume at %v", p.quota, tc.want)
+			}
+		})
 	}
 }
