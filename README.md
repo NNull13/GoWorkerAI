@@ -136,6 +136,19 @@ On Linux a user service stops when your last session ends, SSH included, and doe
 sudo loginctl enable-linger "$USER"
 ```
 
+## Uninstall
+
+Finish or cancel the open tasks first, so that nothing is left in your repositories but the branches of finished work. Then stop the daemon:
+
+```sh
+goworker service uninstall
+goworker stop
+```
+
+Delete the state directory, with its history, logs and tokens: `~/Library/Application Support/goworker` on macOS, `~/.config/goworker` on Linux, or the one you chose. On macOS the window keeps its language and layout in `~/Library/WebKit/goworker-desktop` and `~/Library/Caches/goworker-desktop`. Then delete the `goworker` binary, or the checkout if you used `scripts/start.sh`.
+
+In each project, `git branch --list 'goworker/*'` shows the work you did not merge, and `goworker.yaml` is the configuration that `goworker init` wrote. Both are yours to keep or delete.
+
 ## Exit codes
 
 These are the exit codes of the built `goworker` binary.
