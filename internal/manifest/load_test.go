@@ -206,6 +206,25 @@ func TestLoadYAMLAndJSONAreEquivalent(t *testing.T) {
 	}
 }
 
+func TestLoadAcceptsByteOrderMark(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, tt := range []struct{ name, file, content string }{
+		{"yaml", "goworker.yaml", specYAML},
+		{"yaml with CRLF", "goworker-crlf.yaml", strings.ReplaceAll(specYAML, "\n", "\r\n")},
+		{"json", "goworker.json", specJSON},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			plain := mustCanonical(t, mustLoad(t, writeFile(t, dir, "plain-"+tt.file, tt.content)))
+			marked := mustCanonical(t, mustLoad(t, writeFile(t, dir, "bom-"+tt.file, "\ufeff"+tt.content)))
+			if !bytes.Equal(plain, marked) {
+				t.Errorf("a byte order mark changed the configuration:\nplain:  %s\nmarked: %s", plain, marked)
+			}
+		})
+	}
+}
+
 func TestLoadYMLExtension(t *testing.T) {
 	mustLoad(t, writeFile(t, t.TempDir(), "goworker.YML", specYAML))
 }

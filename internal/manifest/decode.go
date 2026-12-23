@@ -41,7 +41,8 @@ func decode(data []byte, f format) (configDTO, error) {
 	if f == formatYAML {
 		tree, perr = decodeYAML(data)
 	} else {
-		tree, perr = decodeJSON(data, "")
+		// Some Windows editors save JSON with a byte order mark; YAML skips it itself.
+		tree, perr = decodeJSON(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), "")
 	}
 	if perr != nil {
 		return configDTO{}, Errors{perr}
