@@ -73,6 +73,7 @@ func TestFakeTypedHandoff(t *testing.T) {
 		{Name: "text", Type: workflows.InputString, Required: true, MaxBytes: 8},
 		{Name: "count", Type: workflows.InputInteger, Required: true},
 		{Name: "passed", Type: workflows.InputBoolean, Required: true},
+		{Name: "amount", Type: workflows.InputDecimal, Required: true},
 	}}
 	var report string
 	result, err := fake.New(fake.Config{}).Run(t.Context(), agents.Step{Output: &out}, func(e agents.Event) {
@@ -84,7 +85,7 @@ func TestFakeTypedHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := extractHandoff(report, out)
-	if err != nil || string(got) != `{"count":0,"passed":false,"text":"fake","verdict":"ok"}` {
+	if err != nil || string(got) != `{"amount":0,"count":0,"passed":false,"text":"fake","verdict":"ok"}` {
 		t.Fatalf("handoff %s: %v", got, err)
 	}
 	if report != result.Message {

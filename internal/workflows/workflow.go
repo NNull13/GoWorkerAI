@@ -49,6 +49,9 @@ const (
 	InputString  InputType = "string"
 	InputInteger InputType = "integer"
 	InputBoolean InputType = "boolean"
+	// InputDecimal is an exact number with an optional fraction, such as an
+	// amount with cents.
+	InputDecimal InputType = "decimal"
 )
 
 // Command is a fixed argv executed without a shell. A zero Command means

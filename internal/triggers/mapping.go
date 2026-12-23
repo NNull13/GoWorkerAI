@@ -11,6 +11,8 @@ import (
 	"strings"
 	"text/template"
 	"unicode/utf8"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/rules"
 )
 
 // Field describes how to decode the rendered text for a workflow input.
@@ -76,6 +78,12 @@ func (m Mapping) Render(fields map[string]any) (json.RawMessage, error) {
 				return nil, fmt.Errorf("input %q must render an integer", b.name)
 			}
 			values[b.name] = v
+		case "decimal":
+			v, ok := rules.Decimal(strings.TrimSpace(text))
+			if !ok || output.overflow {
+				return nil, fmt.Errorf("input %q must render a number such as 1000.5", b.name)
+			}
+			values[b.name] = json.Number(v)
 		case "boolean":
 			switch strings.TrimSpace(text) {
 			case "true":

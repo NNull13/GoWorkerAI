@@ -1217,11 +1217,21 @@
     return out;
   }
 
+  // decimalText reads a number that a person writes with a comma or a point, as in 1000,50, and
+  // returns it as the daemon takes it, or null. It never guesses: in 1.000 or 1,000 nobody can
+  // tell a thousand from a one, so it takes neither.
+  function decimalText(raw) {
+    const text = String(raw ?? "").trim();
+    if (text.length > 32 || !/^-?\d+([.,]\d+)?$/.test(text) || /^-?[1-9]\d{0,2}[.,]\d{3}$/.test(text)) return null;
+    return text.replace(",", ".").replace(/^(-?)0+(?=\d)/, "$1");
+  }
+
   function inputKindFromSchema(schema) {
     const type = schema?.type || "string";
     const hasEnum = Array.isArray(schema?.enum) && schema.enum.length > 0;
     if (type === "boolean") return "yes-no";
     if (type === "integer") return hasEnum ? "choice" : "number";
+    if (type === "decimal") return "decimal";
     if (hasEnum) return "choice";
     return "text";
   }
@@ -1274,6 +1284,9 @@
       enumList = undefined;
     } else if (rawKind === "number") {
       manifestType = "integer";
+      enumList = undefined;
+    } else if (rawKind === "decimal") {
+      manifestType = "decimal";
       enumList = undefined;
     } else if (rawKind === "integer") {
       manifestType = "integer";
@@ -2909,6 +2922,7 @@
     inputLabel,
     sortInputs,
     briefInput,
+    decimalText,
     coordinatorFlow,
     usageBreakdown,
     parseDurationMs,

@@ -131,7 +131,7 @@ triggers:
 
   The password is not part of the configuration. Create an app password at your provider, which Gmail and iCloud call that and Outlook.com no longer offers, and give it once in the window or with `goworker triggers password ID`, which asks for it without showing it or reads it from standard input. GoWorkerAI signs in first and keeps the password only if it works. See [Mail passwords](SECURITY.md#mail-passwords).
 - `fire` takes a manual request with a stable `request_id` and optional JSON object `data`. Templates can access `.request_id` and fields such as `.data.title`. Absent `data` and `"data": null` both give an empty object. Supply `sample` with representative data when templates read payload fields. The sample defaults to an empty object.
-- Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`.
+- Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`, and decimal inputs as numbers such as `1000.50`.
 - `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited, and negative limits are rejected. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.
 - A slot whose rendered inputs fail validation can never be admitted, so it records `trigger_error` and the schedule moves on. A transient admission or store error keeps the slot pending and retries it with a backoff that grows to 30 minutes. Error reasons and `last_error` are one line of at most 300 bytes and name the input and the problem, not input values.
 - Adding a trigger, changing its source, schedule, or target, increasing catch-up, or raising a limit requires `config apply --yes`. Runtime pause survives a daemon restart and records `trigger_paused` or `trigger_resumed`. Pausing keeps the cursor and any pending slot and stops admission. Removing a trigger deletes its runtime state, so adding it back later starts unpaused with a fresh schedule. Resuming applies the configured catch-up mode to slots missed during the pause. To stop every trigger at once, see [autonomy pause](#autonomy-pause).
@@ -548,10 +548,10 @@ The rounds used are counted for the task and step, across attempts, pauses, rest
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `type` | yes | `string`, signed 64-bit `integer`, or `boolean`. |
+| `type` | yes | `string`, signed 64-bit `integer`, `decimal`, or `boolean`. A `decimal` is an exact number with an optional fraction, such as `1000.50`: at most 32 characters, without an exponent. It is never rounded, and `1000.50` and `1000.5` are the same value. |
 | `required` | no | Default `false`. |
 | `max_bytes` | for `string` | Maximum UTF-8 size of the value, from 1 to 65536. Not allowed on other types. |
-| `enum` | no | Up to 256 distinct allowed values for strings or integers. A string value is at most `max_bytes` long. Write integer entries as decimal strings such as `"42"`. Not allowed on booleans. |
+| `enum` | no | Up to 256 distinct allowed values for strings or integers. A string value is at most `max_bytes` long. Write integer entries as decimal strings such as `"42"`. Not allowed on decimals and booleans. |
 
 Inputs are data. They are serialized as JSON values and never interpolated into commands, flags, paths, or environment variables. Input values do not change the profile, workspace, executable, tools, or approval rules.
 
@@ -759,7 +759,7 @@ Submissions, approvals, and other actions by a person still work, including resu
 
 ## Example: simulated agent
 
-The fake adapter returns deterministic typed placeholder handoffs for agent steps with an `output` schema. String fields use the first enum value or `fake`; integer and boolean fields use `0` and `false`.
+The fake adapter returns deterministic typed placeholder handoffs for agent steps with an `output` schema. String fields use the first enum value or `fake`; number and boolean fields use `0` and `false`.
 
 A minimal hand-written manifest without credentials. The [example with the simulated agent](OPERATING.md#example-with-the-simulated-agent) generates a fuller one with `goworker init`. The `root` path must be an existing Git repository with a commit. The fake agent edits no files, so its step needs `allow_empty: true`.
 

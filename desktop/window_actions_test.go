@@ -117,6 +117,7 @@ const workflows = {w: {projects: ["p"], inputs: {
   brief: {type: "string", required: true, max_bytes: 100},
   note: {type: "string", max_bytes: 100},
   count: {type: "integer"},
+  amount: {type: "decimal"},
 }}, r: {projects: ["p"], inputs: {
   brief: {type: "string", required: true, max_bytes: 100},
   board_id: {type: "string", required: true, max_bytes: 32},
@@ -161,6 +162,11 @@ const submit = (win) => win.$("submit-form").onsubmit({preventDefault() {}});
   await submit(sent.win);
   assert.equal(sent.win.calls.length, 1, "one request: " + sent.win.$("submit-feedback").textContent);
   assert.deepEqual(JSON.parse(sent.win.calls[0]).inputs, {brief: "fix the login"}, "a note of spaces is left out");
+  const priced = openForm();
+  priced.fields.brief.value = "file the invoice";
+  priced.fields.amount.value = "1000,50";
+  await submit(priced.win);
+  assert.ok(priced.win.calls[0].includes('"amount":1000.50'), "an amount goes as it was written: " + priced.win.calls[0]);
   for (const [name, control] of Object.entries(sent.fields)) assert.equal(control.value, "", name + " is empty after success");
 
   // What the workflow does not need waits folded, and opens when it has the mistake.

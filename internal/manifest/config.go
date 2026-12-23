@@ -38,6 +38,7 @@ const (
 	InputString  = "string"
 	InputInteger = "integer"
 	InputBoolean = "boolean"
+	InputDecimal = "decimal"
 )
 
 // Size limits. Byte limits count encoded UTF-8 bytes.

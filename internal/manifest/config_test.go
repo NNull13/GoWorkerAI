@@ -183,6 +183,12 @@ func TestValidateRejects(t *testing.T) {
 		{"enum over max_bytes", func(c *configDTO) {
 			editInput(c, "mode", func(in *Input) { in.Enum = []string{"much-too-long-value"} })
 		}, CodeInvalidValue},
+		{"decimal enum", func(c *configDTO) {
+			editInput(c, "dry_run", func(in *Input) { in.Type, in.Enum = InputDecimal, []string{"1.5"} })
+		}, CodeInvalidValue},
+		{"decimal with max_bytes", func(c *configDTO) {
+			editInput(c, "dry_run", func(in *Input) { in.Type, in.MaxBytes = InputDecimal, 4 })
+		}, CodeInvalidValue},
 		{"duplicate enum", func(c *configDTO) { editInput(c, "mode", func(in *Input) { in.Enum = []string{"fast", "fast"} }) }, CodeInvalidValue},
 		{"unknown input type", func(c *configDTO) { editInput(c, "dry_run", func(in *Input) { in.Type = "float" }) }, CodeInvalidValue},
 	}
@@ -242,6 +248,16 @@ func TestCanonicalRoundTrip(t *testing.T) {
 	}
 	if again := mustCanonical(t, c); !bytes.Equal(again, data) {
 		t.Errorf("canonical form is not stable:\n%s\n%s", data, again)
+	}
+}
+
+func TestDecimalInputManifest(t *testing.T) {
+	t.Parallel()
+	c := validConfig()
+	editInput(&c, "dry_run", func(in *Input) { in.Type = InputDecimal })
+	cat, _, err := ParseSnapshot(mustCanonical(t, c), testAdapters)
+	if err != nil || cat.Workflows["fix"].Inputs[0].Type != workflows.InputDecimal {
+		t.Fatalf("inputs = %+v, %v", cat.Workflows["fix"].Inputs, err)
 	}
 }
 

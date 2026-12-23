@@ -13,11 +13,13 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/rules"
 )
 
 // ValidateInputs checks a task's input payload against the inputs declared
 // by w and returns it in canonical form: compact JSON with sorted keys,
-// integers in plain decimal form and no HTML escaping. Equal requests thus
+// numbers in plain decimal form and no HTML escaping. Equal requests thus
 // normalize to equal bytes, which idempotency checks can compare.
 //
 // The payload must be a single JSON object of at most
@@ -254,6 +256,13 @@ func (in Input) check(v any) (any, string) {
 			return nil, "must be a boolean"
 		}
 		return b, ""
+	case InputDecimal:
+		n, _ := v.(json.Number)
+		canonical, ok := rules.Decimal(n.String())
+		if !ok {
+			return nil, "must be a number of at most 32 characters without an exponent, such as 1000.5"
+		}
+		return json.Number(canonical), ""
 	}
 	return nil, fmt.Sprintf("has unsupported declared type %q", in.Type)
 }
@@ -292,13 +301,13 @@ func CanonicalInputs(raw json.RawMessage) (json.RawMessage, error) {
 		switch typed := value.(type) {
 		case string, bool:
 		case json.Number:
-			n, err := typed.Int64()
-			if err != nil {
-				return nil, fmt.Errorf("input %q must use an integer", key)
+			n, ok := rules.Decimal(typed.String())
+			if !ok {
+				return nil, fmt.Errorf("input %q must use a number of at most 32 characters without an exponent", key)
 			}
-			value = n
+			value = json.Number(n)
 		default:
-			return nil, fmt.Errorf("input %q must be a string, integer, or boolean", key)
+			return nil, fmt.Errorf("input %q must be a string, number, or boolean", key)
 		}
 		obj[key] = value
 	}

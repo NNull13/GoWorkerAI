@@ -22,6 +22,8 @@ function inputField(name, schema) {
     control.append(option("", schema.required ? t("submit.choose") : t("submit.unset")), ...choices.map((value) => option(value)));
   } else if (schema.type === "integer") {
     control.inputMode = "numeric";
+  } else if (schema.type === "decimal") {
+    control.inputMode = "decimal";
   } else {
     control.rows = GoWorkerLogic.isLongInput(schema) ? 5 : 1;
   }
@@ -304,6 +306,11 @@ function inputJSON(schema, value) {
         throw new Error(t("input.integer"));
       }
       return n.toString();
+    }
+    case "decimal": {
+      const number = GoWorkerLogic.decimalText(value);
+      if (number === null) throw new Error(t("input.decimal"));
+      return number;
     }
     default:
       throw new Error(t("input.unsupported"));

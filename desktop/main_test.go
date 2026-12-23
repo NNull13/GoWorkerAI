@@ -592,6 +592,7 @@ const editedWfConfig = logic.applyWorkflowEdit(wfBase, {
     { name: "severity", kind: "choice", required: true, choices: "low, high" },
     { name: "dry_run", kind: "yes-no", required: false, max_bytes: "999" },
     { name: "retries", kind: "number", required: true },
+    { name: "budget", kind: "decimal", required: false, max_bytes: "999", choices: "" },
   ],
   steps: [
     {
@@ -635,6 +636,7 @@ assert.deepEqual(editedFix.inputs.severity, {
 });
 assert.deepEqual(editedFix.inputs.dry_run, { type: "boolean" });
 assert.deepEqual(editedFix.inputs.retries, { type: "integer", required: true });
+assert.deepEqual(editedFix.inputs.budget, { type: "decimal" });
 
 assert.equal(editedFix.steps.length, 3);
 assert.equal(editedFix.steps[0].profile, "dev");
@@ -1618,6 +1620,13 @@ assert.equal(logic.coordinatorFlow(flows, undefined), null);
 // Another required input leaves nothing to put one brief in.
 assert.equal(logic.coordinatorFlow({"ask-lead": {inputs: {request: str(true), repo: str(true)}, steps: [{id: "t", type: "agent", profile: "coord-claude"}]}}, members), null);
 assert.equal(logic.briefInput({count: {type: "integer", required: true}}), null);
+
+// A number with decimals is read as written, and never guessed.
+for (const [text, want] of [
+  ["1000,50", "1000.50"], ["1000.50", "1000.50"], [" -3 ", "-3"], ["007,5", "7.5"], ["00", "0"], ["0,125", "0.125"], ["1234.125", "1234.125"],
+  ["1.000", null], ["1,000", null], ["-250.000", null], ["1.000,50", null], ["1e3", null], ["", null], [undefined, null], ["9".repeat(33), null],
+]) assert.equal(logic.decimalText(text), want, String(text));
+assert.equal(logic.inputKindFromSchema({type: "decimal"}), "decimal");
 
 // Usage panel rows per day, member and workflow.
 const report = {

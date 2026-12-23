@@ -122,6 +122,35 @@ func inputWorkflow() Workflow {
 	}}
 }
 
+func TestDecimalInputIsExact(t *testing.T) {
+	t.Parallel()
+	w := Workflow{Inputs: []Input{{Name: "amount", Type: InputDecimal}, {Name: "count", Type: InputInteger}}}
+	for _, tt := range []struct{ raw, want string }{
+		{`{"amount":1000.50}`, `{"amount":1000.5}`},
+		{`{"amount":1000}`, `{"amount":1000}`},
+		{`{"amount":-0.0}`, `{"amount":0}`},
+		// Neither survives a trip through a float.
+		{`{"amount":0.1000000000000000000001}`, `{"amount":0.1000000000000000000001}`},
+		{`{"amount":12345678901234567890.01}`, `{"amount":12345678901234567890.01}`},
+		{`{"amount":1e3}`, ""},
+		{`{"amount":"1000.50"}`, ""},
+		{`{"amount":null}`, ""},
+		{`{"amount":[1]}`, ""},
+		{`{"amount":1.` + strings.Repeat("1", 40) + `}`, ""},
+		{`{"count":1.5}`, ""},
+		{`{"count":12345678901234567890}`, ""},
+	} {
+		got, err := w.ValidateInputs(json.RawMessage(tt.raw))
+		if string(got) != tt.want || (err == nil) != (tt.want != "") {
+			t.Errorf("ValidateInputs(%s) = %s, %v, want %s", tt.raw, got, err, tt.want)
+		}
+		// A submission takes the canonical form first; both have to agree.
+		if canonical, err := CanonicalInputs(json.RawMessage(tt.raw)); tt.want != "" && (err != nil || string(canonical) != tt.want) {
+			t.Errorf("CanonicalInputs(%s) = %s, %v, want %s", tt.raw, canonical, err, tt.want)
+		}
+	}
+}
+
 func TestCanonicalInputs(t *testing.T) {
 	got, err := CanonicalInputs(json.RawMessage(`{"n":-0,"issue":"<x>","flag":true}`))
 	if want := `{"flag":true,"issue":"\u003cx\u003e","n":0}`; err != nil || string(got) != want {

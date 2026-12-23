@@ -769,18 +769,18 @@ func (in Input) validate(errs *Errors, path string) {
 				errs.add(CodeInvalidValue, indexPath(enumPath, i), "enum value %q is not a canonical decimal integer", v)
 			}
 		}
-	case InputBoolean:
+	case InputBoolean, InputDecimal:
 		if in.MaxBytes != 0 {
 			errs.add(CodeInvalidValue, maxPath, "max_bytes only applies to string inputs")
 		}
 		if len(in.Enum) > 0 {
-			errs.add(CodeInvalidValue, enumPath, "enum is not supported for boolean inputs")
+			errs.add(CodeInvalidValue, enumPath, "enum is not supported for %s inputs", in.Type)
 		}
 	case "":
 		errs.add(CodeRequired, joinPath(path, "type"), "input type is required")
 	default:
-		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown input type %q, want %q, %q or %q",
-			in.Type, InputString, InputInteger, InputBoolean)
+		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown input type %q, want %q, %q, %q or %q",
+			in.Type, InputString, InputInteger, InputDecimal, InputBoolean)
 	}
 
 	if len(in.Enum) > MaxEnum {

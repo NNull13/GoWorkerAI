@@ -443,6 +443,7 @@ function createFieldTypeSelect(currentKind, onChange) {
     ["choice", t("workflows.inputs.type_choice")],
     ["yes-no", t("workflows.inputs.type_yes_no")],
     ["number", t("workflows.inputs.type_number")],
+    ["decimal", t("workflows.inputs.type_decimal")],
   ];
   for (const [val, text] of kinds) {
     select.append(option(val, text));

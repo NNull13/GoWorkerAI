@@ -153,6 +153,9 @@ func handoffInstruction(o Output, completionStatus bool) string {
 		if len(f.Enum) > 0 {
 			desc += ", one of " + strings.Join(f.Enum, "|")
 		}
+		if f.Type == InputDecimal {
+			desc += ", a JSON number without an exponent"
+		}
 		if f.Type == InputString {
 			desc += ", at most " + strconv.Itoa(f.MaxBytes) + " bytes"
 		}

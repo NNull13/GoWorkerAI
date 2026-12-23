@@ -126,7 +126,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 					value = field.Enum[0]
 				}
 				fields[field.Name] = value
-			case workflows.InputInteger:
+			case workflows.InputInteger, workflows.InputDecimal:
 				fields[field.Name] = 0
 			case workflows.InputBoolean:
 				fields[field.Name] = false
