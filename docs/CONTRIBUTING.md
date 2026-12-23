@@ -41,10 +41,12 @@ Go reuses the result of a package whose code and inputs did not change. It track
 
 Review coverage of the changed functions. Use `go tool cover -html="$coverage_dir/coverage.out"` to inspect uncovered statements. Check branches against test assertions, since Go reports statement coverage. Run the [example with the simulated agent](OPERATING.md#example-with-the-simulated-agent) for CLI and runtime changes. CI (`.github/workflows/go.yml`) runs on each push to `develop` and `master`:
 
-- **Core on Linux and macOS:** build, vet, `go test -race`, `govulncheck`, and a run as a system service.
-- **Desktop app on Linux and macOS:** vet, tests, build, and on Linux it opens the window.
+- **Core:** build, vet, `go test -race`, `govulncheck`, and a run as a system service.
+- **Desktop app:** golangci-lint, vet, `go test -race`, `govulncheck`, build, and opening the window.
 - **Quality:** golangci-lint with `.golangci.yml`, `go mod tidy -diff`, and shellcheck.
 - **Packages:** the Docker image on amd64 and arm64, a Kubernetes cluster, and a rehearsal of the release.
+
+These run on Linux. The core and the desktop app are also checked on macOS, only on pushes to `master`, because hosted macOS runners are scarce. After a change to the app bundle, run `desktop/package-macos.sh` on a Mac. After a change to the service, run `scripts/service-smoke.sh` there, from a user account without GoWorkerAI: the script uses the real service and state directory, and refuses to run where either exists.
 
 To run the linter before each commit, enable the hook once per clone: `git config core.hooksPath .githooks`.
 

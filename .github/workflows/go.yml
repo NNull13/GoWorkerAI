@@ -9,8 +9,7 @@ on:
 permissions:
   contents: read
 
-# A new push makes the run of the one before it pointless. Hosted macOS runners
-# are scarce, and a job that gets none in time fails the whole run.
+# A new push makes the run of the one before it pointless.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -73,8 +72,10 @@ jobs:
       - name: Shell scripts
         run: shellcheck --severity=error scripts/*.sh desktop/*.sh
 
-  # One job for the core and the desktop app, so that a run needs one macOS runner.
+  # Hosted macOS runners are scarce, and a job that gets none in time fails the
+  # whole run, so this one only checks what reaches master.
   macos:
+    if: github.ref == 'refs/heads/master'
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -143,11 +144,19 @@ jobs:
           go-version-file: desktop/go.mod
           cache-dependency-path: desktop/go.sum
 
+      - name: Lint
+        run: go -C desktop run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+
       - name: Vet
         run: go -C desktop vet ./...
 
+      # A test builds the core module, whose changes do not invalidate the
+      # cached results of this module.
       - name: Test
-        run: go -C desktop test ./...
+        run: go -C desktop test -race -count=1 ./...
+
+      - name: Vulnerability check
+        run: go -C desktop run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
       - name: Build and open the window
         run: scripts/window-smoke.sh
