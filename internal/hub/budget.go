@@ -114,18 +114,28 @@ func (h *Hub) heldByBudget(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Queued tasks share a few revisions, so each is read once: reading one per
+	// task made every claim, and every submission waiting for it, grow with the
+	// queue.
+	pinnedByRevision := make(map[string]*workflows.Catalog)
 	var held []string
 	for _, task := range queued {
-		revision, err := h.db.Revision(ctx, task.Revision)
-		if err != nil {
-			return nil, err
+		pinned, seen := pinnedByRevision[task.Revision]
+		if !seen {
+			revision, err := h.db.Revision(ctx, task.Revision)
+			if err != nil {
+				return nil, err
+			}
+			if cat, err := h.catalog(revision); err == nil {
+				pinned = &cat
+			}
+			pinnedByRevision[task.Revision] = pinned
 		}
-		pinned, err := h.catalog(revision)
-		if err != nil {
+		if pinned == nil {
 			// The attempt that claims it reports the unreadable revision.
 			continue
 		}
-		spent, err := h.spentBudget(ctx, task, pinned, active)
+		spent, err := h.spentBudget(ctx, task, *pinned, active)
 		if err != nil {
 			return nil, err
 		}
