@@ -616,7 +616,16 @@ func TestEnsureExplainsAProjectItCannotStartFrom(t *testing.T) {
 	good := repo(t)
 	empty := t.TempDir()
 	gitIn(t, empty, "init", "-q")
+	broken := repo(t)
+	write(t, broken, ".git/config", "[broken\n")
+	locked := repo(t)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	for _, tt := range []struct{ name, project, branch, commit, want string }{
+		{"folder that cannot be read", locked, "", "", "the daemon is not allowed to read the project folder: "},
+		{"another failure of git keeps its reason", broken, "", "", "git symbolic-ref: "},
 		{"moved folder", filepath.Join(t.TempDir(), "gone"), "", "", "the project folder is not there: "},
 		{"no repository", t.TempDir(), "", "", "the project folder is not a Git repository: "},
 		{"no repository with a base branch", t.TempDir(), "main", "", "the project folder is not a Git repository: "},
@@ -625,7 +634,9 @@ func TestEnsureExplainsAProjectItCannotStartFrom(t *testing.T) {
 		{"commit that is gone", good, "", strings.Repeat("a", 40), "git "},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			if tt.project == locked && os.Geteuid() == 0 {
+				t.Skip("root can read every folder")
+			}
 			_, err := New().Ensure(t.Context(), tt.project, filepath.Join(t.TempDir(), "w"), tt.branch, tt.commit)
 			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Fatalf("Ensure = %v, want %q", err, tt.want)

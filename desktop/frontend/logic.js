@@ -2751,6 +2751,7 @@
     ["check_failed", /^check_failed: step (\S+) failed with exit status -?\d+/],
     ["report", /^handoff (?:invalid|exceeds)/],
     ["project_missing", /^the project folder is not there/],
+    ["project_not_allowed", /^the daemon is not allowed to read the project folder/],
     ["project_no_repository", /^the project folder is not a Git repository/],
     ["project_empty", /^the project has no commit yet/],
     ["project_no_branch", /^the project has no branch /],

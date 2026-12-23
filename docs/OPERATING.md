@@ -46,6 +46,7 @@ By default the daemon runs one task at a time, and a project has one unfinished 
 | In the inbox | Meaning | What to do |
 | --- | --- | --- |
 | `failure`, task `failed` | A step or the check failed. | Read `goworker report TASK` and `goworker logs TASK`. Then `goworker resubmit TASK`, or `goworker handle TASK --note "..."` to dismiss it. |
+| `failure`, "not allowed to read the project folder" | The system keeps the daemon out of that folder. macOS protects Documents, Desktop and Downloads. | Allow it in System Settings, Privacy & Security, Files and Folders, or move the project. Restart the daemon and run `goworker resubmit TASK`. |
 | `failure`, task `interrupted` | The daemon could not finish the task safely, or was killed four times in the same step. Its workspace is kept and its project is held: no other task of the project starts. | `goworker recover show TASK`, then `goworker recover retry TASK`, `keep` or `discard`. |
 | `delivery` | The merge conflicted, its check failed, or changes in your checkout of the target are in the way. The target did not move. | Fix it and repeat `goworker deliver TASK`, or dismiss it with `goworker handle TASK --note "..."`. |
 | `coordinator` | A coordinator used every wake it may and keeps waiting. | `goworker status TASK`, or `goworker cancel TASK --tree` to stop it and its tasks. |

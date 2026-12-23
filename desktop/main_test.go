@@ -1599,6 +1599,7 @@ for (const [reason, code, params] of [
   ["check_failed: step test.2 failed with exit status 1; see artifacts/t_1/test.2.log\nFAIL", "check_failed", {step: "test.2", why: ""}],
   ["check_failed_out_of_scope: step test; see artifacts/t_1/test.log", "check_out_of_scope", {step: "test", why: ""}],
   ["the project folder is not there: /work/app", "project_missing", {step: "", why: ""}],
+  ["the daemon is not allowed to read the project folder: /work/app", "project_not_allowed", {step: "", why: ""}],
   ["the project folder is not a Git repository: /work/app", "project_no_repository", {step: "", why: ""}],
   ["the project has no commit yet; make the first one", "project_empty", {step: "", why: ""}],
   ["the project has no branch main", "project_no_branch", {step: "", why: ""}],

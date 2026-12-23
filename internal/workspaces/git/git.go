@@ -85,7 +85,11 @@ func explainStart(ctx context.Context, project, start, branch string, cause erro
 		_, err := run(ctx, project, nil, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 		return exitCode(err) == 1
 	}
-	if _, err := run(ctx, project, nil, "rev-parse", "--git-dir"); exitCode(err) == 128 {
+	if _, err := os.ReadDir(project); errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("the daemon is not allowed to read the project folder: %s", project)
+	}
+	// Git fails with the same status for any other reason, so its words decide.
+	if _, err := run(ctx, project, []string{"LC_ALL=C"}, "rev-parse", "--git-dir"); err != nil && strings.Contains(err.Error(), "not a git repository") {
 		return fmt.Errorf("the project folder is not a Git repository: %s", project)
 	}
 	switch {
