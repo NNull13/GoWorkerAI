@@ -62,6 +62,22 @@ func repo(t *testing.T) string {
 	return dir
 }
 
+// A git that was killed leaves its lock, which would stop every later one.
+func TestEnsureRemovesTheLockOfAKilledGit(t *testing.T) {
+	project, path := repo(t), filepath.Join(t.TempDir(), "ws")
+	w := New()
+	if _, err := w.Ensure(t.Context(), project, path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, ".git", "index.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Ensure(t.Context(), project, path, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, path, "add", "--all")
+}
+
 func TestLifecycleAndEvidence(t *testing.T) {
 	ctx := context.Background()
 	project := repo(t)

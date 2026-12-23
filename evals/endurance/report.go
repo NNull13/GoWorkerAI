@@ -29,7 +29,7 @@ type report struct {
 	Approvals       int `json:"approvals"`
 	Deduplicated    int `json:"deduplicated"` // submissions repeated after a crash
 	Resubmitted     int `json:"resubmitted"`  // after an injected failure
-	Recovered       int `json:"recovered"`    // interrupted by a crash
+	Recovered       int `json:"recovered"`    // cut by several crashes in a row
 	DeliveredByHand int `json:"delivered_by_hand"`
 	// StrayBranches counts the task branches that a crash left without a
 	// succeeded task. Their work was done again by the replacement.

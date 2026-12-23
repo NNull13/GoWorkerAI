@@ -8,7 +8,7 @@ One daemon per state directory owns the queue, the workspaces and a SQLite log. 
 
 - **State directory.** `--state-dir DIR` before the command, else `GOWORKER_STATE_DIR`, else `goworker` in your user configuration directory. Use a short absolute path: it holds the socket `hub.sock`.
 - **Start.** `goworker serve` runs in the foreground; `goworker service install` runs it as a user service.
-- **Stop.** `goworker stop` returns when the daemon has gone. With tasks running it changes nothing, lists them and exits 4; `goworker stop --force` interrupts them. Under the service, the daemon starts again at the next login.
+- **Stop.** `goworker stop` returns when the daemon has gone. With tasks running it changes nothing, lists them and exits 4; `goworker stop --force` stops anyway, and each task repeats the step it was in when the daemon starts again. Under the service, the daemon starts again at the next login.
 - **Operator token.** At each start the daemon writes a new token to `operator.token` in the state directory (mode 0600), and the commands read it from there. Never put it in a prompt, a log or an agent's environment.
 - **External agents.** `goworker token create NAME` prints the path of a file with a token that cannot decide for you. Start the agent with `GOWORKER_OPERATOR_TOKEN_FILE` set to that path. See [Scoped tokens](SECURITY.md#scoped-tokens).
 
@@ -45,11 +45,11 @@ By default the daemon runs one task at a time, and a project has one unfinished 
 | In the inbox | Meaning | What to do |
 | --- | --- | --- |
 | `failure`, task `failed` | A step or the check failed. | Read `goworker report TASK` and `goworker logs TASK`. Then `goworker resubmit TASK`, or `goworker handle TASK --note "..."` to dismiss it. |
-| `failure`, task `interrupted` | The daemon stopped, or could not finish the task safely. Its workspace is kept and its project is held: no other task of the project starts. | `goworker recover show TASK`, then `goworker recover retry TASK`, `keep` or `discard`. |
+| `failure`, task `interrupted` | The daemon could not finish the task safely, or was killed four times in the same step. Its workspace is kept and its project is held: no other task of the project starts. | `goworker recover show TASK`, then `goworker recover retry TASK`, `keep` or `discard`. |
 | `delivery` | The merge conflicted or its check failed. The target did not move. | Fix it and repeat `goworker deliver TASK`, or dismiss it with `goworker handle TASK --note "..."`. |
 | `autonomy_paused` | Unattended work is stopped. | `goworker autonomy resume` |
 
-After a crash or a power cut the daemon ends the agents it had left running and pauses all dispatch. Recover the interrupted tasks, then run `goworker resume`.
+After a stop, a crash or a power cut, start the daemon and the work goes on by itself. The daemon first ends the agents it had left running. Then each task that was running repeats the step it was in, on the changes already in its workspace; the steps before it do not run again. If one of those agents cannot be ended, it could still write, so the daemon marks the tasks `interrupted` and pauses all dispatch: recover them, then run `goworker resume`.
 
 ## Brakes
 
@@ -57,7 +57,7 @@ After a crash or a power cut the daemon ends the agents it had left running and 
 - `goworker autonomy pause` stops only unattended work: automatic approvals and deliveries, triggers, coordinator wakes and the tasks they launch. Your own commands keep working. `goworker autonomy resume` lifts it.
 - `goworker cancel TASK` cancels a task, and `goworker cancel TASK --tree` also every task it launched.
 
-To stop the daemon without interrupting anything, run `goworker pause`, wait for the running tasks, and then `goworker stop`.
+To stop the daemon without cutting any step, run `goworker pause`, wait for the running tasks, and then `goworker stop`.
 
 ## What needs a person
 

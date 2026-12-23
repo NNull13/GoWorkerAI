@@ -46,8 +46,8 @@ func RunStop(ctx context.Context, c daemonStopper, args []string, globals, state
 	}
 	if len(hubStatus.ActiveTasks) > 0 && !force {
 		return ExitError{Code: 4, Message: fmt.Sprintf(
-			"the daemon is running %s; nothing was stopped\nrunning: %s\nrun goworker %sstop --force to interrupt them, then goworker %srecover show TASK to see how to continue each one",
-			countTasks(len(hubStatus.ActiveTasks)), strings.Join(hubStatus.ActiveTasks, ", "), globals, globals)}
+			"the daemon is running %s; nothing was stopped\nrunning: %s\ngoworker %sstop --force stops anyway: each task repeats the step it is in when the daemon starts again",
+			countTasks(len(hubStatus.ActiveTasks)), strings.Join(hubStatus.ActiveTasks, ", "), globals)}
 	}
 	underService := runsUnderService(ctx, newManager)
 	if _, shutdownErr := c.Shutdown(ctx); shutdownErr != nil {
@@ -60,7 +60,7 @@ func RunStop(ctx context.Context, c daemonStopper, args []string, globals, state
 		return err
 	}
 	if len(hubStatus.ActiveTasks) > 0 {
-		_, err = fmt.Fprintf(w, "interrupted: %s\ngoworker %srecover show TASK says how to continue each one\n", strings.Join(hubStatus.ActiveTasks, ", "), globals)
+		_, err = fmt.Fprintf(w, "stopped halfway: %s\neach one goes on by itself when the daemon starts again\n", strings.Join(hubStatus.ActiveTasks, ", "))
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func waitForDaemonToGo(ctx context.Context, c daemonStopper, stateDir string) er
 			if cause := context.Cause(ctx); errors.Is(cause, context.Canceled) {
 				return cause
 			}
-			return fmt.Errorf("the daemon did not stop within %s; it may still be interrupting tasks, check goworker status", stopTimeout)
+			return fmt.Errorf("the daemon did not stop within %s; it may still be stopping tasks, check goworker status", stopTimeout)
 		case <-time.After(stopPoll):
 		}
 	}

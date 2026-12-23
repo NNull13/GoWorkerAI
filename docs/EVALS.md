@@ -148,11 +148,11 @@ The hidden tests are never copied into the scratch repository, the workspace, th
 go run ./evals/endurance -duration 4h -jobs 300 -kills 50 -out endurance.json
 ```
 
-It submits work to three projects with automatic delivery and plays the person: it approves, resumes after a login failure, runs `recover retry` on what a crash interrupted, resubmits what an injected failure ended, and repeats a delivery that a crash cut. At the end it checks that:
+It submits work to three projects with automatic delivery and plays the person: it approves, resumes after a login failure, resubmits what an injected failure ended, and repeats a delivery that a crash cut. At the end it checks that:
 
 - the work of every job is in its branch, and arrived once;
 - no task is open, no slot is taken, and every task on record belongs to a job;
-- no task changed nothing for longer than `-stall`, or failed without an injected fault;
+- no task changed nothing for longer than `-stall`, failed without an injected fault, or needed a person after a crash;
 - no workspace, delivery directory or project ref stays, and the database and the repositories are intact.
 
 It prints each problem as a finding and exits with an error if there is one. It then keeps its directory under `/tmp`, with the state, the repositories and the log of the daemon. It works only there, with a home directory of its own, and signals only the daemons that it started. A crash can leave a branch `goworker/TASK` of a task that another one replaced; these are counted and are not a finding. An agent that was running when the daemon died goes on until it ends by itself, as with a real CLI. Use `-goworker FILE` to test a binary that is already built.

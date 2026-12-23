@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -48,7 +49,7 @@ func (j *job) request() client.SubmitTaskRequest {
 }
 
 // operator plays the person at the CLI: it submits, approves, resumes, recovers
-// what a crash interrupted, and repeats what failed for a known reason.
+// what several crashes in a row interrupted, and repeats what failed for a known reason.
 type operator struct {
 	client *client.Client
 	faults string // where the stand-in records its faults
@@ -196,12 +197,13 @@ func (o *operator) injected(task string) bool {
 	return false
 }
 
-// recover replaces a task that a crash interrupted, as goworker recover retry
-// does. The daemon may die before it answers: the replacement is then found by
+// recover replaces an interrupted task, as goworker recover retry does. A task
+// goes on by itself after a crash, so one that needs this is a finding, unless
+// it was running in several crashes in a row. The daemon may die before it answers: the replacement is then found by
 // its parent.
 func (o *operator) recover(ctx context.Context, j *job, task client.Task) error {
-	if task.Reason != "orphaned_attempt" {
-		o.report.find("task %s of %s was interrupted by something else than a crash: %s", task.ID, j.id, task.Reason)
+	if !strings.HasPrefix(task.Reason, "the daemon was killed ") {
+		o.report.find("task %s of %s did not go on by itself: %s", task.ID, j.id, task.Reason)
 	}
 	recovery, err := o.client.Recovery(ctx, task.ID)
 	if err != nil {

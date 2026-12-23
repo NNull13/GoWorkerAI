@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -231,5 +232,57 @@ func TestRunGoesOnWithOrphans(t *testing.T) {
 	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
 	if prompt := receiveParallel(t, prompts); !strings.HasPrefix(prompt, cutPreamble) {
 		t.Errorf("prompt = %q, want it to say that the step was cut", prompt)
+	}
+}
+
+// The approved work was checked before a step that the stop cut, and that step
+// may have changed it: the task goes on instead of failing the approval check.
+func TestStopDuringAStepAfterAnApproval(t *testing.T) {
+	db := openTestStore(t)
+	ws := &acceptanceWorkspace{diff: []byte("approved")}
+	cut := make(chan struct{})
+	var runs atomic.Int32
+	newHub := func() *Hub {
+		return New(Deps{
+			StateDir: t.TempDir(), Store: db, Workspace: ws, Specs: testAdapters(),
+			NewAgent: func(name string, _ agents.Options) (agents.Agent, error) {
+				return funcAgent(func(ctx context.Context, _ agents.Step, _ func(agents.Event)) (agents.Result, error) {
+					if name == agents.Fake && runs.Add(1) == 2 {
+						ws.mu.Lock()
+						ws.diff = []byte("half of the step after")
+						ws.mu.Unlock()
+						close(cut)
+						<-ctx.Done()
+						return agents.Result{}, ctx.Err()
+					}
+					return agents.Result{Message: "done", Output: "done"}, nil
+				}), nil
+			},
+		})
+	}
+	h := newHub()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	<-h.Ready()
+	config := strings.Replace(runConfig, `"of":["implement","verify"]}`, `"of":["implement","verify"]},{"id":"polish","type":"agent","profile":"agent"}`, 1)
+	if _, err := h.Publish(t.Context(), []byte(config), "none", false); err != nil {
+		t.Fatal(err)
+	}
+	task := acceptanceSubmit(t, h)
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	item := soleApproval(t, db)
+	if _, err := h.Decide(t.Context(), item.ID, item.Hash, tasks.Approve, ""); err != nil {
+		t.Fatal(err)
+	}
+	receiveParallel(t, cut)
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	startHub(t, newHub())
+	waitForStatus(t, db, task.ID, tasks.Succeeded)
+	if got := runs.Load(); got != 3 {
+		t.Errorf("agent runs = %d, want 3: only the cut step runs again", got)
 	}
 }

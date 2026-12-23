@@ -15,17 +15,7 @@ goworker service status
 
 ## After a restart
 
-The daemon starts at boot and goes on with its queue. Tasks that were queued or waiting for a decision need nothing. A task that was running is `interrupted`: its workspace is kept, and its project waits until you recover it.
-
-```sh
-goworker inbox
-goworker recover show TASK
-goworker recover retry TASK
-```
-
-After a crash or a power cut the daemon pauses everything, because an agent may have been left half way. Recover the tasks, then run `goworker resume`.
-
-A crash in the instant a task ends can leave its branch, `goworker/TASK`, although the task is `interrupted`. The retry works on a branch of its own, so you can delete the old one with `git branch -D goworker/TASK`.
+The daemon starts at boot and goes on with its queue. Nothing needs you, also after a power cut: a task that was running repeats the step it was in, on the changes it had already made. `goworker inbox` shows the exceptions; see [When something goes wrong](OPERATING.md#when-something-goes-wrong).
 
 ## Disk space
 

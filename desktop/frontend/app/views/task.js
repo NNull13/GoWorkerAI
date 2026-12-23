@@ -56,7 +56,7 @@ function appendAuditEvent(list, event) {
   const time = timestamp(event.at, formatTime);
   header.append(element("strong", "", title), time);
   row.append(header);
-  const subject = event.data?.step ?? event.data?.approval_id ?? event.data?.reason;
+  const subject = event.data?.step ?? event.data?.approval_id ?? (event.data?.reason && reasonText(event.data.reason));
   if (subject) row.append(element("code", "event-subject", subject));
   if (event.data?.actor) row.append(element("p", "event-index", t("events.by", { who: actorText(event.data.actor) })));
   if ((event.kind === "approval_auto" || event.kind === "approval_forced") && event.data?.facts?.length) {
