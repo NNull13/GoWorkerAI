@@ -151,6 +151,43 @@ func newBackendOver(t *testing.T, mux *http.ServeMux) *ClientBackend {
 	return NewClientBackend(api, daemon.Outage{})
 }
 
+// The window shows the reviewer apart, so the summary is that of whoever did the work.
+func TestWorkSummary(t *testing.T) {
+	event := func(kind, data string) client.Event { return client.Event{Kind: kind, Data: json.RawMessage(data)} }
+	events := []client.Event{
+		event("agent_message", `{"step_id":"implement","text":"first try"}`),
+		event("agent_message", `{"step_id":"implement","text":"done"}`),
+		event("agent_message", `{"step_id":"review","text":"approve"}`),
+		event("awaiting_approval", `{"approval_id":"ap_1"}`),
+		event("agent_message", `{"step_id":"implement","text":"after the review"}`),
+	}
+	for _, tt := range []struct {
+		name     string
+		reviewed []stepEvidence
+		want     string
+	}{
+		{"work and review", []stepEvidence{{Step: "implement"}, {Step: "check"}, {Step: "review"}}, "done"},
+		{"check first", []stepEvidence{{Step: "check"}, {Step: "review"}}, "approve"},
+		{"no message", []stepEvidence{{Step: "check"}}, ""},
+	} {
+		if got := workSummary(events, "ap_1", tt.reviewed); got != tt.want {
+			t.Errorf("%s: summary = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestLogOutputDropsTheHeader(t *testing.T) {
+	for text, want := range map[string]string{
+		"adapter: command\nargv: [\"make\"]\n---\nFAIL\n---\nstatus: exit status 1": "FAIL\n---\nstatus: exit status 1",
+		"adapter: command\ncut before the output":                                   "adapter: command\ncut before the output",
+		"FAIL\n---\nmore": "FAIL\n---\nmore",
+	} {
+		if got := logOutput(text); got != want {
+			t.Errorf("logOutput(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestFailedStep(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

@@ -231,10 +231,11 @@
 
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title" hidden>
             <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
+            <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
             <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
-              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="cancel-mission-button" class="action-button action-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button><button type="button" id="cancel-mission-button" class="action-button action-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div>
               <div id="mission-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="mission-confirm-title" hidden>
                 <p id="mission-confirm-title" data-i18n="mission.confirm_title">These tasks will be cancelled:</p>
                 <ul id="mission-confirm-list" class="mission-confirm-list"></ul>
@@ -245,7 +246,6 @@
               </div>
               <section id="task-summary" class="summary-card"></section>
               <ol id="task-steps" class="step-progress"></ol>
-              <div id="task-cost" class="task-cost" hidden></div>
               <dl id="task-meta" class="task-meta"></dl>
               <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
               <p id="task-reason" class="task-reason" hidden></p>
@@ -272,15 +272,16 @@
               </div>
             </header>
             <div class="task-body">
+              <section class="approval-section" id="approval-section" aria-labelledby="approval-heading" hidden>
+                <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Review</h3><span id="approval-status"></span></div>
+                <div id="approval-detail"></div>
+              </section>
               <section class="timeline-section" aria-labelledby="timeline-heading">
                 <div class="section-heading"><h3 id="timeline-heading" data-i18n="transcript.heading">Agent activity</h3></div>
                 <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
                 <p class="empty" id="transcript-empty" data-i18n="transcript.empty">No agent output yet.</p>
               </section>
-              <section class="approval-section" id="approval-section" aria-labelledby="approval-heading" hidden>
-                <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Review</h3><span id="approval-status"></span></div>
-                <div id="approval-detail"></div>
-              </section>
+              <div id="task-cost" class="task-cost" hidden></div>
               <details id="task-report" class="technical task-report"><summary data-i18n="report.summary">Audit report</summary><div id="task-report-body" class="task-report-body"></div></details>
               <details id="task-technical" class="technical"><summary data-i18n="task.technical">Technical details</summary><dl id="task-technical-fields"></dl><div id="approval-subject"></div>
                 <details class="audit">
@@ -657,11 +658,11 @@
           </dialog>
         </section>
         <dialog id="new-task-dialog">
-          <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" data-i18n-aria-label="new.close">×</button></div>
+          <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
           <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
           <div id="submit-modes" class="submit-modes" role="group" data-i18n-aria-label="new.mode_group" hidden>
             <button type="button" id="mode-ask" class="action-button" aria-pressed="true" data-i18n="new.mode_ask">Ask the team</button>
-            <button type="button" id="mode-advanced" class="action-button" aria-pressed="false" data-i18n="new.mode_advanced">Advanced</button>
+            <button type="button" id="mode-advanced" class="action-button" aria-pressed="false" data-i18n="new.mode_advanced">Pick a flow</button>
           </div>
           <form id="ask-form" class="ask-form" novalidate hidden>
             <label class="form-field"><span data-i18n="ask.brief">What should the team do?</span><textarea id="ask-brief" rows="5" data-i18n-placeholder="ask.placeholder"></textarea></label>
@@ -699,6 +700,16 @@
                 <button type="button" id="resume-button" class="action-button action-primary" data-i18n="hub.resume">Resume hub</button>
               </div>
             </section>
+            <section class="settings-group" aria-labelledby="settings-autonomy-heading">
+              <h3 id="settings-autonomy-heading" class="cockpit-label" data-i18n="settings.autonomy">Autonomy</h3>
+              <p id="settings-autonomy-text"></p>
+              <div id="autonomy-reason-field" class="form-field">
+                <label for="autonomy-reason"><span data-i18n="autonomy.pause_reason">Reason (optional)</span></label>
+                <input id="autonomy-reason" type="text" autocomplete="off" aria-describedby="autonomy-reason-hint">
+                <small id="autonomy-reason-hint"></small>
+              </div>
+              <div><button type="button" id="autonomy-toggle-button" class="action-button" data-needs-daemon></button></div>
+            </section>
             <section class="settings-group" aria-labelledby="settings-notify-heading">
               <h3 id="settings-notify-heading" class="cockpit-label" data-i18n="settings.notifications">Notifications</h3>
               <label class="toggle-row" for="notify-approval">
@@ -731,6 +742,22 @@
         <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">
           <div class="dialog-heading"><h2 id="usage-title" data-i18n="usage.title">Token usage, last 7 days</h2><button type="button" id="usage-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
           <div id="usage-body" class="usage-body"></div>
+        </dialog>
+
+        <dialog id="handle-dialog" class="usage-dialog" aria-labelledby="handle-title">
+          <form id="handle-form" novalidate>
+            <div class="dialog-heading"><h2 id="handle-title"></h2></div>
+            <div class="form-field">
+              <label for="handle-note"><span data-i18n="handle.note">Note</span></label>
+              <textarea id="handle-note" rows="3" autocomplete="off" required aria-describedby="handle-note-hint handle-error"></textarea>
+              <small id="handle-note-hint"></small>
+            </div>
+            <p id="handle-error" class="field-error" role="alert" hidden></p>
+            <div class="mission-confirm-actions">
+              <button type="submit" id="handle-confirm" class="action-button action-primary" data-needs-daemon data-i18n="handle.confirm">Mark handled</button>
+              <button type="button" id="handle-cancel" class="action-button" data-i18n="handle.cancel">Cancel</button>
+            </div>
+          </form>
         </dialog>
 
         <dialog id="workflow-authority-dialog" class="authority-dialog" aria-labelledby="workflow-authority-title">

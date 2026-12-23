@@ -8,7 +8,7 @@ const decisionModes = {
 const maxFeedbackLength = 8192;
 let decisionMode = null;
 
-function renderApproval(approval, task) {
+function renderApproval(approval) {
   activeApproval = approval ?? null;
   const key = approval ? `${approval.id}/${approval.hash}/${approval.state}/${approval.revisions ?? 0}/${approval.max_revisions ?? 0}` : "";
   if (key === shownApprovalKey) return;
@@ -19,6 +19,8 @@ function renderApproval(approval, task) {
   detail.replaceChildren();
   panel.replaceChildren();
   panel.hidden = true;
+  $("decision-context").replaceChildren();
+  $("decision-context").hidden = true;
   $("approval-subject").replaceChildren();
   $("task-diff-summary").textContent = "";
   $("approval-status").replaceChildren();
@@ -42,23 +44,20 @@ function renderApproval(approval, task) {
 
   if (approval.state === "pending") {
     panel.hidden = false;
-    buildDecisionPanel(panel, approval, task);
+    buildDecisionPanel(panel, approval);
   }
   const review = element("div", "review-detail");
   detail.append(review);
   void loadApprovalReview(approval.id, review);
 }
 
-// The decision panel sits at the top of the task and stays in view: who produced the work,
-// whether its checks passed, and the three decisions the pilot can take.
-function buildDecisionPanel(panel, approval, task) {
-  const ctx = GoWorkerLogic.decisionContext({ task, approval, workflows: currentSnapshot?.workflows });
+// The decision panel sits at the top of the task and stays in view: whether the checks passed
+// and the three decisions the pilot can take. What the reviewer and the gate said follows it.
+function buildDecisionPanel(panel, approval) {
   const head = element("div", "decision-head");
-  const title = element("h3", "decision-title", ctx.profile ? t("decision.by", { who: ctx.profile }) : t("decision.title"));
+  const title = element("h3", "decision-title", t("decision.title"));
   title.id = "decision-title";
   head.append(title);
-  if (ctx.stepId) head.append(element("code", "decision-step", ctx.stepId));
-  if (ctx.number !== null && ctx.total) head.append(element("span", "decision-position", t("decision.position", { n: ctx.number, total: ctx.total })));
   const checks = element("span", "decision-checks", t("decision.checks_loading"));
   checks.id = "decision-checks";
   head.append(checks);
@@ -121,13 +120,15 @@ function buildDecisionPanel(panel, approval, task) {
       void submitDecision(approval);
     }
   });
-  panel.append(head);
+  head.append(actions);
+  panel.append(head, form);
+  const context = $("decision-context");
   if (approval.verdict) {
     // The reviewer's verdict leads, so a request for changes is visible without opening the logs.
     const review = element("div", "decision-review");
-    review.append(element("p", `decision-verdict tone-${approval.verdict === "approve" ? "green" : "amber"}`, t("decision.verdict", { verdict: approval.verdict })));
+    review.append(element("p", `decision-verdict tone-${approval.verdict === "approve" ? "green" : "amber"}`, GoWorkerLogic.autonomyText(GoWorkerLogic.verdictFact(approval.verdict), t)));
     if (approval.findings) review.append(element("p", "decision-findings-label", t("decision.findings")), element("pre", "review-output", approval.findings));
-    panel.append(review);
+    context.append(review);
   }
   const risk = approval.risk;
   if (risk?.reasons?.length) {
@@ -138,9 +139,9 @@ function buildDecisionPanel(panel, approval, task) {
     for (const entry of GoWorkerLogic.riskEntries(risk)) list.append(element("li", "", GoWorkerLogic.autonomyText(entry, t)));
     why.append(list);
     if (risk.blocked) why.append(element("p", "decision-verdict tone-red", t("decision.risk_blocked")));
-    panel.append(why);
+    context.append(why);
   }
-  panel.append(actions, form);
+  context.hidden = !context.hasChildNodes();
 }
 
 function showDecisionError(message) {
@@ -242,13 +243,18 @@ function setDecisionChecks(checks) {
   node.textContent = failed ? t("decision.checks_failed") : checks.length ? t("decision.checks_passed") : t("decision.checks_none");
 }
 
+function diffLineText(line) {
+  if (line.kind === "binary") return t("review.binary");
+  return line.change ? `${line.text} · ${t(`review.${line.change}`, { from: line.from })}` : line.text;
+}
+
 function renderDiff(review, files) {
   const parsed = GoWorkerLogic.parseDiff(files.map((file) => file.patch).join("\n"));
   const summary = tn("review.files", { count: parsed.files, added: parsed.added, removed: parsed.removed });
   review.append(element("p", "diff-summary", summary));
   $("task-diff-summary").textContent = summary;
   const pre = element("pre", "diff");
-  for (const line of parsed.lines) pre.append(element("span", `diff-line diff-${line.kind}`, line.text + "\n"));
+  for (const line of parsed.lines) pre.append(element("span", `diff-line diff-${line.kind}`, diffLineText(line) + "\n"));
   review.append(pre);
 }
 
@@ -268,10 +274,8 @@ async function loadApprovalReview(id, review) {
     checks.append(element("summary", "", t("review.output")));
     for (const check of detail.checks ?? []) renderCheck(checks, check);
     if (!detail.checks?.length) checks.append(element("p", "empty", t("review.no_checks")));
-    review.append(changes, checks);
     review.append(element("h4", "evidence-heading", t("review.summary")),
-      element("pre", "review-output", detail.summary || t("review.no_summary")),
-      element("p", "usage", showUsage(detail.usage)));
+      element("pre", "review-output", detail.summary || t("review.no_summary")), changes, checks);
 
     for (const item of detail.approval.subject?.evidence ?? []) {
       const card = element("details", "evidence-card");
@@ -303,17 +307,15 @@ function renderCheck(parent, check) {
 }
 
 // A failure shows the last lines of the failing check; the whole output stays behind "Show log".
-async function loadFailedStep(id, detail) {
+// The log of an agent is a stream of events, so it starts closed.
+async function loadFailedStep(id, detail, agent) {
   try {
     const check = await request(`./tasks/${encodeURIComponent(id)}/check`);
     if (!check.status) return;
-    const failed = check.status === "failed";
-    const status = failed ? t("check.failed") : check.status === "passed" ? t("check.passed") : check.status;
-    detail.append(element("p", failed ? "task-reason" : "", `${check.step} · ${status}`));
     if (check.unavailable) detail.append(element("p", "empty", t("check.output_unavailable")));
     if (!check.output) return;
-    const tail = GoWorkerLogic.tailLines(check.output, 20);
-    detail.append(element("p", "failure-lines", tn("failure.last_lines", { count: Math.min(tail.total, 20) })), element("pre", "review-output", tail.text));
+    const tail = agent ? { cut: true } : GoWorkerLogic.tailLines(check.output, 20);
+    if (!agent) detail.append(element("p", "failure-lines", tn("failure.last_lines", { count: Math.min(tail.total, 20) })), element("pre", "review-output", tail.text));
     if (tail.cut || check.truncated) {
       const full = element("details", "failure-log");
       full.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", check.output));

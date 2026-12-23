@@ -1,6 +1,9 @@
 package cli
 
-const coordinatorInitManifest = `tools:
+const coordinatorInitManifest = `# Tasks that run at once: one place per team member, so none of them waits idle.
+max_slots: {{.Parallel}}
+
+tools:
   - name: task.submit
     kind: hub
     workflows: [implement, frontend]
@@ -9,14 +12,15 @@ const coordinatorInitManifest = `tools:
 # Uncomment and edit a model to override the provider CLI's default.
 profiles:
   coordinator:
-    adapter: claude
-    # model: sonnet
+    adapter: {{.Adapter}}
+    # model: {{.Model "sonnet" "YOUR_CODEX_MODEL"}}
     access: read_only
     tools: [task.submit]
   designer:
-    adapter: claude
-    # model: opus
+    adapter: {{.Adapter}}
+    # model: {{.Model "opus" "YOUR_CODEX_MODEL"}}
     access: read_only
+{{- if .Both}}
   implementer-codex:
     adapter: codex
     # model: YOUR_CODEX_CODING_MODEL
@@ -26,10 +30,17 @@ profiles:
     adapter: claude
     # model: sonnet
     access: edit
+{{- else}}
+  implementer:
+    adapter: {{.Adapter}}
+    # model: {{.Model "sonnet" "YOUR_CODEX_CODING_MODEL"}}
+    access: {{.EditAccess}}
+{{- end}}
   frontend:
-    adapter: claude
-    # model: sonnet
-    access: edit
+    adapter: {{.Adapter}}
+    # model: {{.Model "sonnet" "YOUR_CODEX_MODEL"}}
+    access: {{.EditAccess}}
+{{- if .Both}}
   reviewer-codex:
     adapter: codex
     # model: YOUR_CODEX_REVIEW_MODEL
@@ -38,19 +49,33 @@ profiles:
     adapter: claude
     # model: sonnet
     access: read_only
+{{- else}}
+  reviewer:
+    adapter: {{.Adapter}}
+    # model: {{.Model "sonnet" "YOUR_CODEX_REVIEW_MODEL"}}
+    access: read_only
+{{- end}}
   helper:
-    adapter: claude
-    # model: haiku
-    access: edit
+    adapter: {{.Adapter}}
+    # model: {{.Model "haiku" "YOUR_CODEX_MODEL"}}
+    access: {{.EditAccess}}
 
 team:
   coordinator: {profile: coordinator, role: Coordinator, description: Plans work and queues child tasks.}
   designer: {profile: designer, role: Designer, description: Writes design reports.}
+{{- if .Both}}
   implementer-codex: {profile: implementer-codex, role: Implementer, description: Implements changes with Codex.}
   implementer-claude: {profile: implementer-claude, role: Implementer, description: Implements changes with Claude Code.}
+{{- else}}
+  implementer: {profile: implementer, role: Implementer, description: Implements changes with {{.Provider}}.}
+{{- end}}
   frontend: {profile: frontend, role: Frontend, description: Implements frontend changes.}
+{{- if .Both}}
   reviewer-codex: {profile: reviewer-codex, role: Reviewer, description: Reviews diffs with Codex.}
   reviewer-claude: {profile: reviewer-claude, role: Reviewer, description: Reviews diffs with Claude Code.}
+{{- else}}
+  reviewer: {profile: reviewer, role: Reviewer, description: Reviews diffs with {{.Provider}}.}
+{{- end}}
   helper: {profile: helper, role: Helper, description: Handles small and fully specified changes.}
 
 workflows:
@@ -64,7 +89,10 @@ workflows:
       - id: review
         type: agent
         role: Reviewer
-        cross_provider: true
+{{- if not .Both}}
+        # Turn this on once a second provider has a reviewer.
+{{- end}}
+        cross_provider: {{.Both}}
         from: [implement, check]
         prompt: "Review the changed files and check results. Do not edit files. Set verdict to changes only for problems that must be fixed, and list them in findings with file references. Set needs_human to true when a person should decide, and say why in risk_reasons."
         output:

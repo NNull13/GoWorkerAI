@@ -4,7 +4,13 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- `goworker init --template coordinator` now writes a team that fits the machine: it looks for `claude` and `codex` on `PATH`, and with only one it uses that CLI for every member and turns `cross_provider` off. With none it warns on stderr. `max_slots` and `max_parallel` match the team, so `goworker config validate` prints no warning for the file.
 - The commands of an `edit_and_run` step on Claude Code can no longer read the workspaces of other tasks nor their deliveries in progress, only their own.
+- The desktop app says why a task failed in plain words, in the selected language: an agent that changed nothing, checks that did not pass, or the provider's own error, such as an overloaded API. The full reason stays in **Technical details**. The daemon keeps that error too: the reason of a step that ends with an error has it on a second line.
+- **Try again** in the desktop app submits the work of a failed, rejected or cancelled task again and opens the new task. Clicking twice gives the same one.
+- The review in the desktop app starts with the decision and its reasons, then a summary by whoever did the work and the changes at full width, one heading per file. Binary files take one line. A removed line that starts with `--` is no longer shown as a file name.
+- The desktop board and header fit narrow windows.
+- The desktop app can now mark a failed, cancelled or interrupted task as handled, or dismiss a failed delivery, with a note: **Mark handled** is in the cockpit alert and in the task detail, in place of the copied `handle` command. The settings drawer has **Pause autonomy**, with an optional reason, and **Resume autonomy**, which is also in the cockpit alert while autonomy is paused.
 - **Breaking:** the contract of the control socket, the Go client, and the JSON of the CLI is now the one that v2 keeps: from v2.0.0 on, [only additions](docs/API.md#stability). What changed for programs:
   - Every list is in an object: `GET /approvals` returns `{approvals}`, `/triggers` `{triggers}`, `/tokens` `{tokens}`, and `/tasks/{id}/events` `{events}`, and so do the CLI commands that print them. `goworker list` prints `{tasks, next}`, `goworker triggers log` `{events}`, and the MCP tool `task_list` `{tasks}`.
   - Fields with one name everywhere: `expires` of an approval is `expires_at`, `time` of a log is `at`, and `cached`, `reasoning` and `fresh_input_tokens` of usage are `tokens_cached`, `tokens_reasoning` and `tokens_fresh`.

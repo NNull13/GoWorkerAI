@@ -37,6 +37,7 @@ type Config struct {
 	Usage     *agents.Usage      // reported in the Result; nil derives it from the prompt
 	SessionID string             // reported in the Result
 	ExitCode  int                // reported in the Result
+	Failure   string             // reported in the Result
 	Hang      bool               // block after the events until the context ends
 	Quota     *agents.QuotaError // end the step with this usage-limit error after the events
 	// QuotaByModel overrides the global quota script for the named models.
@@ -140,7 +141,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	}
 	reply := agents.Result{
 		Message: process.Clip(message, process.TailLimit), Output: process.Clip(message, process.OutputLimit),
-		Usage: usage, SessionID: a.cfg.SessionID, ExitCode: a.cfg.ExitCode,
+		Usage: usage, SessionID: a.cfg.SessionID, ExitCode: a.cfg.ExitCode, Failure: a.cfg.Failure,
 	}
 	scripted := index < len(a.cfg.Replies)
 	if scripted {

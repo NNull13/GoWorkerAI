@@ -132,6 +132,10 @@ type backend interface {
 	PauseHub(context.Context, string) error
 	ResumeHub(context.Context) error
 	ResumeForce(context.Context) error
+	HandleTask(ctx context.Context, id, note string) error
+	RetryTask(ctx context.Context, id string) (task, error)
+	PauseAutonomy(context.Context, string) error
+	ResumeAutonomy(context.Context) error
 	Recovery(context.Context, string) (client.Recovery, error)
 	Recover(context.Context, string, string) (client.RecoveryResult, error)
 	Usage(context.Context, int) (client.UsageReport, error)
@@ -335,6 +339,26 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		}
 		value, err := data.DeliverTask(r.Context(), r.PathValue("id"), req)
 		writeResult(w, value, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/handle", func(w http.ResponseWriter, r *http.Request) {
+		var req client.HandleTaskRequest
+		if !decodeJSON(w, r, &req, client.MaxHandleTaskBytes) {
+			return
+		}
+		err := data.HandleTask(r.Context(), r.PathValue("id"), req.Note)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+		value, err := data.RetryTask(r.Context(), r.PathValue("id"))
+		writeResult(w, value, err)
+	})
+	mux.HandleFunc("POST /autonomy/pause", func(w http.ResponseWriter, r *http.Request) {
+		err := data.PauseAutonomy(r.Context(), r.URL.Query().Get("reason"))
+		writeResult(w, map[string]bool{"paused": err == nil}, err)
+	})
+	mux.HandleFunc("POST /autonomy/resume", func(w http.ResponseWriter, r *http.Request) {
+		err := data.ResumeAutonomy(r.Context())
+		writeResult(w, map[string]bool{"resumed": err == nil}, err)
 	})
 	mux.HandleFunc("POST /pause", func(w http.ResponseWriter, r *http.Request) {
 		err := data.PauseHub(r.Context(), r.URL.Query().Get("reason"))

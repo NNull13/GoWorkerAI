@@ -72,7 +72,7 @@ function renderRecoveryBanner(snapshot) {
     const info = element("div", "recovery-item-info");
     info.append(element("code", "", item.id), element("span", "", taskTitle(item)));
     if (holds.has(item.id)) info.append(element("span", "recovery-holds", t("recovery.holds", { project: holds.get(item.id) })));
-    if (item.reason) info.append(element("span", "recovery-reason", item.reason));
+    if (item.reason) info.append(element("span", "recovery-reason", reasonText(item.reason)));
     const actions = element("div", "recovery-item-actions");
     const discardBtn = element("button", "action-button action-danger", t("recovery.discard"));
     discardBtn.type = "button";

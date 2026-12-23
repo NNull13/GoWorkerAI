@@ -92,6 +92,7 @@ type Result struct {
 	Usage     Usage
 	SessionID string // provider session identifier, empty if none
 	ExitCode  int    // -1 if not started, killed by a signal, or not reaped
+	Failure   string // what the provider said went wrong, bounded; empty if it did not say
 }
 
 // Agent runs one step with a local agent CLI.

@@ -1066,9 +1066,9 @@ func TestOrdinaryFailuresDoNotContinue(t *testing.T) {
 	}{
 		"nonzero exit": {continueConfig(2, ""), func(string, int, agents.Step) (fake.Config, error) {
 			cfg := reply(incompleteReport, "s", 1)
-			cfg.ExitCode = 3
+			cfg.ExitCode, cfg.Failure = 3, "API Error: overloaded"
 			return cfg, nil
-		}, "step implement failed with exit status 3"},
+		}, "step implement failed with exit status 3; see artifacts/t_0001/implement.log\nAPI Error: overloaded"},
 		"turn limit": {continueConfig(2, `,"max_turns":2`), func(string, int, agents.Step) (fake.Config, error) {
 			return fake.Config{}, errors.New("claude: maximum number of turns reached")
 		}, "maximum number of turns"},

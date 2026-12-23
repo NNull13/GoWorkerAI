@@ -12,12 +12,11 @@ import (
 )
 
 type approvalDetail struct {
-	Approval        approval        `json:"approval"`
-	Files           []diffFile      `json:"files"`
-	DiffUnavailable bool            `json:"diff_unavailable,omitempty"`
-	Summary         string          `json:"summary,omitempty"`
-	Usage           json.RawMessage `json:"usage,omitempty"`
-	Checks          []checkResult   `json:"checks"`
+	Approval        approval      `json:"approval"`
+	Files           []diffFile    `json:"files"`
+	DiffUnavailable bool          `json:"diff_unavailable,omitempty"`
+	Summary         string        `json:"summary,omitempty"`
+	Checks          []checkResult `json:"checks"`
 }
 
 // Check status values are stable codes. The window translates them.
@@ -64,7 +63,8 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 		return approvalDetail{}, err
 	}
 	var subject struct {
-		Snapshot string `json:"snapshot"`
+		Snapshot string         `json:"snapshot"`
+		Evidence []stepEvidence `json:"evidence"`
 	}
 	if err := json.Unmarshal(value.Subject, &subject); err != nil {
 		return approvalDetail{}, errors.New("could not read the approval subject")
@@ -77,7 +77,7 @@ func (b *ClientBackend) Approval(ctx context.Context, id string) (approvalDetail
 		out.Files = parseDiff(string(diff.Patch))
 	}
 	out.Checks = passedChecks(events.Events, cfg.Workflows[task.Workflow], value.Step)
-	out.Summary, out.Usage = approvalObservations(events.Events, value)
+	out.Summary = workSummary(events.Events, value.ID, subject.Evidence)
 	return out, nil
 }
 
@@ -112,37 +112,33 @@ func passedChecks(events []client.Event, workflow workflowForm, approvalStep int
 	return checks
 }
 
-func approvalObservations(events []client.Event, approval client.Approval) (string, json.RawMessage) {
-	var summary string
-	var usage json.RawMessage
+// workSummary returns the last message, before the approval, of the first
+// reviewed step that wrote one: whoever did the work. The window already shows
+// the verdict and the findings of a later reviewer.
+func workSummary(events []client.Event, approvalID string, reviewed []stepEvidence) string {
+	last := make(map[string]string)
 	for _, event := range events {
-		// The matching gate event marks the end of what was available for review.
-		if event.Kind == "awaiting_approval" {
-			var gate struct {
-				ID string `json:"approval_id"`
-			}
-			if json.Unmarshal(event.Data, &gate) == nil && gate.ID == approval.ID {
-				break
-			}
+		var data struct {
+			ApprovalID string `json:"approval_id"`
+			StepID     string `json:"step_id"`
+			Text       string `json:"text"`
 		}
-		if event.Step >= approval.Step || (event.Kind != "agent_message" && event.Kind != "agent_usage") {
+		if json.Unmarshal(event.Data, &data) != nil {
 			continue
 		}
-		var observation struct {
-			Text  string          `json:"text"`
-			Usage json.RawMessage `json:"usage"`
+		if event.Kind == "awaiting_approval" && data.ApprovalID == approvalID {
+			break
 		}
-		if json.Unmarshal(event.Data, &observation) != nil {
-			continue
-		}
-		if event.Kind == "agent_message" && observation.Text != "" {
-			summary = observation.Text
-		}
-		if event.Kind == "agent_usage" && len(observation.Usage) > 0 {
-			usage = observation.Usage
+		if event.Kind == "agent_message" && data.Text != "" {
+			last[data.StepID] = data.Text
 		}
 	}
-	return summary, usage
+	for _, step := range reviewed {
+		if text := last[step.Step]; text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 func (b *ClientBackend) TaskCheck(ctx context.Context, id string) (checkResult, error) {
@@ -160,11 +156,22 @@ func (b *ClientBackend) TaskCheck(ctx context.Context, id string) (checkResult, 
 		return checkResult{}, nil
 	}
 	text, err := b.api.TaskLog(ctx, task.ID, log)
-	return checkResult{Step: step, Status: checkFailed, Output: text.Text, Truncated: text.Truncated, Unavailable: err != nil}, nil
+	return checkResult{Step: step, Status: checkFailed, Output: logOutput(text.Text), Truncated: text.Truncated, Unavailable: err != nil}, nil
 }
 
 // checkLogTail is how much of the end of a failed step's log the window shows.
 const checkLogTail = 16 << 10
+
+// logOutput drops the header that a log starts with, up to its first "---" line:
+// the command line and the workspace do not say why a step failed.
+func logOutput(text string) string {
+	if strings.HasPrefix(text, "adapter: ") {
+		if _, output, ok := strings.Cut(text, "\n---\n"); ok {
+			return output
+		}
+	}
+	return text
+}
 
 // failedStep reads the step and its log from the reason of a failed task.
 func failedStep(reason string) (step string, log client.TaskLogOptions, ok bool) {

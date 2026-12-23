@@ -810,7 +810,7 @@ The default, `--template basic`, uses a `fake` profile for all three workflows. 
 
 ### Coordinator template
 
-Use `--template coordinator` to generate a role-based team for Codex and Claude Code. Profiles use the provider CLI's default model until you uncomment and edit `model`. The Codex implementer uses `edit_and_run`, the access level Codex requires for workspace writes.
+Use `--template coordinator` to generate a role-based team that fits the machine where `init` runs. `init` looks for `claude` and `codex` on `PATH` once. With both, the team has an implementer and a reviewer for each (`implementer-codex`, `implementer-claude`, `reviewer-codex`, `reviewer-claude`) and the `implement` workflow sets `cross_provider: true`. With only one, the team has one `implementer` and one `reviewer` on that CLI, every other member uses it too, and `cross_provider` is `false`: turn it on once a second provider has a reviewer. With neither, the team uses Claude Code and `init` prints a warning on stderr: install and sign in to an agent CLI before the first task. The generated `max_slots` and the project's `max_parallel` equal the number of team members (8 with both CLIs, 6 otherwise), so `goworker config validate` prints no warning. Profiles use the provider CLI's default model until you uncomment and edit `model`. A Codex implementer uses `edit_and_run`, the access level Codex requires for workspace writes.
 
 | Workflow | Input | Steps |
 | --- | --- | --- |
@@ -821,7 +821,7 @@ Use `--template coordinator` to generate a role-based team for Codex and Claude 
 | `review` | `diff` | Read-only review of the supplied diff. |
 | `coordinate` | `brief` | Read-only coordinator that queues up to five `implement` or `frontend` child tasks in the same project, passing `base_task` when one builds on another, and [wakes](#coordinator-wakes) as they finish until it returns `next: done`. It holds no slot while it waits. |
 
-Both templates pass `goworker config validate`. The coordinator template starts with one dispatch slot and one project reservation. Validation reports the [team sizing warnings](#role-steps-and-member-queues) for these limits.
+Both templates pass `goworker config validate` without warnings. The coordinator template sizes its dispatch limits to the team (see [team sizing](#role-steps-and-member-queues)); lower them if you want fewer tasks at once.
 
 ## Validation
 

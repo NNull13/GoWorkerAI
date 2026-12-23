@@ -158,21 +158,35 @@
     return owners;
   }
 
+  // parseDiff reads a git patch into the lines that a person reviews: one per file with its
+  // path and what happened to it, and those of its hunks. Lines before the first hunk of a
+  // file are git's own, so a removed line such as "-- note" is never taken for one of them.
   function parseDiff(patch) {
     const result = { lines: [], files: 0, added: 0, removed: 0 };
-    if (!patch) return result;
-    const lines = patch.split("\n");
+    const lines = String(patch ?? "").split("\n");
     if (lines.at(-1) === "") lines.pop();
+    let file = null;
+    let hunk = false;
     for (const text of lines) {
-      let kind = "ctx";
-      if (/^(diff --git |---|\+\+\+|new file|deleted file|index |rename )/.test(text)) kind = "file";
-      else if (text.startsWith("@@")) kind = "hunk";
-      else if (text.startsWith("+")) kind = "add";
-      else if (text.startsWith("-")) kind = "del";
-      if (text.startsWith("diff --git ")) result.files++;
-      if (kind === "add") result.added++;
-      if (kind === "del") result.removed++;
-      result.lines.push({ kind, text });
+      if (text.startsWith("diff --git ")) {
+        file = { kind: "file", text: text.replace(/^diff --git (?:.* )?"?b\//, "").replace(/"$/, ""), change: "" };
+        hunk = false;
+        result.files++;
+        result.lines.push(file);
+      } else if (text.startsWith("@@")) {
+        hunk = true;
+        result.lines.push({ kind: "hunk", text });
+      } else if (hunk) {
+        const kind = { "+": "add", "-": "del" }[text[0]] ?? "ctx";
+        if (kind === "add") result.added++;
+        if (kind === "del") result.removed++;
+        result.lines.push({ kind, text });
+      } else if (file) {
+        if (text.startsWith("new file")) file.change = "added";
+        else if (text.startsWith("deleted file")) file.change = "deleted";
+        else if (text.startsWith("rename from ")) Object.assign(file, { change: "renamed", from: text.slice(12) });
+        else if (/^(GIT binary patch|Binary files )/.test(text)) result.lines.push({ kind: "binary", text: "" });
+      }
     }
     return result;
   }
@@ -1881,7 +1895,7 @@
     },
     judge_verdict: (text) => {
       const verdict = /"(.*)"/s.exec(text);
-      return verdict ? { key: "autonomy.why.verdict", params: { verdict: verdict[1] } } : { key: "autonomy.why.no_verdict" };
+      return verdict ? { key: "autonomy.why.verdict", params: verdictFact(verdict[1]).params } : { key: "autonomy.why.no_verdict" };
     },
     policy_always: () => ({ key: "autonomy.why.always" }),
     check_not_passed: () => ({ key: "autonomy.why.no_check" }),
@@ -1930,9 +1944,16 @@
     return Object.hasOwn(ACTORS, kind) ? { key: ACTORS[kind], params: { name: actor.name ?? "" } } : { text: String(kind) };
   }
 
+  // verdictFact words what the reviewer answered; a flow may define other verdicts, shown as they are.
+  function verdictFact(verdict) {
+    const words = { approve: "autonomy.verdict.approve", changes: "autonomy.verdict.changes" };
+    const known = Object.hasOwn(words, verdict ?? "");
+    return { key: "autonomy.verdict", params: { verdict: known ? { key: words[verdict] } : verdict || "—" } };
+  }
+
   function judgeFacts(judge) {
     if (!judge) return [];
-    const facts = [{ key: "autonomy.verdict", params: { verdict: judge.verdict || "—" } }];
+    const facts = [verdictFact(judge.verdict)];
     if (judge.needs_human) facts.push({ key: "autonomy.why.judge_asks" });
     if (judge.risk_reasons) facts.push({ key: "autonomy.judge_reasons", params: { reasons: judge.risk_reasons } });
     return facts;
@@ -1960,7 +1981,7 @@
     }),
     review_revise: (d) => ({
       key: "autonomy.log.revise", params: { step: d.step ?? "—", target: d.target ?? "—", round: d.round ?? "—", max: d.max_rounds ?? "—" },
-      facts: [...(d.verdict ? [{ key: "autonomy.verdict", params: { verdict: d.verdict } }] : []), ...textFacts(d.findings)],
+      facts: [...(d.verdict ? [verdictFact(d.verdict)] : []), ...textFacts(d.findings)],
     }),
     coordinator_woken: (d) => ({ key: "autonomy.log.woken", params: { n: d.n ?? "—" }, facts: [] }),
     coordinator_budget_spent: (d) => ({ key: "autonomy.log.wakes_spent", params: { limit: d.max_wakes ?? "—" }, tone: "amber", facts: [] }),
@@ -2503,7 +2524,7 @@
   }
 
   // alertActions turns the daemon's next_actions (CLI commands) into what the desktop can do
-  // itself: decide an approval, repin, resume, or cancel one task. "status" is the Open button.
+  // itself: decide an approval, mark a task handled, run it again, repin, resume, or cancel one task. "status" is the Open button.
   // Anything else stays a command to copy. labelKey is the catalog key of the button text.
   const APPROVAL_VERBS = { approve: ["approve", "approvals.approve"], "request-changes": ["changes", "approvals.request_changes"], reject: ["reject", "approvals.reject"] };
 
@@ -2515,6 +2536,12 @@
       if (words[0] !== "goworker" || !verb || verb === "status") continue;
       if (item.kind === "approval" && APPROVAL_VERBS[verb]) {
         actions.push({ kind: "decide", mode: APPROVAL_VERBS[verb][0], labelKey: APPROVAL_VERBS[verb][1], verb, command });
+      } else if (verb === "handle") {
+        actions.push({ kind: "handle", labelKey: "task.handle", verb, command });
+      } else if (item.kind === "autonomy_paused" && words.length === 3 && verb === "autonomy" && words[2] === "resume") {
+        actions.push({ kind: "autonomy_resume", labelKey: "autonomy.resume", verb, command });
+      } else if (verb === "resubmit" && words.length === 3) {
+        actions.push({ kind: "retry", labelKey: "task.retry", verb, command });
       } else if (verb === "repin") {
         actions.push({ kind: "repin", labelKey: "task.repin", verb, command });
       } else if (verb === "resume" && words.length === 2) {
@@ -2526,6 +2553,25 @@
       }
     }
     return actions;
+  }
+
+  // canHandle is true for a task that ended without success, or whose delivery failed, and that
+  // nobody has marked handled yet. The daemon refuses any other.
+  function canHandle(task) {
+    if (!task) return false;
+    return (["failed", "interrupted", "cancelled"].includes(task.status) && !isClosed(task)) || task.integration?.state === "failed";
+  }
+
+  // canRetry is true for a task that ended without its work and that no newer one replaced.
+  function canRetry(task) {
+    return ["failed", "rejected", "cancelled"].includes(task?.status) && !task.superseded;
+  }
+
+  // boundedText trims what a person typed and counts its bytes, the unit of the daemon's limits.
+  function boundedText(text, max) {
+    const value = String(text ?? "").trim();
+    const bytes = new TextEncoder().encode(value).length;
+    return { value, bytes, max, over: bytes > max };
   }
 
   // approvalKind names why an approval needs a person: a rails block, a judge that asked
@@ -2580,7 +2626,10 @@
     const alerts = [];
     // The daemon may not list a paused autonomy yet, so the cockpit adds it from what it sees.
     if (autonomy && !inbox?.items?.some((item) => item.kind === "autonomy_paused")) {
-      alerts.push({ kind: "autonomy_paused", tone: "amber", params: {}, reason: autonomy.why ?? "" });
+      alerts.push({
+        kind: "autonomy_paused", tone: "amber", params: {}, reason: autonomy.why ?? "",
+        actions: [{ kind: "autonomy_resume", labelKey: "autonomy.resume", verb: "autonomy", command: "goworker autonomy resume" }],
+      });
     }
     const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
     for (const item of inbox?.items ?? []) {
@@ -2590,7 +2639,7 @@
       const coded = item.kind === "paused" || item.reason === "rail_blocked";
       alerts.push({
         kind, tone: RED_ALERTS.has(kind) ? "red" : "amber", taskId: item.task_id,
-        params: { id: item.task_id, title }, reason: item.reason && !coded ? firstLine(item.reason, 160) : "",
+        params: { id: item.task_id, title }, reason: item.reason && !coded ? item.reason : "",
         facts: riskEntries(item.risk), resumeAt: item.resume_at,
         actions: alertActions(item),
       });
@@ -2636,25 +2685,34 @@
     return rows.sort((a, b) => (a.since === null) - (b.since === null) || (a.since ?? 0) - (b.since ?? 0) || a.order - b.order);
   }
 
-  // decisionContext names what an approval is about: the step id, who produced the work and where it sits.
-  function decisionContext({ task, approval, workflows }) {
-    const steps = expandSteps(workflows?.[task?.workflow]?.steps);
-    const index = Number.isInteger(approval?.step) ? approval.step : task?.step;
-    // Count the way the step strip does: a check belongs to its agent step.
-    const position = stepPosition(workflows?.[task?.workflow]?.steps, index);
-    return {
-      stepId: steps[index]?.id ?? null,
-      profile: profileAt(task, index, workflows),
-      number: Number.isInteger(index) ? (position.n ?? index + 1) : null,
-      total: position.total || null,
-    };
-  }
-
   // tailLines keeps the last `count` lines of a log and says whether anything was cut.
   function tailLines(text, count = 20) {
     const lines = String(text ?? "").replace(/\s+$/, "").split("\n");
     if (lines.length === 1 && lines[0] === "") return { text: "", total: 0, cut: false };
     return { text: lines.slice(-count).join("\n"), total: lines.length, cut: lines.length > count };
+  }
+
+  // Failure reasons that the daemon words for its log, as the window says them.
+  const FAILURES = [
+    ["no_changes", /^no_changes: .*?; step ([^;\s]+)/],
+    ["incomplete", /^incomplete: step (\S+) is still incomplete/],
+    ["check_out_of_scope", /^check_failed_out_of_scope: step ([^;\s]+)/],
+    ["check_failed", /^check_failed: step (\S+) failed with exit status -?\d+/],
+    ["report", /^handoff (?:invalid|exceeds)/],
+    ["step", /^step (\S+) failed with exit status -?\d+/],
+  ];
+
+  // failureReason is the code and params of a reason that the window can word, or null for one it does
+  // not know. What the provider said, on the lines after the first, is worth more than a code.
+  function failureReason(reason) {
+    const [head, ...rest] = String(reason ?? "").split("\n");
+    for (const [code, pattern] of FAILURES) {
+      const match = pattern.exec(head);
+      if (!match) continue;
+      const why = code === "step" ? rest.join(" ").trim() : "";
+      return { code: why ? `${code}_because` : code, params: { step: match[1] ?? "", why } };
+    }
+    return null;
   }
 
   // firstLine is the one-line reason shown by default; the rest stays behind "Show log".
@@ -2754,9 +2812,9 @@
   const api = {
     groupAlerts,
     pendingApprovals,
-    decisionContext,
     alertActions,
     tailLines,
+    failureReason,
     firstLine,
     inputLabel,
     sortInputs,
@@ -2778,9 +2836,13 @@
     cockpitKpis,
     providerGauges,
     cockpitAlerts,
+    canHandle,
+    canRetry,
+    boundedText,
     integrationView,
     deliverRequest,
     autonomyText,
+    verdictFact,
     who,
     factEntry,
     riskEntries,

@@ -177,10 +177,19 @@ assert.deepEqual(logic.mergeEvents([{seq: 3}, {seq: 4}], [{seq: 1}, {seq: 3}, {s
 const pruned = logic.pruneEvents([{seq: 1, kind: "agent_message"}, {seq: 2, kind: "running"}, {seq: 3, kind: "agent_message"}, {seq: 4, kind: "agent_message"}], 3, new Set(["agent_message"]));
 assert.deepEqual(pruned.map((event) => event.seq), [2, 3, 4]);
 assert.equal(logic.pruneEvents([{seq: 1, kind: "running"}], 3, new Set(["agent_message"])).length, 1);
-const patch = ["diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -1 +1 @@", "-old", "+new", " context", "diff --git a/b b/b", "new file mode 100644", "--- /dev/null", "+++ b/b", "+added"].join("\n");
+const patch = ["diff --git a/a b/a", "index 1..2 100644", "--- a/a", "+++ b/a", "@@ -1,2 +1 @@", "--- a removed comment", "-old", "+new", " context",
+  "diff --git a/b b/b", "new file mode 100644", "--- /dev/null", "+++ b/b", "@@ -0,0 +1 @@", "+added",
+  "diff --git a/img.png b/img.png", "deleted file mode 100644", "GIT binary patch", "literal 3", "KcmZ", "",
+  "diff --git a/old name b/dir/new name", "similarity index 100%", "rename from old name", "rename to dir/new name"].join("\n");
 const parsed = logic.parseDiff(patch);
-assert.deepEqual([parsed.files, parsed.added, parsed.removed], [2, 2, 1]);
-assert.deepEqual(parsed.lines.map((line) => line.kind), ["file", "file", "file", "hunk", "del", "add", "ctx", "file", "file", "file", "file", "add"]);
+assert.deepEqual([parsed.files, parsed.added, parsed.removed], [4, 2, 2]);
+assert.deepEqual(parsed.lines, [
+  {kind: "file", text: "a", change: ""}, {kind: "hunk", text: "@@ -1,2 +1 @@"}, {kind: "del", text: "--- a removed comment"},
+  {kind: "del", text: "-old"}, {kind: "add", text: "+new"}, {kind: "ctx", text: " context"},
+  {kind: "file", text: "b", change: "added"}, {kind: "hunk", text: "@@ -0,0 +1 @@"}, {kind: "add", text: "+added"},
+  {kind: "file", text: "img.png", change: "deleted"}, {kind: "binary", text: ""},
+  {kind: "file", text: "dir/new name", change: "renamed", from: "old name"},
+]);
 assert.deepEqual(logic.parseDiff(""), {lines: [], files: 0, added: 0, removed: 0});
 
 // canRequestChanges
@@ -1096,19 +1105,37 @@ const alerts = logic.cockpitAlerts({inbox, tasks, gauges, lanes});
 assert.deepEqual(alerts.map((a) => a.kind), ["approval", "failed", "interrupted", "quota", "config_changed", "coordinator", "provider", "stuck"]);
 assert.equal(alerts[4].reason, "");
 assert.deepEqual(alerts[4].actions.map((a) => [a.kind, a.labelKey]), [["repin", "task.repin"], ["cancel", "task.cancel"]]);
-assert.deepEqual(alerts[3].actions.map((a) => [a.kind, a.verb]), [["copy", "resubmit"]]);
+assert.deepEqual(alerts[3].actions.map((a) => [a.kind, a.verb]), [["copy", "resubmit"]]); // it cancels first
 assert.equal(alerts[0].taskId, "t_5");
 assert.deepEqual(alerts[0].actions.map((a) => [a.kind, a.mode, a.labelKey]), [
   ["decide", "approve", "approvals.approve"], ["decide", "changes", "approvals.request_changes"], ["decide", "reject", "approvals.reject"],
 ]);
-assert.deepEqual(alerts[1].actions.map((a) => [a.kind, a.verb]), [["copy", "handle"], ["copy", "resubmit"]]);
+assert.deepEqual(alerts[1].actions.map((a) => [a.kind, a.verb, a.labelKey]), [["handle", "handle", "task.handle"], ["retry", "resubmit", "task.retry"]]);
+// Only a task that ended without success, or whose delivery failed, and that nobody handled can be marked handled.
+for (const [task, want] of [
+  [{status: "failed"}, true], [{status: "interrupted"}, true], [{status: "cancelled"}, true],
+  [{status: "failed", handled: true}, false], [{status: "failed", superseded: true}, false],
+  [{status: "succeeded"}, false], [{status: "running"}, false], [{status: "rejected"}, false],
+  [{status: "succeeded", integration: {state: "failed"}}, true], [{status: "succeeded", integration: {state: "delivered"}}, false],
+  [undefined, false],
+]) assert.equal(logic.canHandle(task), want, JSON.stringify(task));
+for (const [task, want] of [
+  [{status: "failed"}, true], [{status: "rejected"}, true], [{status: "cancelled", handled: true}, true],
+  [{status: "failed", superseded: true}, false], [{status: "interrupted"}, false], [{status: "succeeded"}, false], [undefined, false],
+]) assert.equal(logic.canRetry(task), want, JSON.stringify(task));
+// The limits count bytes of the trimmed text, so accents and emoji weigh more than one.
+assert.deepEqual(logic.boundedText("  hola  ", 10), {value: "hola", bytes: 4, max: 10, over: false});
+assert.deepEqual(logic.boundedText("ñ".repeat(3), 5), {value: "ñññ", bytes: 6, max: 5, over: true});
+assert.equal(logic.boundedText("x".repeat(500), 500).over, false);
+assert.equal(logic.boundedText("x".repeat(501), 500).over, true);
+assert.deepEqual(logic.boundedText(undefined, 5), {value: "", bytes: 0, max: 5, over: false});
 // What the desktop cannot do stays a command to copy; status is the Open button; a login pause resumes the hub.
 const actionKinds = (item) => logic.alertActions(item).map((a) => [a.kind, a.verb]);
 assert.deepEqual(actionKinds({kind: "paused", task_id: "t_1", next_actions: ["goworker resume"]}), [["resume", "resume"]]);
 assert.deepEqual(actionKinds({kind: "coordinator", task_id: "t_1", next_actions: ["goworker status t_1", "goworker cancel t_1 --tree"]}), [["copy", "cancel"]]);
 assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker recover show t_1"]}), [["copy", "recover"]]);
 assert.deepEqual(actionKinds({kind: "failure", task_id: "t_1", next_actions: ["goworker approve t_1"]}), [["copy", "approve"]]);
-assert.equal(alerts[1].reason, "check failed");
+assert.equal(alerts[1].reason, "check failed\nsecond line");
 assert.equal(alerts[2].params.title, "Gone task");
 assert.deepEqual(logic.cockpitAlerts({inbox: {items: []}, tasks: [], gauges: [], lanes: []}), []);
 assert.deepEqual(logic.cockpitAlerts({tasks: [], gauges: [], lanes: []}), []);
@@ -1514,14 +1541,6 @@ const rows = logic.pendingApprovals({tasks, approvals, eventsByTask: events, now
 assert.deepEqual(rows.map((row) => row.approval.id), ["ap_2", "ap_3", "ap_1"]);
 assert.deepEqual(rows.map((row) => row.ageMs), [30 * 60000, 5 * 60000, null]);
 
-// The decision names the step id, who worked on it and where it sits.
-const workflows = {flow: {steps: [{id: "implement", type: "agent", profile: "dev-codex"}, {id: "review", type: "agent", profile: "reviewer-claude"}, {id: "approve", type: "approval"}]}};
-assert.deepEqual(logic.decisionContext({task: {workflow: "flow", step: 2}, approval: {step: 2}, workflows}), {stepId: "approve", profile: "reviewer-claude", number: 3, total: 3});
-// A check:true agent step counts once, like the step strip, though the check has its own step index.
-const checked = {flow: {steps: [{id: "implement", type: "agent", check: true, profile: "dev-codex"}, {id: "gate", type: "approval"}, {id: "review", type: "agent", profile: "reviewer-claude"}]}};
-assert.deepEqual(logic.decisionContext({task: {workflow: "flow", step: 2}, approval: {step: 2}, workflows: checked}), {stepId: "gate", profile: "dev-codex", number: 2, total: 3});
-assert.deepEqual(logic.decisionContext({task: {workflow: "gone", step: 0}, approval: {step: 0}, workflows}), {stepId: null, profile: null, number: 1, total: null});
-
 // A failure shows one line and the last 20 lines of its log.
 const log = Array.from({length: 45}, (_, i) => "line " + (i + 1)).join("\n") + "\n";
 const tail = logic.tailLines(log, 20);
@@ -1530,6 +1549,18 @@ assert.deepEqual(logic.tailLines("one\ntwo", 20), {text: "one\ntwo", total: 2, c
 assert.deepEqual(logic.tailLines("", 20), {text: "", total: 0, cut: false});
 assert.equal(logic.firstLine("\n  boom: it broke \nargv: [...]"), "boom: it broke");
 assert.equal(logic.firstLine("x".repeat(300), 10), "xxxxxxxxx…");
+
+// The window words the reasons it knows and leaves the others as they came.
+for (const [reason, code, params] of [
+  ["no_changes: the agent made no changes; step fix; see artifacts/t_1/fix.log", "no_changes", {step: "fix", why: ""}],
+  ["incomplete: step fix is still incomplete after 2 continuations; see artifacts/t_1/fix.log", "incomplete", {step: "fix", why: ""}],
+  ["check_failed: step test.2 failed with exit status 1; see artifacts/t_1/test.2.log\nFAIL", "check_failed", {step: "test.2", why: ""}],
+  ["check_failed_out_of_scope: step test; see artifacts/t_1/test.log", "check_out_of_scope", {step: "test", why: ""}],
+  ["handoff exceeds 512 bytes", "report", {step: "", why: ""}],
+  ["step fix failed with exit status 1; see artifacts/t_1/fix.log", "step", {step: "fix", why: ""}],
+  ["step fix failed with exit status -1; see artifacts/t_1/fix.log\nAPI Error: overloaded", "step_because", {step: "fix", why: "API Error: overloaded"}],
+]) assert.deepEqual(logic.failureReason(reason), {code, params}, reason);
+for (const reason of ["boom", "", undefined, "the step fix failed with exit status 1"]) assert.equal(logic.failureReason(reason), null);
 
 // Inputs read as labels, brief first.
 assert.equal(logic.inputLabel("board_id"), "Board id");
@@ -2149,17 +2180,17 @@ const row = (lang, kind, data, task_id = "t_1") => {
 const gate = {policy: "by_risk", facts: ["block secrets: private key in a.go"], judge: {verdict: "approve"}};
 const cases = [
   ["approval_auto", {policy: "by_risk", outcome: "approve", facts: [], judge: {verdict: "approve"}},
-    ["Approved automatically (policy by_risk)", "Judge verdict: approve", "No rail facts on this change."],
-    ["Aprobado automáticamente (política by_risk)", "Veredicto del juez: approve", "Este cambio no tiene hechos de las reglas."]],
+    ["Approved automatically (policy by_risk)", "Reviewer's verdict: approve", "No rail facts on this change."],
+    ["Aprobado automáticamente (política by_risk)", "Veredicto del revisor: aprobar", "Este cambio no tiene hechos de las reglas."]],
   ["approval_auto", {...gate, outcome: "request_changes"},
-    ["Changes requested automatically (policy by_risk)", "Judge verdict: approve", "Blocked · secret in the change: private key in a.go"],
-    ["Cambios pedidos automáticamente (política by_risk)", "Veredicto del juez: approve", "Bloquea · secreto en el cambio: private key en a.go"]],
+    ["Changes requested automatically (policy by_risk)", "Reviewer's verdict: approve", "Blocked · secret in the change: private key in a.go"],
+    ["Cambios pedidos automáticamente (política by_risk)", "Veredicto del revisor: aprobar", "Bloquea · secreto en el cambio: private key en a.go"]],
   ["approval_forced", {actor: {kind: "operator"}, reason: "test key", facts: ["block diff.max_lines: 900 changed lines, more than 500"]},
     ["Approved over a rails block by you", "Reason given: test key", "Blocked · change too large: 900 changed lines, limit 500"],
     ["Aprobado pese al bloqueo de las reglas por ti", "Motivo dado: test key", "Bloquea · cambio demasiado grande: 900 líneas cambiadas, límite 500"]],
   ["review_revise", {step: "review", target: "implement", round: 1, max_rounds: 2, verdict: "changes", findings: "add tests"},
-    ["review sent work back to implement (round 1 of 2)", "Judge verdict: changes", "add tests"],
-    ["review devolvió el trabajo a implement (ronda 1 de 2)", "Veredicto del juez: changes", "add tests"]],
+    ["review sent work back to implement (round 1 of 2)", "Reviewer's verdict: ask for changes", "add tests"],
+    ["review devolvió el trabajo a implement (ronda 1 de 2)", "Veredicto del revisor: pedir cambios", "add tests"]],
   ["coordinator_woken", {n: 2}, ["Coordinator woken (wake 2)"], ["Coordinador activado (activación 2)"]],
   ["coordinator_budget_spent", {wakes: 3, max_wakes: 3}, ["Coordinator used all 3 wakes and waits for you"], ["El coordinador usó sus 3 activaciones y te espera"]],
   ["trigger_admitted", {trigger_id: "nightly", task_id: "t_1"}, ["Trigger nightly started a task"], ["El disparador nightly inició una tarea"]],
@@ -2209,13 +2240,13 @@ const reasons = [
   ["rail_blocked", "block secrets: private key in a.go", "Bloquea · secreto en el cambio: private key en a.go"],
   ["rails_require", "require paths.require_approval: ci/a.yml matches ci/**", "Requiere una persona · ruta protegida: ci/a.yml coincide con ci/**"],
   ["elevated_risk", "elevated dependencies: go.mod", "Más riesgo · cambian las dependencias: go.mod"],
-  ["judge_needs_human", "any sentence", "El juez pide una persona."],
-  ["judge_needs_human", "any sentence: touches auth", "El juez pide una persona: touches auth"],
-  ["judge_verdict", 'any sentence "changes"', "El veredicto del juez es changes, no aprobar."],
-  ["judge_verdict", "any sentence", "El juez no dio veredicto."],
+  ["judge_needs_human", "any sentence", "El revisor quiere que decida una persona."],
+  ["judge_needs_human", "any sentence: touches auth", "El revisor quiere que decida una persona: touches auth"],
+  ["judge_verdict", 'any sentence "changes"', "El veredicto del revisor es pedir cambios, no aprobar."],
+  ["judge_verdict", "any sentence", "El revisor no dio veredicto."],
   ["policy_always", "any", "La política siempre pide una persona."],
   ["check_not_passed", "any", "Ninguna comprobación pasó sobre el trabajo revisado."],
-  ["unconfined", "any", "No hay juez y la ejecución no estaba confinada."],
+  ["unconfined", "any", "Nadie lo revisó y el agente trabajó sin aislamiento."],
   ["autonomy_paused", "any", "La autonomía está en pausa, así que decide una persona."],
   ["new_code", "the daemon says so", "the daemon says so"],
   [undefined, "the judge asks for a person", "the judge asks for a person"],
@@ -2256,12 +2287,15 @@ const inbox = {items: [
 const alerts = logic.cockpitAlerts({inbox, tasks: [], autonomy: {by: "operator", why: "release"}});
 assert.deepEqual(alerts.map((a) => a.kind), ["autonomy_paused", "rail_blocked", "needs_human", "approval", "budget", "other"]);
 assert.equal(alerts[0].reason, "release");
+assert.deepEqual(alerts[0].actions.map((x) => [x.kind, x.labelKey]), [["autonomy_resume", "autonomy.resume"]]);
 assert.equal(alerts[1].reason, "");
 assert.deepEqual([alerts[4].resumeAt, alerts[4].actions.map((x) => x.kind)], ["2026-12-23T00:00:00Z", ["cancel"]]);
 assert.equal(words("en", alerts[1].facts[0]), "Blocked · forbidden path: .env matches .env");
 // The daemon's own item has no task, is not repeated, and offers its command.
 const own = logic.cockpitAlerts({inbox: {items: [{kind: "autonomy_paused", task_id: "", reason: "release", next_actions: ["goworker autonomy resume"]}]}, autonomy: {by: "operator"}});
-assert.deepEqual(own.map((x) => [x.kind, x.taskId, x.reason, x.actions.map((y) => y.kind)]), [["autonomy_paused", "", "release", ["copy"]]]);
+assert.deepEqual(own.map((x) => [x.kind, x.taskId, x.reason, x.actions.map((y) => y.kind)]), [["autonomy_paused", "", "release", ["autonomy_resume"]]]);
+// Any other autonomy command stays a command to copy.
+assert.deepEqual(logic.alertActions({kind: "autonomy_paused", next_actions: ["goworker autonomy pause"]}).map((x) => x.kind), ["copy"]);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

@@ -213,6 +213,37 @@ func (b *ClientBackend) ResumeHub(ctx context.Context) error {
 	return b.mapError(err)
 }
 
+// HandleTask marks a failed, cancelled or interrupted task as handled, or
+// dismisses a failed delivery, with a note.
+func (b *ClientBackend) HandleTask(ctx context.Context, id, note string) error {
+	_, err := b.api.HandleTask(ctx, id, note)
+	return b.mapError(err)
+}
+
+// RetryTask submits the work of an ended task again. The key makes a second
+// click return the same new task.
+func (b *ClientBackend) RetryTask(ctx context.Context, id string) (task, error) {
+	source, err := b.api.GetTask(ctx, id)
+	if err != nil {
+		return task{}, b.mapError(err)
+	}
+	return b.Submit(ctx, client.SubmitTaskRequest{
+		Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs, BaseTask: source.BaseTask, Key: "retry-" + source.ID,
+	})
+}
+
+// PauseAutonomy turns the autonomy kill switch on.
+func (b *ClientBackend) PauseAutonomy(ctx context.Context, reason string) error {
+	_, err := b.api.PauseAutonomy(ctx, reason)
+	return b.mapError(err)
+}
+
+// ResumeAutonomy turns the autonomy kill switch off.
+func (b *ClientBackend) ResumeAutonomy(ctx context.Context) error {
+	_, err := b.api.ResumeAutonomy(ctx)
+	return b.mapError(err)
+}
+
 // mapError turns client errors into the apiError the frontend understands.
 func (b *ClientBackend) mapError(err error) error {
 	if err == nil {

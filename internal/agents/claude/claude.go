@@ -176,6 +176,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	res.SessionID = p.session
 	res.Usage = p.usage
 	res.Output = summary(p, errs, o.Status())
+	res.Failure = process.Clip(p.failure, 300)
 	if p.turnLimit && step.MaxTurns > 0 {
 		return res, fmt.Errorf("turn limit reached (%d)", step.MaxTurns)
 	}

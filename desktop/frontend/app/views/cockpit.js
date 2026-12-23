@@ -38,7 +38,8 @@ function formatUsageTokens(usage) {
 }
 
 function compactNumber(value) {
-  return new Intl.NumberFormat(languages[language], { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  // Not the regional format: British English writes a million as "m".
+  return new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }
 
 function clockTime(ms) {
@@ -158,18 +159,28 @@ function alertActionButton(alert, action) {
     },
     repin: () => sendAction(`./tasks/${id}/repin`, undefined, t("task.repin_requested", { id: alert.taskId })),
     resume: () => sendAction("./resume", undefined, t("hub.resumed")),
+    autonomy_resume: resumeAutonomy,
+    handle: () => openHandleDialog(alert.taskId, button),
+    retry: () => retryTask(alert.taskId, button),
     cancel: () => sendAction(`./tasks/${id}/cancel`, undefined, t("task.cancel_requested", { id: alert.taskId })),
     copy: () => copyCommand(action.command),
   }[action.kind];
   if (action.kind === "copy") {
     button.title = t("cockpit.alert.copy_title", { command: action.command });
     button.setAttribute("aria-label", `${label}. ${t("cockpit.alert.copy_title", { command: action.command })}`);
+  } else if (action.kind === "autonomy_resume") {
+    button.setAttribute("aria-label", label);
   } else {
     button.setAttribute("aria-label", `${label} · ${alert.taskId}`);
   }
+  if (["handle", "retry", "autonomy_resume"].includes(action.kind)) {
+    button.dataset.needsDaemon = "";
+    button.disabled = !daemonLive();
+  }
+  if (action.kind === "handle") button.dataset.handleKey = `alert-${alert.taskId}`;
   button.onclick = async () => {
     await run();
-    if (action.kind !== "decide" && action.kind !== "copy") void loadInbox();
+    if (action.kind !== "decide" && action.kind !== "copy" && action.kind !== "handle") void loadInbox();
   };
   return button;
 }
@@ -199,7 +210,7 @@ function renderAlerts(alerts) {
     dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "cockpit-alert-text", text);
     for (const fact of alert.facts ?? []) copy.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t)));
-    if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", reasonText(alert.reason)));
+    if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", GoWorkerLogic.firstLine(reasonText(alert.reason))));
     item.append(dot, copy);
     if (alert.grouped) {
       const review = element("button", "action-button", t("cockpit.alert.review"));

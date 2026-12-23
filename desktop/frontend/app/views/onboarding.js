@@ -85,7 +85,7 @@ function renderOnboardingCheck() {
   const command = $("onboarding-check").value.trim();
   let key = command === detected ? "onboarding.check_detected" : "onboarding.check_custom";
   if (!command) key = detected ? "onboarding.check_skipped" : "onboarding.check_none";
-  $("onboarding-check-hint").textContent = t(key, { command });
+  $("onboarding-check-hint").textContent = t(key);
 }
 
 function onboardingTeam() {

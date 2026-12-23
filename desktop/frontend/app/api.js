@@ -30,6 +30,16 @@ async function sendAction(url, body, successMessage) {
   }
 }
 
+// refreshState reads the snapshot and the inbox again after an action, without waiting for the feed.
+async function refreshState() {
+  try {
+    renderSnapshot(await loadSnapshot());
+    void loadInbox();
+  } catch (error) {
+    setFeedback(errorText(error), "red");
+  }
+}
+
 // loadSnapshot reads the current state, reading again the older finished tasks a person loaded.
 async function loadSnapshot() {
   const snapshot = await request("./snapshot.json");

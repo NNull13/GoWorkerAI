@@ -23,6 +23,50 @@ function renderConnection() {
   $("load-command").textContent = command;
   $("load-copy").onclick = () => copyCommand(command);
   for (const id of ["hub-toggle-button", "new-task-button"]) $(id).disabled = state !== "live";
+  for (const button of document.querySelectorAll("[data-needs-daemon]")) button.disabled = state !== "live" || button.dataset.invalid === "true";
+}
+
+const MAX_AUTONOMY_REASON_BYTES = 200;
+
+// The settings drawer offers the autonomy switch: pause it with an optional reason, or resume it.
+// Pausing stops what starts by itself; tasks already running go on.
+function renderAutonomySettings(pause) {
+  $("settings-autonomy-text").textContent = t(pause ? "autonomy.paused_text" : "autonomy.running_text");
+  $("autonomy-reason-field").hidden = Boolean(pause);
+  const toggle = $("autonomy-toggle-button");
+  toggle.textContent = t(pause ? "autonomy.resume" : "autonomy.pause");
+  toggle.classList.toggle("action-primary", Boolean(pause));
+  const reason = $("autonomy-reason");
+  const check = () => {
+    const text = GoWorkerLogic.boundedText(reason.value, MAX_AUTONOMY_REASON_BYTES);
+    $("autonomy-reason-hint").textContent = text.over ? t("form.too_long", { bytes: text.bytes, max: text.max }) : "";
+    reason.setAttribute("aria-invalid", String(text.over));
+    toggle.dataset.invalid = String(!pause && text.over);
+    toggle.disabled = toggle.dataset.invalid === "true" || !daemonLive();
+  };
+  reason.oninput = check;
+  check();
+  toggle.onclick = async () => {
+    if (pause) {
+      await resumeAutonomy();
+      return;
+    }
+    const text = GoWorkerLogic.boundedText(reason.value, MAX_AUTONOMY_REASON_BYTES);
+    if (text.over) return;
+    const query = text.value ? `?reason=${encodeURIComponent(text.value)}` : "";
+    await sendAction(`./autonomy/pause${query}`, undefined, t("autonomy.pause_done"));
+    reason.value = "";
+    void refreshState();
+  };
+}
+
+async function resumeAutonomy() {
+  await sendAction("./autonomy/resume", undefined, t("autonomy.resumed"));
+  void refreshState();
+}
+
+function daemonLive() {
+  return !connectionError && Boolean(currentSnapshot);
 }
 
 // The settings drawer holds what the pilot rarely needs: the connection, the configuration
@@ -33,6 +77,7 @@ function renderHub(snapshot) {
   $("settings-button").classList.toggle("has-alert", paused);
   $("resume-button").onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
   renderHubControls(snapshot.hub);
+  renderAutonomySettings(snapshot.hub.autonomy_paused);
   const revision = snapshot.hub.revision || "";
   $("settings-revision").textContent = revision ? revision.slice(0, 12) : t("settings.none");
   $("settings-revision").title = revision;

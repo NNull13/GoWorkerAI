@@ -91,7 +91,7 @@ Select a task with a pointer, or use Tab and Enter. The Up and Down arrows move 
 
 ## Autonomy
 
-The Cockpit says why a task did or did not ask for you. **Needs you** names the reason for each approval: the rails block it (approving needs a written reason), the judge asked for a person, or the facts the risk gate listed. It also lists a paused autonomy and tasks paused on a spent budget, with when they resume on their own. **Started in the last N h** (the timeline's time window) counts what started by you, by each trigger, by the coordinator of each parent task, and by other agents, with the latest tasks of each. **Autonomy log** lists the last 100 automatic decisions, newest first: automatic approvals and change requests with the judge's verdict and the rail facts, approvals over a block, review rounds, coordinator wakes, triggers that started, skipped, or failed, spent budgets, blocked admissions, and autonomy pauses. While autonomy is paused the header shows **Autonomy paused**, with who and why on hover; it is separate from **Pause all**.
+The Cockpit says why a task did or did not ask for you. **Needs you** names the reason for each approval: the rails block it (approving needs a written reason), the reviewer asked for a person, or the facts the risk gate listed. It also lists a paused autonomy and tasks paused on a spent budget, with when they resume on their own. **Started in the last N h** (the timeline's time window) counts what started by you, by each trigger, by the coordinator of each parent task, and by other agents, with the latest tasks of each. **Autonomy log** lists the last 100 automatic decisions, newest first: automatic approvals and change requests with the judge's verdict and the rail facts, approvals over a block, review rounds, coordinator wakes, triggers that started, skipped, or failed, spent budgets, blocked admissions, and autonomy pauses. While autonomy is paused the header shows **Autonomy paused**, with who and why on hover; it is separate from **Pause all**.
 
 ## Notifications
 
@@ -170,6 +170,9 @@ Wails handles these routes inside its webview asset handler. The backend reads e
 - `POST /tasks/{id}/cancel` (`?tree=true` cancels the tasks it launched too)
 - `POST /pause` (`?reason=`)
 - `POST /resume`
+- `POST /tasks/{id}/retry` submits the work of an ended task again; asking twice returns the same new task
+- `POST /tasks/{id}/handle` (`{"note"}`, 1 to 500 bytes) marks a failed, cancelled or interrupted task handled, or dismisses a failed delivery
+- `POST /autonomy/pause` (`?reason=`, up to 200 bytes) and `POST /autonomy/resume`
 - `GET /triggers` lists the configured triggers with their state and recent events.
 - `POST /triggers/{id}/pause` and `POST /triggers/{id}/resume` pause or resume a trigger.
 - `POST /triggers/{id}/fire` runs a `source: fire` trigger once with a new request ID and returns the admitted task.

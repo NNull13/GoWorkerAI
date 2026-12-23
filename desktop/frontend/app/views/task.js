@@ -309,6 +309,69 @@ function renderMissionControl(task) {
   };
 }
 
+// retryTask runs the work of an ended task again and opens the new task.
+async function retryTask(taskId, button) {
+  button.disabled = true;
+  try {
+    const task = await request(`./tasks/${encodeURIComponent(taskId)}/retry`, post());
+    setFeedback(t("task.retried", { id: task.id }), "green");
+    submittedTaskId = task.id;
+    setTab("work");
+    await refreshState();
+  } catch (error) {
+    setFeedback(errorText(error), "red");
+  } finally {
+    button.disabled = !daemonLive();
+  }
+}
+
+const MAX_HANDLED_NOTE_BYTES = 500;
+
+// openHandleDialog asks for the note that marks a task handled. The cockpit alert and the task
+// detail both open it. Focus goes back to the button that opened it, found again by its key when
+// the cockpit has redrawn the alert meanwhile.
+function openHandleDialog(taskId, opener) {
+  const dialog = $("handle-dialog");
+  const note = $("handle-note");
+  const confirm = $("handle-confirm");
+  const error = $("handle-error");
+  const key = opener.dataset.handleKey;
+  $("handle-title").textContent = t("handle.title", { id: taskId });
+  note.value = "";
+  error.hidden = true;
+  const check = () => {
+    const text = GoWorkerLogic.boundedText(note.value, MAX_HANDLED_NOTE_BYTES);
+    $("handle-note-hint").textContent = text.over ? t("form.too_long", { bytes: text.bytes, max: text.max }) : t("handle.note_hint");
+    note.setAttribute("aria-invalid", String(text.over));
+    confirm.dataset.invalid = String(!text.value || text.over);
+    confirm.disabled = confirm.dataset.invalid === "true" || !daemonLive();
+  };
+  note.oninput = check;
+  check();
+  $("handle-cancel").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    (opener.isConnected ? opener : document.querySelector(`[data-handle-key="${CSS.escape(key)}"]`))?.focus();
+  };
+  $("handle-form").onsubmit = async (event) => {
+    event.preventDefault();
+    if (confirm.disabled) return;
+    confirm.disabled = true;
+    try {
+      await request(`./tasks/${encodeURIComponent(taskId)}/handle`, post(JSON.stringify({ note: GoWorkerLogic.boundedText(note.value, MAX_HANDLED_NOTE_BYTES).value })));
+    } catch (failure) {
+      error.textContent = errorText(failure);
+      error.hidden = false;
+      check();
+      return;
+    }
+    dialog.close();
+    setFeedback(t("handle.done", { id: taskId }), "green");
+    await refreshState();
+  };
+  dialog.showModal();
+  note.focus();
+}
+
 // The confirmation stays open while the same task is redrawn.
 let deliverConfirmTask = "";
 
@@ -388,6 +451,17 @@ function renderTask(task, approval) {
     t("task.cancel_requested", { id: task.id })
   );
 
+  const handleButton = $("handle-task-button");
+  handleButton.hidden = !GoWorkerLogic.canHandle({ ...task, integration: taskIntegration.get(task.id) ?? task.integration });
+  handleButton.dataset.handleKey = `task-${task.id}`;
+  handleButton.disabled = !daemonLive();
+  handleButton.onclick = () => openHandleDialog(task.id, handleButton);
+
+  const retryButton = $("retry-task-button");
+  retryButton.hidden = !GoWorkerLogic.canRetry(task);
+  retryButton.disabled = !daemonLive();
+  retryButton.onclick = () => retryTask(task.id, retryButton);
+
   renderMissionControl(task);
 
   const meta = $("task-meta");
@@ -404,11 +478,7 @@ function renderTask(task, approval) {
     item.title = step.member ? `${step.id} · ${step.member}` : step.id;
     list.append(item);
   }
-  const position = GoWorkerLogic.stepPosition(steps, task.step);
-  const stepText = !progress.length ? t("task.progress_short", { n: task.step + 1 })
-    : position.n === null ? t("task.progress_done", { total: progress.length })
-    : t("task.progress", { n: position.n, total: progress.length, kind: taskStepLabel(progress[position.n - 1]) });
-  appendField(meta, t("task.step"), stepText);
+  if (!progress.length) appendField(meta, t("task.step"), t("task.progress_short", { n: task.step + 1 }));
   appendField(meta, t("task.started_by"), taskOriginNode(task));
   const family = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id);
   if (task.parent_id) {
@@ -442,6 +512,7 @@ function renderTask(task, approval) {
   for (const [name, value] of GoWorkerLogic.sortInputs(Object.entries(task.inputs ?? {}))) {
     const { preview, full } = GoWorkerLogic.formatInputPreview(value, 200);
     const labelText = inputLabelText(name);
+    if (full === null && preview === taskTitle(task)) continue; // the heading already says it
     if (full === null) {
       appendField(fields, labelText, preview);
     } else {
@@ -473,9 +544,7 @@ function renderTask(task, approval) {
   technical.replaceChildren();
   appendField(technical, t("task.config_revision"), revision);
   if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
-  if (task.status === "paused" && task.reason) {
-    appendField(technical, label(GoWorkerLogic.taskStatus(task)), task.reason, "mono");
-  }
+  if (task.reason) appendField(technical, label(GoWorkerLogic.taskStatus(task)), task.reason, "mono");
   const showInlineReason = Boolean(task.reason) && !["failed", "interrupted", "cancelled", "paused"].includes(task.status);
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
@@ -490,7 +559,8 @@ function renderTask(task, approval) {
     if (failedKey) {
       const output = element("div");
       detail.append(output);
-      void loadFailedStep(task.id, output);
+      const step = currentSnapshot.workflows?.[task.workflow]?.steps?.[task.step];
+      void loadFailedStep(task.id, output, step?.type === "agent");
     }
   }
   syncTaskReport(task);
@@ -500,7 +570,7 @@ function renderTask(task, approval) {
     void loadTaskHistory(task.id);
     $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
-  renderApproval(approval, task);
+  renderApproval(approval);
 }
 
 // taskLinkButton opens another task of the snapshot in the detail panel.
@@ -529,8 +599,11 @@ function renderTaskChildren(children) {
 }
 
 // reasonText explains a known task reason code for people and keeps any other reason as recorded.
+// reasonText is why a task stopped, in the words of the window when it knows the reason.
 function reasonText(reason) {
-  return has(`task.reason_code.${reason}`) ? t(`task.reason_code.${reason}`) : reason;
+  if (has(`task.reason_code.${reason}`)) return t(`task.reason_code.${reason}`);
+  const known = GoWorkerLogic.failureReason(reason);
+  return known ? t(`failure.reason.${known.code}`, known.params) : reason;
 }
 
 // inputLabelText names a workflow input for people: the catalog knows the usual keys, the rest is made readable.

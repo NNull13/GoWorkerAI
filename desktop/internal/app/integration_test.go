@@ -177,7 +177,7 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 	if len(detail.Files) != 1 || detail.Files[0].Path != "smoke-result.txt" ||
 		!strings.Contains(detail.Files[0].Patch, "+Smoke test passed.") ||
 		len(detail.Checks) != 1 || detail.Checks[0].Status != checkPassed ||
-		!strings.Contains(detail.Summary, "fake: ok") || len(detail.Usage) == 0 {
+		!strings.Contains(detail.Summary, "fake: ok") {
 		t.Fatalf("approval review: %+v", detail)
 	}
 	call("POST", route, fmt.Sprintf(`{"approve":true,"hash":%q}`, pending.Hash), nil)

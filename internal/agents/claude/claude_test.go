@@ -200,7 +200,7 @@ func TestFailedResultWithExitZero(t *testing.T) {
 func TestNonZeroExitIsNotAnError(t *testing.T) {
 	a := script(t, emit(1, `{"type":"result","subtype":"success","is_error":true,"result":"boom"}`)+"\n")
 	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
-	if err != nil || res.ExitCode != 1 {
+	if err != nil || res.ExitCode != 1 || res.Failure != "boom" {
 		t.Fatalf("%+v, %v", res, err)
 	}
 	mustContain(t, res.Output, "failed: boom", "[status]")

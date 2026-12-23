@@ -93,11 +93,8 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
-		"POST /tasks/{id}/handle":    "Not offered yet: the window cannot mark a task handled.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",
-		"POST /autonomy/pause":       "Not offered yet: the window shows the autonomy log but cannot pause autonomy.",
-		"POST /autonomy/resume":      "Not offered yet: the window shows the autonomy log but cannot resume autonomy.",
 		"GET /whoami":                "The window always acts as the person who owns the state directory.",
 		"GET /tokens":                "Scoped tokens are managed in the CLI only.",
 		"POST /tokens":               "Scoped tokens are managed in the CLI only.",

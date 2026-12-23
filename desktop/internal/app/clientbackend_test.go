@@ -75,6 +75,9 @@ func stubMux(rec *recorder) *http.ServeMux {
 			{ID: "t_2", Seq: 2, Status: client.TaskAwaitingApproval, Step: 1, Inputs: json.RawMessage(`{}`)},
 		}, Next: "t_1"})
 	}))
+	mux.HandleFunc("GET /tasks/{id}", wrap(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 200, client.Task{ID: r.PathValue("id"), Workflow: "fix", Project: "app", Inputs: json.RawMessage(`{"n":9007199254740993}`), Status: client.TaskFailed})
+	}))
 	mux.HandleFunc("GET /tasks/{id}/events", wrap(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, client.EventList{Events: []client.Event{{Seq: 1, Kind: "started", Data: json.RawMessage(`{"for":"` + r.PathValue("id") + `"}`), At: at}}})
 	}))
@@ -118,6 +121,20 @@ func stubMux(rec *recorder) *http.ServeMux {
 			return
 		}
 		reply(w, 200, client.Integration{State: client.IntegrationDelivered, Into: "develop"})
+	}))
+	mux.HandleFunc("POST /tasks/{id}/handle", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "t_open" {
+			reply(w, 409, client.ErrorResponse{Code: "CONFLICT", Message: "the task is not finished"})
+			return
+		}
+		reply(w, 200, client.Acceptance{Accepted: true})
+	}))
+	mux.HandleFunc("POST /autonomy/pause", wrap(func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r, r.URL.RawQuery)
+		reply(w, 200, client.AutonomyResult{Paused: true})
+	}))
+	mux.HandleFunc("POST /autonomy/resume", wrap(func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, 200, client.AutonomyResult{})
 	}))
 	mux.HandleFunc("POST /pause", wrap(func(w http.ResponseWriter, r *http.Request) {
 		rec.add(r, r.URL.RawQuery)
@@ -306,6 +323,40 @@ func TestDeliverRoute(t *testing.T) {
 	}
 	if body := rec.body["POST /tasks/t_1/deliver"]; !strings.Contains(body, `"confirm_protected":"main"`) {
 		t.Errorf("forwarded body = %s, want the confirmation", body)
+	}
+}
+
+func TestHandleAndAutonomyRoutes(t *testing.T) {
+	b, rec := newStubBackend(t)
+	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	for _, tt := range []struct {
+		name, path, body string
+		status           int
+		want, wantBody   string
+		wantRequest      string
+	}{
+		{"handle", "/tasks/t_1/handle", `{"note":"fixed by hand"}`, 200, `"accepted":true`, `"note":"fixed by hand"`, "POST /tasks/t_1/handle"},
+		{"handle refused", "/tasks/t_open/handle", `{"note":"x"}`, 409, "CONFLICT", "", ""},
+		{"handle unknown field", "/tasks/t_1/handle", `{"note":"x","extra":1}`, 400, "INVALID_REQUEST", "", ""},
+		{"handle bad body", "/tasks/t_1/handle", `nope`, 400, "INVALID_REQUEST", "", ""},
+		{"retry sends the same work", "/tasks/t_1/retry", "", 400, "inputs.issue", `"inputs":{"n":9007199254740993},"key":"retry-t_1"`, "POST /tasks"},
+		{"pause with reason", "/autonomy/pause?reason=lunch+%26+more", "", 200, `"paused":true`, "reason=lunch+%26+more", "POST /autonomy/pause"},
+		{"pause without reason", "/autonomy/pause", "", 200, `"paused":true`, "", "POST /autonomy/pause"},
+		{"resume", "/autonomy/resume", "", 200, `"resumed":true`, "", "POST /autonomy/resume"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body)))
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+				t.Fatalf("POST %s = %d %s, want %d %s", tt.path, w.Code, w.Body, tt.status, tt.want)
+			}
+			if tt.wantRequest == "" {
+				return
+			}
+			if !rec.has(tt.wantRequest) || !strings.Contains(rec.body[tt.wantRequest], tt.wantBody) {
+				t.Fatalf("daemon got %v, body %q, want %s with %q", rec.reqs, rec.body[tt.wantRequest], tt.wantRequest, tt.wantBody)
+			}
+		})
 	}
 }
 
