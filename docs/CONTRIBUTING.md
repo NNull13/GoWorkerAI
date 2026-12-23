@@ -10,6 +10,8 @@ Read [AGENTS.md](../AGENTS.md) for repository rules, Go style, and commit author
 
 The core module path is `github.com/NNull13/GoWorkerAI`. Build the CLI with `go build ./cmd/goworker` from a checkout. The module path also lets independent clients import public packages from this repository.
 
+`client/testdata/contract.golden` lists the exported types, JSON field names and constants of the `client` package, which are the public contract. A change to them fails `go test ./client` until you review it and run `go test ./client -run Contract -update-contract`.
+
 The desktop preview has its own Go module. Run its checks from `desktop/` when changing the preview. See the [desktop guide](../desktop/README.md).
 
 ## Workflow
