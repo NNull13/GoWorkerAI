@@ -154,6 +154,7 @@ These are the exit codes of the built `goworker` binary.
 - [docs/SECURITY.md](docs/SECURITY.md): tokens, what agents receive, and residual risk.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): design, invariants, state machine.
 - [docs/API.md](docs/API.md): the control socket, usage, reports, and storage retention.
+- [docs/SERVICE.md](docs/SERVICE.md): run the daemon on a Linux server: restarts, disk, upgrades, backup and moving.
 - [docs/STATE.md](docs/STATE.md): durable state and recovery.
 - [docs/EVALS.md](docs/EVALS.md): workflow evaluation.
 - [desktop/README.md](desktop/README.md): the desktop app.
