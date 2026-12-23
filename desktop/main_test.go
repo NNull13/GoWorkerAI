@@ -2404,14 +2404,15 @@ func TestFlowEditorTextsAreTranslated(t *testing.T) {
 func TestAPIErrorCodesHaveTexts(t *testing.T) {
 	t.Parallel()
 	// Codes that the window cannot get: it sends the operator token, never an agent or scoped token, and
-	// it neither calls the agent tools nor sends a request that the router refuses.
+	// it neither calls the agent tools, nor stops the daemon, nor sends a request that the router refuses.
 	unreachableCodes := map[string]bool{
-		"UNAUTHORIZED":       true, // agent bearer token on /agent/v1/
-		"PERSON_REQUIRED":    true, // a scoped token on a route for a person
-		"TOOL_DENIED":        true, // agent tools
-		"TOOL_INVALID_INPUT": true,
-		"TOOL_NOT_FOUND":     true,
-		"TOOL_TIMEOUT":       true,
+		"UNAUTHORIZED":         true, // agent bearer token on /agent/v1/
+		"PERSON_REQUIRED":      true, // a scoped token on a route for a person
+		"SHUTDOWN_UNAVAILABLE": true, // POST /shutdown
+		"TOOL_DENIED":          true, // agent tools
+		"TOOL_INVALID_INPUT":   true,
+		"TOOL_NOT_FOUND":       true,
+		"TOOL_TIMEOUT":         true,
 	}
 	data, err := os.ReadFile(filepath.Join("..", "docs", "API.md"))
 	if err != nil {
