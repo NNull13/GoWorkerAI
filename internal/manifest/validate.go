@@ -162,6 +162,25 @@ func (c configDTO) validate(errs *Errors, adapters Adapters, publishing bool) {
 	c.Retention.validate(errs)
 	if publishing {
 		c.validateRailsCeilings(errs)
+		c.validateCheckPrograms(errs)
+	}
+}
+
+// validateCheckPrograms rejects a relative path as the program of a check or
+// its lint, which would not run from the task workspace.
+func (c configDTO) validateCheckPrograms(errs *Errors) {
+	for _, id := range sortedKeys(c.Projects) {
+		check, path := c.Projects[id].Check, joinPath(joinPath("projects", id), "check")
+		checkProgram(errs, joinPath(path, "argv"), check.Argv)
+		if check.Lint != nil {
+			checkProgram(errs, joinPath(joinPath(path, "lint"), "argv"), check.Lint.Argv)
+		}
+	}
+}
+
+func checkProgram(errs *Errors, argvPath string, argv []string) {
+	if len(argv) > 0 && strings.Contains(argv[0], "/") && !filepath.IsAbs(argv[0]) {
+		errs.add(CodeInvalidPath, indexPath(argvPath, 0), "program %q must be an absolute path or a name on PATH; for a script of the project, use its interpreter, such as [\"sh\", %q]", argv[0], argv[0])
 	}
 }
 
@@ -204,9 +223,6 @@ func (cmd Command) validate(errs *Errors, path string) {
 	argvPath := joinPath(path, "argv")
 	if len(cmd.Argv) > MaxArgs {
 		errs.add(CodeTooLarge, argvPath, "argv has %d entries, more than %d", len(cmd.Argv), MaxArgs)
-	}
-	if program := cmd.Argv[0]; strings.Contains(program, "/") && !filepath.IsAbs(program) {
-		errs.add(CodeInvalidPath, indexPath(argvPath, 0), "program %q must be an absolute path or a name on PATH; for a script of the project, use its interpreter, such as [\"sh\", %q]", program, program)
 	}
 	for i, arg := range cmd.Argv {
 		if arg == "" {

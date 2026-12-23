@@ -5,10 +5,10 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - The rails `budgets.children_per_objective` and `budgets.wakes_per_objective` now limit a coordinator. They were accepted and shown but had no effect.
-- A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own.
+- A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own. `goworker inbox` keeps to the first line.
 - The desktop app explains in both languages five errors that it showed only as the English message of the daemon, and a task whose check failed shows the lines that report the failure before the log.
 - A daemon that starts right after another one was killed waits up to two seconds for it to release the state directory, instead of saying that a daemon already runs.
-- `goworker config validate` and `config apply` reject a relative path as the program of a check, such as `./check.sh`. They accepted it, and every task then failed at that check.
+- `goworker config validate` and `config apply` reject a relative path as the program of a check, such as `./check.sh`. They accepted it, and every task then failed at that check. Tasks of a revision published before stay readable.
 - A GitHub trigger no longer reads ten pages of events on every poll while the repository has more than 100 events from before the trigger was published and none since. It reads the first page and stops, which saves most of the GitHub rate limit.
 - The diff of a task no longer changes with the project's own Git settings: `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix` or `color.ui = always` used to leave it without the `a/` and `b/` prefixes, or full of color codes, so it could not be applied.
 - `goworker init` and the desktop app keep a trailing space in the name of the repository directory; they used to cut it and fail to find the repository.

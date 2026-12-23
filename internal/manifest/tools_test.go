@@ -72,6 +72,19 @@ func TestReservedToolEnvironment(t *testing.T) {
 	}
 }
 
+// A revision published before relative check programs were rejected stays readable.
+func TestRelativeCheckProgramOnlyStopsPublication(t *testing.T) {
+	for _, check := range []string{`{"argv":["./check.sh"]}`, `{"argv":["make"],"lint":{"argv":["bin/lint"]}}`} {
+		data := []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo","check":` + check + `}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"p"}]}}}`)
+		if _, _, err := ParseSnapshot(data, testAdapters); err == nil || !strings.Contains(err.Error(), "must be an absolute path or a name on PATH") {
+			t.Errorf("publish %s: %v", check, err)
+		}
+		if _, err := Parse(data, testAdapters); err != nil {
+			t.Errorf("stored revision with %s: %v", check, err)
+		}
+	}
+}
+
 func TestToolDecodeSnapshot(t *testing.T) {
 	data := []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},"profiles":{"dev":{"adapter":"fake","tools":["run"]}},"workflows":{"w":{"projects":["p"],"steps":[{"id":"a","type":"agent","profile":"dev"}]}},"tools":[{"name":"run","kind":"script","argv":["/bin/echo"],"input_schema":{"type":"object"},"effect":false}]}`)
 	cat, snapshot, err := ParseSnapshot(data, testAdapters)
