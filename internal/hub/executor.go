@@ -1052,16 +1052,39 @@ func (h *Hub) complete(task tasks.Task, project string, status tasks.Status, cau
 	if status == tasks.Succeeded {
 		delivery = h.holdDelivery(task, project, delivery)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancel()
-	var err error
-	if status == tasks.Interrupted {
-		err = h.db.Interrupt(ctx, task.ID, task.AttemptID, reason, delivery, hold, usage...)
-	} else {
-		err = h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...)
-	}
-	if err != nil {
-		log.Printf("finish task %s: %v", task.ID, err)
+	h.untilStored(task.ID, func(ctx context.Context) error {
+		if status == tasks.Interrupted {
+			return h.db.Interrupt(ctx, task.ID, task.AttemptID, reason, delivery, hold, usage...)
+		}
+		return h.db.Finish(ctx, task.ID, task.AttemptID, status, reason, delivery, usage...)
+	})
+}
+
+// untilStored calls write until it stores the end of an attempt, finds that
+// the task moved on, or the hub stops. An outcome that is lost, as on a full
+// disk, would leave the task running and its slot taken until a restart.
+func (h *Hub) untilStored(id string, write func(context.Context) error) {
+	for retried := false; ; retried = true {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		err := write(ctx)
+		cancel()
+		switch {
+		case err == nil && retried:
+			log.Printf("finish task %s: stored after retrying", id)
+			return
+		case err == nil:
+			return
+		case errors.Is(err, storage.ErrConflict), errors.Is(err, storage.ErrNotFound):
+			log.Printf("finish task %s: %v", id, err)
+			return
+		case !retried:
+			log.Printf("finish task %s, retrying: %v", id, err)
+		}
+		select {
+		case <-h.stopping.Done():
+			return
+		case <-time.After(h.maintenanceEvery):
+		}
 	}
 }
 

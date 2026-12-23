@@ -314,3 +314,65 @@ func TestCompleteHoldsByCause(t *testing.T) {
 		})
 	}
 }
+
+// fullStore fails to store the end of an attempt while full is positive.
+type fullStore struct {
+	storage.Store
+	full  int
+	tried chan struct{}
+}
+
+func (s *fullStore) Finish(ctx context.Context, id, attempt string, status tasks.Status, reason string, delivery tasks.Delivery, usage ...storage.StepUsage) error {
+	s.tried <- struct{}{}
+	if s.full != 0 {
+		s.full--
+		return errors.New("database or disk is full")
+	}
+	return s.Store.Finish(ctx, id, attempt, status, reason, delivery, usage...)
+}
+
+// The outcome of a task is not lost when it cannot be stored at once, as on a
+// full disk, and a hub that stops does not wait for it.
+func TestCompleteRetriesUntilTheOutcomeIsStored(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		full, tries int
+		stop        bool
+		want        tasks.Status
+	}{
+		"space again": {full: 2, tries: 3, want: tasks.Failed},
+		"stopping":    {full: -1, tries: 1, stop: true, want: tasks.Running},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			db, err := sqlite.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: testSignature}); err != nil {
+				t.Fatal(err)
+			}
+			task, err := db.Claim(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := &fullStore{Store: db, full: tt.full, tried: make(chan struct{}, tt.tries)}
+			h := New(Deps{Store: store, Workspace: failingRemoveWorkspace{}, StateDir: t.TempDir()})
+			h.maintenanceEvery = testMaintenanceEvery
+			if tt.stop {
+				h.maintenanceEvery = time.Hour
+				h.stop()
+			}
+			h.complete(task, "project", tasks.Failed, errors.New("step failed"))
+			if got, err := db.Get(ctx, task.ID); err != nil || got.Status != tt.want || len(store.tried) != tt.tries {
+				t.Errorf("task = %+v, %v, after %d tries", got, err, len(store.tried))
+			}
+		})
+	}
+}
