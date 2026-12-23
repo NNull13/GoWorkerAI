@@ -72,13 +72,34 @@ func TestSetUsageKeepsUnknownCountsUnknown(t *testing.T) {
 
 func TestReadResults(t *testing.T) {
 	t.Parallel()
-	got, err := readResults(strings.NewReader(`{"case":"a","outcome":"correct"}` + "\n\n" + `{"case":"b","outcome":"failed"}`))
+	got, _, err := readResults(strings.NewReader(`{"case":"a","outcome":"correct"}` + "\n\n" + `{"case":"b","outcome":"failed"}`))
 	if err != nil || len(got) != 2 || got[1].Case != "b" || got[1].Outcome != OutcomeFailed {
 		t.Fatalf("results = %+v, %v", got, err)
 	}
 	for name, text := range map[string]string{"not JSON": "\nx", "an older result": "\n" + `{"case":"a","check_pass":true}`} {
-		if _, err := readResults(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), "line 2") {
+		if _, _, err := readResults(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), "line 2") {
 			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+}
+
+func TestReadResultsHalfWrittenLine(t *testing.T) {
+	t.Parallel()
+	const a, b = `{"case":"a","outcome":"correct"}`, `{"case":"b","outcome":"failed"}`
+	for name, tc := range map[string]struct {
+		text      string
+		want, cut int
+	}{
+		"complete file":                    {a + "\n" + b + "\n", 2, 0},
+		"cut last line":                    {a + "\n" + b[:20], 1, 1},
+		"cut line followed by a valid one": {a[:15] + "\n" + b + "\n", 1, 1},
+	} {
+		got, cut, err := readResults(strings.NewReader(tc.text))
+		if err != nil || len(got) != tc.want || cut != tc.cut {
+			t.Errorf("%s: results = %+v, %d cut, %v", name, got, cut, err)
+		}
+		if note := "1 more run left out"; len(got) > 0 && strings.Contains(markdown(got, cut), note) != (tc.cut > 0) {
+			t.Errorf("%s: the report must say %q only when a result was cut", name, note)
 		}
 	}
 }

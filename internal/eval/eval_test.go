@@ -2,7 +2,9 @@ package eval
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,5 +132,47 @@ func TestFileName(t *testing.T) {
 	t.Parallel()
 	if got := fileName("a b/../ñ_1"); got != "a-b-----_1" {
 		t.Errorf("fileName = %q", got)
+	}
+}
+
+// A run that was cut while its result was written leaves a line without its
+// end. The next result must not be glued to it.
+func TestOpenResultsKeepsEachResultOnItsOwnLine(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		file string
+	}{
+		{"new", ""},
+		{"complete line", `{"case":"a","outcome":"correct"}` + "\n"},
+		{"half-written line", `{"case":"a","outcome":"correct"}` + "\n" + `{"case":"x","outc`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "r.jsonl")
+			writeFiles(t, filepath.Dir(path), map[string]string{"r.jsonl": tt.file})
+			f, err := openResults(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString(`{"case":"b","outcome":"failed"}` + "\n"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			var last Result
+			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || last.Case != "b" {
+				t.Errorf("last line = %q (%v), want the result of b alone\nfile:\n%s", lines[len(lines)-1], err, data)
+			}
+			if tt.file != "" && !strings.HasPrefix(string(data), `{"case":"a","outcome":"correct"}`+"\n") {
+				t.Errorf("the earlier result changed:\n%s", data)
+			}
+		})
 	}
 }

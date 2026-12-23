@@ -2,7 +2,9 @@ package eval
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -221,9 +223,9 @@ func (r *Result) addModel(m ModelUsed) {
 	}
 }
 
-// readResults reads a results file.
-func readResults(in io.Reader) ([]Result, error) {
-	var results []Result
+// readResults reads a results file. It skips and counts the lines that a killed
+// run or a full disk cut short.
+func readResults(in io.Reader) (results []Result, cut int, err error) {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, maxResultLine)
 	for n := 1; lines.Scan(); n++ {
@@ -232,12 +234,16 @@ func readResults(in io.Reader) ([]Result, error) {
 		}
 		var r Result
 		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
-			return nil, fmt.Errorf("line %d: %w", n, err)
+			if errors.Is(json.NewDecoder(bytes.NewReader(lines.Bytes())).Decode(&r), io.ErrUnexpectedEOF) {
+				cut++
+				continue
+			}
+			return nil, 0, fmt.Errorf("line %d: %w", n, err)
 		}
 		if r.Case == "" || r.Outcome == "" {
-			return nil, fmt.Errorf("line %d: not a result of goworker eval run, or one of an older version without an outcome", n)
+			return nil, 0, fmt.Errorf("line %d: not a result of goworker eval run, or one of an older version without an outcome", n)
 		}
 		results = append(results, r)
 	}
-	return results, lines.Err()
+	return results, cut, lines.Err()
 }

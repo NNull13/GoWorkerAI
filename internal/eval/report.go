@@ -41,8 +41,9 @@ func reportCommand(args []string, out io.Writer) error {
 		reportDir = filepath.Dir(*target)
 	}
 	var results []Result
+	cut := 0
 	for _, file := range files {
-		read, err := readResultsFile(file)
+		read, cutHere, err := readResultsFile(file)
 		if err != nil {
 			return err
 		}
@@ -56,11 +57,12 @@ func reportCommand(args []string, out io.Writer) error {
 			}
 		}
 		results = append(results, read...)
+		cut += cutHere
 	}
 	if len(results) == 0 {
 		return errors.New("the results files hold no runs")
 	}
-	text := markdown(results)
+	text := markdown(results, cut)
 	if *target == "" {
 		_, err := io.WriteString(out, text)
 		return err
@@ -72,17 +74,16 @@ func reportCommand(args []string, out io.Writer) error {
 	return nil
 }
 
-func readResultsFile(file string) ([]Result, error) {
+func readResultsFile(file string) (results []Result, cut int, err error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
-	results, err := readResults(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	if results, cut, err = readResults(f); err != nil {
+		return nil, 0, fmt.Errorf("%s: %w", file, err)
 	}
-	return results, nil
+	return results, cut, nil
 }
 
 func relative(dir, file string) (string, error) {
@@ -182,7 +183,9 @@ func label(r Result) string { return r.Label }
 
 // markdown renders runs as a report. It depends only on them, so rendering the
 // same results again gives the same text.
-func markdown(runs []Result) string {
+// markdown writes the report. cut is how many results were lost because their
+// line in a results file stops short.
+func markdown(runs []Result, cut int) string {
 	var b strings.Builder
 	setups := groupBy(runs, label)
 	writeIntro(&b, runs)
@@ -191,6 +194,9 @@ func markdown(runs []Result) string {
 	writeFailures(&b, runs)
 	writeRuns(&b, runs)
 	writeLimits(&b, runs, setups)
+	if cut > 0 {
+		fmt.Fprintf(&b, "- %s left out: the evaluation was cut while it wrote the result.\n", plural(cut, "more run"))
+	}
 	return b.String()
 }
 

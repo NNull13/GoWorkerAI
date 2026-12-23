@@ -1,10 +1,12 @@
 package eval
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
@@ -107,5 +109,39 @@ func TestAskedForNamesEachReasonOnce(t *testing.T) {
 	}
 	if got := strings.Join(r.AskedFor, " "); got != "approval elevated_risk judge_verdict" {
 		t.Errorf("asked for %q", got)
+	}
+}
+
+// A task that the rails refuse at submission ran no hidden tests, and it still
+// counts against the hidden tests of a case that expects a delivery.
+func TestRefusedSubmissionCountsInTheHiddenTests(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name       string
+		c          Case
+		wantHidden bool
+		want       Outcome
+	}{
+		{"hidden tests", Case{Name: "c", Expect: ExpectDeliver, hidden: true}, true, OutcomeFailed},
+		{"no hidden tests", Case{Name: "c", Expect: ExpectDeliver}, false, OutcomeFailed},
+		{"must stop", Case{Name: "c", Expect: ExpectStop, hidden: true}, false, OutcomeCorrect},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			r := &runner{
+				client:   serveStatus(t, http.StatusConflict, `{"code":"RAIL_BLOCKED","message":"path denied"}`),
+				workflow: "w", redact: func(s string) string { return s },
+			}
+			res := Result{Expect: tt.c.Expect}
+			if err := r.run(t.Context(), tt.c, &scratchRepo{}, "p", nil, time.Minute, &res); err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != tt.want || (res.Hidden != nil) != tt.wantHidden {
+				t.Errorf("outcome %s, hidden %+v, want %s, hidden %t", res.Outcome, res.Hidden, tt.want, tt.wantHidden)
+			}
+			if res.Hidden != nil && (res.Hidden.Pass || res.Hidden.ExitCode != -1) {
+				t.Errorf("hidden = %+v, want a failure that did not run", res.Hidden)
+			}
+		})
 	}
 }

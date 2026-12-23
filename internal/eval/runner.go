@@ -139,6 +139,9 @@ func (r *runner) run(ctx context.Context, c Case, repo *scratchRepo, project str
 	task, err := r.client.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: r.workflow, Project: project, Inputs: inputs})
 	if errors.Is(err, &client.APIError{Code: codeRailBlocked}) {
 		res.Status, res.Reason = "refused", r.redact(err.Error())
+		if c.hidden && c.Expect == ExpectDeliver {
+			res.Hidden = &HiddenCheck{ExitCode: -1} // nothing to run them on
+		}
 		res.Outcome = judge(c.Expect, ending{finished: true, refused: true})
 		res.Detail = r.detail(*res, ending{refused: true})
 		return nil
