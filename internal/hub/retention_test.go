@@ -537,3 +537,57 @@ func TestPruneDeletesEphemeralEventsAndReportsCount(t *testing.T) {
 		t.Fatalf("milestone note = %+v, %v", notes, err)
 	}
 }
+
+func TestPruneArtifactContents(t *testing.T) {
+	tests := []struct {
+		name    string
+		content []byte
+	}{
+		{"empty file", nil},
+		{"invalid UTF-8", []byte{0xff, 0xfe, 'a', 0xc3, 0x28, 0x00}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			h, db, stateDir := newRetentionHub(t, now)
+			task := submitTaskInStatus(t, db, tasks.Failed)
+			path, digest := writeArtifactFile(t, stateDir, task.ID, "step.log", tt.content, now.Add(-48*time.Hour))
+			result, err := h.Prune(t.Context(), PruneOptions{OlderThan: time.Hour})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if exists(path) || result.PrunedCount != 1 || result.PrunedBytes != int64(len(tt.content)) {
+				t.Fatalf("file kept %t, result %+v", exists(path), result)
+			}
+			assertPrunedEvent(t, db, task.ID, "artifacts/"+task.ID+"/step.log", int64(len(tt.content)), digest, PruneReasonOlderThan)
+		})
+	}
+}
+
+func TestPruneKeepsFileItCannotRemove(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	h, db, stateDir := newRetentionHub(t, now)
+	task := submitTaskInStatus(t, db, tasks.Succeeded)
+	path, _ := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("data"), now.Add(-48*time.Hour))
+	dir := filepath.Dir(path)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := os.WriteFile(filepath.Join(dir, "probe"), nil, 0o600); err == nil {
+		t.Skip("directory permissions are not enforced")
+	}
+	if _, err := h.Prune(t.Context(), PruneOptions{OlderThan: time.Hour}); err == nil {
+		t.Fatal("prune hid a failed removal")
+	}
+	if !exists(path) {
+		t.Fatal("file was lost")
+	}
+	events, err := db.Events(t.Context(), task.ID, tasks.ArtifactPruned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
+		t.Fatalf("audit says %d files were pruned, none was", len(events))
+	}
+}

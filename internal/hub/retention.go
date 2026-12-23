@@ -159,7 +159,8 @@ func (h *Hub) autoPrune(ctx context.Context) {
 	if h.pruneNext.IsZero() {
 		h.pruneNext = now.Add(pruneDelay)
 	}
-	if now.Before(h.pruneNext) {
+	// A next run further away than pruneEvery means the clock went back.
+	if now.Before(h.pruneNext) && h.pruneNext.Sub(now) <= pruneEvery {
 		return
 	}
 	cat, err := h.activeCatalog(ctx)

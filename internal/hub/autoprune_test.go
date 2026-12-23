@@ -261,3 +261,20 @@ func TestAutoPruneWithoutActiveConfigStaysDue(t *testing.T) {
 		t.Fatalf("pruneNext = %s, want it to stay at %s until a configuration is active", h.pruneNext, scheduled)
 	}
 }
+
+func TestAutoPruneRecoversWhenTheClockGoesBack(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+	h, db, stateDir := newAutoPruneHub(t, clock, `"retention":{"max_age":"1h"},`)
+	task := submitTaskInStatus(t, db, tasks.Succeeded)
+	h.autoPrune(t.Context())
+	clock.Advance(pruneDelay)
+	h.autoPrune(t.Context())
+
+	// The clock is corrected a year back.
+	clock.Advance(-365 * 24 * time.Hour)
+	path, _ := writeArtifactFile(t, stateDir, task.ID, "late.log", []byte("data"), clock.Now().Add(-2*time.Hour))
+	h.autoPrune(t.Context())
+	if exists(path) {
+		t.Fatal("automatic prune waited for the old clock to come round again")
+	}
+}

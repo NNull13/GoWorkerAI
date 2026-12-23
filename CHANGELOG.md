@@ -19,6 +19,8 @@ User-visible changes on `develop`.
 - A Claude Code answer is no longer rejected as incomplete when its final event has a field of another type than expected, such as a token count written as text. The rest of the event is still read, including its usage-limit and sign-in failures.
 - When Claude Code prints an unknown event or a stray line after its last answer, the report of the step is still that answer. Before, a step that must end with a handoff could fail on a good answer.
 - A usage limit whose reset time is already in the past now waits 15 minutes, like one without a reset time. Before, the task resumed at once and hit the limit again, or waited a year when Claude Code gave the reset as a date without a year.
+- `goworker config validate` and `config apply` reject a relative path as the program of a check, such as `./check.sh`. They accepted it, and every task then failed at that check.
+- Automatic retention no longer stops for months when the system clock is set back. It used to wait until the clock reached the time it had planned for the next run.
 - When a check fails and its output is long, the agent that repairs it now also gets the lines that report the failure. It used to get only the last 4 KiB, which could leave the failure out and waste every repair.
 - `goworker config apply FILE` no longer needs `--expect`: without it, it publishes over the current revision, or as the first one. `goworker init` warns when the repository has no commits, and in a terminal it prints the next steps.
 - `goworker --help` and `goworker help` explain the first steps and list every command with a short description, grouped by purpose. `goworker` alone prints the usage line, the first steps and where to find the list.
