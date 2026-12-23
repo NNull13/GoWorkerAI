@@ -26,6 +26,13 @@ type exitCoder interface {
 
 func usage(message string) error { return ExitError{Code: 2, Message: message} }
 
+// invalidFile is a configuration file that the command cannot use. The command
+// itself was right, so its usage line is not printed.
+type invalidFile struct{ error }
+
+func (invalidFile) ExitCode() int   { return 2 }
+func (e invalidFile) Unwrap() error { return e.error }
+
 // hinted is a failure printed with its own text that still wraps the error
 // behind it, so ExitStatus, errors.Is and errors.As see the original.
 type hinted struct {

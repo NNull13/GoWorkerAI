@@ -117,11 +117,11 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 	payload, err := manifest.LoadSnapshot(args[1], adapters)
 	if err != nil {
-		return usage(err.Error())
+		return invalidFile{err}
 	}
 	catalog, err := manifest.Parse(payload, adapters)
 	if err != nil {
-		return usage(err.Error())
+		return invalidFile{err}
 	}
 	warnings := manifest.Warnings(catalog)
 	if args[0] == "validate" {

@@ -230,7 +230,8 @@ function renderBoard(tasks) {
       top.append(element("code", "", task.id), badge(task.status, GoWorkerLogic.isClosed(task)));
       card.append(top, element("strong", "queue-task-title", taskTitle(task)), element("span", "queue-project", task.project));
       const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step);
-      if (position.total && position.n !== null && name !== "done") {
+      const waitsToStart = task.status === "queued" && task.step === 0;
+      if (position.total && position.n !== null && name !== "done" && !waitsToStart) {
         card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })));
       }
       card.onclick = () => {

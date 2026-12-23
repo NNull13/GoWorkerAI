@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- On the board of the desktop app, a queued task that has not started no longer says "Step 1".
+- `goworker config validate` and `goworker config apply` no longer print their usage after the errors of the file.
 - On Linux, `goworker service install` and `goworker service status` say when the system will stop the daemon at the end of your last session, and the command that prevents it.
 - When the disk is full, the daemon says so at startup instead of only `disk I/O error (4874)`.
 - After a crash or a `kill -9`, the daemon ends the agents and checks that the previous one left running before it starts to work. Until now they went on using quota and writing to their workspaces. It recognises each process by its number and its start time, so it never touches another one.
