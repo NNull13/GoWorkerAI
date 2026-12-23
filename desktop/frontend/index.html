@@ -346,20 +346,21 @@
                 <div id="member-name-wrap" class="form-field">
                   <label for="member-name"><span data-i18n="team.field.name">Name</span></label>
                   <input id="member-name" type="text" maxlength="32" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.name_placeholder">
-                  <small data-i18n="team.field.name_hint">Lowercase letters, numbers, and hyphens (up to 32 characters).</small>
+                  <small class="field-hint" data-i18n="team.field.name_hint">Lowercase letters, numbers, and hyphens (up to 32 characters).</small>
                   <p id="error-member-name" class="field-error" role="alert" hidden></p>
                 </div>
 
                 <div class="form-field">
                   <label for="member-role"><span data-i18n="team.field.role">Role</span></label>
                   <input id="member-role" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="team.field.role_placeholder">
+                  <small class="field-hint" data-i18n="team.field.role_hint">What this member does, such as Reviewer. A workflow step can ask for a role, and any free member with that role takes it.</small>
                   <p id="error-member-role" class="field-error" role="alert" hidden></p>
                 </div>
 
                 <div class="form-field">
                   <label for="member-description"><span data-i18n="team.field.description">Responsibility</span></label>
                   <input id="member-description" type="text" maxlength="200" autocomplete="off" data-i18n-placeholder="team.field.description_placeholder">
-                  <small data-i18n="team.field.description_hint">One short line shared with you and other agents.</small>
+                  <small class="field-hint" data-i18n="team.field.description_hint">One short line shared with you and other agents.</small>
                   <p id="error-member-description" class="field-error" role="alert" hidden></p>
                 </div>
 
@@ -429,6 +430,7 @@
                 <div class="form-field">
                   <label for="member-instructions"><span data-i18n="team.field.instructions">Instructions</span></label>
                   <textarea id="member-instructions" rows="4" data-i18n-placeholder="team.field.instructions_placeholder"></textarea>
+                  <small class="field-hint" data-i18n="team.field.instructions_hint">Rules this member follows in every task. Example: Write a test for each fix. Do not add dependencies.</small>
                   <p id="error-member-instructions" class="field-error" role="alert" hidden></p>
                 </div>
 
@@ -439,11 +441,13 @@
                       <div class="form-field">
                         <label for="member-model"><span data-i18n="team.field.model">Model</span></label>
                         <input id="member-model" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.model_placeholder">
+                        <small class="field-hint" data-i18n="team.field.model_hint">Leave it empty to use the model the provider chooses. Otherwise write the name as the provider does, such as sonnet.</small>
                         <p id="error-member-model" class="field-error" role="alert" hidden></p>
                       </div>
                       <div class="form-field">
                         <label for="member-timeout"><span data-i18n="team.field.timeout">Timeout</span></label>
                         <input id="member-timeout" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.timeout_placeholder">
+                        <small class="field-hint" data-i18n="team.field.timeout_hint">How long one step may run before it is stopped. A number with its unit: 45m, 2h or 1h30m. Empty means 30m.</small>
                         <p id="error-member-timeout" class="field-error" role="alert" hidden></p>
                       </div>
                     </div>
@@ -459,7 +463,7 @@
                       <div class="form-field">
                         <label for="member-max-turns"><span data-i18n="team.field.max_turns">Max turns</span></label>
                         <input id="member-max-turns" type="number" min="1" max="500" step="1" inputmode="numeric" data-i18n-placeholder="team.field.max_turns_placeholder">
-                        <small data-i18n="team.field.max_turns_hint">Supported by Claude Code (1–500).</small>
+                        <small class="field-hint" data-i18n="team.field.max_turns_hint">How many turns Claude Code may take in one step, from 1 to 500. Past them the step fails. Empty means no limit.</small>
                         <p id="error-member-max-turns" class="field-error" role="alert" hidden></p>
                       </div>
                     </div>
@@ -468,6 +472,7 @@
                       <label for="member-tools"><span data-i18n="team.field.tools">Tools</span></label>
                       <input id="member-tools" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.tools_placeholder">
                       <div id="member-tools-chips" class="chip-bar"></div>
+                      <small class="field-hint" data-i18n="team.field.tools_hint">What this member may use besides its own tools. Press a name to add or remove it.</small>
                       <p id="error-member-tools" class="field-error" role="alert" hidden></p>
                     </div>
 
@@ -475,6 +480,7 @@
                       <label for="member-mcp"><span data-i18n="team.field.mcp">MCP</span></label>
                       <input id="member-mcp" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.mcp_placeholder">
                       <div id="member-mcp-chips" class="chip-bar"></div>
+                      <small class="field-hint" data-i18n="team.field.mcp_hint">External tool servers it may use. Press a name to allow the whole server, or write server.tool to allow one tool.</small>
                       <p id="error-member-mcp" class="field-error" role="alert" hidden></p>
                     </div>
 
@@ -482,6 +488,7 @@
                       <label for="member-skills"><span data-i18n="team.field.skills">Skills</span></label>
                       <input id="member-skills" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.skills_placeholder">
                       <div id="member-skills-chips" class="chip-bar"></div>
+                      <small class="field-hint" data-i18n="team.field.skills_hint">Guides this member receives in each step. Press a name to add or remove it.</small>
                       <p id="error-member-skills" class="field-error" role="alert" hidden></p>
                     </div>
                   </div>
@@ -598,7 +605,7 @@
                 <div id="workflow-name-wrap" class="form-field">
                   <label for="workflow-name"><span data-i18n="workflows.field.name">Workflow name</span></label>
                   <input id="workflow-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="workflows.field.name_placeholder">
-                  <small data-i18n="workflows.field.name_hint">Letters, numbers, hyphens, dots, or underscores (up to 64 characters).</small>
+                  <small class="field-hint" data-i18n="workflows.field.name_hint">Letters, numbers, hyphens, dots, or underscores (up to 64 characters).</small>
                   <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
                 </div>
 
@@ -688,8 +695,16 @@
               <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
             </div>
             <p id="submit-workflow-hint" class="cockpit-note" hidden></p>
-            <details class="advanced"><summary data-i18n="new.advanced">Advanced options</summary><label class="form-field"><span data-i18n="new.request">Request ID (optional)</span><input id="submit-key" autocomplete="off" spellcheck="false"></label></details>
             <div id="submit-inputs" class="submit-fields"></div>
+            <details id="submit-advanced" class="drawer-advanced">
+              <summary data-i18n="new.advanced">Advanced options</summary>
+              <div id="submit-more" class="submit-fields"></div>
+              <div class="form-field">
+                <label for="submit-key"><span data-i18n="new.request">Request ID (optional)</span></label>
+                <input id="submit-key" autocomplete="off" spellcheck="false">
+                <small class="field-hint" data-i18n="new.request_hint">Sending the same ID twice creates only one task. It is filled in for you.</small>
+              </div>
+            </details>
             <div class="submit-actions"><button type="submit" class="action-button action-primary" id="submit-button" data-i18n="submit.button">Submit task</button><p id="submit-feedback" role="status"></p></div>
           </form>
         </dialog>

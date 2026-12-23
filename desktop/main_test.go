@@ -559,6 +559,13 @@ assert.equal(tplTests.name, "write-tests");
 assert.equal(tplTests.steps[0].profile, "dev");
 assert.ok(tplTests.inputs.target);
 
+// A template that changes files does not propose a member that can only read, even first in the team.
+for (const [access, want] of [[["read_only", "edit"], "b"], [["edit", "edit_and_run"], "b"], [["read_only", "read_only"], "a"]]) {
+  const team = { projects: {repo: {}}, team: { a: {}, b: {} }, profiles: { a: { access: access[0] }, b: { access: access[1] } } };
+  assert.equal(logic.workflowTemplate("fix-issue", team).steps[0].profile, want, String(access));
+  assert.equal(logic.workflowTemplate("write-tests", team).steps[0].profile, want, String(access));
+}
+
 // review-only prefers a read-only member/profile ("ops" has access: read_only, "dev" has edit_and_run)
 const tplReview = logic.workflowTemplate("review-only", baseConfig);
 assert.equal(tplReview.name, "review-only");
@@ -878,6 +885,17 @@ assert.equal(logic.chooseTask(slotTasks, "gone", slots).id, "t_4");
 // With nothing chosen and nothing running, the newest task opens.
 assert.equal(logic.chooseTask([{id: "t_1", seq: 1}, {id: "t_3", seq: 3}, {id: "t_2", seq: 2}], null, {tasks: []}).id, "t_3");
 assert.equal(logic.newestTask([{id: "t_2", seq: 2}, {id: "t_9", seq: 9}]).id, "t_9");
+const referenced = [
+  {seq: 1, workflow: "fix", inputs: {board_id: "A-1", summary: "First"}},
+  {seq: 3, workflow: "fix", inputs: {board_id: " A-1 ", summary: "Again"}},
+  {seq: 2, workflow: "fix", inputs: {board_id: "B-2"}},
+  {seq: 4, workflow: "fix", inputs: {brief: "none"}},
+  {seq: 5, workflow: "fix", inputs: {board_id: 7}},
+];
+assert.deepEqual(logic.usedReferences(referenced).map(({code}) => code), ["A-1", "B-2"]);
+assert.match(logic.usedReferences(referenced)[0].title, /Again/);
+assert.equal(logic.usedReferences(referenced, 1).length, 1);
+assert.deepEqual(logic.usedReferences(undefined), []);
 assert.equal(logic.chooseTask([], null, {tasks: []}), undefined);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))

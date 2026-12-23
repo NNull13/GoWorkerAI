@@ -130,6 +130,14 @@ function optionGroup(kind, label, options) {
   return group;
 }
 
+// appendHint ends a field with its help, folded behind the "i" next to its name.
+function appendHint(field, key) {
+  const hint = element("small", "", t(key));
+  field.append(hint);
+  addHint(field, hint);
+  return hint;
+}
+
 // buildMemberField lets the pilot choose who does an agent step: a role of the
 // team, or one member or profile.
 function buildMemberField(step) {
@@ -143,6 +151,8 @@ function buildMemberField(step) {
   select.append(...groups);
   select.value = memberSelectValue(step);
 
+  field.append(element("span", "", t("workflows.step.member_label")), select);
+  const help = appendHint(field, "workflows.step.member_hint");
   const problem = element("p", "field-error dynamic-field-error step-error-profile");
   problem.setAttribute("role", "alert");
   const crossHint = element("small", "subsection-hint step-hint-cross-provider", t("workflows.step.cross_provider_dropped"));
@@ -155,8 +165,7 @@ function buildMemberField(step) {
     if (nobody) select.setAttribute("aria-invalid", "true");
     else select.removeAttribute("aria-invalid");
     crossHint.hidden = !step.crossProvider || Boolean(step.role);
-    if (crossHint.hidden) select.removeAttribute("aria-describedby");
-    else select.setAttribute("aria-describedby", crossHint.id);
+    select.setAttribute("aria-describedby", crossHint.hidden ? help.id : `${help.id} ${crossHint.id}`);
   };
   update();
   select.addEventListener("change", () => {
@@ -165,7 +174,7 @@ function buildMemberField(step) {
     step.profile = kind === "profile" ? name.join(":") : "";
     update();
   });
-  field.append(element("span", "", t("workflows.step.member_label")), select, crossHint, problem);
+  field.append(crossHint, problem);
   return field;
 }
 
@@ -464,6 +473,7 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   });
   row.dataset.fieldName = fieldObj.name.trim();
   nameLabel.append(nameInput);
+  if (options.nameHint) appendHint(nameLabel, options.nameHint);
 
   const typeLabel = element("label", "form-field");
   typeLabel.append(element("span", "", t("workflows.inputs.type")));
@@ -478,7 +488,8 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   choicesInput.addEventListener("input", () => {
     fieldObj.choices = choicesInput.value;
   });
-  choicesWrap.append(choicesInput, element("small", "", t("workflows.inputs.choices_hint")));
+  choicesWrap.append(choicesInput);
+  appendHint(choicesWrap, "workflows.inputs.choices_hint");
 
   const advDetails = element("details", "advanced input-advanced");
   advDetails.open = Boolean(fieldObj.advancedOpen);
@@ -500,6 +511,7 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
     fieldObj.max_bytes = maxInput.value;
   });
   maxWrap.append(maxInput);
+  appendHint(maxWrap, "workflows.inputs.max_bytes_hint");
   advDetails.append(maxWrap);
 
   function syncKindVisibility() {
@@ -566,7 +578,7 @@ function renderEditorInputs() {
           $("workflow-add-input").focus();
         }
       },
-      { defaultMaxPlaceholder: "4000" },
+      { defaultMaxPlaceholder: "4000", nameHint: "workflows.inputs.name_hint" },
     );
     list.append(row);
   });
@@ -720,7 +732,9 @@ function renderEditorSteps() {
       const promptErr = element("p", "field-error dynamic-field-error step-error-prompt");
       promptErr.setAttribute("role", "alert");
       promptErr.hidden = true;
-      promptField.append(promptArea, promptErr);
+      promptField.append(promptArea);
+      appendHint(promptField, "workflows.step.prompt_hint");
+      promptField.append(promptErr);
 
       const adv = element("details", "advanced drawer-advanced step-advanced");
       adv.open = Boolean(stepObj.advancedOpen);
@@ -746,7 +760,9 @@ function renderEditorSteps() {
       const fromErr = element("p", "field-error dynamic-field-error step-error-from");
       fromErr.setAttribute("role", "alert");
       fromErr.hidden = true;
-      fromGroup.append(fromChecks, element("small", "", t("workflows.step.from_hint")), fromErr);
+      fromGroup.append(fromChecks);
+      appendHint(fromGroup, "workflows.step.from_hint");
+      fromGroup.append(fromErr);
 
       const outputGroup = element("div", "form-field step-output-group");
       const outputHeader = element("div", "subsection-bar");
@@ -798,7 +814,9 @@ function renderEditorSteps() {
       const fixErr = element("p", "field-error dynamic-field-error step-error-max_fix_attempts");
       fixErr.setAttribute("role", "alert");
       fixErr.hidden = true;
-      fixField.append(fixInput, element("small", "", t("workflows.step.fix_attempts_hint")), fixErr);
+      fixField.append(fixInput);
+      appendHint(fixField, "workflows.step.fix_attempts_hint");
+      fixField.append(fixErr);
 
       const freshRow = element("label", "toggle-row");
       const freshCopy = element("span", "toggle-copy");
@@ -842,7 +860,9 @@ function renderEditorSteps() {
       const ofErr = element("p", "field-error dynamic-field-error step-error-of");
       ofErr.setAttribute("role", "alert");
       ofErr.hidden = true;
-      ofGroup.append(ofChecks, element("small", "", t("workflows.step.of_hint")), ofErr);
+      ofGroup.append(ofChecks);
+      appendHint(ofGroup, "workflows.step.of_hint");
+      ofGroup.append(ofErr);
 
       const adv = element("details", "advanced drawer-advanced step-advanced");
       adv.open = Boolean(stepObj.advancedOpen);
@@ -867,7 +887,9 @@ function renderEditorSteps() {
       const revErr = element("p", "field-error dynamic-field-error step-error-max_revisions");
       revErr.setAttribute("role", "alert");
       revErr.hidden = true;
-      revField.append(revInput, element("small", "", t("workflows.step.max_revisions_hint")), revErr);
+      revField.append(revInput);
+      appendHint(revField, "workflows.step.max_revisions_hint");
+      revField.append(revErr);
       advFields.append(revField);
       adv.append(advFields);
 

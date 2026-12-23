@@ -52,6 +52,50 @@ function option(value, name = value) {
   return node;
 }
 
+let hintCount = 0;
+
+// addHint puts a small "i" next to the name of a field. It shows and hides the help, which a
+// screen reader reads with the field either way.
+function addHint(field, hint) {
+  const title = field.querySelector("label, span");
+  const control = field.querySelector("input:not([type=checkbox]), select, textarea");
+  hint.id ||= `field-hint-${++hintCount}`;
+  hint.classList.add("field-hint");
+  hint.hidden = true;
+  const button = element("button", "hint-button", "i");
+  button.type = "button";
+  button.setAttribute("aria-label", t("field.help", { name: title.textContent }));
+  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-controls", hint.id);
+  button.onclick = (event) => {
+    // Inside a label the click would also reach its field.
+    event.preventDefault();
+    hint.hidden = !hint.hidden;
+    button.setAttribute("aria-expanded", String(!hint.hidden));
+  };
+  const head = element("span", "field-head");
+  title.replaceWith(head);
+  head.append(title, button);
+  if (control) {
+    control.setAttribute("aria-describedby", hint.id);
+    if (field.tagName === "LABEL") {
+      // The label would name and press its first control, which is now the "i".
+      control.id ||= `${hint.id}-control`;
+      field.htmlFor = control.id;
+      control.setAttribute("aria-label", title.textContent);
+    }
+  }
+  return button;
+}
+
+// initFieldHints gives the "i" to the fields written in the page.
+function initFieldHints() {
+  const buttons = [...document.querySelectorAll(".form-field > small.field-hint")].map((hint) => addHint(hint.parentElement, hint));
+  onLanguageChange(() => {
+    for (const button of buttons) button.setAttribute("aria-label", t("field.help", { name: button.previousElementSibling.textContent }));
+  });
+}
+
 function label(status) {
   if (has(`status.${status}`)) return t(`status.${status}`);
   if (has(`events.${status}`)) return t(`events.${status}`);

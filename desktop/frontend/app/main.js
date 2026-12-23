@@ -28,6 +28,7 @@ document.addEventListener("keydown", (event) => {
   openDecisionMode(mode);
 });
 
+initFieldHints();
 initOnboardingView();
 initTeamView();
 initWorkflowsView();

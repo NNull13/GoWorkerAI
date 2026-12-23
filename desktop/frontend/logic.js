@@ -226,6 +226,16 @@
     return { tasks: active, used: active.length, max: 1 };
   }
 
+  // usedReferences lists the references of earlier tasks, newest first, with the title of the last task of each.
+  function usedReferences(tasks, max = 30) {
+    const titles = new Map();
+    for (const task of [...(tasks ?? [])].sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0))) {
+      const code = typeof task.inputs?.board_id === "string" ? task.inputs.board_id.trim() : "";
+      if (code && !titles.has(code)) titles.set(code, taskTitle(task));
+    }
+    return [...titles].slice(0, max).map(([code, title]) => ({ code, title }));
+  }
+
   function newestTask(tasks) {
     return tasks.reduce((latest, task) => ((task.seq ?? 0) > (latest?.seq ?? -1) ? task : latest), undefined);
   }
@@ -1125,7 +1135,9 @@
     const firstProject = catalogFirstProject(catalog);
     const projects = firstProject ? [firstProject] : [];
     const candidates = catalogProfileCandidates(catalog);
-    const defaultProfile = candidates[0]?.profile ?? "";
+    // The step of a fix needs someone who can change files; the first by name may only read.
+    const editorProfile = (candidates.find((c) => c.access === "edit_and_run") ?? candidates.find((c) => c.access === "edit")
+      ?? candidates[0])?.profile ?? "";
     const readOnlyProfile = (candidates.find((c) => c.access === "read_only") ?? candidates[0])?.profile ?? "";
 
     switch (rawKind) {
@@ -1141,7 +1153,7 @@
             {
               id: "implement",
               type: "agent",
-              profile: defaultProfile,
+              profile: editorProfile,
               prompt: "Fix the reported issue with the smallest correct change.",
             },
             { id: "test", type: "check" },
@@ -1160,7 +1172,7 @@
             {
               id: "write",
               type: "agent",
-              profile: defaultProfile,
+              profile: editorProfile,
               prompt: "Add tests for the named target. Do not change production code.",
             },
             { id: "test", type: "check" },
@@ -2950,6 +2962,7 @@
     activeSlots,
     chooseTask,
     newestTask,
+    usedReferences,
     groupTasks,
     stuckQueue,
     boardColumns,

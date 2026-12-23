@@ -373,7 +373,7 @@ button.member-activity:focus-visible { outline: 2px solid var(--green); outline-
   background: rgba(13, 19, 26, .45);
   padding: 10px 12px;
 }
-.drawer-advanced > summary { font-size: 12.5px; font-weight: 640; color: var(--muted); }
+.drawer-advanced > summary { line-height: 24px; font-size: 12.5px; font-weight: 640; color: var(--muted); }
 .drawer-advanced[open] > summary { color: var(--text); margin-bottom: 12px; }
 .advanced-fields { display: grid; gap: 12px; }
 .advanced-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -658,6 +658,15 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .form-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .form-field span { font-size: 12px; font-weight: 620; overflow-wrap: anywhere; }
 .form-field small { color: var(--muted); }
+.field-head, .form-field > :is(span, label):first-child { display: flex; align-items: center; gap: 4px; min-height: 24px; }
+.hint-button { position: relative; flex: 0 0 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; font: italic 700 12px/24px Georgia, serif; }
+.hint-button::before { content: ""; position: absolute; inset: 4px; border: 1px solid currentColor; border-radius: 50%; }
+.hint-button:hover, .hint-button[aria-expanded="true"] { color: var(--green); }
+.advanced-row:not(:has(> :not([hidden]))) { display: none; }
+.field-hint { font-size: 12px; line-height: 1.45; }
+/* With one project there is nothing to choose. */
+#new-task-dialog .form-field:has(> :is(#submit-project, #ask-project) > option:only-child) { display: none; }
+#submit-more:not(:empty) { margin-bottom: 12px; }
 .onboarding-member select, .form-field :is(input, select, textarea) {
   min-width: 0;
   background: var(--inset);
@@ -667,7 +676,16 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
   padding: 6px 8px;
   font: inherit;
 }
+.form-field :is(input, select) { height: 34px; }
+.form-field select, .onboarding-member select {
+  appearance: none;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+  background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 15px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, currentColor 50%) right 10px center / 5px 5px no-repeat, var(--inset);
+}
 .form-field textarea { resize: vertical; }
+.form-field textarea[rows="1"] { height: 34px; resize: none; }
 .submit-actions, .task-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
 .submit-actions p { white-space: pre-wrap; overflow-wrap: anywhere; }
 #action-feedback { margin: 0 0 12px; }
@@ -987,13 +1005,14 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   display: grid;
   grid-template-columns: minmax(140px, 1.3fr) minmax(120px, 1fr) auto;
   gap: 10px;
-  align-items: end;
+  align-items: start;
 }
 .input-row-controls {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-bottom: 2px;
+  min-height: 34px;
+  margin-top: 28px;
 }
 .inline-check {
   display: inline-flex;
@@ -1141,6 +1160,7 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
   .onboarding-member {
     grid-template-columns: minmax(0, 1fr);
   }
+  .input-row-controls { margin-top: 0; }
 }
 
 .task-stop-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--tone-line, var(--line)); border-radius: 10px; background: var(--tone-bg, var(--inset)); color: var(--tone, var(--text)); }

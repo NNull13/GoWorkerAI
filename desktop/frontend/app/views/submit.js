@@ -45,8 +45,15 @@ function renderSubmitForm(snapshot) {
     project.replaceChildren(...selected.projects.map((id) => option(id)));
     if (selected.projects.includes(previousProject)) project.value = previousProject;
     const inputs = $("submit-inputs");
+    const more = $("submit-more");
     inputs.replaceChildren();
-    fields = GoWorkerLogic.sortInputs(Object.entries(selected.inputs ?? {})).map(([name, schema]) => {
+    more.replaceChildren();
+    openReferences = null;
+    const entries = GoWorkerLogic.sortInputs(Object.entries(selected.inputs ?? {}));
+    // The form asks for what the workflow needs; the rest waits in the advanced options.
+    const needed = entries.filter(([, schema]) => schema.required);
+    const shownFirst = new Set((needed.length ? needed : entries.slice(0, 1)).map(([name]) => name));
+    fields = entries.map(([name, schema]) => {
       const choices = schema.enum ?? (schema.type === "boolean" ? ["true", "false"] : []);
       const control = element(choices.length ? "select" : schema.type === "string" ? "textarea" : "input");
       if (choices.length) {
@@ -60,9 +67,15 @@ function renderSubmitForm(snapshot) {
       control.required = schema.required;
       control.dataset.input = name;
       const shown = inputLabelText(name);
-      const labelText = element("span", "", schema.required ? t("submit.field_required", { name: shown }) : shown);
+      const labelText = element("span", "", schema.required ? shown : t("submit.field_optional", { name: shown }));
       const fieldLabel = element("label", schema.type === "string" && !choices.length ? "form-field is-wide" : "form-field");
-      fieldLabel.append(labelText, control);
+      const picker = name === "board_id" && !choices.length ? referencePicker(control, shown) : null;
+      fieldLabel.append(labelText, ...(picker ? [picker.select] : []), control);
+      if (has(`input.hint.${name}`)) {
+        const help = element("small", "", t(`input.hint.${name}`));
+        fieldLabel.append(help);
+        addHint(fieldLabel, help);
+      }
       if (schema.max_bytes) {
         const room = element("small");
         room.hidden = true;
@@ -74,8 +87,8 @@ function renderSubmitForm(snapshot) {
         });
         fieldLabel.append(room);
       }
-      inputs.append(fieldLabel);
-      return { name, schema, control };
+      (shownFirst.has(name) ? inputs : more).append(fieldLabel);
+      return { name, schema, control, picker };
     });
   }
   workflow.onchange = renderFields;
@@ -87,13 +100,13 @@ function renderSubmitForm(snapshot) {
     const button = $("submit-button");
     feedback.textContent = "";
     const entries = [];
-    for (const { name, schema, control } of fields) {
+    for (const { name, schema, control, picker } of fields) {
       const value = control.value;
       // Spaces alone are no text: the daemon would take them for a value.
       if (schema.type === "string" && !value.trim()) {
         if (schema.required) {
           feedback.textContent = t("submit.field_required", { name: inputLabelText(name) });
-          control.focus();
+          focusField({ control, picker });
           return;
         }
         continue;
@@ -103,19 +116,58 @@ function renderSubmitForm(snapshot) {
         entries.push(`${JSON.stringify(name)}:${inputJSON(schema, value)}`);
       } catch (error) {
         feedback.textContent = `INPUT_INVALID ${t("submit.at", { path: `inputs.${name}` })}: ${error.message}`;
-        control.focus();
+        focusField({ control, picker });
         return;
       }
     }
     await postTask({ workflow: workflow.value, project: project.value, key: idempotency.value, entries, feedback, button, fields,
       renewKey: () => {
         idempotency.value = randomKey();
-        for (const { control } of fields) {
+        for (const { control, picker } of fields) {
           control.value = "";
           control.dispatchEvent(new Event("input"));
+          picker?.refresh();
         }
       } });
   };
+}
+
+// focusField shows a field that is folded away before it takes the focus.
+function focusField({ control, picker }) {
+  if ($("submit-more").contains(control)) $("submit-advanced").open = true;
+  (picker && control.hidden ? picker.select : control).focus();
+}
+
+// No reference can be this value, so it stands for "write another one".
+const otherReference = " ";
+let openReferences = null;
+
+// referencePicker offers the references that earlier tasks used, and the text field for a new one.
+function referencePicker(control, name) {
+  const select = element("select");
+  select.required = control.required;
+  select.setAttribute("aria-label", name);
+  control.setAttribute("aria-label", name);
+  const refresh = () => {
+    const used = GoWorkerLogic.usedReferences(currentSnapshot?.tasks);
+    const empty = option("", t(control.required ? "submit.choose" : "submit.no_reference"));
+    select.replaceChildren(empty, option(otherReference, t("submit.new_reference")), ...used.map(({ code, title }) => option(code, title)));
+    select.value = "";
+    show();
+  };
+  const show = () => {
+    control.hidden = select.value !== otherReference;
+    control.disabled = control.hidden;
+  };
+  select.onchange = () => {
+    control.value = select.value.trim();
+    show();
+    if (!control.hidden) control.focus();
+  };
+  refresh();
+  // A form that a person already began stays as it is.
+  openReferences = () => { if (!select.value) refresh(); };
+  return { select, refresh };
 }
 
 // postTask submits a task and reports the daemon's answer next to the form that sent it.
@@ -141,7 +193,7 @@ async function postTask({ workflow, project, key, entries, feedback, button, fie
       ? [problem.code, problem.path && t("submit.at", { path: problem.path }), detail && `— ${detail}`].filter(Boolean).join(" ")
       : t("errors.backend_unreachable");
     const field = fields?.find(({ name }) => `inputs.${name}` === problem?.path);
-    if (field) field.control.focus();
+    if (field) focusField(field);
   } finally {
     button.disabled = false;
   }
@@ -221,6 +273,7 @@ async function openNewTask(workflowId) {
   if (!currentMembers) await loadRoster();
   submitMode = workflowId ? "advanced" : "ask";
   refreshAskTarget();
+  openReferences?.();
   const workflow = $("submit-workflow");
   if (workflowId && workflow.value !== workflowId) {
     workflow.value = workflowId;

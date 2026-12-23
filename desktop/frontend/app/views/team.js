@@ -250,6 +250,19 @@ function syncRadioCardClasses() {
     const input = card.querySelector('input[type="radio"]');
     card.classList.toggle("is-selected", Boolean(input?.checked));
   }
+  syncUsefulFields();
+}
+
+// A field that can change nothing for this member stays out, unless it already has a value.
+function syncUsefulFields() {
+  const { tools, mcp, skills } = availableConfigItems();
+  for (const [id, useful] of [
+    ["member-tools", tools.length > 0], ["member-mcp", mcp.length > 0], ["member-skills", skills.length > 0],
+    ["member-max-turns", selectedRadioValue("adapter") === "claude"], ["member-isolation", $("member-isolation").value !== "none"],
+  ]) {
+    const control = $(id);
+    control.closest(".form-field").hidden = !useful && (id === "member-isolation" || !control.value.trim());
+  }
 }
 
 function setRadioValue(groupName, value, fallback) {
@@ -363,6 +376,7 @@ function refreshDrawerChips() {
   renderChipBar("member-tools-chips", "member-tools", available.tools, false);
   renderChipBar("member-mcp-chips", "member-mcp", available.mcp, true);
   renderChipBar("member-skills-chips", "member-skills", available.skills, false);
+  syncUsefulFields();
 }
 
 function clearDrawerErrors() {
@@ -437,7 +451,8 @@ function populateDrawerFromConfig(memberName) {
   $("member-advanced").open = false;
   $("member-model").disabled = !isNew && Array.isArray(profileCfg.models);
   $("member-model").value = isNew ? "" : (profileCfg.model ?? "");
-  $("member-timeout").value = isNew ? "" : (profileCfg.timeout ?? "");
+  // The daemon writes an hour as 1h0m0s.
+  $("member-timeout").value = isNew ? "" : (profileCfg.timeout ?? "").replace(/m0s$/, "m").replace(/h0m$/, "h");
   populateIsolationOptions(isNew ? "none" : (profileCfg.isolation || "none"));
   $("member-max-turns").value = !isNew && profileCfg.max_turns !== undefined && profileCfg.max_turns !== null
     ? String(profileCfg.max_turns)
