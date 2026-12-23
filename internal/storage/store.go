@@ -424,6 +424,9 @@ type Store interface {
 	EndWaiting(ctx context.Context, id string, status tasks.Status, reason string, delivery tasks.Delivery, hold Hold) error
 	// Queued returns the tasks that have not started yet, oldest first.
 	Queued(ctx context.Context) ([]tasks.Task, error)
+	// QueuedRevisions returns the distinct configuration revisions that the
+	// tasks that have not started yet are pinned to.
+	QueuedRevisions(ctx context.Context) ([]string, error)
 	// DayUsage counts the work since a time; an empty project or workflow
 	// counts any.
 	DayUsage(ctx context.Context, since time.Time, project, workflow string) (DayUsage, error)

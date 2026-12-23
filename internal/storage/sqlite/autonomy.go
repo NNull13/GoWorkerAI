@@ -28,6 +28,24 @@ func (s *Store) Queued(ctx context.Context) ([]tasks.Task, error) {
 	return queued, rows.Err()
 }
 
+// QueuedRevisions returns the distinct revisions of the queued tasks.
+func (s *Store) QueuedRevisions(ctx context.Context) ([]string, error) {
+	rows, err := s.readDB.QueryContext(ctx, "SELECT DISTINCT revision_id FROM tasks WHERE status = 'queued' ORDER BY revision_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var revisions []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		revisions = append(revisions, id)
+	}
+	return revisions, rows.Err()
+}
+
 // DayUsage counts the recorded tokens and the started tasks since a time.
 func (s *Store) DayUsage(ctx context.Context, since time.Time, project, workflow string) (storage.DayUsage, error) {
 	from := since.UTC().UnixMilli()

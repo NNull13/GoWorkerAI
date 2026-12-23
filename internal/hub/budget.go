@@ -106,30 +106,49 @@ func (h *Hub) claim(ctx context.Context, retiring []string) (tasks.Task, error) 
 // heldByBudget lists the queued tasks that wait for a budget, and audits each
 // spent budget once a day.
 func (h *Hub) heldByBudget(ctx context.Context) ([]string, error) {
-	queued, err := h.db.Queued(ctx)
-	if err != nil || len(queued) == 0 {
+	// The scheduler asks once a second and before every claim. Reading the
+	// whole queue each time cost a busy CPU with a long queue, so the queue is
+	// read only when a revision that a queued task is pinned to, or the active
+	// one, declares a daily budget.
+	revisions, err := h.db.QueuedRevisions(ctx)
+	if err != nil || len(revisions) == 0 {
 		return nil, err
 	}
 	active, err := h.activeCatalog(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Queued tasks share a few revisions, so each is read once: reading one per
-	// task made every claim, and every submission waiting for it, grow with the
-	// queue.
-	pinnedByRevision := make(map[string]*workflows.Catalog)
+	budgeted := hasDailyBudget(active)
+	pinnedByRevision := make(map[string]*workflows.Catalog, len(revisions))
+	for _, id := range revisions {
+		revision, err := h.db.Revision(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		cat, err := h.catalog(revision)
+		if err != nil {
+			// The attempt that claims such a task reports the unreadable revision.
+			pinnedByRevision[id] = nil
+			continue
+		}
+		pinnedByRevision[id] = &cat
+		budgeted = budgeted || hasDailyBudget(cat)
+	}
+	if !budgeted {
+		return nil, nil
+	}
+	queued, err := h.db.Queued(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var held []string
 	for _, task := range queued {
-		pinned, seen := pinnedByRevision[task.Revision]
-		if !seen {
-			revision, err := h.db.Revision(ctx, task.Revision)
-			if err != nil {
-				return nil, err
-			}
-			if cat, err := h.catalog(revision); err == nil {
-				pinned = &cat
-			}
-			pinnedByRevision[task.Revision] = pinned
+		pinned, listed := pinnedByRevision[task.Revision]
+		if !listed {
+			// Recovery can queue a retry between the two reads. Hold it until
+			// the next check, which lists its revision.
+			held = append(held, task.ID)
+			continue
 		}
 		if pinned == nil {
 			// The attempt that claims it reports the unreadable revision.
@@ -156,4 +175,24 @@ func (h *Hub) heldByBudget(ctx context.Context) ([]string, error) {
 		h.budgetNoted[key] = true
 	}
 	return held, nil
+}
+
+// hasDailyBudget reports whether cat limits the tokens or the tasks of a day
+// anywhere: for every task, a project or a workflow.
+func hasDailyBudget(cat workflows.Catalog) bool {
+	daily := func(b workflows.BudgetRails) bool { return b.TokensPerDay > 0 || b.TasksPerDay > 0 }
+	if daily(cat.Rails.Budgets) {
+		return true
+	}
+	for _, p := range cat.Projects {
+		if daily(p.Rails.Budgets) {
+			return true
+		}
+	}
+	for _, w := range cat.Workflows {
+		if daily(w.Rails.Budgets) {
+			return true
+		}
+	}
+	return false
 }
