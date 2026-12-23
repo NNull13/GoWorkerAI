@@ -19,6 +19,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/api"
+	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
@@ -316,4 +317,22 @@ func TestLockStateDirWaitsForAKilledDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = lock.Close()
+}
+
+func TestListenControlSocketExplainsALongPath(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), strings.Repeat("d", maxSocketPath))
+	_, err := listenControlSocket(filepath.Join(dir, "hub.sock"))
+	if err == nil || !strings.Contains(err.Error(), "shorter state directory") {
+		t.Fatalf("error = %v, want advice to use a shorter state directory", err)
+	}
+}
+
+func TestEmptyStateDirIsRefused(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, args := range [][]string{{"--state-dir", "", "stop"}, {"--state-dir=", "status"}} {
+		err := run(t.Context(), args)
+		if cli.ExitStatus(err) != 2 || !strings.Contains(cli.ErrorText(err), "--state-dir needs a directory") {
+			t.Errorf("run(%q) = %v, want a usage error", args, err)
+		}
+	}
 }

@@ -231,6 +231,13 @@ func cell(text string) string {
 	return b.String()
 }
 
+// lines returns text with everything escaped but its line breaks.
+func lines(text string) string {
+	var b strings.Builder
+	block(&b, "", text)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
 // block writes text indented, one escaped line per line of the text, so
 // multi-line values stay visible and complete.
 func block(b *strings.Builder, indent, text string) {

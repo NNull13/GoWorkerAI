@@ -8,6 +8,12 @@ User-visible changes on `develop`.
 - A task whose workspace was deleted by hand fails and says so. It used to go on in a fresh copy, without the work of its earlier steps.
 - A task no longer fails when the daemon stops while it captures the changes of a step, as it did when the stop killed `git` there. The task goes on at the same step when a daemon starts, like any other task that was running.
 - After a stop at an approval, the agent step that follows the approval is no longer told that it was cut when the daemon stopped, which sent it to inspect changes that were not partial.
+- `goworker watch` prints the reason of a failed task with its control characters escaped, so text from an agent can no longer move the cursor or clear the screen.
+- `--input FILE` and `--feedback-file FILE` accept a file saved with a byte order mark, as some Windows editors do. `--input` used to say the JSON was not valid, and the feedback began with an invisible character.
+- `goworker --state-dir ""` is now refused. It used to use the default state directory, so a script with an empty variable could stop or change the wrong daemon.
+- A state directory whose path is too long for the control socket now says so and asks for a shorter one. Before, the daemon failed with `bind: invalid argument`.
+- `goworker stop` no longer fails with a connection error when the daemon goes away between its first question and the stop request.
+- `goworker mcp` now ends on Ctrl-C or SIGTERM while it waits for a request. It used to keep running until the client closed its input.
 - The rails `budgets.children_per_objective` and `budgets.wakes_per_objective` now limit a coordinator. They were accepted and shown but had no effect.
 - A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own. `goworker inbox` keeps to the first line.
 - Work goes on by itself after a stop, a crash or a power cut. When the daemon starts again, each task that was running repeats the step it was in, on the changes it had already made. Before, those tasks ended `interrupted`, and after a crash nothing started until a person recovered them and ran `goworker resume`. That is now only for an agent that could not be ended, and for a step that was running in four crashes in a row.

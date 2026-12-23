@@ -50,7 +50,8 @@ func RunStop(ctx context.Context, c daemonStopper, args []string, globals, state
 			countTasks(len(hubStatus.ActiveTasks)), strings.Join(hubStatus.ActiveTasks, ", "), globals)}
 	}
 	underService := runsUnderService(ctx, newManager)
-	if _, shutdownErr := c.Shutdown(ctx); shutdownErr != nil {
+	// A daemon that went away since the status call has done what was asked.
+	if _, shutdownErr := c.Shutdown(ctx); shutdownErr != nil && !daemonGone(shutdownErr) {
 		return shutdownErr
 	}
 	if waitErr := waitForDaemonToGo(ctx, c, stateDir); waitErr != nil {

@@ -42,6 +42,10 @@ func (d *fakeDaemon) Hub(context.Context) (client.HubStatus, error) {
 
 func (d *fakeDaemon) Shutdown(context.Context) (client.Acceptance, error) {
 	if d.shutdownErr != nil {
+		// A daemon that answers no more is gone when the next question comes.
+		if daemonGone(d.shutdownErr) {
+			d.shutdowns++
+		}
 		return client.Acceptance{}, d.shutdownErr
 	}
 	d.shutdowns++
@@ -101,6 +105,8 @@ func TestStop(t *testing.T) {
 			0, 2, nil, ""},
 		{"extra argument", []string{"--force", "x"}, fakeDaemon{}, serviceManager(t, false, "inactive"),
 			0, 2, nil, ""},
+		{"daemon went away before the request", nil, fakeDaemon{shutdownErr: &client.TransportError{Err: &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}}, serviceManager(t, false, "inactive"),
+			1, 0, []string{"the daemon stopped"}, ""},
 		{"refused", nil, fakeDaemon{shutdownErr: &client.APIError{StatusCode: 403, Code: "PERSON_REQUIRED", Message: "a person must do this"}}, serviceManager(t, false, "inactive"),
 			0, 6, nil, ""},
 	}

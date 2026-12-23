@@ -70,6 +70,9 @@ func run(ctx context.Context, args []string) error {
 		return cli.Run(ctx, cliDeps(), nil, args, "")
 	}
 	if *state == "" {
+		if stateDirGiven(flags) {
+			return usage("--state-dir needs a directory\n" + cli.Usage(""))
+		}
 		dir, err := client.DefaultStateDir()
 		if err != nil {
 			return err
@@ -131,6 +134,13 @@ func isOfflineCommand(args []string) bool {
 }
 
 func usage(message string) error { return cli.ExitError{Code: 2, Message: message} }
+
+// stateDirGiven reports whether the person passed --state-dir, even empty.
+func stateDirGiven(flags *flag.FlagSet) bool {
+	var given bool
+	flags.Visit(func(f *flag.Flag) { given = given || f.Name == "state-dir" })
+	return given
+}
 
 // globalArgs renders the global flags the user passed that change which
 // daemon a command reaches, so a printed command can be pasted as is. The

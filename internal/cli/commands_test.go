@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -180,5 +181,42 @@ func TestPrintWarnings(t *testing.T) {
 				t.Errorf("stderr = %q, stdout = %q, want %q and nothing on stdout", stderr, stdout, tt.want)
 			}
 		})
+	}
+}
+
+func TestInputFilesWithByteOrderMark(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		content string
+		wantErr bool
+	}{
+		{"plain", `{"a":1}`, false},
+		{"byte order mark and CRLF", "\ufeff{\"a\":1}\r\n", false},
+		{"empty", "", true},
+		{"only a byte order mark", "\ufeff", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "input.json")
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			data, err := readInput(path)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("readInput error = %v, want error %t", err, tt.wantErr)
+			}
+			if err == nil && !json.Valid(data) {
+				t.Fatalf("data = %q", data)
+			}
+			feedback, err := ReadFeedback(path)
+			if err != nil || strings.HasPrefix(feedback, "\ufeff") {
+				t.Fatalf("feedback = %q, %v: want no byte order mark", feedback, err)
+			}
+		})
+	}
+	if _, err := readInput(t.TempDir()); err == nil {
+		t.Fatal("a directory was accepted as input")
 	}
 }

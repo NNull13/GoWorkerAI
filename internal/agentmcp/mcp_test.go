@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 type rpcReply struct {
@@ -317,4 +319,22 @@ func TestMCPLoop(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestServeEndsWhenContextEnds(t *testing.T) {
+	// The reader never gets a line or an end: only the context can end the loop.
+	in, hold := io.Pipe()
+	t.Cleanup(func() { _ = hold.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, in, io.Discard, nil) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve = %v, want nil after a stop", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve kept waiting for input after its context ended")
+	}
 }

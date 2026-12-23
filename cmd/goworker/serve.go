@@ -265,7 +265,14 @@ func removeOperatorToken(dir, token string) {
 	}
 }
 
+// maxSocketPath is the longest path a Unix socket can have on this system: the
+// size of the address field, less its terminating zero byte.
+var maxSocketPath = len(syscall.RawSockaddrUnix{}.Path) - 1
+
 func listenControlSocket(socket string) (net.Listener, error) {
+	if len(socket) > maxSocketPath {
+		return nil, fmt.Errorf("the control socket path %s is %d bytes long and this system allows %d; use a shorter state directory", socket, len(socket), maxSocketPath)
+	}
 	if info, err := os.Lstat(socket); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("control path is not a socket: %s", socket)

@@ -2,6 +2,7 @@ package agentmcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,13 +50,41 @@ func serveAgentMCP(ctx context.Context, ac *Client, in io.Reader, out io.Writer)
 }
 
 // serve runs the newline-delimited JSON-RPC loop shared by the agent and
-// operator MCP servers. Notifications carry no id and get no response.
+// operator MCP servers. Notifications carry no id and get no response. It
+// returns nil when ctx ends, even while it waits for the next request.
 func serve(ctx context.Context, in io.Reader, out io.Writer, handle func(context.Context, mcpRequest) mcpResponse) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	// The reader goroutine owns the scanner. Cancelling ctx cannot stop its
+	// read, so it ends with the input or the process.
+	lines := make(chan []byte)
+	var scanErr error
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(in)
+		scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+		for scanner.Scan() {
+			select {
+			case lines <- bytes.Clone(scanner.Bytes()):
+			case <-ctx.Done():
+				return
+			}
+		}
+		scanErr = scanner.Err()
+	}()
 	enc := json.NewEncoder(out)
-	for scanner.Scan() {
-		line := scanner.Bytes()
+	for {
+		var line []byte
+		select {
+		case <-ctx.Done():
+			return nil
+		case l, open := <-lines:
+			if !open {
+				if scanErr != nil && !errors.Is(scanErr, io.EOF) {
+					return scanErr
+				}
+				return nil
+			}
+			line = l
+		}
 		if len(line) == 0 {
 			continue
 		}
@@ -75,10 +104,6 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, handle func(context
 			return err
 		}
 	}
-	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	return nil
 }
 
 func handleAgentMCP(ctx context.Context, ac *Client, req mcpRequest) mcpResponse {

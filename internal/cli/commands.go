@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -451,6 +452,9 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 	return printJSON(task)
 }
 
+// utf8BOM starts a file that some Windows editors save; it is not content.
+var utf8BOM = []byte("\xef\xbb\xbf")
+
 func readInput(path string) ([]byte, error) {
 	var input io.Reader = os.Stdin
 	if path != "-" {
@@ -462,10 +466,11 @@ func readInput(path string) ([]byte, error) {
 		input = f
 	}
 	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(input, limit+1))
+	data, err := io.ReadAll(io.LimitReader(input, int64(limit+1+len(utf8BOM))))
 	if err != nil {
 		return nil, err
 	}
+	data = bytes.TrimPrefix(data, utf8BOM)
 	if len(data) > limit || !json.Valid(data) {
 		return nil, fmt.Errorf("input must be valid JSON of at most %d bytes", limit)
 	}
@@ -729,8 +734,8 @@ func ReadFeedback(path string) (string, error) {
 		defer f.Close()
 		input = f
 	}
-	data, err := io.ReadAll(io.LimitReader(input, tasks.MaxFeedbackBytes+1))
-	return string(data), err
+	data, err := io.ReadAll(io.LimitReader(input, int64(tasks.MaxFeedbackBytes+1+len(utf8BOM))))
+	return string(bytes.TrimPrefix(data, utf8BOM)), err
 }
 
 type adapterProbe struct {

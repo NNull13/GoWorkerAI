@@ -38,17 +38,18 @@ func watch(ctx context.Context, adapters manifest.Adapters, c *client.Client, id
 	}
 }
 
-// WatchResult maps a terminal task status to the watch exit code error.
+// WatchResult maps a terminal task status to the watch exit code error. The
+// reason may hold agent text, so all but its line breaks is escaped.
 func WatchResult(task client.Task) error {
 	switch task.Status {
 	case client.TaskFailed:
-		return ExitError{Code: 10, Message: task.Reason}
+		return ExitError{Code: 10, Message: lines(task.Reason)}
 	case client.TaskRejected:
-		return ExitError{Code: 13, Message: task.Reason}
+		return ExitError{Code: 13, Message: lines(task.Reason)}
 	case client.TaskCancelled:
-		return ExitError{Code: 11, Message: task.Reason}
+		return ExitError{Code: 11, Message: lines(task.Reason)}
 	case client.TaskInterrupted:
-		return ExitError{Code: 12, Message: task.Reason}
+		return ExitError{Code: 12, Message: lines(task.Reason)}
 	default:
 		return nil
 	}

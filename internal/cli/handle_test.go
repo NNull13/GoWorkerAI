@@ -278,3 +278,29 @@ func TestTasksOfCommitErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestWatchResultEscapesAgentText(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		reason string
+		want   string
+	}{
+		{"plain", "check failed", "check failed"},
+		{"escape sequence", "boom\x1b[2J", `boom\x1b[2J`},
+		{"line breaks", "first\r\nsecond", "first\nsecond"},
+		{"invalid utf-8", "bad \xff byte", `bad \xff byte`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := WatchResult(client.Task{Status: client.TaskFailed, Reason: tt.reason})
+			if got := ErrorText(err); got != tt.want {
+				t.Fatalf("message = %q, want %q", got, tt.want)
+			}
+			if ExitStatus(err) != 10 {
+				t.Fatalf("exit status = %d, want 10", ExitStatus(err))
+			}
+		})
+	}
+}
