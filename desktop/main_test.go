@@ -2029,6 +2029,38 @@ assert.deepEqual(logic.workflowTriggers(null, "fix"), []);
 assert.equal(logic.triggerLastEvent({events: [{seq: 3, kind: "trigger_fired"}, {seq: 9, kind: "trigger_admitted"}, {seq: 5}]}).seq, 9);
 assert.equal(logic.triggerLastEvent({events: []}), null);
 assert.equal(logic.triggerLastEvent(undefined), null);
+
+// A cron that the form can say in words comes back from it unchanged; any other stays a cron.
+for (const [cron, repeat] of [
+  ["30 9 * * *", "daily"], ["0 18 * * 1-5", "weekdays"], ["5 7 * * 0", "weekly"], ["15 23 31 * *", "monthly"], ["0 * * * *", "hourly"],
+  ["*/30 9-18 * * 1-5", "cron"], ["0 9 1 1 *", "cron"], ["0 9 1 * 1", "cron"], ["99 9 * * *", "cron"], ["30 * * * *", "cron"], ["0 9 * *", "cron"],
+]) {
+  const choice = logic.readCron(cron);
+  assert.equal(choice.repeat, repeat, cron);
+  assert.equal(logic.writeCron(choice), cron);
+}
+assert.equal(logic.readCron("0 9 * * 7").weekday, "0", "Sunday is 0 or 7");
+assert.equal(logic.writeCron({repeat: "cron", cron: "  0   9 * * * "}), "0 9 * * *");
+
+assert.equal(logic.newTriggerID(undefined, "fix", "git"), "fix-commits");
+assert.equal(logic.newTriggerID({"fix-commits": {}, "fix-commits-2": {}}, "fix", "git"), "fix-commits-3");
+assert.ok(logic.newTriggerID({}, "w".repeat(64), "schedule").length <= 64);
+
+const form = {source: "git", workflow: "fix", project: "app", repeat: "daily", time: "09:00", timezone: "UTC", catchUp: "once",
+  branch: " main ", repository: "", label: "", maxOpen: "1", maxPerDay: "", inputs: {issue: "{{.title}}", note: " "}};
+assert.deepEqual(logic.buildTrigger(form, {source: "schedule", cron: "0 9 * * *", limits: {max_per_hour: 3, max_per_day: 9}}), {
+  source: "git", project: "app", branch: "main", target: {workflow: "fix", inputs: {issue: "{{.title}}"}}, limits: {max_per_hour: 3, max_open: 1},
+}, "a new source leaves nothing of the old one, and the limit that the form does not show stays");
+assert.deepEqual(logic.buildTrigger({...form, source: "schedule"}),
+  {source: "schedule", project: "app", cron: "0 9 * * *", timezone: "UTC", catch_up: "once", target: {workflow: "fix", inputs: {issue: "{{.title}}"}}, limits: {max_open: 1}});
+assert.deepEqual(logic.buildTrigger({...form, source: "github", repository: "octo/widgets", label: "go"}).label, "go");
+
+const config = {projects: {app: {}}, triggers: {old: {source: "fire"}}};
+const added = logic.withTrigger(config, "new", {source: "git"});
+assert.deepEqual(Object.keys(added.triggers), ["old", "new"]);
+assert.deepEqual(config.triggers, {old: {source: "fire"}}, "the configuration in use stays as it is");
+assert.equal("triggers" in logic.withTrigger(config, "old", null), false);
+assert.deepEqual(logic.authorityChangeItems(["trigger/new"]), [{key: "authority.change.trigger", params: {id: "new"}}]);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {

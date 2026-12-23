@@ -1,0 +1,228 @@
+"use strict";
+
+// The form that chooses when a workflow starts by itself: on a schedule, with
+// new commits, or with a labelled GitHub issue.
+
+// What each source can fill in, as the daemon names it in templates.
+const triggerValues = {
+  schedule: ["local_slot"],
+  git: ["title", "message", "author", "commit", "previous"],
+  github: ["title", "body", "author", "number", "url"],
+};
+
+// triggerForm is the open form: its workflow, the ID of the trigger it edits, and its inputs.
+let triggerForm = null;
+
+function openTriggerDialog(workflow, id, opener) {
+  const trigger = id ? currentConfig.triggers[id] : null;
+  const definition = currentConfig?.workflows?.[workflow];
+  if (!definition) return;
+  triggerForm = { workflow, id, trigger, definition, opener, source: trigger?.source ?? "schedule", fields: [], textField: null };
+  $("trigger-title").textContent = t(id ? "triggers.title_edit" : "triggers.title_new", { workflow });
+
+  const choice = GoWorkerLogic.readCron(trigger?.cron ?? "0 9 * * *");
+  $("trigger-weekday").replaceChildren(...[1, 2, 3, 4, 5, 6, 0].map((day) => option(String(day), weekdayName(day))));
+  $("trigger-day").replaceChildren(...Array.from({ length: 31 }, (_, day) => option(String(day + 1))));
+  const zone = trigger?.timezone ?? localTimezone();
+  const zones = new Set([localTimezone(), "UTC", zone, ...(Intl.supportedValuesOf?.("timeZone") ?? [])]);
+  $("trigger-timezone").replaceChildren(...[...zones].sort().map((name) => option(name)));
+  for (const [name, value] of Object.entries({
+    repeat: choice.repeat, weekday: choice.weekday, day: choice.day, time: choice.time, cron: choice.cron, timezone: zone,
+    "catch-up": trigger?.catch_up ?? "once",
+    branch: trigger?.branch ?? "", repository: trigger?.repository ?? "", label: trigger?.label ?? "",
+    "max-open": trigger ? trigger.limits?.max_open || "" : "1", "max-day": trigger?.limits?.max_per_day || "",
+  })) $(`trigger-${name}`).value = value;
+
+  const projects = definition.projects ?? [];
+  $("trigger-project").replaceChildren(...projects.map((name) => option(name)));
+  $("trigger-project").value = trigger?.project ?? projects[0] ?? "";
+  $("trigger-advanced").open = false;
+  $("trigger-remove").hidden = !id;
+  disarmTriggerRemoval();
+  $("trigger-error").textContent = "";
+  renderTriggerInputs();
+  setTriggerSource(triggerForm.source);
+  $("trigger-dialog").showModal();
+  $("trigger-sources").querySelector('[aria-pressed="true"]').focus();
+}
+
+// renderTriggerInputs asks for what the workflow needs in each task. Only what it
+// requires is in sight; the rest waits in the advanced options.
+function renderTriggerInputs() {
+  const { definition, trigger } = triggerForm;
+  const entries = GoWorkerLogic.sortInputs(Object.entries(definition.inputs ?? {}));
+  const needed = entries.filter(([, schema]) => schema.required);
+  const first = new Set((needed.length ? needed : entries.slice(0, 1)).map(([name]) => name));
+  $("trigger-inputs").replaceChildren();
+  $("trigger-more").replaceChildren();
+  triggerForm.fields = entries.map(([name, schema]) => {
+    const { control, field } = inputField(name, schema);
+    const title = inputLabelText(name);
+    control.value = trigger?.target?.inputs?.[name] ?? "";
+    field.append(element("span", "", schema.required ? title : t("submit.field_optional", { name: title })), control);
+    if (has(`input.hint.${name}`)) {
+      const help = element("small", "", t(`input.hint.${name}`));
+      field.append(help);
+      addHint(field, help);
+    }
+    if (control.tagName === "TEXTAREA") control.addEventListener("focus", () => { triggerForm.textField = control; });
+    $(first.has(name) ? "trigger-inputs" : "trigger-more").append(field);
+    return { name, schema, control };
+  });
+  // The values go into the text that says what to do until another field is in use.
+  triggerForm.textField = triggerForm.fields.find(({ control }) => control.tagName === "TEXTAREA")?.control ?? null;
+}
+
+// triggerDefaults is the text that a source proposes: the whole request, and the title as summary.
+function triggerDefaults(source) {
+  const texts = triggerForm.fields.filter(({ control }) => control.tagName === "TEXTAREA");
+  const main = texts.find(({ schema }) => schema.required) ?? texts[0];
+  if (!main || source === "schedule") return {};
+  const defaults = { [main.name]: t(`triggers.default.${source}`) };
+  if (main.name !== "summary" && texts.some(({ name }) => name === "summary")) defaults.summary = "{{.title}}";
+  return defaults;
+}
+
+function setTriggerSource(source) {
+  // A text that the person did not write follows the source.
+  const before = triggerDefaults(triggerForm.source);
+  const after = triggerDefaults(source);
+  for (const { name, control } of triggerForm.fields) {
+    if (!control.value || control.value === before[name]) control.value = after[name] ?? "";
+  }
+  if (triggerForm.trigger?.source === source) {
+    for (const { name, control } of triggerForm.fields) control.value ||= triggerForm.trigger.target?.inputs?.[name] ?? "";
+  }
+  triggerForm.source = source;
+  for (const button of $("trigger-sources").children) button.setAttribute("aria-pressed", String(button.dataset.source === source));
+  for (const part of $("trigger-form").querySelectorAll("[data-for]")) part.hidden = part.dataset.for !== source;
+  const values = $("trigger-values");
+  values.hidden = !triggerForm.textField;
+  values.replaceChildren(element("span", "", t("triggers.values")), ...triggerValues[source].map((value) => {
+    const button = element("button", "chip-toggle", t(`triggers.value.${value}`));
+    button.type = "button";
+    button.onclick = () => insertTriggerValue(value);
+    return button;
+  }));
+  syncTriggerRepeat();
+}
+
+function insertTriggerValue(value) {
+  const field = triggerForm.textField;
+  field.setRangeText(`{{.${value}}}`, field.selectionStart, field.selectionEnd, "end");
+  field.focus();
+}
+
+// syncTriggerRepeat leaves in sight only what the chosen repetition needs.
+function syncTriggerRepeat() {
+  const repeat = $("trigger-repeat").value;
+  const cron = $("trigger-cron");
+  // Moving to a cron starts from the schedule already chosen.
+  if (repeat === "cron" && !cron.value.trim()) cron.value = "0 9 * * *";
+  for (const [id, shown] of [
+    ["trigger-weekday", repeat === "weekly"], ["trigger-day", repeat === "monthly"],
+    ["trigger-time", repeat !== "hourly" && repeat !== "cron"], ["trigger-cron", repeat === "cron"],
+  ]) $(id).closest(".form-field").hidden = !shown;
+}
+
+// missingTriggerField is the first visible field that needs a value.
+function missingTriggerField() {
+  return [...$("trigger-form").querySelectorAll("input, select, textarea")]
+    .find((control) => control.required && !control.closest("[hidden]") && !control.value.trim());
+}
+
+function readTriggerForm() {
+  const value = (name) => $(`trigger-${name}`).value;
+  return {
+    source: triggerForm.source, workflow: triggerForm.workflow, project: value("project"),
+    repeat: value("repeat"), weekday: value("weekday"), day: value("day"), time: value("time"), cron: value("cron"),
+    timezone: value("timezone"), catchUp: value("catch-up"),
+    branch: value("branch"), repository: value("repository"), label: value("label"),
+    maxOpen: value("max-open"), maxPerDay: value("max-day"),
+    inputs: Object.fromEntries(triggerForm.fields.map(({ name, control }) => [name, control.value])),
+  };
+}
+
+async function submitTriggerForm(event) {
+  event.preventDefault();
+  $("trigger-error").textContent = "";
+  const missing = missingTriggerField();
+  if (missing) {
+    const field = missing.closest(".form-field");
+    const title = field.querySelector(".field-head > :first-child") ?? field.querySelector("span");
+    $("trigger-error").textContent = t("submit.field_required", { name: title.textContent });
+    missing.focus();
+    return;
+  }
+  const { workflow, trigger: previous } = triggerForm;
+  const trigger = GoWorkerLogic.buildTrigger(readTriggerForm(), previous);
+  const id = triggerForm.id ?? GoWorkerLogic.newTriggerID(currentConfig.triggers, workflow, trigger.source);
+  await publishTrigger(id, trigger, t("triggers.saved", { workflow, text: triggerText(id, trigger.source, trigger) }));
+}
+
+// The first press asks, the second one deletes.
+function removeTrigger() {
+  const button = $("trigger-remove");
+  if (!button.dataset.armed) {
+    button.dataset.armed = "true";
+    button.classList.add("action-danger");
+    button.textContent = t("triggers.remove_confirm");
+    return;
+  }
+  const { id, trigger } = triggerForm;
+  void publishTrigger(id, null, t("triggers.removed", { text: triggerText(id, trigger.source, trigger) }));
+}
+
+function disarmTriggerRemoval() {
+  const button = $("trigger-remove");
+  delete button.dataset.armed;
+  button.classList.remove("action-danger");
+  button.textContent = t("triggers.remove");
+}
+
+async function publishTrigger(id, trigger, message) {
+  const save = $("trigger-save");
+  const remove = $("trigger-remove");
+  const config = GoWorkerLogic.withTrigger(currentConfig, id, trigger);
+  save.disabled = remove.disabled = true;
+  save.textContent = t("triggers.saving");
+  await publishConfig(config, {
+    opener: save,
+    onPublished: async (response) => {
+      await adoptConfig(response, config);
+      $("trigger-dialog").close();
+      setWorkflowsFeedback(message, "green");
+    },
+    onError: async (error) => {
+      // The next attempt applies this change to the configuration that is there now.
+      if (error.payload?.code === "REVISION_CONFLICT") await loadWorkflows();
+      $("trigger-error").textContent = triggerErrorText(error);
+    },
+  });
+  save.disabled = remove.disabled = false;
+  save.textContent = t("triggers.save");
+}
+
+// The daemon says exactly what is wrong with a trigger. A cron is the common slip, so it has its own words.
+function triggerErrorText(error) {
+  const { code, message = "" } = error.payload ?? {};
+  if (code !== "CONFIG_INVALID" || !message) return errorText(error);
+  return /\bcron\b/.test(message) ? t("triggers.error.cron") : message;
+}
+
+function initTriggerForm() {
+  for (const button of $("trigger-sources").children) button.addEventListener("click", () => setTriggerSource(button.dataset.source));
+  $("trigger-repeat").addEventListener("change", syncTriggerRepeat);
+  $("trigger-form").addEventListener("submit", submitTriggerForm);
+  $("trigger-remove").addEventListener("click", removeTrigger);
+  $("trigger-remove").addEventListener("blur", disarmTriggerRemoval);
+  $("trigger-close").addEventListener("click", () => $("trigger-dialog").close());
+  $("trigger-cancel").addEventListener("click", () => $("trigger-dialog").close());
+  $("trigger-dialog").addEventListener("close", () => {
+    const { workflow, opener } = triggerForm;
+    triggerForm = null;
+    // Saving draws the cards again, so the button that opened the form may be gone.
+    const add = document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
+    (opener.isConnected ? opener : add)?.focus();
+  });
+}

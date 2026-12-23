@@ -98,30 +98,36 @@ func TestScheduleCatchUpOnceReportsOlderSlot(t *testing.T) {
 	}
 }
 
-func TestScheduleHasSlotWithin(t *testing.T) {
+func TestScheduleNext(t *testing.T) {
 	from := parseTestTime(t, "2026-12-21T12:00:00Z")
 	until := from.AddDate(5, 0, 0)
 	for _, tt := range []struct {
 		cron, zone string
-		want       bool
+		want       string
 	}{
-		{"* * * * *", "UTC", true},
-		{"0 0 29 2 *", "UTC", true},
-		{"0 0 31 2 *", "UTC", false},
-		{"0 0 31 4,6,9,11 *", "UTC", false},
-		{"0 0 31 2 1", "UTC", true},
-		{"30 2 14 3 *", "America/New_York", true},
+		{"* * * * *", "UTC", "2026-12-21T12:01:00Z"},
+		{"0 12 * * *", "UTC", "2026-12-22T12:00:00Z"},
+		{"0 9 * * 1-5", "America/Montevideo", "2026-12-22T12:00:00Z"},
+		{"0 0 29 2 *", "UTC", "2028-02-29T00:00:00Z"},
+		{"0 0 31 2 *", "UTC", ""},
+		{"0 0 31 4,6,9,11 *", "UTC", ""},
+		{"0 0 31 2 1", "UTC", "2027-02-01T00:00:00Z"},
+		{"30 2 14 3 *", "America/New_York", "2028-03-14T06:30:00Z"},
 	} {
 		s, err := ParseSchedule(tt.cron, tt.zone, Skip)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := s.HasSlotWithin(from, until); got != tt.want {
-			t.Errorf("HasSlotWithin(%q) = %t, want %t", tt.cron, got, tt.want)
+		got := ""
+		if next := s.Next(from, until); !next.IsZero() {
+			got = next.UTC().Format(time.RFC3339)
+		}
+		if got != tt.want {
+			t.Errorf("Next(%q) = %q, want %q", tt.cron, got, tt.want)
 		}
 	}
 	s, _ := ParseSchedule("0 9 * * *", "UTC", Skip)
-	if s.HasSlotWithin(from, from.Add(time.Hour)) {
+	if !s.Next(from, from.Add(time.Hour)).IsZero() {
 		t.Error("found a 09:00 slot within one hour after 12:00")
 	}
 }

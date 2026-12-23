@@ -11,16 +11,16 @@ import (
 // triggerView is what the Flows tab shows about a configured trigger: where
 // its tasks come from, whether it is paused, and what it did last.
 type triggerView struct {
-	ID         string         `json:"id"`
-	Source     string         `json:"source"`
-	Project    string         `json:"project"`
-	Workflow   string         `json:"workflow"`
-	Paused     bool           `json:"paused"`
-	Deferred   string         `json:"deferred,omitempty"`
-	NextPollAt *time.Time     `json:"next_poll_at,omitempty"`
-	LastError  string         `json:"last_error,omitempty"`
-	Failures   int            `json:"failures"`
-	Events     []client.Event `json:"events"`
+	ID        string         `json:"id"`
+	Source    string         `json:"source"`
+	Project   string         `json:"project"`
+	Workflow  string         `json:"workflow"`
+	Paused    bool           `json:"paused"`
+	Deferred  string         `json:"deferred,omitempty"`
+	NextAt    *time.Time     `json:"next_at,omitempty"`
+	LastError string         `json:"last_error,omitempty"`
+	Failures  int            `json:"failures"`
+	Events    []client.Event `json:"events"`
 }
 
 func viewTriggers(list []client.Trigger) []triggerView {
@@ -32,7 +32,7 @@ func viewTriggers(list []client.Trigger) []triggerView {
 		}
 		views = append(views, triggerView{
 			ID: trigger.ID, Source: trigger.Source, Project: trigger.Project, Workflow: trigger.Workflow,
-			Paused: trigger.Paused, Deferred: trigger.Deferred, NextPollAt: trigger.NextPollAt,
+			Paused: trigger.Paused, Deferred: trigger.Deferred, NextAt: trigger.NextAt,
 			LastError: trigger.LastError, Failures: trigger.Failures, Events: events,
 		})
 	}

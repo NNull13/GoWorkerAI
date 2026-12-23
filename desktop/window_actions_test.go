@@ -289,3 +289,37 @@ assert.equal(tab.$("work-overview").hidden, false);
 assert.equal(tab.run('taskTrail.length'), 0);
 `, "app/views/board.js")
 }
+
+func TestTriggerForm(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const win = makeWindow();
+const {context, $} = win;
+const run = (code) => vm.runInContext(code, context);
+context.CSS = {escape: String};
+vm.runInContext('let currentConfig = null;', context);
+load(context, process.argv[1]);
+const text = (name, required) => ({name, schema: {type: "string", required}, control: {tagName: "TEXTAREA", value: ""}});
+context.form = {fields: [text("issue", true), text("summary", false)], source: "schedule", textField: null};
+$("trigger-sources").children = [];
+$("trigger-form").querySelectorAll = () => [];
+run('triggerForm = form; syncTriggerRepeat = () => {}; element = () => ({});');
+const values = () => context.form.fields.map(({control}) => control.value);
+
+run('setTriggerSource("git")');
+assert.deepEqual(values(), ["triggers.default.git", "{{.title}}"], "commits propose a text");
+run('setTriggerSource("github")');
+assert.deepEqual(values(), ["triggers.default.github", "{{.title}}"], "a proposed text follows the source");
+context.form.fields[0].control.value = "Mine";
+run('setTriggerSource("git")');
+assert.deepEqual(values(), ["Mine", "{{.title}}"], "what the person wrote stays");
+run('setTriggerSource("schedule")');
+assert.deepEqual(values(), ["Mine", ""], "a schedule proposes nothing");
+
+context.errorText = () => "general";
+const errorFor = (payload) => { context.payload = payload; return run('triggerErrorText({payload})'); };
+assert.equal(errorFor({code: "CONFIG_INVALID", message: "cron requires five fields"}), "triggers.error.cron");
+assert.equal(errorFor({code: "CONFIG_INVALID", message: "branch must name a local branch"}), "branch must name a local branch");
+assert.equal(errorFor({code: "REVISION_CONFLICT", message: "x"}), "general");
+`, "app/views/trigger_form.js")
+}

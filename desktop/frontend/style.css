@@ -613,8 +613,8 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
 .advanced-row:not(:has(> :not([hidden]))) { display: none; }
 .field-hint { font-size: 12px; line-height: 1.45; }
 /* With one project there is nothing to choose. */
-#new-task-dialog .form-field:has(> :is(#submit-project, #ask-project) > option:only-child) { display: none; }
-#submit-more:not(:empty) { margin-bottom: 12px; }
+.form-dialog .form-field:has(> :is(#submit-project, #ask-project, #trigger-project) > option:only-child) { display: none; }
+:is(#submit-more, #trigger-more):not(:empty) { margin-bottom: 12px; }
 .onboarding-member select, .form-field :is(input, select, textarea) {
   min-width: 0;
   background: var(--inset);
@@ -700,10 +700,16 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .summary-card dl > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 14px; }
 .summary-card dt { color: var(--muted); }
 .summary-card dd { margin: 0; max-width: 78ch; overflow-wrap: anywhere; white-space: pre-wrap; }
-#new-task-dialog { max-width: 640px; width: calc(100% - 2rem); padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-#new-task-dialog > * + *, #submit-form > * + * { margin-top: 16px; }
-#new-task-dialog .submit-actions { flex-direction: row-reverse; }
-#new-task-dialog::backdrop { background: rgba(0, 0, 0, .75); }
+.form-dialog { max-width: 640px; width: calc(100% - 2rem); padding: 20px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.form-dialog > * + *, :is(#submit-form, #trigger-form) > * + * { margin-top: 16px; }
+.form-dialog .submit-actions { flex-direction: row-reverse; }
+.form-dialog::backdrop { background: rgba(0, 0, 0, .75); }
+#trigger-advanced > .submit-fields:not(:empty) + .submit-fields { margin-top: 12px; }
+#trigger-error:empty { display: none; }
+.trigger-values { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+#trigger-form > .trigger-values { margin-top: 8px; }
+.trigger-actions { display: flex; gap: 10px; justify-content: flex-end; }
+#trigger-remove { margin-right: auto; }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; }
 
 .step-progress { display: flex; flex-wrap: wrap; gap: 1rem; list-style: none; padding: 0; }
@@ -794,14 +800,16 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .mini-step-approval { color: var(--amber); background: #2a2217; border-color: #5c4b32; }
 .mini-step-arrow { color: var(--muted); font-size: 12px; }
 .workflow-starts { margin-top: 2px; }
-.workflow-starts-heading { margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.workflow-starts-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.workflow-starts-heading h4 { color: var(--muted); font-size: 12px; font-weight: 600; }
+.workflow-starts-heading .action-button { padding: 2px 8px; font-size: 12px; }
 .workflow-starts-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
-.workflow-start { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; }
+.workflow-start { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 10px; font-size: 12.5px; }
 .workflow-start-name { display: inline-flex; gap: 6px; align-items: baseline; color: var(--text); }
-.workflow-start-state { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.workflow-start-state { grid-column: 1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .workflow-start.is-paused .workflow-start-state { color: var(--amber); }
 .workflow-start.has-error .workflow-start-state { color: var(--red); }
-.workflow-start-actions { display: inline-flex; gap: 6px; margin-left: auto; }
+.workflow-start-actions { grid-area: 1 / 2 / span 2; display: inline-flex; gap: 6px; }
 .workflow-start-actions .action-button { padding: 2px 8px; font-size: 12px; }
 .task-origin { display: inline-flex; gap: 5px; align-items: baseline; color: var(--muted); font-size: 12px; }
 .task-origin-glyph { font-size: 12px; }

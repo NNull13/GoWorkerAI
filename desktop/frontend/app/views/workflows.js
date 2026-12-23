@@ -1341,15 +1341,42 @@ function handleWorkflowSaveError(error, workflowName) {
   topErr.textContent = errorText(error);
 }
 
-async function finishWorkflowSave(response, fallbackConfig, workflowName, isNew) {
+// adoptConfig takes the configuration that was just published and draws the cards again.
+async function adoptConfig(response, fallbackConfig) {
   currentConfigRevision = response?.revision ?? currentConfigRevision;
   currentConfig = response?.config !== undefined ? response.config : fallbackConfig;
   workflowsConfigLoaded = true;
   homeConfigChecked = true;
+  await loadWorkflows();
+}
+
+// publishConfig publishes a configuration. A change of permissions first asks the person.
+async function publishConfig(config, { opener, onPublished, onError }) {
+  const expected = currentConfigRevision || "none";
+  try {
+    await onPublished(await request("./config", post(JSON.stringify({ expected, config, confirm: false }))));
+  } catch (error) {
+    if (error instanceof RequestError && error.payload?.code === "AUTHORITY_CONFIRMATION") {
+      openWorkflowAuthorityModal({
+        expected,
+        config,
+        changes: error.payload?.changes,
+        stops: error.payload?.stops,
+        opener,
+        onConfirmed: onPublished,
+        onError,
+      });
+    } else {
+      onError(error);
+    }
+  }
+}
+
+async function finishWorkflowSave(response, fallbackConfig, workflowName, isNew) {
   if (workflowEditorState) {
     workflowEditorState.savedWorkflowName = workflowName;
   }
-  await loadWorkflows();
+  await adoptConfig(response, fallbackConfig);
   try {
     renderSnapshot(await loadSnapshot());
   } catch {
@@ -1393,35 +1420,16 @@ async function submitWorkflowDrawer(event) {
     return;
   }
 
-  const expected = currentConfigRevision || "none";
   const publishBtn = $("workflow-drawer-publish");
   publishBtn.disabled = true;
   publishBtn.textContent = t("workflows.drawer.publishing");
-  try {
-    const response = await request("./config", post(JSON.stringify({
-      expected,
-      config: nextConfig,
-      confirm: false,
-    })));
-    await finishWorkflowSave(response, nextConfig, workflowName, isNew);
-  } catch (error) {
-    if (error instanceof RequestError && error.payload?.code === "AUTHORITY_CONFIRMATION") {
-      openWorkflowAuthorityModal({
-        expected,
-        config: nextConfig,
-        changes: error.payload?.changes,
-        stops: error.payload?.stops,
-        opener: $("workflow-drawer-publish"),
-        onConfirmed: (resp) => finishWorkflowSave(resp, nextConfig, workflowName, isNew),
-        onError: (err) => handleWorkflowSaveError(err, workflowName),
-      });
-    } else {
-      handleWorkflowSaveError(error, workflowName);
-    }
-  } finally {
-    publishBtn.disabled = false;
-    publishBtn.textContent = t("workflows.drawer.publish");
-  }
+  await publishConfig(nextConfig, {
+    opener: publishBtn,
+    onPublished: (response) => finishWorkflowSave(response, nextConfig, workflowName, isNew),
+    onError: (error) => handleWorkflowSaveError(error, workflowName),
+  });
+  publishBtn.disabled = false;
+  publishBtn.textContent = t("workflows.drawer.publish");
 }
 
 function openWorkflowAuthorityModal(pending) {

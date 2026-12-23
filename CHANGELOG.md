@@ -11,6 +11,7 @@ User-visible changes on `develop`.
 - Providers have colours in the Cockpit: green works, amber needs you to sign in, red is out of quota or not installed.
 - **Work** is only the board now; the list is gone. A card opens its task over the whole width, and **Back** or Escape returns to where you were: the board, the Cockpit, the team or the task before. The finished tasks fold into a strip at the right, and older ones load at its end.
 - **New task** proposes the workflow of the newest task instead of the first by name.
+- **Flows** says when each workflow starts and lets you choose it: every day, on weekdays, every week or month, every hour or with a cron; when a branch gets commits; or when a GitHub issue gets a label. Before, only the configuration file could. A schedule also shows its next time, which `goworker triggers list` gives as `next_at`.
 - A trigger with `source: git` starts a workflow when a branch of the project gets commits. Commits that arrive together start one task, and the work that triggers deliver there does not start more.
 - A change that the policy approves by itself no longer shows up for a moment as an approval that waits for a person, in the inbox, the window, its notices and `goworker wait --until attention`. `goworker eval` also counted it as a question to a person.
 - `goworker init --template starter` writes the team that the window proposes: a coordinator, an implementer and a reviewer, on the agent CLIs it finds. Until now the terminal offered only a simulated agent or the large team.

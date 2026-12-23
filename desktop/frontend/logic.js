@@ -273,6 +273,67 @@
       .sort((a, b) => String(a.id).localeCompare(String(b.id)));
   }
 
+  // readCron reads a cron as one of the choices of the trigger form; "cron" is any other.
+  function readCron(cron) {
+    const choice = { repeat: "cron", time: "09:00", weekday: "1", day: "1", cron: cron ?? "" };
+    const [minute, hour, day, month, weekday, ...rest] = choice.cron.trim().split(/\s+/);
+    if (weekday === undefined || rest.length || month !== "*") return choice;
+    if (minute === "0" && [hour, day, weekday].every((field) => field === "*")) return { ...choice, repeat: "hourly" };
+    const within = (field, low, high) => /^\d{1,2}$/.test(field) && Number(field) >= low && Number(field) <= high;
+    if (!within(minute, 0, 59) || !within(hour, 0, 23)) return choice;
+    const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
+    if (day === "*" && weekday === "*") return { ...choice, repeat: "daily", time };
+    if (day === "*" && weekday === "1-5") return { ...choice, repeat: "weekdays", time };
+    if (day === "*" && within(weekday, 0, 7)) return { ...choice, repeat: "weekly", time, weekday: String(Number(weekday) % 7) };
+    if (weekday === "*" && within(day, 1, 31)) return { ...choice, repeat: "monthly", time, day: String(Number(day)) };
+    return choice;
+  }
+
+  // writeCron is the cron of a choice of the trigger form.
+  function writeCron({ repeat, time, weekday, day, cron }) {
+    if (repeat === "cron") return cron.trim().split(/\s+/).join(" ");
+    if (repeat === "hourly") return "0 * * * *";
+    const [hour, minute] = time.split(":").map(Number);
+    const days = { daily: "* * *", weekdays: "* * 1-5", weekly: `* * ${weekday}`, monthly: `${day} * *` };
+    return `${minute} ${hour} ${days[repeat]}`;
+  }
+
+  // newTriggerID names a trigger after its workflow and what starts it.
+  function newTriggerID(taken, workflow, source) {
+    const suffix = { schedule: "schedule", git: "commits", github: "issues" }[source] ?? source;
+    const base = `${workflow.slice(0, 48)}-${suffix}`;
+    for (let n = 1; ; n++) {
+      const id = n === 1 ? base : `${base}-${n}`;
+      if (!Object.hasOwn(taken ?? {}, id)) return id;
+    }
+  }
+
+  // buildTrigger turns the trigger form into its configuration. It keeps the limits that the form does not show.
+  function buildTrigger(form, previous) {
+    const limits = { ...previous?.limits };
+    for (const [name, value] of [["max_open", form.maxOpen], ["max_per_day", form.maxPerDay]]) {
+      if (Number(value) > 0) limits[name] = Number(value);
+      else delete limits[name];
+    }
+    const own = {
+      schedule: () => ({ cron: writeCron(form), timezone: form.timezone, catch_up: form.catchUp }),
+      git: () => ({ branch: form.branch.trim() }),
+      github: () => ({ repository: form.repository.trim(), label: form.label.trim() }),
+    }[form.source]();
+    const inputs = Object.fromEntries(Object.entries(form.inputs).filter(([, text]) => text.trim()));
+    return { source: form.source, project: form.project, ...own, target: { workflow: form.workflow, inputs }, limits };
+  }
+
+  // withTrigger is the configuration with a trigger added or changed, or removed when it is null.
+  function withTrigger(config, id, trigger) {
+    const next = deepClone(config);
+    next.triggers = { ...next.triggers };
+    if (trigger) next.triggers[id] = trigger;
+    else delete next.triggers[id];
+    if (!Object.keys(next.triggers).length) delete next.triggers;
+    return next;
+  }
+
   // triggerLastEvent is a trigger's newest audit event, if any.
   function triggerLastEvent(trigger) {
     let latest = null;
@@ -1794,6 +1855,8 @@
         items.push({ key: "authority.change.profile", params: { id: parts[1] } });
       } else if (parts.length === 3 && parts[0] === "workflow" && parts[1] && parts[2]) {
         items.push({ key: "authority.change.workflow", params: { workflow: parts[1], project: parts[2] } });
+      } else if (parts.length === 2 && parts[0] === "trigger" && parts[1]) {
+        items.push({ key: "authority.change.trigger", params: { id: parts[1] } });
       } else if (raw === "dispatch/max_slots") {
         items.push({ key: "authority.change.max_slots", params: {} });
       } else if (parts.length === 3 && parts[0] === "dispatch" && parts[1] === "project" && parts[2]) {
@@ -2886,6 +2949,11 @@
     missionTasks,
     taskOrigin,
     workflowTriggers,
+    readCron,
+    writeCron,
+    newTriggerID,
+    buildTrigger,
+    withTrigger,
     triggerLastEvent,
     reportFacts,
     reportCut,

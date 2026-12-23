@@ -159,16 +159,17 @@ func (s *Schedule) matchesDate(dayOfMonth int, month time.Month, weekday time.We
 	return matchesDay && s.month.matches(int(month))
 }
 
-// HasSlotWithin reports whether a slot falls strictly after the after time and
-// no later than until. It walks calendar days, so it stays fast over years, and
-// ignores local times that a daylight-saving gap skips.
-func (s *Schedule) HasSlotWithin(after, until time.Time) bool {
+// Next returns the first slot strictly after the after time and no later than
+// until, or the zero time. It walks calendar days, so it stays fast over years.
+// It ignores local times that a daylight-saving gap skips, and counts a
+// repeated one once.
+func (s *Schedule) Next(after, until time.Time) time.Time {
 	start := after.In(s.location)
 	for i := 0; ; i++ {
 		// Noon UTC names each calendar date without daylight-saving effects.
 		date := time.Date(start.Year(), start.Month(), start.Day()+i, 12, 0, 0, 0, time.UTC)
 		if time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, s.location).After(until) {
-			return false
+			return time.Time{}
 		}
 		if !s.matchesDate(date.Day(), date.Month(), date.Weekday()) {
 			continue
@@ -180,7 +181,7 @@ func (s *Schedule) HasSlotWithin(after, until time.Time) bool {
 				}
 				slot := time.Date(date.Year(), date.Month(), date.Day(), hour, minute, 0, 0, s.location)
 				if slot.Hour() == hour && slot.Minute() == minute && slot.After(after) && !slot.After(until) {
-					return true
+					return slot
 				}
 			}
 		}

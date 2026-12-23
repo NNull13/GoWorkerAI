@@ -97,6 +97,25 @@ func TestScheduleSlotSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestTriggersReportTheNextTimeOfASchedule(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 30, 0, time.UTC)
+	for _, tt := range []struct {
+		name, config string
+		want         time.Time
+	}{
+		{"schedule", strings.Replace(minuteTrigger, "* * * * *", "0 9 * * *", 1), time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)},
+		{"by hand", manualTrigger, time.Time{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTriggerHub(t, openTestStore(t), &now, tt.config)
+			list, err := h.Triggers(t.Context())
+			if err != nil || len(list) != 1 || !list[0].NextAt.Equal(tt.want) {
+				t.Fatalf("triggers = %+v, %v, want next at %s", list, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestTriggerPauseAndCatchUpOnce(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)

@@ -9,14 +9,16 @@ import (
 
 // Trigger reports a configured source, its runtime state and up to 20 audit events.
 type Trigger struct {
-	ID           string     `json:"id"`
-	Source       string     `json:"source"`
-	Project      string     `json:"project"`
-	Workflow     string     `json:"workflow"`
-	Paused       bool       `json:"paused"`
-	Cursor       string     `json:"cursor,omitempty"`
-	Pending      string     `json:"pending,omitempty"`
-	Deferred     string     `json:"deferred,omitempty"`
+	ID       string `json:"id"`
+	Source   string `json:"source"`
+	Project  string `json:"project"`
+	Workflow string `json:"workflow"`
+	Paused   bool   `json:"paused"`
+	Cursor   string `json:"cursor,omitempty"`
+	Pending  string `json:"pending,omitempty"`
+	Deferred string `json:"deferred,omitempty"`
+	// NextAt is the next time of a schedule.
+	NextAt       *time.Time `json:"next_at,omitempty"`
 	NextPollAt   *time.Time `json:"next_poll_at,omitempty"`
 	LastPolledAt *time.Time `json:"last_polled_at,omitempty"`
 	LastError    string     `json:"last_error,omitempty"`

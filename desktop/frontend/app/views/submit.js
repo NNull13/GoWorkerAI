@@ -14,6 +14,22 @@ let submitMode = "ask";
 let askTarget = null;
 let askKey = "";
 
+// inputField builds the control that a workflow input needs, and the empty label that holds it.
+function inputField(name, schema) {
+  const choices = schema.enum ?? (schema.type === "boolean" ? ["true", "false"] : []);
+  const control = element(choices.length ? "select" : schema.type === "string" ? "textarea" : "input");
+  if (choices.length) {
+    control.append(option("", schema.required ? t("submit.choose") : t("submit.unset")), ...choices.map((value) => option(value)));
+  } else if (schema.type === "integer") {
+    control.inputMode = "numeric";
+  } else {
+    control.rows = GoWorkerLogic.isLongInput(schema) ? 5 : 1;
+  }
+  control.required = schema.required;
+  control.dataset.input = name;
+  return { control, field: element("label", schema.type === "string" && !choices.length ? "form-field is-wide" : "form-field") };
+}
+
 function renderSubmitForm(snapshot) {
   const workflows = snapshot.workflows ?? {};
   const key = JSON.stringify(workflows);
@@ -54,22 +70,10 @@ function renderSubmitForm(snapshot) {
     const needed = entries.filter(([, schema]) => schema.required);
     const shownFirst = new Set((needed.length ? needed : entries.slice(0, 1)).map(([name]) => name));
     fields = entries.map(([name, schema]) => {
-      const choices = schema.enum ?? (schema.type === "boolean" ? ["true", "false"] : []);
-      const control = element(choices.length ? "select" : schema.type === "string" ? "textarea" : "input");
-      if (choices.length) {
-        control.append(option("", schema.required ? t("submit.choose") : t("submit.unset")),
-          ...choices.map((value) => option(value)));
-      } else if (schema.type === "integer") {
-        control.inputMode = "numeric";
-      } else {
-        control.rows = GoWorkerLogic.isLongInput(schema) ? 5 : 1;
-      }
-      control.required = schema.required;
-      control.dataset.input = name;
+      const { control, field: fieldLabel } = inputField(name, schema);
       const shown = inputLabelText(name);
       const labelText = element("span", "", schema.required ? shown : t("submit.field_optional", { name: shown }));
-      const fieldLabel = element("label", schema.type === "string" && !choices.length ? "form-field is-wide" : "form-field");
-      const picker = name === "board_id" && !choices.length ? referencePicker(control, shown) : null;
+      const picker = name === "board_id" && control.tagName !== "SELECT" ? referencePicker(control, shown) : null;
       fieldLabel.append(labelText, ...(picker ? [picker.select] : []), control);
       if (has(`input.hint.${name}`)) {
         const help = element("small", "", t(`input.hint.${name}`));

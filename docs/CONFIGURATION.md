@@ -58,7 +58,7 @@ The rest of this page is the reference.
 
 ### Triggers
 
-Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+The window writes schedules, commits and GitHub labels for you: **Flows**, **When it starts**, **+ Add**. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
 
 ```yaml
 triggers:

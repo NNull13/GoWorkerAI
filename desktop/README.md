@@ -45,7 +45,7 @@ With no configuration published, the window asks for two things:
 - **Cockpit** lists what needs you, with the reason and the buttons that resolve it. Below are the figures of the team, the agents at work, a timeline, the **Automatic decisions** with their facts, and the providers: green works, amber needs you to sign in, red cannot work now.
 - **Work** is a board of the tasks; the finished ones stay folded until you open them. A card opens its task, and **Back** returns to where you were. A task shows its live transcript, steps, diff, checks and report. At an approval you can **Approve**, **Request changes** or **Reject** (keys A, C and R); each asks for confirmation. A finished task offers **Deliver to BRANCH** and **Copy checkout command**.
 - **Team** shows what each member does now, and edits its provider, access, model, tools and instructions.
-- **Flows** edits the workflows and publishes them, and shows, pauses or runs their triggers. **View YAML** shows the result.
+- **Flows** edits the workflows and publishes them. **When it starts** adds and changes what starts each one by itself: a schedule, the commits of a branch or a labelled GitHub issue. **View YAML** shows the result.
 
 **New task** sends work: with a coordinator, write a goal in **Ask the team**, or choose a workflow with **Pick a flow**. **Pause all** in the header stops new work. The gear opens the settings: language, notifications, autonomy, connection.
 

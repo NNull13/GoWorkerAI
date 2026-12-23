@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
@@ -12,10 +13,14 @@ func (s *server) handleTriggers(w http.ResponseWriter, r *http.Request) {
 	items, err := s.hub.Triggers(r.Context())
 	respond(w, client.TriggerList{Triggers: wireList(items, func(item hub.TriggerStatus) client.Trigger {
 		state := item.State
+		var next *time.Time
+		if !item.NextAt.IsZero() {
+			next = new(item.NextAt.UTC())
+		}
 		return client.Trigger{
 			ID: state.ID, Source: item.Source, Project: item.Project, Workflow: item.Workflow,
 			Paused: state.Paused, Cursor: state.Cursor, Pending: state.Pending, Deferred: state.Deferred, Failures: state.Failures,
-			NextPollAt: state.NextPollAt, LastPolledAt: state.LastPolledAt, LastError: state.LastError,
+			NextAt: next, NextPollAt: state.NextPollAt, LastPolledAt: state.LastPolledAt, LastError: state.LastError,
 			Events: wireList(item.Events, func(event tasks.Event) client.Event { return wireEvent(event, nil) }),
 		}
 	})}, err)

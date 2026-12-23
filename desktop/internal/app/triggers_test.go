@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -20,7 +21,7 @@ func triggerDaemon(t *testing.T) (*ClientBackend, *recorder) {
 	mux.HandleFunc("GET /triggers", func(w http.ResponseWriter, r *http.Request) {
 		rec.add(r, "")
 		reply(w, http.StatusOK, client.TriggerList{Triggers: []client.Trigger{
-			{ID: "nightly", Source: "schedule", Project: "repo", Workflow: "fix", Failures: 1, LastError: "boom",
+			{ID: "nightly", Source: "schedule", Project: "repo", Workflow: "fix", Failures: 1, LastError: "boom", NextAt: new(time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)),
 				Events: []client.Event{{Seq: 4, Kind: "trigger_admitted"}}},
 			{ID: "deploy", Source: "fire", Project: "repo", Workflow: "ship", Paused: true},
 		}})
@@ -58,6 +59,9 @@ func TestTriggersBackend(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].ID != "nightly" || list[0].LastError != "boom" || list[0].Failures != 1 || len(list[0].Events) != 1 {
 		t.Fatalf("triggers = %+v", list)
+	}
+	if list[0].NextAt == nil || list[0].NextAt.Hour() != 9 {
+		t.Fatalf("the next time of the schedule is lost: %+v", list[0])
 	}
 	if list[1].Events == nil || !list[1].Paused {
 		t.Fatalf("a trigger without events must list an empty array: %+v", list[1])

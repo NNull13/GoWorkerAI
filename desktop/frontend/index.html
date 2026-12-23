@@ -22,6 +22,7 @@
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
+    <script defer src="./app/views/trigger_form.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/views/notifications.js"></script>
     <script defer src="./app/main.js"></script>
@@ -663,7 +664,92 @@
             </div>
           </dialog>
         </section>
-        <dialog id="new-task-dialog">
+        <dialog id="trigger-dialog" class="form-dialog" aria-labelledby="trigger-title">
+          <div class="dialog-heading"><h2 id="trigger-title"></h2><button type="button" id="trigger-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="trigger-form" novalidate>
+            <div id="trigger-sources" class="segmented" role="group" data-i18n-aria-label="triggers.source">
+              <button type="button" data-source="schedule" data-i18n="triggers.source.schedule">On a schedule</button>
+              <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>
+              <button type="button" data-source="github" data-i18n="triggers.source.github">GitHub issue</button>
+            </div>
+            <div class="submit-fields" data-for="schedule">
+              <label class="form-field"><span data-i18n="triggers.field.repeat">Repeat</span>
+                <select id="trigger-repeat">
+                  <option value="daily" data-i18n="triggers.repeat.daily">Every day</option>
+                  <option value="weekdays" data-i18n="triggers.repeat.weekdays">Monday to Friday</option>
+                  <option value="weekly" data-i18n="triggers.repeat.weekly">Every week</option>
+                  <option value="monthly" data-i18n="triggers.repeat.monthly">Every month</option>
+                  <option value="hourly" data-i18n="triggers.repeat.hourly">Every hour</option>
+                  <option value="cron" data-i18n="triggers.repeat.cron">Other (cron)</option>
+                </select>
+              </label>
+              <label class="form-field"><span data-i18n="triggers.field.weekday">Day</span><select id="trigger-weekday"></select></label>
+              <label class="form-field"><span data-i18n="triggers.field.day">Day of the month</span><select id="trigger-day"></select></label>
+              <label class="form-field"><span data-i18n="triggers.field.time">Time</span><input id="trigger-time" type="time" required></label>
+              <div class="form-field">
+                <label for="trigger-cron"><span data-i18n="triggers.field.cron">Cron</span></label>
+                <input id="trigger-cron" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.cron_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.cron_hint">Five values: minute, hour, day of the month, month and weekday (0 is Sunday). Example: */30 9-18 * * 1-5 is every half hour from 9:00 to 18:30, Monday to Friday.</small>
+              </div>
+            </div>
+            <div class="submit-fields" data-for="git">
+              <div class="form-field">
+                <label for="trigger-branch"><span data-i18n="triggers.field.branch">Branch</span></label>
+                <input id="trigger-branch" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.branch_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.branch_hint">A branch of the project on this computer. Commits that arrive together start one task. What others push counts once you pull it.</small>
+              </div>
+            </div>
+            <div class="submit-fields" data-for="github">
+              <div class="form-field">
+                <label for="trigger-repository"><span data-i18n="triggers.field.repository">Repository</span></label>
+                <input id="trigger-repository" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.repository_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.repository_hint">Written as owner/name. It is read with the gh command, so sign in once with gh auth login.</small>
+              </div>
+              <div class="form-field">
+                <label for="trigger-label"><span data-i18n="triggers.field.label">Label</span></label>
+                <input id="trigger-label" maxlength="100" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.label_placeholder" required>
+                <small class="field-hint" data-i18n="triggers.field.label_hint">Putting this label on an open issue starts one task. Only people who can write to the repository count.</small>
+              </div>
+            </div>
+            <label class="form-field"><span data-i18n="submit.project">Project</span><select id="trigger-project"></select></label>
+            <div id="trigger-inputs" class="submit-fields"></div>
+            <div id="trigger-values" class="trigger-values"></div>
+            <details id="trigger-advanced" class="drawer-advanced">
+              <summary data-i18n="new.advanced">Advanced options</summary>
+              <div id="trigger-more" class="submit-fields"></div>
+              <div class="submit-fields">
+                <div class="form-field">
+                  <label for="trigger-max-open"><span data-i18n="triggers.field.max_open">Tasks at once</span></label>
+                  <input id="trigger-max-open" type="number" min="0" step="1" inputmode="numeric" data-i18n-placeholder="triggers.no_limit">
+                  <small class="field-hint" data-i18n="triggers.field.max_open_hint">With 1, the next task waits until the last one ends, and until you decide on it. Empty means no limit.</small>
+                </div>
+                <div class="form-field">
+                  <label for="trigger-max-day"><span data-i18n="triggers.field.max_day">Tasks per day</span></label>
+                  <input id="trigger-max-day" type="number" min="0" step="1" inputmode="numeric" data-i18n-placeholder="triggers.no_limit">
+                  <small class="field-hint" data-i18n="triggers.field.max_day_hint">The most tasks it starts in 24 hours, to bound what it spends. Empty means no limit.</small>
+                </div>
+              </div>
+              <div class="submit-fields" data-for="schedule">
+                <label class="form-field"><span data-i18n="triggers.field.timezone">Time zone</span><select id="trigger-timezone"></select></label>
+                <div class="form-field">
+                  <label for="trigger-catch-up"><span data-i18n="triggers.field.catch_up">If it was off at that time</span></label>
+                  <select id="trigger-catch-up">
+                    <option value="once" data-i18n="triggers.catch_up.once">Run once when it returns</option>
+                    <option value="skip" data-i18n="triggers.catch_up.skip">Wait for the next time</option>
+                    <option value="all" data-i18n="triggers.catch_up.all">Run every missed time</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+            <p id="trigger-error" class="field-error" role="alert"></p>
+            <div class="trigger-actions">
+              <button type="button" id="trigger-remove" class="action-button" data-i18n="triggers.remove">Delete</button>
+              <button type="button" id="trigger-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
+              <button type="submit" id="trigger-save" class="action-button action-primary" data-i18n="triggers.save">Save</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog id="new-task-dialog" class="form-dialog">
           <div class="dialog-heading"><h2 data-i18n="new.title">New task</h2><button type="button" id="dialog-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
           <p class="empty" id="submit-empty" data-i18n="submit.empty" hidden>Publish a configuration to submit work.</p>
           <div id="submit-modes" class="segmented submit-modes" role="group" data-i18n-aria-label="new.mode_group" hidden>

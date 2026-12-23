@@ -1,8 +1,7 @@
 "use strict";
 
-// Triggers in the Flows tab: each workflow card says how its tasks start. The
-// app only reads triggers and can pause, resume, or run a fire trigger; they
-// are defined in the configuration.
+// Triggers in the Flows tab: each workflow card says how its tasks start, and
+// adds, changes, pauses and runs its triggers.
 
 let currentTriggers = null;
 let triggersRequest = null;
@@ -35,13 +34,27 @@ function taskOriginNode(task) {
   return node;
 }
 
+const weekdayName = (day) => dateFormatter({ weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2026, 1, 1 + Number(day))));
+
+// triggerText says in plain words what starts a trigger.
+function triggerText(id, source, config) {
+  if (source === "git") return t("triggers.when.git", { branch: config?.branch ?? id });
+  if (source === "github") return t("triggers.when.github", { label: config?.label ?? id, repository: config?.repository ?? "GitHub" });
+  if (source !== "schedule" || !config) return t(source === "fire" ? "triggers.when.fire" : "triggers.when.schedule", { id });
+  const choice = GoWorkerLogic.readCron(config.cron);
+  const text = t(`triggers.when.${choice.repeat}`, { ...choice, weekday: weekdayName(choice.weekday) });
+  return config.timezone === localTimezone() || choice.repeat === "hourly" ? text : `${text} (${config.timezone})`;
+}
+
+function localTimezone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
 function triggerStateText(trigger) {
   if (trigger.paused) return t("triggers.state.paused");
   if (trigger.last_error) return t("triggers.state.error", { error: trigger.last_error });
-  if (trigger.deferred) return t("triggers.state.deferred", { limit: trigger.deferred });
-  if (trigger.next_poll_at) {
-    return t("triggers.state.next", { time: formatDate(trigger.next_poll_at) });
-  }
+  if (trigger.deferred) return t(`triggers.state.${trigger.deferred}`);
+  if (trigger.next_at) return t("triggers.state.next_at", { time: formatDate(trigger.next_at) });
   const last = GoWorkerLogic.triggerLastEvent(trigger);
   if (last?.at && has(`triggers.event.${last.kind}`)) {
     return t("triggers.state.last", { event: t(`triggers.event.${last.kind}`), time: formatDate(last.at) });
@@ -74,31 +87,45 @@ async function triggerAction(trigger, action, button) {
 function workflowTriggersNode(workflow) {
   const section = element("section", "workflow-starts");
   section.dataset.workflow = workflow;
-  section.append(element("h4", "workflow-starts-heading", t("triggers.heading")));
+  const add = element("button", "action-button", t("triggers.add"));
+  add.type = "button";
+  add.setAttribute("aria-label", t("triggers.add_named", { workflow }));
+  add.onclick = () => openTriggerDialog(workflow, null, add);
+  const heading = element("div", "workflow-starts-heading");
+  heading.append(element("h4", "", t("triggers.heading")), add);
+  section.append(heading);
   const list = element("ul", "workflow-starts-list");
   const manual = element("li", "workflow-start");
   manual.append(element("span", "workflow-start-name", t("triggers.manual")));
   list.append(manual);
   for (const trigger of GoWorkerLogic.workflowTriggers(currentTriggers, workflow)) {
+    const config = currentConfig?.triggers?.[trigger.id];
+    const text = triggerText(trigger.id, trigger.source, config);
     const item = element("li", `workflow-start${trigger.paused ? " is-paused" : ""}${trigger.last_error ? " has-error" : ""}`);
     const head = element("span", "workflow-start-name");
     const glyph = element("span", "task-origin-glyph", originGlyphs.trigger);
     glyph.setAttribute("aria-hidden", "true");
-    head.append(glyph, t(`triggers.kind.${["fire", "git", "github"].includes(trigger.source) ? trigger.source : "schedule"}`, { id: trigger.id }));
+    head.append(glyph, text);
     const state = element("span", "workflow-start-state", triggerStateText(trigger));
     const actions = element("span", "workflow-start-actions");
     const toggle = element("button", "action-button", t(trigger.paused ? "triggers.resume" : "triggers.pause"));
     toggle.type = "button";
-    toggle.setAttribute("aria-label", t(trigger.paused ? "triggers.resume_named" : "triggers.pause_named", { id: trigger.id }));
+    toggle.setAttribute("aria-label", t(trigger.paused ? "triggers.resume_named" : "triggers.pause_named", { text }));
     toggle.onclick = () => triggerAction(trigger, trigger.paused ? "resume" : "pause", toggle);
     actions.append(toggle);
     if (trigger.source === "fire") {
       const fire = element("button", "action-button", t("triggers.fire"));
       fire.type = "button";
       fire.disabled = trigger.paused;
-      fire.setAttribute("aria-label", t("triggers.fire_named", { id: trigger.id }));
+      fire.setAttribute("aria-label", t("triggers.fire_named", { text }));
       fire.onclick = () => triggerAction(trigger, "fire", fire);
       actions.append(fire);
+    } else if (config) {
+      const edit = element("button", "action-button", t("triggers.edit"));
+      edit.type = "button";
+      edit.setAttribute("aria-label", t("triggers.edit_named", { text }));
+      edit.onclick = () => openTriggerDialog(workflow, trigger.id, edit);
+      actions.append(edit);
     }
     item.append(head, state, actions);
     list.append(item);

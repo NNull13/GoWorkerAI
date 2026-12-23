@@ -35,7 +35,9 @@ var triggerRequestID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 type TriggerStatus struct {
 	Source, Project, Workflow string
 	State                     storage.TriggerState
-	Events                    []tasks.Event
+	// NextAt is the next time of a schedule, zero for the other sources.
+	NextAt time.Time
+	Events []tasks.Event
 }
 
 // Triggers lists active triggers in ID order. It only reads, so it does not
@@ -63,7 +65,12 @@ func (h *Hub) Triggers(ctx context.Context) ([]TriggerStatus, error) {
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, TriggerStatus{trigger.Source, trigger.Project, trigger.Workflow, state, events})
+		status := TriggerStatus{Source: trigger.Source, Project: trigger.Project, Workflow: trigger.Workflow, State: state, Events: events}
+		if trigger.Schedule != nil {
+			now := h.now()
+			status.NextAt = trigger.Schedule.Next(now, now.Add(scheduleHorizon))
+		}
+		result = append(result, status)
 	}
 	return result, nil
 }
@@ -73,7 +80,7 @@ func checkSchedules(cat workflows.Catalog, now time.Time) error {
 	var errs manifest.Errors
 	for _, id := range slices.Sorted(maps.Keys(cat.Triggers)) {
 		schedule := cat.Triggers[id].Schedule
-		if schedule != nil && !schedule.HasSlotWithin(now, now.Add(scheduleHorizon)) {
+		if schedule != nil && schedule.Next(now, now.Add(scheduleHorizon)).IsZero() {
 			errs = append(errs, &manifest.Error{Code: manifest.CodeInvalidValue, Path: "triggers." + id + ".cron",
 				Message: "cron has no slot in the next 5 years"})
 		}
