@@ -144,6 +144,10 @@ func diffCommand(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(diff.Patch) == 0 {
+		fmt.Fprintf(os.Stderr, "task %s changed nothing: its diff is empty\n", args[0])
+		return nil
+	}
 	_, err = os.Stdout.Write(diff.Patch)
 	return err
 }

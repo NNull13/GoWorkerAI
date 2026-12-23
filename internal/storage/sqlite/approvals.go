@@ -146,7 +146,7 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 			return err
 		}
 		if approval.State != tasks.Pending || hash != approval.Hash || approval.Expires.UnixMilli() <= s.nowMillis() {
-			return fmt.Errorf("%w: approval %s is stale or does not match its subject", storage.ErrConflict, id)
+			return storage.Describe(storage.ErrConflict, "approval %s is stale or does not match its subject", id)
 		}
 		task, err := getTask(ctx, tx, taskNum)
 		if err != nil {
@@ -165,7 +165,7 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 			approval.State = tasks.Rejected
 			return err
 		default:
-			return fmt.Errorf("%w: unknown approval decision %q", storage.ErrConflict, decision)
+			return storage.Describe(storage.ErrConflict, "unknown approval decision %q", decision)
 		}
 	})
 	if err != nil {
@@ -178,7 +178,7 @@ func (s *Store) Decide(ctx context.Context, id, hash string, decision tasks.Deci
 // run its step again with the sessions already stored on the task.
 func (s *Store) RequestChanges(ctx context.Context, id, hash, feedback string, step int) (tasks.Approval, error) {
 	if feedback == "" || len(feedback) > maxFeedbackBytes || step < 0 {
-		return tasks.Approval{}, fmt.Errorf("%w: invalid request for changes", storage.ErrConflict)
+		return tasks.Approval{}, storage.Describe(storage.ErrConflict, "invalid request for changes")
 	}
 	approvalNum, err := parseID(approvalPrefix, id)
 	if err != nil {
@@ -193,14 +193,14 @@ func (s *Store) RequestChanges(ctx context.Context, id, hash, feedback string, s
 			return err
 		}
 		if approval.State != tasks.Pending || hash != approval.Hash || approval.Expires.UnixMilli() <= s.nowMillis() {
-			return fmt.Errorf("%w: approval %s is stale or does not match its subject", storage.ErrConflict, id)
+			return storage.Describe(storage.ErrConflict, "approval %s is stale or does not match its subject", id)
 		}
 		task, err := getTask(ctx, tx, taskNum)
 		if err != nil {
 			return err
 		}
 		if task.Status != tasks.AwaitingApproval || task.Step != approval.Step || step >= approval.Step {
-			return fmt.Errorf("%w: task %s no longer awaits this approval", storage.ErrConflict, task.ID)
+			return storage.Describe(storage.ErrConflict, "task %s no longer awaits this approval", task.ID)
 		}
 		if approval.Revisions >= approval.MaxRevisions {
 			return fmt.Errorf("%w: approval %s allows %d revisions", storage.ErrRevisionLimit, id, approval.MaxRevisions)
@@ -321,7 +321,7 @@ func (s *Store) Expire(ctx context.Context, now time.Time) error {
 
 func (s *Store) endApproval(ctx context.Context, tx *sql.Tx, task tasks.Task, approval tasks.Approval, state tasks.ApprovalState, status tasks.Status, reason string) error {
 	if task.Status != tasks.AwaitingApproval || task.Step != approval.Step {
-		return fmt.Errorf("%w: task %s no longer awaits this approval", storage.ErrConflict, task.ID)
+		return storage.Describe(storage.ErrConflict, "task %s no longer awaits this approval", task.ID)
 	}
 	approvalNum, err := parseID(approvalPrefix, approval.ID)
 	if err != nil {

@@ -195,8 +195,11 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	active, err := h.db.Active(ctx)
 	switch {
 	case err == nil:
+		if expect == "none" {
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.Describe(storage.ErrConflict, "another configuration is published now: --expect current replaces it after a look at goworker config show")}
+		}
 		if active.ID != expect {
-			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.Describe(storage.ErrConflict, "the published configuration is not revision %s: look at goworker config show, then apply with --expect current", expect)}
 		}
 		prior, err = h.catalog(active)
 		if err != nil {
@@ -205,7 +208,7 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		changed = workflows.AuthorityChanges(prior, next)
 	case errors.Is(err, storage.ErrNotFound):
 		if expect != "none" {
-			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.ErrConflict}
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.Describe(storage.ErrConflict, "no configuration is published yet, so revision %s does not exist: apply with --expect none", expect)}
 		}
 		changed = workflows.AuthorityChanges(prior, workflows.Catalog{Triggers: next.Triggers})
 	default:
@@ -351,7 +354,7 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	}
 	active, err := h.db.Active(ctx)
 	if errors.Is(err, storage.ErrNotFound) {
-		return tasks.Task{}, false, &Error{Kind: NoActiveConfig, Err: err}
+		return tasks.Task{}, false, &Error{Kind: NoActiveConfig, Err: storage.Describe(storage.ErrNotFound, "no configuration is published yet: run goworker config apply goworker.yaml")}
 	}
 	if err != nil {
 		return tasks.Task{}, false, err
@@ -684,7 +687,7 @@ func (h *Hub) Repin(ctx context.Context, id string) (tasks.Task, error) {
 		return tasks.Task{}, err
 	}
 	if task.Status != tasks.Paused || task.Reason != tasks.PauseConfigChanged {
-		return tasks.Task{}, fmt.Errorf("%w: task %s is %s and not held for a repin", storage.ErrConflict, id, task.Status)
+		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, task.Status)
 	}
 	revision, err := h.db.Revision(ctx, task.Revision)
 	if err != nil {
@@ -703,7 +706,7 @@ func (h *Hub) Repin(ctx context.Context, id string) (tasks.Task, error) {
 		return tasks.Task{}, err
 	}
 	if err := continues(pinned, next, task); err != nil {
-		return tasks.Task{}, fmt.Errorf("%w: task %s cannot move to the active configuration: %w", storage.ErrConflict, id, err)
+		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s cannot move to the published configuration: %v", id, err)
 	}
 	task, err = h.db.Repin(ctx, id, active.ID)
 	if err == nil {

@@ -177,8 +177,11 @@ func lockStateDir(rawDir string) (string, *os.File, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-		return "", nil, fmt.Errorf("state directory must be private: %s", dir)
+	if !info.IsDir() {
+		return "", nil, fmt.Errorf("the state directory %s is not a directory", dir)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return "", nil, fmt.Errorf("other users can open the state directory: run chmod 700 %q", dir)
 	}
 	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -186,9 +189,19 @@ func lockStateDir(rawDir string) (string, *os.File, error) {
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = lock.Close()
-		return "", nil, fmt.Errorf("state directory is already owned by a daemon: %w", err)
+		return "", nil, lockFailure(dir, err)
 	}
 	return dir, lock, nil
+}
+
+// lockFailure explains a refused lock of the state directory. When another
+// process holds the lock, a daemon runs there and the system error adds
+// nothing.
+func lockFailure(dir string, err error) error {
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return fmt.Errorf("a daemon already runs for the state directory %s: goworker status shows it and goworker stop ends it", dir)
+	}
+	return fmt.Errorf("lock the state directory: %w", err)
 }
 
 // writeOperatorToken replaces the operator token with a fresh random one,

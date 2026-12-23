@@ -472,8 +472,8 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	d.call(t, http.MethodPost, "/tasks", client.SubmitTaskRequest{
 		Workflow: "demo", Project: "sandbox", Inputs: json.RawMessage(`{"issue":"original"}`), Key: "stable",
 	}, http.StatusBadRequest, &problem)
-	if problem.Code != "NO_ACTIVE_CONFIG" {
-		t.Fatalf("missing config code = %q", problem.Code)
+	if problem.Code != "NO_ACTIVE_CONFIG" || !strings.Contains(problem.Message, "no configuration is published yet: run goworker config apply goworker.yaml") {
+		t.Fatalf("missing config = %q: %q", problem.Code, problem.Message)
 	}
 	initial := d.publish(t, "none", "demo", "Initial instructions.")
 	first := d.submit(t, "stable", "original")
@@ -485,8 +485,14 @@ func TestDaemonPublishCASAndIdempotency(t *testing.T) {
 	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{
 		Expected: initial.ID, Confirm: true, Config: d.manifest(t, "replacement", "Obsolete draft."),
 	}, http.StatusConflict, &problem)
-	if problem.Code != "REVISION_CONFLICT" {
-		t.Fatalf("stale apply code = %q", problem.Code)
+	if problem.Code != "REVISION_CONFLICT" || !strings.Contains(problem.Message, "the published configuration is not revision "+initial.ID+": look at goworker config show, then apply with --expect current") {
+		t.Fatalf("stale apply = %q: %q", problem.Code, problem.Message)
+	}
+	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{
+		Expected: "none", Confirm: true, Config: d.manifest(t, "replacement", "Obsolete draft."),
+	}, http.StatusConflict, &problem)
+	if problem.Code != "REVISION_CONFLICT" || !strings.Contains(problem.Message, "another configuration is published now: --expect current replaces it after a look at goworker config show") {
+		t.Fatalf("apply over a published configuration = %q: %q", problem.Code, problem.Message)
 	}
 	var active client.Revision
 	d.call(t, http.MethodGet, "/config", nil, http.StatusOK, &active)

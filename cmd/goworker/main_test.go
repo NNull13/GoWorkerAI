@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -521,14 +522,14 @@ func TestCLIUsageOutput(t *testing.T) {
 		{"resume", []string{"resume", "extra"}},
 		{"handle", []string{"handle"}},
 		{"deliver", []string{"deliver", "t_0001", "--squash", "--merge"}},
-		{"approvals", []string{"approvals"}},
+		{"approvals", []string{"approvals", "show"}},
 		{"approve", []string{"approve"}},
 		{"reject", []string{"reject"}},
 		{"request-changes", []string{"request-changes"}},
 		{"recover", []string{"recover"}},
 		{"usage", []string{"usage", "extra"}},
 		{"team", []string{"team", "extra"}},
-		{"triggers", []string{"triggers"}},
+		{"triggers", []string{"triggers", "pause"}},
 		{"report", []string{"report"}},
 		{"storage", []string{"storage"}},
 		{"mcp", []string{"mcp", "extra"}},
@@ -587,7 +588,7 @@ func TestCLIContractSmoke(t *testing.T) {
 	if revision == "" || shown.Revision != revision || shown.Config.Projects["sandbox"].Root != d.repo {
 		t.Fatalf("config apply revision = %q, config show = %+v", revision, shown)
 	}
-	requireCLIFailure(t, 4, "REVISION_CONFLICT", append(state, "config", "apply", manifestPath, "--expect", "none")...)
+	requireCLIFailure(t, 4, "another configuration is published now: --expect current replaces it", append(state, "config", "apply", manifestPath, "--expect", "none")...)
 
 	for _, args := range [][]string{append(state, "doctor"), append(offline, "doctor", manifestPath)} {
 		profile := cliJSON[map[string]string](t, args...)
@@ -626,7 +627,10 @@ func TestCLIContractSmoke(t *testing.T) {
 		t.Fatalf("list output = %+v", listed)
 	}
 
-	approvals := cliJSON[client.ApprovalList](t, append(state, "approvals", "list")...).Approvals
+	approvals := cliJSON[client.ApprovalList](t, append(state, "approvals")...).Approvals
+	if listed := cliJSON[client.ApprovalList](t, append(state, "approvals", "list")...).Approvals; !reflect.DeepEqual(listed, approvals) {
+		t.Fatalf("approvals = %+v, approvals list = %+v", approvals, listed)
+	}
 	if len(approvals) != 1 || approvals[0].TaskID != task.ID || approvals[0].State != client.ApprovalPending ||
 		approvals[0].ID == "" || approvals[0].Hash == "" {
 		t.Fatalf("approvals list output = %+v", approvals)
@@ -759,7 +763,7 @@ func TestCLIErrorExitCodes(t *testing.T) {
 	d := startDaemonTest(t)
 	state := []string{"--state-dir", d.state}
 	t.Run("internal", func(t *testing.T) {
-		requireCLIFailure(t, 1, "already owned by a daemon", append(state, "serve")...)
+		requireCLIFailure(t, 1, "a daemon already runs for the state directory "+d.state+": goworker status shows it and goworker stop ends it", append(state, "serve")...)
 	})
 	t.Run("missing", func(t *testing.T) {
 		requireCLIFailure(t, 3, "task t_9999 does not exist: run goworker list", append(state, "status", "t_9999")...)

@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -67,7 +69,7 @@ func TestServeOwnsPrivateSocket(t *testing.T) {
 		}
 	}
 	err := serve(t.Context(), daemonDeps(d.state))
-	if err == nil || !strings.Contains(err.Error(), "state directory is already owned by a daemon:") {
+	if err == nil || !strings.Contains(err.Error(), "a daemon already runs for the state directory") || strings.Contains(err.Error(), "resource temporarily unavailable") {
 		t.Fatalf("second serve = %v, want lock failure", err)
 	}
 	d.call(t, http.MethodGet, "/tasks", nil, http.StatusOK, nil)
@@ -252,5 +254,48 @@ func TestDaemonFakeSmokeThroughHandler(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(state, "workspaces", task.ID)); !os.IsNotExist(err) {
 		t.Fatalf("worktree remains after delivery: %v", err)
+	}
+}
+
+func TestLockFailure(t *testing.T) {
+	other := errors.New("input/output error")
+	tests := []struct {
+		name string
+		err  error
+		want string
+		is   error
+	}{
+		{"held by a daemon", syscall.EWOULDBLOCK,
+			"a daemon already runs for the state directory /state: goworker status shows it and goworker stop ends it", nil},
+		{"other cause", other, "lock the state directory: input/output error", other},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := lockFailure("/state", tt.err)
+			if err.Error() != tt.want {
+				t.Errorf("error = %q, want %q", err, tt.want)
+			}
+			if tt.is != nil && !errors.Is(err, tt.is) {
+				t.Errorf("error %v does not wrap %v", err, tt.is)
+			}
+		})
+	}
+}
+
+func TestLockStateDirRefusals(t *testing.T) {
+	open, link := filepath.Join(t.TempDir(), "open"), filepath.Join(t.TempDir(), "link")
+	// Chmod, since the umask may take permissions away from Mkdir.
+	if err := errors.Join(os.Mkdir(open, 0o700), os.Chmod(open, 0o755), os.Symlink(t.TempDir(), link)); err != nil { //nolint:gosec // The open directory is the case under test.
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ name, dir, want string }{
+		{"open to others", open, "other users can open the state directory: run chmod 700 " + strconv.Quote(open)},
+		{"a link", link, "the state directory " + link + " is not a directory"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, _, err := lockStateDir(tt.dir); err == nil || err.Error() != tt.want {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }

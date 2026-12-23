@@ -212,7 +212,7 @@ func TestRecoveryForceAndRefusal(t *testing.T) {
 			t.Fatalf("%s non-interrupted: %v", action, err)
 		}
 	}
-	if _, err := h.Recovery(t.Context(), replacement.ID); !errors.Is(err, storage.ErrConflict) {
+	if _, err := h.Recovery(t.Context(), replacement.ID); !errors.Is(err, storage.ErrConflict) || err.Error() != "task "+replacement.ID+" is not interrupted" {
 		t.Fatalf("show non-interrupted: %v", err)
 	}
 }

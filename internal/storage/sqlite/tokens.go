@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -21,7 +20,7 @@ func (s *Store) CreateToken(ctx context.Context, token storage.Token) error {
 			return err
 		}
 		if requireChange(result) != nil {
-			return fmt.Errorf("%w: token name %s was already used; choose another", storage.ErrConflict, token.Name)
+			return storage.Describe(storage.ErrConflict, "token name %s was already used; choose another", token.Name)
 		}
 		return recordFields(ctx, tx, 0, 0, 0, tasks.TokenCreated, map[string]string{
 			"name": token.Name, "scope": token.Scope, "expires_at": token.ExpiresAt.UTC().Format(time.RFC3339),

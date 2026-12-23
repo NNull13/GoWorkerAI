@@ -47,7 +47,7 @@ func (h *Hub) CreateToken(ctx context.Context, name string, lifetime time.Durati
 	// the file refuses an existing one by itself.
 	switch _, err = os.Lstat(path); {
 	case err == nil:
-		return storage.Token{}, "", fmt.Errorf("%w: %s already exists", storage.ErrConflict, path)
+		return storage.Token{}, "", storage.Describe(storage.ErrConflict, "%s already exists", path)
 	case !errors.Is(err, fs.ErrNotExist):
 		return storage.Token{}, "", err
 	}

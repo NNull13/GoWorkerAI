@@ -13,7 +13,7 @@ import (
 
 func triggersCommand(ctx context.Context, c *client.Client, args []string) error {
 	switch {
-	case len(args) == 1 && args[0] == "list":
+	case len(args) == 0 || len(args) == 1 && args[0] == "list":
 		return printResult(c.ListTriggers(ctx))
 	case len(args) <= 2 && len(args) > 0 && args[0] == "log":
 		return triggerLog(ctx, c, args[1:])

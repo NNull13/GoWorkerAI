@@ -98,21 +98,26 @@ func TestDiffCommand(t *testing.T) {
 		wantOut  string
 		wantExit int
 		wantText string
+		wantNote string
 	}{
 		{"patch is written as stored", []string{"diff", "t_1"}, canned{body: body(patch)},
-			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, patch, 0, ""},
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, patch, 0, "", ""},
 		{"empty patch", []string{"diff", "t_1"}, canned{body: `{"step":"implement","snapshot":"s1","patch":""}`},
-			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 0, ""},
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 0, "", "task t_1 changed nothing: its diff is empty\n"},
 		{"no stored diff", []string{"diff", "t_1"}, errorAnswer(http.StatusNotFound, "NOT_FOUND", "task has no diff"),
-			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 3, "NOT_FOUND: task has no diff"},
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 3, "NOT_FOUND: task has no diff", ""},
 		{"daemon refuses", []string{"diff", "t_1"}, errorAnswer(http.StatusForbidden, "SCOPE_DENIED", "not allowed"),
-			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 6, "SCOPE_DENIED: not allowed"},
+			[]recorded{{Method: "GET", URI: "/tasks/t_1/diff"}}, "", 6, "SCOPE_DENIED: not allowed", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c, seen := startRecordingDaemon(t, map[string]canned{"GET /tasks/t_1/diff": tt.answer})
 			var err error
-			out := captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, tt.args, "") })
+			var out string
+			note := captureStderr(t, func() { out = captureStdout(t, func() { err = Run(t.Context(), Deps{}, c, tt.args, "") }) })
+			if note != tt.wantNote {
+				t.Errorf("stderr = %q, want %q", note, tt.wantNote)
+			}
 			if got := exitCode(err); got != tt.wantExit {
 				t.Fatalf("exit = %d (%v), want %d", got, err, tt.wantExit)
 			}

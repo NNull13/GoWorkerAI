@@ -131,7 +131,7 @@ func TestTriggersCommandListPauseResumeFire(t *testing.T) {
 
 func TestTriggersCommandUsage(t *testing.T) {
 	for _, args := range [][]string{
-		{}, {"list", "extra"}, {"pause"}, {"resume", "a", "b"}, {"fire", "manual"},
+		{"list", "extra"}, {"pause"}, {"resume", "a", "b"}, {"fire", "manual"},
 		{"fire", "manual", "--request-id"}, {"run", "manual", "--request-id", "r1", "extra"}, {"bogus"},
 		{"fire", "manual", "--request-id", "r1", "--input", filepath.Join(t.TempDir(), "missing.json")},
 	} {
@@ -168,6 +168,8 @@ func TestTriggersCommandWire(t *testing.T) {
 		wantOut string
 	}{
 		{"list", []string{"triggers", "list"}, map[string]canned{"GET /triggers": {body: `{"triggers":[]}`}},
+			[]recorded{{Method: "GET", URI: "/triggers"}}, "{\"triggers\":[]}\n"},
+		{"list by default", []string{"triggers"}, map[string]canned{"GET /triggers": {body: `{"triggers":[]}`}},
 			[]recorded{{Method: "GET", URI: "/triggers"}}, "{\"triggers\":[]}\n"},
 		{"pause", []string{"triggers", "pause", "nightly"}, map[string]canned{"POST /triggers/nightly/pause": {body: `{"accepted":true}`}},
 			[]recorded{{Method: "POST", URI: "/triggers/nightly/pause"}}, "{\"accepted\":true}\n"},
@@ -254,7 +256,7 @@ func TestTriggersCommandDaemonError(t *testing.T) {
 func TestTriggersCommandUsageLine(t *testing.T) {
 	const wantLine = "usage: goworker triggers list | log [ID] | pause ID | resume ID | run|fire ID --request-id ID [--input FILE|-]"
 	for _, args := range [][]string{
-		{"triggers"}, {"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
+		{"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
 		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "bogus"},
 	} {
 		c, seen := startRecordingDaemon(t, nil)

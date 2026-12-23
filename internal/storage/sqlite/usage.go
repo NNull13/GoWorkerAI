@@ -275,7 +275,7 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 			return err
 		}
 		if task.Status != tasks.Paused || task.Reason == tasks.PauseConfigChanged {
-			return fmt.Errorf("%w: task %s is %s (%s), not paused for a limit or login", storage.ErrConflict, id, task.Status, task.Reason)
+			return storage.Describe(storage.ErrConflict, "task %s is %s (%s), not paused for a limit or login", id, task.Status, task.Reason)
 		}
 		readyReason := "quota_elapsed"
 		switch task.Reason {
@@ -305,7 +305,7 @@ func (s *Store) Repin(ctx context.Context, id, revision string) (tasks.Task, err
 			return err
 		}
 		if held.Status != tasks.Paused || held.Reason != tasks.PauseConfigChanged {
-			return fmt.Errorf("%w: task %s is %s and not held for a repin", storage.ErrConflict, id, held.Status)
+			return storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, held.Status)
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET revision_id = ?, status = 'ready', reason = '', resume_at = NULL WHERE id = ?", revision, taskNum); err != nil {
 			return err

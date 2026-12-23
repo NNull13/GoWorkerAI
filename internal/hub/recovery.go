@@ -35,7 +35,7 @@ func (h *Hub) recoveryTask(ctx context.Context, id string) (tasks.Task, []tasks.
 		return tasks.Task{}, nil, false, err
 	}
 	if task.Status != tasks.Interrupted {
-		return task, nil, false, fmt.Errorf("%w: task %s is not interrupted", storage.ErrConflict, id)
+		return task, nil, false, storage.Describe(storage.ErrConflict, "task %s is not interrupted", id)
 	}
 	events, err := h.db.Events(ctx, id)
 	if err != nil {
@@ -112,10 +112,10 @@ func (h *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 		return RecoveryActionResult{}, err
 	}
 	if reconciled {
-		return RecoveryActionResult{}, fmt.Errorf("%w: task %s is already reconciled", storage.ErrConflict, id)
+		return RecoveryActionResult{}, storage.Describe(storage.ErrConflict, "task %s is already reconciled", id)
 	}
 	if action != "discard" && action != "keep" && action != "retry" {
-		return RecoveryActionResult{}, fmt.Errorf("%w: unknown recovery action", storage.ErrConflict)
+		return RecoveryActionResult{}, storage.Describe(storage.ErrConflict, "unknown recovery action")
 	}
 	fields := map[string]string{}
 	remove := func() {}

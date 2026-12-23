@@ -496,7 +496,7 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 		response, err = c.Resume(ctx)
 	case args[0] == "resume" && len(args) == 2 && args[1] == "--force":
 		response, err = c.ResumeForce(ctx)
-	case args[0] == "approvals" && len(args) == 2 && args[1] == "list":
+	case args[0] == "approvals" && (len(args) == 1 || len(args) == 2 && args[1] == "list"):
 		response, err = c.ListApprovals(ctx)
 	case args[0] == "approvals" && len(args) == 3 && args[1] == "show":
 		var approval client.Approval
