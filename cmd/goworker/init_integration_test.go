@@ -12,6 +12,14 @@ import (
 )
 
 func TestInitCoordinatorTemplate(t *testing.T) {
+	// The template fits the agent CLIs of the machine: give it both.
+	bin := t.TempDir()
+	for _, name := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	root := gitRepo(t, "go.mod")
 	generated := cliJSON[struct {
 		Manifest  string   `json:"manifest"`
