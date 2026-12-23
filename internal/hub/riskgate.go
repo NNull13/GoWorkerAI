@@ -165,6 +165,14 @@ func (h *Hub) decideGate(ctx context.Context, task tasks.Task, report riskReport
 	}
 }
 
+// PendingApprovals lists the approvals that wait for a person. It waits for the
+// automatic decisions being taken, so that nobody is asked about one of them.
+func (h *Hub) PendingApprovals(ctx context.Context) ([]tasks.Approval, error) {
+	h.gates.Lock()
+	defer h.gates.Unlock()
+	return h.db.Approvals(ctx)
+}
+
 func (h *Hub) pendingApprovalOf(ctx context.Context, taskID string) (tasks.Approval, error) {
 	approvals, err := h.db.Approvals(ctx)
 	if err != nil {

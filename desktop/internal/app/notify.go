@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -180,7 +181,7 @@ func (n *Notifications) notify(ctx context.Context, event client.Event) {
 		return
 	}
 	// The policy can approve in milliseconds; then nobody has to decide.
-	if kind == noticeApproval && found.Status != client.TaskAwaitingApproval {
+	if kind == noticeApproval && !n.asksPerson(ctx, *event.TaskID) {
 		return
 	}
 	notice := buildNotice(prefs.Lang, kind, event, found)
@@ -188,6 +189,14 @@ func (n *Notifications) notify(ctx context.Context, event client.Event) {
 	if err := n.out.Notify(notice); err != nil {
 		delete(n.sent, key)
 	}
+}
+
+// asksPerson reports whether an approval of the task waits for a person.
+func (n *Notifications) asksPerson(ctx context.Context, taskID string) bool {
+	inbox, err := n.api.Inbox(ctx)
+	return err == nil && slices.ContainsFunc(inbox.Items, func(item client.InboxItem) bool {
+		return item.TaskID == taskID && item.Kind == client.InboxApproval
+	})
 }
 
 func (n *Notifications) refreshBadge(ctx context.Context) {

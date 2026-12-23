@@ -86,6 +86,8 @@ type Hub struct {
 	gitMu       sync.Mutex
 	// autonomy keeps an automatic decision and the kill switch apart.
 	autonomy sync.RWMutex
+	// gates is read-locked while a gate opens and takes its automatic decision.
+	gates sync.RWMutex
 	// admission keeps a submission from landing between the budget check of
 	// the queued tasks and the claim of one.
 	admission sync.Mutex

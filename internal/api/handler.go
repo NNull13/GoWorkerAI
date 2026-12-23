@@ -101,7 +101,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"GET /tasks/{id}/recovery", operate, s.handleRecovery},
 		{"POST /tasks/{id}/recovery/{action}", person, s.handleRecoverAction},
 		{"GET /approvals", operate, func(w http.ResponseWriter, r *http.Request) {
-			value, err := s.reader.Approvals(r.Context())
+			value, err := s.hub.PendingApprovals(r.Context())
 			respond(w, client.ApprovalList{Approvals: wireList(value, wireApproval)}, err)
 		}},
 		{"GET /approvals/{id}", operate, func(w http.ResponseWriter, r *http.Request) {

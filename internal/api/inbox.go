@@ -33,7 +33,7 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 		items = append(items, client.InboxItem{Kind: client.InboxAutonomyPaused, Reason: a.Why,
 			NextActions: []string{"goworker autonomy resume"}})
 	}
-	approvals, err := s.reader.Approvals(ctx)
+	approvals, err := s.hub.PendingApprovals(ctx)
 	if err != nil {
 		return client.Inbox{}, err
 	}

@@ -17,6 +17,8 @@ import (
 type fakeNoticeAPI struct {
 	tasks map[string]client.Task
 	inbox int
+	// waiting are the tasks with an approval for a person.
+	waiting []string
 }
 
 func (f *fakeNoticeAPI) GetTask(_ context.Context, id string) (client.Task, error) {
@@ -28,7 +30,11 @@ func (f *fakeNoticeAPI) GetTask(_ context.Context, id string) (client.Task, erro
 }
 
 func (f *fakeNoticeAPI) Inbox(context.Context) (client.Inbox, error) {
-	return client.Inbox{Items: make([]client.InboxItem, f.inbox)}, nil
+	items := slices.Repeat([]client.InboxItem{{}}, f.inbox)
+	for _, id := range f.waiting {
+		items = append(items, client.InboxItem{TaskID: id, Kind: client.InboxApproval})
+	}
+	return client.Inbox{Items: items}, nil
 }
 
 type recordingNotifier struct {
@@ -60,7 +66,7 @@ func newTestNotifications() (*Notifications, *fakeNoticeAPI, *recordingNotifier)
 	api := &fakeNoticeAPI{tasks: map[string]client.Task{
 		"t_1": {ID: "t_1", Workflow: "fix", Status: "awaiting_approval", Inputs: json.RawMessage(`{"issue":"Login breaks\nmore detail"}`)},
 		"t_2": {ID: "t_2", Workflow: "mission", Inputs: json.RawMessage(`{"summary":"Ship it"}`), Children: []string{"t_1"}},
-		"t_3": {ID: "t_3", Workflow: "fix", Status: "running"},
+		"t_3": {ID: "t_3", Workflow: "fix", Status: "awaiting_approval"},
 	}}
 	out := &recordingNotifier{}
 	return NewNotifications(api, out, noticeStart), api, out
@@ -79,7 +85,7 @@ func TestEventNotices(t *testing.T) {
 	}{
 		{name: "approval", events: []client.Event{taskEvent(1, "t_1", "awaiting_approval", `{}`)},
 			want: []string{"Approval needed | Login breaks is waiting for your decision."}},
-		{name: "approval that the policy already gave", events: []client.Event{taskEvent(1, "t_3", "awaiting_approval", `{}`)}},
+		{name: "approval that the policy gives", events: []client.Event{taskEvent(1, "t_3", "awaiting_approval", `{}`)}},
 		{name: "failed", events: []client.Event{taskEvent(1, "t_1", "failed", `{}`)},
 			want: []string{"Task failed | Login breaks needs a look."}},
 		{name: "interrupted", events: []client.Event{taskEvent(1, "t_1", "interrupted", `{}`)},
@@ -113,7 +119,8 @@ func TestEventNotices(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			notes, _, out := newTestNotifications()
+			notes, api, out := newTestNotifications()
+			api.waiting = []string{"t_1"}
 			if tt.prefs != nil {
 				notes.SetPrefs(*tt.prefs)
 			}

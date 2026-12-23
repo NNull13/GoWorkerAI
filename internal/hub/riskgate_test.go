@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
@@ -295,6 +297,43 @@ func TestRiskGateApprovesWithoutAPerson(t *testing.T) {
 				t.Fatalf("approval_approved = %+v, %v", approved, err)
 			}
 		})
+	}
+}
+
+// listingStore lists the pending approvals while an automatic decision is
+// being taken, as a client that polls would.
+type listingStore struct {
+	*sqlite.Store
+	list   func() ([]tasks.Approval, error)
+	listed chan []tasks.Approval
+}
+
+func (s *listingStore) RecordTaskEvent(ctx context.Context, id string, event tasks.Event) error {
+	if event.Kind == tasks.ApprovalAuto {
+		go func() {
+			approvals, err := s.list()
+			if err != nil {
+				approvals = []tasks.Approval{{ID: err.Error()}}
+			}
+			s.listed <- approvals
+		}()
+		// A listing that does not wait for the decision ends well before this.
+		time.Sleep(50 * time.Millisecond)
+	}
+	return s.Store.RecordTaskEvent(ctx, id, event)
+}
+
+func TestPendingApprovalsLeaveOutAnAutomaticDecision(t *testing.T) {
+	store := &listingStore{listed: make(chan []tasks.Approval, 1)}
+	c := startContinueHubOn(t, judgeConfig("", ""), alternate(judged("approve", false, "")), cleanPatch, func(db storage.Store) storage.Store {
+		store.Store = db.(*sqlite.Store)
+		return store
+	})
+	store.list = func() ([]tasks.Approval, error) { return c.PendingApprovals(context.Background()) }
+	task := c.submit(t, "repo")
+	waitForStatus(t, c.db, task.ID, tasks.Succeeded)
+	if listed := <-store.listed; len(listed) != 0 {
+		t.Fatalf("pending approvals during the automatic decision = %+v, want none", listed)
 	}
 }
 

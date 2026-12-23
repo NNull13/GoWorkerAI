@@ -225,11 +225,9 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 		}
 		if step.Kind == workflows.StepApproval {
 			output.flushUsage(ctx)
-			report, err := h.gate(ctx, task, cfg, index, project.Root, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence)
-			if err != nil {
+			if err := h.gate(ctx, task, cfg, index, project.Root, workspace, artifacts, base, policy, output.sessionToKeep(), workflow, evidence); err != nil {
 				return executionFailure(err), err
 			}
-			h.decideGate(ctx, task, report)
 			return tasks.AwaitingApproval, nil
 		}
 		data, session, err := runStep(step, index, 0, nil)
@@ -851,27 +849,27 @@ func (e *executionEvidence) forApproval(workflow workflows.Workflow, selected []
 
 // gate opens the approval at position index with its risk report and returns
 // the report.
-func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, index int, project, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) (riskReport, error) {
+func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, index int, project, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) error {
 	step := workflow.Steps[index]
 	snapshot, diff, err := workspaceEvidence(ctx, h.ws, project, workspace, artifacts, base)
 	if err != nil {
-		return riskReport{}, err
+		return err
 	}
 	subject := tasks.Subject[workflows.StepEvidence]{Policy: policy, Snapshot: snapshot}
 	for _, id := range step.Of {
 		item, ok := observed.latest[id]
 		if !ok {
-			return riskReport{}, fmt.Errorf("approval evidence for step %q is missing", id)
+			return fmt.Errorf("approval evidence for step %q is missing", id)
 		}
 		subject.Evidence = append(subject.Evidence, item)
 	}
 	if len(subject.Evidence) == 0 || subject.Evidence[len(subject.Evidence)-1].Snapshot != snapshot {
-		return riskReport{}, errors.New("workspace changed after the last reviewed step; submit a new run")
+		return errors.New("workspace changed after the last reviewed step; submit a new run")
 	}
 	subject.Evidence = observed.forApproval(workflow, subject.Evidence)
 	requested, err := h.db.Events(ctx, task.ID, tasks.ApprovalChangesRequested)
 	if err != nil {
-		return riskReport{}, err
+		return err
 	}
 	revisions := 0
 	for _, event := range requested {
@@ -881,17 +879,24 @@ func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, 
 	}
 	report := h.assessRisk(ctx, task, cfg, workflow, index, diff, snapshot, observed, revisions)
 	if subject.Risk, err = json.Marshal(report); err != nil {
-		return riskReport{}, err
+		return err
 	}
 	value, err := json.Marshal(subject)
 	if err != nil {
-		return riskReport{}, err
+		return err
 	}
-	return report, h.db.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{
+	h.gates.RLock()
+	defer h.gates.RUnlock()
+	err = h.db.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{
 		Hash: hashJSON(subject), Subject: value,
 		Expires: h.now().Add(workflows.EffectiveRails(cfg, task.Project, task.Workflow).Approval.Timeout),
 		Session: session, MaxRevisions: step.RevisionLimit(),
 	})
+	if err != nil {
+		return err
+	}
+	h.decideGate(ctx, task, report)
+	return nil
 }
 
 // pendingRevision is a reviewer's request for changes that the task has not
