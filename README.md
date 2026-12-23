@@ -119,6 +119,14 @@ goworker service uninstall
 
 `install` starts the daemon in your user session (a launchd LaunchAgent on macOS, a systemd user service on Linux) and keeps it running after you close the terminal. Stop any foreground daemon on the same state directory first. Logs go to `logs/daemon.log` in the state directory. Pass `--state-dir DIR` before `service` to use another one.
 
+The service keeps the `PATH` of the terminal that ran `install`, where it looks for the agent CLIs. Run `goworker service install` again after you upgrade `goworker` or change that `PATH`: it restarts the daemon with the new binary, which interrupts the running tasks, so do it when none is running.
+
+On Linux a user service stops when your last session ends, SSH included, and does not start at boot until you log in. On a machine that should work without you, allow it once:
+
+```sh
+sudo loginctl enable-linger "$USER"
+```
+
 ## Exit codes
 
 These are the exit codes of the built `goworker` binary.

@@ -90,6 +90,27 @@ func TestManagerLaunchd(t *testing.T) {
 	checkStatus(t, m, path, false, false)
 }
 
+// Without a Path the service gets the one of the installing process, where the
+// agent CLIs are.
+func TestManagerInstallKeepsThePath(t *testing.T) {
+	t.Setenv("PATH", "/home/user/tools:/usr/bin")
+	m, expect := testManager(t, "linux")
+	expect(commandReply{call: "systemctl --user daemon-reload"},
+		commandReply{call: "systemctl --user enable --now " + systemdUnit})
+	u := exampleUnit()
+	u.Path = ""
+	if err := m.Install(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := os.ReadFile(filepath.Join(m.Home, ".config", "systemd", "user", systemdUnit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `Environment="PATH=/home/user/tools:/usr/bin"` + "\n"; !strings.Contains(string(unit), want) {
+		t.Errorf("expected %s in definition:\n%s", want, unit)
+	}
+}
+
 func TestManagerSystemd(t *testing.T) {
 	ctx := t.Context()
 	m, expect := testManager(t, "linux")
@@ -102,8 +123,12 @@ func TestManagerSystemd(t *testing.T) {
 	expect(commandReply{isActive, "inactive\n", exit})
 	checkStatus(t, m, path, false, false)
 
-	for range 2 {
-		expect(reload, commandReply{call: "systemctl --user enable --now " + systemdUnit})
+	for _, start := range [][]string{{"enable --now "}, {"enable ", "restart "}} {
+		calls := []commandReply{reload}
+		for _, action := range start {
+			calls = append(calls, commandReply{call: "systemctl --user " + action + systemdUnit})
+		}
+		expect(calls...)
 		if err := m.Install(ctx, exampleUnit()); err != nil {
 			t.Fatal(err)
 		}

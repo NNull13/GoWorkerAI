@@ -48,7 +48,9 @@ func (m Manager) path() (string, error) {
 func (m Manager) domain() string { return fmt.Sprintf("gui/%d", m.UID) }
 func (m Manager) target() string { return m.domain() + "/" + Label }
 
-// Install writes the service definition and enables it in the user session.
+// Install writes the service definition, enables it in the user session, and
+// starts it, or restarts it with the new definition and executable. Without a
+// Path in u the service gets the one of this process.
 func (m Manager) Install(ctx context.Context, u Unit) error {
 	path, err := m.path()
 	if err != nil {
@@ -56,6 +58,9 @@ func (m Manager) Install(ctx context.Context, u Unit) error {
 	}
 	if u.Label != Label {
 		return fmt.Errorf("service label must be %q", Label)
+	}
+	if u.Path == "" {
+		u.Path = os.Getenv("PATH")
 	}
 	var data []byte
 	if m.GOOS == "darwin" {
@@ -69,6 +74,7 @@ func (m Manager) Install(ctx context.Context, u Unit) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	_, statErr := os.Stat(path)
 	if err := writeUnit(path, data); err != nil {
 		return fmt.Errorf("write service definition: %w", err)
 	}
@@ -89,7 +95,16 @@ func (m Manager) Install(ctx context.Context, u Unit) error {
 	if _, err := m.command(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	_, err = m.command(ctx, "systemctl", "--user", "enable", "--now", systemdUnit)
+	if errors.Is(statErr, os.ErrNotExist) {
+		_, err = m.command(ctx, "systemctl", "--user", "enable", "--now", systemdUnit)
+		return err
+	}
+	// Enabling leaves a running daemon on its old binary and definition. A
+	// restart also starts a stopped one.
+	if _, err := m.command(ctx, "systemctl", "--user", "enable", systemdUnit); err != nil {
+		return err
+	}
+	_, err = m.command(ctx, "systemctl", "--user", "restart", systemdUnit)
 	return err
 }
 

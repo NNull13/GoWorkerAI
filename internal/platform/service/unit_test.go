@@ -17,7 +17,7 @@ var testdata embed.FS
 var update = flag.Bool("update", false, "regenerate service golden files")
 
 func exampleUnit() Unit {
-	return Unit{Label, "/opt/goworker/bin/goworker", "/var/goworker/state", "/var/goworker/state/logs/daemon.log"}
+	return Unit{Label, "/opt/goworker/bin/goworker", "/var/goworker/state", "/var/goworker/state/logs/daemon.log", "/home/user/.local/bin:/usr/bin:/bin"}
 }
 
 func TestUnitGoldens(t *testing.T) {
@@ -57,6 +57,7 @@ func TestUnitEscaping(t *testing.T) {
 	u.Executable = `/opt/my programs/go"worker\bin`
 	u.StateDir = `/var/space & <"${HOME}">\state`
 	u.LogPath = u.StateDir + "/logs/daemon.log"
+	u.Path = `/my "tools"\bin:bin::/100%/$HOME/<bin>:/usr/bin:/usr/bin`
 	plist, err := Launchd(u)
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +66,7 @@ func TestUnitEscaping(t *testing.T) {
 		XMLName xml.Name `xml:"plist"`
 		Strings []string `xml:"dict>string"`
 		Args    []string `xml:"dict>array>string"`
+		Path    []string `xml:"dict>dict>string"`
 	}
 	if err := xml.Unmarshal(plist, &decoded); err != nil {
 		t.Fatal(err)
@@ -75,14 +77,21 @@ func TestUnitEscaping(t *testing.T) {
 	if want := []string{u.Executable, "--state-dir", u.StateDir, "serve"}; !reflect.DeepEqual(decoded.Args, want) {
 		t.Errorf("plist arguments = %q, want %q", decoded.Args, want)
 	}
+	if want := []string{`/my "tools"\bin:/100%/$HOME/<bin>:/usr/bin`}; !reflect.DeepEqual(decoded.Path, want) {
+		t.Errorf("plist PATH = %q, want %q", decoded.Path, want)
+	}
 
 	unit, err := Systemd(u)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `ExecStart=:"/opt/my programs/go\"worker\\bin" --state-dir "/var/space & <\"${HOME}\">\\state" serve`
-	if !strings.Contains(string(unit), want+"\n") {
-		t.Errorf("expected %s in definition:\n%s", want, unit)
+	for _, want := range []string{
+		`ExecStart=:"/opt/my programs/go\"worker\\bin" --state-dir "/var/space & <\"${HOME}\">\\state" serve`,
+		`Environment="PATH=/my \"tools\"\\bin:/100%%/$HOME/<bin>:/usr/bin"`,
+	} {
+		if !strings.Contains(string(unit), want+"\n") {
+			t.Errorf("expected %s in definition:\n%s", want, unit)
+		}
 	}
 	for _, stream := range []string{"StandardOutput", "StandardError"} {
 		if !strings.Contains(string(unit), stream+"=append:"+u.LogPath+"\n") {

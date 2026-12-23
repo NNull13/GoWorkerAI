@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,8 +16,23 @@ import (
 const Label = "io.github.nnull13.goworker"
 
 // Unit describes the executable, state directory, and log for a user service.
+// Path is the PATH of the daemon, where it finds the agent CLIs. A service
+// manager's own is short and leaves out the directories of a user's login.
 type Unit struct {
-	Label, Executable, StateDir, LogPath string
+	Label, Executable, StateDir, LogPath, Path string
+}
+
+// searchPath keeps the usable directories of a PATH: absolute, printable and
+// named once. An empty or relative entry would depend on the directory that
+// the daemon runs in.
+func searchPath(path string) string {
+	var dirs []string
+	for _, dir := range filepath.SplitList(path) {
+		if filepath.IsAbs(dir) && validText(dir) && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return strings.Join(dirs, string(filepath.ListSeparator))
 }
 
 func (u Unit) validate() error {
@@ -57,6 +73,11 @@ func Launchd(u Unit) ([]byte, error) {
     <string>%s</string>
     <string>serve</string>
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>%s</string>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -73,8 +94,8 @@ func Launchd(u Unit) ([]byte, error) {
 </dict>
 </plist>
 `
-	values := make([]any, 0, 5)
-	for _, value := range []string{u.Label, u.Executable, u.StateDir, u.LogPath, u.LogPath} {
+	values := make([]any, 0, 6)
+	for _, value := range []string{u.Label, u.Executable, u.StateDir, searchPath(u.Path), u.LogPath, u.LogPath} {
 		var escaped bytes.Buffer
 		if err := xml.EscapeText(&escaped, []byte(value)); err != nil {
 			return nil, fmt.Errorf("escape plist value: %w", err)
@@ -99,17 +120,24 @@ func Systemd(u Unit) ([]byte, error) {
 	}
 	const unit = `[Unit]
 Description=GoWorkerAI daemon
+StartLimitIntervalSec=0
 
 [Service]
+Environment="PATH=%s"
 ExecStart=:"%s" --state-dir "%s" serve
+KillMode=mixed
 Restart=on-failure
+RestartSec=5
 StandardOutput=append:%s
 StandardError=append:%s
 
 [Install]
 WantedBy=default.target
 `
-	// The colon disables environment substitution, including ${...} in paths.
+	// A full disk or another lasting failure must not stop the retries, and only
+	// the daemon gets the stop signal: it ends its agents itself. The colon
+	// disables environment substitution, including ${...} in paths.
 	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`)
-	return fmt.Appendf(nil, unit, escape.Replace(u.Executable), escape.Replace(u.StateDir), u.LogPath, u.LogPath), nil
+	path := strings.ReplaceAll(escape.Replace(searchPath(u.Path)), "%", "%%")
+	return fmt.Appendf(nil, unit, path, escape.Replace(u.Executable), escape.Replace(u.StateDir), u.LogPath, u.LogPath), nil
 }
