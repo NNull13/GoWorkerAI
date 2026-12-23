@@ -74,7 +74,7 @@ The check runs in the container too, so the image needs the project's tools, suc
 
 ## Smoke test
 
-`scripts/docker-smoke.sh [IMAGE]` starts the image (default `goworker:local`) with a throwaway repository and volume, runs a simulated `fix-issue` task through its check, restarts the container while the task waits for approval, then approves it and checks that it succeeds. It needs only Docker on the host.
+`scripts/docker-smoke.sh [IMAGE]` starts the image (default `goworker:local`) with a throwaway repository and volume, runs a simulated `fix-issue` task through its check, restarts the container while the task waits for approval, then approves it and checks that it succeeds. It needs only Docker on the host. CI runs it on amd64 and arm64.
 
 ## Limits
 

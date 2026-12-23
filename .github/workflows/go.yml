@@ -115,9 +115,22 @@ jobs:
         run: go -C desktop build -tags production -o /dev/null .
 
   docker:
-    runs-on: ubuntu-latest
+    name: docker (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build image
         run: docker build --tag goworker:ci .
+
+      - name: Run a simulated task, restart, and check the state
+        run: scripts/docker-smoke.sh goworker:ci
