@@ -121,12 +121,12 @@ func memberSizingWarnings(c workflows.Catalog) []string {
 	}
 	var warnings []string
 	if total := places(); max(1, c.MaxSlots) < total {
-		warnings = append(warnings, fmt.Sprintf("max_slots %d is below the %d places of team members that run role steps; tasks waiting for a member keep their slot, so some members can stay idle", max(1, c.MaxSlots), total))
+		warnings = append(warnings, fmt.Sprintf("the team can work on %d tasks at once, but max_slots is %d: set max_slots to %d or some members can stay idle", total, max(1, c.MaxSlots), total))
 	}
 	for _, id := range sortedKeys(c.Projects) {
 		limit := max(1, c.Projects[id].MaxParallel)
 		if total := places(id); limit < total {
-			warnings = append(warnings, fmt.Sprintf("project %s max_parallel %d is below the %d places of team members that run its role steps; tasks waiting for a member keep their reservation, so some members can stay idle", id, limit, total))
+			warnings = append(warnings, fmt.Sprintf("the team can work on %d tasks of project %s at once, but its max_parallel is %d: set it to %d or some members can stay idle", total, id, limit, total))
 		}
 	}
 	return warnings

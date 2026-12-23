@@ -1431,6 +1431,25 @@ func readFrontendApp(t *testing.T) string {
 	return buf.String()
 }
 
+// Replacing the rows of a live list takes the keyboard focus from them and can
+// swallow a click, so the views that redraw on every event patch them.
+func TestLiveViewsKeepTheirElements(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"app/views/cockpit.js", "app/views/queue.js"} {
+		view := readFrontend(t, name)
+		if !strings.Contains(view, "patchChildren(") {
+			t.Errorf("%s does not patch its lists", name)
+		}
+		for _, call := range regexp.MustCompile(`replaceChildren\([^)]+\)`).FindAllString(view, -1) {
+			t.Errorf("%s redraws with %s; use patchChildren", name, call)
+		}
+	}
+	// The content security policy blocks a style attribute set by script.
+	if !strings.Contains(readFrontend(t, "app/ui.js"), "old.style.cssText = value") {
+		t.Error("patchNode does not copy the style through its properties")
+	}
+}
+
 func TestFrontendUsesOnlyCatalogKeys(t *testing.T) {
 	en := catalogs(t)["en"]
 	appJS := readFrontendApp(t)

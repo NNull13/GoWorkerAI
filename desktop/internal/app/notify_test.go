@@ -58,8 +58,9 @@ func taskEvent(seq int64, taskID, kind, data string) client.Event {
 
 func newTestNotifications() (*Notifications, *fakeNoticeAPI, *recordingNotifier) {
 	api := &fakeNoticeAPI{tasks: map[string]client.Task{
-		"t_1": {ID: "t_1", Workflow: "fix", Inputs: json.RawMessage(`{"issue":"Login breaks\nmore detail"}`)},
+		"t_1": {ID: "t_1", Workflow: "fix", Status: "awaiting_approval", Inputs: json.RawMessage(`{"issue":"Login breaks\nmore detail"}`)},
 		"t_2": {ID: "t_2", Workflow: "mission", Inputs: json.RawMessage(`{"summary":"Ship it"}`), Children: []string{"t_1"}},
+		"t_3": {ID: "t_3", Workflow: "fix", Status: "running"},
 	}}
 	out := &recordingNotifier{}
 	return NewNotifications(api, out, noticeStart), api, out
@@ -78,6 +79,7 @@ func TestEventNotices(t *testing.T) {
 	}{
 		{name: "approval", events: []client.Event{taskEvent(1, "t_1", "awaiting_approval", `{}`)},
 			want: []string{"Approval needed | Login breaks is waiting for your decision."}},
+		{name: "approval that the policy already gave", events: []client.Event{taskEvent(1, "t_3", "awaiting_approval", `{}`)}},
 		{name: "failed", events: []client.Event{taskEvent(1, "t_1", "failed", `{}`)},
 			want: []string{"Task failed | Login breaks needs a look."}},
 		{name: "interrupted", events: []client.Event{taskEvent(1, "t_1", "interrupted", `{}`)},

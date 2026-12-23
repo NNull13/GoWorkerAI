@@ -179,6 +179,10 @@ func (n *Notifications) notify(ctx context.Context, event client.Event) {
 	if kind == noticeMission && len(found.Children) == 0 {
 		return
 	}
+	// The policy can approve in milliseconds; then nobody has to decide.
+	if kind == noticeApproval && found.Status != client.TaskAwaitingApproval {
+		return
+	}
 	notice := buildNotice(prefs.Lang, kind, event, found)
 	n.sent[key] = true
 	if err := n.out.Notify(notice); err != nil {

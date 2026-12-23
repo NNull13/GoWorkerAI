@@ -22,7 +22,7 @@
 body { margin: 0; }
 h1, h2, h3, h4, p, dl, dd, ol, pre { margin: 0; }
 code, pre, .mono { font-family: var(--mono); }
-code, .mono { font-size: .87em; }
+code, .mono { font-size: max(.87em, 11px); }
 button { font: inherit; }
 summary { cursor: pointer; }
 button:focus-visible, summary:focus-visible {
@@ -1274,7 +1274,7 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .tl-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .tl-track { position: relative; height: 26px; border-radius: 6px; background: var(--inset); border: 1px solid var(--line); }
 .tl-axis .tl-track { height: 16px; background: none; border: 0; }
-.tl-tick { position: absolute; top: 0; transform: translateX(-50%); color: var(--muted); font-size: 10px; white-space: nowrap; }
+.tl-tick { position: absolute; top: 0; transform: translateX(-50%); color: var(--muted); font-size: 11px; white-space: nowrap; }
 .tl-tick:first-child { transform: none; }
 .tl-tick.is-now { transform: translateX(-100%); color: var(--text); }
 .tl-grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); opacity: .6; }
@@ -1347,7 +1347,7 @@ kbd {
   padding: 0 4px;
   border: 1px solid currentColor;
   border-radius: 4px;
-  font: 600 10px/1.5 var(--mono);
+  font: 600 11px/1.4 var(--mono);
   text-align: center;
   opacity: .75;
 }

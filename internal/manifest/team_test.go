@@ -277,8 +277,8 @@ func TestMemberSizingWarnings(t *testing.T) {
 	}
 	// editor and reviewer members run role steps; the coordinator does not.
 	want := []string{
-		"max_slots 1 is below the 4 places of team members that run role steps; tasks waiting for a member keep their slot, so some members can stay idle",
-		"project app max_parallel 1 is below the 4 places of team members that run its role steps; tasks waiting for a member keep their reservation, so some members can stay idle",
+		"the team can work on 4 tasks at once, but max_slots is 1: set max_slots to 4 or some members can stay idle",
+		"the team can work on 4 tasks of project app at once, but its max_parallel is 1: set it to 4 or some members can stay idle",
 	}
 	if got := Warnings(cat); !slices.Equal(got, want) {
 		t.Fatalf("warnings = %q", got)

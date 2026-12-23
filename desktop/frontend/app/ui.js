@@ -36,7 +36,10 @@ function patchNode(old, fresh) {
     if (!fresh.hasAttribute(name)) old.removeAttribute(name);
   }
   for (const { name, value } of fresh.attributes) {
-    if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+    if (old.getAttribute(name) === value) continue;
+    // The content security policy blocks a style attribute, but not its properties.
+    if (name === "style") old.style.cssText = value;
+    else old.setAttribute(name, value);
   }
   old.onclick = fresh.onclick;
   old.onkeydown = fresh.onkeydown;
