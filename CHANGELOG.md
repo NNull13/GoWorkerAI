@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The rails `budgets.children_per_objective` and `budgets.wakes_per_objective` now limit a coordinator. They were accepted and shown but had no effect.
 - A task that failed its check now shows the lines that report the failure, not only the end of a long output, and `goworker report` prints them in a section of their own.
 - The desktop app explains in both languages five errors that it showed only as the English message of the daemon, and a task whose check failed shows the lines that report the failure before the log.
 - A daemon that starts right after another one was killed waits up to two seconds for it to release the state directory, instead of saying that a daemon already runs.

@@ -253,16 +253,36 @@ func TestAgentSubmitTaskRequiresGrant(t *testing.T) {
 }
 
 func TestAgentSubmitTaskMaxChildren(t *testing.T) {
-	ctx := t.Context()
-	h, _, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"], "max_children": 5}`)
-	sess := bindTestSession(t, h, parent, catalog)
-	for i := range 5 {
-		if _, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(i)); err != nil {
-			t.Fatalf("child %d: %v", i, err)
-		}
-	}
-	if _, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(5)); !errors.Is(err, ErrFollowUpLimit) {
-		t.Fatalf("6th child err = %v", err)
+	for _, tt := range []struct {
+		name  string
+		rails string // published after the parent started
+		want  int
+	}{
+		{"the tool", `{}`, 5},
+		{"lower rails", `{"budgets": {"children_per_objective": 2}}`, 2},
+		{"higher rails", `{"budgets": {"children_per_objective": 9}}`, 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			h, db, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"], "max_children": 5}`)
+			sess := bindTestSession(t, h, parent, catalog)
+			active, err := db.Active(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := strings.Replace(string(active.Data), "{", `{"rails":`+tt.rails+",", 1)
+			if _, err := h.Publish(ctx, []byte(config), active.ID, true); err != nil {
+				t.Fatal(err)
+			}
+			for i := range tt.want {
+				if _, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(i)); err != nil {
+					t.Fatalf("child %d: %v", i, err)
+				}
+			}
+			if _, err := h.AgentSubmitTask(ctx, sess, "child", "", childInputs(tt.want)); !errors.Is(err, ErrFollowUpLimit) {
+				t.Fatalf("child over the limit = %v", err)
+			}
+		})
 	}
 }
 

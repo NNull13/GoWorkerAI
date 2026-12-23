@@ -216,6 +216,8 @@ func StricterRails(a, b Rails) Rails {
 	a.Diff.MaxLines = lowerLimit(a.Diff.MaxLines, b.Diff.MaxLines)
 	a.Diff.RequireApprovalOverLines = lowerLimit(a.Diff.RequireApprovalOverLines, b.Diff.RequireApprovalOverLines)
 	a.Diff.MaxDeletedFiles = lowerLimit(a.Diff.MaxDeletedFiles, b.Diff.MaxDeletedFiles)
+	a.Budgets.ChildrenPerObjective = lowerLimit(a.Budgets.ChildrenPerObjective, b.Budgets.ChildrenPerObjective)
+	a.Budgets.WakesPerObjective = lowerLimit(a.Budgets.WakesPerObjective, b.Budgets.WakesPerObjective)
 	return a
 }
 

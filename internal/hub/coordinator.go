@@ -79,11 +79,7 @@ func (h *Hub) wakeCoordinators(ctx context.Context) {
 }
 
 func (h *Hub) wakeCoordinator(ctx context.Context, w storage.WaitingTask, now time.Time) error {
-	revision, err := h.db.Revision(ctx, w.Revision)
-	if err != nil {
-		return err
-	}
-	cfg, err := h.catalog(revision)
+	cfg, rails, err := h.taskRails(ctx, w.Task)
 	if err != nil {
 		return err
 	}
@@ -94,7 +90,7 @@ func (h *Hub) wakeCoordinator(ctx context.Context, w storage.WaitingTask, now ti
 	wake := *workflow.Steps[w.Step].Wake
 	switch decideWake(wake, w, now) {
 	case wakeNow:
-		err := h.db.Wake(ctx, w.ID, w.Mailbox[len(w.Mailbox)-1].Seq, wake.MaxWakes)
+		err := h.db.Wake(ctx, w.ID, w.Mailbox[len(w.Mailbox)-1].Seq, rails.Budgets.Wakes(wake.MaxWakes))
 		if errors.Is(err, storage.ErrWakeLimit) || errors.Is(err, storage.ErrWakeDeferred) || errors.Is(err, storage.ErrAutonomyPaused) {
 			// A deferred wake holds the project's queued tasks and is retried
 			// at a later tick, once a child frees a reservation.
@@ -182,6 +178,10 @@ type digestChild struct {
 // verdict and decision, the mailbox entries this wake consumed, and the notes
 // kept from the previous turn.
 func (h *Hub) renderDigest(ctx context.Context, task tasks.Task, wake workflows.Wake, round coordinatorRound) (string, error) {
+	_, rails, err := h.taskRails(ctx, task)
+	if err != nil {
+		return "", err
+	}
 	ids, err := h.db.Children(ctx, task.ID)
 	if err != nil {
 		return "", err
@@ -230,7 +230,7 @@ func (h *Hub) renderDigest(ctx context.Context, task tasks.Task, wake workflows.
 		Children []digestChild     `json:"children"`
 		Events   []json.RawMessage `json:"events"`
 		Notes    string            `json:"notes,omitempty"`
-	}{round.wake, wake.MaxWakes, children, events, round.notes})
+	}{round.wake, rails.Budgets.Wakes(wake.MaxWakes), children, events, round.notes})
 	return string(data), err
 }
 

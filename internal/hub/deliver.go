@@ -155,7 +155,7 @@ func (p *pendingDeliveries) wait(ctx context.Context, root string) error {
 // the success: a daemon that dies before the delivery starts finds it again.
 func (h *Hub) holdDelivery(task tasks.Task, root string, work tasks.Delivery) tasks.Delivery {
 	ctx := context.Background()
-	_, rails, err := h.deliveryRails(ctx, task)
+	_, rails, err := h.taskRails(ctx, task)
 	if err != nil || rails.Git.Integrate == nil {
 		return work
 	}
@@ -198,7 +198,7 @@ func (h *Hub) startAutoDelivery(ctx context.Context, id string) bool {
 	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil {
 		return false
 	}
-	_, rails, err := h.deliveryRails(readCtx, task)
+	_, rails, err := h.taskRails(readCtx, task)
 	switch {
 	case err != nil:
 	case rails.Git.Integrate == nil:
@@ -303,9 +303,9 @@ func (h *Hub) failAuto(ctx context.Context, d delivery, cause error) error {
 	return h.failDelivery(ctx, d, cause)
 }
 
-// deliveryRails returns the task's pinned catalog and the stricter of its
+// taskRails returns the task's pinned catalog and the stricter of its
 // pinned and the active rails.
-func (h *Hub) deliveryRails(ctx context.Context, task tasks.Task) (workflows.Catalog, workflows.Rails, error) {
+func (h *Hub) taskRails(ctx context.Context, task tasks.Task) (workflows.Catalog, workflows.Rails, error) {
 	revision, err := h.db.Revision(ctx, task.Revision)
 	if err != nil {
 		return workflows.Catalog{}, workflows.Rails{}, err
@@ -381,7 +381,7 @@ func (h *Hub) planDelivery(ctx context.Context, task tasks.Task, req client.Deli
 		return d, errors.New("workspace does not support delivery into a branch")
 	}
 	d.git = git
-	pinned, rails, err := h.deliveryRails(ctx, task)
+	pinned, rails, err := h.taskRails(ctx, task)
 	if err != nil {
 		return d, err
 	}
@@ -549,7 +549,7 @@ func (h *Hub) land(ctx context.Context, d delivery, tip string) error {
 // stillAllowed reads the rails again before the branch moves, because they can
 // narrow while the check runs.
 func (h *Hub) stillAllowed(ctx context.Context, d delivery) error {
-	_, rails, err := h.deliveryRails(ctx, d.task)
+	_, rails, err := h.taskRails(ctx, d.task)
 	if err != nil {
 		return err
 	}
@@ -659,7 +659,7 @@ func (h *Hub) Integration(ctx context.Context, task tasks.Task) (*client.Integra
 	if err != nil || value != nil && value.State != client.IntegrationFailed {
 		return value, err
 	}
-	pinned, rails, err := h.deliveryRails(ctx, task)
+	pinned, rails, err := h.taskRails(ctx, task)
 	if err != nil {
 		return nil, err
 	}
@@ -708,7 +708,7 @@ func (h *Hub) recoverDelivery(ctx context.Context, id string, event tasks.Event)
 	if err != nil {
 		return false, err
 	}
-	pinned, _, err := h.deliveryRails(ctx, task)
+	pinned, _, err := h.taskRails(ctx, task)
 	if err != nil {
 		return false, err
 	}

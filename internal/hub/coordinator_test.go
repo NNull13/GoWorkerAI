@@ -390,9 +390,21 @@ func TestCoordinatorWakesWithADigestAndFinishes(t *testing.T) {
 }
 
 func TestCoordinatorBudgetSurvivesARestartAndWaitsForAHuman(t *testing.T) {
+	t.Run("the step", func(t *testing.T) {
+		testWakeBudget(t, coordinatorConfig(`{"batch":"2m","max_wakes":1}`))
+	})
+	t.Run("the rails", func(t *testing.T) {
+		config := coordinatorConfig(`{"batch":"2m","max_wakes":5}`)
+		testWakeBudget(t, strings.Replace(config, "{", `{"rails":{"budgets":{"wakes_per_objective":1}},`, 1))
+	})
+}
+
+// testWakeBudget runs a coordinator that config allows to wake once.
+func testWakeBudget(t *testing.T, config string) {
+	t.Helper()
 	ctx := t.Context()
 	var first, second tasks.Task
-	rig := newCoordinatorRig(t, `{"batch":"2m","max_wakes":1}`,
+	rig := newCoordinatorRigWith(t, config,
 		func(_ *testing.T, _ string, submit func(string) tasks.Task) (string, string) {
 			first, second = submit("A"), submit("B")
 			return "wait", ""
@@ -413,7 +425,7 @@ func TestCoordinatorBudgetSurvivesARestartAndWaitsForAHuman(t *testing.T) {
 		t.Fatalf("waiting after restart = %+v, %v", waiting, err)
 	}
 	rig.clock.Advance(2*time.Minute + time.Second)
-	if digest := parseDigest(t, rig.turn(t)); digest.Wake != 1 || len(digest.Children) != 2 {
+	if digest := parseDigest(t, rig.turn(t)); digest.Wake != 1 || digest.MaxWakes != 1 || len(digest.Children) != 2 {
 		t.Fatalf("digest after restart = %+v", digest)
 	}
 	waitForStatus(t, rig.db, coordinator.ID, tasks.Waiting)

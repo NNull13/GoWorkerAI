@@ -126,6 +126,12 @@ type BudgetRails struct {
 	WakesPerObjective    int `json:"wakes_per_objective,omitempty"`
 }
 
+// Children returns how many tasks a parent may launch when its tool allows limit.
+func (b BudgetRails) Children(limit int) int { return lowerLimit(limit, b.ChildrenPerObjective) }
+
+// Wakes returns how many times a coordinator may wake when its step allows limit.
+func (b BudgetRails) Wakes(limit int) int { return lowerLimit(limit, b.WakesPerObjective) }
+
 // BudgetLevelAll is the level of a budget set by the top of the rails.
 const BudgetLevelAll = "all"
 
