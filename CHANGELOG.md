@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- When the disk is full, the daemon says so at startup instead of only `disk I/O error (4874)`.
 - After a crash or a `kill -9`, the daemon ends the agents and checks that the previous one left running before it starts to work. Until now they went on using quota and writing to their workspaces. It recognises each process by its number and its start time, so it never touches another one.
 - `scripts/start.sh` builds the window and the command line from a checkout and opens the window. It says what to install if something is missing.
 - `goworker init --template coordinator` now writes a team that fits the machine: it looks for `claude` and `codex` on `PATH`, and with only one it uses that CLI for every member and turns `cross_provider` off. With none it warns on stderr. `max_slots` and `max_parallel` match the team, so `goworker config validate` prints no warning for the file.

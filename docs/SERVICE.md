@@ -31,7 +31,7 @@ When the disk is full:
 
 - New submissions fail with `database or disk is full`, and nothing already stored is lost.
 - A task that ends meanwhile stays `running` until there is space, and then fails or is interrupted with that reason.
-- The daemon does not start. It can report `disk I/O error`, and the service tries again every 5 seconds.
+- The daemon does not start, and says that the disk is full. The service tries again every 5 seconds.
 
 Free some space and it goes on by itself. Files that you can delete safely are old backups, `state.sqlite.v*.bak`. Never delete `state.sqlite`, or the `-wal` and `-shm` files next to it.
 

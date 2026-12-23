@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -74,7 +75,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 
 	db, err := deps.OpenStore(filepath.Join(dir, "state.sqlite"))
 	if err != nil {
-		return err
+		return explainFullDisk(err, dir, freeSpace(dir))
 	}
 	defer db.Close()
 
@@ -137,6 +138,28 @@ func serve(ctx context.Context, deps serveDeps) error {
 		return nil
 	}
 	return err
+}
+
+// minFreeSpace is about what the store needs to open and upgrade.
+const minFreeSpace = 16 << 20
+
+// explainFullDisk adds the likely cause to err when the disk of dir is nearly
+// full, because the database then reports only an I/O error with a number.
+func explainFullDisk(err error, dir string, free uint64) error {
+	if free >= minFreeSpace {
+		return err
+	}
+	return fmt.Errorf("the disk that holds %s is full (%d MiB free); free some space and start the daemon again: %w", dir, free>>20, err)
+}
+
+// freeSpace returns the bytes that the user may still write in dir. When the
+// system does not say, it returns the largest number.
+func freeSpace(dir string) uint64 {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(dir, &stat); err != nil {
+		return math.MaxUint64
+	}
+	return stat.Bavail * uint64(stat.Bsize)
 }
 
 func lockStateDir(rawDir string) (string, *os.File, error) {

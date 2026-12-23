@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,27 @@ func TestServeRequiresDependencies(t *testing.T) {
 	deps.NewAgent = nil
 	if err := serve(t.Context(), deps); err == nil {
 		t.Fatal("serve accepted missing dependencies")
+	}
+}
+
+func TestExplainFullDisk(t *testing.T) {
+	cause := errors.New("disk I/O error (4874)")
+	for _, tt := range []struct {
+		name string
+		free uint64
+		want string
+	}{
+		{"full", 3 << 20, "the disk that holds /state is full (3 MiB free); free some space and start the daemon again: disk I/O error (4874)"},
+		{"with space", minFreeSpace, "disk I/O error (4874)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := explainFullDisk(cause, "/state", tt.free); err.Error() != tt.want || !errors.Is(err, cause) {
+				t.Errorf("error = %q, want %q", err, tt.want)
+			}
+		})
+	}
+	if free := freeSpace(t.TempDir()); free == 0 || free == math.MaxUint64 {
+		t.Errorf("free space of a real directory = %d", free)
 	}
 }
 
