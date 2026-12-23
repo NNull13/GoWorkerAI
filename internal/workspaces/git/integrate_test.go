@@ -136,6 +136,20 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+func TestChangedFiles(t *testing.T) {
+	t.Parallel()
+	for status, want := range map[string]string{
+		" M a.go\n":                                    "a.go",
+		"?? new file.txt\nR  old.go -> b.go\n":         "new file.txt, old.go -> b.go",
+		"?? a\n?? b\n?? c\n":                           "a, b, c",
+		" D a\n?? b/\nA  c\n M d\n?? \"\\303\\261\"\n": "a, b/, c, and 2 more",
+	} {
+		if got := changedFiles(status); got != want {
+			t.Errorf("changedFiles(%q) = %q, want %q", status, got, want)
+		}
+	}
+}
+
 func TestLand(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -155,12 +169,12 @@ func TestLand(t *testing.T) {
 			gitIn(t, project, "worktree", "add", "-q", path, "develop")
 			return path
 		}},
-		{name: "changed checkout", wantErr: "uncommitted changes", prepare: func(t *testing.T, project string) string {
+		{name: "changed checkout", wantErr: "uncommitted changes (develop.txt);", prepare: func(t *testing.T, project string) string {
 			gitIn(t, project, "switch", "-q", "develop")
 			write(t, project, "develop.txt", "edited\n")
 			return project
 		}},
-		{name: "untracked file", wantErr: "uncommitted changes", prepare: func(t *testing.T, project string) string {
+		{name: "untracked file", wantErr: "uncommitted changes (work.txt);", prepare: func(t *testing.T, project string) string {
 			gitIn(t, project, "switch", "-q", "develop")
 			write(t, project, "work.txt", "mine\n")
 			return project

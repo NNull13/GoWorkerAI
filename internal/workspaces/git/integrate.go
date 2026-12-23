@@ -138,9 +138,25 @@ func (*Workspace) CheckTarget(ctx context.Context, project, branch string) (stri
 		return "", fmt.Errorf("branch %s is checked out in %s: %w", branch, paths[0], err)
 	}
 	if len(status) != 0 {
-		return "", fmt.Errorf("branch %s is checked out in %s with uncommitted changes; commit or remove them first", branch, paths[0])
+		return "", fmt.Errorf("branch %s is checked out in %s with uncommitted changes (%s); commit, ignore or remove them first",
+			branch, paths[0], changedFiles(string(status)))
 	}
 	return paths[0], nil
+}
+
+// changedFiles names the first files of a git status --porcelain and counts
+// the rest.
+func changedFiles(status string) string {
+	const shown = 3
+	lines := strings.Split(strings.TrimRight(status, "\n"), "\n")
+	names := make([]string, 0, shown+1)
+	for _, line := range lines[:min(shown, len(lines))] {
+		names = append(names, line[min(3, len(line)):]) // after the two state letters and a space
+	}
+	if more := len(lines) - shown; more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
+	}
+	return strings.Join(names, ", ")
 }
 
 // checkouts lists the worktrees of project that have branch checked out.
