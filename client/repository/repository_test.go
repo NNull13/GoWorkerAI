@@ -2,6 +2,7 @@ package repository_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,5 +58,30 @@ func TestProjectID(t *testing.T) {
 		if got := repository.ProjectID(in); got != want {
 			t.Errorf("ProjectID(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRootKeepsTheDirectoryName(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"trailing space ", "-leading dash", "caf\u00e9 \"quoted\" 'name'"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir = filepath.Join(dir, name)
+			if err = os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput()
+			if err != nil {
+				t.Fatalf("git init: %v: %s", err, out)
+			}
+			got, err := repository.Root(t.Context(), dir)
+			if err != nil || got != dir {
+				t.Fatalf("Root = %q, %v, want %q", got, err, dir)
+			}
+		})
 	}
 }

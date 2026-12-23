@@ -132,7 +132,8 @@ func (*Workspace) Base(ctx context.Context, project, path, artifacts string) (st
 	return base, nil
 }
 
-// Evidence returns the patch from base to the workspace, untracked files included.
+// Evidence returns the patch from base to the workspace, untracked files
+// included. Its format does not depend on the project's diff or color settings.
 func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
@@ -141,7 +142,7 @@ func (*Workspace) Evidence(ctx context.Context, project, path, artifacts, base s
 		return nil, err
 	}
 	defer cleanup()
-	return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
+	return v.run(ctx, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--binary", base, "--", ".", ":(exclude).agents/skills", ":(exclude).agents/skills/**")
 }
 
 // ChangedPaths lists paths that differ from base using the evidence index.

@@ -62,7 +62,8 @@ func Root(ctx context.Context, dir string) (string, error) {
 		}
 		return "", fmt.Errorf("%s is not inside a Git repository (run git init first): %s", dir, detail)
 	}
-	root := strings.TrimSpace(string(out))
+	// Only the line break is Git's: a directory name may end in a space.
+	root := strings.TrimSuffix(string(out), "\n")
 	if !filepath.IsAbs(root) {
 		return "", fmt.Errorf("git reported a non-absolute root %q", root)
 	}

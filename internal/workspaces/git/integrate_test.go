@@ -200,6 +200,11 @@ func TestLand(t *testing.T) {
 			write(t, dir, "head-name", "refs/heads/develop\n")
 			return ""
 		}},
+		{name: "index locked by another git", wantErr: "index.lock", prepare: func(t *testing.T, project string) string {
+			gitIn(t, project, "switch", "-q", "develop")
+			write(t, project, ".git/index.lock", "")
+			return project
+		}},
 		{name: "branch moved", moved: true, wantErr: workspaces.ErrMoved.Error(), prepare: func(t *testing.T, project string) string {
 			gitIn(t, project, "switch", "-q", "develop")
 			gitIn(t, project, "commit", "-q", "--allow-empty", "-m", "meanwhile")

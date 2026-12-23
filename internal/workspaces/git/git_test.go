@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -493,5 +494,99 @@ func TestChangedPaths(t *testing.T) {
 	}
 	if _, err := New().ChangedPaths(t.Context(), path, path, artifacts, base); err == nil {
 		t.Fatal("accepted a symlink named like a Go source file")
+	}
+}
+
+func TestEvidenceIgnoresProjectDiffSettings(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, key, value string }{
+		{"no prefix", "diff.noprefix", "true"},
+		{"mnemonic prefix", "diff.mnemonicPrefix", "true"},
+		{"source prefix", "diff.srcPrefix", "x/"},
+		{"color always", "color.ui", "always"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			project := repo(t)
+			gitIn(t, project, "config", tt.key, tt.value)
+			base := gitIn(t, project, "rev-parse", "HEAD")
+			write(t, project, "a.txt", "two\n")
+			got, err := New().Evidence(t.Context(), project, project, t.TempDir(), base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(got), "diff --git a/a.txt b/a.txt\n") || !strings.Contains(string(got), "\n--- a/a.txt\n+++ b/a.txt\n") || strings.Contains(string(got), "\x1b") {
+				t.Errorf("evidence follows the project's setting:\n%q", got)
+			}
+		})
+	}
+}
+
+func TestChangesOfShape(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// setup changes the project before base; edit changes the workspace after it.
+		setup, edit func(t *testing.T, dir string)
+		want        []string
+	}{
+		{name: "file replaced by a folder and the other way round",
+			setup: func(t *testing.T, dir string) {
+				write(t, dir, "d", "file\n")
+				if err := os.Mkdir(filepath.Join(dir, "e"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				write(t, dir, "e/f", "x\n")
+			},
+			edit: func(t *testing.T, dir string) {
+				for _, name := range []string{"d", "e"} {
+					if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Mkdir(filepath.Join(dir, "d"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				write(t, dir, "d/g", "y\n")
+				write(t, dir, "e", "now a file\n")
+			},
+			want: []string{"d", "d/g", "e", "e/f"}},
+		{name: "files with CRLF under core.autocrlf",
+			setup: func(t *testing.T, dir string) {
+				gitIn(t, dir, "config", "core.autocrlf", "true")
+				write(t, dir, "w.txt", "a\r\nb\r\n")
+			},
+			edit: func(t *testing.T, dir string) {
+				gitIn(t, dir, "config", "core.autocrlf", "true")
+				write(t, dir, "w.txt", "a\r\nb\r\n")
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			project := repo(t)
+			tt.setup(t, project)
+			gitIn(t, project, "add", ".")
+			gitIn(t, project, "commit", "-q", "-m", "setup")
+			path := filepath.Join(t.TempDir(), "ws")
+			w := New()
+			if _, err := w.Ensure(ctx, project, path, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			tt.edit(t, path)
+			artifacts := t.TempDir()
+			base, err := w.Base(ctx, project, path, artifacts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := w.ChangedPaths(ctx, project, path, artifacts, base)
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Fatalf("ChangedPaths = %v, %v, want %v", got, err, tt.want)
+			}
+			_, _, err = w.Deliver(ctx, project, path, artifacts, base, "goworker/shape", "shape")
+			if (err == nil) != (len(tt.want) > 0) {
+				t.Errorf("Deliver = %v with %d changed paths", err, len(tt.want))
+			}
+		})
 	}
 }

@@ -9,6 +9,8 @@ User-visible changes on `develop`.
 - A daemon that starts right after another one was killed waits up to two seconds for it to release the state directory, instead of saying that a daemon already runs.
 - `goworker config validate` and `config apply` reject a relative path as the program of a check, such as `./check.sh`. They accepted it, and every task then failed at that check.
 - A GitHub trigger no longer reads ten pages of events on every poll while the repository has more than 100 events from before the trigger was published and none since. It reads the first page and stops, which saves most of the GitHub rate limit.
+- The diff of a task no longer changes with the project's own Git settings: `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix` or `color.ui = always` used to leave it without the `a/` and `b/` prefixes, or full of color codes, so it could not be applied.
+- `goworker init` and the desktop app keep a trailing space in the name of the repository directory; they used to cut it and fail to find the repository.
 - When a check fails and its output is long, the agent that repairs it now also gets the lines that report the failure. It used to get only the last 4 KiB, which could leave the failure out and waste every repair.
 - `goworker config apply FILE` no longer needs `--expect`: without it, it publishes over the current revision, or as the first one. `goworker init` warns when the repository has no commits, and in a terminal it prints the next steps.
 - `goworker --help` and `goworker help` explain the first steps and list every command with a short description, grouped by purpose. `goworker` alone prints the usage line, the first steps and where to find the list.
