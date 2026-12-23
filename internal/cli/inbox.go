@@ -71,10 +71,12 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		}
 	}
 	if item.Summary != "" {
-		line += "  " + item.Summary
+		line += "  " + cell(item.Summary)
 	}
 	if item.Reason != "" {
-		line += "  (" + item.Reason + ")"
+		// goworker report prints the rest of a long failure.
+		reason, _, _ := strings.Cut(item.Reason, "\n")
+		line += "  (" + cell(reason) + ")"
 	}
 	_, _ = fmt.Fprintln(w, line)
 	if item.Holds != "" {

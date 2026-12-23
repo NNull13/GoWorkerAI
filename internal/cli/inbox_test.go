@@ -313,6 +313,8 @@ func TestPrintInboxItemExact(t *testing.T) {
 		{"failure with a held project", client.InboxItem{Kind: client.InboxFailure, TaskID: "t_1", Workflow: "dev", Summary: "broke", Reason: "check failed", Holds: "repo",
 			NextActions: []string{"goworker recover show t_1"}},
 			"--state-dir /s ", "failure  t_1  dev  broke  (check failed)\n  project repo is held: its queued tasks wait until this task is recovered\n  goworker --state-dir /s recover show t_1\n"},
+		{"only the first line of a long failure", client.InboxItem{Kind: client.InboxFailure, TaskID: "t_1", Workflow: "dev", Reason: "check\x1b[2J failed\nLines that report a failure:\n--- FAIL"},
+			"", "failure  t_1  dev  (check\\x1b[2J failed)\n"},
 		{"the globals go in after the first goworker only", client.InboxItem{Kind: client.InboxCoordinator, TaskID: "t_1", Workflow: "dev",
 			NextActions: []string{"goworker wake t_1 --note \"goworker x\""}},
 			"-g ", "coordinator  t_1  dev\n  goworker -g wake t_1 --note \"goworker x\"\n"},
