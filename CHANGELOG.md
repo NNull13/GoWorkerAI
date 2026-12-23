@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- When a check fails and its output is long, the agent that repairs it now also gets the lines that report the failure. It used to get only the last 4 KiB, which could leave the failure out and waste every repair.
 - `goworker config apply FILE` no longer needs `--expect`: without it, it publishes over the current revision, or as the first one. `goworker init` warns when the repository has no commits, and in a terminal it prints the next steps.
 - The desktop app shows the retry of an interrupted task as a task of its own, with a link to the first one and back. It showed it as a subtask that a coordinator had launched.
 - After the daemon stopped in the middle of work, the desktop app explains it once, says what Retry, Keep and Discard do, and names the branch that keeps the work. It no longer offers a Resume that always failed, nor buttons for tasks already decided.

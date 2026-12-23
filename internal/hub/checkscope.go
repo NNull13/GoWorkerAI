@@ -217,25 +217,31 @@ func (f *checkFindings) boundedFailures() ([]workflows.CheckTestFailure, bool) {
 	return failures, !f.unknown && len(failures) > 0
 }
 
-func (h *Hub) checkOutput(failed *checkFailure, executable string, argv []string) (string, bool) {
-	filename, err := h.absState(failed.Log)
+// checkLog returns the log of a check, or nothing when it cannot be read.
+func (h *Hub) checkLog(rel string) string {
+	filename, err := h.absState(rel)
 	if err != nil {
-		return "", false
+		return ""
 	}
 	info, err := os.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", false
+		return ""
 	}
 	file, err := os.Open(filename)
 	if err != nil {
-		return "", false
+		return ""
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, process.DefaultLogLimit+256))
 	if err != nil {
-		return "", false
+		return ""
 	}
-	header, output, found := strings.Cut(string(data), "\n---\n")
+	return string(data)
+}
+
+func (h *Hub) checkOutput(failed *checkFailure, executable string, argv []string) (string, bool) {
+	data := h.checkLog(failed.Log)
+	header, output, found := strings.Cut(data, "\n---\n")
 	want := fmt.Sprintf("adapter: command\nargv: %q\n", append([]string{executable}, argv[1:]...))
 	trailer := "\n---\nstatus: exit status " + strconv.Itoa(failed.ExitCode) + "\n"
 	body, ended := strings.CutSuffix(output, trailer)

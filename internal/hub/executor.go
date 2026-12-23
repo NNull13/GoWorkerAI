@@ -508,11 +508,11 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			agentStep.Prompt = coordinatorPrompt(agentStep.Prompt, stream.digest)
 		}
 		if failure != nil {
-			touches := step.Context.ResolveTouches(task.Inputs)
+			touches, output := step.Context.ResolveTouches(task.Inputs), h.repairOutput(failure)
 			if failure.parsed && len(touches) > 0 {
-				agentStep.Prompt = workflows.ScopedFixPrompt(agentStep.Prompt, failure.Output, touches, failure.Failures)
+				agentStep.Prompt = workflows.ScopedFixPrompt(agentStep.Prompt, output, touches, failure.Failures)
 			} else {
-				agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, failure.Output)
+				agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, output)
 			}
 		}
 		if stream.modelFallback {
