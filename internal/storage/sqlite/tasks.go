@@ -142,7 +142,11 @@ func (s *Store) Get(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	return getTask(ctx, s.readDB, taskNum)
+	task, err := getTask(ctx, s.readDB, taskNum)
+	if errors.Is(err, storage.ErrNotFound) {
+		return tasks.Task{}, storage.Describe(storage.ErrNotFound, "task %s does not exist: run goworker list to see the tasks", id)
+	}
+	return task, err
 }
 
 func getTask(ctx context.Context, db taskQueryer, taskNum int64) (tasks.Task, error) {
@@ -615,7 +619,7 @@ func (s *Store) Cancel(ctx context.Context, id string) error {
 			}
 			return recordFields(ctx, tx, taskNum, attemptNum, task.Step, tasks.EventKind(tasks.Cancelling), map[string]string{"attempt_id": task.AttemptID}, s.nowMillis())
 		default:
-			return fmt.Errorf("%w: cannot cancel task %s in state %s", storage.ErrConflict, id, task.Status)
+			return storage.Describe(storage.ErrConflict, "cannot cancel task %s in state %s", id, task.Status)
 		}
 	})
 }

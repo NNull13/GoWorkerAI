@@ -630,6 +630,19 @@ func TestDeliveryRecoversAfterARestart(t *testing.T) {
 	}
 }
 
+func TestDeliverSaysWhyATaskHasNoWork(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", "")
+	task, _, err := f.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo", Inputs: json.RawMessage(`{"summary":"Improve it"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.Deliver(t.Context(), task.ID, client.DeliverTaskRequest{})
+	if want := "task " + task.ID + " is queued and has no work to deliver"; !errors.Is(err, storage.ErrConflict) || err == nil || err.Error() != want {
+		t.Fatalf("Deliver = %v, want conflict %q", err, want)
+	}
+}
+
 func TestHandleDismissesAFailedDelivery(t *testing.T) {
 	t.Parallel()
 	f := newDeliverFixture(t, "", "")

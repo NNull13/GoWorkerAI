@@ -35,7 +35,7 @@ func (h *Hub) TaskDiff(ctx context.Context, id, snapshot string) (client.TaskDif
 		return client.TaskDiff{}, err
 	}
 	if len(steps) == 0 {
-		return client.TaskDiff{}, fmt.Errorf("task %s has no stored diff: %w", id, storage.ErrNotFound)
+		return client.TaskDiff{}, storage.Describe(storage.ErrNotFound, "task %s has no stored diff", id)
 	}
 	if snapshot == "" {
 		snapshot = steps[len(steps)-1].Snapshot

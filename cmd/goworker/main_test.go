@@ -487,7 +487,8 @@ func TestCLIInvalidArguments(t *testing.T) {
 		{"approve", []string{"approve", "a_0001"}, "approve needs --hash"},
 		{"reject", []string{"reject", "a_0001"}, "--reason REASON"},
 		{"global_flag", []string{"--bogus", "list"}, "flag provided but not defined"},
-		{"unknown_command", []string{"unknown"}, "unknown command: unknown"},
+		{"unknown_command", []string{"unknown"}, "unknown command: unknown\nrun goworker --help to list the commands"},
+		{"misspelled_command", []string{"lst"}, "unknown command: lst\ndid you mean list?"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			requireCLIFailure(t, 2, tt.hint, append([]string{"--state-dir", dir}, tt.args...)...)
@@ -761,11 +762,13 @@ func TestCLIErrorExitCodes(t *testing.T) {
 		requireCLIFailure(t, 1, "already owned by a daemon", append(state, "serve")...)
 	})
 	t.Run("missing", func(t *testing.T) {
-		requireCLIFailure(t, 3, "NOT_FOUND", append(state, "status", "t_9999")...)
+		requireCLIFailure(t, 3, "task t_9999 does not exist: run goworker list", append(state, "status", "t_9999")...)
+		requireCLIFailure(t, 3, "task t_9999 does not exist: run goworker list", append(state, "wait", "t_9999")...)
+		requireCLIFailure(t, 3, "approval ap_9999 does not exist: run goworker approvals list", append(state, "approvals", "show", "ap_9999")...)
 	})
 	t.Run("unavailable", func(t *testing.T) {
 		d.stop()
-		requireCLIFailure(t, 5, "daemon request failed", append(state, "submit", "demo", "--project", "sandbox")...)
+		requireCLIFailure(t, 5, "the daemon is not running for the state directory "+d.state+"; start it with: goworker --state-dir "+cli.ShellQuote(d.state)+" serve", append(state, "submit", "demo", "--project", "sandbox")...)
 	})
 }
 

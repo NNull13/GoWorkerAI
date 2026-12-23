@@ -80,9 +80,57 @@ func PrintUsage(w io.Writer, command string) error {
 // not carry one yet.
 func withUsage(command string, err error) error {
 	var exit ExitError
-	if !errors.As(err, &exit) || exit.Code != 2 || strings.Contains(exit.Message, usagePrefix) {
+	if _, known := commandUsage[command]; !known || !errors.As(err, &exit) || exit.Code != 2 || strings.Contains(exit.Message, usagePrefix) {
 		return err
 	}
 	exit.Message += "\n" + Usage(command)
 	return exit
+}
+
+// unknownCommand is the failure for a command that does not exist. It names
+// the closest command when one is a letter or two away, and where to list them.
+func unknownCommand(command string) error {
+	message := "unknown command: " + command
+	if match := closestCommand(command); match != "" {
+		message += "\ndid you mean " + match + "?"
+	}
+	return usage(message + "\nrun goworker --help to list the commands")
+}
+
+// closestCommand returns the one command within two edits of name, or "" when
+// none is, or when two are equally close.
+func closestCommand(name string) string {
+	best, bestDistance, tied := "", 3, false
+	for _, command := range slices.Sorted(maps.Keys(commandUsage)) {
+		switch distance := editDistance(name, command); {
+		case distance < bestDistance:
+			best, bestDistance, tied = command, distance, false
+		case distance == bestDistance:
+			tied = true
+		}
+	}
+	if tied || bestDistance >= len(name) {
+		return ""
+	}
+	return best
+}
+
+// editDistance counts the insertions, deletions and substitutions that turn a into b.
+func editDistance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		diagonal := row[0]
+		row[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			diagonal, row[j] = row[j], min(row[j]+1, row[j-1]+1, diagonal+cost)
+		}
+	}
+	return row[len(b)]
 }

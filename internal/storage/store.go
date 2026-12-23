@@ -41,6 +41,21 @@ var (
 	ErrCancelRequested = errors.New("cancellation requested")
 )
 
+// described is an error that reads as its own text and still matches a
+// sentinel with errors.Is, so a message does not repeat the sentinel's words.
+type described struct {
+	text string
+	kind error
+}
+
+func (e described) Error() string { return e.text }
+func (e described) Unwrap() error { return e.kind }
+
+// Describe returns an error that says text and matches kind with errors.Is.
+func Describe(kind error, format string, args ...any) error {
+	return described{text: fmt.Sprintf(format, args...), kind: kind}
+}
+
 // Request describes a validated task admission request.
 type Request struct {
 	Workflow      string

@@ -29,7 +29,7 @@ func main() {
 	err := run(ctx, os.Args[1:])
 	stop()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, cli.ErrorText(err))
 		os.Exit(cli.ExitStatus(err))
 	}
 }
@@ -91,7 +91,7 @@ func run(ctx context.Context, args []string) error {
 	defer connection.CloseIdleConnections()
 	if args[0] == "eval" {
 		deps := eval.Deps{Client: connection, StateDir: stateDir, Adapters: manifestAdapters(), FormatReport: cli.FormatReport}
-		return eval.Run(ctx, deps, args[1:], os.Stdout)
+		return cli.DaemonDown(eval.Run(ctx, deps, args[1:], os.Stdout), stateDir)
 	}
 	if args[0] == "mcp" {
 		if len(args) != 1 {
@@ -104,7 +104,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	deps := cliDeps()
 	deps.StateDir = stateDir
-	return cli.Run(ctx, deps, connection, args, globalArgs(flags, stateDir))
+	return cli.DaemonDown(cli.Run(ctx, deps, connection, args, globalArgs(flags, stateDir)), stateDir)
 }
 
 func isOfflineCommand(args []string) bool {

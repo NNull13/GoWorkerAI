@@ -2,11 +2,17 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 )
 
@@ -86,4 +92,72 @@ func captureRunStdout(t *testing.T, run func() error) []byte {
 		t.Fatalf("output %s, read %v, run %v", data, err, runErr)
 	}
 	return data
+}
+
+func TestErrorTextDropsARepeatedCode(t *testing.T) {
+	t.Parallel()
+	repeated := &client.APIError{StatusCode: http.StatusBadRequest, Code: "INPUT_INVALID", Message: "INPUT_INVALID at inputs.brief: required input is missing"}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"code in the message", repeated, "INPUT_INVALID at inputs.brief: required input is missing"},
+		{"plain message", &client.APIError{StatusCode: http.StatusNotFound, Code: "NOT_FOUND", Message: "task t_1 does not exist"}, "NOT_FOUND: task t_1 does not exist"},
+		{"code only inside a word", &client.APIError{Code: "CONFLICT", Message: "CONFLICTING state"}, "CONFLICT: CONFLICTING state"},
+		{"wrapped keeps its context", fmt.Errorf("submit: %w", repeated), "submit: INPUT_INVALID: INPUT_INVALID at inputs.brief: required input is missing"},
+		{"not an API error", errors.New("boom"), "boom"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ErrorText(tt.err); got != tt.want {
+				t.Fatalf("ErrorText = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	if got := ExitStatus(repeated); got != 2 {
+		t.Fatalf("exit status = %d, want 2", got)
+	}
+}
+
+func TestDaemonDownNamesTheCommandToStartIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	defaultDir, err := client.DefaultStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := &client.TransportError{Err: &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.ENOENT)}}
+	refused := &client.TransportError{Err: &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}}
+	timedOut := &client.TransportError{Err: os.ErrDeadlineExceeded}
+	for _, tt := range []struct {
+		name     string
+		err      error
+		stateDir string
+		want     string
+	}{
+		{"socket missing, default directory", missing, defaultDir, "the daemon is not running; start it with: goworker serve"},
+		{"socket refuses, default directory", refused, defaultDir, "the daemon is not running; start it with: goworker serve"},
+		{"another directory", missing, "/srv/gw", "the daemon is not running for the state directory /srv/gw; start it with: goworker --state-dir /srv/gw serve"},
+		{"directory that needs quoting", refused, "/srv/my gw", "the daemon is not running for the state directory /srv/my gw; start it with: goworker --state-dir '/srv/my gw' serve"},
+		{"wrapped in context", fmt.Errorf("list: %w", missing), "/srv/gw", "the daemon is not running for the state directory /srv/gw; start it with: goworker --state-dir /srv/gw serve"},
+		{"any other transport failure", timedOut, "/srv/gw", timedOut.Error()},
+		{"not a transport failure", errors.New("boom"), "/srv/gw", "boom"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := DaemonDown(tt.err, tt.stateDir)
+			if got.Error() != tt.want {
+				t.Fatalf("DaemonDown = %q, want %q", got, tt.want)
+			}
+			if ExitStatus(got) != ExitStatus(tt.err) || !errors.Is(got, errors.Unwrap(tt.err)) && !errors.Is(got, tt.err) {
+				t.Fatalf("exit %d, wrapped = %v; want the original error kept (exit %d)", ExitStatus(got), errors.Is(got, tt.err), ExitStatus(tt.err))
+			}
+		})
+	}
+	if got := ExitStatus(DaemonDown(missing, "/srv/gw")); got != 5 {
+		t.Fatalf("exit status = %d, want 5", got)
+	}
+	var transport *client.TransportError
+	if !errors.As(DaemonDown(missing, "/srv/gw"), &transport) || !errors.Is(DaemonDown(missing, "/srv/gw"), syscall.ENOENT) {
+		t.Fatal("the transport error and its cause must stay reachable")
+	}
 }

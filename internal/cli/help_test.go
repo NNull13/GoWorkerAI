@@ -42,7 +42,7 @@ func TestWithUsage(t *testing.T) {
 		{"other exit code", "status", ExitError{Code: 3, Message: "missing"}, "missing"},
 		{"adds usage", "status", usage("bad"), "bad\n" + Usage("status")},
 		{"keeps usage", "status", usage(Usage("watch")), Usage("watch")},
-		{"unknown command", "nope", usage("unknown command: nope"), "unknown command: nope\n" + Usage("")},
+		{"unknown command keeps its own text", "nope", usage("unknown command: nope"), "unknown command: nope"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -52,6 +52,31 @@ func TestWithUsage(t *testing.T) {
 				t.Fatalf("got %v, want nil", got)
 			case tt.err != nil && (got == nil || got.Error() != tt.want):
 				t.Fatalf("got %v, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{"nothing close", "foo", "unknown command: foo\nrun goworker --help to list the commands"},
+		{"one letter away", "lst", "unknown command: lst\ndid you mean list?\nrun goworker --help to list the commands"},
+		{"one letter more", "statuss", "unknown command: statuss\ndid you mean status?\nrun goworker --help to list the commands"},
+		{"two letters away", "stauts", "unknown command: stauts\ndid you mean status?\nrun goworker --help to list the commands"},
+		{"three letters away", "statusxyz", "unknown command: statusxyz\nrun goworker --help to list the commands"},
+		{"two commands equally close", "lig", "unknown command: lig\nrun goworker --help to list the commands"},
+		{"too short to guess", "x", "unknown command: x\nrun goworker --help to list the commands"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := unknownCommand(tt.command)
+			if got := withUsage(tt.command, err); got.Error() != tt.want || ExitStatus(got) != 2 {
+				t.Fatalf("got %q (exit %d), want %q (exit 2)", got, ExitStatus(got), tt.want)
 			}
 		})
 	}

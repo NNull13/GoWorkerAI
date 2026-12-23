@@ -123,6 +123,9 @@ func TestTaskDiffWithoutStoredDiff(t *testing.T) {
 			t.Errorf("task %s: error = %v, want not found", id, err)
 		}
 	}
+	if _, err := f.hub.TaskDiff(t.Context(), f.task.ID, ""); err == nil || err.Error() != "task "+f.task.ID+" has no stored diff" {
+		t.Errorf("error = %v, want the plain text", err)
+	}
 }
 
 // The recorded path decides which file is read, so one that leaves the task's

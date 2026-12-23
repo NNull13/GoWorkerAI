@@ -80,6 +80,9 @@ func (s *Store) Approval(ctx context.Context, id string) (tasks.Approval, error)
 		return tasks.Approval{}, err
 	}
 	approval, _, _, err := getApproval(ctx, s.readDB, approvalNum)
+	if errors.Is(err, storage.ErrNotFound) {
+		return tasks.Approval{}, storage.Describe(storage.ErrNotFound, "approval %s does not exist: run goworker approvals list to see the pending ones", id)
+	}
 	return approval, err
 }
 

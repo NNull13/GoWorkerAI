@@ -99,7 +99,7 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 	case "wait":
 		return waitCommand(ctx, c, args[1:])
 	default:
-		return usage("unknown command: " + args[0])
+		return unknownCommand(args[0])
 	}
 }
 

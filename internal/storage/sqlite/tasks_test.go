@@ -348,6 +348,15 @@ func TestHandleRejectsOtherStatesAndBadNotes(t *testing.T) {
 	if err := s.Handle(ctx, "t_9999", "note"); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("handle missing task = %v", err)
 	}
+	if _, err := s.Get(ctx, "t_9999"); !errors.Is(err, storage.ErrNotFound) || err.Error() != "task t_9999 does not exist: run goworker list to see the tasks" {
+		t.Fatalf("get missing task = %v", err)
+	}
+	if _, err := s.Approval(ctx, "ap_9999"); !errors.Is(err, storage.ErrNotFound) || err.Error() != "approval ap_9999 does not exist: run goworker approvals list to see the pending ones" {
+		t.Fatalf("get missing approval = %v", err)
+	}
+	if err := s.Cancel(ctx, task.ID); !errors.Is(err, storage.ErrConflict) || err.Error() != "cannot cancel task "+task.ID+" in state succeeded" {
+		t.Fatalf("cancel succeeded task = %v", err)
+	}
 	submitTestTask(t, s, revision)
 	failed, err := s.Claim(ctx)
 	if err != nil {

@@ -70,7 +70,7 @@ func (h *Hub) Deliver(ctx context.Context, id string, req client.DeliverTaskRequ
 		return client.Integration{}, err
 	}
 	if task.Status != tasks.Succeeded || task.Delivery == nil {
-		return client.Integration{}, fmt.Errorf("%w: task %s is %s and has no work to deliver", storage.ErrConflict, id, task.Status)
+		return client.Integration{}, storage.Describe(storage.ErrConflict, "task %s is %s and has no work to deliver", id, task.Status)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
