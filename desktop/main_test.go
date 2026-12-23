@@ -1777,7 +1777,7 @@ func TestSubtaskHierarchyIsWired(t *testing.T) {
 			t.Errorf("queue.js lacks %s", want)
 		}
 	}
-	for _, want := range []string{"GoWorkerLogic.taskFamily(", `t("task.launched_by")`, `t("task.starts_from")`, "renderTaskChildren("} {
+	for _, want := range []string{"GoWorkerLogic.taskFamily(", `"task.launched_by"`, `t("task.starts_from")`, "renderTaskChildren("} {
 		if !strings.Contains(task, want) {
 			t.Errorf("task.js lacks %s", want)
 		}
@@ -2307,14 +2307,14 @@ const task = (id, extra) => ({id, inputs: {summary: "Work " + id}, ...extra});
 const tasks = [
   task("t_1", {source: "operator"}), task("t_2", {source: "trigger/nightly"}), task("t_3", {source: "agent", parent_id: "t_1"}),
   task("t_4", {source: "agent"}), task("t_5", {source: "trigger/nightly"}), task("t_6", {source: "operator"}), task("t_7", {}),
-  task("t_8", {source: "token/bot"}),
+  task("t_8", {source: "token/bot"}), task("t_9", {source: "recovery", parent_id: "t_1"}),
 ];
 const queued = (hoursAgo) => [{kind: "queued", at: new Date(now - hoursAgo * 3600000).toISOString()}];
-const eventsByTask = new Map([["t_1", queued(1)], ["t_2", queued(2)], ["t_3", queued(1)], ["t_4", queued(3)], ["t_5", queued(1)], ["t_6", queued(9)], ["t_8", queued(1)]]);
+const eventsByTask = new Map([["t_1", queued(1)], ["t_2", queued(2)], ["t_3", queued(1)], ["t_4", queued(3)], ["t_5", queued(1)], ["t_6", queued(9)], ["t_8", queued(1)], ["t_9", queued(4)]]);
 const taken = logic.intake({tasks, eventsByTask, nowMs: now, windowMs: 6 * 3600000, latest: 1});
-assert.equal(taken.total, 6);
+assert.equal(taken.total, 7);
 assert.deepEqual(taken.groups.map((g) => [g.kind, g.name, g.count, g.latest.map((l) => l.id)]), [
-  ["you", "", 1, ["t_1"]], ["trigger", "nightly", 2, ["t_5"]], ["coordinator", "t_1", 1, ["t_3"]], ["token", "bot", 1, ["t_8"]], ["agent", "", 1, ["t_4"]],
+  ["you", "", 2, ["t_1"]], ["trigger", "nightly", 2, ["t_5"]], ["coordinator", "t_1", 1, ["t_3"]], ["token", "bot", 1, ["t_8"]], ["agent", "", 1, ["t_4"]],
 ]);
 assert.equal(taken.groups[0].latest[0].title, "Work t_1");
 

@@ -486,7 +486,8 @@ function renderTask(task, approval) {
   appendField(meta, t("task.started_by"), taskOriginNode(task));
   const family = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id);
   if (task.parent_id) {
-    appendField(meta, t("task.launched_by"), family.parent ? taskLinkButton(family.parent) : element("code", "", task.parent_id));
+    const retry = GoWorkerLogic.taskOrigin(task.source).kind === "recovery";
+    appendField(meta, t(retry ? "task.retry_of" : "task.launched_by"), family.parent ? taskLinkButton(family.parent) : element("code", "", task.parent_id));
   }
   if (task.base_task) {
     const base = currentSnapshot.tasks.find((item) => item.id === task.base_task);

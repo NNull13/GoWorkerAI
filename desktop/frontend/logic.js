@@ -2066,7 +2066,8 @@
     }
     for (const { task, at } of started.sort((a, b) => b.at - a.at)) {
       const origin = taskOrigin(task.source);
-      const kind = task.parent_id ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
+      // The retry of an interrupted task has that task as its parent, but a person decided it.
+      const kind = task.parent_id && origin.kind !== "recovery" ? "coordinator" : ["trigger", "token", "agent"].includes(origin.kind) ? origin.kind : "you";
       const name = kind === "coordinator" ? task.parent_id : origin.trigger ?? origin.token ?? "";
       const key = `${kind}:${name}`;
       if (!groups.has(key)) groups.set(key, { kind, name, count: 0, latest: [], at });
