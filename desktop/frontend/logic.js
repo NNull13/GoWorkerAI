@@ -1306,6 +1306,7 @@
         candidates.push({
           profile: profileId,
           access: profiles?.[profileId]?.access || "read_only",
+          tools: Boolean(profiles?.[profileId]?.tools?.length),
         });
       }
     }
@@ -1316,6 +1317,7 @@
         candidates.push({
           profile: profileId,
           access: prof?.access || "read_only",
+          tools: Boolean(prof?.tools?.length),
         });
       }
     }
@@ -1332,7 +1334,66 @@
     return `${baseName}-${n}`;
   }
 
-  function workflowTemplate(kind, catalog) {
+  // documentTemplate is a flow outside code: an agent reads a text, a decision looks at its answer,
+  // and nothing changes a file. Its names are texts of the window, because they are what a person
+  // reads and edits, and say gives them in its language.
+  function documentTemplate(kind, catalog, say) {
+    const id = (key) => idFromText(say(key));
+    const reader = (key, fields) => ({ id: id(key), type: "agent", profile: catalogReader(catalog), prompt: say(`${key}_prompt`), ...(fields && { output: { fields } }) });
+    const summary = { name: id("flowtpl.summary"), type: "string", required: true, max_bytes: 4000 };
+    // An amount or a kind that the agent is not sure of stays empty, and then the task asks the person.
+    const byAmount = (limit, paths) => {
+      const read = reader(`flowtpl.${kind}.read`, [{ name: id("flowtpl.amount"), type: "decimal" }, summary]);
+      return [read, {
+        id: id("flowtpl.large"),
+        type: "decision",
+        paths: [{
+          name: id(`flowtpl.${kind}.large`),
+          label: say(`flowtpl.${kind}.large`),
+          rules: [{ field: `${read.id}.${id("flowtpl.amount")}`, is: "greater_than", value: limit }],
+          steps: [reader(`flowtpl.${kind}.check`)],
+        }],
+        ...paths,
+      }];
+    };
+    const byKind = () => {
+      const kinds = ["automatic", "complaint", "question"].map((key) => ({ key, label: say(`flowtpl.mail.${key}`) }));
+      const field = id("flowtpl.kind");
+      const read = reader("flowtpl.mail.read", [{ name: field, type: "string", max_bytes: 100, enum: kinds.map(({ label }) => label) }, summary]);
+      return [read, {
+        id: id("flowtpl.mail.route"),
+        type: "decision",
+        paths: kinds.map(({ key, label }) => ({
+          name: idFromText(label),
+          label,
+          rules: [{ field: `${read.id}.${field}`, is: "equals", value: label }],
+          ...(key === "automatic" ? { then: "finish" } : { steps: [reader(`flowtpl.mail.${key}_answer`)] }),
+        })),
+      }];
+    };
+    const steps = {
+      invoice: () => byAmount("1000"),
+      mail: byKind,
+      contract: () => byAmount("10000", { else: { steps: [reader("flowtpl.contract.short")] } }),
+    }[kind]();
+    const project = catalogFirstProject(catalog);
+    return {
+      name: uniqueWorkflowName(id(`flowtpl.${kind}.name`), catalog),
+      projects: project ? [project] : [],
+      inputs: { [id(`flowtpl.${kind}.input`)]: { type: "string", required: true, max_bytes: 64000 } },
+      steps: [...steps, { id: id("flowtpl.review"), type: "approval", of: [steps[0].id] }],
+    };
+  }
+
+  // catalogReader proposes who only has to read: a member that cannot change files, if there is one,
+  // and before the one that also has tools, such as a coordinator that starts tasks.
+  function catalogReader(catalog) {
+    const candidates = catalogProfileCandidates(catalog);
+    const readers = candidates.filter((c) => c.access === "read_only");
+    return (readers.find((c) => !c.tools) ?? readers[0] ?? candidates[0])?.profile ?? "";
+  }
+
+  function workflowTemplate(kind, catalog, say = (key) => key) {
     const rawKind = typeof kind === "string" ? kind.trim() : "";
     const firstProject = catalogFirstProject(catalog);
     const projects = firstProject ? [firstProject] : [];
@@ -1340,7 +1401,7 @@
     // The step of a fix needs someone who can change files; the first by name may only read.
     const editorProfile = (candidates.find((c) => c.access === "edit_and_run") ?? candidates.find((c) => c.access === "edit")
       ?? candidates[0])?.profile ?? "";
-    const readOnlyProfile = (candidates.find((c) => c.access === "read_only") ?? candidates[0])?.profile ?? "";
+    const readOnlyProfile = catalogReader(catalog);
 
     switch (rawKind) {
       case "fix":
@@ -1399,6 +1460,10 @@
             { id: "review", type: "approval", of: ["review-code"] },
           ],
         };
+      case "invoice":
+      case "mail":
+      case "contract":
+        return documentTemplate(rawKind, catalog, say);
       case "blank":
         return {
           name: "",

@@ -366,7 +366,7 @@ function stepToEditorStep(step) {
 function buildInitialEditorState(workflowName, templateKind, triggerEl) {
   const isNew = !workflowName;
   const source = isNew
-    ? GoWorkerLogic.workflowTemplate(templateKind || "fix-issue", currentConfig)
+    ? GoWorkerLogic.workflowTemplate(templateKind || "fix-issue", currentConfig, t)
     : (currentConfig?.workflows?.[workflowName] ?? {});
 
   const inputsMap = source.inputs && typeof source.inputs === "object" ? source.inputs : {};

@@ -530,6 +530,12 @@ assert.equal(tplReview.steps[0].profile, "ops");
 assert.deepEqual(tplReview.steps.map((s) => s.type), ["agent", "approval"]);
 assert.deepEqual(tplReview.steps[1].of, ["review-code"]);
 
+// Between two members that only read, it is the one without tools and not a coordinator.
+const readers = { projects: {repo: {}}, profiles: { boss: { access: "read_only", tools: ["task.submit"] }, reader: { access: "read_only" } } };
+assert.equal(logic.workflowTemplate("review-only", readers).steps[0].profile, "reader");
+delete readers.profiles.reader;
+assert.equal(logic.workflowTemplate("invoice", readers).steps[0].profile, "boss");
+
 const tplBlank = logic.workflowTemplate("blank", baseConfig);
 assert.deepEqual(tplBlank, { name: "", projects: ["repo"], inputs: {}, steps: [] });
 
@@ -1237,9 +1243,9 @@ func TestHomeFailureCopyAndCatalogUsage(t *testing.T) {
 
 	appJS := readFrontendApp(t)
 	sources := readFrontend(t, "index.html") + "\n" + readFrontend(t, "logic.js") + "\n" + appJS
-	dyn := regexp.MustCompile("\\b(?:t|has)\\(\\s*`([^`$]+)\\$\\{")
+	dyn := regexp.MustCompile("\\b(?:t|has|say)\\(\\s*`([^`$]+)\\$\\{")
 	var prefixes []string
-	for _, m := range dyn.FindAllStringSubmatch(appJS, -1) {
+	for _, m := range dyn.FindAllStringSubmatch(sources, -1) {
 		prefixes = append(prefixes, m[1])
 	}
 	for _, key := range keys(c["en"]) {

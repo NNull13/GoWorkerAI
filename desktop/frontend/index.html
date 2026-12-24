@@ -573,6 +573,39 @@
                   <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
                 </span>
               </button>
+              <button type="button" id="template-invoice" class="template-card" data-template="invoice">
+                <span class="template-card-title" data-i18n="workflows.template.invoice_title">Check invoices</span>
+                <span class="template-card-desc" data-i18n="workflows.template.invoice_desc">An agent reads the invoice. Large ones get a second check before your review.</span>
+                <span class="template-card-flow">
+                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-decision"><span class="mini-step-glyph" aria-hidden="true">◇</span><span data-i18n="workflows.step.kind.decision">Decision</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
+                </span>
+              </button>
+              <button type="button" id="template-mail" class="template-card" data-template="mail">
+                <span class="template-card-title" data-i18n="workflows.template.mail_title">Answer support mail</span>
+                <span class="template-card-desc" data-i18n="workflows.template.mail_desc">Sorts each mail and drafts the answer for you to send. Automatic replies end there.</span>
+                <span class="template-card-flow">
+                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-decision"><span class="mini-step-glyph" aria-hidden="true">◇</span><span data-i18n="workflows.step.kind.decision">Decision</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
+                </span>
+              </button>
+              <button type="button" id="template-contract" class="template-card" data-template="contract">
+                <span class="template-card-title" data-i18n="workflows.template.contract_title">Review contracts</span>
+                <span class="template-card-desc" data-i18n="workflows.template.contract_desc">Large contracts get a list of risks, and the rest a short summary.</span>
+                <span class="template-card-flow">
+                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-decision"><span class="mini-step-glyph" aria-hidden="true">◇</span><span data-i18n="workflows.step.kind.decision">Decision</span></span>
+                  <span class="mini-step-arrow" aria-hidden="true">→</span>
+                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
+                </span>
+              </button>
               <button type="button" id="template-blank" class="template-card" data-template="blank">
                 <span class="template-card-title" data-i18n="workflows.template.blank_title">Blank</span>
                 <span class="template-card-desc" data-i18n="workflows.template.blank_desc">Start with an empty flow and add the exact steps you want.</span>
