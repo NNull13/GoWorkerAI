@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -209,6 +210,10 @@ func (n *Notifications) notifyTriggers(ctx context.Context, event client.Event) 
 		}
 		return
 	}
+	if event.Kind == "config_published" {
+		n.forgetFixedTriggers(ctx)
+		return
+	}
 	prefs := n.currentPrefs()
 	if event.Kind != "trigger_error" || !prefs.Failure {
 		return
@@ -226,6 +231,24 @@ func (n *Notifications) notifyTriggers(ctx context.Context, event client.Event) 
 		notice := Notice{ID: fmt.Sprintf("%s-%d", key, event.Seq), Title: text["trigger.title"], Body: fmt.Sprintf(text["trigger.body"], item.Workflow)}
 		n.sent[key] = n.out.Notify(notice) == nil
 	}
+}
+
+// forgetFixedTriggers lets the triggers that a publication changed or removed
+// notify again. They start over without an event that says they work.
+func (n *Notifications) forgetFixedTriggers(ctx context.Context) {
+	inbox, err := n.api.Inbox(ctx)
+	if err != nil {
+		return
+	}
+	failing := make(map[string]bool)
+	for _, item := range inbox.Items {
+		if item.Kind == client.InboxTrigger {
+			failing[triggerNotice(item.TriggerID)] = true
+		}
+	}
+	maps.DeleteFunc(n.sent, func(key string, _ bool) bool {
+		return strings.HasPrefix(key, triggerNotice("")) && !failing[key]
+	})
 }
 
 func triggerNotice(id string) string { return "trigger/" + id }

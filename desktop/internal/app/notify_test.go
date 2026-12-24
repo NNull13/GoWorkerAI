@@ -230,10 +230,18 @@ func TestTriggerThatStoppedWorkingNotifiesOnce(t *testing.T) {
 	api.failing = []string{"mail"}
 	event("trigger_error", 5*time.Second)
 	titles(stopped, stopped)
+	event("config_published", 6*time.Second) // changed something else
+	event("trigger_error", 6*time.Second)
+	titles(stopped, stopped)
+	api.failing = nil
+	event("config_published", 6*time.Second)
+	api.failing = []string{"mail"}
+	event("trigger_error", 6*time.Second)
+	titles(stopped, stopped, stopped)
 	notes.SetPrefs(NotifyPrefs{Lang: "es"})
 	event("trigger_resumed", 6*time.Second)
 	event("trigger_error", 7*time.Second)
-	titles(stopped, stopped)
+	titles(stopped, stopped, stopped)
 }
 
 func TestNotifySettingsRoute(t *testing.T) {
