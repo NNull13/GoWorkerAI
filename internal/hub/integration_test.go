@@ -680,13 +680,21 @@ func TestImplicitCheckRepairsAndReachesApproval(t *testing.T) {
 	}
 }
 
+// runAgentStep runs one step outside of a task.
+func runAgentStep(t *testing.T, h *Hub, cfg workflows.Catalog, step workflows.Step, stream *stepOutput) (workflows.StepEvidence, error) {
+	t.Helper()
+	run := stepRun{taskRun: &taskRun{hub: h, cfg: cfg, tree: worktree{ws: h.ws, artifacts: t.TempDir()}}, step: step, stream: stream}
+	return run.run(t.Context())
+}
+
 func TestRoleStepWithoutMemberFailsBeforeResolvingProfile(t *testing.T) {
 	h := New(Deps{NewAgent: func(string, agents.Options) (agents.Agent, error) {
 		t.Fatal("role step reached adapter creation")
 		return nil, nil
 	}})
 	step := workflows.Step{ID: "implement", Kind: workflows.StepAgent, Role: "editor"}
-	_, err := h.executeStep(t.Context(), workflows.Catalog{}, workflows.Project{}, tasks.Task{}, step, "", "", "", nil, nil, 0, nil, "")
+	run := stepRun{taskRun: &taskRun{hub: h}, step: step}
+	_, err := run.run(t.Context())
 	if err == nil || err.Error() != `step implement: no team member is assigned to role "editor"` {
 		t.Fatalf("role step error = %v", err)
 	}
@@ -1403,7 +1411,7 @@ func TestExecuteStepDirectMCPGrants(t *testing.T) {
 				{Name: "broker", Kind: "mcp", Mode: "brokered", Command: "/bin/broker"},
 			}}
 			stream := &stepOutput{attempt: &attemptOutput{hub: h}}
-			_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, stream, 0, nil, "")
+			_, err := runAgentStep(t, h, cfg, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, stream)
 			if err == nil {
 				t.Fatal("expected capture error")
 			}
@@ -1423,7 +1431,7 @@ func TestExecuteStepDirectMCPMissingEnvironment(t *testing.T) {
 	}
 	cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": {Tools: []string{"direct"}}}, Tools: []workflows.Tool{{Name: "direct", Kind: "mcp", Mode: "direct", Env: map[string]string{"TOKEN": "env:" + source}}}}
 	h := New(Deps{})
-	_, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{}}, 0, nil, "")
+	_, err := runAgentStep(t, h, cfg, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, &stepOutput{attempt: &attemptOutput{}})
 	if err == nil || !strings.Contains(err.Error(), source) || strings.Contains(err.Error(), "temporary") {
 		t.Fatalf("error = %v", err)
 	}
@@ -1438,7 +1446,7 @@ func TestExecuteStepSkillsResolution(t *testing.T) {
 			profile.Skills = []skills.Skill{{Name: "review"}}
 		}
 		cfg := workflows.Catalog{Profiles: map[string]workflows.Profile{"p": profile}}
-		_, _ = h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, "", t.TempDir(), "", nil, &stepOutput{attempt: &attemptOutput{hub: h}}, 0, nil, "")
+		_, _ = runAgentStep(t, h, cfg, workflows.Step{ID: "step", Kind: workflows.StepAgent, Profile: "p"}, &stepOutput{attempt: &attemptOutput{hub: h}})
 		if !reflect.DeepEqual(capture.step.Skills, profile.Skills) {
 			t.Fatalf("skills: %#v", capture.step.Skills)
 		}

@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
-	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -53,7 +51,7 @@ func TestLegacyReservedToolEnvironment(t *testing.T) {
 	}
 
 	stream := &stepOutput{attempt: &attemptOutput{hub: h}}
-	if _, err := h.executeStep(context.Background(), cfg, workflows.Project{}, tasks.Task{}, workflows.Step{ID: "implement", Kind: workflows.StepAgent, Profile: "agent"}, "", t.TempDir(), "", nil, stream, 0, nil, ""); err == nil {
+	if _, err := runAgentStep(t, h, cfg, workflows.Step{ID: "implement", Kind: workflows.StepAgent, Profile: "agent"}, stream); err == nil {
 		t.Fatal("expected capture error")
 	}
 	want := []agents.MCPServer{{Name: "legacy", Command: "/bin/server", Env: []string{"KEEP=kept-value"}}}

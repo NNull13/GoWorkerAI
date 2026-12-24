@@ -283,7 +283,7 @@ func (stubWorkspace) Deliver(context.Context, string, string, string, string, st
 
 func TestGoldenSnapshotHash(t *testing.T) {
 	ws := stubWorkspace{diff: []byte("diff --git a/README.md b/README.md\n+changed\n")}
-	snapshot, diff, err := workspaceEvidence(context.Background(), ws, "/repo", "/ws", "/art", "0123abc")
+	snapshot, diff, err := worktree{ws: ws, project: "/repo", path: "/ws", artifacts: "/art", base: "0123abc"}.snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

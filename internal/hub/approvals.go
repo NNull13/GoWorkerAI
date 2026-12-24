@@ -13,36 +13,18 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// gate opens the approval at position index with its risk report and returns
-// the report.
-func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, index int, project, workspace, artifacts, base, policy, session string, workflow workflows.Workflow, observed executionEvidence) error {
-	step := workflow.Steps[index]
-	snapshot, diff, err := workspaceEvidence(ctx, h.ws, project, workspace, artifacts, base)
+// gate opens the approval at position index with its risk report.
+func (r *taskRun) gate(ctx context.Context, index int) error {
+	h, step := r.hub, r.workflow.Steps[index]
+	snapshot, diff, err := r.tree.snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	subject := tasks.Subject[workflows.StepEvidence]{Policy: policy, Snapshot: snapshot}
-	reviewed := slices.DeleteFunc(slices.Clone(step.Of), func(id string) bool {
-		_, i, ok := workflow.Step(id)
-		return ok && workflow.Route(i, observed.taken) == workflows.RouteSkips
-	})
-	if last := lastStep(workflow, index, observed); workflow.Decides() && last != "" {
-		// The step that ran last depends on the paths taken, so the gate cannot
-		// always name it, and it can have changed the workspace.
-		reviewed = append(slices.DeleteFunc(reviewed, func(id string) bool { return id == last }), last)
+	subject := tasks.Subject[workflows.StepEvidence]{Policy: r.policy, Snapshot: snapshot}
+	if subject.Evidence, err = r.reviewed(index, snapshot); err != nil {
+		return err
 	}
-	for _, id := range reviewed {
-		item, ok := observed.latest[id]
-		if !ok {
-			return fmt.Errorf("approval evidence for step %q is missing", id)
-		}
-		subject.Evidence = append(subject.Evidence, item)
-	}
-	if len(subject.Evidence) == 0 || subject.Evidence[len(subject.Evidence)-1].Snapshot != snapshot {
-		return errors.New("workspace changed after the last reviewed step; submit a new run")
-	}
-	subject.Evidence = observed.forApproval(workflow, subject.Evidence)
-	requested, err := h.db.Events(ctx, task.ID, tasks.ApprovalChangesRequested)
+	requested, err := h.db.Events(ctx, r.task.ID, tasks.ApprovalChangesRequested)
 	if err != nil {
 		return err
 	}
@@ -52,7 +34,7 @@ func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, 
 			revisions++
 		}
 	}
-	report := h.assessRisk(ctx, task, cfg, workflow, index, diff, snapshot, observed, revisions)
+	report := r.assessRisk(ctx, index, diff, snapshot, revisions)
 	if subject.Risk, err = json.Marshal(report); err != nil {
 		return err
 	}
@@ -62,16 +44,43 @@ func (h *Hub) gate(ctx context.Context, task tasks.Task, cfg workflows.Catalog, 
 	}
 	h.gates.RLock()
 	defer h.gates.RUnlock()
-	err = h.db.PauseApproval(ctx, task.ID, task.AttemptID, storage.Gate{
+	err = h.db.PauseApproval(ctx, r.task.ID, r.task.AttemptID, storage.Gate{
 		Hash: hashJSON(subject), Subject: value,
-		Expires: h.now().Add(workflows.EffectiveRails(cfg, task.Project, task.Workflow).Approval.Timeout),
-		Session: session, MaxRevisions: step.RevisionLimit(),
+		Expires: h.now().Add(workflows.EffectiveRails(r.cfg, r.task.Project, r.task.Workflow).Approval.Timeout),
+		Session: r.output.sessionToKeep(), MaxRevisions: step.RevisionLimit(),
 	})
 	if err != nil {
 		return err
 	}
-	h.decideGate(ctx, task, report)
+	h.decideGate(ctx, r.task, report)
 	return nil
+}
+
+// reviewed returns the evidence that the approval at position index shows. It
+// fails when the workspace is not as the last of those steps left it.
+func (r *taskRun) reviewed(index int, snapshot string) ([]workflows.StepEvidence, error) {
+	step := r.workflow.Steps[index]
+	names := slices.DeleteFunc(slices.Clone(step.Of), func(id string) bool {
+		_, i, ok := r.workflow.Step(id)
+		return ok && r.workflow.Route(i, r.evidence.taken) == workflows.RouteSkips
+	})
+	if last := lastStep(r.workflow, index, r.evidence); r.workflow.Decides() && last != "" {
+		// The step that ran last depends on the paths taken, so the gate cannot
+		// always name it, and it can have changed the workspace.
+		names = append(slices.DeleteFunc(names, func(id string) bool { return id == last }), last)
+	}
+	var evidence []workflows.StepEvidence
+	for _, id := range names {
+		item, ok := r.evidence.latest[id]
+		if !ok {
+			return nil, fmt.Errorf("approval evidence for step %q is missing", id)
+		}
+		evidence = append(evidence, item)
+	}
+	if len(evidence) == 0 || evidence[len(evidence)-1].Snapshot != snapshot {
+		return nil, errors.New("workspace changed after the last reviewed step; submit a new run")
+	}
+	return r.evidence.forApproval(r.workflow, evidence), nil
 }
 
 // lastStep returns the last step before position index that the task ran, or "".
@@ -227,14 +236,13 @@ func (h *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 		return tasks.Approval{}, err
 	}
 
-	workspace := h.files.Workspace(task.ID)
-	artifacts := h.files.TaskArtifacts(task.ID)
-	root, err := h.projectRoot(ctx, task)
-	if err != nil {
+	tree := worktree{ws: h.ws, path: h.files.Workspace(task.ID), artifacts: h.files.TaskArtifacts(task.ID)}
+	if tree.project, err = h.projectRoot(ctx, task); err != nil {
 		return tasks.Approval{}, err
 	}
-	base, baseErr := h.ws.Base(ctx, root, workspace, artifacts)
-	snapshotMatches := baseErr == nil && h.checkSnapshot(ctx, root, workspace, artifacts, base, subject.Snapshot)
+	var baseErr error
+	tree.base, baseErr = h.ws.Base(ctx, tree.project, tree.path, tree.artifacts)
+	snapshotMatches := baseErr == nil && tree.matches(ctx, subject.Snapshot)
 
 	// Keep publication out of the policy check and decision transaction.
 	// Workspace I/O finishes first, but a changed policy still takes precedence.

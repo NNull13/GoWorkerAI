@@ -64,14 +64,15 @@ func (e *decisionError) Error() string {
 
 // pass moves the task over what no agent or command runs: the decision at
 // position index, if it is one, and then the steps of the paths not taken. It
-// adds the path to evidence.taken and returns the position of the next step.
+// adds the path to those taken and returns the position of the next step.
 // The cursor and the events move together, so a crash leaves the decision open
-// or taken, never half way. readPatch reads the changes of the workspace.
-func (h *Hub) pass(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow, index int, evidence executionEvidence, readPatch func() ([]byte, error)) (int, error) {
+// or taken, never half way.
+func (r *taskRun) pass(ctx context.Context, index int) (int, error) {
+	workflow, taken := r.workflow, r.evidence.taken
 	var events []tasks.Event
 	next := index
-	if step := workflow.Steps[index]; step.Decision != nil && workflow.Route(index, evidence.taken) == workflows.RouteRuns {
-		record, err := h.decide(ctx, task, cfg, step, evidence, readPatch)
+	if step := workflow.Steps[index]; step.Decision != nil && workflow.Route(index, taken) == workflows.RouteRuns {
+		record, err := r.decide(ctx, step)
 		if err != nil {
 			return 0, err
 		}
@@ -80,10 +81,10 @@ func (h *Hub) pass(ctx context.Context, task tasks.Task, cfg workflows.Catalog, 
 			return 0, err
 		}
 		events = append(events, tasks.Event{Kind: tasks.StepDecided, Step: index, Data: data})
-		evidence.taken[step.ID] = record.Path
+		taken[step.ID] = record.Path
 		next++
 	}
-	for ; next < len(workflow.Steps) && workflow.Route(next, evidence.taken) == workflows.RouteSkips; next++ {
+	for ; next < len(workflow.Steps) && workflow.Route(next, taken) == workflows.RouteSkips; next++ {
 		data, err := json.Marshal(decisionRecord{Step: workflow.Steps[next].ID})
 		if err != nil {
 			return 0, err
@@ -93,22 +94,22 @@ func (h *Hub) pass(ctx context.Context, task tasks.Task, cfg workflows.Catalog, 
 	if len(events) == 0 {
 		return 0, fmt.Errorf("step %s depends on a decision that the task did not take", workflow.Steps[index].ID)
 	}
-	return next, h.db.PassSteps(ctx, task.ID, task.AttemptID, events)
+	return next, r.hub.db.PassSteps(ctx, r.task.ID, r.task.AttemptID, events)
 }
 
 // decide returns the path of a decision step. A path that the task took in an
 // earlier round stays, whatever the rules give now, so that every round runs the
 // same steps. It fails with a *decisionError when only a person can choose.
-func (h *Hub) decide(ctx context.Context, task tasks.Task, cfg workflows.Catalog, step workflows.Step, evidence executionEvidence, readPatch func() ([]byte, error)) (decisionRecord, error) {
-	kept, again := evidence.taken[step.ID]
+func (r *taskRun) decide(ctx context.Context, step workflows.Step) (decisionRecord, error) {
+	kept, again := r.evidence.taken[step.ID]
 	if !again {
-		if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
+		if err := r.require(ctx, step.ID); err != nil {
 			return decisionRecord{}, err
 		}
 	}
 	var files []string
 	if step.Decision.Reads(workflows.FilesField) {
-		diff, err := readPatch()
+		diff, err := r.tree.diff(ctx)
 		if err != nil {
 			return decisionRecord{}, fmt.Errorf("step %s: read the changed files: %w", step.ID, err)
 		}
@@ -117,7 +118,7 @@ func (h *Hub) decide(ctx context.Context, task tasks.Task, cfg workflows.Catalog
 			files = change.Paths()
 		}
 	}
-	record := decisionRecord{Step: step.ID, By: byRules, Ruling: step.Decision.Rule(step.Decision.Values(task.Inputs, evidence.latest, files))}
+	record := decisionRecord{Step: step.ID, By: byRules, Ruling: step.Decision.Rule(step.Decision.Values(r.task.Inputs, r.evidence.latest, files))}
 	switch {
 	case again:
 		if record.Path != kept {

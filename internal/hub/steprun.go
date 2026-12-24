@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
@@ -23,314 +23,347 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project workflows.Project, task tasks.Task, step workflows.Step, workspace, artifacts, base string, prior map[string]workflows.StepEvidence, stream *stepOutput, fixAttempt int, failure *checkError, feedback string) (workflows.StepEvidence, error) {
-	if step.Kind == workflows.StepAgent && step.Profile == "" {
+// stepRun is one run of an agent or check step: the original one or a fix
+// attempt.
+type stepRun struct {
+	*taskRun
+	step   workflows.Step
+	stream *stepOutput
+	// fixAttempt is zero for the original run; failure is the check that a fix
+	// attempt repairs.
+	fixAttempt int
+	failure    *checkError
+	feedback   string // what a reviewer asked for, if anything
+	digest     string // what woke a coordinator, if anything
+}
+
+// run runs the step once and returns its evidence.
+func (s *stepRun) run(ctx context.Context) (workflows.StepEvidence, error) {
+	switch s.step.Kind {
+	case workflows.StepAgent:
+		return s.runAgent(ctx)
+	case workflows.StepCheck:
+		return s.runCheck(ctx)
+	default:
+		return workflows.StepEvidence{}, fmt.Errorf("unsupported step type %q", s.step.Kind)
+	}
+}
+
+// logDir returns the directory for the logs of this run. A separate one keeps
+// retries from overwriting the original artifacts or colliding with another
+// step ID.
+func (s *stepRun) logDir() (string, error) {
+	if s.fixAttempt == 0 {
+		return s.tree.artifacts, nil
+	}
+	dir := filepath.Join(s.tree.artifacts, fmt.Sprintf(".fix-%d", s.fixAttempt))
+	return dir, os.MkdirAll(dir, 0o700)
+}
+
+// runAgent invokes the agent of the step, and continues its session while it
+// reports unfinished work.
+func (s *stepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) {
+	step := s.step
+	if step.Profile == "" {
 		// Role steps reach this point with the assigned member's profile.
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: no team member is assigned to role %q", step.ID, step.Role)
 	}
-	stepArtifacts := artifacts
-	if fixAttempt > 0 {
-		// A separate directory keeps retries from overwriting the original artifacts
-		// or colliding with another step ID.
-		stepArtifacts = filepath.Join(artifacts, fmt.Sprintf(".fix-%d", fixAttempt))
-		if err := os.MkdirAll(stepArtifacts, 0o700); err != nil {
-			return workflows.StepEvidence{}, err
-		}
+	logs, err := s.logDir()
+	if err != nil {
+		return workflows.StepEvidence{}, err
 	}
-	logPath := statedir.FreshLog(stepArtifacts, step.ID)
-	agentStep := agents.Step{Workspace: workspace, LogPath: logPath}
-	var (
-		name string
-		opts agents.Options
-		// profileName and provider stay empty for check steps, which consume nothing.
-		profileName, provider string
-		continuing            bool
-	)
-	switch step.Kind {
-	case workflows.StepAgent:
-		agentStep.Output = step.Output
-		var err error
-		if agentStep.DenyRead, agentStep.AllowRead, err = h.files.Private(task.ID); err != nil {
-			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
-		}
-		profile := cfg.Profiles[step.Profile]
-		name = profile.Adapter
-		opts.Executable = profile.Executable
-		for _, tool := range cfg.Tools {
-			if tool.Kind != "mcp" || tool.Mode != "direct" {
-				continue
-			}
-			granted := false
-			for _, grant := range profile.Tools {
-				if grant == tool.Name || grant == tool.Name+".*" || (strings.HasPrefix(grant, tool.Name+".") && slices.Contains(tool.Expose, strings.TrimPrefix(grant, tool.Name+"."))) {
-					granted = true
-					break
-				}
-			}
-			if !granted {
-				continue
-			}
-			server := agents.MCPServer{Name: tool.Name, Command: tool.Command, Args: tool.Args}
-			env, withheld, err := process.ResolveEnv(tool.Env)
-			if err != nil {
-				return workflows.StepEvidence{}, fmt.Errorf("direct MCP server %s: %w", tool.Name, err)
-			}
-			if len(withheld) > 0 {
-				log.Printf("task %s: direct MCP server %s: withheld reserved environment %s", task.ID, tool.Name, strings.Join(withheld, ", "))
-			}
-			server.Env = env
-			agentStep.MCPServers = append(agentStep.MCPServers, server)
-		}
-		agentStep.Skills = profile.Skills
-		agentStep.Model = profile.Model
-		if stream.model != "" {
-			agentStep.Model = stream.model
-		}
-		agentStep.Access = profile.Access
-		agentStep.Network = profile.Network
-		agentStep.Timeout = profile.Timeout
-		agentStep.MaxTurns = profile.MaxTurns
-		sessionKey := step.Profile
-		if len(profile.Models) > 1 {
-			sessionKey += "/" + agentStep.Model
-		}
-		stream.attempt.profile = sessionKey
-		if stream.modelFallback {
-			stream.attempt.discardProfileSessions(step.Profile)
-		}
-		stream.attempt.fresh = cfg.Workflows[task.Workflow].Fresh(step)
-		continuing = step.Output != nil && step.CompletionStatus
-		if continuing {
-			// Continuations and revision resumes use an explicit session, never the
-			// legacy provider session, and stay out of the quota ledger.
-			agentStep.PersistSession = true
-			stream.attempt.fresh = true
-			agentStep.Session = stream.resumeRevision
-		}
-		if !stream.attempt.fresh && fixAttempt == 0 && !stream.modelFallback {
-			agentStep.Session = stream.attempt.takeSession(sessionKey)
-		}
-		provider = profile.Adapter
-		profileName = step.Profile
-		stream.bindProfile = func(ctx context.Context) func() {
-			return h.bindAgentProfile(ctx, task, step.Profile)
-		}
-		instructions := profile.Instructions
-		if tokenFile := h.agentTokenFile(task); tokenFile != "" && h.socketPath != "" {
-			agentStep.Env = append(agentStep.Env,
-				"GOWORKER_SOCKET="+h.socketPath,
-				"GOWORKER_AGENT_TOKEN_FILE="+tokenFile,
-			)
-			if exe, err := os.Executable(); err == nil {
-				if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-					exe = resolved
-				}
-				agentStep.PathPrepend = append(agentStep.PathPrepend, filepath.Dir(exe))
-			}
-			if instructions != "" {
-				instructions = agentPreamble() + "\n\n" + instructions
-			} else {
-				instructions = agentPreamble()
-			}
-		}
-		if profile.Access == workflows.AccessReadOnly {
-			prior = h.withChangedFiles(step, prior)
-		}
-		agentStep.Prompt = workflows.Prompt(instructions, step, task.Inputs, prior, cfg.Language)
-		if feedback != "" {
-			agentStep.Prompt = revisionPrompt(agentStep.Prompt, feedback)
-		}
-		if last, ok := prior[step.ID]; ok && step.Rework != nil && last.Handoff {
-			agentStep.Prompt = secondReviewPrompt(agentStep.Prompt, reworkFeedback(last.Output))
-		}
-		if stream.digest != "" {
-			agentStep.Prompt = coordinatorPrompt(agentStep.Prompt, stream.digest)
-		}
-		if failure != nil {
-			touches, output := step.Context.ResolveTouches(task.Inputs), checks.RepairExcerpt(h.checkBody(failure.Log), failure.Output)
-			if failure.parsed && len(touches) > 0 {
-				agentStep.Prompt = workflows.ScopedFixPrompt(agentStep.Prompt, output, touches, failure.Failures)
-			} else {
-				agentStep.Prompt = workflows.FixPrompt(agentStep.Prompt, output)
-			}
-		}
-		switch {
-		case stream.modelFallback:
-			agentStep.Prompt = modelFallbackPreamble + agentStep.Prompt
-		case stream.cut && workflows.CanEdit(profile.Access):
-			agentStep.Prompt = cutPreamble + agentStep.Prompt
-		}
-	case workflows.StepCheck:
-		name = checkAdapter
-		opts.Argv = project.Check.Argv
-		agentStep.Timeout = project.Check.Timeout
-	default:
-		return workflows.StepEvidence{}, fmt.Errorf("unsupported step type %q", step.Kind)
+	profile := s.cfg.Profiles[step.Profile]
+	call, err := s.agentCall(profile)
+	if err != nil {
+		return workflows.StepEvidence{}, err
 	}
-	var checkStart time.Time
-	if step.Kind == workflows.StepCheck {
-		release, queued, err := h.holdCheckSlot(ctx, task, project, step, stream.index)
-		if err != nil {
-			return workflows.StepEvidence{}, err
-		}
-		defer release()
-		stream.check = checkTiming{QueuedMS: queued.Milliseconds()}
-		checkStart = h.now()
-	}
-	agent, err := h.newAgent(name, opts)
+	call.LogPath = statedir.FreshLog(logs, step.ID)
+	agent, err := s.hub.newAgent(profile.Adapter, agents.Options{Executable: profile.Executable})
 	if err != nil {
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
-	maxContinues := cfg.Profiles[step.Profile].MaxContinues
 	var data workflows.StepEvidence
-	continuation := 0
-	for {
-		if step.Kind == workflows.StepAgent {
-			if err := h.checkBudget(ctx, task, cfg, stream.index); err != nil {
-				return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
-			}
-		}
-		invoked := agent
-		var recorder *handoff.Recorder
-		if step.Kind == workflows.StepAgent && step.Output != nil {
-			recorder = &handoff.Recorder{Agent: agent}
-			invoked = recorder
-		}
-		stepStarted := h.now()
-		result, err := stream.run(ctx, invoked, agentStep)
-		stepDuration := h.now().Sub(stepStarted)
-		var usage storage.StepUsage
-		if step.Kind == workflows.StepAgent {
-			observed := result.Usage
-			if !observed.Known && stream.attempt.step != nil {
-				observed = *stream.attempt.step
-			}
-			usage = stream.attempt.endStep(result, stream.index, step.ID, stream.member, profileName, provider, agentStep.Model, stepStarted, stepDuration)
-			stream.attempt.usage = &usageObservation{stepID: step.ID, step: stream.index, usage: observed,
-				promptBytes: len(agentStep.Prompt), fixAttempt: fixAttempt, continuation: continuation}
-			stream.attempt.flushUsage(ctx)
-		}
+	for continuation := 0; ; continuation++ {
+		done, err := s.invoke(ctx, agent, call, continuation)
 		if err != nil {
-			if step.Kind == workflows.StepAgent {
-				err = h.classifyFailure(ctx, stream.attempt, provider, agentStep.Model, err)
-			}
-			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
-		}
-		logRel, err := h.files.Relative(agentStep.LogPath)
-		if err != nil {
-			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
-		}
-		data = workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}
-		if result.ExitCode != 0 {
-			if step.Kind == workflows.StepCheck {
-				stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
-				data.Output = checks.Excerpt(h.checkBody(logRel), process.Clip(data.Output, process.OutputLimit))
-				return workflows.StepEvidence{}, &checkError{StepEvidence: data, ExitCode: result.ExitCode}
-			}
-			err = fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
-			if step.Kind == workflows.StepAgent {
-				if result.Failure != "" {
-					err = fmt.Errorf("%w\n%s", err, result.Failure)
-				}
-				err = h.classifyFailure(ctx, stream.attempt, provider, agentStep.Model, err)
-			}
 			return workflows.StepEvidence{}, err
 		}
-		if step.Kind != workflows.StepAgent || step.Output == nil {
+		data = done.evidence
+		if step.Output == nil {
 			break
 		}
-		report := result.Output
-		if recorder.Last != "" {
-			report = recorder.Last
-		}
-		editing := workflows.CanEdit(agentStep.Access)
-		if editing && !continuing {
-			// Without a continuation budget an incomplete status is final. The byte
-			// limit and strict parsing apply before a bare status counts.
-			bare, err := handoff.BareIncomplete(report, *step.Output)
-			if err != nil {
-				return workflows.StepEvidence{}, err
-			}
-			if bare {
-				stream.attempt.recordReason(ctx, step.ID, stream.index, reasonIncomplete)
-				return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
-			}
-		}
-		answer, incomplete, err := handoff.Extract(report, *step.Output, continuing)
+		answer, incomplete, err := s.readHandoff(ctx, done, profile)
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
-		if !incomplete && !continuing && editing && handoff.Incomplete(answer) {
-			stream.attempt.recordReason(ctx, step.ID, stream.index, reasonIncomplete)
-			return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
-		}
-		session := result.SessionID
-		switch {
-		case session == "":
-			session = agentStep.Session
-		case agentStep.Session != "" && session != agentStep.Session:
-			session = ""
-		}
+		session := keptSession(call.Session, done.session)
 		if !incomplete {
 			data.Output, data.Handoff = string(answer), true
-			if agentStep.PersistSession && session != "" {
-				stream.reviseSession = sessionRef{step.Profile, stream.member + ":" + session}.String()
+			if call.PersistSession && session != "" {
+				s.stream.reviseSession = sessionRef{step.Profile, s.stream.member + ":" + session}.String()
 			}
 			break
 		}
 		if session == "" {
-			return workflows.StepEvidence{}, fmt.Errorf("continuation_session_unavailable: step %s reported no usable provider session; see %s", step.ID, logRel)
+			return workflows.StepEvidence{}, fmt.Errorf("continuation_session_unavailable: step %s reported no usable provider session; see %s", step.ID, data.Log)
 		}
-		if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
+		if err := s.recordContinuation(ctx, done, profile); err != nil {
 			return workflows.StepEvidence{}, err
 		}
-		// Persist the finished invocation's usage observation before the next one starts.
-		stream.attempt.flushUsage(ctx)
-		next := storage.Continuation{StepID: step.ID, Profile: profileName, Provider: provider, PreviousLog: logRel, FixAttempt: fixAttempt}
-		if err := h.db.RecordContinuation(ctx, task.ID, task.AttemptID, stream.index, maxContinues, next, usage); err != nil {
-			if errors.Is(err, storage.ErrContinueLimit) {
-				stream.attempt.recordReason(ctx, step.ID, stream.index, reasonIncomplete)
-				return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
-			}
-			return workflows.StepEvidence{}, err
-		}
-		stream.attempt.dropLastPending()
-		continuation++
-		agentStep.Prompt, agentStep.Session = continuationPrompt, session
-		agentStep.LogPath = statedir.FreshLog(stepArtifacts, step.ID)
+		call.Prompt, call.Session = continuationPrompt, session
+		call.LogPath = statedir.FreshLog(logs, step.ID)
 	}
-	if step.Kind == workflows.StepCheck {
-		var lintErr error
-		if len(project.Lint.Argv) > 0 {
-			lintErr = h.runLint(ctx, stream, project.Lint, step.ID, stepArtifacts, workspace)
-		}
-		stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
-		if lintErr != nil {
-			var failed *checkError
-			if errors.As(lintErr, &failed) {
-				return workflows.StepEvidence{}, lintErr
-			}
-			return workflows.StepEvidence{}, fmt.Errorf("step %s: lint: %w", step.ID, lintErr)
-		}
-	}
-	if err := h.captureStepEvidence(ctx, project.Root, workspace, artifacts, base, &data); err != nil {
+	if err := s.capture(ctx, &data); err != nil {
 		return workflows.StepEvidence{}, err
 	}
-	if mustChange(step, agentStep.Access) {
-		reportAbs, err := h.files.Absolute(data.Report)
-		if err != nil {
-			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
-		}
-		info, err := os.Stat(reportAbs)
-		if err != nil {
-			return workflows.StepEvidence{}, fmt.Errorf("step %s: read workspace diff: %w", step.ID, err)
-		}
-		if info.Size() == 0 {
-			stream.attempt.recordReason(ctx, step.ID, stream.index, reasonNoChanges)
-			return workflows.StepEvidence{}, fmt.Errorf("%s: the agent made no changes; step %s; see %s", reasonNoChanges, step.ID, data.Log)
-		}
+	if err := s.requireChange(ctx, data, profile); err != nil {
+		return workflows.StepEvidence{}, err
 	}
 	return data, nil
+}
+
+// keptSession returns the session that a next invocation can continue: none
+// when the provider answered from another one than it was given.
+func keptSession(given, reported string) string {
+	if reported == "" || given == "" || reported == given {
+		return cmp.Or(reported, given)
+	}
+	return ""
+}
+
+// continues reports whether the step may report unfinished work and go on.
+func (s *stepRun) continues() bool { return s.step.Output != nil && s.step.CompletionStatus }
+
+// agentCall returns the first invocation of the step's agent, without its log.
+func (s *stepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
+	step, attempt := s.step, s.stream.attempt
+	call := agents.Step{
+		Workspace: s.tree.path, Output: step.Output, Skills: profile.Skills, Model: cmp.Or(s.stream.model, profile.Model),
+		Access: profile.Access, Network: profile.Network, Timeout: profile.Timeout, MaxTurns: profile.MaxTurns,
+	}
+	var err error
+	if call.DenyRead, call.AllowRead, err = s.hub.files.Private(s.task.ID); err != nil {
+		return agents.Step{}, fmt.Errorf("step %s: %w", step.ID, err)
+	}
+	if call.MCPServers, err = s.mcpServers(profile); err != nil {
+		return agents.Step{}, err
+	}
+	attempt.profile = step.Profile
+	if len(profile.Models) > 1 {
+		attempt.profile += "/" + call.Model
+	}
+	if s.stream.modelFallback {
+		attempt.discardProfileSessions(step.Profile)
+	}
+	attempt.fresh = s.workflow.Fresh(step)
+	if s.continues() {
+		// Continuations and revision resumes use an explicit session, never the
+		// legacy provider session, and stay out of the quota ledger.
+		call.PersistSession, call.Session = true, s.stream.resumeRevision
+		attempt.fresh = true
+	}
+	if !attempt.fresh && s.fixAttempt == 0 && !s.stream.modelFallback {
+		call.Session = attempt.takeSession(attempt.profile)
+	}
+	s.stream.bindProfile = func(ctx context.Context) func() {
+		return s.hub.bindAgentProfile(ctx, s.task, step.Profile)
+	}
+	instructions := profile.Instructions
+	if tokenFile := s.hub.agentTokenFile(s.task); tokenFile != "" && s.hub.socketPath != "" {
+		call.Env = []string{"GOWORKER_SOCKET=" + s.hub.socketPath, "GOWORKER_AGENT_TOKEN_FILE=" + tokenFile}
+		if exe, err := os.Executable(); err == nil {
+			if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+				exe = resolved
+			}
+			call.PathPrepend = []string{filepath.Dir(exe)}
+		}
+		if instructions != "" {
+			instructions = "\n\n" + instructions
+		}
+		instructions = agentPreamble() + instructions
+	}
+	call.Prompt = s.prompt(instructions, profile.Access)
+	return call, nil
+}
+
+// mcpServers returns the direct MCP servers that the profile was granted.
+func (s *stepRun) mcpServers(profile workflows.Profile) ([]agents.MCPServer, error) {
+	var servers []agents.MCPServer
+	for _, tool := range s.cfg.Tools {
+		if tool.Kind != "mcp" || tool.Mode != "direct" || !slices.ContainsFunc(profile.Tools, func(grant string) bool {
+			name, ok := strings.CutPrefix(grant, tool.Name+".")
+			return grant == tool.Name || (ok && (name == "*" || slices.Contains(tool.Expose, name)))
+		}) {
+			continue
+		}
+		env, withheld, err := process.ResolveEnv(tool.Env)
+		if err != nil {
+			return nil, fmt.Errorf("direct MCP server %s: %w", tool.Name, err)
+		}
+		if len(withheld) > 0 {
+			log.Printf("task %s: direct MCP server %s: withheld reserved environment %s", s.task.ID, tool.Name, strings.Join(withheld, ", "))
+		}
+		servers = append(servers, agents.MCPServer{Name: tool.Name, Command: tool.Command, Args: tool.Args, Env: env})
+	}
+	return servers, nil
+}
+
+// prompt returns the prompt of the step's first invocation.
+func (s *stepRun) prompt(instructions, access string) string {
+	step, prior := s.step, s.evidence.latest
+	if access == workflows.AccessReadOnly {
+		prior = s.hub.withChangedFiles(step, prior)
+	}
+	prompt := workflows.Prompt(instructions, step, s.task.Inputs, prior, s.cfg.Language)
+	if s.feedback != "" {
+		prompt = revisionPrompt(prompt, s.feedback)
+	}
+	if last, ok := prior[step.ID]; ok && step.Rework != nil && last.Handoff {
+		prompt = secondReviewPrompt(prompt, reworkFeedback(last.Output))
+	}
+	if s.digest != "" {
+		prompt = coordinatorPrompt(prompt, s.digest)
+	}
+	if failure := s.failure; failure != nil {
+		touches, output := step.Context.ResolveTouches(s.task.Inputs), checks.RepairExcerpt(s.hub.checkBody(failure.Log), failure.Output)
+		if failure.parsed && len(touches) > 0 {
+			prompt = workflows.ScopedFixPrompt(prompt, output, touches, failure.Failures)
+		} else {
+			prompt = workflows.FixPrompt(prompt, output)
+		}
+	}
+	switch {
+	case s.stream.modelFallback:
+		return modelFallbackPreamble + prompt
+	case s.stream.cut && workflows.CanEdit(access):
+		return cutPreamble + prompt
+	default:
+		return prompt
+	}
+}
+
+// invocation is what one run of the agent left.
+type invocation struct {
+	evidence workflows.StepEvidence
+	report   string // the text that holds the handoff
+	session  string // the session that the provider reported
+	usage    storage.StepUsage
+}
+
+// invoke runs the agent once and records what it used.
+func (s *stepRun) invoke(ctx context.Context, agent agents.Agent, call agents.Step, continuation int) (invocation, error) {
+	h, step, attempt := s.hub, s.step, s.stream.attempt
+	provider := s.cfg.Profiles[step.Profile].Adapter
+	if err := h.checkBudget(ctx, s.task, s.cfg, s.stream.index); err != nil {
+		return invocation{}, fmt.Errorf("step %s: %w", step.ID, err)
+	}
+	var recorder *handoff.Recorder
+	if step.Output != nil {
+		recorder = &handoff.Recorder{Agent: agent}
+		agent = recorder
+	}
+	started := h.now()
+	result, err := s.stream.run(ctx, agent, call)
+	duration := h.now().Sub(started)
+	observed := result.Usage
+	if !observed.Known && attempt.step != nil {
+		observed = *attempt.step
+	}
+	usage := attempt.endStep(result, s.stream.index, step.ID, s.stream.member, step.Profile, provider, call.Model, started, duration)
+	attempt.usage = &usageObservation{stepID: step.ID, step: s.stream.index, usage: observed,
+		promptBytes: len(call.Prompt), fixAttempt: s.fixAttempt, continuation: continuation}
+	attempt.flushUsage(ctx)
+	if err != nil {
+		return invocation{}, fmt.Errorf("step %s: %w", step.ID, h.classifyFailure(ctx, attempt, provider, call.Model, err))
+	}
+	logRel, err := h.files.Relative(call.LogPath)
+	if err != nil {
+		return invocation{}, fmt.Errorf("step %s: %w", step.ID, err)
+	}
+	if result.ExitCode != 0 {
+		err = fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
+		if result.Failure != "" {
+			err = fmt.Errorf("%w\n%s", err, result.Failure)
+		}
+		return invocation{}, h.classifyFailure(ctx, attempt, provider, call.Model, err)
+	}
+	done := invocation{evidence: workflows.StepEvidence{Step: step.ID, Log: logRel, Output: result.Output}, report: result.Output, session: result.SessionID, usage: usage}
+	if recorder != nil && recorder.Last != "" {
+		done.report = recorder.Last
+	}
+	return done, nil
+}
+
+// readHandoff returns the typed answer in the agent's report, or that the
+// agent left the work unfinished and may go on. Without a continuation budget
+// unfinished work fails the step.
+func (s *stepRun) readHandoff(ctx context.Context, done invocation, profile workflows.Profile) (answer []byte, incomplete bool, err error) {
+	final := !s.continues() && workflows.CanEdit(profile.Access)
+	if final {
+		// The byte limit and strict parsing apply before a bare status counts.
+		bare, err := handoff.BareIncomplete(done.report, *s.step.Output)
+		if err != nil {
+			return nil, false, err
+		}
+		if bare {
+			return nil, false, s.incomplete(ctx, profile, done.evidence.Log)
+		}
+	}
+	answer, incomplete, err = handoff.Extract(done.report, *s.step.Output, s.continues())
+	if err != nil {
+		return nil, false, err
+	}
+	if final && !incomplete && handoff.Incomplete(answer) {
+		return nil, false, s.incomplete(ctx, profile, done.evidence.Log)
+	}
+	return answer, incomplete, nil
+}
+
+// incomplete records that the agent left the work unfinished and returns the
+// error that fails the step.
+func (s *stepRun) incomplete(ctx context.Context, profile workflows.Profile, logRel string) error {
+	s.stream.attempt.recordReason(ctx, s.step.ID, s.stream.index, reasonIncomplete)
+	return fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, s.step.ID, profile.MaxContinues, logRel)
+}
+
+// recordContinuation stores that the agent goes on with unfinished work. It
+// fails when the authority of the step changed or its continuations are spent.
+func (s *stepRun) recordContinuation(ctx context.Context, done invocation, profile workflows.Profile) error {
+	if err := s.require(ctx, s.step.ID); err != nil {
+		return err
+	}
+	next := storage.Continuation{StepID: s.step.ID, Profile: s.step.Profile, Provider: profile.Adapter, PreviousLog: done.evidence.Log, FixAttempt: s.fixAttempt}
+	err := s.hub.db.RecordContinuation(ctx, s.task.ID, s.task.AttemptID, s.stream.index, profile.MaxContinues, next, done.usage)
+	if errors.Is(err, storage.ErrContinueLimit) {
+		return s.incomplete(ctx, profile, done.evidence.Log)
+	}
+	if err != nil {
+		return err
+	}
+	s.stream.attempt.dropLastPending()
+	return nil
+}
+
+// requireChange fails an editing step that left the workspace as it was. Every
+// workflow ends in approval or delivery of the workspace diff, so only
+// allow_empty exempts a step.
+func (s *stepRun) requireChange(ctx context.Context, data workflows.StepEvidence, profile workflows.Profile) error {
+	if s.step.AllowEmpty || !workflows.CanEdit(profile.Access) {
+		return nil
+	}
+	report, err := s.hub.files.Absolute(data.Report)
+	if err != nil {
+		return fmt.Errorf("step %s: %w", s.step.ID, err)
+	}
+	info, err := os.Stat(report)
+	if err != nil {
+		return fmt.Errorf("step %s: read workspace diff: %w", s.step.ID, err)
+	}
+	if info.Size() == 0 {
+		s.stream.attempt.recordReason(ctx, s.step.ID, s.stream.index, reasonNoChanges)
+		return fmt.Errorf("%s: the agent made no changes; step %s; see %s", reasonNoChanges, s.step.ID, data.Log)
+	}
+	return nil
 }
 
 // Stable reason codes for an edit step that must not reach approval.
@@ -338,13 +371,6 @@ const (
 	reasonNoChanges  = "no_changes"
 	reasonIncomplete = "incomplete"
 )
-
-// mustChange reports whether an editing agent step has to leave a non-empty
-// workspace diff. Every workflow ends in approval or delivery of that diff, so
-// only allow_empty exempts a step.
-func mustChange(step workflows.Step, access string) bool {
-	return step.Kind == workflows.StepAgent && !step.AllowEmpty && workflows.CanEdit(access)
-}
 
 // recordReason adds a feed observation that names why a step failed.
 func (a *attemptOutput) recordReason(ctx context.Context, stepID string, index int, reason string) {

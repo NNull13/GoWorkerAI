@@ -30,7 +30,7 @@ func (h *Hub) checkOutput(failed *checkError, executable string, argv []string) 
 	return body, complete
 }
 
-func (h *Hub) classifyCheck(ctx context.Context, failed *checkError, project workflows.Project, touches []string, workspace, artifacts, base string, retry bool) error {
+func (h *Hub) classifyCheck(ctx context.Context, failed *checkError, check workflows.Command, touches []string, tree worktree, retry bool) error {
 	failed.ScopeResult = checks.ScopeUnknown
 	if err := context.Cause(ctx); err != nil {
 		return err
@@ -40,12 +40,12 @@ func (h *Hub) classifyCheck(ctx context.Context, failed *checkError, project wor
 		failed.ScopeResult = checks.ScopeIn
 		return nil
 	}
-	argv := project.Check.Argv
+	argv := check.Argv
 	if len(argv) == 0 {
 		return nil
 	}
 	command, supported := checks.ParseCommand(argv)
-	if !supported && project.Check.Format != workflows.CheckFormatGoTest {
+	if !supported && check.Format != workflows.CheckFormatGoTest {
 		return nil
 	}
 	executable, err := exec.LookPath(argv[0])
@@ -67,18 +67,18 @@ func (h *Hub) classifyCheck(ctx context.Context, failed *checkError, project wor
 	if !retry || !supported || len(touches) == 0 || slices.ContainsFunc(touches, checks.UnclearTouch) {
 		return nil
 	}
-	ws, ok := h.ws.(changedPathWorkspace)
+	ws, ok := tree.ws.(changedPathWorkspace)
 	if !ok {
 		return nil
 	}
-	paths, err := ws.ChangedPaths(ctx, project.Root, workspace, artifacts, base)
+	paths, err := ws.ChangedPaths(ctx, tree.project, tree.path, tree.artifacts, tree.base)
 	if fatal := scopeProcessError(ctx, err); fatal != nil {
 		return fatal
 	}
 	if err != nil || slices.ContainsFunc(paths, checks.UnclearPath) {
 		return nil
 	}
-	root, err := filepath.EvalSymlinks(workspace)
+	root, err := filepath.EvalSymlinks(tree.path)
 	if err != nil {
 		return nil
 	}

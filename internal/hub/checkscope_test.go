@@ -103,7 +103,7 @@ func TestClassifyCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := New(Deps{StateDir: state, Workspace: scopeTestWorkspace{paths: tt.paths, err: tt.err}})
-			if err := h.classifyCheck(t.Context(), &failed, workflows.Project{Check: workflows.Command{Argv: argv}}, tt.touches, root, "", "", true); err != nil || failed.ScopeResult != tt.want {
+			if err := h.classifyCheck(t.Context(), &failed, workflows.Command{Argv: argv}, tt.touches, worktree{ws: h.ws, path: root}, true); err != nil || failed.ScopeResult != tt.want {
 				t.Fatalf("classification = %+v, %v, want %s", failed, err, tt.want)
 			}
 			if want := tt.name != "truncated"; failed.parsed != want || (len(failed.Failures) != 0) != want {
@@ -113,7 +113,7 @@ func TestClassifyCheck(t *testing.T) {
 	}
 	failed := checkError{Output: agentFail, ExitCode: 1}
 	h := New(Deps{StateDir: state, Workspace: scopeTestWorkspace{}})
-	if err := h.classifyCheck(t.Context(), &failed, workflows.Project{Check: workflows.Command{Argv: argv}}, []string{"internal/hub/"}, root, "", "", true); err != nil || failed.ScopeResult != checks.ScopeUnknown || len(failed.Failures) != 0 {
+	if err := h.classifyCheck(t.Context(), &failed, workflows.Command{Argv: argv}, []string{"internal/hub/"}, worktree{ws: h.ws, path: root}, true); err != nil || failed.ScopeResult != checks.ScopeUnknown || len(failed.Failures) != 0 {
 		t.Fatalf("unreadable log classified as %+v, %v", failed, err)
 	}
 }

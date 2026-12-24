@@ -34,35 +34,35 @@ func (r riskReport) blocked() bool {
 
 // assessRisk gathers the facts of the reviewed change and decides the gate
 // at position index. revisions counts the changes already requested there.
-func (h *Hub) assessRisk(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow, index int, diff []byte, snapshot string, observed executionEvidence, revisions int) riskReport {
-	gate := workflow.Steps[index]
-	policy, rails := h.strictestGate(ctx, task, cfg, gate)
+func (r *taskRun) assessRisk(ctx context.Context, index int, diff []byte, snapshot string, revisions int) riskReport {
+	gate := r.workflow.Steps[index]
+	policy, rails := r.hub.strictestGate(ctx, r.task, r.cfg, gate)
 	report := riskReport{Policy: policy}
 	change := patch.Parse(diff)
 	report.Facts = risk.Facts(rails, change)
 	in := workflows.RiskInput{Policy: report.Policy, Facts: report.Facts}
-	if judgement := judgementFor(gate, observed); judgement != nil {
+	if judgement := judgementFor(gate, r.evidence); judgement != nil {
 		judgement.RiskReasons = risk.Clip(judgement.RiskReasons, risk.MaxDetailBytes)
 		report.Judge, in.Judge = judgement, judgement
 	}
 	for i := index - 1; i >= 0; i-- {
-		if step := workflow.Steps[i]; step.Kind == workflows.StepCheck && workflow.Route(i, observed.taken) == workflows.RouteRuns {
-			e, ok := observed.latest[step.ID]
+		if step := r.workflow.Steps[i]; step.Kind == workflows.StepCheck && r.workflow.Route(i, r.evidence.taken) == workflows.RouteRuns {
+			e, ok := r.evidence.latest[step.ID]
 			in.CheckPassed = ok && e.Snapshot == snapshot
 			break
 		}
 	}
 	var ran []workflows.Step
-	for i, step := range workflow.Steps[:index] {
-		if workflow.Route(i, observed.taken) == workflows.RouteRuns {
+	for i, step := range r.workflow.Steps[:index] {
+		if r.workflow.Route(i, r.evidence.taken) == workflows.RouteRuns {
 			ran = append(ran, step)
 		}
 	}
-	in.Confined = risk.Confined(cfg, ran, task.Inputs, change)
-	_, revisable := workflow.RevisedStep(index, observed.taken)
+	in.Confined = risk.Confined(r.cfg, ran, r.task.Inputs, change)
+	_, revisable := r.workflow.RevisedStep(index, r.evidence.taken)
 	in.CanRevise = revisable && revisions < gate.RevisionLimit()
 	report.RiskDecision = workflows.DecideRisk(in)
-	if report.Outcome != workflows.GateHuman && h.autonomyPaused(ctx) {
+	if report.Outcome != workflows.GateHuman && r.hub.autonomyPaused(ctx) {
 		report.Outcome = workflows.GateHuman
 		report.Because(workflows.CodeAutonomyPaused, "autonomy is paused")
 	}
