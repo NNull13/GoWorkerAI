@@ -228,78 +228,18 @@ func (p *Pruner) prune(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	var remaining int64
-	var eligible []artifactFile
-	for _, f := range files {
-		remaining += f.size
-		if f.eligible && (!opts.KeepPartialWork || filepath.Base(f.relPath) != statedir.PartialWork) {
-			eligible = append(eligible, f)
-		}
-	}
-	slices.SortFunc(eligible, func(a, b artifactFile) int {
-		return cmp.Or(a.modTime.Compare(b.modTime), cmp.Compare(a.relPath, b.relPath))
-	})
-
+	selected, remaining := pick(files, opts, p.Now())
 	result := Result{DryRun: opts.DryRun, Pruned: []PrunedFile{}}
-	now := p.Now()
-	var selected []struct {
-		file   artifactFile
-		reason string
-	}
-	var kept []artifactFile
-
-	for _, f := range eligible {
-		if opts.OlderThan > 0 && now.Sub(f.modTime) > opts.OlderThan {
-			selected = append(selected, struct {
-				file   artifactFile
-				reason string
-			}{file: f, reason: ReasonOlderThan})
-			remaining -= f.size
-		} else {
-			kept = append(kept, f)
-		}
-	}
-	if opts.MaxBytes > 0 && remaining > opts.MaxBytes {
-		for _, f := range kept {
-			if remaining <= opts.MaxBytes {
-				break
-			}
-			selected = append(selected, struct {
-				file   artifactFile
-				reason string
-			}{file: f, reason: ReasonMaxBytes})
-			remaining -= f.size
-		}
-	}
-
 	for _, item := range selected {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		absPath := item.file.absPath
-		if resolved, err := p.Files.Absolute(item.file.relPath); err == nil {
-			absPath = resolved
-		} else if absPath == "" {
-			return result, fmt.Errorf("resolve artifact %s: %w", item.file.relPath, err)
-		}
-		digest, err := fileSHA256(absPath)
+		pruned, err := p.pruneFile(ctx, item, opts.DryRun)
 		if err != nil {
-			return result, fmt.Errorf("hash artifact %s: %w", item.file.relPath, err)
+			return result, err
 		}
-		if !opts.DryRun {
-			item.file.absPath = absPath
-			if err := p.removeArtifact(ctx, item.file, digest, item.reason); err != nil {
-				return result, err
-			}
-		}
-		result.Pruned = append(result.Pruned, PrunedFile{
-			TaskID: item.file.taskID,
-			Path:   item.file.relPath,
-			Size:   item.file.size,
-			SHA256: digest,
-			Reason: item.reason,
-		})
-		result.PrunedBytes += item.file.size
+		result.Pruned = append(result.Pruned, pruned)
+		result.PrunedBytes += pruned.Size
 		result.PrunedCount++
 	}
 	eventsDeleted, err := p.Store.PruneEvents(ctx, storage.EventPruneOptions{
@@ -313,6 +253,59 @@ func (p *Pruner) prune(ctx context.Context, opts Options) (Result, error) {
 	result.EventsDeleted = eventsDeleted
 	result.RemainingBytes = remaining
 	return result, nil
+}
+
+// selection is a file that a rule removes, with the rule.
+type selection struct {
+	artifactFile
+	reason string
+}
+
+// pick chooses the eligible files that are too old, and then the oldest ones
+// until all files fit the byte budget. remaining is what the kept files take.
+func pick(files []artifactFile, opts Options, now time.Time) (selected []selection, remaining int64) {
+	var eligible []artifactFile
+	for _, f := range files {
+		remaining += f.size
+		if f.eligible && (!opts.KeepPartialWork || filepath.Base(f.relPath) != statedir.PartialWork) {
+			eligible = append(eligible, f)
+		}
+	}
+	slices.SortFunc(eligible, func(a, b artifactFile) int {
+		return cmp.Or(a.modTime.Compare(b.modTime), cmp.Compare(a.relPath, b.relPath))
+	})
+	for _, f := range eligible {
+		// The files go from the oldest to the newest, so age always comes first.
+		switch {
+		case opts.OlderThan > 0 && now.Sub(f.modTime) > opts.OlderThan:
+			selected = append(selected, selection{f, ReasonOlderThan})
+		case opts.MaxBytes > 0 && remaining > opts.MaxBytes:
+			selected = append(selected, selection{f, ReasonMaxBytes})
+		default:
+			return selected, remaining
+		}
+		remaining -= f.size
+	}
+	return selected, remaining
+}
+
+// pruneFile hashes a file and, unless it is a dry run, removes it.
+func (p *Pruner) pruneFile(ctx context.Context, item selection, dryRun bool) (PrunedFile, error) {
+	if resolved, err := p.Files.Absolute(item.relPath); err == nil {
+		item.absPath = resolved
+	} else if item.absPath == "" {
+		return PrunedFile{}, fmt.Errorf("resolve artifact %s: %w", item.relPath, err)
+	}
+	digest, err := fileSHA256(item.absPath)
+	if err != nil {
+		return PrunedFile{}, fmt.Errorf("hash artifact %s: %w", item.relPath, err)
+	}
+	if !dryRun {
+		if err := p.removeArtifact(ctx, item.artifactFile, digest, item.reason); err != nil {
+			return PrunedFile{}, err
+		}
+	}
+	return PrunedFile{TaskID: item.taskID, Path: item.relPath, Size: item.size, SHA256: digest, Reason: item.reason}, nil
 }
 
 func (p *Pruner) removeArtifact(ctx context.Context, file artifactFile, digest, reason string) error {
