@@ -351,15 +351,36 @@ func TestHandlerHidesItsProblems(t *testing.T) {
 
 func TestOwnHost(t *testing.T) {
 	t.Parallel()
-	for host, want := range map[string]bool{
-		"127.0.0.1:8765": true, "192.168.1.5": true, "[::1]:8765": true, "localhost:8765": true, "My-Mac.local": true, "name.example.com": true,
-		"": false, "evil.example.com": false, "name.example.com.evil.com": false, "xlocal": false, "127.0.0.1.evil.com": false,
+	computer := workflows.Webhooks{Reach: workflows.ReachComputer}
+	network := workflows.Webhooks{Reach: workflows.ReachNetwork}
+	outside := workflows.Webhooks{Reach: workflows.ReachOutside, PublicURL: "https://Name.example.com:8443"}
+	for _, tt := range []struct {
+		host                       string
+		computer, network, outside bool
+	}{
+		{"127.0.0.1:8765", true, true, true},
+		{"[::1]:8765", true, true, true},
+		{"LocalHost:8765", true, true, true},
+		{"192.168.1.5:8765", false, true, false},
+		{"[fe80::1]", false, true, false},
+		{"My-Mac.local", false, true, false},
+		{"name.example.com", false, false, true},
+		{"NAME.example.com:443", false, false, true},
+		// The server where a tunnel ends, by its address.
+		{"203.0.113.5:8080", false, false, false},
+		{"other.example.com", false, false, false},
+		{"name.example.com.evil.com", false, false, false},
+		{"127.0.0.1.evil.com", false, false, false},
+		{"xlocal", false, false, false},
+		{"", false, false, false},
 	} {
-		if got := ownHost(host, "name.example.com"); got != want {
-			t.Errorf("ownHost(%q) = %t, want %t", host, got, want)
+		for _, reach := range []struct {
+			settings workflows.Webhooks
+			want     bool
+		}{{computer, tt.computer}, {network, tt.network}, {outside, tt.outside}} {
+			if got := ownHost(tt.host, reach.settings); got != reach.want {
+				t.Errorf("%s: ownHost(%q) = %t, want %t", reach.settings.Reach, tt.host, got, reach.want)
+			}
 		}
-	}
-	if ownHost("name.example.com", "") {
-		t.Error("a public name counts without being published")
 	}
 }

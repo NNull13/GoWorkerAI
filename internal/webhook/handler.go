@@ -60,17 +60,13 @@ func newHandler(h Hub, now func() time.Time) *handler {
 }
 
 // limitedTo returns the routes for a sender that names one of the hosts of the
-// settings. So a tunnel to this port brings nothing until its address is
-// published.
+// settings. So a tunnel to this port brings nothing under its own address until
+// that address is published.
 func (h *handler) limitedTo(settings workflows.Webhooks) http.Handler {
-	public := ""
-	if address, err := url.Parse(settings.PublicURL); err == nil {
-		public = address.Hostname()
-	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+route+"{id}", h.receive)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !ownHost(r.Host, public) {
+		if !ownHost(r.Host, settings) {
 			answer(w, http.StatusMisdirectedRequest, "WRONG_ADDRESS", "this address is not the one of the webhooks")
 			return
 		}
@@ -78,18 +74,24 @@ func (h *handler) limitedTo(settings workflows.Webhooks) http.Handler {
 	})
 }
 
-// ownHost reports whether a sender asked for this computer: by an address, by
-// a name of its own network, or by the published one.
-func ownHost(host, public string) bool {
+// ownHost reports whether a sender asked for this computer by a name that the
+// reach needs: always as the computer itself, in a network also by a private
+// address or a local name, and from outside also by the published address.
+func ownHost(host string, settings workflows.Webhooks) bool {
 	name := host
 	if bare, _, err := net.SplitHostPort(host); err == nil {
 		name = bare
 	}
 	name = strings.ToLower(strings.Trim(name, "[]"))
-	if _, err := netip.ParseAddr(name); err == nil {
+	network := settings.Reach == workflows.ReachNetwork
+	if address, err := netip.ParseAddr(name); err == nil {
+		return address.IsLoopback() || network && (address.IsPrivate() || address.IsLinkLocalUnicast())
+	}
+	if name == "localhost" || network && localName(name) {
 		return true
 	}
-	return name != "" && (name == strings.ToLower(public) || localName(name))
+	public, err := url.Parse(settings.PublicURL)
+	return err == nil && name != "" && name == strings.ToLower(public.Hostname())
 }
 
 func (h *handler) receive(w http.ResponseWriter, r *http.Request) {

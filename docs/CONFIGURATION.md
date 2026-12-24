@@ -223,7 +223,7 @@ The answer comes once the task is stored:
 | 400, 413, 422 | The body cannot be read, is larger than 1 MiB, or lacks what the workflow needs. |
 | 401 | Wrong key, or no trigger with a key at that address. |
 | 409 | That `Idempotency-Key` belongs to another request, or the rails refuse the task. |
-| 421 | The request came through an address that the configuration does not name. |
+| 421 | The request asks for an address that is not one of this computer for that `reach`. |
 | 429, 503 | A limit, or the trigger is paused. `Retry-After` says when to send it again: the daemon keeps nothing for later. |
 
 ### Tools
