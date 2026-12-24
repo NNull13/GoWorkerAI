@@ -1,7 +1,8 @@
 "use strict";
 
 // The form that chooses when a workflow starts by itself: on a schedule, with
-// new commits, with a labelled GitHub issue, with a mail, or when another one ends.
+// new commits, with a labelled GitHub issue, with a mail, when another one ends, or when another
+// program asks.
 
 // What each source can fill in, as the daemon names it in templates.
 const triggerValues = {
@@ -10,13 +11,17 @@ const triggerValues = {
   github: ["title", "body", "author", "number", "url"],
   mail: ["subject", "body", "from", "date"],
   workflow: ["title", "result", "reason", "task", "branch", "commit"],
+  webhook: ["text", "event"],
 };
 
 // What the conditions of each source can look at, and how. A schedule has nothing to look at.
 const ruleFields = {
   schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"], mail: ["subject", "body", "from"],
-  workflow: ["result", "title", "status"],
+  workflow: ["result", "title", "status"], webhook: ["text", "event"],
 };
+// The limits that a new trigger proposes. Whoever has the key of a webhook could spend without
+// end, so it needs one per day; its requests do not wait for the task before.
+const triggerLimits = { webhook: { open: "", day: "20" }, other: { open: "1", day: "" } };
 const ruleTests = ["contains", "not_contains", "equals", "not_equals", "starts_with", "not_starts_with", "ends_with", "not_ends_with"];
 const maxRules = 10;
 
@@ -43,7 +48,8 @@ function openTriggerDialog(workflow, id, opener) {
     branch: trigger?.branch ?? "", repository: trigger?.repository ?? "", label: trigger?.label ?? "",
     address: trigger?.mail?.address ?? "", from: (trigger?.mail?.from ?? []).join(", "), password: "",
     server: trigger?.mail?.server ?? "", verifier: trigger?.mail?.verifier ?? "", folder: trigger?.mail?.folder ?? "",
-    "max-open": trigger ? trigger.limits?.max_open || "" : "1", "max-day": trigger?.limits?.max_per_day || "",
+    sample: trigger?.sample ? JSON.stringify(trigger.sample, null, 2) : "",
+    "max-open": trigger ? trigger.limits?.max_open || "" : triggerLimits.other.open, "max-day": trigger?.limits?.max_per_day || "",
   })) $(`trigger-${name}`).value = value;
 
   const projects = definition.projects ?? [];
@@ -103,7 +109,7 @@ function triggerDefaults(source) {
   const main = texts.find(({ schema }) => schema.required) ?? texts[0];
   if (!main || source === "schedule") return {};
   const defaults = { [main.name]: t(`triggers.default.${source}`) };
-  if (main.name !== "summary" && texts.some(({ name }) => name === "summary")) defaults.summary = source === "mail" ? "{{.subject}}" : "{{.title}}";
+  if (source !== "webhook" && main.name !== "summary" && texts.some(({ name }) => name === "summary")) defaults.summary = source === "mail" ? "{{.subject}}" : "{{.title}}";
   return defaults;
 }
 
@@ -117,23 +123,37 @@ function setTriggerSource(source) {
   if (triggerForm.trigger?.source === source) {
     for (const { name, control } of triggerForm.fields) control.value ||= triggerForm.trigger.target?.inputs?.[name] ?? "";
   }
+  const limits = [triggerForm.source, source].map((name) => triggerLimits[name] ?? triggerLimits.other);
+  for (const name of ["open", "day"]) {
+    const control = $(`trigger-max-${name}`);
+    if (!triggerForm.id && String(control.value) === limits[0][name]) control.value = limits[1][name];
+  }
+  // A limit per hour, which only the configuration file sets, also bounds a webhook.
+  $("trigger-max-day").required = source === "webhook" && !triggerForm.trigger?.limits?.max_per_hour;
   triggerForm.source = source;
   for (const button of $("trigger-sources").children) button.setAttribute("aria-pressed", String(button.dataset.source === source));
   for (const part of $("trigger-form").querySelectorAll("[data-for]")) part.hidden = part.dataset.for !== source;
-  const values = $("trigger-values");
-  values.hidden = !triggerForm.textField;
-  values.replaceChildren(element("span", "", t("triggers.values")), ...triggerValues[source].map((value) => {
-    const button = element("button", "chip-toggle", t(`triggers.value.${value}`));
-    button.type = "button";
-    button.onclick = () => insertTriggerValue(value);
-    return button;
-  }));
+  renderTriggerValues();
   const fields = ruleFields[source];
   $("trigger-conditions").hidden = !fields.length;
   for (const rule of triggerForm.rules) if (fields.length && !fields.includes(rule.field)) rule.field = fields[0];
   renderTriggerRules();
   syncTriggerRepeat();
   syncTriggerMail();
+}
+
+// renderTriggerValues offers what the source fills in. A webhook adds the fields of its example, by their names.
+function renderTriggerValues() {
+  const { source, textField } = triggerForm;
+  const own = source === "webhook" ? GoWorkerLogic.sampleValues($("trigger-sample").value) : [];
+  const values = $("trigger-values");
+  values.hidden = !textField;
+  values.replaceChildren(element("span", "", t("triggers.values")), ...[...own, ...triggerValues[source]].map((value) => {
+    const button = element("button", "chip-toggle", own.includes(value) ? value.slice("data.".length) : t(`triggers.value.${value}`));
+    button.type = "button";
+    button.onclick = () => insertTriggerValue(value);
+    return button;
+  }));
 }
 
 function renderTriggerRules() {
@@ -220,7 +240,7 @@ function readTriggerForm() {
     timezone: value("timezone"), catchUp: value("catch-up"),
     branch: value("branch"), repository: value("repository"), label: value("label"),
     address: value("address"), from: value("from"), server: value("server"), verifier: value("verifier"), folder: value("folder"),
-    after: value("after"), outcome: value("outcome"),
+    after: value("after"), outcome: value("outcome"), sample: value("sample"),
     match: triggerForm.match, rules: ruleFields[triggerForm.source].length ? triggerForm.rules : [],
     maxOpen: value("max-open"), maxPerDay: value("max-day"),
     inputs: Object.fromEntries(triggerForm.fields.map(({ name, control }) => [name, control.value])),
@@ -235,7 +255,14 @@ function readTrigger() {
     const field = missing.closest(".form-field");
     const title = missing.getAttribute("aria-label") ?? (field.querySelector(".field-head > :first-child") ?? field.querySelector("span")).textContent;
     $("trigger-error").textContent = t("submit.field_required", { name: title });
+    if ($("trigger-advanced").contains(missing)) $("trigger-advanced").open = true;
     missing.focus();
+    return null;
+  }
+  const sample = $("trigger-sample");
+  if (triggerForm.source === "webhook" && sample.value.trim() && !GoWorkerLogic.readSample(sample.value)) {
+    $("trigger-error").textContent = t("triggers.error.sample");
+    sample.focus();
     return null;
   }
   return GoWorkerLogic.buildTrigger(readTriggerForm(), triggerForm.trigger);
@@ -281,6 +308,11 @@ async function publishTrigger(id, trigger, message) {
     onPublished: async (response) => {
       await adoptConfig(response, config);
       if (trigger?.source === "mail" && !await saveTriggerPassword(id, trigger)) return;
+      // What is left is to connect the other program.
+      if (trigger?.source === "webhook" && !triggerForm.id) {
+        webhookPanels.set(id, {});
+        renderWorkflowTriggers();
+      }
       $("trigger-dialog").close();
       setWorkflowsFeedback(message, "green");
     },
@@ -344,6 +376,7 @@ function initTriggerForm() {
   }
   $("trigger-add-rule").addEventListener("click", addTriggerRule);
   $("trigger-repeat").addEventListener("change", syncTriggerRepeat);
+  $("trigger-sample").addEventListener("input", renderTriggerValues);
   $("trigger-project").addEventListener("change", () => renderTriggerAfter());
   for (const name of ["address", "server", "verifier"]) $(`trigger-${name}`).addEventListener("input", syncTriggerMail);
   $("trigger-form").addEventListener("submit", submitTriggerForm);

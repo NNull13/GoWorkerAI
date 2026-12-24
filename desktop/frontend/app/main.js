@@ -44,6 +44,7 @@ initOnboardingView();
 initTeamView();
 initWorkflowsView();
 initTriggerForm();
+initWebhookSettings();
 initNotificationSettings();
 for (const [idx, name] of tabNames.entries()) {
   const tabBtn = $("tab-" + name);

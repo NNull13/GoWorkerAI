@@ -736,6 +736,19 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .trigger-trial-item > .action-button { padding: 2px 8px; font-size: 12px; }
 .trigger-trial .is-error { color: var(--red); }
 .workflow-start > .trigger-trial { margin-top: 6px; font-size: 12.5px; }
+.webhook-panel { display: grid; gap: 8px; margin-top: 6px; padding: 10px; background: var(--bg); border-radius: 6px; }
+.webhook-panel small { color: var(--muted); font-size: 12px; }
+.webhook-panel :is(p, pre) { margin: 0; }
+.webhook-panel pre { padding: 6px 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.webhook-panel > .action-button { justify-self: start; }
+.webhook-panel .is-error { color: var(--red); }
+.webhook-panel .action-button { padding: 2px 8px; font-size: 12px; }
+.webhook-row { display: flex; justify-content: space-between; align-items: center; gap: 4px 10px; }
+.webhook-row > .action-button { flex: 0 0 auto; max-width: 50%; }
+.webhook-row code { overflow-wrap: anywhere; user-select: text; }
+.webhook-value { display: grid; min-width: 0; }
+.webhook-panel details > small { display: block; margin-top: 6px; }
+.webhook-panel :is(.webhook-once, .webhook-refused) { color: var(--amber); }
 .trigger-trial-head { display: inline-flex; gap: 8px; align-items: baseline; max-width: 100%; }
 .trigger-trial-title { overflow-wrap: anywhere; }
 .trigger-trial-mark { flex: 0 0 auto; width: 1em; color: var(--tone, var(--muted)); }
@@ -1362,6 +1375,8 @@ kbd {
 .settings-drawer { width: min(420px, 100vw); }
 .settings-body { display: grid; gap: 28px; align-content: start; padding: 16px 20px; overflow-y: auto; }
 .settings-group { display: grid; gap: 8px; }
+.settings-form { display: grid; gap: 10px; }
+.settings-form > [hidden] { display: none; }
 .settings-group .toggle-row { margin: 0; padding: 8px 0; border: 0; border-radius: 0; background: none; }
 .settings-group .toggle-row + .toggle-row { border-top: 1px solid var(--line-soft); }
 .settings-group dl { display: grid; gap: 6px; }

@@ -16,6 +16,7 @@ async function loadTriggers() {
   triggersRequest = (async () => {
     try {
       currentTriggers = await request("./triggers");
+      if (currentTriggers.some(({ source }) => source === "webhook")) await loadWebhooks();
     } catch {
       // Keep the last list; the cards say "By hand" when none is known.
     } finally {
@@ -44,6 +45,7 @@ function triggerText(id, source, config) {
   if (source === "github") return t("triggers.when.github", { label: config?.label ?? id, repository: config?.repository ?? "GitHub" });
   if (source === "workflow") return t(`triggers.when.workflow.${config?.outcome ?? "succeeded"}`, { workflow: config?.after ?? id });
   if (source === "mail") return t("triggers.when.mail", { address: config?.mail?.address ?? id });
+  if (source === "webhook") return t("triggers.when.webhook");
   if (source !== "schedule" || !config) return t(source === "fire" ? "triggers.when.fire" : "triggers.when.schedule", { id });
   const choice = GoWorkerLogic.readCron(config.cron);
   const text = t(`triggers.when.${choice.repeat}`, { ...choice, weekday: weekdayName(choice.weekday) });
@@ -58,6 +60,8 @@ function triggerStateText(trigger) {
   if (trigger.paused) return t("triggers.state.paused");
   if (trigger.last_error) return t("triggers.state.error", { error: triggerErrorWords(trigger.last_error) });
   if (trigger.deferred) return t(`triggers.state.${trigger.deferred}`);
+  if (trigger.source === "webhook" && currentWebhooks && !currentWebhooks.reach) return t("webhooks.off");
+  if (trigger.source === "webhook" && currentWebhooks?.error) return t("webhooks.state.error", { error: currentWebhooks.error });
   if (trigger.next_at) return t("triggers.state.next_at", { time: formatDate(trigger.next_at) });
   const last = GoWorkerLogic.triggerLastEvent(trigger);
   // A source that could not be read and answers again is ready.
@@ -185,6 +189,7 @@ function workflowTriggersNode(workflow) {
       if (opened) openTriggerHistories.delete(trigger.id);
       else openTriggerHistories.add(trigger.id);
       triggerItems.delete(trigger.id);
+      webhookPanels.delete(trigger.id);
       renderWorkflowTriggers();
     };
     // A schedule or a request starts at once; any other source, with an item that the person chooses.
@@ -199,6 +204,14 @@ function workflowTriggersNode(workflow) {
       else if (trigger.source === "fire") void triggerAction(trigger, "fire", run);
       else void triggerAction(trigger, "start", run, {});
     };
+    // Only the other program can start this one.
+    if (trigger.source === "webhook") {
+      run.textContent = t("webhooks.connect");
+      run.disabled = false;
+      run.setAttribute("aria-label", t("webhooks.connect_named", { id: trigger.id }));
+      run.setAttribute("aria-expanded", String(webhookPanels.has(trigger.id)));
+      run.onclick = () => toggleWebhookPanel(trigger);
+    }
     actions.append(run, history, toggle);
     if (trigger.source !== "fire" && config) {
       const edit = element("button", "action-button", t("triggers.edit"));
@@ -210,6 +223,7 @@ function workflowTriggersNode(workflow) {
     item.append(head, state, actions);
     if (opened) item.append(triggerHistoryNode(trigger));
     if (triggerItems.has(trigger.id)) item.append(triggerItemsNode(trigger));
+    if (webhookPanels.has(trigger.id)) item.append(webhookPanelNode(trigger));
     list.append(item);
   }
   section.append(list);

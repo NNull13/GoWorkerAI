@@ -126,7 +126,9 @@ function renderHubControls(hub) {
 
 function openSettings() {
   const dialog = $("settings-drawer");
-  if (!dialog.open) dialog.showModal();
+  if (dialog.open) return;
+  openWebhookSettings();
+  dialog.showModal();
 }
 
 // The usage panel opens from the Tokens cards: per day, per member and per workflow over the loaded 7 days.

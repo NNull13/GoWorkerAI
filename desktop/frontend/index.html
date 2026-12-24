@@ -24,6 +24,7 @@
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_form.js"></script>
     <script defer src="./app/views/trigger_trial.js"></script>
+    <script defer src="./app/views/webhooks.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/views/notifications.js"></script>
     <script defer src="./app/main.js"></script>
@@ -674,6 +675,7 @@
               <button type="button" data-source="github" data-i18n="triggers.source.github">GitHub issue</button>
               <button type="button" data-source="mail" data-i18n="triggers.source.mail">Mail</button>
               <button type="button" data-source="workflow" data-i18n="triggers.source.workflow">Another workflow</button>
+              <button type="button" data-source="webhook" data-i18n="triggers.source.webhook">Another program</button>
             </div>
             <div class="submit-fields" data-for="schedule">
               <label class="form-field"><span data-i18n="triggers.field.repeat">Repeat</span>
@@ -744,6 +746,14 @@
                   <option value="any" data-i18n="triggers.outcome.any">Ends in any way</option>
                 </select>
               </label>
+            </div>
+            <div class="submit-fields" data-for="webhook">
+              <p class="cockpit-note is-wide" data-i18n="triggers.webhook_note">A script, Shortcuts, n8n, a form or GitHub sends a request with a key. After saving, Connect in the card gives you the address and the key.</p>
+              <div class="form-field is-wide">
+                <label for="trigger-sample"><span data-i18n="triggers.field.sample">Example of what it sends (optional)</span></label>
+                <textarea id="trigger-sample" class="mono" rows="3" spellcheck="false" data-i18n-placeholder="triggers.field.sample_placeholder"></textarea>
+                <small class="field-hint" data-i18n="triggers.field.sample_hint">Paste the JSON that the program sends. Its fields can then be inserted below, one by one, and Try it shows the task that comes out. Without it, the whole request goes into the task.</small>
+              </div>
             </div>
             <div id="trigger-mail-server" class="submit-fields">
               <div class="form-field">
@@ -888,6 +898,35 @@
                 <small id="autonomy-reason-hint"></small>
               </div>
               <div><button type="button" id="autonomy-toggle-button" class="action-button" data-needs-daemon></button></div>
+            </section>
+            <section id="settings-webhooks" class="settings-group" aria-labelledby="settings-webhooks-heading" hidden>
+              <h3 id="settings-webhooks-heading" class="cockpit-label" data-i18n="webhooks.heading">Requests from other programs</h3>
+              <form id="webhooks-form" class="settings-form" novalidate>
+                <label class="form-field"><span data-i18n="webhooks.reach">Who can start tasks</span>
+                  <select id="webhooks-reach" aria-describedby="webhooks-hint">
+                    <option value="" data-i18n="webhooks.reach.off">Nobody</option>
+                    <option value="computer" data-i18n="webhooks.reach.computer">Programs on this computer</option>
+                    <option value="network" data-i18n="webhooks.reach.network">Also my network</option>
+                    <option value="outside" data-i18n="webhooks.reach.outside">Also from the internet</option>
+                  </select>
+                </label>
+                <p id="webhooks-hint" class="cockpit-note"></p>
+                <div id="webhooks-outside" class="settings-form">
+                  <div class="webhook-row"><code id="webhooks-tunnel"></code><button type="button" id="webhooks-copy-tunnel" class="action-button" data-i18n="webhooks.copy">Copy</button></div>
+                  <div class="form-field">
+                    <label for="webhooks-address"><span data-i18n="webhooks.public">Address that the tunnel gives you</span></label>
+                    <input id="webhooks-address" class="mono" autocomplete="off" spellcheck="false" inputmode="url" data-i18n-placeholder="webhooks.public_placeholder">
+                    <small class="field-hint" data-i18n="webhooks.public_hint">Any tunnel to this computer works. Tailscale Funnel needs an account and keeps the address, and only your computer can read what arrives. With cloudflared you need no account, but the address changes each time and Cloudflare can read what passes.</small>
+                  </div>
+                </div>
+                <details id="webhooks-advanced" class="drawer-advanced">
+                  <summary data-i18n="new.advanced">Advanced options</summary>
+                  <label class="form-field"><span data-i18n="webhooks.port">Port</span><input id="webhooks-port" type="number" min="1024" max="65535" step="1" inputmode="numeric"></label>
+                </details>
+                <p id="webhooks-state" class="cockpit-note" role="status" hidden></p>
+                <p id="webhooks-error" class="field-error" role="alert"></p>
+                <div><button type="submit" id="webhooks-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button></div>
+              </form>
             </section>
             <section class="settings-group" aria-labelledby="settings-conn-heading">
               <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>

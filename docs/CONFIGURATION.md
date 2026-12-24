@@ -59,7 +59,7 @@ The rest of this page is the reference.
 
 ### Triggers
 
-The window writes schedules, commits, GitHub labels, mail and the end of other workflows for you: **Flows**, **When it starts**, **+ Add**. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+The window writes schedules, commits, GitHub labels, mail, the end of other workflows and requests of other programs for you: **Flows**, **When it starts**, **+ Add**. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
 
 ```yaml
 triggers:
@@ -193,6 +193,8 @@ webhooks:
 | `computer` | Programs of this computer. | `http://127.0.0.1:8765` |
 | `network` | Also other devices of your private network. A sender from any other address is dropped, even if your router forwards the port. | `https://`, with a certificate that the daemon makes. Each sender has to trust it once. |
 | `outside` | Also programs on the internet, through a tunnel that you run. | The `https://` address of the tunnel, which goes in `public_url`. |
+
+The window sets this up in **Settings**, **Requests from other programs**. **Connect** in the card of the trigger gives the address, the key and the certificate.
 
 - `port` is 8765 by default and can be 1024 to 65535. If another program has it, `goworker triggers webhooks` says so and the daemon keeps trying.
 - `public_url` is only for `outside`, and required there: `https://` and a host, without a path. The daemon opens no router port and starts no tunnel. With [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), `tailscale funnel 8765` prints an address that stays the same, and only your computer can decrypt what arrives. `cloudflared tunnel --url http://localhost:8765` needs no account, but its address changes each time and Cloudflare can read what passes. Any tunnel to `127.0.0.1` works if it keeps the `Host` of the request.

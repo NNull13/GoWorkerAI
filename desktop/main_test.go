@@ -2093,6 +2093,26 @@ const chained = logic.buildTrigger({...form, source: "workflow", after: "build",
 assert.equal(chained.after + " " + chained.outcome + " " + chained.branch, "build failed undefined");
 assert.equal(logic.newTriggerID({}, "fix", "workflow"), "fix-after");
 
+const hook = {...form, source: "webhook", sample: ' {"title": "Late", "a-b": 1, "customer": "Ana"} ', maxPerDay: "20"};
+assert.deepEqual(logic.buildTrigger(hook).sample, {title: "Late", "a-b": 1, customer: "Ana"});
+assert.equal("sample" in logic.buildTrigger({...hook, sample: " "}), false);
+assert.deepEqual(logic.sampleValues(hook.sample), ["data.title", "data.customer"], "a template cannot name a-b");
+for (const text of ["", "[1]", "null", "7", "{", '"x"']) assert.equal(logic.readSample(text), null, text);
+assert.equal(logic.newTriggerID({}, "fix", "webhook"), "fix-webhook");
+
+const open = {projects: {app: {}}, webhooks: {reach: "outside", port: 9000, public_url: "https://old.example.com"}};
+for (const [change, want] of [
+  [{reach: ""}, undefined],
+  [{reach: "computer", port: "9000", address: "https://old.example.com"}, {reach: "computer", port: 9000}],
+  [{reach: "network", port: "", address: ""}, {reach: "network"}],
+  [{reach: "outside", port: "8765", address: " Name.example.com/ "}, {reach: "outside", port: 8765, public_url: "https://Name.example.com"}],
+  [{reach: "outside", port: "8765", address: "https://name.example.com"}, {reach: "outside", port: 8765, public_url: "https://name.example.com"}],
+]) assert.deepEqual(logic.withWebhooks(open, change).webhooks, want);
+assert.equal(open.webhooks.port, 9000, "the configuration in use stays as it is");
+assert.deepEqual(logic.authorityChangeItems(["webhooks/network", "webhooks/other"]).map(({key}) => key), ["authority.change.webhooks.network", "authority.change.other"]);
+assert.match(logic.webhookExample("https://a/hooks/b", "", true), /--cacert goworker\.pem https:\/\/a\/hooks\/b[^]*Bearer KEY"/);
+assert.match(logic.webhookExample("http://a/hooks/b", "whsec_x", false), /^curl http:[^]*Bearer whsec_x"/);
+
 const config = {projects: {app: {}}, triggers: {old: {source: "fire"}}};
 const added = logic.withTrigger(config, "new", {source: "git"});
 assert.deepEqual(Object.keys(added.triggers), ["old", "new"]);

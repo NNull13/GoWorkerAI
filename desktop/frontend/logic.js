@@ -320,6 +320,38 @@
     return /\.[a-z]{2,}$/.test(domain) && !["gmail.com", "googlemail.com", "icloud.com", "me.com", "mac.com"].includes(domain);
   }
 
+  // readSample is the JSON object in the text, or null when it is something else.
+  function readSample(text) {
+    try {
+      const value = JSON.parse(text);
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // sampleValues names the fields of an example as templates read them.
+  function sampleValues(text) {
+    return Object.keys(readSample(text) ?? {}).filter((name) => /^[A-Za-z_]\w*$/.test(name)).map((name) => `data.${name}`);
+  }
+
+  // webhookExample is a command that starts the trigger. Without the key at hand it names where it goes.
+  function webhookExample(address, key, certificate) {
+    const trust = certificate ? " --cacert goworker.pem" : "";
+    return `curl${trust} ${address} \\\n  -H "Authorization: Bearer ${key || "KEY"}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"title":"Hello"}'`;
+  }
+
+  // withWebhooks is the configuration with other programs let in as the form says.
+  function withWebhooks(config, { reach, port, address }) {
+    const next = deepClone(config);
+    delete next.webhooks;
+    if (!reach) return next;
+    next.webhooks = { reach };
+    if (Number(port)) next.webhooks.port = Number(port);
+    if (reach === "outside") next.webhooks.public_url = `https://${address.trim().replace(/^https:\/\//i, "").replace(/\/+$/, "")}`;
+    return next;
+  }
+
   // buildTrigger turns the trigger form into its configuration. It keeps the limits that the form does not show.
   function buildTrigger(form, previous) {
     const limits = { ...previous?.limits };
@@ -333,6 +365,7 @@
       github: () => ({ repository: form.repository.trim(), label: form.label.trim() }),
       mail: () => ({ mail: mailSection(form) }),
       workflow: () => ({ after: form.after, outcome: form.outcome }),
+      webhook: () => (form.sample.trim() ? { sample: readSample(form.sample) } : {}),
     }[form.source]();
     const inputs = Object.fromEntries(Object.entries(form.inputs).filter(([, text]) => text.trim()));
     const rules = (form.rules ?? []).map(({ field, is, value }) => ({ field, is, value: value.trim() })).filter(({ value }) => value);
@@ -1872,6 +1905,12 @@
     return manifest;
   }
 
+  const WEBHOOK_CHANGES = {
+    "webhooks/computer": "authority.change.webhooks.computer",
+    "webhooks/network": "authority.change.webhooks.network",
+    "webhooks/outside": "authority.change.webhooks.outside",
+  };
+
   function authorityChangeItems(changes) {
     if (!Array.isArray(changes)) return [];
     const items = [];
@@ -1886,6 +1925,8 @@
         items.push({ key: "authority.change.workflow", params: { workflow: parts[1], project: parts[2] } });
       } else if (parts.length === 2 && parts[0] === "trigger" && parts[1]) {
         items.push({ key: "authority.change.trigger", params: { id: parts[1] } });
+      } else if (Object.hasOwn(WEBHOOK_CHANGES, raw)) {
+        items.push({ key: WEBHOOK_CHANGES[raw], params: {} });
       } else if (raw === "dispatch/max_slots") {
         items.push({ key: "authority.change.max_slots", params: {} });
       } else if (parts.length === 3 && parts[0] === "dispatch" && parts[1] === "project" && parts[2]) {
@@ -3010,6 +3051,10 @@
     writeCron,
     newTriggerID,
     buildTrigger,
+    readSample,
+    sampleValues,
+    webhookExample,
+    withWebhooks,
     needsMailServer,
     withTrigger,
     triggerLastEvent,
