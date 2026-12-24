@@ -366,6 +366,8 @@ func TestOwnHost(t *testing.T) {
 		{"My-Mac.local", false, true, false},
 		{"name.example.com", false, false, true},
 		{"NAME.example.com:443", false, false, true},
+		{"[fd7a:115c:a1e0::1]:8765", false, true, false},
+		{"100.64.0.1:8765", false, false, false},
 		// The server where a tunnel ends, by its address.
 		{"203.0.113.5:8080", false, false, false},
 		{"other.example.com", false, false, false},

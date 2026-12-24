@@ -41,7 +41,7 @@ func (c caller) Close() error {
 func TestGateLetsInOnlyPrivateNetworks(t *testing.T) {
 	t.Parallel()
 	for from, want := range map[string]bool{
-		"127.0.0.1:1": true, "[::1]:1": true, "10.1.2.3:1": true, "172.16.0.9:1": true, "192.168.1.7:1": true, "[fd00::1]:1": true, "[::ffff:192.168.1.7]:1": true, "169.254.1.1:1": true,
+		"127.0.0.1:1": true, "[::1]:1": true, "10.1.2.3:1": true, "172.16.0.9:1": true, "192.168.1.7:1": true, "[fd00::1]:1": true, "[fd7a:115c:a1e0::1]:1": true, "[::ffff:192.168.1.7]:1": true, "169.254.1.1:1": true,
 		"8.8.8.8:1": false, "172.32.0.1:1": false, "100.64.0.1:1": false, "[2001:db8::1]:1": false, "[::ffff:8.8.8.8]:1": false,
 	} {
 		c := &callers{from: []string{from}, open: map[string]bool{}}

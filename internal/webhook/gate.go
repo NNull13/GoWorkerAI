@@ -36,6 +36,9 @@ func (g *gate) Accept() (net.Conn, error) {
 	}
 }
 
+// nearby reports whether a sender is in a private network. 100.64.0.0/10 is not
+// one: Tailscale uses it, but internet providers also put their customers there,
+// and an address does not tell a device of the person from a stranger.
 func nearby(address net.Addr) bool {
 	sender, err := netip.ParseAddrPort(address.String())
 	if err != nil {

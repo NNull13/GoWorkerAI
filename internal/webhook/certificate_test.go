@@ -19,7 +19,7 @@ func TestAuthorityVouchesOnlyForLocalNames(t *testing.T) {
 	trusted.AddCert(ca.cert)
 	for name, want := range map[string]bool{
 		"192.168.1.5": true, "10.0.0.1": true, "fd00::1": true, "127.0.0.1": true, "my-mac.local": true, "localhost": true,
-		"8.8.8.8": false, "example.com": false, "local.example.com": false,
+		"8.8.8.8": false, "100.64.0.1": false, "example.com": false, "local.example.com": false,
 	} {
 		// Even a leaf that this daemon would never make is worth nothing.
 		leaf, err := ca.leaf(name, now)
