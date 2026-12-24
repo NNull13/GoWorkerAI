@@ -25,6 +25,8 @@ import (
 
 const (
 	triggerHistory = 20
+	// maxTriggerTitle bounds the title of an item in trigger events.
+	maxTriggerTitle = 120
 	// maxTriggerDiagnostic bounds last_error and the reason of trigger events.
 	maxTriggerDiagnostic = 300
 	// scheduleHorizon is how far ahead a published cron must have a slot.
@@ -160,7 +162,7 @@ func (h *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 		return tasks.Task{}, false, storage.ErrAutonomyPaused
 	}
 	item := triggers.Item{Key: requestID}
-	if err := h.db.SaveTrigger(ctx, nil, triggerEvent(id, item.Key, tasks.TriggerFired, "")); err != nil {
+	if err := h.db.SaveTrigger(ctx, nil, itemEvent(id, item, tasks.TriggerFired, "")); err != nil {
 		return tasks.Task{}, false, err
 	}
 	item.Fields, err = triggers.FireFields(requestID, data)
@@ -171,7 +173,7 @@ func (h *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 	} else {
 		value, duplicate, err = h.admitTrigger(ctx, id, trigger, item)
 	}
-	if _, event := triggerOutcome(id, item.Key, duplicate, err); event.Kind != "" {
+	if _, event := triggerOutcome(id, item, duplicate, err); event.Kind != "" {
 		if saveErr := h.db.SaveTrigger(ctx, nil, event); saveErr != nil {
 			return tasks.Task{}, false, saveErr
 		}
@@ -189,13 +191,25 @@ func (h *Hub) admitTrigger(ctx context.Context, id string, t workflows.Trigger, 
 	return h.Submit(ctx, storage.Request{
 		Workflow: t.Workflow, Project: t.Project, Inputs: inputs,
 		Key: triggerKey(id, item.Key), Source: "trigger/" + id,
-		Trigger: &storage.TriggerAdmission{ID: id, Item: item.Key,
+		Trigger: &storage.TriggerAdmission{ID: id, Item: item.Key, Title: itemTitle(item),
 			MaxPerHour: t.Limits.MaxPerHour, MaxPerDay: t.Limits.MaxPerDay, MaxOpen: t.Limits.MaxOpen},
 	})
 }
 
 func triggerEvent(id, item string, kind tasks.EventKind, reason string) storage.TriggerEvent {
 	return storage.TriggerEvent{Kind: kind, ID: id, Item: item, Reason: reason}
+}
+
+func itemEvent(id string, item triggers.Item, kind tasks.EventKind, reason string) storage.TriggerEvent {
+	event := triggerEvent(id, item.Key, kind, reason)
+	event.Title = itemTitle(item)
+	return event
+}
+
+// itemTitle is what a person recognizes an item by, on one line: its title or,
+// for a mail that the trigger does not read, its sender.
+func itemTitle(item triggers.Item) string {
+	return triggers.Trunc(maxTriggerTitle, oneLine(cmp.Or(item.Title, item.By)))
 }
 
 // recovery returns the event of a trigger that was failing and works again.
@@ -225,27 +239,27 @@ const (
 // triggerOutcome classifies an admission and returns its audit event, if any.
 // Reasons never carry input values: template and validation errors name the
 // input and the problem only.
-func triggerOutcome(id, item string, duplicate bool, err error) (admission, storage.TriggerEvent) {
+func triggerOutcome(id string, item triggers.Item, duplicate bool, err error) (admission, storage.TriggerEvent) {
 	var failure *Error
 	var limit *storage.TriggerLimitError
 	var refusal *railError
 	switch {
 	case duplicate, errors.As(err, &failure) && failure.Kind == IdempotencyConflict:
-		return admitted, triggerEvent(id, item, tasks.TriggerSkipped, "duplicate")
+		return admitted, itemEvent(id, item, tasks.TriggerSkipped, "duplicate")
 	case err == nil:
 		return admitted, storage.TriggerEvent{}
 	case errors.As(err, &limit):
-		return deferred, triggerEvent(id, item, tasks.TriggerSkipped, limit.Limit)
+		return deferred, itemEvent(id, item, tasks.TriggerSkipped, limit.Limit)
 	case errors.Is(err, storage.ErrTriggerPaused), errors.Is(err, storage.ErrAutonomyPaused):
 		return held, storage.TriggerEvent{}
 	case errors.As(err, &refusal):
-		event := triggerEvent(id, item, tasks.RailBlockedAdmission, refusal.code)
+		event := itemEvent(id, item, tasks.RailBlockedAdmission, refusal.code)
 		event.Detail, event.Facts = refusal.detail, refusal.facts
 		return rejected, event
 	case errors.As(err, &failure) && failure.Kind == InputInvalid:
-		return rejected, triggerEvent(id, item, tasks.TriggerError, triggerDiagnostic("invalid trigger inputs", err))
+		return rejected, itemEvent(id, item, tasks.TriggerError, triggerDiagnostic("invalid trigger inputs", err))
 	default:
-		return failed, triggerEvent(id, item, tasks.TriggerError, triggerDiagnostic("trigger admission failed", err))
+		return failed, itemEvent(id, item, tasks.TriggerError, triggerDiagnostic("trigger admission failed", err))
 	}
 }
 
@@ -256,10 +270,15 @@ func triggerDiagnostic(summary string, err error) string {
 	if err != nil {
 		text += ": " + err.Error()
 	}
-	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
+	return triggers.Trunc(maxTriggerDiagnostic, oneLine(text))
+}
+
+// oneLine joins the words of a text with spaces. It drops the characters that
+// a terminal obeys or that change the order in which the text shows.
+func oneLine(text string) string {
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
 	}), " ")
-	return triggers.Trunc(maxTriggerDiagnostic, text)
 }
 
 // maxSourceReads bounds the event sources that are read at the same time.
@@ -448,7 +467,7 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 		if skip != "" {
 			// Nothing to retry: the next poll goes on from the item.
 			state.Cursor, state.LastError, state.Failures = item.Key, "", 0
-			return h.db.SaveTrigger(ctx, &state, append(recovered, triggerEvent(id, item.Key, tasks.TriggerSkipped, skip))...)
+			return h.db.SaveTrigger(ctx, &state, append(recovered, itemEvent(id, item, tasks.TriggerSkipped, skip))...)
 		}
 		var events []storage.TriggerEvent
 		if reading.poll.Skipped != "" {
@@ -467,14 +486,14 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 			return h.db.SaveTrigger(ctx, &state, append(recovered, events...)...)
 		}
 		state.Pending = item.Key
-		events = append(events, triggerEvent(id, item.Key, tasks.TriggerFired, ""))
+		events = append(events, itemEvent(id, item, tasks.TriggerFired, ""))
 		if err := h.db.SaveTrigger(ctx, &state, events...); err != nil {
 			return err
 		}
 	}
 
 	_, duplicate, err := h.admitTrigger(ctx, id, t, item)
-	outcome, event := triggerOutcome(id, item.Key, duplicate, err)
+	outcome, event := triggerOutcome(id, item, duplicate, err)
 	var events []storage.TriggerEvent
 	switch outcome {
 	case failed:

@@ -840,6 +840,14 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .workflow-start.has-error .workflow-start-state { color: var(--red); }
 .workflow-start-actions { grid-area: 1 / 2 / span 2; display: inline-flex; gap: 6px; }
 .workflow-start-actions .action-button { padding: 2px 8px; font-size: 12px; }
+.trigger-history { grid-column: 1 / -1; display: grid; margin: 6px 0 4px; padding: 0; list-style: none; border-block: 1px solid var(--line); max-height: 220px; overflow-y: auto; }
+.trigger-history li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 2px; color: var(--muted); font-size: 12px; }
+.trigger-history li + li { border-top: 1px solid var(--line); }
+.trigger-history strong { color: var(--text); font-weight: 600; }
+.trigger-history-text { min-width: 0; overflow-wrap: anywhere; }
+.trigger-history-text.is-error { color: var(--red); }
+.trigger-history .text-button { min-height: 0; padding: 0; font-size: 12px; }
+.trigger-history time { flex: 0 0 auto; }
 .task-origin { display: inline-flex; gap: 5px; align-items: baseline; color: var(--muted); font-size: 12px; }
 .task-origin-glyph { font-size: 12px; }
 .task-button .task-origin { display: flex; margin-top: 3px; }

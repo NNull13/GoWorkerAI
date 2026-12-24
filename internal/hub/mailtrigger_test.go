@@ -2,9 +2,11 @@ package hub
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,6 +85,7 @@ func TestMailTriggerStartsATaskPerMail(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reasons []string
+	titles := map[tasks.EventKind][]string{}
 	for _, e := range events {
 		if e.Kind == tasks.TriggerSkipped {
 			reasons = append(reasons, string(e.Data))
@@ -90,9 +93,20 @@ func TestMailTriggerStartsATaskPerMail(t *testing.T) {
 		if strings.Contains(string(e.Data), "forged") {
 			t.Errorf("an event carries the text of a refused mail: %s", e.Data)
 		}
+		var data struct{ Title string }
+		if err := json.Unmarshal(e.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		titles[e.Kind] = append(titles[e.Kind], data.Title)
 	}
 	if len(reasons) != 2 || !strings.Contains(reasons[0], "sender_not_verified") || !strings.Contains(reasons[1], "conditions") {
 		t.Fatalf("skips = %q", reasons)
+	}
+	if got, want := titles[tasks.TriggerSkipped], []string{"ana@example.com", "hello"}; !slices.Equal(got, want) {
+		t.Errorf("titles of the skips = %q, want %q", got, want)
+	}
+	if got := titles[tasks.TriggerAdmitted]; !slices.Equal(got, []string{"Task one"}) {
+		t.Errorf("titles of the starts = %q", got)
 	}
 }
 

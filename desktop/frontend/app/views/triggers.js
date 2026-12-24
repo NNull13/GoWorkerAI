@@ -6,6 +6,8 @@
 let currentTriggers = null;
 let triggersRequest = null;
 const triggerActionsPending = new Set();
+// The triggers whose history is open. The cards are drawn again with each change.
+const openTriggerHistories = new Set();
 
 const originGlyphs = { operator: "●", agent: "↳", token: "⇢", recovery: "↺", trigger: "⏱" };
 
@@ -111,6 +113,35 @@ async function triggerAction(trigger, action, button) {
   }
 }
 
+// triggerHistoryNode says what the trigger did with each item, and why.
+function triggerHistoryNode(trigger) {
+  const list = element("ul", "trigger-history");
+  const entries = GoWorkerLogic.triggerHistory(trigger);
+  if (!entries.length) list.append(element("li", "", t("triggers.history.empty")));
+  for (const entry of entries) {
+    const row = element("li");
+    const words = {
+      trigger_skipped: () => (entry.skipKey ? t(entry.skipKey) : entry.reason),
+      trigger_error: () => triggerErrorWords(entry.reason),
+      trigger_resumed: () => t(entry.reason === "recovered" ? "triggers.history.recovered" : "triggers.event.trigger_resumed"),
+      rail_blocked_admission: () => t("triggers.reason.paths_deny"),
+    }[entry.kind] ?? (() => t(`triggers.event.${entry.kind}`));
+    const text = element("span", `trigger-history-text${entry.kind === "trigger_error" ? " is-error" : ""}`);
+    if (entry.title) text.append(element("strong", "", entry.title), " ");
+    if (entry.taskId) {
+      const open = element("button", "text-button", t("triggers.history.task", { task: entry.taskId }));
+      open.type = "button";
+      open.onclick = () => openTask(entry.taskId);
+      text.append(open);
+    } else {
+      text.append(words(), entry.count > 1 ? ` (${t("triggers.history.times", { count: entry.count })})` : "");
+    }
+    row.append(text, element("time", "", formatDate(entry.at)));
+    list.append(row);
+  }
+  return list;
+}
+
 // workflowTriggersNode is the "When it starts" block of a workflow card.
 function workflowTriggersNode(workflow) {
   const section = element("section", "workflow-starts");
@@ -141,7 +172,17 @@ function workflowTriggersNode(workflow) {
     toggle.type = "button";
     toggle.setAttribute("aria-label", t(trigger.paused ? "triggers.resume_named" : "triggers.pause_named", { text }));
     toggle.onclick = () => triggerAction(trigger, trigger.paused ? "resume" : "pause", toggle);
-    actions.append(toggle);
+    const opened = openTriggerHistories.has(trigger.id);
+    const history = element("button", "action-button", t("triggers.history"));
+    history.type = "button";
+    history.setAttribute("aria-label", t("triggers.history_named", { text }));
+    history.setAttribute("aria-expanded", String(opened));
+    history.onclick = () => {
+      if (opened) openTriggerHistories.delete(trigger.id);
+      else openTriggerHistories.add(trigger.id);
+      renderWorkflowTriggers();
+    };
+    actions.append(history, toggle);
     if (trigger.source === "fire") {
       const fire = element("button", "action-button", t("triggers.fire"));
       fire.type = "button";
@@ -157,6 +198,7 @@ function workflowTriggersNode(workflow) {
       actions.append(edit);
     }
     item.append(head, state, actions);
+    if (opened) item.append(triggerHistoryNode(trigger));
     list.append(item);
   }
   section.append(list);

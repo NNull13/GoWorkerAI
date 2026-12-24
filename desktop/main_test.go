@@ -2039,6 +2039,20 @@ assert.equal(logic.triggerLastEvent({events: [{seq: 3, kind: "trigger_fired"}, {
 assert.equal(logic.triggerLastEvent({events: []}), null);
 assert.equal(logic.triggerLastEvent(undefined), null);
 
+// The history tells each item once, and a server that is down in one line.
+const down = (seq) => ({seq, kind: "trigger_error", data: {reason: "no network"}, at: "2026-12-24T10:0" + seq + ":00Z"});
+const history = logic.triggerHistory({events: [
+  {seq: 9, kind: "trigger_admitted", data: {title: "Invoice", task_id: "t_3"}, at: "a"}, {seq: 8, kind: "trigger_fired", data: {title: "Invoice"}},
+  {seq: 7, kind: "trigger_resumed", data: {reason: "recovered"}}, down(6), down(5), down(4), {seq: 3, kind: "trigger_skipped", data: {title: "Lunch", reason: "conditions"}},
+  down(2), {seq: 1, kind: "trigger_skipped", data: {reason: "a new reason"}},
+]});
+assert.deepEqual(history.map((entry) => [entry.kind, entry.title, entry.taskId, entry.count, entry.skipKey]), [
+  ["trigger_admitted", "Invoice", "t_3", 1, null], ["trigger_resumed", "", "", 1, null], ["trigger_error", "", "", 3, null],
+  ["trigger_skipped", "Lunch", "", 1, "autonomy.skip.conditions"], ["trigger_error", "", "", 1, null], ["trigger_skipped", "", "", 1, null],
+]);
+assert.equal(history[2].at, "2026-12-24T10:06:00Z", "an entry has the time of its last error");
+assert.deepEqual(logic.triggerHistory(undefined), []);
+
 // A cron that the form can say in words comes back from it unchanged; any other stays a cron.
 for (const [cron, repeat] of [
   ["30 9 * * *", "daily"], ["0 18 * * 1-5", "weekdays"], ["5 7 * * 0", "weekly"], ["15 23 31 * *", "monthly"], ["0 * * * *", "hourly"],

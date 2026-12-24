@@ -24,7 +24,7 @@ var ErrTriggerPaused = errors.New("trigger is paused")
 
 // TriggerAdmission carries limits and audit data into the task transaction.
 type TriggerAdmission struct {
-	ID, Item                       string
+	ID, Item, Title                string
 	MaxPerHour, MaxPerDay, MaxOpen int
 }
 
@@ -39,11 +39,13 @@ type TriggerState struct {
 }
 
 // TriggerEvent is a hub audit event about a source item. A refused admission
-// has a stable Reason code with its Detail and rail Facts.
+// has a stable Reason code with its Detail and rail Facts. Title lets a person
+// recognize the item, such as the subject of a mail; it comes from outside.
 type TriggerEvent struct {
 	Kind   tasks.EventKind
 	ID     string
 	Item   string
+	Title  string
 	Reason string
 	Detail string
 	Facts  []string

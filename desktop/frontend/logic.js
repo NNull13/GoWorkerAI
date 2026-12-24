@@ -1989,7 +1989,25 @@
     "catch_up: once": "autonomy.skip.catch_up",
     "schedule changed": "autonomy.skip.schedule_changed",
     conditions: "autonomy.skip.conditions",
+    sender_not_verified: "autonomy.skip.sender_not_verified",
   };
+
+  // triggerHistory lists what a trigger did, newest first. Equal errors in a row, as those of
+  // a server that is down, are one entry with their count. A start is left out: what came of it follows.
+  function triggerHistory(trigger) {
+    const entries = [];
+    for (const event of [...(trigger?.events ?? [])].sort((a, b) => b.seq - a.seq)) {
+      const { title = "", reason = "", task_id: taskId = "" } = event.data ?? {};
+      if (event.kind === "trigger_fired") continue;
+      const last = entries.at(-1);
+      if (event.kind === "trigger_error" && last?.kind === event.kind && last.reason === reason && last.title === title) {
+        last.count++;
+        continue;
+      }
+      entries.push({ kind: event.kind, title, reason, taskId, at: event.at, count: 1, skipKey: SKIP_REASONS[reason] ?? null });
+    }
+    return entries;
+  }
 
   function budgetLevel(level) {
     const [, kind, id] = /^(project|workflow)\/(.+)$/.exec(level) ?? [];
@@ -2048,12 +2066,12 @@
     }),
     coordinator_woken: (d) => ({ key: "autonomy.log.woken", params: { n: d.n ?? "—" }, facts: [] }),
     coordinator_budget_spent: (d) => ({ key: "autonomy.log.wakes_spent", params: { limit: d.max_wakes ?? "—" }, tone: "amber", facts: [] }),
-    trigger_admitted: (d) => ({ key: "autonomy.log.trigger_admitted", params: { name: d.trigger_id ?? "—" }, facts: [] }),
+    trigger_admitted: (d) => ({ key: "autonomy.log.trigger_admitted", params: { name: d.trigger_id ?? "—" }, facts: textFacts(d.title) }),
     trigger_skipped: (d) => ({
       key: "autonomy.log.trigger_skipped", params: { name: d.trigger_id ?? "—" },
-      facts: Object.hasOwn(SKIP_REASONS, d.reason) ? [{ key: SKIP_REASONS[d.reason] }] : textFacts(d.reason),
+      facts: [...textFacts(d.title), ...(Object.hasOwn(SKIP_REASONS, d.reason) ? [{ key: SKIP_REASONS[d.reason] }] : textFacts(d.reason))],
     }),
-    trigger_error: (d) => ({ key: "autonomy.log.trigger_error", params: { name: d.trigger_id ?? "—" }, tone: "red", facts: textFacts(d.reason) }),
+    trigger_error: (d) => ({ key: "autonomy.log.trigger_error", params: { name: d.trigger_id ?? "—" }, tone: "red", facts: textFacts(d.title, d.reason) }),
     budget_exhausted: (d) => ({
       key: "autonomy.log.budget", tone: "amber",
       params: { scope: Object.hasOwn(BUDGET_SCOPES, d.scope) ? { key: BUDGET_SCOPES[d.scope] } : d.scope ?? "—" },
@@ -2993,6 +3011,7 @@
     needsMailServer,
     withTrigger,
     triggerLastEvent,
+    triggerHistory,
     reportFacts,
     reportCut,
     childProgress,

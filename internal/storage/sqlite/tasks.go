@@ -123,7 +123,7 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			return false, err
 		}
 		if rule := request.Trigger; rule != nil {
-			event := storage.TriggerEvent{Kind: tasks.TriggerAdmitted, ID: rule.ID, Item: rule.Item}
+			event := storage.TriggerEvent{Kind: tasks.TriggerAdmitted, ID: rule.ID, Item: rule.Item, Title: rule.Title}
 			if err := recordTrigger(ctx, tx, event, task.ID, now); err != nil {
 				return false, err
 			}

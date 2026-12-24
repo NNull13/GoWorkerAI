@@ -183,7 +183,7 @@ func triggerTime(t *time.Time) any {
 
 func recordTrigger(ctx context.Context, tx *sql.Tx, event storage.TriggerEvent, admittedID string, now int64) error {
 	fields := map[string]any{"trigger_id": event.ID}
-	for name, value := range map[string]string{"item": event.Item, "reason": event.Reason, "detail": event.Detail, "task_id": admittedID} {
+	for name, value := range map[string]string{"item": event.Item, "title": event.Title, "reason": event.Reason, "detail": event.Detail, "task_id": admittedID} {
 		if value != "" {
 			fields[name] = value
 		}
