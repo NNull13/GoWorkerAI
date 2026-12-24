@@ -1,4 +1,4 @@
-package hub
+package checks
 
 import (
 	"regexp"
@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	// failureLimit bounds what repairOutput adds before the end of the output.
+	// failureLimit bounds what RepairExcerpt adds before the end of the output.
 	failureLimit = 8 << 10
 	// failureLines is how many lines go with each one that reports a failure.
 	failureLines = 8
@@ -31,39 +31,31 @@ const (
 	endHeading     = "End of the output:\n"
 )
 
-// checkBody returns what the check printed, from its log.
-func (h *Hub) checkBody(rel string) string {
-	_, body, _ := strings.Cut(h.checkLog(rel), "\n---\n")
-	return body
-}
-
-// keepOutput returns the output to keep with a failed check whose log is rel.
-// The end of the output is not enough when the check goes on printing after a
-// failure, so the lines that report one go first, in at most half of
-// process.OutputLimit, and the end takes the rest.
-func (h *Hub) keepOutput(rel, output string) string {
-	body := h.checkBody(rel)
+// Excerpt returns the output to keep of a failed check that printed body, given
+// the end of it, already bounded. The end is not enough when the check goes on
+// printing after a failure, so the lines that report one go first, in at most
+// half of process.OutputLimit, and the end takes the rest.
+func Excerpt(body, end string) string {
 	if len(body) <= process.OutputLimit {
-		return output
+		return end
 	}
 	room := process.OutputLimit/2 - len(failureHeading) - len("\n") - len(endHeading)
 	found := failureExcerpt(body[:len(body)-process.TailLimit], room)
 	if found == "" {
-		return output
+		return end
 	}
 	head := failureHeading + found + "\n" + endHeading
-	return head + process.Clip(output, process.OutputLimit-len(head))
+	return head + process.Clip(end, process.OutputLimit-len(head))
 }
 
-// repairOutput returns what a repair sees of a failed check: the end of the
-// output and, when it is long, the lines before it that report a failure, up
-// to failureLimit.
-func (h *Hub) repairOutput(failed *checkError) string {
-	end := failed.Output
+// RepairExcerpt returns what a repair sees of a failed check that printed body,
+// given what Excerpt kept: the end of the output and, when it is long, the lines
+// before it that report a failure, up to failureLimit.
+func RepairExcerpt(body, kept string) string {
+	end := kept
 	if _, after, found := strings.Cut(end, "\n"+endHeading); found && strings.HasPrefix(end, failureHeading) {
 		end = after
 	}
-	body := h.checkBody(failed.Log)
 	if len(body) <= process.OutputLimit {
 		return end
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/command"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
@@ -1227,7 +1228,7 @@ const fixConfig = `{
 func TestContinuationInsideAFixSharesTheStepBudget(t *testing.T) {
 	db := openTestStore(t)
 	var mu sync.Mutex
-	checks := 0
+	checkCount := 0
 	agent := &continueAgent{counts: map[string]int{}, script: sequence(
 		reply(doneReport, "s-first", 1), reply(incompleteReport, "s-fix", 10), reply(doneReport, "s-fix", 100))}
 	h := New(Deps{
@@ -1239,9 +1240,9 @@ func TestContinuationInsideAFixSharesTheStepBudget(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			checks++
+			checkCount++
 			cfg := fake.Config{Message: "check: broken", ExitCode: 1}
-			if checks > 1 {
+			if checkCount > 1 {
 				cfg = fake.Config{Message: "check: fixed"}
 			}
 			return fake.New(cfg), nil
@@ -3022,15 +3023,15 @@ func TestScopedCheckFixReplay(t *testing.T) {
 		repairs                          int
 		status                           tasks.Status
 	}{
-		{"direct replay", `"go","test","-race","./internal/agents"`, `"touches":["internal/hub/"]`, scopeOut, "", direct, 0, tasks.Failed},
-		{"wrapper with automatic detection", `"/bin/sh","check.sh"`, `"touches":["internal/hub/"]`, scopeUnknown, "", wrapper, 2, tasks.Failed},
-		{"wrapper with go_test and dynamic scope", `"/bin/sh","check.sh"`, `"touches_input":"paths"`, scopeUnknown, workflows.CheckFormatGoTest, wrapper, 2, tasks.Failed},
-		{"scoped repair reaches approval", `"go","test","-race","./internal/agents"`, `"touches":["internal/agents/"]`, scopeIn, "", direct[:1], 1, tasks.AwaitingApproval},
+		{"direct replay", `"go","test","-race","./internal/agents"`, `"touches":["internal/hub/"]`, checks.ScopeOut, "", direct, 0, tasks.Failed},
+		{"wrapper with automatic detection", `"/bin/sh","check.sh"`, `"touches":["internal/hub/"]`, checks.ScopeUnknown, "", wrapper, 2, tasks.Failed},
+		{"wrapper with go_test and dynamic scope", `"/bin/sh","check.sh"`, `"touches_input":"paths"`, checks.ScopeUnknown, workflows.CheckFormatGoTest, wrapper, 2, tasks.Failed},
+		{"scoped repair reaches approval", `"go","test","-race","./internal/agents"`, `"touches":["internal/agents/"]`, checks.ScopeIn, "", direct[:1], 1, tasks.AwaitingApproval},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			check := &replayCheck{logs: tt.logs}
 			agent := &continueAgent{counts: make(map[string]int), script: func(_ string, n int, step agents.Step) (fake.Config, error) {
-				if tt.scope == scopeIn && n > 0 && (!strings.Contains(step.Prompt, `"touches":["internal/agents/"]`) ||
+				if tt.scope == checks.ScopeIn && n > 0 && (!strings.Contains(step.Prompt, `"touches":["internal/agents/"]`) ||
 					!strings.Contains(step.Prompt, "TestProbeArgv/codex") ||
 					!strings.Contains(step.Prompt, "excerpt without test names")) {
 					return fake.Config{}, fmt.Errorf("missing scoped repair data: %s", step.Prompt)
@@ -3076,13 +3077,13 @@ func TestScopedCheckFixReplay(t *testing.T) {
 				t.Fatalf("failure event = %+v, %v", failure, err)
 			}
 			switch tt.scope {
-			case scopeOut:
+			case checks.ScopeOut:
 				if len(events) != 2 || task.Step != 1 || !strings.Contains(task.Reason, "check_failed_out_of_scope: step verify; see "+failure.Log) ||
 					len(failure.Failures) != 1 || !slices.Contains(failure.Failures[0].Tests, "TestProbeAntigravityHelpOnStderr") ||
 					!slices.Contains(failure.Failures[0].Tests, "TestProbeArgv") {
 					t.Fatalf("out-of-scope replay = %+v, %+v, %+v", task, events, failure)
 				}
-			case scopeIn:
+			case checks.ScopeIn:
 				if len(events) != 5 || events[2].Kind != tasks.FixAttemptStarted || events[3].Kind != tasks.FixAttemptCompleted ||
 					events[4].Kind != tasks.StepCompleted || events[4].Step != 1 {
 					t.Fatalf("repair event order = %+v", events)
@@ -3091,13 +3092,13 @@ func TestScopedCheckFixReplay(t *testing.T) {
 				if strings.Contains(string(approval.Subject), "scope_result") || strings.Contains(string(approval.Subject), "TestProbeArgv") {
 					t.Fatalf("structured diagnostics reached approval: %s", approval.Subject)
 				}
-			case scopeUnknown:
+			case checks.ScopeUnknown:
 				if tt.format == workflows.CheckFormatGoTest && len(failure.Failures) != 1 {
 					t.Fatalf("wrapper diagnostics = %+v", failure.Failures)
 				}
 				last := events[len(events)-1]
 				var exhausted checkError
-				if last.Kind != tasks.CheckFailed || json.Unmarshal(last.Data, &exhausted) != nil || exhausted.ScopeResult != scopeUnknown {
+				if last.Kind != tasks.CheckFailed || json.Unmarshal(last.Data, &exhausted) != nil || exhausted.ScopeResult != checks.ScopeUnknown {
 					t.Fatalf("last event after retry exhaustion = %+v", last)
 				}
 			}

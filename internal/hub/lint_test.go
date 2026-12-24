@@ -13,6 +13,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -80,7 +81,7 @@ func TestCheckLint(t *testing.T) {
 				if failure.DurationMS <= 0 || failure.QueuedMS != 0 {
 					t.Fatalf("check timing = %d ms run, %d ms queued, want a run time and no wait", failure.DurationMS, failure.QueuedMS)
 				}
-				if tt.checkExit == 0 && (failure.ScopeResult != scopeIn || !strings.Contains(failure.Output, "lint output")) {
+				if tt.checkExit == 0 && (failure.ScopeResult != checks.ScopeIn || !strings.Contains(failure.Output, "lint output")) {
 					t.Fatalf("lint failure = %+v, want in-scope lint output", failure)
 				}
 			}
@@ -208,8 +209,8 @@ func TestFailedCheckKeepsTheLinesThatReportTheFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			task = waitForStatus(t, db, task.ID, tasks.Failed)
-			want := failureHeading + failing
-			if !strings.Contains(task.Reason, want) || !strings.Contains(task.Reason, "\n"+endHeading) {
+			want := "Lines that report a failure:\n" + failing
+			if !strings.Contains(task.Reason, want) || !strings.Contains(task.Reason, "\nEnd of the output:\n") {
 				t.Errorf("reason = %q, want the failure lines first and then the end", task.Reason)
 			}
 			events, err := db.Events(t.Context(), task.ID, tasks.CheckFailed)

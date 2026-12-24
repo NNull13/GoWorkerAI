@@ -1,4 +1,4 @@
-package hub
+package handoff
 
 import (
 	"strings"
@@ -9,14 +9,14 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-func handoffSchema() workflows.Output {
+func verdictSchema() workflows.Output {
 	return workflows.Output{MaxBytes: 128, Fields: []workflows.Input{
 		{Name: "verdict", Type: workflows.InputString, Required: true, MaxBytes: 16, Enum: []string{"ok", "fail"}},
 		{Name: "count", Type: workflows.InputInteger},
 	}}
 }
 
-func TestExtractHandoff(t *testing.T) {
+func TestExtract(t *testing.T) {
 	long := strings.Repeat("x", 200)
 	for _, tt := range []struct {
 		name, report, want, err string
@@ -42,7 +42,7 @@ func TestExtractHandoff(t *testing.T) {
 		{"windows line ends", "done\r\n```json\r\n{\"verdict\":\"ok\"}\r\n```\r\n", `{"verdict":"ok"}`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := extractHandoff(tt.report, handoffSchema())
+			got, _, err := Extract(tt.report, verdictSchema(), false)
 			if tt.err != "" {
 				if err == nil || !strings.HasPrefix(err.Error(), tt.err) {
 					t.Fatalf("error = %v, want %q", err, tt.err)
@@ -56,13 +56,13 @@ func TestExtractHandoff(t *testing.T) {
 	}
 }
 
-func TestExtractHandoffNeverTruncates(t *testing.T) {
+func TestExtractNeverTruncates(t *testing.T) {
 	out := workflows.Output{Fields: []workflows.Input{{Name: "text", Type: workflows.InputString, MaxBytes: 64}}}
-	if _, err := extractHandoff(`{"text":"`+strings.Repeat("y", 65)+`"}`, out); err == nil || !strings.Contains(err.Error(), "more than max_bytes") {
+	if _, _, err := Extract(`{"text":"`+strings.Repeat("y", 65)+`"}`, out, false); err == nil || !strings.Contains(err.Error(), "more than max_bytes") {
 		t.Fatalf("error = %v", err)
 	}
 	exact := strings.Repeat("y", 64)
-	if got, err := extractHandoff(`{"text":"`+exact+`"}`, out); err != nil || !strings.Contains(string(got), exact) {
+	if got, _, err := Extract(`{"text":"`+exact+`"}`, out, false); err != nil || !strings.Contains(string(got), exact) {
 		t.Fatalf("handoff = %s, %v", got, err)
 	}
 }
@@ -84,7 +84,7 @@ func TestFakeTypedHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := extractHandoff(report, out)
+	got, _, err := Extract(report, out, false)
 	if err != nil || string(got) != `{"amount":0,"count":0,"passed":false,"text":"fake","verdict":"ok"}` {
 		t.Fatalf("handoff %s: %v", got, err)
 	}

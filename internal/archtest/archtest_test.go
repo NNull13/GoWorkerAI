@@ -86,6 +86,9 @@ func classify(path string) packageRole {
 			}
 			return packageRole{class: class, parent: modulePrefix + entry.prefix}
 		}
+		if entry.class == app {
+			return packageRole{class: app, parent: modulePrefix + entry.prefix}
+		}
 		return packageRole{class: entry.class}
 	}
 	return packageRole{}
@@ -130,6 +133,10 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 		return to.class == domain || to.class == capability
 	case app:
 		if (source == modulePrefix+"internal/api" || source == modulePrefix+"internal/webhook") && target == modulePrefix+"internal/hub" {
+			return true
+		}
+		// A package uses its own parts, and they never use it back.
+		if to.class == app && to.parent == source {
 			return true
 		}
 		return to.class == domain || to.class == config || to.class == capability || to.class == platform || to.class == public

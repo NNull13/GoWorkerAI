@@ -1,4 +1,5 @@
-package hub
+// Package handoff reads the structured answer at the end of an agent's report.
+package handoff
 
 import (
 	"context"
@@ -12,17 +13,17 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// reportRecorder keeps the full text of the agent's last message. Adapters
+// Recorder keeps in Last the full text of the agent's last message. Adapters
 // bound Result.Output to a few KiB, which would cut a handoff.
-type reportRecorder struct {
+type Recorder struct {
 	agents.Agent
-	last string
+	Last string
 }
 
-func (r *reportRecorder) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+func (r *Recorder) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
 	return r.Agent.Run(ctx, step, func(ev agents.Event) {
 		if ev.Kind == agents.EventMessage {
-			r.last = ev.Text
+			r.Last = ev.Text
 		}
 		if sink != nil {
 			sink(ev)
@@ -30,19 +31,10 @@ func (r *reportRecorder) Run(ctx context.Context, step agents.Step, sink func(ag
 	})
 }
 
-// extractHandoff returns the validated, canonical handoff of an agent's final
-// report. The handoff is the last fenced json block of the report or, without
-// one, the whole report if it is a JSON object. An oversized or invalid
-// handoff is an error; it is never truncated or repaired.
-func extractHandoff(report string, out workflows.Output) (json.RawMessage, error) {
-	handoff, _, err := extractCompletion(report, out, false)
-	return handoff, err
-}
-
-// handoffCandidate returns the report's handoff text: the last fenced json
+// candidateOf returns the report's handoff text: the last fenced json
 // block or, without one, the whole report if it is a JSON object. The byte
 // limit applies before anything parses the text.
-func handoffCandidate(report string, out workflows.Output) (string, error) {
+func candidateOf(report string, out workflows.Output) (string, error) {
 	candidate, ok := lastJSONBlock(report)
 	if !ok {
 		trimmed := strings.TrimSpace(report)
@@ -88,27 +80,31 @@ func strictStatusOnly(candidate string) bool {
 	return keys == 1 && incomplete
 }
 
-// reportsStatusOnlyIncomplete applies the handoff byte limit and strict
+// BareIncomplete applies the handoff byte limit and strict
 // parsing before it reports a bare {"status":"incomplete"} handoff. A report
 // that is not one is left to the full handoff validation.
-func reportsStatusOnlyIncomplete(report string, out workflows.Output) (bool, error) {
+func BareIncomplete(report string, out workflows.Output) (bool, error) {
 	if _, ok := lastJSONBlock(report); !ok && !strings.HasPrefix(strings.TrimSpace(report), "{") {
 		return false, nil
 	}
-	candidate, err := handoffCandidate(report, out)
+	candidate, err := candidateOf(report, out)
 	if err != nil {
 		return false, err
 	}
 	return strictStatusOnly(candidate), nil
 }
 
-// extractCompletion is extractHandoff for profiles that may continue. With
-// completion set, exactly {"status":"incomplete"} reports unfinished work and
+// Extract returns the validated, canonical handoff of an agent's final report.
+// The handoff is the last fenced json block of the report or, without one, the
+// whole report if it is a JSON object. An oversized or invalid handoff is an
+// error; it is never truncated or repaired.
+//
+// Profiles that may continue set completion. Then exactly {"status":"incomplete"} reports unfinished work and
 // returns no handoff, and so does a handoff that is valid under the step's
 // schema with status "incomplete". Every other report must be a complete
 // handoff whose status is done.
-func extractCompletion(report string, out workflows.Output, completion bool) (handoff json.RawMessage, incomplete bool, err error) {
-	candidate, err := handoffCandidate(report, out)
+func Extract(report string, out workflows.Output, completion bool) (handoff json.RawMessage, incomplete bool, err error) {
+	candidate, err := candidateOf(report, out)
 	if err != nil {
 		return nil, false, err
 	}
@@ -156,4 +152,10 @@ func lastJSONBlock(report string) (string, bool) {
 		}
 	}
 	return strings.Join(last, "\n"), found
+}
+
+// Incomplete reports whether a valid handoff has status "incomplete".
+func Incomplete(handoff json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(handoff, &fields) == nil && string(fields["status"]) == `"incomplete"`
 }

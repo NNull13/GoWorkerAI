@@ -15,6 +15,8 @@ import (
 	"unicode"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/handoff"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -266,7 +268,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			if err := h.recordStepObservation(ctx, task, tasks.CheckFailed, index, failed); err != nil {
 				return executionFailure(err), err
 			}
-			if failed.ScopeResult == scopeOut {
+			if failed.ScopeResult == checks.ScopeOut {
 				return tasks.Failed, fmt.Errorf("check_failed_out_of_scope: step %s; see %s", failed.Step, failed.Log)
 			}
 			if !retry {
@@ -386,7 +388,7 @@ func (h *Hub) runLint(ctx context.Context, stream *stepOutput, lint workflows.Co
 	if err != nil {
 		return err
 	}
-	evidence := workflows.StepEvidence{Step: stepID, Log: logRel, Output: h.keepOutput(logRel, process.Clip(result.Output, process.OutputLimit))}
+	evidence := workflows.StepEvidence{Step: stepID, Log: logRel, Output: checks.Excerpt(h.checkBody(logRel), process.Clip(result.Output, process.OutputLimit))}
 	return &checkError{StepEvidence: evidence, ExitCode: result.ExitCode, lint: true}
 }
 
@@ -526,7 +528,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			agentStep.Prompt = coordinatorPrompt(agentStep.Prompt, stream.digest)
 		}
 		if failure != nil {
-			touches, output := step.Context.ResolveTouches(task.Inputs), h.repairOutput(failure)
+			touches, output := step.Context.ResolveTouches(task.Inputs), checks.RepairExcerpt(h.checkBody(failure.Log), failure.Output)
 			if failure.parsed && len(touches) > 0 {
 				agentStep.Prompt = workflows.ScopedFixPrompt(agentStep.Prompt, output, touches, failure.Failures)
 			} else {
@@ -570,9 +572,9 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			}
 		}
 		invoked := agent
-		var recorder *reportRecorder
+		var recorder *handoff.Recorder
 		if step.Kind == workflows.StepAgent && step.Output != nil {
-			recorder = &reportRecorder{Agent: agent}
+			recorder = &handoff.Recorder{Agent: agent}
 			invoked = recorder
 		}
 		stepStarted := h.now()
@@ -603,7 +605,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		if result.ExitCode != 0 {
 			if step.Kind == workflows.StepCheck {
 				stream.check.DurationMS = h.now().Sub(checkStart).Milliseconds()
-				data.Output = h.keepOutput(logRel, process.Clip(data.Output, process.OutputLimit))
+				data.Output = checks.Excerpt(h.checkBody(logRel), process.Clip(data.Output, process.OutputLimit))
 				return workflows.StepEvidence{}, &checkError{StepEvidence: data, ExitCode: result.ExitCode}
 			}
 			err = fmt.Errorf("step %s failed with exit status %d; see %s", step.ID, result.ExitCode, logRel)
@@ -619,14 +621,14 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			break
 		}
 		report := result.Output
-		if recorder.last != "" {
-			report = recorder.last
+		if recorder.Last != "" {
+			report = recorder.Last
 		}
 		editing := editCapable(agentStep.Access)
 		if editing && !continuing {
 			// Without a continuation budget an incomplete status is final. The byte
 			// limit and strict parsing apply before a bare status counts.
-			bare, err := reportsStatusOnlyIncomplete(report, *step.Output)
+			bare, err := handoff.BareIncomplete(report, *step.Output)
 			if err != nil {
 				return workflows.StepEvidence{}, err
 			}
@@ -635,11 +637,11 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 				return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
 			}
 		}
-		handoff, incomplete, err := extractCompletion(report, *step.Output, continuing)
+		answer, incomplete, err := handoff.Extract(report, *step.Output, continuing)
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
-		if !incomplete && !continuing && editing && handoffIncomplete(handoff) {
+		if !incomplete && !continuing && editing && handoff.Incomplete(answer) {
 			stream.attempt.recordReason(ctx, step.ID, stream.index, reasonIncomplete)
 			return workflows.StepEvidence{}, fmt.Errorf("%s: step %s is still incomplete after %d continuations; see %s", reasonIncomplete, step.ID, maxContinues, logRel)
 		}
@@ -651,7 +653,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			session = ""
 		}
 		if !incomplete {
-			data.Output, data.Handoff = string(handoff), true
+			data.Output, data.Handoff = string(answer), true
 			if agentStep.PersistSession && session != "" {
 				stream.reviseSession = sessionRef{step.Profile, stream.member + ":" + session}.String()
 			}
@@ -727,12 +729,6 @@ func mustChange(step workflows.Step, access string) bool {
 
 func editCapable(access string) bool {
 	return access == workflows.AccessEdit || access == workflows.AccessEditAndRun
-}
-
-// handoffIncomplete reports whether a valid handoff has status "incomplete".
-func handoffIncomplete(handoff json.RawMessage) bool {
-	var fields map[string]json.RawMessage
-	return json.Unmarshal(handoff, &fields) == nil && string(fields["status"]) == `"incomplete"`
 }
 
 // recordReason adds a feed observation that names why a step failed.
@@ -1106,11 +1102,11 @@ func (e *executionEvidence) rework(workflow workflows.Workflow, index int) *pend
 
 // reworkFeedback is the feedback a review round sends back: the handoff's
 // findings, or the whole handoff when it has none.
-func reworkFeedback(handoff string) string {
-	if findings := workflows.Findings(handoff); strings.TrimSpace(findings) != "" {
+func reworkFeedback(answer string) string {
+	if findings := workflows.Findings(answer); strings.TrimSpace(findings) != "" {
 		return findings
 	}
-	return handoff
+	return answer
 }
 
 // secondReviewPrompt gives a review that already sent work back its own

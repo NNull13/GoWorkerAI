@@ -1,8 +1,6 @@
-package hub
+package checks
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -10,7 +8,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 )
 
-func TestRepairOutput(t *testing.T) {
+func TestRepairExcerpt(t *testing.T) {
 	noise := strings.Repeat("{\"manifest\":\"/tmp/goworker.yaml\"}\n", 300)
 	const goFail = "--- FAIL: TestApply (0.25s)\n    main_test.go:1177: revision stayed\n"
 	const end = "FAIL example.org/app 1.2s\n"
@@ -26,15 +24,9 @@ func TestRepairOutput(t *testing.T) {
 		{"nothing reports a failure", noise + noise, nil, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			state := t.TempDir()
-			log := "adapter: command\nargv: [\"check\"]\nprompt: 0 bytes\n---\n" + tt.body + "\n---\nstatus: exit status 1\n"
-			if err := os.WriteFile(filepath.Join(state, "check.log"), []byte(log), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			failed := &checkError{ExitCode: 1}
-			failed.Log, failed.Output = "check.log", process.Clip(tt.body, process.OutputLimit)
-			got := New(Deps{StateDir: state}).repairOutput(failed)
-			if tt.exact && got != failed.Output {
+			end := process.Clip(tt.body, process.OutputLimit)
+			got := RepairExcerpt(tt.body, end)
+			if tt.exact && got != end {
 				t.Errorf("output = %q, want only the end", got)
 			}
 			rest := got
@@ -45,18 +37,10 @@ func TestRepairOutput(t *testing.T) {
 				}
 				rest = after
 			}
-			if !strings.HasSuffix(got, failed.Output) {
+			if !strings.HasSuffix(got, end) {
 				t.Error("output does not finish with the end of the check")
 			}
 		})
-	}
-}
-
-func TestRepairOutputWithoutLog(t *testing.T) {
-	failed := &checkError{ExitCode: 1}
-	failed.Log, failed.Output = "missing.log", "the end"
-	if got := New(Deps{StateDir: t.TempDir()}).repairOutput(failed); got != "the end" {
-		t.Errorf("output = %q, want the end", got)
 	}
 }
 
@@ -99,19 +83,7 @@ func TestFailureExcerptIsBounded(t *testing.T) {
 	}
 }
 
-// writeCheckLog writes the log of a check that printed body and returns a hub
-// that reads it, with its path.
-func writeCheckLog(t *testing.T, body string) (*Hub, string) {
-	t.Helper()
-	state := t.TempDir()
-	log := "adapter: command\nargv: [\"check\"]\nprompt: 0 bytes\n---\n" + body + "\n---\nstatus: exit status 1\n"
-	if err := os.WriteFile(filepath.Join(state, "check.log"), []byte(log), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return New(Deps{StateDir: state}), "check.log"
-}
-
-func TestKeepOutput(t *testing.T) {
+func TestExcerpt(t *testing.T) {
 	const goFail = "--- FAIL: TestApply (0.25s)\n    main_test.go:1177: revision stayed\n"
 	noise := strings.Repeat("{\"manifest\":\"/tmp/goworker.yaml\"}\n", 300)
 	multibyte := strings.Repeat("ñandú€\n", 600)
@@ -127,9 +99,8 @@ func TestKeepOutput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h, rel := writeCheckLog(t, tt.body)
 			end := process.Clip(tt.body, process.OutputLimit)
-			got := h.keepOutput(rel, end)
+			got := Excerpt(tt.body, end)
 			if !tt.kept {
 				if got != end {
 					t.Fatalf("output = %q, want the end as it was", got)
@@ -159,22 +130,20 @@ func TestKeepOutput(t *testing.T) {
 	}
 }
 
-func TestRepairOutputDoesNotRepeatTheShortExcerpt(t *testing.T) {
+func TestRepairExcerptDoesNotRepeatTheKeptOne(t *testing.T) {
 	const goFail = "--- FAIL: TestApply (0.25s)\n    main_test.go:1177: revision stayed\n"
 	body := goFail + strings.Repeat("noise\n", 1000) + strings.Repeat("error: later\n", 3) + strings.Repeat("noise\n", 600)
-	h, rel := writeCheckLog(t, body)
-	failed := &checkError{ExitCode: 1}
-	failed.Log, failed.Output = rel, h.keepOutput(rel, process.Clip(body, process.OutputLimit))
-	if !strings.HasPrefix(failed.Output, failureHeading) {
-		t.Fatalf("kept output = %q, want the failure lines first", failed.Output)
+	kept := Excerpt(body, process.Clip(body, process.OutputLimit))
+	if !strings.HasPrefix(kept, failureHeading) {
+		t.Fatalf("kept output = %q, want the failure lines first", kept)
 	}
-	got := h.repairOutput(failed)
+	got := RepairExcerpt(body, kept)
 	for _, heading := range []string{failureHeading, endHeading} {
 		if n := strings.Count(got, heading); n != 1 {
 			t.Errorf("%d times %q in the repair output, want 1:\n%s", n, heading, got)
 		}
 	}
-	_, end, _ := strings.Cut(failed.Output, endHeading)
+	_, end, _ := strings.Cut(kept, endHeading)
 	if !strings.HasSuffix(got, "\n"+endHeading+end) || !strings.Contains(got, "error: later") {
 		t.Errorf("repair output = %q, want the larger excerpt and the end", got)
 	}
