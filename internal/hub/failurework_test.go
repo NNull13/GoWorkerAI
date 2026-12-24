@@ -35,10 +35,9 @@ func TestFailedWorkPreservedBeforeRemoval(t *testing.T) {
 	}
 	failureGit(t, project, "add", ".")
 	failureGit(t, project, "commit", "-qm", "base")
-	h.artifactsDir = filepath.Join(h.stateDir, "artifacts")
 	h.ws = gitws.New()
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
-	artifacts := filepath.Join(h.artifactsDir, task.ID)
+	workspace := h.files.Workspace(task.ID)
+	artifacts := h.files.TaskArtifacts(task.ID)
 	if _, err := h.ws.Ensure(ctx, project, workspace, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -85,9 +84,8 @@ func TestFailedWorkPreservedBeforeRemoval(t *testing.T) {
 func TestFailedWorkMissingBaseInterrupts(t *testing.T) {
 	ctx := context.Background()
 	db, h, task := openCapTestTask(t)
-	h.artifactsDir = filepath.Join(h.stateDir, "artifacts")
 	h.ws = gitws.New()
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	workspace := h.files.Workspace(task.ID)
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -104,9 +102,8 @@ func TestFailedWorkMissingBaseInterrupts(t *testing.T) {
 func TestFailedWorkMissingAndEmpty(t *testing.T) {
 	ctx := context.Background()
 	db, h, task := openCapTestTask(t)
-	h.artifactsDir = filepath.Join(h.stateDir, "artifacts")
 	h.ws = stubWorkspace{}
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	workspace := h.files.Workspace(task.ID)
 	if err := h.preserveFailedWork(ctx, task, "project", workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +122,8 @@ func TestFailedWorkMissingAndEmpty(t *testing.T) {
 func TestFailedWorkSweepRetainsWorkspaceOnCaptureFailure(t *testing.T) {
 	ctx := context.Background()
 	db, h, task := openCapTestTask(t)
-	h.artifactsDir = filepath.Join(h.stateDir, "artifacts")
 	h.ws = gitws.New()
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	workspace := h.files.Workspace(task.ID)
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -145,9 +141,8 @@ func TestFailedWorkSweepRetainsWorkspaceOnCaptureFailure(t *testing.T) {
 func TestFailedWorkRetryDoesNotDuplicateEvent(t *testing.T) {
 	ctx := context.Background()
 	db, h, task := openCapTestTask(t)
-	h.artifactsDir = filepath.Join(h.stateDir, "artifacts")
 	h.ws = stubWorkspace{diff: []byte("patch")}
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	workspace := h.files.Workspace(task.ID)
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -175,9 +170,8 @@ func TestFailedWorkEventFailureInterrupts(t *testing.T) {
 	ctx := context.Background()
 	db, h, task := openCapTestTask(t)
 	h.db = failingPartialEventStore{db}
-	h.artifactsDir = filepath.Join(h.stateDir, "artifacts")
 	h.ws = stubWorkspace{diff: []byte("patch")}
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	workspace := h.files.Workspace(task.ID)
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}

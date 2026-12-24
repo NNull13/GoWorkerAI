@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
@@ -298,7 +298,7 @@ func (s *stepOutput) run(ctx context.Context, agent agents.Agent, step agents.St
 	s.mu.Unlock()
 	if exceeded {
 		limitErr := outputLimitError{limit: limit}
-		appendLogNote(step.LogPath, fmt.Sprintf("\n[%s: stream stopped]\n", limitErr.Error()))
+		statedir.AppendNote(step.LogPath, fmt.Sprintf("\n[%s: stream stopped]\n", limitErr.Error()))
 		if errors.Is(err, agents.ErrUncertain) {
 			return result, fmt.Errorf("%w: %w", err, limitErr)
 		}
@@ -366,18 +366,6 @@ func (s *stepOutput) observe(event agents.Event) {
 func eventBytes(event agents.Event) int {
 	return len(event.Text) + len(event.Tool) + len(event.CallID) +
 		len(event.Path) + len(event.Change) + len(event.SessionID)
-}
-
-func appendLogNote(path, note string) {
-	if path == "" {
-		return
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.WriteString(note)
 }
 
 func (s *stepOutput) flush(ctx context.Context) {

@@ -9,41 +9,12 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
-
-func TestParseLogName(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name      string
-		file      string
-		wantStep  string
-		wantRound int
-		wantOK    bool
-	}{
-		{"first run", "implement.log", "implement", 1, true},
-		{"later round", "implement.2.log", "implement", 2, true},
-		{"high round", "implement.12.log", "implement", 12, true},
-		{"implicit check", "implement.check.log", "implement.check", 1, true},
-		{"lint of a check", "implement.check.lint.2.log", "implement.check.lint", 2, true},
-		{"dot with a low number is part of the step", "v1.0.log", "v1.0", 1, true},
-		{"not a log", "implement.diff", "", 0, false},
-		{"no step", ".log", "", 0, false},
-		{"backup suffix", "implement.log.bak", "", 0, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			step, round, ok := parseLogName(tt.file)
-			if step != tt.wantStep || round != tt.wantRound || ok != tt.wantOK {
-				t.Fatalf("parseLogName(%q) = %q, %d, %v; want %q, %d, %v", tt.file, step, round, ok, tt.wantStep, tt.wantRound, tt.wantOK)
-			}
-		})
-	}
-}
 
 // logFixture is a task with artifacts under a hub whose pinned workflow has
 // the agent step "implement" and the check step "test".
@@ -56,14 +27,14 @@ type logFixture struct {
 
 func newLogFixture(t *testing.T) *logFixture {
 	t.Helper()
-	h, db, stateDir := newRetentionHub(t, time.Now())
+	h, db, stateDir := newStoredHub(t, time.Now())
 	h.catalogs.parse = func([]byte, manifest.Adapters) (workflows.Catalog, error) {
 		return workflows.Catalog{Workflows: map[string]workflows.Workflow{"demo": {Steps: []workflows.Step{
 			{ID: "implement", Kind: workflows.StepAgent},
 			{ID: "test", Kind: workflows.StepCheck},
 		}}}}, nil
 	}
-	task := submitTaskInStatus(t, db, tasks.Queued)
+	task := submitStored(t, db)
 	dir := filepath.Join(stateDir, "artifacts", task.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -284,8 +255,8 @@ func TestTaskLogNeverReadsOutsideTheTask(t *testing.T) {
 	if _, err := f.hub.TaskLog(t.Context(), f.task.ID, client.TaskLogOptions{Step: "implement", Repair: &repair}); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("a repair directory that is a link: error = %v, want not found", err)
 	}
-	if _, _, err := readLogTail(filepath.Join(f.dir, "link-file.log"), 100); err == nil {
-		t.Error("readLogTail followed a symbolic link")
+	if _, _, err := statedir.ReadTail(filepath.Join(f.dir, "link-file.log"), 100); err == nil {
+		t.Error("ReadTail followed a symbolic link")
 	}
 }
 
@@ -302,7 +273,7 @@ func TestTaskLogPrunedAndUnknown(t *testing.T) {
 	if _, err := f.hub.TaskLog(t.Context(), f.task.ID, client.TaskLogOptions{Step: "implement"}); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("pruned log error = %v, want not found", err)
 	}
-	if _, _, err := readLogTail(filepath.Join(f.dir, "implement.log"), 100); !errors.Is(err, os.ErrNotExist) {
+	if _, _, err := statedir.ReadTail(filepath.Join(f.dir, "implement.log"), 100); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a log removed after the listing: error = %v, want not exist", err)
 	}
 	if _, err := f.hub.TaskLogs(t.Context(), "t_9999"); !errors.Is(err, storage.ErrNotFound) {

@@ -8,11 +8,9 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
-
-// partialWorkFile is the artifact that holds the partial work of a failed task.
-const partialWorkFile = "partial-work.diff"
 
 // preserveFailedWork keeps the workspace whenever its patch cannot be safely saved.
 func (h *Hub) preserveFailedWork(ctx context.Context, task tasks.Task, project, workspace string) error {
@@ -29,7 +27,7 @@ func (h *Hub) saveFailedWork(ctx context.Context, task tasks.Task, project, work
 	} else if err != nil {
 		return err
 	}
-	artifacts := filepath.Join(h.artifactsDir, task.ID)
+	artifacts := h.files.TaskArtifacts(task.ID)
 	base, err := h.ws.Base(ctx, project, workspace, artifacts)
 	if err != nil {
 		return err
@@ -41,8 +39,8 @@ func (h *Hub) saveFailedWork(ctx context.Context, task tasks.Task, project, work
 	if len(diff) == 0 {
 		return nil
 	}
-	target := filepath.Join(artifacts, partialWorkFile)
-	rel, err := h.relState(target)
+	target := filepath.Join(artifacts, statedir.PartialWork)
+	rel, err := h.files.Relative(target)
 	if err != nil {
 		return err
 	}
@@ -64,7 +62,7 @@ func (h *Hub) saveFailedWork(ctx context.Context, task tasks.Task, project, work
 	if err := os.MkdirAll(artifacts, 0700); err != nil {
 		return err
 	}
-	if err := writeArtifact(target, diff); err != nil {
+	if err := statedir.WriteFile(target, diff); err != nil {
 		return err
 	}
 	data, err := json.Marshal(struct {

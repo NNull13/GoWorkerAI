@@ -17,6 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/handoff"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -38,7 +39,7 @@ func (h *Hub) run(ctx context.Context, task tasks.Task) {
 		h.complete(task, "", tasks.Failed, err)
 		return
 	}
-	artifacts := filepath.Join(h.artifactsDir, task.ID)
+	artifacts := h.files.TaskArtifacts(task.ID)
 	_, _, cleanupSession, err := h.startAgentSession(task, artifacts, cfg)
 	if err != nil {
 		h.complete(task, "", tasks.Failed, err)
@@ -47,7 +48,7 @@ func (h *Hub) run(ctx context.Context, task tasks.Task) {
 	defer cleanupSession()
 	project := cfg.Projects[task.Project]
 	workflow := cfg.Workflows[task.Workflow]
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	workspace := h.files.Workspace(task.ID)
 	output := &attemptOutput{hub: h, task: task}
 	output.resume = parseSessionRef(task.SessionID)
 	status, err := h.execute(ctx, task, cfg, project, workflow, workspace, output)
@@ -96,7 +97,7 @@ func (h *Hub) execute(ctx context.Context, task tasks.Task, cfg workflows.Catalo
 			return executionFailure(err), err
 		}
 	}
-	artifacts := filepath.Join(h.artifactsDir, task.ID)
+	artifacts := h.files.TaskArtifacts(task.ID)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return tasks.Failed, err
 	}
@@ -376,7 +377,7 @@ func (h *Hub) runLint(ctx context.Context, stream *stepOutput, lint workflows.Co
 	if err != nil {
 		return err
 	}
-	logPath := freshLogPath(artifacts, stepID+".lint")
+	logPath := statedir.FreshLog(artifacts, stepID+".lint")
 	result, err := stream.run(ctx, agent, agents.Step{Workspace: workspace, LogPath: logPath, Timeout: lint.Timeout})
 	if err != nil {
 		return err
@@ -384,7 +385,7 @@ func (h *Hub) runLint(ctx context.Context, stream *stepOutput, lint workflows.Co
 	if result.ExitCode == 0 {
 		return nil
 	}
-	logRel, err := h.relState(logPath)
+	logRel, err := h.files.Relative(logPath)
 	if err != nil {
 		return err
 	}
@@ -418,7 +419,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			return workflows.StepEvidence{}, err
 		}
 	}
-	logPath := freshLogPath(stepArtifacts, step.ID)
+	logPath := statedir.FreshLog(stepArtifacts, step.ID)
 	agentStep := agents.Step{Workspace: workspace, LogPath: logPath}
 	var (
 		name string
@@ -431,7 +432,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 	case workflows.StepAgent:
 		agentStep.Output = step.Output
 		var err error
-		if agentStep.DenyRead, agentStep.AllowRead, err = h.privatePaths(task.ID); err != nil {
+		if agentStep.DenyRead, agentStep.AllowRead, err = h.files.Private(task.ID); err != nil {
 			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 		}
 		profile := cfg.Profiles[step.Profile]
@@ -597,7 +598,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 			}
 			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 		}
-		logRel, err := h.relState(agentStep.LogPath)
+		logRel, err := h.files.Relative(agentStep.LogPath)
 		if err != nil {
 			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 		}
@@ -678,7 +679,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		stream.attempt.dropLastPending()
 		continuation++
 		agentStep.Prompt, agentStep.Session = continuationPrompt, session
-		agentStep.LogPath = freshLogPath(stepArtifacts, step.ID)
+		agentStep.LogPath = statedir.FreshLog(stepArtifacts, step.ID)
 	}
 	if step.Kind == workflows.StepCheck {
 		var lintErr error
@@ -698,7 +699,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		return workflows.StepEvidence{}, err
 	}
 	if mustChange(step, agentStep.Access) {
-		reportAbs, err := h.absState(data.Report)
+		reportAbs, err := h.files.Absolute(data.Report)
 		if err != nil {
 			return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 		}
@@ -746,19 +747,6 @@ func (a *attemptOutput) recordReason(ctx context.Context, stepID string, index i
 // continuationPrompt is the fixed stdin of every continuation invocation.
 const continuationPrompt = `Continue the unfinished work from the previous turn in this workspace. Follow the original instructions and checks. Return the required final JSON handoff with status "done" when complete, or {"status":"incomplete"} if work remains.`
 
-// freshLogPath names the step's raw log. A step that runs again after a usage
-// limit pause keeps its first log and gets a numbered one, because logs are
-// created exclusively.
-func freshLogPath(dir, id string) string {
-	path := filepath.Join(dir, id+".log")
-	for n := 2; ; n++ {
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-			return path
-		}
-		path = filepath.Join(dir, fmt.Sprintf("%s.%d.log", id, n))
-	}
-}
-
 // withChangedFiles returns prior with the changed files of the latest step the
 // prompt includes, read from the patch the hub already captured. It returns
 // prior itself when there is no readable change.
@@ -768,7 +756,7 @@ func (h *Hub) withChangedFiles(step workflows.Step, prior map[string]workflows.S
 		if !ok || last.Report == "" {
 			continue
 		}
-		reportAbs, err := h.absState(last.Report)
+		reportAbs, err := h.files.Absolute(last.Report)
 		if err != nil {
 			return prior
 		}
@@ -792,15 +780,15 @@ func (h *Hub) captureStepEvidence(ctx context.Context, project, workspace, artif
 	if err != nil {
 		return fmt.Errorf("capture workspace: %w", err)
 	}
-	logAbs, err := h.absState(data.Log)
+	logAbs, err := h.files.Absolute(data.Log)
 	if err != nil {
 		return fmt.Errorf("resolve step log: %w", err)
 	}
 	reportPath := filepath.Join(filepath.Dir(logAbs), data.Step+".diff")
-	if err := writeArtifact(reportPath, report); err != nil {
+	if err := statedir.WriteFile(reportPath, report); err != nil {
 		return err
 	}
-	reportRel, err := h.relState(reportPath)
+	reportRel, err := h.files.Relative(reportPath)
 	if err != nil {
 		return err
 	}
@@ -1162,7 +1150,7 @@ func (h *Hub) dropWorkspace(id, project string, status tasks.Status) {
 	if status == tasks.Interrupted || project == "" {
 		return
 	}
-	if err := h.removeWorkspace(context.Background(), project, filepath.Join(h.stateDir, "workspaces", id)); err != nil {
+	if err := h.removeWorkspace(context.Background(), project, h.files.Workspace(id)); err != nil {
 		log.Printf("remove the workspace of task %s, will retry: %v", id, err)
 	}
 }
@@ -1200,7 +1188,7 @@ func (h *Hub) untilStored(id string, write func(context.Context) error) bool {
 // interruption: a failed delivery or evidence capture of this task holds only its project, while an interruption it was
 // given, such as an unverified process termination, holds every project.
 func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause error) (tasks.Status, string, tasks.Delivery, storage.Hold) {
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
+	workspace := h.files.Workspace(task.ID)
 	hold := storage.HoldAll
 	if status != tasks.Interrupted {
 		hold = storage.HoldProject
@@ -1232,7 +1220,7 @@ func (h *Hub) settle(task tasks.Task, project string, status tasks.Status, cause
 }
 
 func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Delivery, error) {
-	artifacts := filepath.Join(h.artifactsDir, task.ID)
+	artifacts := h.files.TaskArtifacts(task.ID)
 	base, err := h.ws.Base(context.Background(), project, workspace, artifacts)
 	if err != nil {
 		return tasks.Delivery{}, err
@@ -1310,7 +1298,7 @@ func (h *Hub) removeWorkspace(ctx context.Context, project, path string) error {
 }
 
 func (h *Hub) cleanupTerminal(ctx context.Context, workers map[string]string) error {
-	dir := filepath.Join(h.stateDir, "workspaces")
+	dir := h.files.Workspaces()
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -1440,17 +1428,4 @@ func snapshotOf(base string, diff []byte) string {
 func (h *Hub) checkSnapshot(ctx context.Context, project, workspace, artifacts, base, expected string) bool {
 	snapshot, _, err := workspaceEvidence(ctx, h.ws, project, workspace, artifacts, base)
 	return err == nil && snapshot == expected
-}
-
-func writeArtifact(path string, data []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".artifact-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(data)
-	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
 }

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +15,8 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/retention"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -62,8 +63,7 @@ type Hub struct {
 	newAgent       agents.Factory
 	specs          manifest.Adapters
 	uncertain      bool // see Deps.Uncertain
-	stateDir       string
-	artifactsDir   string
+	files          statedir.Dir
 	socketPath     string
 	now            func() time.Time
 	githubAPI      triggers.GitHubAPI
@@ -98,12 +98,9 @@ type Hub struct {
 	// budgetNoted holds the held budgets already audited. Only the
 	// dispatcher uses it.
 	budgetNoted map[string]bool
-	// pruneMu keeps one prune at a time, automatic or manual. pruneNext, the
-	// time of the next automatic prune, is guarded by it.
-	pruneMu   sync.Mutex
-	pruneNext time.Time
-	runOnce   sync.Once
-	ready     chan struct{}
+	pruner      *retention.Pruner
+	runOnce     sync.Once
+	ready       chan struct{}
 	// maintenanceEvery is the interval between maintenance passes of schedule.
 	maintenanceEvery time.Duration
 }
@@ -111,9 +108,6 @@ type Hub struct {
 // New builds a Hub. ArtifactsDir defaults to the artifacts subdirectory of
 // StateDir, and Now defaults to the system clock.
 func New(deps Deps) *Hub {
-	if deps.ArtifactsDir == "" {
-		deps.ArtifactsDir = filepath.Join(deps.StateDir, "artifacts")
-	}
 	if deps.SocketPath == "" && deps.StateDir != "" {
 		deps.SocketPath = client.SocketPath(deps.StateDir)
 	}
@@ -127,11 +121,12 @@ func New(deps Deps) *Hub {
 	h := &Hub{
 		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
 		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs, uncertain: deps.Uncertain,
-		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI, openMail: deps.OpenMail, sourceReads: make(chan struct{}, maxSourceReads),
+		files: statedir.New(deps.StateDir, deps.ArtifactsDir), socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI, openMail: deps.OpenMail, sourceReads: make(chan struct{}, maxSourceReads),
 		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 		maintenanceEvery: time.Second,
 	}
+	h.pruner = &retention.Pruner{Files: h.files, Store: h.db, Now: h.now, Limits: h.retentionLimits}
 	h.stopping, h.stop = context.WithCancel(context.Background())
 	if h.db != nil {
 		if clock, ok := h.db.(interface{ SetClock(func() time.Time) }); ok {
@@ -526,8 +521,8 @@ func (h *Hub) approve(ctx context.Context, id, hash, reason string) (tasks.Appro
 		return tasks.Approval{}, err
 	}
 
-	workspace := filepath.Join(h.stateDir, "workspaces", task.ID)
-	artifacts := filepath.Join(h.artifactsDir, task.ID)
+	workspace := h.files.Workspace(task.ID)
+	artifacts := h.files.TaskArtifacts(task.ID)
 	root, err := h.projectRoot(ctx, task)
 	if err != nil {
 		return tasks.Approval{}, err

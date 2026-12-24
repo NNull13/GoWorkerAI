@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
@@ -66,7 +67,7 @@ func (h *Hub) CreateWebhookKey(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("make a webhook key: %w", err)
 	}
 	key := WebhookKeyPrefix + base64.StdEncoding.EncodeToString(raw)
-	if err := os.MkdirAll(h.webhookKeys(), 0o700); err != nil {
+	if err := os.MkdirAll(h.files.WebhookKeys(), 0o700); err != nil {
 		return "", err
 	}
 	// Recorded first: a key that works always has its event.
@@ -77,7 +78,7 @@ func (h *Hub) CreateWebhookKey(ctx context.Context, id string) (string, error) {
 	if err := h.db.RecordHubEvent(ctx, tasks.WebhookKeyCreated, data); err != nil {
 		return "", err
 	}
-	if err := writeArtifact(h.webhookKeyPath(id), []byte(key)); err != nil {
+	if err := statedir.WriteFile(h.webhookKeyPath(id), []byte(key)); err != nil {
 		return "", fmt.Errorf("keep the webhook key: %w", err)
 	}
 	return key, nil
@@ -112,20 +113,18 @@ func (h *Hub) ReceiveWebhook(ctx context.Context, id string, item triggers.Item)
 	return h.admitAnswered(ctx, id, trigger, item, "")
 }
 
-func (h *Hub) webhookKeys() string { return filepath.Join(h.stateDir, "webhooks") }
-
 // webhookKeyPath does not depend on how the file system compares names.
 func (h *Hub) webhookKeyPath(id string) string {
 	sum := sha256.Sum256([]byte(id))
-	return filepath.Join(h.webhookKeys(), hex.EncodeToString(sum[:16])+".key")
+	return filepath.Join(h.files.WebhookKeys(), hex.EncodeToString(sum[:16])+".key")
 }
 
 // pruneWebhookKeys deletes the keys of the triggers that are gone.
 func (h *Hub) pruneWebhookKeys(cat workflows.Catalog) {
-	if h.stateDir == "" {
+	if h.files.Root == "" {
 		return
 	}
-	paths, err := filepath.Glob(filepath.Join(h.webhookKeys(), "*.key"))
+	paths, err := filepath.Glob(filepath.Join(h.files.WebhookKeys(), "*.key"))
 	if err != nil {
 		return
 	}

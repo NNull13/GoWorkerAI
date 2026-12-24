@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -82,11 +83,11 @@ func (h *Hub) stepDiffs(ctx context.Context, id string) ([]workflows.StepEvidenc
 // readDiff reads the diff at report, a state-relative path that must lead into
 // the task's own artifacts.
 func (h *Hub) readDiff(id, report string) ([]byte, error) {
-	path, err := h.absState(report)
+	path, err := h.files.Absolute(report)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := filepath.Abs(filepath.Join(h.artifactsDir, id))
+	dir, err := filepath.Abs(h.files.TaskArtifacts(id))
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +95,7 @@ func (h *Hub) readDiff(id, report string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, size, err := openRegular(dir, name)
+	file, size, err := statedir.OpenRegular(dir, name)
 	if err != nil {
 		return nil, err
 	}
@@ -111,5 +112,5 @@ func (h *Hub) baseOf(ctx context.Context, task tasks.Task) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return h.ws.Base(ctx, root, filepath.Join(h.stateDir, "workspaces", task.ID), filepath.Join(h.artifactsDir, task.ID))
+	return h.ws.Base(ctx, root, h.files.Workspace(task.ID), h.files.TaskArtifacts(task.ID))
 }

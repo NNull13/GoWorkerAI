@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -479,7 +479,7 @@ func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error
 		return err
 	}
 	defer release()
-	path := h.deliveryPath(d.task.ID)
+	path := h.files.Delivery(d.task.ID)
 	h.gitMu.Lock()
 	err = d.git.Checkout(ctx, d.project.Root, path, commit, d.Into)
 	h.gitMu.Unlock()
@@ -491,7 +491,7 @@ func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error
 	if err != nil {
 		return err
 	}
-	artifacts := filepath.Join(h.artifactsDir, d.task.ID)
+	artifacts := h.files.TaskArtifacts(d.task.ID)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return err
 	}
@@ -503,8 +503,8 @@ func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error
 		if err != nil {
 			return err
 		}
-		logPath := freshLogPath(artifacts, "deliver")
-		if d.Log, err = h.relState(logPath); err != nil {
+		logPath := statedir.FreshLog(artifacts, "deliver")
+		if d.Log, err = h.files.Relative(logPath); err != nil {
 			return err
 		}
 		result, err := agent.Run(ctx, agents.Step{Workspace: path, LogPath: logPath, Timeout: command.Timeout}, nil)
@@ -517,8 +517,6 @@ func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error
 	}
 	return nil
 }
-
-func (h *Hub) deliveryPath(id string) string { return filepath.Join(h.stateDir, "deliveries", id) }
 
 // land moves the target branch from tip to the merged commit. The commit is
 // recorded first, so a restart can tell whether the branch moved.
@@ -720,7 +718,7 @@ func (h *Hub) recoverDelivery(ctx context.Context, id string, event tasks.Event)
 		return false, errors.New("workspace does not support delivery into a branch")
 	}
 	d.git = git
-	removeErr := h.removeWorkspace(ctx, d.project.Root, h.deliveryPath(id))
+	removeErr := h.removeWorkspace(ctx, d.project.Root, h.files.Delivery(id))
 	landed, err := h.finishLanded(ctx, d)
 	if landed {
 		return false, removeErr

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -44,11 +45,11 @@ func (h *Hub) SetTriggerPassword(ctx context.Context, id, password string) error
 
 	h.policy.Lock()
 	defer h.policy.Unlock()
-	if err := os.MkdirAll(h.mailPasswords(), 0o700); err != nil {
+	if err := os.MkdirAll(h.files.MailPasswords(), 0o700); err != nil {
 		return err
 	}
 	// The file is private from its creation.
-	if err := writeArtifact(h.mailPasswordPath(trigger.Mail), []byte(password)); err != nil {
+	if err := statedir.WriteFile(h.mailPasswordPath(trigger.Mail), []byte(password)); err != nil {
 		return err
 	}
 	// The next poll need not wait for the retry of the last failure.
@@ -72,21 +73,19 @@ func (h *Hub) mailbox(m *triggers.Mail) *triggers.Mail {
 	return m.WithPassword(string(password))
 }
 
-func (h *Hub) mailPasswords() string { return filepath.Join(h.stateDir, "mail") }
-
 // mailPasswordPath depends on the address and on the server, so a change of
 // the server never sends it the password of another.
 func (h *Hub) mailPasswordPath(m *triggers.Mail) string {
 	sum := sha256.Sum256([]byte(m.Account()))
-	return filepath.Join(h.mailPasswords(), hex.EncodeToString(sum[:16]))
+	return filepath.Join(h.files.MailPasswords(), hex.EncodeToString(sum[:16]))
 }
 
 // pruneMailPasswords deletes the passwords that no trigger uses anymore.
 func (h *Hub) pruneMailPasswords(cat workflows.Catalog) {
-	if h.stateDir == "" {
+	if h.files.Root == "" {
 		return
 	}
-	entries, err := os.ReadDir(h.mailPasswords())
+	entries, err := os.ReadDir(h.files.MailPasswords())
 	if err != nil {
 		return
 	}
@@ -97,7 +96,7 @@ func (h *Hub) pruneMailPasswords(cat workflows.Catalog) {
 		}
 	}
 	for _, entry := range entries {
-		path := filepath.Join(h.mailPasswords(), entry.Name())
+		path := filepath.Join(h.files.MailPasswords(), entry.Name())
 		if used[path] {
 			continue
 		}

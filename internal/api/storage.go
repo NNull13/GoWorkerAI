@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/retention"
 )
 
 func (s *server) handleStorageStats(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +28,7 @@ func (s *server) handleStoragePrune(w http.ResponseWriter, r *http.Request) {
 		}
 		olderThan = d
 	}
-	result, err := s.hub.Prune(r.Context(), hub.PruneOptions{
+	result, err := s.hub.Prune(r.Context(), retention.Options{
 		OlderThan: olderThan,
 		MaxBytes:  req.MaxBytes,
 		DryRun:    req.DryRun,
@@ -36,7 +36,7 @@ func (s *server) handleStoragePrune(w http.ResponseWriter, r *http.Request) {
 	respond(w, wirePruneResult(result), err)
 }
 
-func wireStorageStats(stats hub.StorageStats) client.StorageStats {
+func wireStorageStats(stats retention.Stats) client.StorageStats {
 	return client.StorageStats{
 		TotalBytes:     stats.TotalBytes,
 		FileCount:      stats.FileCount,
@@ -45,7 +45,7 @@ func wireStorageStats(stats hub.StorageStats) client.StorageStats {
 	}
 }
 
-func wirePruneResult(result hub.PruneResult) client.PruneResult {
+func wirePruneResult(result retention.Result) client.PruneResult {
 	out := client.PruneResult{
 		DryRun:         result.DryRun,
 		Pruned:         make([]client.PrunedFile, 0, len(result.Pruned)),

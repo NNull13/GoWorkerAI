@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -22,30 +20,8 @@ type changedPathWorkspace interface {
 	ChangedPaths(ctx context.Context, project, workspace, artifacts, base string) ([]string, error)
 }
 
-// checkLog returns the log of a check, or nothing when it cannot be read.
-func (h *Hub) checkLog(rel string) string {
-	filename, err := h.absState(rel)
-	if err != nil {
-		return ""
-	}
-	info, err := os.Lstat(filename)
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	file, err := os.Open(filename)
-	if err != nil {
-		return ""
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, process.DefaultLogLimit+256))
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
 func (h *Hub) checkOutput(failed *checkError, executable string, argv []string) (string, bool) {
-	data := h.checkLog(failed.Log)
+	data := h.files.ReadLog(failed.Log)
 	header, output, found := strings.Cut(data, "\n---\n")
 	want := fmt.Sprintf("adapter: command\nargv: %q\n", append([]string{executable}, argv[1:]...))
 	trailer := "\n---\nstatus: exit status " + strconv.Itoa(failed.ExitCode) + "\n"
@@ -129,6 +105,6 @@ func scopeProcessError(ctx context.Context, err error) error {
 
 // checkBody returns what the check printed, from its log.
 func (h *Hub) checkBody(rel string) string {
-	_, body, _ := strings.Cut(h.checkLog(rel), "\n---\n")
+	_, body, _ := strings.Cut(h.files.ReadLog(rel), "\n---\n")
 	return body
 }

@@ -27,12 +27,12 @@ type diffFixture struct {
 
 func newDiffFixture(t *testing.T) *diffFixture {
 	t.Helper()
-	_, db, state := newRetentionHub(t, time.Now())
+	_, db, state := newStoredHub(t, time.Now())
 	h := New(Deps{Store: db, StateDir: state, Workspace: stubWorkspace{}})
 	h.catalogs.parse = func([]byte, manifest.Adapters) (workflows.Catalog, error) {
 		return workflows.Catalog{Projects: map[string]workflows.Project{"sandbox": {Root: "/repo"}}}, nil
 	}
-	f := &diffFixture{hub: h, db: db, task: submitTaskInStatus(t, db, tasks.Running), state: state}
+	f := &diffFixture{hub: h, db: db, task: runStored(t, db), state: state}
 	if err := os.MkdirAll(filepath.Join(state, "artifacts", f.task.ID, ".fix-1"), 0o700); err != nil {
 		t.Fatal(err)
 	}

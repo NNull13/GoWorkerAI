@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -65,7 +64,7 @@ func (h *Hub) Recovery(ctx context.Context, id string) (Recovery, error) {
 	if !reconciled {
 		out.Actions = []string{"discard", "keep", "retry"}
 	}
-	path := filepath.Join(h.stateDir, "workspaces", task.ID)
+	path := h.files.Workspace(task.ID)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return out, nil
@@ -83,7 +82,7 @@ func (h *Hub) Recovery(ctx context.Context, id string) (Recovery, error) {
 	var changed bool
 	root, err := h.projectRoot(ctx, task)
 	if err == nil {
-		changed, err = ws.HasChanges(ctx, root, path, filepath.Join(h.artifactsDir, task.ID))
+		changed, err = ws.HasChanges(ctx, root, path, h.files.TaskArtifacts(task.ID))
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -126,7 +125,7 @@ func (h *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 		if err != nil {
 			return RecoveryActionResult{}, err
 		}
-		path := filepath.Join(h.stateDir, "workspaces", task.ID)
+		path := h.files.Workspace(task.ID)
 		if info, statErr := os.Lstat(path); statErr == nil && !info.IsDir() {
 			return RecoveryActionResult{}, fmt.Errorf("workspace is not a directory: %s", path)
 		} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
@@ -149,7 +148,7 @@ func (h *Hub) RecoverAction(ctx context.Context, id, action string) (RecoveryAct
 // removes the workspace once the replacement exists. A workspace whose changes
 // cannot be saved stays.
 func (h *Hub) saveRetried(ctx context.Context, task tasks.Task) (remove func()) {
-	path := filepath.Join(h.stateDir, "workspaces", task.ID)
+	path := h.files.Workspace(task.ID)
 	stays := func(err error) { log.Printf("task %s: the workspace of the retried task stays: %v", task.ID, err) }
 	root, err := h.projectRoot(ctx, task)
 	if err == nil {
@@ -168,7 +167,7 @@ func (h *Hub) saveRetried(ctx context.Context, task tasks.Task) (remove func()) 
 // clearRetriedWorkspaces removes the workspaces that a daemon left when it
 // stopped between a retry and their removal.
 func (h *Hub) clearRetriedWorkspaces(ctx context.Context) {
-	entries, err := os.ReadDir(filepath.Join(h.stateDir, "workspaces"))
+	entries, err := os.ReadDir(h.files.Workspaces())
 	if err != nil {
 		return // none was created yet, or the first task reports it
 	}
@@ -191,7 +190,7 @@ func (h *Hub) reconcileWorkspace(ctx context.Context, id, root, path, action str
 	if !ok {
 		return errors.New("workspace does not support recovery commits")
 	}
-	artifacts := filepath.Join(h.artifactsDir, id)
+	artifacts := h.files.TaskArtifacts(id)
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return err
 	}

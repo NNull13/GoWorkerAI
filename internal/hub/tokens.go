@@ -70,7 +70,7 @@ func (h *Hub) CreateToken(ctx context.Context, name string, lifetime time.Durati
 // tokenDir returns the private directory of the token files, creating it if
 // needed. A symbolic link in its place is refused.
 func (h *Hub) tokenDir() (string, error) {
-	dir := filepath.Join(h.stateDir, "tokens")
+	dir := h.files.Tokens()
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}

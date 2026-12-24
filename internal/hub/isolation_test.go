@@ -87,7 +87,7 @@ func TestUpgradeFinishesLinkedWorktrees(t *testing.T) {
 	task := acceptanceSubmit(t, h)
 	startHub(t, h)
 	waitForStatus(t, h.db, task.ID, tasks.AwaitingApproval)
-	path := filepath.Join(h.stateDir, "workspaces", task.ID)
+	path := h.files.Workspace(task.ID)
 	if err := h.removeWorkspace(t.Context(), root, path); err != nil {
 		t.Fatal(err)
 	}

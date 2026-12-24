@@ -1,4 +1,4 @@
-package hub
+package retention
 
 import (
 	"bytes"
@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 const autoPruneConfig = `{"apiVersion":"goworker/v1",%s
@@ -21,9 +23,9 @@ const autoPruneConfig = `{"apiVersion":"goworker/v1",%s
 	"profiles":{"agent":{"adapter":"fake"}},
 	"workflows":{"demo":{"projects":["sandbox"],"steps":[{"id":"implement","type":"agent","profile":"agent"}]}}}`
 
-// newAutoPruneHub opens a hub on a fake clock whose active revision holds the
+// newAutoPruner returns a pruner on a fake clock whose active revision holds the
 // given manifest fragment, such as `"retention":{"max_age":"1h"},`.
-func newAutoPruneHub(t *testing.T, clock *testClock, fragment string) (*Hub, *sqlite.Store, string) {
+func newAutoPruner(t *testing.T, clock *fakeClock, fragment string) (*Pruner, *sqlite.Store, string) {
 	t.Helper()
 	stateDir := t.TempDir()
 	db, err := sqlite.Open(filepath.Join(stateDir, "state.sqlite"))
@@ -31,15 +33,22 @@ func newAutoPruneHub(t *testing.T, clock *testClock, fragment string) (*Hub, *sq
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	_, snapshot, err := manifest.ParseSnapshot([]byte(strings.Replace(autoPruneConfig, "%s", fragment, 1)), testAdapters())
+	cat, snapshot, err := manifest.ParseSnapshot([]byte(strings.Replace(autoPruneConfig, "%s", fragment, 1)), manifest.Adapters{{Name: "fake"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Publish(t.Context(), "none", snapshot, storage.DispatchLimits{MaxSlots: 1}); err != nil {
 		t.Fatal(err)
 	}
-	return New(Deps{Store: db, StateDir: stateDir, Specs: testAdapters(), Now: clock.Now}), db, stateDir
+	limits := func(context.Context) (workflows.Retention, error) { return cat.Retention, nil }
+	return &Pruner{Files: statedir.New(stateDir, ""), Store: db, Now: clock.Now, Limits: limits}, db, stateDir
 }
+
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
 
 func captureLog(t *testing.T) *bytes.Buffer {
 	t.Helper()
@@ -55,9 +64,9 @@ func exists(path string) bool {
 	return err == nil
 }
 
-func TestAutoPruneRunsAfterStartAndEveryDay(t *testing.T) {
-	clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-	h, db, stateDir := newAutoPruneHub(t, clock, `"retention":{"max_age":"1h"},`)
+func TestAutoRunsAfterStartAndEveryDay(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+	p, db, stateDir := newAutoPruner(t, clock, `"retention":{"max_age":"1h"},`)
 	task := submitTaskInStatus(t, db, tasks.Succeeded)
 	artifact := func(name string) string { return filepath.Join(stateDir, "artifacts", task.ID, name) }
 	old := func(name string) {
@@ -76,11 +85,11 @@ func TestAutoPruneRunsAfterStartAndEveryDay(t *testing.T) {
 		logged  int
 	}{
 		{name: "first call only schedules", kept: []string{first}},
-		{name: "just before the delay", advance: pruneDelay - time.Second, kept: []string{first}},
+		{name: "just before the delay", advance: firstDelay - time.Second, kept: []string{first}},
 		{name: "after the delay", advance: time.Second, gone: []string{first}, logged: 1},
-		{name: "nothing is due again", advance: pruneEvery - time.Second, before: func() { old("second.log") }, kept: []string{second}, logged: 1},
+		{name: "nothing is due again", advance: interval - time.Second, before: func() { old("second.log") }, kept: []string{second}, logged: 1},
 		{name: "a day after the run", advance: time.Second, gone: []string{second}, logged: 2},
-		{name: "nothing left to remove", advance: pruneEvery, logged: 2},
+		{name: "nothing left to remove", advance: interval, logged: 2},
 	}
 	for _, tt := range steps {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,7 +97,7 @@ func TestAutoPruneRunsAfterStartAndEveryDay(t *testing.T) {
 			if tt.before != nil {
 				tt.before()
 			}
-			h.autoPrune(t.Context())
+			p.auto(t.Context())
 			for _, file := range tt.gone {
 				if exists(file) {
 					t.Errorf("%s still exists", filepath.Base(file))
@@ -106,7 +115,7 @@ func TestAutoPruneRunsAfterStartAndEveryDay(t *testing.T) {
 	}
 }
 
-func TestAutoPruneRetentionLimits(t *testing.T) {
+func TestAutoRetentionLimits(t *testing.T) {
 	tests := []struct {
 		name     string
 		fragment string
@@ -122,13 +131,13 @@ func TestAutoPruneRetentionLimits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-			h, db, stateDir := newAutoPruneHub(t, clock, tt.fragment)
+			clock := &fakeClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+			p, db, stateDir := newAutoPruner(t, clock, tt.fragment)
 			task := submitTaskInStatus(t, db, tasks.Failed)
 			path, _ := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("data"), clock.Now().Add(-tt.age))
-			h.autoPrune(t.Context())
-			clock.Advance(pruneDelay)
-			h.autoPrune(t.Context())
+			p.auto(t.Context())
+			clock.Advance(firstDelay)
+			p.auto(t.Context())
 			if got := !exists(path); got != tt.want {
 				t.Fatalf("removed = %t, want %t", got, tt.want)
 			}
@@ -136,19 +145,19 @@ func TestAutoPruneRetentionLimits(t *testing.T) {
 	}
 }
 
-func TestAutoPruneKeepsProtectedData(t *testing.T) {
+func TestAutoKeepsProtectedData(t *testing.T) {
 	protected := []tasks.Status{tasks.Queued, tasks.Running, tasks.Cancelling, tasks.AwaitingApproval, tasks.Ready, tasks.Paused, tasks.Interrupted}
 	for _, status := range protected {
 		t.Run(string(status), func(t *testing.T) {
-			clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-			h, db, stateDir := newAutoPruneHub(t, clock, `"retention":{"max_age":"1h","max_bytes":1},`)
+			clock := &fakeClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+			p, db, stateDir := newAutoPruner(t, clock, `"retention":{"max_age":"1h","max_bytes":1},`)
 			task := submitTaskInStatus(t, db, status)
 			path, _ := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("protected"), clock.Now().Add(-1000*time.Hour))
 			orphan, _ := writeArtifactFile(t, stateDir, "t_9999", "orphan.log", []byte("orphan"), clock.Now().Add(-1000*time.Hour))
 			logs := captureLog(t)
-			h.autoPrune(t.Context())
-			clock.Advance(pruneDelay)
-			h.autoPrune(t.Context())
+			p.auto(t.Context())
+			clock.Advance(firstDelay)
+			p.auto(t.Context())
 			if !exists(path) || !exists(orphan) || logs.Len() != 0 {
 				t.Fatalf("protected data touched: task file %t, orphan %t, log %q", exists(path), exists(orphan), logs)
 			}
@@ -156,7 +165,7 @@ func TestAutoPruneKeepsProtectedData(t *testing.T) {
 	}
 }
 
-func TestAutoPruneKeepsPartialWorkOfFailedTasks(t *testing.T) {
+func TestAutoKeepsPartialWorkOfFailedTasks(t *testing.T) {
 	tests := []struct {
 		name   string
 		manual bool
@@ -167,20 +176,20 @@ func TestAutoPruneKeepsPartialWorkOfFailedTasks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-			h, db, stateDir := newAutoPruneHub(t, clock, `"retention":{"max_age":"1h"},`)
+			clock := &fakeClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+			p, db, stateDir := newAutoPruner(t, clock, `"retention":{"max_age":"1h"},`)
 			task := submitTaskInStatus(t, db, tasks.Failed)
 			age := clock.Now().Add(-100 * time.Hour)
-			partial, _ := writeArtifactFile(t, stateDir, task.ID, partialWorkFile, []byte("diff"), age)
+			partial, _ := writeArtifactFile(t, stateDir, task.ID, statedir.PartialWork, []byte("diff"), age)
 			stepLog, _ := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("log"), age)
 			if tt.manual {
-				if _, err := h.Prune(t.Context(), PruneOptions{OlderThan: time.Hour}); err != nil {
+				if _, err := p.Prune(t.Context(), Options{OlderThan: time.Hour}); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				h.autoPrune(t.Context())
-				clock.Advance(pruneDelay)
-				h.autoPrune(t.Context())
+				p.auto(t.Context())
+				clock.Advance(firstDelay)
+				p.auto(t.Context())
 			}
 			if got := !exists(partial); got != tt.want {
 				t.Errorf("partial work removed = %t, want %t", got, tt.want)
@@ -196,7 +205,7 @@ func TestAutoPruneKeepsPartialWorkOfFailedTasks(t *testing.T) {
 // makes under the prune lock, until release closes. entered holds one signal, so
 // a read that comes before the test listens is not missed.
 type blockingStore struct {
-	storage.Store
+	Store
 	entered chan struct{}
 	release chan struct{}
 }
@@ -214,23 +223,23 @@ func (s *blockingStore) TaskStatuses(ctx context.Context) (map[string]tasks.Stat
 	return s.Store.TaskStatuses(ctx)
 }
 
-func TestAutoPruneWaitsForManualPrune(t *testing.T) {
-	clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-	h, db, stateDir := newAutoPruneHub(t, clock, `"retention":{"max_age":"1h"},`)
+func TestAutoWaitsForManualPrune(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+	p, db, stateDir := newAutoPruner(t, clock, `"retention":{"max_age":"1h"},`)
 	task := submitTaskInStatus(t, db, tasks.Succeeded)
 	path, _ := writeArtifactFile(t, stateDir, task.ID, "step.log", []byte("data"), clock.Now().Add(-2*time.Hour))
-	store := &blockingStore{Store: h.db, entered: make(chan struct{}, 1), release: make(chan struct{})}
-	h.db = store
+	store := &blockingStore{Store: p.Store, entered: make(chan struct{}, 1), release: make(chan struct{})}
+	p.Store = store
 
-	h.autoPrune(t.Context())
-	clock.Advance(pruneDelay)
+	p.auto(t.Context())
+	clock.Advance(firstDelay)
 	manual := make(chan error, 1)
 	go func() {
-		_, err := h.Prune(t.Context(), PruneOptions{DryRun: true})
+		_, err := p.Prune(t.Context(), Options{DryRun: true})
 		manual <- err
 	}()
 	<-store.entered
-	h.autoPrune(t.Context())
+	p.auto(t.Context())
 	if !exists(path) {
 		t.Fatal("automatic prune ran during a manual prune")
 	}
@@ -239,41 +248,38 @@ func TestAutoPruneWaitsForManualPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The skipped pass is still due, so the next call runs it.
-	h.autoPrune(t.Context())
+	p.auto(t.Context())
 	if exists(path) {
 		t.Fatal("automatic prune did not run after the manual prune")
 	}
 }
 
-func TestAutoPruneWithoutActiveConfigStaysDue(t *testing.T) {
-	clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	h := New(Deps{Store: db, StateDir: t.TempDir(), Specs: testAdapters(), Now: clock.Now})
-	h.autoPrune(t.Context())
-	scheduled := h.pruneNext
-	clock.Advance(pruneDelay + time.Hour)
-	h.autoPrune(t.Context())
-	if !h.pruneNext.Equal(scheduled) {
-		t.Fatalf("pruneNext = %s, want it to stay at %s until a configuration is active", h.pruneNext, scheduled)
+func TestAutoWithoutActiveConfigStaysDue(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+	p := &Pruner{Now: clock.Now, Limits: func(context.Context) (workflows.Retention, error) {
+		return workflows.Retention{}, storage.ErrNotFound
+	}}
+	p.auto(t.Context())
+	scheduled := p.next
+	clock.Advance(firstDelay + time.Hour)
+	p.auto(t.Context())
+	if !p.next.Equal(scheduled) {
+		t.Fatalf("next = %s, want it to stay at %s until a configuration is active", p.next, scheduled)
 	}
 }
 
-func TestAutoPruneRecoversWhenTheClockGoesBack(t *testing.T) {
-	clock := &testClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
-	h, db, stateDir := newAutoPruneHub(t, clock, `"retention":{"max_age":"1h"},`)
+func TestAutoRecoversWhenTheClockGoesBack(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)}
+	p, db, stateDir := newAutoPruner(t, clock, `"retention":{"max_age":"1h"},`)
 	task := submitTaskInStatus(t, db, tasks.Succeeded)
-	h.autoPrune(t.Context())
-	clock.Advance(pruneDelay)
-	h.autoPrune(t.Context())
+	p.auto(t.Context())
+	clock.Advance(firstDelay)
+	p.auto(t.Context())
 
 	// The clock is corrected a year back.
 	clock.Advance(-365 * 24 * time.Hour)
 	path, _ := writeArtifactFile(t, stateDir, task.ID, "late.log", []byte("data"), clock.Now().Add(-2*time.Hour))
-	h.autoPrune(t.Context())
+	p.auto(t.Context())
 	if exists(path) {
 		t.Fatal("automatic prune waited for the old clock to come round again")
 	}

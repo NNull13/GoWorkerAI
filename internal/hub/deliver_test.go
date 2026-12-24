@@ -206,7 +206,7 @@ func TestDeliver(t *testing.T) {
 			}
 			got, err := f.Deliver(t.Context(), task.ID, tt.req)
 			events := f.deliveryEvents(t, task.ID)
-			if left, globErr := filepath.Glob(filepath.Join(f.stateDir, "deliveries", "*")); globErr != nil || len(left) != 0 {
+			if left, globErr := filepath.Glob(filepath.Join(f.files.Root, "deliveries", "*")); globErr != nil || len(left) != 0 {
 				t.Errorf("delivery worktrees left: %q, %v", left, globErr)
 			}
 			if tt.into == "" {
@@ -606,7 +606,7 @@ func TestDeliveryRecoversAfterARestart(t *testing.T) {
 			if err := f.recordDelivery(t.Context(), d, tasks.DeliveryStarted); err != nil {
 				t.Fatal(err)
 			}
-			if err := d.git.Checkout(t.Context(), f.root, f.deliveryPath(task.ID), merged, "develop"); err != nil {
+			if err := d.git.Checkout(t.Context(), f.root, f.files.Delivery(task.ID), merged, "develop"); err != nil {
 				t.Fatal(err)
 			}
 			if tt.moved {
@@ -619,7 +619,7 @@ func TestDeliveryRecoversAfterARestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			restarted := New(Deps{Store: f.db, StateDir: f.stateDir, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: fakeFactory})
+			restarted := New(Deps{Store: f.db, StateDir: f.files.Root, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: fakeFactory})
 			startHub(t, restarted)
 			got, err := restarted.Integration(t.Context(), task)
 			if err != nil || got.State != tt.state || got.Into != "develop" {
@@ -628,7 +628,7 @@ func TestDeliveryRecoversAfterARestart(t *testing.T) {
 			if f.branchExists(t, task.Delivery.Branch) == tt.moved {
 				t.Errorf("task branch exists = %v", !tt.moved)
 			}
-			if _, err := os.Stat(f.deliveryPath(task.ID)); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(f.files.Delivery(task.ID)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("delivery worktree remains: %v", err)
 			}
 		})
@@ -703,7 +703,7 @@ func TestStoppingTheHubEndsADelivery(t *testing.T) {
 // restart returns a new hub on the state of f, as after the daemon started
 // again.
 func (f *deliverFixture) restart() *Hub {
-	return New(Deps{Store: f.db, StateDir: f.stateDir, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: f.newAgent})
+	return New(Deps{Store: f.db, StateDir: f.files.Root, Specs: testAdapters(), Workspace: gitws.New(), NewAgent: f.newAgent})
 }
 
 // cutDelivery leaves the delivery of a new succeeded task as a crash would. An
@@ -736,7 +736,7 @@ func (f *deliverFixture) cutDelivery(t *testing.T, actor string, merged bool) (t
 	if err := f.recordDelivery(t.Context(), d, tasks.DeliveryStarted); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.git.Checkout(t.Context(), f.root, f.deliveryPath(task.ID), d.Commit, d.Into); err != nil {
+	if err := d.git.Checkout(t.Context(), f.root, f.files.Delivery(task.ID), d.Commit, d.Into); err != nil {
 		t.Fatal(err)
 	}
 	return task, d.Commit

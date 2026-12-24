@@ -1,4 +1,5 @@
-package hub
+// Package retention removes the old files and events of finished tasks.
+package retention
 
 import (
 	"cmp"
@@ -15,44 +16,58 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 const (
-	// PruneReasonOlderThan indicates removal because a file exceeded OlderThan.
-	PruneReasonOlderThan = "older_than"
-	// PruneReasonMaxBytes indicates removal to bring remaining bytes under MaxBytes.
-	PruneReasonMaxBytes = "max_bytes"
+	// ReasonOlderThan indicates removal because a file exceeded OlderThan.
+	ReasonOlderThan = "older_than"
+	// ReasonMaxBytes indicates removal to bring remaining bytes under MaxBytes.
+	ReasonMaxBytes = "max_bytes"
 )
 
 const (
-	// pruneDelay is how long after start the first automatic prune runs.
-	pruneDelay = time.Minute
-	// pruneEvery is the time between automatic prunes.
-	pruneEvery = 24 * time.Hour
-	// pruneCheckEvery is how often the retention loop looks at the clock.
-	pruneCheckEvery = time.Minute
+	// firstDelay is how long after start the first automatic prune runs.
+	firstDelay = time.Minute
+	// interval is the time between automatic prunes.
+	interval = 24 * time.Hour
+	// checkInterval is how often the retention loop looks at the clock.
+	checkInterval = time.Minute
 )
 
-// PruneOptions controls Hub.Prune. Zero limits are not applied.
+// Options controls Prune. Zero limits are not applied.
 // KeepPartialWork protects the partial work a failed task saved, which can be
 // the only copy of that work once its workspace is gone.
-type PruneOptions struct {
+type Options struct {
 	OlderThan       time.Duration
 	MaxBytes        int64
 	DryRun          bool
 	KeepPartialWork bool
 }
 
-// StorageStats summarizes per-attempt artifact usage under the state directory.
-type StorageStats struct {
+// Stats summarizes per-attempt artifact usage under the state directory.
+type Stats struct {
 	TotalBytes     int64
 	FileCount      int
 	EligibleBytes  int64
 	ProtectedBytes int64
+}
+
+// Validate reports a limit that has no meaning.
+func (o Options) Validate() error {
+	if o.OlderThan < 0 {
+		return errors.New("older_than must not be negative")
+	}
+	if o.MaxBytes < 0 {
+		return errors.New("max_bytes must not be negative")
+	}
+	return nil
 }
 
 // PrunedFile describes one artifact file removed (or selected during a dry run).
@@ -64,14 +79,33 @@ type PrunedFile struct {
 	Reason string
 }
 
-// PruneResult reports what Hub.Prune removed (or would remove in dry-run mode).
-type PruneResult struct {
+// Result reports what Prune removed (or would remove in dry-run mode).
+type Result struct {
 	DryRun         bool
 	Pruned         []PrunedFile
 	PrunedBytes    int64
 	PrunedCount    int
 	EventsDeleted  int64
 	RemainingBytes int64
+}
+
+// Store is what a prune needs from the store of the hub.
+type Store interface {
+	TaskStatuses(ctx context.Context) (map[string]tasks.Status, error)
+	RecordTaskEvent(ctx context.Context, taskID string, event tasks.Event) error
+	PruneEvents(ctx context.Context, opts storage.EventPruneOptions) (int64, error)
+}
+
+// Pruner removes what the finished tasks left. One prune runs at a time.
+type Pruner struct {
+	Files statedir.Dir
+	Store Store
+	Now   func() time.Time
+	// Limits returns the retention of the active configuration.
+	Limits func(ctx context.Context) (workflows.Retention, error)
+
+	mu   sync.Mutex
+	next time.Time // of the automatic prune, guarded by mu
 }
 
 type artifactFile struct {
@@ -83,16 +117,16 @@ type artifactFile struct {
 	eligible bool
 }
 
-type artifactPrunedData struct {
+type prunedData struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
 	Reason string `json:"reason"`
 }
 
-// isPrunableStatus returns true only for succeeded, failed, and cancelled tasks.
+// prunable returns true only for succeeded, failed, and cancelled tasks.
 // Interrupted tasks and all non-terminal tasks (including paused) are protected.
-func isPrunableStatus(status tasks.Status) bool {
+func prunable(status tasks.Status) bool {
 	switch status {
 	case tasks.Succeeded, tasks.Failed, tasks.Cancelled, tasks.TaskRejected:
 		return true
@@ -101,14 +135,14 @@ func isPrunableStatus(status tasks.Status) bool {
 	}
 }
 
-// StorageStats scans per-attempt artifact files under ArtifactsDir and classifies
+// Stats scans per-attempt artifact files under the state directory and classifies
 // their bytes as eligible (terminal succeeded/failed/cancelled tasks) or protected.
-func (h *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
-	files, err := h.scanArtifacts(ctx)
+func (p *Pruner) Stats(ctx context.Context) (Stats, error) {
+	files, err := p.scanArtifacts(ctx)
 	if err != nil {
-		return StorageStats{}, err
+		return Stats{}, err
 	}
-	var stats StorageStats
+	var stats Stats
 	for _, f := range files {
 		stats.TotalBytes += f.size
 		stats.FileCount++
@@ -123,21 +157,22 @@ func (h *Hub) StorageStats(ctx context.Context) (StorageStats, error) {
 
 // Prune removes eligible per-attempt artifact files older than opts.OlderThan
 // first, then removes the oldest remaining eligible files until total artifact
-// bytes do not exceed opts.MaxBytes. Zero limits are not applied.
+// bytes do not exceed opts.MaxBytes. Zero limits are not applied, and opts must
+// be valid.
 // Every deleted file records an artifact_pruned audit event on its task with
 // the file's SHA-256 digest computed before deletion.
-func (h *Hub) Prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
-	h.pruneMu.Lock()
-	defer h.pruneMu.Unlock()
-	return h.prune(ctx, opts)
+func (p *Pruner) Prune(ctx context.Context, opts Options) (Result, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.prune(ctx, opts)
 }
 
-// runRetention prunes automatically until ctx ends; see autoPrune.
-func (h *Hub) runRetention(ctx context.Context) {
-	tick := time.NewTicker(pruneCheckEvery)
+// Run prunes automatically until ctx ends; see auto.
+func (p *Pruner) Run(ctx context.Context) {
+	tick := time.NewTicker(checkInterval)
 	defer tick.Stop()
 	for {
-		h.autoPrune(ctx)
+		p.auto(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -146,39 +181,38 @@ func (h *Hub) runRetention(ctx context.Context) {
 	}
 }
 
-// autoPrune prunes with the limits of the active retention once pruneDelay
-// after its first call and then every pruneEvery by the hub's clock. It skips
+// auto prunes with the limits of the active retention once firstDelay
+// after its first call and then every interval by the clock. It skips
 // the pass while another prune runs and tries again at the next call. It
 // keeps the protections of Prune, and the partial work of failed tasks.
-func (h *Hub) autoPrune(ctx context.Context) {
-	if !h.pruneMu.TryLock() {
+func (p *Pruner) auto(ctx context.Context) {
+	if !p.mu.TryLock() {
 		return
 	}
-	defer h.pruneMu.Unlock()
-	now := h.now()
-	if h.pruneNext.IsZero() {
-		h.pruneNext = now.Add(pruneDelay)
+	defer p.mu.Unlock()
+	now := p.Now()
+	if p.next.IsZero() {
+		p.next = now.Add(firstDelay)
 	}
-	// A next run further away than pruneEvery means the clock went back.
-	if now.Before(h.pruneNext) && h.pruneNext.Sub(now) <= pruneEvery {
+	// A next run further away than interval means the clock went back.
+	if now.Before(p.next) && p.next.Sub(now) <= interval {
 		return
 	}
-	cat, err := h.activeCatalog(ctx)
+	limits, err := p.Limits(ctx)
 	if errors.Is(err, storage.ErrNotFound) {
 		return
 	}
-	h.pruneNext = now.Add(pruneEvery)
+	p.next = now.Add(interval)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Printf("automatic prune: %v", err)
 		}
 		return
 	}
-	limits := cat.Retention
 	if limits.MaxAge == 0 && limits.MaxBytes == 0 {
 		return
 	}
-	result, err := h.prune(ctx, PruneOptions{OlderThan: limits.MaxAge, MaxBytes: limits.MaxBytes, KeepPartialWork: true})
+	result, err := p.prune(ctx, Options{OlderThan: limits.MaxAge, MaxBytes: limits.MaxBytes, KeepPartialWork: true})
 	switch {
 	case err != nil:
 		if ctx.Err() == nil {
@@ -189,22 +223,16 @@ func (h *Hub) autoPrune(ctx context.Context) {
 	}
 }
 
-func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error) {
-	if opts.OlderThan < 0 {
-		return PruneResult{}, &Error{Kind: InputInvalid, Err: errors.New("older_than must not be negative")}
-	}
-	if opts.MaxBytes < 0 {
-		return PruneResult{}, &Error{Kind: InputInvalid, Err: errors.New("max_bytes must not be negative")}
-	}
-	files, err := h.scanArtifacts(ctx)
+func (p *Pruner) prune(ctx context.Context, opts Options) (Result, error) {
+	files, err := p.scanArtifacts(ctx)
 	if err != nil {
-		return PruneResult{}, err
+		return Result{}, err
 	}
 	var remaining int64
 	var eligible []artifactFile
 	for _, f := range files {
 		remaining += f.size
-		if f.eligible && (!opts.KeepPartialWork || filepath.Base(f.relPath) != partialWorkFile) {
+		if f.eligible && (!opts.KeepPartialWork || filepath.Base(f.relPath) != statedir.PartialWork) {
 			eligible = append(eligible, f)
 		}
 	}
@@ -212,8 +240,8 @@ func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		return cmp.Or(a.modTime.Compare(b.modTime), cmp.Compare(a.relPath, b.relPath))
 	})
 
-	result := PruneResult{DryRun: opts.DryRun, Pruned: []PrunedFile{}}
-	now := h.now()
+	result := Result{DryRun: opts.DryRun, Pruned: []PrunedFile{}}
+	now := p.Now()
 	var selected []struct {
 		file   artifactFile
 		reason string
@@ -225,7 +253,7 @@ func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 			selected = append(selected, struct {
 				file   artifactFile
 				reason string
-			}{file: f, reason: PruneReasonOlderThan})
+			}{file: f, reason: ReasonOlderThan})
 			remaining -= f.size
 		} else {
 			kept = append(kept, f)
@@ -239,7 +267,7 @@ func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 			selected = append(selected, struct {
 				file   artifactFile
 				reason string
-			}{file: f, reason: PruneReasonMaxBytes})
+			}{file: f, reason: ReasonMaxBytes})
 			remaining -= f.size
 		}
 	}
@@ -249,7 +277,7 @@ func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 			return result, err
 		}
 		absPath := item.file.absPath
-		if resolved, err := h.absState(item.file.relPath); err == nil {
+		if resolved, err := p.Files.Absolute(item.file.relPath); err == nil {
 			absPath = resolved
 		} else if absPath == "" {
 			return result, fmt.Errorf("resolve artifact %s: %w", item.file.relPath, err)
@@ -260,7 +288,7 @@ func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		}
 		if !opts.DryRun {
 			item.file.absPath = absPath
-			if err := h.removeArtifact(ctx, item.file, digest, item.reason); err != nil {
+			if err := p.removeArtifact(ctx, item.file, digest, item.reason); err != nil {
 				return result, err
 			}
 		}
@@ -274,7 +302,7 @@ func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 		result.PrunedBytes += item.file.size
 		result.PrunedCount++
 	}
-	eventsDeleted, err := h.db.PruneEvents(ctx, storage.EventPruneOptions{
+	eventsDeleted, err := p.Store.PruneEvents(ctx, storage.EventPruneOptions{
 		OlderThan: opts.OlderThan,
 		MaxBytes:  opts.MaxBytes,
 		DryRun:    opts.DryRun,
@@ -287,29 +315,29 @@ func (h *Hub) prune(ctx context.Context, opts PruneOptions) (PruneResult, error)
 	return result, nil
 }
 
-func (h *Hub) removeArtifact(ctx context.Context, file artifactFile, digest, reason string) error {
-	payload, err := json.Marshal(artifactPrunedData{Path: file.relPath, Size: file.size, SHA256: digest, Reason: reason})
+func (p *Pruner) removeArtifact(ctx context.Context, file artifactFile, digest, reason string) error {
+	payload, err := json.Marshal(prunedData{Path: file.relPath, Size: file.size, SHA256: digest, Reason: reason})
 	if err != nil {
 		return err
 	}
 	if err := os.Remove(file.absPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove artifact %s: %w", file.relPath, err)
 	}
-	if err := h.db.RecordTaskEvent(ctx, file.taskID, tasks.Event{Kind: tasks.ArtifactPruned, Data: payload}); err != nil {
+	if err := p.Store.RecordTaskEvent(ctx, file.taskID, tasks.Event{Kind: tasks.ArtifactPruned, Data: payload}); err != nil {
 		return fmt.Errorf("record artifact_pruned for %s: %w", file.relPath, err)
 	}
 	return nil
 }
 
-func (h *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
-	entries, err := os.ReadDir(h.artifactsDir)
+func (p *Pruner) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
+	entries, err := os.ReadDir(p.Files.Artifacts)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	statuses, err := h.db.TaskStatuses(ctx)
+	statuses, err := p.Store.TaskStatuses(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -321,8 +349,8 @@ func (h *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
 		}
 		taskID := entry.Name()
 		status, known := statuses[taskID]
-		eligible := known && isPrunableStatus(status)
-		taskDir := filepath.Join(h.artifactsDir, taskID)
+		eligible := known && prunable(status)
+		taskDir := p.Files.TaskArtifacts(taskID)
 		err := filepath.WalkDir(taskDir, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -347,9 +375,9 @@ func (h *Hub) scanArtifacts(ctx context.Context) ([]artifactFile, error) {
 			if err != nil {
 				return err
 			}
-			rel, err := h.relState(path)
+			rel, err := p.Files.Relative(path)
 			if err != nil {
-				rel, err = filepath.Rel(h.artifactsDir, path)
+				rel, err = filepath.Rel(p.Files.Artifacts, path)
 				if err != nil {
 					return err
 				}

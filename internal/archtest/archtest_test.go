@@ -132,11 +132,12 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 	case config:
 		return to.class == domain || to.class == capability
 	case app:
-		if (source == modulePrefix+"internal/api" || source == modulePrefix+"internal/webhook") && target == modulePrefix+"internal/hub" {
+		if (source == modulePrefix+"internal/api" || source == modulePrefix+"internal/webhook") &&
+			(target == modulePrefix+"internal/hub" || to.parent == modulePrefix+"internal/hub") {
 			return true
 		}
-		// A package uses its own parts, and they never use it back.
-		if to.class == app && to.parent == source {
+		// A package uses its own parts, and they may use each other but never it.
+		if to.parent != "" && (to.parent == source || to.parent == from.parent) && to.class == app {
 			return true
 		}
 		return to.class == domain || to.class == config || to.class == capability || to.class == platform || to.class == public

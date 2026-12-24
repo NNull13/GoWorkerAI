@@ -3,8 +3,6 @@ package hub
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -51,21 +49,6 @@ func TestLedgerSessions(t *testing.T) {
 	l.endStep(agents.Result{SessionID: "final"}, 0, "impl", "", "a", "fake", "chosen", time.Unix(1, 0), time.Second)
 	if l.sessionToKeep() != "a:final" {
 		t.Fatalf("kept %q, want the result session", l.sessionToKeep())
-	}
-}
-
-func TestFreshLogPathSkipsExistingLogs(t *testing.T) {
-	dir := t.TempDir()
-	if got := freshLogPath(dir, "step"); got != filepath.Join(dir, "step.log") {
-		t.Fatalf("first = %s", got)
-	}
-	for _, name := range []string{"step.log", "step.2.log"} {
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := freshLogPath(dir, "step"); got != filepath.Join(dir, "step.3.log") {
-		t.Fatalf("next = %s", got)
 	}
 }
 

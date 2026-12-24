@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,7 +24,7 @@ func TestTaskBuildsOnAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForStatus(t, h.db, second.ID, tasks.AwaitingApproval)
-	workspace, artifacts := filepath.Join(h.stateDir, "workspaces", second.ID), filepath.Join(h.artifactsDir, second.ID)
+	workspace, artifacts := h.files.Workspace(second.ID), h.files.TaskArtifacts(second.ID)
 	base, err := h.ws.Base(t.Context(), root, workspace, artifacts)
 	if err != nil || base != first.Delivery.Commit {
 		t.Fatalf("base = %q, %v; want %s", base, err, first.Delivery.Commit)

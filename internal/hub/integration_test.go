@@ -715,11 +715,11 @@ func TestCheckFixLoopReachesApprovalWithOrderedEvidence(t *testing.T) {
 		if filepath.IsAbs(event.Report) || filepath.IsAbs(event.Log) {
 			t.Fatalf("evidence[%d] paths must be state-relative: %+v", i, event)
 		}
-		reportPath, err := h.absState(event.Report)
+		reportPath, err := h.files.Absolute(event.Report)
 		if err != nil {
 			t.Fatal(err)
 		}
-		logPath, err := h.absState(event.Log)
+		logPath, err := h.files.Absolute(event.Log)
 		if err != nil {
 			t.Fatal(err)
 		}

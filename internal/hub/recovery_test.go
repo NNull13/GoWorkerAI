@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
@@ -107,7 +108,7 @@ func TestRecoveryActions(t *testing.T) {
 				if err != nil || len(events) != 1 || !strings.Contains(string(events[0].Data), "recovery/"+task.ID) {
 					t.Fatalf("retry source = %+v, %v", events, err)
 				}
-				if patch, err := os.ReadFile(filepath.Join(h.artifactsDir, task.ID, partialWorkFile)); err != nil || !strings.Contains(string(patch), "+retained") {
+				if patch, err := os.ReadFile(filepath.Join(h.files.Artifacts, task.ID, statedir.PartialWork)); err != nil || !strings.Contains(string(patch), "+retained") {
 					t.Fatalf("partial work = %q, %v", patch, err)
 				}
 			}

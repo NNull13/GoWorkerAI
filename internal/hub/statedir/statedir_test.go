@@ -1,4 +1,4 @@
-package hub
+package statedir
 
 import (
 	"os"
@@ -7,50 +7,50 @@ import (
 	"testing"
 )
 
-func TestRelStateAndAbsState(t *testing.T) {
+func TestRelativeAndAbsolute(t *testing.T) {
 	stateDir := t.TempDir()
-	h := &Hub{stateDir: stateDir}
+	d := New(stateDir, "")
 
 	wantAbs := filepath.Join(stateDir, "artifacts", "t_0001", "implement.log")
-	gotRel, err := h.relState(wantAbs)
+	gotRel, err := d.Relative(wantAbs)
 	if err != nil {
-		t.Fatalf("relState(%q): %v", wantAbs, err)
+		t.Fatalf("Relative(%q): %v", wantAbs, err)
 	}
 	if gotRel != "artifacts/t_0001/implement.log" {
-		t.Fatalf("relState = %q, want artifacts/t_0001/implement.log", gotRel)
+		t.Fatalf("Relative = %q, want artifacts/t_0001/implement.log", gotRel)
 	}
 
-	gotAbs, err := h.absState(gotRel)
+	gotAbs, err := d.Absolute(gotRel)
 	if err != nil {
-		t.Fatalf("absState(%q): %v", gotRel, err)
+		t.Fatalf("Absolute(%q): %v", gotRel, err)
 	}
 	if gotAbs != wantAbs {
-		t.Fatalf("absState = %q, want %q", gotAbs, wantAbs)
+		t.Fatalf("Absolute = %q, want %q", gotAbs, wantAbs)
 	}
 
 	outside := filepath.Join(filepath.Dir(stateDir), "outside.log")
 	for _, bad := range []string{"", stateDir, outside, filepath.Join(stateDir, "..", "escape.log")} {
-		if rel, err := h.relState(bad); err == nil {
-			t.Errorf("relState(%q) = %q, want error", bad, rel)
+		if rel, err := d.Relative(bad); err == nil {
+			t.Errorf("Relative(%q) = %q, want error", bad, rel)
 		}
 	}
 
 	for _, bad := range []string{"", ".", "..", "../escape", "artifacts/../other", "artifacts/t_0001/../../escape", wantAbs, "/etc/passwd", `\etc\passwd`} {
-		if abs, err := h.absState(bad); err == nil {
-			t.Errorf("absState(%q) = %q, want error", bad, abs)
+		if abs, err := d.Absolute(bad); err == nil {
+			t.Errorf("Absolute(%q) = %q, want error", bad, abs)
 		}
 	}
 
-	empty := &Hub{}
-	if _, err := empty.relState(wantAbs); err == nil {
-		t.Error("relState with empty stateDir succeeded")
+	empty := Dir{}
+	if _, err := empty.Relative(wantAbs); err == nil {
+		t.Error("Relative with empty stateDir succeeded")
 	}
-	if _, err := empty.absState("artifacts/t_0001/implement.log"); err == nil {
-		t.Error("absState with empty stateDir succeeded")
+	if _, err := empty.Absolute("artifacts/t_0001/implement.log"); err == nil {
+		t.Error("Absolute with empty stateDir succeeded")
 	}
 }
 
-func TestPrivatePathsLeaveTheTaskItsOwn(t *testing.T) {
+func TestPrivateLeavesTheTaskItsOwn(t *testing.T) {
 	state := t.TempDir()
 	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "daemon.lock"} {
 		if err := os.WriteFile(filepath.Join(state, name), nil, 0o600); err != nil {
@@ -65,7 +65,7 @@ func TestPrivatePathsLeaveTheTaskItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deny, allow, err := (&Hub{stateDir: link}).privatePaths("t_0001")
+	deny, allow, err := New(link, "").Private("t_0001")
 	if err != nil {
 		t.Fatal(err)
 	}
