@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -101,73 +102,68 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	names := make([]string, 0, len(cfg.Team))
-	for name := range cfg.Team {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-
-	members := make([]client.TeamMember, 0, len(names))
-	for _, name := range names {
-		m := cfg.Team[name]
-		p := cfg.Profiles[m.Profile]
-		if len(p.Models) > 0 {
-			p.Model = p.Models[0]
-		} else if p.Model != "" {
-			p.Models = []string{p.Model}
-		} else {
-			p.Models = []string{}
-		}
-		if len(p.Models) > 1 && p.ModelStrategy == "" {
-			p.ModelStrategy = workflows.ModelFallback
-		}
-		states := make([]client.ModelQuota, 0, len(p.Models))
-		if s.hub != nil {
-			states = s.hub.ModelStates(p.Adapter, p.Models)
-		} else {
-			for _, model := range p.Models {
-				states = append(states, client.ModelQuota{Model: model, ProviderQuota: client.ProviderQuota{State: "available"}})
-			}
-		}
-		grantedTools, grantedMCP := splitToolsAndMCP(p.Tools, mcpServers)
-		skills := slices.Clone(p.Skills)
-		if skills == nil {
-			skills = []string{}
-		}
-		slices.Sort(skills)
-		limit := 1
-		if m.MaxParallel != nil {
-			limit = *m.MaxParallel
-		}
-		running, queued := load[name].Running, load[name].Queued
-		if running == nil {
-			running = []string{}
-		}
-		if queued == nil {
-			queued = []string{}
-		}
-		members = append(members, client.TeamMember{
-			Name:          name,
-			Role:          m.Role,
-			Description:   m.Description,
-			Profile:       m.Profile,
-			Adapter:       p.Adapter,
-			Model:         p.Model,
-			Models:        p.Models,
-			ModelStrategy: p.ModelStrategy,
-			ModelState:    states,
-			Access:        p.Access,
-			Network:       p.Network,
-			Tools:         grantedTools,
-			MCP:           grantedMCP,
-			Skills:        skills,
-			Usage7d:       usageByMember[name],
-			MaxParallel:   limit,
-			Running:       running,
-			Queued:        queued,
-		})
+	members := make([]client.TeamMember, 0, len(cfg.Team))
+	for _, name := range slices.Sorted(maps.Keys(cfg.Team)) {
+		member := s.teamMember(cfg, name, mcpServers)
+		member.Usage7d = usageByMember[name]
+		member.Running = append(member.Running, load[name].Running...)
+		member.Queued = append(member.Queued, load[name].Queued...)
+		members = append(members, member)
 	}
 	writeJSON(w, http.StatusOK, client.TeamResponse{Members: members})
+}
+
+// teamMember describes a member as configured, with the state of its models.
+func (s *server) teamMember(cfg teamConfigView, name string, mcpServers []string) client.TeamMember {
+	m := cfg.Team[name]
+	p := cfg.Profiles[m.Profile]
+	if len(p.Models) > 0 {
+		p.Model = p.Models[0]
+	} else if p.Model != "" {
+		p.Models = []string{p.Model}
+	} else {
+		p.Models = []string{}
+	}
+	if len(p.Models) > 1 && p.ModelStrategy == "" {
+		p.ModelStrategy = workflows.ModelFallback
+	}
+	states := make([]client.ModelQuota, 0, len(p.Models))
+	if s.hub != nil {
+		states = s.hub.ModelStates(p.Adapter, p.Models)
+	} else {
+		for _, model := range p.Models {
+			states = append(states, client.ModelQuota{Model: model, ProviderQuota: client.ProviderQuota{State: "available"}})
+		}
+	}
+	grantedTools, grantedMCP := splitToolsAndMCP(p.Tools, mcpServers)
+	skills := slices.Clone(p.Skills)
+	if skills == nil {
+		skills = []string{}
+	}
+	slices.Sort(skills)
+	limit := 1
+	if m.MaxParallel != nil {
+		limit = *m.MaxParallel
+	}
+	return client.TeamMember{
+		Name:          name,
+		Role:          m.Role,
+		Description:   m.Description,
+		Profile:       m.Profile,
+		Adapter:       p.Adapter,
+		Model:         p.Model,
+		Models:        p.Models,
+		ModelStrategy: p.ModelStrategy,
+		ModelState:    states,
+		Access:        p.Access,
+		Network:       p.Network,
+		Tools:         grantedTools,
+		MCP:           grantedMCP,
+		Skills:        skills,
+		MaxParallel:   limit,
+		Running:       []string{},
+		Queued:        []string{},
+	}
 }
 
 func (s *server) handleAgentTeam(w http.ResponseWriter, r *http.Request, _ hub.AgentSession) {
@@ -180,14 +176,8 @@ func (s *server) handleAgentTeam(w http.ResponseWriter, r *http.Request, _ hub.A
 		writeJSON(w, http.StatusOK, agentTeamResponse{Members: []agentTeamMember{}})
 		return
 	}
-	names := make([]string, 0, len(cfg.Team))
-	for name := range cfg.Team {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-
-	members := make([]agentTeamMember, 0, len(names))
-	for _, name := range names {
+	members := make([]agentTeamMember, 0, len(cfg.Team))
+	for _, name := range slices.Sorted(maps.Keys(cfg.Team)) {
 		m := cfg.Team[name]
 		members = append(members, agentTeamMember{
 			Name:        name,

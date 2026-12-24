@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -19,12 +20,11 @@ import (
 // failures, then failed deliveries, then triggers that stopped working, then paused tasks. A failure that a newer identical task
 // replaced is not listed. It reads existing state only.
 func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
-	inbox, err := s.inbox(r)
+	inbox, err := s.inbox(r.Context())
 	respond(w, inbox, err)
 }
 
-func (s *server) inbox(r *http.Request) (client.Inbox, error) {
-	ctx := r.Context()
+func (s *server) inbox(ctx context.Context) (client.Inbox, error) {
 	items := []client.InboxItem{}
 	status, err := s.reader.HubStatus(ctx)
 	if err != nil {
@@ -34,18 +34,50 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 		items = append(items, client.InboxItem{Kind: client.InboxAutonomyPaused, Reason: a.Why,
 			NextActions: []string{"goworker autonomy resume"}})
 	}
-	approvals, err := s.hub.PendingApprovals(ctx)
+	approvals, err := s.approvalItems(ctx)
 	if err != nil {
 		return client.Inbox{}, err
 	}
+	items = append(items, approvals...)
+	list, err := s.reader.List(ctx)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	failures, err := s.failureItems(ctx, list, status.Held)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	items = append(items, failures...)
+	failing, err := s.hub.FailingTriggers(ctx)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	for _, trigger := range failing {
+		items = append(items, client.InboxItem{Kind: client.InboxTrigger, TriggerID: trigger.State.ID, Workflow: trigger.Workflow,
+			Project: trigger.Project, Reason: trigger.State.LastError, NextActions: triggerActions(trigger)})
+	}
+	stopped, err := s.stoppedItems(ctx, list)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	return client.Inbox{Items: append(items, stopped...)}, nil
+}
+
+// approvalItems lists the approvals that wait for a decision.
+func (s *server) approvalItems(ctx context.Context) ([]client.InboxItem, error) {
+	approvals, err := s.hub.PendingApprovals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]client.InboxItem, 0, len(approvals))
 	for _, approval := range approvals {
 		task, err := s.reader.Get(ctx, approval.TaskID)
 		if err != nil {
-			return client.Inbox{}, err
+			return nil, err
 		}
 		steps, err := s.reader.TaskSteps(ctx, task.ID)
 		if err != nil {
-			return client.Inbox{}, err
+			return nil, err
 		}
 		item := inboxItem(client.InboxApproval, task)
 		item.ApprovalID, item.Hash, item.Step = approval.ID, approval.Hash, approval.Step
@@ -61,53 +93,44 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 		item.NextActions = approvalActions(task.ID, approval, review.Risk)
 		items = append(items, item)
 	}
-	list, err := s.reader.List(ctx)
-	if err != nil {
-		return client.Inbox{}, err
-	}
+	return items, nil
+}
+
+// failureItems lists the failures that nobody handled or replaced, and then the
+// failed deliveries. An interrupted task that holds its project stays listed,
+// even if handled or replaced, until it is reconciled.
+func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []storage.HeldProject) ([]client.InboxItem, error) {
 	wire := make([]client.Task, len(list))
 	for i, task := range list {
 		wire[i] = wireTask(task)
 	}
 	superseded := client.Superseded(wire)
-	// An interrupted task that holds its project stays listed, even if handled
-	// or replaced, until it is reconciled.
 	holds := map[string]string{}
-	for _, held := range status.Held {
-		for _, id := range held.Tasks {
-			holds[id] = held.Project
+	for _, project := range held {
+		for _, id := range project.Tasks {
+			holds[id] = project.Project
 		}
 	}
 	deliveries, err := s.reader.Deliveries(ctx)
 	if err != nil {
-		return client.Inbox{}, err
+		return nil, err
 	}
-	var undelivered []client.InboxItem
-	var paused, spent []tasks.Task
+	var failures, undelivered []client.InboxItem
 	for _, task := range list {
 		switch {
-		case task.Status == tasks.Paused:
-			paused = append(paused, task)
-		case task.Status == tasks.Waiting:
-			events, err := s.reader.Events(ctx, task.ID, tasks.CoordinatorBudgetSpent)
-			if err != nil {
-				return client.Inbox{}, err
-			}
-			if len(events) > 0 {
-				spent = append(spent, task)
-			}
+		case task.Status == tasks.Paused, task.Status == tasks.Waiting:
 		case holds[task.ID] != "":
 			item := inboxItem(client.InboxFailure, task)
 			item.Holds, item.NextActions = holds[task.ID], recoverActions(task.ID)
-			items = append(items, item)
+			failures = append(failures, item)
 		case (task.Status == tasks.Failed || task.Status == tasks.Interrupted) && task.HandledAt.IsZero() && !superseded[task.ID]:
 			item := inboxItem(client.InboxFailure, task)
 			item.NextActions = failureActions(task)
-			items = append(items, item)
+			failures = append(failures, item)
 		case deliveries[task.ID].Kind == tasks.DeliveryFailed:
 			failed, err := hub.ReadIntegration(deliveries[task.ID])
 			if err != nil {
-				return client.Inbox{}, err
+				return nil, err
 			}
 			item := inboxItem(client.InboxDelivery, task)
 			item.Reason, item.Conflicts = failed.Reason, failed.Conflicts
@@ -115,41 +138,61 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 			undelivered = append(undelivered, item)
 		}
 	}
-	items = append(items, undelivered...)
-	failing, err := s.hub.FailingTriggers(ctx)
-	if err != nil {
-		return client.Inbox{}, err
+	return append(failures, undelivered...), nil
+}
+
+// stoppedItems lists the paused tasks and then the coordinators that used every
+// wake. Pauses that wait for the operator have no resume time and come first.
+func (s *server) stoppedItems(ctx context.Context, list []tasks.Task) ([]client.InboxItem, error) {
+	var paused []tasks.Task
+	var spent []client.InboxItem
+	for _, task := range list {
+		switch task.Status {
+		case tasks.Paused:
+			paused = append(paused, task)
+		case tasks.Waiting:
+			events, err := s.reader.Events(ctx, task.ID, tasks.CoordinatorBudgetSpent)
+			if err != nil {
+				return nil, err
+			}
+			if len(events) == 0 {
+				continue
+			}
+			item := inboxItem(client.InboxCoordinator, task)
+			item.Reason = "used every wake; waiting for you"
+			item.NextActions = []string{"goworker status " + task.ID, "goworker cancel " + task.ID + " --tree"}
+			spent = append(spent, item)
+		}
 	}
-	for _, trigger := range failing {
-		items = append(items, client.InboxItem{Kind: client.InboxTrigger, TriggerID: trigger.State.ID, Workflow: trigger.Workflow,
-			Project: trigger.Project, Reason: trigger.State.LastError, NextActions: triggerActions(trigger)})
-	}
-	// Pauses that wait for the operator have no resume time and come first.
 	slices.SortStableFunc(paused, func(a, b tasks.Task) int { return a.ResumeAt.Compare(b.ResumeAt) })
+	items := make([]client.InboxItem, 0, len(paused)+len(spent))
 	for _, task := range paused {
-		item := inboxItem(client.InboxPaused, task)
-		if task.Reason == tasks.PauseBudget {
-			// The kind says why it is paused.
-			item.Kind, item.Reason = client.InboxBudget, ""
+		item, err := s.pausedItem(ctx, task)
+		if err != nil {
+			return nil, err
 		}
-		if task.Reason == tasks.PauseDecisionNeeded {
-			if _, item.Question, err = s.hub.Decisions(ctx, task); err != nil {
-				return client.Inbox{}, err
-			}
-			if item.Question != nil {
-				item.Step, item.StepID = task.Step, item.Question.Step
-			}
-		}
-		item.NextActions = pauseActions(task, item.Question)
 		items = append(items, item)
 	}
-	for _, task := range spent {
-		item := inboxItem(client.InboxCoordinator, task)
-		item.Reason = "used every wake; waiting for you"
-		item.NextActions = []string{"goworker status " + task.ID, "goworker cancel " + task.ID + " --tree"}
-		items = append(items, item)
+	return append(items, spent...), nil
+}
+
+func (s *server) pausedItem(ctx context.Context, task tasks.Task) (client.InboxItem, error) {
+	item := inboxItem(client.InboxPaused, task)
+	switch task.Reason {
+	case tasks.PauseBudget:
+		// The kind says why it is paused.
+		item.Kind, item.Reason = client.InboxBudget, ""
+	case tasks.PauseDecisionNeeded:
+		var err error
+		if _, item.Question, err = s.hub.Decisions(ctx, task); err != nil {
+			return client.InboxItem{}, err
+		}
+		if item.Question != nil {
+			item.Step, item.StepID = task.Step, item.Question.Step
+		}
 	}
-	return client.Inbox{Items: items}, nil
+	item.NextActions = pauseActions(task, item.Question)
+	return item, nil
 }
 
 func inboxItem(kind string, task tasks.Task) client.InboxItem {
