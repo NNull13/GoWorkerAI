@@ -198,8 +198,8 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	for _, s := range flat {
 		for _, p := range s.Paths {
 			for _, rule := range p.Rules {
-				if id, _, ok := workflows.CutStepField(rule.Field); ok && !strings.HasPrefix(rule.Field, workflows.InputField) {
-					read[id] = true
+				if step, _, ok := workflows.CutStepField(rule.Field); ok && !strings.HasPrefix(rule.Field, workflows.InputField) {
+					read[step] = true
 				}
 			}
 		}

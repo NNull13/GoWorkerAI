@@ -295,10 +295,10 @@ func validatePathEnd(errs *Errors, path, label, then string) {
 func validateRule(errs *Errors, path string, w Workflow, decision string, rule rules.Rule, first map[string]int, order ways) {
 	fieldPath := joinPath(path, "field")
 	kind, enum := rules.Text, []string(nil)
-	if name, ok := strings.CutPrefix(rule.Field, workflows.InputField); ok {
-		input, declared := w.Inputs[name]
+	if inputName, ok := strings.CutPrefix(rule.Field, workflows.InputField); ok {
+		input, declared := w.Inputs[inputName]
 		if !declared {
-			errs.add(CodeInvalidValue, fieldPath, "the workflow has no input %q", name)
+			errs.add(CodeInvalidValue, fieldPath, "the workflow has no input %q", inputName)
 			return
 		}
 		kind, enum = fieldKind(input)

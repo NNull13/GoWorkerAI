@@ -212,8 +212,8 @@ func (d Decision) Values(inputs json.RawMessage, evidence map[string]StepEvidenc
 	for _, path := range d.Paths {
 		for _, rule := range path.Rules.Rules {
 			var value any
-			if name, ok := strings.CutPrefix(rule.Field, InputField); ok {
-				value = object(InputField, func() string { return string(bytes.TrimSpace(inputs)) })[name]
+			if input, ok := strings.CutPrefix(rule.Field, InputField); ok {
+				value = object(InputField, func() string { return string(bytes.TrimSpace(inputs)) })[input]
 			} else if step, name, ok := CutStepField(rule.Field); ok {
 				if e := evidence[step]; e.Handoff {
 					value = object(step, func() string { return e.Output })[name]

@@ -159,7 +159,7 @@ func (h *Hub) taken(ctx context.Context, id string, workflow workflows.Workflow)
 func keepPath(taken workflows.Taken, event tasks.Event) error {
 	var record decisionRecord
 	if err := json.Unmarshal(event.Data, &record); err != nil {
-		return err
+		return fmt.Errorf("decode %s event: %w", event.Kind, err)
 	}
 	taken[record.Step] = record.Path
 	return nil
@@ -225,8 +225,10 @@ func (h *Hub) question(ctx context.Context, id string) (decisionRecord, error) {
 	var data struct {
 		Decision decisionRecord `json:"decision"`
 	}
-	err = json.Unmarshal(events[len(events)-1].Data, &data)
-	return data.Decision, err
+	if err := json.Unmarshal(events[len(events)-1].Data, &data); err != nil {
+		return decisionRecord{}, fmt.Errorf("decode the question of task %s: %w", id, err)
+	}
+	return data.Decision, nil
 }
 
 // Decisions returns the paths that the task took, in order, and the decision
@@ -318,6 +320,8 @@ func TryDecision(step json.RawMessage, values map[string]json.RawMessage) (clien
 // type.
 func wireDecision(data []byte) (client.TaskDecision, error) {
 	var decision client.TaskDecision
-	err := json.Unmarshal(data, &decision)
-	return decision, err
+	if err := json.Unmarshal(data, &decision); err != nil {
+		return client.TaskDecision{}, fmt.Errorf("decode a decision: %w", err)
+	}
+	return decision, nil
 }
