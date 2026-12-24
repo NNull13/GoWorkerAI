@@ -546,7 +546,8 @@ function renderTask(task, approval) {
   appendField(technical, t("task.config_revision"), revision);
   if (task.attempt_id) appendField(technical, t("approvals.attempt"), task.attempt_id, "mono");
   if (task.reason) appendField(technical, label(GoWorkerLogic.taskStatus(task)), task.reason, "mono");
-  const showInlineReason = Boolean(task.reason) && !["succeeded", "failed", "interrupted", "cancelled", "paused"].includes(task.status);
+  // The reasons of the decisions, above, already say that a person chose the path.
+  const showInlineReason = Boolean(task.reason) && task.reason !== "path_chosen" && !["succeeded", "failed", "interrupted", "cancelled", "paused"].includes(task.status);
   const reason = $("task-reason");
   reason.hidden = !showInlineReason;
   reason.textContent = showInlineReason ? t("task.reason", { reason: reasonText(task.reason) }) : "";

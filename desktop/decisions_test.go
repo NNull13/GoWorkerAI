@@ -33,16 +33,21 @@ for (const [name, index, status, taken, want] of [
   ["on a path inside another", 5, "running", {}, "classify:done route:done draft:done inner:done deep:current answer:skipped ok:pending"],
   ["below, with every path known", 7, "awaiting_approval", {route: "big", inner: "else"}, "classify:done route:done draft:done inner:done deep:skipped answer:skipped ok:current"],
   ["below, with no path known", 7, "awaiting_approval", {}, "classify:done route:done ok:current"],
+  ["ready on another path than the step under the counter", 2, "ready", {route: "else"}, "classify:done route:done draft:skipped inner:skipped deep:skipped answer:current ok:pending"],
+  ["ready on a path that finishes the task", 2, "ready", {route: "zero"}, "classify:done route:done draft:skipped inner:skipped deep:skipped answer:skipped ok:skipped"],
   ["finished by a path", 8, "succeeded", {route: "zero"}, "classify:done route:done draft:skipped inner:skipped deep:skipped answer:skipped ok:skipped"],
 ]) assert.equal(strip(index, status, taken), want, name);
 assert.deepEqual(logic.stepProgress(steps, 2, "running")[1].path, {name: "big", label: "Big invoice"});
 assert.deepEqual(logic.stepProgress(steps, 7, "running", {}, {route: "gone"})[1].path, {name: "gone"});
+assert.deepEqual(logic.stepProgress(steps, 2, "ready", {}, {route: "else"})[1].path, {name: "else"}, "the path taken wins over the counter");
 assert.equal(logic.stepProgress(steps, 1, "paused")[1].path, undefined);
 
 for (const [name, index, taken, want] of [
   ["before the decision", 0, {}, {n: 1, total: null, past: false}],
   ["on a path", 2, {}, {n: 3, total: null, past: false}],
   ["on the last path", 6, {}, {n: 3, total: 4, past: false}],
+  ["ready on another path than the step under the counter", 2, {route: "else"}, {n: 3, total: 4, past: false}],
+  ["ready on a path that finishes the task", 2, {route: "zero"}, {n: null, total: 2, past: true}],
   ["below", 7, {route: "else"}, {n: 4, total: 4, past: false}],
   ["below, with no path known", 7, {}, {n: null, total: null, past: false}],
   ["past the last step", 8, {route: "else"}, {n: null, total: 4, past: true}],
@@ -181,7 +186,13 @@ context.openQuestion("t_1");
 context.renderPathPanel(task);
 assert.deepEqual(focused.map(text), ["Follow Big invoice"]);
 
+// The answer takes the button away with the focus on it.
+context.document.activeElement = buttons()[2];
+context.renderPathPanel({...task, status: "ready", reason: "path_chosen"});
+assert.equal(focused.at(-1), $("task-back"));
+context.document.activeElement = $("cancel-task-button");
 context.renderPathPanel({...task, status: "running", reason: ""});
+assert.equal(focused.length, 2, "a focus outside of the question stays");
 assert.equal($("path-panel").hidden, true);
 assert.equal($("path-panel").children.length, 0);
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js")

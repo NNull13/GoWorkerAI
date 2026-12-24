@@ -174,10 +174,22 @@
   }
 
   // knownPaths adds to the paths taken those that hold the current step, since a task on a step took
-  // the paths that lead to it.
+  // the paths that lead to it. A path taken wins: after a person chooses one, the counter stays on the
+  // first step below the decision, which can be of another path, until the task runs again.
   function knownPaths(steps, stepIndex, taken) {
     const inside = steps[stepAt(steps, stepIndex)]?.in ?? [];
-    return { ...taken, ...Object.fromEntries(inside.map(({ decision, path }) => [decision, path])) };
+    return { ...Object.fromEntries(inside.map(({ decision, path }) => [decision, path])), ...taken };
+  }
+
+  // nextIndex moves the counter past the steps that the task skips, to the one that it runs next.
+  function nextIndex(steps, stepIndex, paths) {
+    let position = 0;
+    for (const [i, step] of steps.entries()) {
+      const end = position + (step.type === "agent" && step.check === true ? 2 : 1);
+      if (stepIndex < end && stepRoute(steps, i, paths) !== "skips") return Math.max(stepIndex, position);
+      position = end;
+    }
+    return Math.max(stepIndex, position);
   }
 
   // stepProgress lists the steps of a workflow for the task strip. An agent step
@@ -191,10 +203,11 @@
     const expanded = steps.reduce((total, step) => total + (step.type === "agent" && step.check === true ? 2 : 1), 0);
     // A finished task points one past its last step.
     if (stepIndex >= expanded && !(status === "succeeded" && stepIndex === expanded)) return [];
-    const stateAt = (position) => status === "succeeded" || position < stepIndex ? "done"
-      : position === stepIndex && ["failed", "interrupted"].includes(status) ? "failed"
-      : position === stepIndex && status !== "cancelled" ? "current" : "pending";
     const paths = knownPaths(steps, stepIndex, taken);
+    const current = nextIndex(steps, stepIndex, paths);
+    const stateAt = (position) => status === "succeeded" || position < current ? "done"
+      : position === current && ["failed", "interrupted"].includes(status) ? "failed"
+      : position === current && status !== "cancelled" ? "current" : "pending";
     let position = 0;
     return steps.flatMap((step, i) => {
       const check = step.type === "agent" && step.check === true;
@@ -220,7 +233,7 @@
   function stepPosition(steps, stepIndex, taken = {}) {
     const list = Array.isArray(steps) ? steps : [];
     const paths = knownPaths(list, stepIndex, taken);
-    const at = stepAt(list, stepIndex);
+    const at = stepAt(list, nextIndex(list, stepIndex, paths));
     const routes = list.map((step, i) => stepRoute(list, i, paths));
     const count = (some) => some.includes("open") ? null : some.filter((route) => route === "runs").length;
     return { n: at < 0 ? null : count(routes.slice(0, at + 1)), total: count(routes), past: list.length > 0 && at < 0 };

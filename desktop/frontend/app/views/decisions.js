@@ -100,6 +100,8 @@ function openQuestion(id) {
 function renderPathPanel(task) {
   const panel = $("path-panel");
   const waits = GoWorkerLogic.taskStatus(task) === "paused_decision_needed";
+  // An answer takes the question away, so the focus goes where opening a task leaves it.
+  if (!waits && panel.contains(document.activeElement)) $("task-back").focus({ preventScroll: true });
   panel.hidden = !waits;
   if (!waits) {
     panel.replaceChildren();
