@@ -16,8 +16,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// maxDepth bounds document nesting. The deepest valid manifest path is
-// about six levels deep.
+// maxDepth bounds document nesting. The deepest valid manifest path, a field of
+// the output of a step inside two decisions, is about 16 levels deep.
 const maxDepth = 32
 
 type format int

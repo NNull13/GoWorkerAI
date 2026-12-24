@@ -31,6 +31,7 @@ const (
 	StepAgent    = "agent"
 	StepCheck    = "check"
 	StepApproval = "approval"
+	StepDecision = "decision"
 )
 
 // Input types.
@@ -265,6 +266,12 @@ type Step struct {
 	// Rework sends an earlier agent step back for another round when this
 	// agent step's handoff field holds a value.
 	Rework *StepRework `json:"rework,omitempty" yaml:"rework,omitempty"`
+	// Paths are the ways out of a decision step, and Else the last one.
+	Paths []StepPath `json:"paths,omitempty" yaml:"paths,omitempty"`
+	Else  *StepElse  `json:"else,omitempty" yaml:"else,omitempty"`
+	// Unknown says what a decision does when a missing value leaves the choice
+	// open: wait for a person, the default, or take the path with that name.
+	Unknown string `json:"unknown,omitempty" yaml:"unknown,omitempty"`
 }
 
 // StepContext declares the source of a reading list and the evidence mode.
@@ -531,58 +538,66 @@ func (w Workflow) normalized() Workflow {
 			n.Inputs[name] = in
 		}
 	}
-	if len(w.Steps) > 0 {
-		n.Steps = make([]Step, len(w.Steps))
-		for i, s := range w.Steps {
-			s.From = cloneStrings(s.From)
-			s.Of = cloneStrings(s.Of)
-			if s.Context != nil {
-				ctx := *s.Context
-				ctx.Touches = slices.Clone(ctx.Touches)
-				if ctx.TouchesInput != nil {
-					ctx.TouchesInput = new(*ctx.TouchesInput)
-				}
-				if ctx.Evidence != nil {
-					ctx.Evidence = new(*ctx.Evidence)
-				}
-				s.Context = &ctx
+	n.Steps = normalizedSteps(w.Steps)
+	return n
+}
+
+// normalizedSteps returns a deep copy of the steps in their normal form.
+func normalizedSteps(steps []Step) []Step {
+	if len(steps) == 0 {
+		return nil
+	}
+	n := make([]Step, len(steps))
+	for i, s := range steps {
+		s.From = cloneStrings(s.From)
+		s.Of = cloneStrings(s.Of)
+		if s.Context != nil {
+			ctx := *s.Context
+			ctx.Touches = slices.Clone(ctx.Touches)
+			if ctx.TouchesInput != nil {
+				ctx.TouchesInput = new(*ctx.TouchesInput)
 			}
-			if s.Output != nil {
-				out := *s.Output
-				out.Fields = slices.Clone(out.Fields)
-				for j := range out.Fields {
-					out.Fields[j].Enum = cloneStrings(out.Fields[j].Enum)
-				}
-				s.Output = &out
+			if ctx.Evidence != nil {
+				ctx.Evidence = new(*ctx.Evidence)
 			}
-			if s.FreshSession != nil {
-				s.FreshSession = new(*s.FreshSession)
-			}
-			if s.AllowEmpty != nil {
-				s.AllowEmpty = new(*s.AllowEmpty)
-			}
-			if s.Check != nil {
-				s.Check = new(*s.Check)
-			}
-			if s.CrossProvider != nil {
-				s.CrossProvider = new(*s.CrossProvider)
-			}
-			if s.MaxFixAttempts != nil {
-				s.MaxFixAttempts = new(*s.MaxFixAttempts)
-			}
-			if s.MaxRevisions != nil {
-				s.MaxRevisions = new(*s.MaxRevisions)
-			}
-			if s.Wake != nil {
-				wake := s.Wake.normalized()
-				s.Wake = &wake
-			}
-			if s.Rework != nil {
-				rework := s.Rework.normalized()
-				s.Rework = &rework
-			}
-			n.Steps[i] = s
+			s.Context = &ctx
 		}
+		if s.Output != nil {
+			out := *s.Output
+			out.Fields = slices.Clone(out.Fields)
+			for j := range out.Fields {
+				out.Fields[j].Enum = cloneStrings(out.Fields[j].Enum)
+			}
+			s.Output = &out
+		}
+		if s.FreshSession != nil {
+			s.FreshSession = new(*s.FreshSession)
+		}
+		if s.AllowEmpty != nil {
+			s.AllowEmpty = new(*s.AllowEmpty)
+		}
+		if s.Check != nil {
+			s.Check = new(*s.Check)
+		}
+		if s.CrossProvider != nil {
+			s.CrossProvider = new(*s.CrossProvider)
+		}
+		if s.MaxFixAttempts != nil {
+			s.MaxFixAttempts = new(*s.MaxFixAttempts)
+		}
+		if s.MaxRevisions != nil {
+			s.MaxRevisions = new(*s.MaxRevisions)
+		}
+		if s.Wake != nil {
+			wake := s.Wake.normalized()
+			s.Wake = &wake
+		}
+		if s.Rework != nil {
+			rework := s.Rework.normalized()
+			s.Rework = &rework
+		}
+		s.normalizePaths()
+		n[i] = s
 	}
 	return n
 }

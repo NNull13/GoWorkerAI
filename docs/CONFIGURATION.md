@@ -399,6 +399,7 @@ Step types:
 | `agent` | `id`, exactly one of `profile` or `role`, optional `prompt` (at most 16 KiB), `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, `rework`, `fresh_session`, and `allow_empty` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
+| `decision` | `id`, `paths`, optional `else` and `unknown` | Chooses one of several paths with rules, without an agent. See [Decisions](#decisions). |
 
 `check: true` inserts a check step immediately after the agent step when the manifest is loaded. The inserted ID is the agent ID followed by `.check` and must be valid and unique in the workflow. Each approval's `of` list automatically includes the inserted check immediately after any reference to the agent step. The agent profile or every member of the agent role must have `edit` or `edit_and_run` access, every workflow project must configure `check.argv`, and the next declared step cannot be an explicit check. The default is `false`.
 
@@ -456,6 +457,77 @@ Scope classification requires a direct `go test` command with simple package sel
 Go skips packages whose code and test inputs did not change, so a check without `-count=1` repeats only the packages a repair touched or that failed. Add `-trimpath` to share those results between task workspaces, whose paths differ: `argv: [go, test, -race, -trimpath, ./...]`. In a new workspace, packages whose tests read repository files still run once, because Go compares modification times. Go tracks only what the test process itself reads inside its module. Keep `-count=1` for a project whose tests depend on something else, such as a network service, a database, another module, or files read only by a program they start.
 
 With `check.format: go_test`, a wrapper can supply parsed test diagnostics for a repair. Wrapper build flags, working directories, and other checks cannot be determined from Go test output, so the wrapper retains the configured retry policy with `scope_result: unknown`. Use this format for wrappers whose failing exit status represents Go test failures. A wrapper that continues after a Go test failure to run linters or other checks may produce diagnostics that describe only the Go tests. The result also stays `unknown` when `max_fix_attempts` is omitted or the retry budget is exhausted.
+
+### Decisions
+
+A `decision` step takes one of several paths by rules, without an agent and without tokens. The steps of a path are inside it. The paths join again below the decision.
+
+```yaml
+steps:
+  - id: classify
+    type: agent
+    profile: reader
+    output:
+      fields:
+        - {name: kind, type: string, required: true, max_bytes: 20, enum: [invoice, claim, other]}
+        - {name: amount, type: decimal}
+  - id: route
+    type: decision
+    unknown: wait
+    paths:
+      - name: big-invoice
+        label: Big invoice
+        match: all
+        rules:
+          - {field: classify.kind, is: equals, value: invoice}
+          - {field: classify.amount, is: greater_than, value: "1000"}
+        steps:
+          - {id: review-invoice, type: agent, profile: accountant}
+      - name: other
+        rules: [{field: classify.kind, is: equals, value: other}]
+        then: finish
+    else:
+      steps:
+        - {id: answer, type: agent, profile: writer}
+  - {id: ok, type: approval, of: [classify]}
+```
+
+- `paths` has 1 to 10 paths, read in order. The task takes the first one whose rules are met. `else` is the last path, for every other case. It always exists, also when you leave it out: then it has no steps.
+- A path has a `name`, unique in the decision, with the format of an ID; `else` and `wait` are reserved. `label` is optional text for people, at most 80 characters. `rules` has 1 to 10 rules, and `match` is `all` (default) or `any`. `steps` can be empty.
+- `then` is `continue` (default) or `finish`, which ends the task after the steps of the path.
+- A path can hold another decision, but no more levels than that. The limit of 64 steps counts those inside the paths.
+
+**Rules.** `field` names what to look at:
+
+| Field | Reads |
+| --- | --- |
+| `input.NAME` | An input of the task. |
+| `STEP.FIELD` | A field of the `output` of an earlier agent step that runs whenever the decision does. The field name cannot have a dot. |
+| `files` | The files that the task has changed so far, a renamed file with both of its names. One file that fits is enough. |
+
+`is` and `value` depend on what the field holds:
+
+| Field holds | `is` | `value` |
+| --- | --- | --- |
+| Text and files | `contains`, `equals`, `starts_with`, `ends_with`, and the same with `not_` before. Capitals do not matter. | 1 to 512 bytes on one line |
+| One of an `enum` of strings | `equals` | One of its values |
+| `integer` or `decimal` | `equals`, `greater_than`, `less_than`, compared exactly, never as a float | A number in quotes, without an exponent |
+| `boolean` | `equals` | `"true"` or `"false"` |
+
+**A missing value.** An optional input or field without a value is neither a yes nor a no, not even for a `not_` rule. With `match: all` one rule that is not met still says no, and with `any` one that is met says yes. Otherwise the decision cannot tell, and it does not try the later paths. `unknown` says what happens then: `wait` (default) pauses the task until a person chooses the path with `goworker choose TASK PATH`, and the name of a path, or `else`, takes that one. An automatic approval never answers for the person. An empty text is a value. An agent whose answer a decision reads is told to leave out an optional field when it is not sure.
+
+**Rounds.** A task takes a decision once. When a review or an approval sends the work back, the later rounds keep the path, so they run the same steps. If the rules would now give another path, the event of the decision says so. To take another path, start the task again.
+
+**What publication refuses.** A decision never takes a review away:
+
+- An agent step that can edit needs an approval after it on every path to the end of the task, whatever the approval policy. The error is `REVIEW_MISSING`.
+- A decision cannot leave only some paths with a check after an edit.
+- An approval inside a path cannot have a less strict `policy` than the workflow.
+- `revise` and `rework` name steps that always run before the step that names them, and `of` has at least one. An approval also shows the last step that ran before it.
+- `cross_provider` holds against every editor that can come before.
+- A workflow of a `task.submit` grant ends with an approval on every path.
+
+A `judge` that is on another path did not run, so the approval waits for a person. The rules, the paths, `then`, and `unknown` are part of the workflow authority, and labels are not. A task that took a decision cannot be repinned to a revision that changes it.
 
 ### Approval steps and revisions
 
@@ -557,7 +629,7 @@ Inputs are data. They are serialized as JSON values and never interpolated into 
 
 ### Typed handoffs
 
-An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on `check` and `approval` steps. Its fields and limit are part of the workflow authority.
+An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on other steps. Its fields and limit are part of the workflow authority.
 
 The step prompt ends with a generated line naming the fields. When the step succeeds, the daemon takes the last fenced block tagged `json` in the agent's final report, or the whole report if it is a JSON object. It must hold only declared fields that pass validation. The canonical JSON is stored as the step's `output` evidence. If the handoff is over the limit, the step fails with `handoff exceeds N bytes`. If it is invalid, the step fails with `handoff invalid: <first problem>`. A handoff is never truncated or repaired.
 
@@ -1009,7 +1081,8 @@ Task and approval IDs in examples are illustrative.
 | `UNKNOWN_STEP` | A step references a step ID that does not exist. |
 | `DUPLICATE_STEP` | Two steps in one workflow share an ID. |
 | `FORWARD_REF` | A step refers to itself or to a later step. |
-| `RAIL_CEILING` | A workflow's effective rails forbid a profile it uses, or `git.integrate.into` names a protected branch. |
+| `RAIL_CEILING` | A workflow's effective rails forbid a profile it uses, `git.integrate.into` names a protected branch, or an approval inside the path of a decision has a less strict policy than the workflow. |
+| `REVIEW_MISSING` | An agent step can change files, and a path of a [decision](#decisions) reaches the end of the task without an approval after it. |
 | `INPUT_INVALID` | An input is missing, has the wrong type, or exceeds `max_bytes`. |
 
 ### Daemon

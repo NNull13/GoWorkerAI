@@ -2,7 +2,9 @@ package eval
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
@@ -58,6 +60,30 @@ func TestScratchConfigRefusesWhatItCannotRead(t *testing.T) {
 		"step type": `{"workflows":{"w":{"steps":[{"type":1}]}}}`,
 	} {
 		if _, err := scratchConfig(json.RawMessage(raw), "eval-0", manifest.Project{}, "w", "p"); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestScratchConfigReachesTheStepsOfADecision(t *testing.T) {
+	t.Parallel()
+	const active = `{"projects":{},"workflows":{"w":{"projects":["real"],"steps":[{"id":"d","type":"decision","unknown":"p",
+		"paths":[{"name":"p","rules":[{"field":"files","is":"contains","value":"a"}],"steps":[{"id":"a","type":"agent","role":"Dev"},{"id":"e","type":"decision","paths":[],"else":{"steps":[{"id":"b","type":"agent","profile":"x"}]}}]},{"name":"q"}],
+		"else":{"steps":[{"id":"c","type":"agent","profile":"x"}],"then":"finish"}},{"id":"f","type":"decision","paths":[]}]}}}`
+	want := strings.NewReplacer(`"role":"Dev"`, `"profile":"solo"`, `"profile":"x"`, `"profile":"solo"`).Replace(active)
+	got, err := scratchConfig(json.RawMessage(active), "real", manifest.Project{}, "w", "solo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotConfig, wantConfig struct{ Workflows any }
+	if err := errors.Join(json.Unmarshal(got, &gotConfig), json.Unmarshal([]byte(want), &wantConfig)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotConfig, wantConfig) {
+		t.Errorf("workflows = %s\nwant %s", got, want)
+	}
+	for name, steps := range map[string]string{"paths": `{"type":"decision","paths":{}}`, "else": `{"type":"decision","else":[]}`, "steps": `{"type":"decision","else":{"steps":{}}}`} {
+		if _, err := scratchConfig(json.RawMessage(`{"workflows":{"w":{"steps":[`+steps+`]}}}`), "eval-0", manifest.Project{}, "w", "p"); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}

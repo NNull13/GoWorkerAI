@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A workflow can have a `decision` step: paths with rules, such as "the amount is more than 1000" or "a changed file starts with docs/", that GoWorkerAI checks itself, without an agent. The paths join again below, or finish the task. When a value is missing the task does not guess: it waits for you to choose the path, unless the workflow names one for that. Publication refuses a path that would let a change reach the end without its review. Write it in the [configuration](docs/CONFIGURATION.md#decisions); the window does not edit decisions yet.
 - Workflow inputs and the answers of a step can be of type `decimal`, an exact number with cents such as `1000.50`. The window offers it as **Number with decimals**, also takes `1000,50`, and refuses `1.000`, which could be a thousand or a one.
 - The forms of the window ask for less. **New task** shows what the workflow needs and folds the rest, the editor of a member hides the options that change nothing for it, and the fields that need an explanation have an "i" that opens it, with an example.
 - `board_id` is now called Reference in **New task**: choose one that an earlier task used, or write another.

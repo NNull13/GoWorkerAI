@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -127,6 +128,9 @@ func Prompt(instructions string, step Step, inputs json.RawMessage, evidence map
 	text := step.Prompt
 	if step.Output != nil {
 		text += "\n" + handoffInstruction(*step.Output, step.CompletionStatus)
+		if step.Unsure && slices.ContainsFunc(step.Output.Fields, func(f Input) bool { return !f.Required }) {
+			text += " If you are not sure of an optional field, leave it out; never guess."
+		}
 	}
 	readingList := ""
 	if step.Context != nil {

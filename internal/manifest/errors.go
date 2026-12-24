@@ -31,6 +31,7 @@ const (
 	CodeDuplicateStep      = "DUPLICATE_STEP"
 	CodeForwardRef         = "FORWARD_REF"
 	CodeRailCeiling        = "RAIL_CEILING"
+	CodeReviewMissing      = "REVIEW_MISSING"
 )
 
 // Error describes a single problem in a manifest or snapshot.

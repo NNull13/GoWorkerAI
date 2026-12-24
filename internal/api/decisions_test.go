@@ -1,14 +1,19 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 )
@@ -61,5 +66,77 @@ func TestTaskShowsTheDecisionItWaitsOn(t *testing.T) {
 		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.code) {
 			t.Errorf("POST %s = %d %s, want %d %s", tt.path, w.Code, w.Body, tt.status, tt.code)
 		}
+	}
+}
+
+func TestPersonChoosesThePathOfATask(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	h := hub.New(hub.Deps{Store: db, StateDir: t.TempDir(), Workspace: stubWorkspace{}, Specs: manifest.Adapters{{Name: agents.Fake}},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) { return fake.New(fake.Config{Message: "done"}), nil }})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	const config = `{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo"}},
+		"profiles":{"reader":{"adapter":"fake"}},
+		"workflows":{"demo":{"projects":["repo"],"inputs":{"amount":{"type":"decimal"}},"steps":[
+			{"id":"read","type":"agent","profile":"reader"},
+			{"id":"route","type":"decision","paths":[
+				{"name":"big","label":"Big invoice","rules":[{"field":"input.amount","is":"greater_than","value":"1000"}],"steps":[{"id":"check-twice","type":"agent","profile":"reader"}]},
+				{"name":"none","rules":[{"field":"input.amount","is":"equals","value":"0"}],"then":"finish"}
+			]},
+			{"id":"ok","type":"approval","of":["read"]}
+		]}}
+	}`
+	if _, err := h.Publish(ctx, []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err := h.Submit(ctx, storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(h, db, testOperatorToken)
+	waitFor := func(status client.TaskStatus) client.Task {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			current := getFeedJSON[client.Task](t, handler, "/tasks/"+task.ID)
+			if current.Status == status {
+				return current
+			}
+			if current.Status.Terminal() || time.Now().After(deadline) {
+				t.Fatalf("task = %+v, want %s", current, status)
+			}
+		}
+	}
+	waitFor(client.TaskPaused)
+	item := getFeedJSON[client.Inbox](t, handler, "/inbox").Items[0]
+	paths := []client.DecisionPath{{Name: "big", Label: "Big invoice"}, {Name: "none", Finish: true}, {Name: "else"}}
+	actions := []string{"goworker choose t_0001 big", "goworker choose t_0001 none", "goworker choose t_0001 else", "goworker cancel t_0001"}
+	if item.Question == nil || !slices.Equal(item.Question.Paths, paths) || !slices.Equal(item.NextActions, actions) {
+		t.Fatalf("inbox item = %+v", item)
+	}
+	if w := postJSON(handler, "/tasks/t_0001/path", `{"decision":"route","path":"small"}`, testOperatorToken); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INPUT_INVALID") || !strings.Contains(w.Body.String(), "big, none, else") {
+		t.Errorf("unknown path = %d %s", w.Code, w.Body)
+	}
+	if w := postJSON(handler, "/tasks/t_0001/path", `{"decision":"route","path":"big"}`, testOperatorToken); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"r`) {
+		t.Fatalf("choose = %d %s", w.Code, w.Body)
+	}
+	waiting := waitFor(client.TaskAwaitingApproval)
+	if waiting.Question != nil || len(waiting.Decisions) != 1 || waiting.Decisions[0].Path != "big" || waiting.Decisions[0].Label != "Big invoice" || waiting.Decisions[0].By != client.DecidedByPerson {
+		t.Errorf("decisions = %+v, question = %+v", waiting.Decisions, waiting.Question)
+	}
+	if w := postJSON(handler, "/tasks/t_0001/path", `{"decision":"route","path":"none"}`, testOperatorToken); w.Code != http.StatusConflict {
+		t.Errorf("second choice = %d %s", w.Code, w.Body)
 	}
 }

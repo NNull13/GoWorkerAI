@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
@@ -192,14 +193,23 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 			Enum:     cloneStrings(in.Enum),
 		})
 	}
-	implicitChecks := make(map[string]string)
-	for _, s := range w.Steps {
+	flat := w.flat("")
+	implicitChecks, read := make(map[string]string), make(map[string]bool)
+	for _, s := range flat {
+		for _, p := range s.Paths {
+			for _, rule := range p.Rules {
+				if id, _, ok := workflows.CutStepField(rule.Field); ok && !strings.HasPrefix(rule.Field, workflows.InputField) {
+					read[id] = true
+				}
+			}
+		}
 		if s.hasImplicitCheck() {
 			implicitChecks[s.ID] = s.ID + implicitCheckSuffix
 		}
 	}
-	for _, s := range w.Steps {
+	for _, s := range flat {
 		step := workflows.Step{
+			In:            s.in,
 			ID:            s.ID,
 			Kind:          workflows.StepKind(s.Type),
 			Profile:       s.Profile,
@@ -253,9 +263,13 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		if s.Rework != nil {
 			step.Rework = s.Rework.normalized().domain()
 		}
+		if s.Type == StepDecision {
+			step.Decision = s.decision()
+		}
+		step.Unsure = read[s.ID]
 		out.Steps = append(out.Steps, step)
 		if step.Check {
-			out.Steps = append(out.Steps, workflows.Step{ID: implicitChecks[s.ID], Kind: workflows.StepCheck})
+			out.Steps = append(out.Steps, workflows.Step{ID: implicitChecks[s.ID], Kind: workflows.StepCheck, In: s.in})
 		}
 	}
 	return out

@@ -376,25 +376,34 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 	}
 
 	stepsPath := joinPath(path, "steps")
+	flat := w.flat(path)
 	switch {
-	case len(w.Steps) == 0:
+	case len(flat) == 0:
 		errs.add(CodeRequired, stepsPath, "at least one step is required")
-	case len(w.Steps) > MaxSteps:
-		errs.add(CodeTooLarge, stepsPath, "%d steps declared, more than %d", len(w.Steps), MaxSteps)
+	case len(flat) > MaxSteps:
+		errs.add(CodeTooLarge, stepsPath, "%d steps declared, more than %d", len(flat), MaxSteps)
 	}
-	// first maps each step ID to the position where it is first declared.
-	first := make(map[string]int, len(w.Steps))
-	for i, s := range w.Steps {
+	order := waysOf(w.domain("", nil))
+	// first maps each step ID to the position where it is first declared. From
+	// here on the steps are in one list.
+	first := make(map[string]int, len(flat))
+	w.Steps = make([]Step, len(flat))
+	for i, s := range flat {
+		w.Steps[i] = s.Step
 		if _, ok := first[s.ID]; !ok && s.ID != "" {
 			first[s.ID] = i
 		}
 	}
-	for i, s := range w.Steps {
-		c.validateStep(errs, indexPath(stepsPath, i), w, i, s, first)
+	for i, s := range flat {
+		c.validateStep(errs, w, i, s, first, order)
+	}
+	if order.flow.Decides() {
+		c.validateWays(errs, flat, order)
 	}
 }
 
-func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
+func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, first map[string]int, order ways) {
+	path, s, nextIsCheck := at.path, at.Step, at.beforeCheck
 	idPath := joinPath(path, "id")
 	switch {
 	case s.ID == "":
@@ -417,7 +426,12 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		forbid(errs, path, "cross_provider", s.Type, s.CrossProvider != nil)
 	}
 
-	nextIsCheck := pos+1 < len(w.Steps) && w.Steps[pos+1].Type == StepCheck
+	if s.Type != StepDecision {
+		forbid(errs, path, "paths", s.Type, len(s.Paths) > 0)
+		forbid(errs, path, "else", s.Type, s.Else != nil)
+		forbid(errs, path, "unknown", s.Type, s.Unknown != "")
+	}
+
 	if s.MaxFixAttempts != nil {
 		fixPath := joinPath(path, "max_fix_attempts")
 		if *s.MaxFixAttempts < 1 || *s.MaxFixAttempts > 5 {
@@ -452,7 +466,7 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	}
 
 	if s.Revise != "" {
-		c.validateRevise(errs, joinPath(path, "revise"), w, pos, s, first)
+		c.validateRevise(errs, joinPath(path, "revise"), w, pos, s, first, order)
 	}
 	if s.Policy != "" {
 		policyPath := joinPath(path, "policy")
@@ -465,7 +479,7 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		}
 	}
 	if s.Judge != "" {
-		validateJudge(errs, joinPath(path, "judge"), w, pos, s, first)
+		validateJudge(errs, joinPath(path, "judge"), w, pos, s, first, order)
 	}
 
 	if s.Context != nil {
@@ -482,7 +496,7 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 	}
 
 	if s.Rework != nil {
-		c.validateRework(errs, joinPath(path, "rework"), w, pos, s, first)
+		c.validateRework(errs, joinPath(path, "rework"), w, pos, s, first, order)
 	}
 
 	if s.Output != nil {
@@ -521,10 +535,10 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 			errs.add(CodeUnknownProfile, profilePath, "unknown profile %q", s.Profile)
 		}
 		if s.CrossProvider != nil && *s.CrossProvider {
-			c.validateCrossProvider(errs, joinPath(path, "cross_provider"), w.Steps[:pos], s, candidates)
+			c.validateCrossProvider(errs, joinPath(path, "cross_provider"), w.Steps[:pos], s, candidates, order)
 		}
 		checkText(errs, joinPath(path, "prompt"), s.Prompt, MaxPromptBytes, false)
-		checkRefs(errs, joinPath(path, "from"), s.From, pos, first)
+		checkRefs(errs, joinPath(path, "from"), w, s.From, pos, first, order)
 		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
 	case StepCheck:
 		forbid(errs, path, "profile", s.Type, s.Profile != "")
@@ -540,12 +554,21 @@ func (c configDTO) validateStep(errs *Errors, path string, w Workflow, pos int, 
 		if len(s.Of) == 0 {
 			errs.add(CodeRequired, ofPath, "approval steps must name the steps they review")
 		}
-		checkRefs(errs, ofPath, s.Of, pos, first)
+		checkRefs(errs, ofPath, w, s.Of, pos, first, order)
+		if len(s.Of) > 0 && !slices.ContainsFunc(s.Of, func(id string) bool { return order.sure(id, s.ID) }) {
+			errs.add(CodeInvalidValue, ofPath, "name at least one step that always runs before this approval")
+		}
+	case StepDecision:
+		forbid(errs, path, "profile", s.Type, s.Profile != "")
+		forbid(errs, path, "prompt", s.Type, s.Prompt != "")
+		forbid(errs, path, "from", s.Type, len(s.From) > 0)
+		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
+		validateDecision(errs, w, at, first, order)
 	case "":
 		errs.add(CodeRequired, joinPath(path, "type"), "step type is required")
 	default:
-		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q or %q",
-			s.Type, StepAgent, StepCheck, StepApproval)
+		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q, %q or %q",
+			s.Type, StepAgent, StepCheck, StepApproval, StepDecision)
 	}
 }
 
@@ -557,7 +580,7 @@ func (c configDTO) validateCheckProjects(errs *Errors, path string, w Workflow) 
 	}
 }
 
-func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []Step, s Step, reviewers []stepCandidate) {
+func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []Step, s Step, reviewers []stepCandidate, order ways) {
 	if s.Role == "" {
 		errs.add(CodeInvalidValue, path, "cross_provider requires a role")
 		return
@@ -565,8 +588,10 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 	if len(reviewers) == 0 {
 		return // The unknown role is reported at the role field.
 	}
+	found := false
 	for i := len(earlier) - 1; i >= 0; i-- {
-		if earlier[i].Type != StepAgent {
+		// Paths can bring several editors here, up to one that always runs.
+		if earlier[i].Type != StepAgent || !order.can(earlier[i].ID, s.ID) {
 			continue
 		}
 		editors := c.stepCandidates(earlier[i])
@@ -589,15 +614,20 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 				errs.add(CodeInvalidValue, path, "no cross-provider reviewer for member %q", editor.member)
 			}
 		}
-		return
+		if order.sure(earlier[i].ID, s.ID) {
+			return
+		}
+		found = true
 	}
-	errs.add(CodeInvalidValue, path, "cross_provider requires an earlier edit-capable agent step")
+	if !found {
+		errs.add(CodeInvalidValue, path, "cross_provider requires an earlier edit-capable agent step")
+	}
 }
 
 // validateJudge checks that judge names an earlier agent step whose output
 // declares a string verdict, and that its optional needs_human and
 // risk_reasons fields have the types the gate reads.
-func validateJudge(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
+func validateJudge(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
 	if s.Type != StepApproval {
 		errs.add(CodeInvalidValue, path, "judge is only valid on an approval step")
 		return
@@ -612,6 +642,9 @@ func validateJudge(errs *Errors, path string, w Workflow, pos int, s Step, first
 		return
 	case w.Steps[i].Type != StepAgent || w.Steps[i].Output == nil:
 		errs.add(CodeInvalidValue, path, "judge must name an agent step with an output")
+		return
+	case !order.can(s.Judge, s.ID):
+		errs.add(CodeInvalidValue, path, "step %q never runs in a task that reaches this step", s.Judge)
 		return
 	}
 	want := map[string]string{workflows.FieldVerdict: InputString, workflows.FieldNeedsHuman: InputBoolean, workflows.FieldRiskReasons: InputString}
@@ -632,7 +665,7 @@ func validateJudge(errs *Errors, path string, w Workflow, pos int, s Step, first
 }
 
 // validateRevise checks that revise names an earlier agent step that may edit.
-func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int) {
+func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
 	if s.Type != StepApproval {
 		errs.add(CodeInvalidValue, path, "revise is only valid on an approval step")
 		return
@@ -645,6 +678,8 @@ func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int
 		errs.add(CodeForwardRef, path, "step %q is not declared before this step", s.Revise)
 	case w.Steps[i].Type != StepAgent:
 		errs.add(CodeInvalidValue, path, "revise must name an agent step")
+	case !order.sure(s.Revise, s.ID):
+		errs.add(CodeInvalidValue, path, "step %q does not always run before this step", s.Revise)
 	default:
 		c.validateEditAccess(errs, path, w.Steps[i])
 	}
@@ -718,8 +753,9 @@ func (o Output) validate(errs *Errors, path string) {
 	}
 }
 
-// checkRefs verifies that refs name distinct steps declared before pos.
-func checkRefs(errs *Errors, path string, refs []string, pos int, first map[string]int) {
+// checkRefs verifies that refs name distinct steps declared before pos that a
+// task can run before it.
+func checkRefs(errs *Errors, path string, w Workflow, refs []string, pos int, first map[string]int, order ways) {
 	seen := make(map[string]bool, len(refs))
 	for i, ref := range refs {
 		at, known := first[ref]
@@ -730,6 +766,10 @@ func checkRefs(errs *Errors, path string, refs []string, pos int, first map[stri
 			errs.add(CodeUnknownStep, indexPath(path, i), "unknown step %q", ref)
 		case at >= pos:
 			errs.add(CodeForwardRef, indexPath(path, i), "step %q is not declared before this step", ref)
+		case w.Steps[at].Type == StepDecision:
+			errs.add(CodeInvalidValue, indexPath(path, i), "step %q is a decision, which has no answer or evidence", ref)
+		case !order.can(ref, w.Steps[pos].ID):
+			errs.add(CodeInvalidValue, indexPath(path, i), "step %q never runs in a task that reaches this step", ref)
 		}
 		seen[ref] = true
 	}

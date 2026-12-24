@@ -183,6 +183,9 @@ type Step struct {
 	// Output, if set, makes the step return a validated handoff that later
 	// steps listing it in From receive as typed data.
 	Output *Output
+	// Unsure makes the prompt ask the agent to leave out an optional field of
+	// Output when it is not sure of it, because a decision reads the answer.
+	Unsure bool
 	// Of lists earlier steps whose evidence an approval step reviews.
 	Of []string
 	// MaxFixAttempts limits retries after the next check fails. Zero disables retries.

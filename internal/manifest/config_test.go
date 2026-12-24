@@ -933,7 +933,7 @@ func TestAllowEmptyIsAgentOnly(t *testing.T) {
 	var bad Step
 	bad.Type, bad.AllowEmpty = StepApproval, new(true)
 	var errs Errors
-	configDTO{}.validateStep(&errs, "step", Workflow{}, 0, bad, map[string]int{"": 0})
+	configDTO{}.validateStep(&errs, Workflow{}, 0, flatStep{Step: bad, path: "step"}, map[string]int{"": 0}, ways{})
 	found := false
 	for _, e := range errs {
 		found = found || e.Path == "step.allow_empty"

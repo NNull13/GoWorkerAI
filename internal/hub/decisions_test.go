@@ -23,8 +23,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
-// decisionConfig holds what the flows of these tests run with. No manifest can
-// write a decision, so the tests put their steps in the catalog.
+// decisionConfig holds what the flows of these tests run with. The tests put
+// their steps in the catalog, also those that no manifest can publish.
 const decisionConfig = `{
 	"apiVersion":"goworker/v1","max_slots":2,
 	"projects":{"repo":{"root":"/repo","check":{"argv":["fake-check"]}}},
@@ -888,5 +888,43 @@ func TestDecisionsTellThePathsAndTheQuestion(t *testing.T) {
 	report, err := h.Report(ctx, task.ID)
 	if err != nil || len(report.Decisions) != 1 || report.Decisions[0].Path != "big" || len(report.Decisions[0].Readings) != 2 {
 		t.Errorf("decisions of the report = %+v, %v", report.Decisions, err)
+	}
+}
+
+func TestPublishedDecision(t *testing.T) {
+	// From a manifest to the end of the task, with a missing value on the way.
+	const config = `{
+		"apiVersion":"goworker/v1",
+		"projects":{"repo":{"root":"/repo","check":{"argv":["fake-check"]}}},
+		"profiles":{"dev":{"adapter":"fake","access":"edit"},"reader":{"adapter":"fake"}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[
+			{"id":"classify","type":"agent","profile":"reader","output":{"fields":[{"name":"amount","type":"decimal"}]}},
+			{"id":"route","type":"decision","paths":[
+				{"name":"big","rules":[{"field":"classify.amount","is":"greater_than","value":"1000"}],"steps":[{"id":"draft","type":"agent","profile":"dev","check":true}]}
+			],"else":{"steps":[{"id":"answer","type":"agent","profile":"dev","check":true}]}},
+			{"id":"ok","type":"approval","of":["classify"]}
+		]}}
+	}`
+	h := newDecisions(t, &decisionAgents{answers: map[string][]string{"classify": {"```json\n{}\n```"}}})
+	h.Hub.catalogs.parse = nil
+	h.start()
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	task := h.submit()
+	if paused := h.wait(task.ID, tasks.Paused); paused.Reason != tasks.PauseDecisionNeeded {
+		t.Fatalf("paused task = %+v", paused)
+	}
+	if _, err := h.ChoosePath(t.Context(), task.ID, "route", "big"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait(task.ID, tasks.AwaitingApproval)
+	h.decide(tasks.Approve, "")
+	h.wait(task.ID, tasks.Succeeded)
+	if got := h.steps(); !slices.Equal(got, []string{"classify", "draft", "draft.check"}) {
+		t.Errorf("steps = %v", got)
+	}
+	if got := h.skipped(task.ID); !slices.Equal(got, []string{"answer", "answer.check"}) {
+		t.Errorf("skipped steps = %v", got)
 	}
 }

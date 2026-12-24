@@ -448,12 +448,16 @@ func (c configDTO) validateRailsCeilings(errs *Errors) {
 					}
 				}
 			}
-			for i, s := range w.Steps {
+			for _, s := range w.flat(wpath) {
+				spath := s.path
+				if s.Type == StepApproval && s.in != (workflows.Branch{}) && s.Policy != "" &&
+					workflows.StricterPolicy(r.Approval.Policy, s.Policy) != s.Policy {
+					errs.add(CodeRailCeiling, joinPath(spath, "policy"), "on project %q, policy %q inside a path is looser than %q, the one of the workflow", project, s.Policy, r.Approval.Policy)
+				}
 				if s.Type != StepAgent {
 					continue
 				}
-				spath := indexPath(joinPath(wpath, "steps"), i)
-				for _, candidate := range c.stepCandidates(s) {
+				for _, candidate := range c.stepCandidates(s.Step) {
 					profile, ok := c.Profiles[candidate.profile]
 					if !ok {
 						continue

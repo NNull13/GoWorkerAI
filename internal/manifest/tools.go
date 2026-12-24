@@ -219,14 +219,14 @@ func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
 			errs.add(CodeInvalidValue, wp, "unknown workflow %q", id)
 			continue
 		}
-		if len(w.Steps) == 0 || w.Steps[len(w.Steps)-1].Type != StepApproval {
+		if !w.endsReviewed() {
 			errs.add(CodeInvalidValue, wp, "workflow %q must end with an approval step", id)
 		}
-		for _, s := range w.Steps {
+		for _, s := range w.flat("") {
 			if s.Type != StepAgent {
 				continue
 			}
-			candidates := c.stepCandidates(s)
+			candidates := c.stepCandidates(s.Step)
 			if i := slices.IndexFunc(candidates, func(candidate stepCandidate) bool {
 				return slices.Contains(c.Profiles[candidate.profile].Tools, workflows.TaskSubmitTool)
 			}); i >= 0 {

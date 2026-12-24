@@ -209,3 +209,21 @@ func TestPromptChangedFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestPromptAsksNotToGuessWhatADecisionReads(t *testing.T) {
+	const ask = "never guess"
+	step := Step{Kind: StepAgent, Prompt: "Classify.", Unsure: true, Output: &Output{Fields: []Input{{Name: "kind", Type: InputBoolean, Required: true}, {Name: "amount", Type: InputDecimal}}}}
+	if got := Prompt("", step, []byte("{}"), nil, ""); !strings.Contains(got, ask) {
+		t.Errorf("prompt = %q", got)
+	}
+	for name, edit := range map[string]func(*Step){
+		"no decision reads it": func(s *Step) { s.Unsure = false },
+		"every field required": func(s *Step) { s.Output = &Output{Fields: s.Output.Fields[:1]} },
+	} {
+		other := step
+		edit(&other)
+		if got := Prompt("", other, []byte("{}"), nil, ""); strings.Contains(got, ask) {
+			t.Errorf("%s: prompt = %q", name, got)
+		}
+	}
+}

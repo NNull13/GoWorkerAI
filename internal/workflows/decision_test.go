@@ -103,8 +103,8 @@ func randomBlock(r *rand.Rand, depth int, next *int) block {
 	return b
 }
 
-// TestWorkflowRoutesMatchTheTree checks Route, Covers, RunsBefore and CanPrecede
-// on random trees against every way through each tree.
+// TestWorkflowRoutesMatchTheTree checks Route, Covers, Reachable, RunsBefore and
+// CanPrecede on random trees against every way through each tree.
 func TestWorkflowRoutesMatchTheTree(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewPCG(7, 11))
@@ -164,6 +164,9 @@ func TestWorkflowRoutesMatchTheTree(t *testing.T) {
 			t.Fatalf("%+v\ncover of the workflow = %+v, want %+v", tree, whole, wantWhole)
 		}
 		for i := range w.Steps {
+			if got := w.Reachable(i); got != reached(i) {
+				t.Fatalf("%+v\nreachable %s = %t", tree, w.Steps[i].ID, got)
+			}
 			if !reached(i) {
 				continue // Behind a decision whose paths all finish the task.
 			}

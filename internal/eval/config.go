@@ -68,6 +68,11 @@ func withProfile(raw json.RawMessage, profile string) (json.RawMessage, error) {
 		if err := json.Unmarshal(step["type"], &kind); err != nil {
 			return nil, fmt.Errorf("decode step type: %w", err)
 		}
+		if kind == manifest.StepDecision {
+			if err := pathsWithProfile(step, profile); err != nil {
+				return nil, err
+			}
+		}
 		if kind != manifest.StepAgent {
 			continue
 		}
@@ -76,4 +81,40 @@ func withProfile(raw json.RawMessage, profile string) (json.RawMessage, error) {
 		delete(step, "cross_provider")
 	}
 	return json.Marshal(steps)
+}
+
+// pathsWithProfile applies withProfile to the steps inside a decision step.
+func pathsWithProfile(step map[string]json.RawMessage, profile string) error {
+	var paths []map[string]json.RawMessage
+	if raw, ok := step["paths"]; ok {
+		if err := json.Unmarshal(raw, &paths); err != nil {
+			return fmt.Errorf("decode decision paths: %w", err)
+		}
+	}
+	var last map[string]json.RawMessage
+	if raw, ok := step["else"]; ok {
+		if err := json.Unmarshal(raw, &last); err != nil {
+			return fmt.Errorf("decode decision paths: %w", err)
+		}
+	}
+	for _, path := range append(paths, last) {
+		if path["steps"] == nil {
+			continue
+		}
+		steps, err := withProfile(path["steps"], profile)
+		if err != nil {
+			return err
+		}
+		path["steps"] = steps
+	}
+	var err error
+	if paths != nil {
+		if step["paths"], err = json.Marshal(paths); err != nil {
+			return err
+		}
+	}
+	if last != nil {
+		step["else"], err = json.Marshal(last)
+	}
+	return err
 }

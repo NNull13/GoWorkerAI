@@ -310,6 +310,20 @@ func (w Workflow) CanPrecede(earlier, later int) bool {
 	return true
 }
 
+// Reachable reports whether some task runs the step at position i. None does
+// when every path of a decision before it finishes the task.
+func (w Workflow) Reachable(i int) bool {
+	return !slices.ContainsFunc(w.Steps[:i], func(s Step) bool {
+		if s.Decision == nil || !w.within(i, s.In) {
+			return false
+		}
+		return !slices.ContainsFunc(s.Decision.Paths, func(p Path) bool {
+			branch := Branch{s.ID, p.Name}
+			return w.within(i, branch) || w.passes(branch)
+		})
+	})
+}
+
 // Cover says on which ways from a point to the end of the task a kind of step
 // still comes.
 type Cover struct{ Every, Some bool }
