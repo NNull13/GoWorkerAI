@@ -673,6 +673,7 @@
               <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>
               <button type="button" data-source="github" data-i18n="triggers.source.github">GitHub issue</button>
               <button type="button" data-source="mail" data-i18n="triggers.source.mail">Mail</button>
+              <button type="button" data-source="workflow" data-i18n="triggers.source.workflow">Another workflow</button>
             </div>
             <div class="submit-fields" data-for="schedule">
               <label class="form-field"><span data-i18n="triggers.field.repeat">Repeat</span>
@@ -729,6 +730,20 @@
                 <input id="trigger-from" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.from_placeholder" required>
                 <small class="field-hint" data-i18n="triggers.field.from_hint">Addresses separated by commas. Mail from anyone else is ignored, and so is mail whose sender the mail server could not verify.</small>
               </div>
+            </div>
+            <div class="submit-fields" data-for="workflow">
+              <div class="form-field">
+                <label for="trigger-after"><span data-i18n="triggers.field.after">When this workflow ends</span></label>
+                <select id="trigger-after" required></select>
+                <small class="field-hint" data-i18n="triggers.field.after_hint">Each task of that workflow starts one of this one when it ends in the same project. If its work goes into a branch by itself, this one waits until it is there. Two workflows cannot start each other.</small>
+              </div>
+              <label class="form-field"><span data-i18n="triggers.field.outcome">If it</span>
+                <select id="trigger-outcome">
+                  <option value="succeeded" data-i18n="triggers.outcome.succeeded">Ends well</option>
+                  <option value="failed" data-i18n="triggers.outcome.failed">Fails or you reject it</option>
+                  <option value="any" data-i18n="triggers.outcome.any">Ends in any way</option>
+                </select>
+              </label>
             </div>
             <div id="trigger-mail-server" class="submit-fields">
               <div class="form-field">

@@ -19,6 +19,8 @@ type triggerDTO struct {
 	Repository string                  `json:"repository,omitempty" yaml:"repository,omitempty"`
 	Label      string                  `json:"label,omitempty" yaml:"label,omitempty"`
 	Branch     string                  `json:"branch,omitempty" yaml:"branch,omitempty"`
+	After      string                  `json:"after,omitempty" yaml:"after,omitempty"`
+	Outcome    string                  `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 	Mail       *triggers.MailConfig    `json:"mail,omitempty" yaml:"mail,omitempty"`
 	Cron       string                  `json:"cron,omitempty" yaml:"cron,omitempty"`
 	Timezone   string                  `json:"timezone,omitempty" yaml:"timezone,omitempty"`
@@ -43,6 +45,9 @@ func (t triggerDTO) normalized() triggerDTO {
 		if t.CatchUp == "" {
 			t.CatchUp = triggers.Skip
 		}
+	}
+	if t.Source == triggers.WorkflowSource && t.Outcome == "" {
+		t.Outcome = triggers.OutcomeSucceeded
 	}
 	t.Target.Inputs = maps.Clone(t.Target.Inputs)
 	t.Sample = maps.Clone(t.Sample)
@@ -84,16 +89,40 @@ func (c configDTO) validateTriggers(errs *Errors) {
 			errs.add(CodeInvalidValue, path+".target", "target workflow must be allowed on the trigger project")
 			continue
 		}
-		if _, err := t.compile(target); err != nil {
+		after := c.Workflows[t.After]
+		if _, err := t.compile(target, after.domain(t.After, nil)); err != nil {
 			errs.add(CodeInvalidValue, path, "%v", err)
+			continue
+		}
+		if t.Source == triggers.WorkflowSource && c.leadsTo(t.Project, t.Target.Workflow, t.After) {
+			errs.add(CodeInvalidValue, path+".after", "workflow %q would start itself without end through its triggers", t.After)
 		}
 	}
 }
 
-func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
+// leadsTo reports whether the end of a workflow starts another one, directly or
+// through more triggers.
+func (c configDTO) leadsTo(project, from, to string) bool {
+	reached := map[string]bool{from: true}
+	for next := []string{from}; len(next) > 0; next = next[1:] {
+		if next[0] == to {
+			return true
+		}
+		for _, t := range c.Triggers {
+			if t.Source == triggers.WorkflowSource && t.Project == project && t.After == next[0] && !reached[t.Target.Workflow] {
+				reached[t.Target.Workflow] = true
+				next = append(next, t.Target.Workflow)
+			}
+		}
+	}
+	return false
+}
+
+// compile checks a trigger that starts w. A workflow trigger waits for after.
+func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, error) {
 	result := workflows.Trigger{
 		Source: t.Source, Project: t.Project, Workflow: t.Target.Workflow,
-		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp, Repository: t.Repository, Label: t.Label, Branch: t.Branch,
+		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp, Repository: t.Repository, Label: t.Label, Branch: t.Branch, After: t.After, Outcome: t.Outcome,
 		Conditions: t.Conditions, Inputs: maps.Clone(t.Target.Inputs), Limits: t.Limits,
 	}
 	if t.Limits.MaxPerHour < 0 || t.Limits.MaxPerDay < 0 || t.Limits.MaxOpen < 0 {
@@ -101,6 +130,9 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 	}
 	if t.Branch != "" && t.Source != triggers.GitSource {
 		return result, errors.New("branch is only supported for git triggers")
+	}
+	if (t.After != "" || t.Outcome != "") && t.Source != triggers.WorkflowSource {
+		return result, errors.New("after and outcome are only supported for workflow triggers")
 	}
 	if (t.Mail != nil) != (t.Source == triggers.MailSource) {
 		return result, errors.New("mail triggers, and only they, take a mail section")
@@ -159,6 +191,18 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 		}
 		result.Mail, result.MailConfig = source, *t.Mail
 		sample = source.Fields()
+	case triggers.WorkflowSource:
+		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
+			return result, errors.New("workflow triggers take only after and outcome")
+		}
+		if !after.AllowsProject(t.Project) {
+			return result, errors.New("after must name a workflow that is allowed on the trigger project")
+		}
+		if t.Outcome != triggers.OutcomeSucceeded && t.Outcome != triggers.OutcomeFailed && t.Outcome != triggers.OutcomeAny {
+			return result, errors.New("outcome must be succeeded, failed, or any")
+		}
+		result.Finished = triggers.NewFinished(t.Project, t.After, t.Outcome, sampleInputs(after))
+		sample = result.Finished.Fields()
 	case triggers.FireSource:
 		if t.Repository != "" || t.Label != "" {
 			return result, errors.New("repository and label are only supported for github triggers")
@@ -178,7 +222,7 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 			return result, fmt.Errorf("sample: %w", err)
 		}
 	default:
-		return result, errors.New("source must be schedule, git, github, mail, or fire")
+		return result, errors.New("source must be schedule, git, github, mail, workflow, or fire")
 	}
 	fields := make(map[string]triggers.Field, len(w.Inputs))
 	for _, in := range w.Inputs {
@@ -202,4 +246,24 @@ func (t triggerDTO) compile(w workflows.Workflow) (workflows.Trigger, error) {
 		return result, err
 	}
 	return result, nil
+}
+
+// sampleInputs returns a value that each input of a workflow accepts.
+func sampleInputs(w workflows.Workflow) map[string]any {
+	sample := make(map[string]any, len(w.Inputs))
+	for _, in := range w.Inputs {
+		switch {
+		case len(in.Enum) > 0:
+			sample[in.Name] = in.Enum[0]
+		case in.Type == workflows.InputInteger:
+			sample[in.Name] = 1
+		case in.Type == workflows.InputDecimal:
+			sample[in.Name] = "1.5"
+		case in.Type == workflows.InputBoolean:
+			sample[in.Name] = true
+		default:
+			sample[in.Name] = "Example"
+		}
+	}
+	return sample
 }

@@ -54,7 +54,7 @@ func (h *Hub) TryTrigger(ctx context.Context, id string, definition json.RawMess
 	if !ok {
 		return nil, storage.ErrNotFound
 	}
-	items, err := h.trialItems(ctx, cat, trigger, password)
+	items, err := h.trialItems(ctx, cat, id, trigger, password)
 	if err != nil {
 		return nil, &Error{Kind: InputInvalid, Err: err}
 	}
@@ -109,8 +109,8 @@ type recentCommitReader interface {
 	RecentCommits(ctx context.Context, project, branch string, count int, files bool) ([]triggers.Commit, error)
 }
 
-func (h *Hub) trialItems(ctx context.Context, cat workflows.Catalog, t workflows.Trigger, password string) ([]triggers.Item, error) {
-	switch source := h.triggerSource(cat, t).(type) {
+func (h *Hub) trialItems(ctx context.Context, cat workflows.Catalog, id string, t workflows.Trigger, password string) ([]triggers.Item, error) {
+	switch source := h.triggerSource(cat, id, t).(type) {
 	case *triggers.Git:
 		git, ok := h.ws.(recentCommitReader)
 		if !ok {
@@ -128,6 +128,8 @@ func (h *Hub) trialItems(ctx context.Context, cat workflows.Catalog, t workflows
 			source = source.WithPassword(password)
 		}
 		return source.Recent(ctx)
+	case *triggers.Finished:
+		return (&finishedLog{h, id, t}).recent(ctx)
 	}
 	if t.Schedule == nil {
 		return nil, errors.New("a trigger that starts by request has nothing to look at")

@@ -1,7 +1,7 @@
 "use strict";
 
 // The form that chooses when a workflow starts by itself: on a schedule, with
-// new commits, with a labelled GitHub issue, or with a mail.
+// new commits, with a labelled GitHub issue, with a mail, or when another one ends.
 
 // What each source can fill in, as the daemon names it in templates.
 const triggerValues = {
@@ -9,10 +9,14 @@ const triggerValues = {
   git: ["title", "message", "author", "commit", "previous"],
   github: ["title", "body", "author", "number", "url"],
   mail: ["subject", "body", "from", "date"],
+  workflow: ["title", "result", "reason", "task", "branch", "commit"],
 };
 
 // What the conditions of each source can look at, and how. A schedule has nothing to look at.
-const ruleFields = { schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"], mail: ["subject", "body", "from"] };
+const ruleFields = {
+  schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"], mail: ["subject", "body", "from"],
+  workflow: ["result", "title", "status"],
+};
 const ruleTests = ["contains", "not_contains", "equals", "not_equals", "starts_with", "not_starts_with", "ends_with", "not_ends_with"];
 const maxRules = 10;
 
@@ -45,6 +49,8 @@ function openTriggerDialog(workflow, id, opener) {
   const projects = definition.projects ?? [];
   $("trigger-project").replaceChildren(...projects.map((name) => option(name)));
   $("trigger-project").value = trigger?.project ?? projects[0] ?? "";
+  renderTriggerAfter(trigger?.after);
+  $("trigger-outcome").value = trigger?.outcome ?? "succeeded";
   $("trigger-advanced").open = false;
   $("trigger-remove").hidden = !id;
   disarmTriggerRemoval();
@@ -53,6 +59,15 @@ function openTriggerDialog(workflow, id, opener) {
   setTriggerSource(triggerForm.source);
   $("trigger-dialog").showModal();
   $("trigger-sources").querySelector('[aria-pressed="true"]').focus();
+}
+
+// renderTriggerAfter offers the other workflows of the chosen project.
+function renderTriggerAfter(chosen = $("trigger-after").value) {
+  const names = Object.entries(currentConfig.workflows)
+    .filter(([name, { projects }]) => name !== triggerForm.workflow && (projects ?? []).includes($("trigger-project").value))
+    .map(([name]) => name).sort();
+  $("trigger-after").replaceChildren(...names.map((name) => option(name)));
+  $("trigger-after").value = names.includes(chosen) ? chosen : names[0] ?? "";
 }
 
 // renderTriggerInputs asks for what the workflow needs in each task. Only what it
@@ -205,6 +220,7 @@ function readTriggerForm() {
     timezone: value("timezone"), catchUp: value("catch-up"),
     branch: value("branch"), repository: value("repository"), label: value("label"),
     address: value("address"), from: value("from"), server: value("server"), verifier: value("verifier"), folder: value("folder"),
+    after: value("after"), outcome: value("outcome"),
     match: triggerForm.match, rules: ruleFields[triggerForm.source].length ? triggerForm.rules : [],
     maxOpen: value("max-open"), maxPerDay: value("max-day"),
     inputs: Object.fromEntries(triggerForm.fields.map(({ name, control }) => [name, control.value])),
@@ -314,6 +330,7 @@ function triggerErrorText(error) {
   const { code, message = "" } = error.payload ?? {};
   if (code === "INPUT_INVALID" && message) return triggerErrorWords(message);
   if (code !== "CONFIG_INVALID" || !message) return errorText(error);
+  if (/would start itself without end/.test(message)) return t("triggers.error.circle");
   return /\bcron\b/.test(message) ? t("triggers.error.cron") : message;
 }
 
@@ -327,6 +344,7 @@ function initTriggerForm() {
   }
   $("trigger-add-rule").addEventListener("click", addTriggerRule);
   $("trigger-repeat").addEventListener("change", syncTriggerRepeat);
+  $("trigger-project").addEventListener("change", () => renderTriggerAfter());
   for (const name of ["address", "server", "verifier"]) $(`trigger-${name}`).addEventListener("input", syncTriggerMail);
   $("trigger-form").addEventListener("submit", submitTriggerForm);
   $("trigger-try").addEventListener("click", tryTrigger);

@@ -49,7 +49,7 @@ func (h *Hub) StartTrigger(ctx context.Context, id, itemKey string) (tasks.Task,
 			return task, task.ID != "", err
 		}
 	}
-	item, err := h.itemToStart(ctx, cat, trigger, itemKey)
+	item, err := h.itemToStart(ctx, cat, id, trigger, itemKey)
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
@@ -79,7 +79,7 @@ func (h *Hub) StartTrigger(ctx context.Context, id, itemKey string) (tasks.Task,
 }
 
 // itemToStart reads the item from the source of the trigger.
-func (h *Hub) itemToStart(ctx context.Context, cat workflows.Catalog, t workflows.Trigger, key string) (triggers.Item, error) {
+func (h *Hub) itemToStart(ctx context.Context, cat workflows.Catalog, id string, t workflows.Trigger, key string) (triggers.Item, error) {
 	switch {
 	case t.Source == triggers.FireSource:
 		return triggers.Item{}, errors.New("this trigger starts with data: use goworker triggers fire")
@@ -90,7 +90,7 @@ func (h *Hub) itemToStart(ctx context.Context, cat workflows.Catalog, t workflow
 	case key == "":
 		return triggers.Item{}, errors.New("choose an item: goworker triggers try lists them")
 	}
-	items, err := h.trialItems(ctx, cat, t, "")
+	items, err := h.trialItems(ctx, cat, id, t, "")
 	if err != nil {
 		return triggers.Item{}, err
 	}

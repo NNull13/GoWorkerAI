@@ -52,3 +52,15 @@ type TriggerEvent struct {
 	Detail string
 	Facts  []string
 }
+
+// FinishedFilter chooses the tasks that a trigger waits for.
+type FinishedFilter struct {
+	Workflow, Project string
+	Statuses          []tasks.Status
+}
+
+// FinishedTask is a task that ended and when.
+type FinishedTask struct {
+	Task tasks.Task
+	At   time.Time
+}

@@ -140,7 +140,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		cat.Triggers = make(map[string]workflows.Trigger, len(c.Triggers))
 		for _, id := range sortedKeys(c.Triggers) {
 			t := c.Triggers[id].normalized()
-			trigger, err := t.compile(cat.Workflows[t.Target.Workflow])
+			trigger, err := t.compile(cat.Workflows[t.Target.Workflow], cat.Workflows[t.After])
 			if err != nil {
 				return workflows.Catalog{}, fmt.Errorf("trigger %s: %w", id, err)
 			}

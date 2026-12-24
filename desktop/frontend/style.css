@@ -712,7 +712,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #trigger-add-rule { justify-self: start; }
 .form-field:has(> #trigger-from) { grid-column: 1 / -1; }
 @media (max-width: 480px) {
-  #trigger-sources button { padding-inline: 8px; }
+  #trigger-sources button { min-width: min-content; padding-inline: 6px; }
   .trigger-rule { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .trigger-rule > input { grid-area: 2 / 1 / auto / span 2; }
   .trigger-rule > button { grid-area: 1 / 3; }

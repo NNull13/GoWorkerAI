@@ -42,6 +42,7 @@ const weekdayName = (day) => dateFormatter({ weekday: "long", timeZone: "UTC" })
 function triggerText(id, source, config) {
   if (source === "git") return t("triggers.when.git", { branch: config?.branch ?? id });
   if (source === "github") return t("triggers.when.github", { label: config?.label ?? id, repository: config?.repository ?? "GitHub" });
+  if (source === "workflow") return t(`triggers.when.workflow.${config?.outcome ?? "succeeded"}`, { workflow: config?.after ?? id });
   if (source === "mail") return t("triggers.when.mail", { address: config?.mail?.address ?? id });
   if (source !== "schedule" || !config) return t(source === "fire" ? "triggers.when.fire" : "triggers.when.schedule", { id });
   const choice = GoWorkerLogic.readCron(config.cron);
@@ -62,7 +63,7 @@ function triggerStateText(trigger) {
   // A source that could not be read and answers again is ready.
   const recovered = last?.kind === "trigger_error" && /^source polling failed/.test(last.data?.reason ?? "");
   if (last?.at && !recovered && has(`triggers.event.${last.kind}`)) {
-    const skips = { conditions: "autonomy.skip.conditions", sender_not_verified: "autonomy.skip.sender_not_verified" };
+    const skips = { conditions: "autonomy.skip.conditions", sender_not_verified: "autonomy.skip.sender_not_verified", own_chain: "autonomy.skip.own_chain" };
     const skip = last.kind === "trigger_skipped" ? skips[last.data?.reason] : null;
     return t("triggers.state.last", { event: t(skip ?? `triggers.event.${last.kind}`), time: formatDate(last.at) });
   }

@@ -400,11 +400,17 @@ func (h *Hub) pollTrigger(ctx context.Context, revision string, cat workflows.Ca
 			state.Cursor = minute
 		}
 	}
-	if state.NextPollAt != nil && now.Before(*state.NextPollAt) {
+	early := state.NextPollAt != nil && now.Before(*state.NextPollAt)
+	if early && (trigger.Finished == nil || state.Pending != "" || state.Failures > 0) {
 		return nil
 	}
 	state.LastPolledAt = &now
-	reading := h.readTrigger(ctx, cat, trigger, state, now)
+	reading := h.readTrigger(ctx, cat, id, state, now)
+	if early && reading.err == nil && reading.poll.Item.Key == "" {
+		// The store is at hand, so a task that ends starts the next one at once.
+		// The state is still written once a minute.
+		return nil
+	}
 
 	h.policy.Lock()
 	defer h.policy.Unlock()
@@ -426,8 +432,8 @@ func (h *Hub) pollTrigger(ctx context.Context, revision string, cat workflows.Ca
 }
 
 // readTrigger reads the pending item of a trigger, or else its next one.
-func (h *Hub) readTrigger(ctx context.Context, cat workflows.Catalog, t workflows.Trigger, state storage.TriggerState, now time.Time) (r triggerReading) {
-	if t.Schedule == nil {
+func (h *Hub) readTrigger(ctx context.Context, cat workflows.Catalog, id string, state storage.TriggerState, now time.Time) (r triggerReading) {
+	if t := cat.Triggers[id]; t.Schedule == nil && t.Finished == nil {
 		select {
 		case h.sourceReads <- struct{}{}:
 			defer func() { <-h.sourceReads }()
@@ -435,7 +441,7 @@ func (h *Hub) readTrigger(ctx context.Context, cat workflows.Catalog, t workflow
 			return triggerReading{err: ctx.Err()}
 		}
 	}
-	source := h.triggerSource(cat, t)
+	source := h.triggerSource(cat, id, cat.Triggers[id])
 	if state.Pending != "" {
 		r.poll.Item, r.err = source.Resolve(ctx, state.Pending, state.Cursor)
 		return r
@@ -524,7 +530,10 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 
 // triggerSource returns what polls t, reading GitHub through the hub's
 // configured reader when one is set.
-func (h *Hub) triggerSource(cat workflows.Catalog, t workflows.Trigger) triggers.Source {
+func (h *Hub) triggerSource(cat workflows.Catalog, id string, t workflows.Trigger) triggers.Source {
+	if t.Finished != nil {
+		return t.Finished.WithLog(&finishedLog{h, id, t})
+	}
 	if t.Git != nil {
 		return t.Git.WithLog(h.commitLog(cat.Projects[t.Project].Root, t.Branch, t.Git.ReadsFiles()))
 	}

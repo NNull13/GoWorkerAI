@@ -300,7 +300,7 @@
 
   // newTriggerID names a trigger after its workflow and what starts it.
   function newTriggerID(taken, workflow, source) {
-    const suffix = { schedule: "schedule", git: "commits", github: "issues", mail: "mail" }[source] ?? source;
+    const suffix = { schedule: "schedule", git: "commits", github: "issues", mail: "mail", workflow: "after" }[source] ?? source;
     const base = `${workflow.slice(0, 48)}-${suffix}`;
     for (let n = 1; ; n++) {
       const id = n === 1 ? base : `${base}-${n}`;
@@ -332,6 +332,7 @@
       git: () => ({ branch: form.branch.trim() }),
       github: () => ({ repository: form.repository.trim(), label: form.label.trim() }),
       mail: () => ({ mail: mailSection(form) }),
+      workflow: () => ({ after: form.after, outcome: form.outcome }),
     }[form.source]();
     const inputs = Object.fromEntries(Object.entries(form.inputs).filter(([, text]) => text.trim()));
     const rules = (form.rules ?? []).map(({ field, is, value }) => ({ field, is, value: value.trim() })).filter(({ value }) => value);
@@ -1990,6 +1991,7 @@
     "schedule changed": "autonomy.skip.schedule_changed",
     conditions: "autonomy.skip.conditions",
     sender_not_verified: "autonomy.skip.sender_not_verified",
+    own_chain: "autonomy.skip.own_chain",
   };
 
   // triggerHistory lists what a trigger did, newest first. Equal errors in a row, as those of

@@ -357,6 +357,14 @@ type Store interface {
 	// TriggeredDeliveries returns which of commits are deliveries of tasks that
 	// a trigger started, directly or through their parents.
 	TriggeredDeliveries(ctx context.Context, commits []string) ([]string, error)
+	// NextFinished returns the first task that ended after cursor and fits the
+	// filter, or an empty one and the cursor up to which there is none.
+	NextFinished(ctx context.Context, filter FinishedFilter, cursor string) (task FinishedTask, end string, err error)
+	// RecentFinished returns the last tasks that ended and fit the filter, newest first.
+	RecentFinished(ctx context.Context, filter FinishedFilter, count int) ([]FinishedTask, error)
+	// LedTo reports whether a trigger led to a task: it started the task, one
+	// of its parents, or a task whose end started one of those.
+	LedTo(ctx context.Context, trigger, taskID string) (bool, error)
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	SaveTrigger(ctx context.Context, state *TriggerState, events ...TriggerEvent) error
 	Claim(ctx context.Context, retiring ...string) (tasks.Task, error)

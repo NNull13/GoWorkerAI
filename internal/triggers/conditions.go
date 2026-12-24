@@ -31,6 +31,8 @@ var conditionFields = map[string][]string{
 	GitSource:    {"title", "message", "author", filesField},
 	GitHubSource: {"title", "body", "author"},
 	MailSource:   {"subject", "body", "from"},
+
+	WorkflowSource: {"title", "result", "status"},
 }
 
 // Validate checks the rules against the fields of a source.

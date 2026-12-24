@@ -2089,6 +2089,10 @@ assert.deepEqual(logic.buildTrigger({...form, match: "any", rules: [{field: "tit
   {match: "any", rules: [{field: "title", is: "contains", value: "release"}]}, "an empty condition is left out");
 assert.equal("conditions" in logic.buildTrigger(form), false);
 
+const chained = logic.buildTrigger({...form, source: "workflow", after: "build", outcome: "failed"}, undefined);
+assert.equal(chained.after + " " + chained.outcome + " " + chained.branch, "build failed undefined");
+assert.equal(logic.newTriggerID({}, "fix", "workflow"), "fix-after");
+
 const config = {projects: {app: {}}, triggers: {old: {source: "fire"}}};
 const added = logic.withTrigger(config, "new", {source: "git"});
 assert.deepEqual(Object.keys(added.triggers), ["old", "new"]);

@@ -809,6 +809,12 @@ func TestExplainQueryPlansUseADRIndexes(t *testing.T) {
 			args:  []any{int64(1), "step_completed"},
 		},
 		{
+			name:  "NextFinished",
+			query: "SELECT t.id " + taskFrom + " " + nextFinished,
+			index: "SEARCH e USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)",
+			args:  []any{int64(1), int64(9), "demo", "repo", `["succeeded"]`},
+		},
+		{
 			name:  "UsageSince",
 			query: "SELECT u.task_id, a.attempt_no, u.profile, u.provider FROM step_usage u JOIN attempts a ON a.id = u.attempt_id WHERE u.started_at >= ? GROUP BY u.task_id, a.attempt_no, u.profile, u.provider",
 			index: "step_usage_started",

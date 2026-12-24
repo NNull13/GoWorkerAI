@@ -52,6 +52,11 @@ func syncTriggers(ctx context.Context, tx *sql.Tx, definitions map[string]string
 		if sourceKey == "fire" {
 			start = ""
 		}
+		if seq, waits, err := finishedStart(ctx, tx, sourceKey); err != nil {
+			return err
+		} else if waits {
+			start = seq
+		}
 		old, found := existing[id]
 		switch {
 		case !found:
