@@ -3,6 +3,8 @@ package workflows
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -101,6 +103,38 @@ const (
 	ReadingNo      = "no"
 	ReadingUnknown = "unknown"
 )
+
+// Try rules on values that a person writes, by the name of their field: a text, a
+// number, true or false, or a list of texts. Null is a missing value, like a
+// field that is not there. It fails on a field that no rule reads.
+func (d Decision) Try(values map[string]json.RawMessage) (Ruling, error) {
+	read := map[string]any{}
+	for _, field := range slices.Sorted(maps.Keys(values)) {
+		if !d.Reads(field) {
+			return Ruling{}, fmt.Errorf("no rule reads the field %q", field)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(values[field]))
+		decoder.UseNumber()
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			return Ruling{}, fmt.Errorf("field %q: %w", field, err)
+		}
+		if list, ok := value.([]any); ok {
+			texts := make([]string, len(list))
+			for i, item := range list {
+				if texts[i], ok = item.(string); !ok {
+					return Ruling{}, fmt.Errorf("field %q: a list holds only texts", field)
+				}
+			}
+			value = texts
+		}
+		if _, ok := value.(map[string]any); ok {
+			return Ruling{}, fmt.Errorf("field %q: an object is no value", field)
+		}
+		read[field] = value
+	}
+	return d.Rule(read), nil
+}
 
 // Rule reads the paths in order and takes the first one that is met. It never
 // guesses: at a path that a missing value leaves open it stops, without trying

@@ -1,6 +1,8 @@
 package manifest
 
 import (
+	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -189,15 +191,63 @@ func validateDecision(errs *Errors, w Workflow, at flatStep, first map[string]in
 	if at.depth >= workflows.MaxDecisionDepth {
 		errs.add(CodeTooLarge, at.path, "decisions are nested deeper than %d levels", workflows.MaxDecisionDepth)
 	}
-	pathsPath := joinPath(at.path, "paths")
+	validatePaths(errs, at.path, at.Step)
+	for i, p := range at.Paths {
+		rulesPath := joinPath(indexPath(joinPath(at.path, "paths"), i), "rules")
+		for j, rule := range p.Rules {
+			validateRule(errs, indexPath(rulesPath, j), w, at.ID, rule, first, order)
+		}
+	}
+}
+
+// ParseDecision reads a decision step on its own, as someone edits it. It checks
+// all but what depends on the rest of the workflow, such as whether the steps
+// that the rules read exist.
+func ParseDecision(data []byte) (workflows.Decision, error) {
+	tree, problem := decodeJSON(data, "")
+	if problem != nil {
+		return workflows.Decision{}, Errors{problem}
+	}
+	var errs Errors
+	checkShape(tree, reflect.TypeFor[Step](), "", &errs)
+	if len(errs) > 0 {
+		return workflows.Decision{}, errs
+	}
+	var s Step
+	if err := json.Unmarshal(data, &s); err != nil {
+		return workflows.Decision{}, newErrors(CodeInvalidType, "", "%v", err)
+	}
+	s = normalizedSteps([]Step{s})[0]
+	if s.Type != StepDecision {
+		errs.add(CodeInvalidValue, "type", "step type is %q, want %q", s.Type, StepDecision)
+	}
+	validatePaths(&errs, "", s)
+	for i, p := range s.Paths {
+		for j, rule := range p.Rules {
+			// Without the workflow nobody knows what the field holds.
+			kinds := []rules.Kind{rules.Text, rules.Number, rules.YesNo}
+			if !slices.ContainsFunc(kinds, func(kind rules.Kind) bool { return rule.ValidateFor(kind) == nil }) {
+				errs.add(CodeInvalidValue, indexPath(joinPath(indexPath("paths", i), "rules"), j), "field %q: nothing can be compared with this value", rule.Field)
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return workflows.Decision{}, errs
+	}
+	return *s.decision(), nil
+}
+
+// validatePaths checks the names, limits and words of a normalized decision.
+func validatePaths(errs *Errors, at string, s Step) {
+	pathsPath := joinPath(at, "paths")
 	switch {
-	case len(at.Paths) == 0:
+	case len(s.Paths) == 0:
 		errs.add(CodeRequired, pathsPath, "a decision needs at least one path")
-	case len(at.Paths) > workflows.MaxPaths:
-		errs.add(CodeTooLarge, pathsPath, "%d paths declared, more than %d", len(at.Paths), workflows.MaxPaths)
+	case len(s.Paths) > workflows.MaxPaths:
+		errs.add(CodeTooLarge, pathsPath, "%d paths declared, more than %d", len(s.Paths), workflows.MaxPaths)
 	}
 	names := map[string]bool{workflows.ElsePath: true}
-	for i, p := range at.Paths {
+	for i, p := range s.Paths {
 		path := indexPath(pathsPath, i)
 		namePath := joinPath(path, "name")
 		switch {
@@ -222,15 +272,12 @@ func validateDecision(errs *Errors, w Workflow, at flatStep, first map[string]in
 		case len(p.Rules) > rules.MaxRules:
 			errs.add(CodeTooLarge, rulesPath, "%d rules declared, more than %d", len(p.Rules), rules.MaxRules)
 		}
-		for j, rule := range p.Rules {
-			validateRule(errs, indexPath(rulesPath, j), w, at.ID, rule, first, order)
-		}
 	}
-	if at.Else != nil {
-		validatePathEnd(errs, joinPath(at.path, "else"), at.Else.Label, at.Else.Then)
+	if s.Else != nil {
+		validatePathEnd(errs, joinPath(at, "else"), s.Else.Label, s.Else.Then)
 	}
-	if at.Unknown != "" && !names[at.Unknown] {
-		errs.add(CodeInvalidValue, joinPath(at.path, "unknown"), "unknown path %q, want %q or a path of the decision", at.Unknown, unknownWait)
+	if s.Unknown != "" && !names[s.Unknown] {
+		errs.add(CodeInvalidValue, joinPath(at, "unknown"), "unknown path %q, want %q or a path of the decision", s.Unknown, unknownWait)
 	}
 }
 

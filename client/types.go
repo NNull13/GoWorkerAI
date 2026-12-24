@@ -190,6 +190,19 @@ type ChoosePathRequest struct {
 	Path     string `json:"path"`
 }
 
+// TryDecisionRequest asks which path a decision step gives for some values.
+type TryDecisionRequest struct {
+	// Decision is the step as the configuration writes it in JSON. The steps
+	// inside its paths can be left out.
+	Decision json.RawMessage `json:"decision"`
+	// Values holds a text, a number, a boolean, or a list of texts for each
+	// field that the rules read. A field that is null or not there is missing.
+	Values map[string]json.RawMessage `json:"values,omitempty"`
+}
+
+// MaxTryDecisionBytes bounds the request body of [Client.TryDecision].
+const MaxTryDecisionBytes = 128 << 10
+
 // MaxChoosePathBytes bounds the request body of [Client.ChoosePath].
 const MaxChoosePathBytes = 4 << 10
 

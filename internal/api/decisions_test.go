@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -138,5 +139,41 @@ func TestPersonChoosesThePathOfATask(t *testing.T) {
 	}
 	if w := postJSON(handler, "/tasks/t_0001/path", `{"decision":"route","path":"none"}`, testOperatorToken); w.Code != http.StatusConflict {
 		t.Errorf("second choice = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestTryDecision(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	const step = `{"id":"route","type":"decision","paths":[{"name":"big","label":"Big invoice","rules":[{"field":"input.amount","is":"greater_than","value":"1000"}]}]%s}`
+	try := func(more, values string) *httptest.ResponseRecorder {
+		return postJSON(handler, "/decisions/try", `{"decision":`+strings.Replace(step, "%s", more, 1)+`,"values":`+values+`}`, testOperatorToken)
+	}
+	for _, tt := range []struct{ more, values, path, label, by string }{
+		{"", `{"input.amount":1000.01}`, "big", "Big invoice", client.DecidedByRules},
+		{"", `{"input.amount":1000}`, "else", "", client.DecidedByRules},
+		{"", `{"input.amount":null}`, "", "", ""},
+		{`,"unknown":"big"`, `{}`, "big", "Big invoice", client.DecidedByUnknown},
+	} {
+		got := decodeFeedJSON[client.TaskDecision](t, try(tt.more, tt.values))
+		if got.Path != tt.path || got.Label != tt.label || got.By != tt.by || len(got.Readings) != 1 {
+			t.Errorf("%s with %s = %+v, want %q by %q", tt.values, tt.more, got, tt.path, tt.by)
+		}
+	}
+	if w := try("", `{"amount":1}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INPUT_INVALID") {
+		t.Errorf("unknown field = %d %s", w.Code, w.Body)
+	}
+	if w := try(`,"unknown":"small"`, `{}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "CONFIG_INVALID") {
+		t.Errorf("wrong decision = %d %s", w.Code, w.Body)
+	}
+	if w := postJSON(handler, "/decisions/try", `{"values":{"input.amount":"`+strings.Repeat("x", client.MaxTryDecisionBytes)+`"}}`, testOperatorToken); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "too large") {
+		t.Errorf("body over the limit = %d %.200s", w.Code, w.Body)
+	}
+	if list, err := db.List(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("tasks = %+v, %v, want none", list, err)
 	}
 }

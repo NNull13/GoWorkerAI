@@ -69,4 +69,4 @@ Whoever holds `operator.token` reads every task and decides as you. An agent tha
 - The SSH server must allow socket forwarding. In OpenSSH this is `AllowStreamLocalForwarding`, which is on by default.
 - The first-run card of the window looks for the project on your machine. Publish the first configuration from the other machine, as above.
 - **Copy checkout command** names a path on the other machine.
-- `goworker doctor`, `goworker init`, `goworker config validate`, `goworker service` and `goworker eval` look at the machine where you run them.
+- `goworker doctor`, `goworker init`, `goworker config validate`, `goworker config try`, `goworker service` and `goworker eval` look at the machine where you run them.

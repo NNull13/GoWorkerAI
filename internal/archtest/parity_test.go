@@ -17,6 +17,7 @@ import (
 var parityRoutes = map[string][]string{
 	"GET /config":                        {"GetConfig"},
 	"POST /config":                       {"PublishConfig"},
+	"POST /decisions/try":                {"TryDecision"},
 	"GET /events":                        {"Events"},
 	"GET /hub":                           {"Hub"},
 	"GET /inbox":                         {"Inbox"},
@@ -70,11 +71,13 @@ var paritySurfaces = map[string]string{
 // contract freezes.
 var parityGaps = map[string]map[string]string{
 	"cli": {
-		"GET /providers": "goworker doctor probes the provider CLIs itself, without a daemon.",
+		"GET /providers":      "goworker doctor probes the provider CLIs itself, without a daemon.",
+		"POST /decisions/try": "goworker config try reads a decision from a file, without a daemon.",
 	},
 	"mcp": {
 		"GET /config":                        "Not offered yet: an external coordinator cannot read the active configuration.",
 		"POST /config":                       humanOnly,
+		"POST /decisions/try":                "An external coordinator cannot edit a workflow, so it has no decision to try.",
 		"GET /events":                        "task_wait and task_status return what a coordinator follows; the raw feed is for the CLI and the window.",
 		"GET /tasks/{id}/diff":               "Not offered yet: a coordinator reviews the delivered branch, and a diff of up to 4 MiB does not fit its context.",
 		"POST /tasks/{id}/cancel":            "Not offered yet: operatorHumanOnly keeps cancel from external coordinators, but the API lets a scoped token cancel what it submitted.",
@@ -99,6 +102,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"POST /decisions/try":        "Not offered yet: the window does not edit decisions.",
 		"POST /tasks/{id}/path":      "Not offered yet: the window does not show the decisions of a task.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",

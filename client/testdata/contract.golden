@@ -42,6 +42,7 @@ const MaxReportExcerptBytes = 2 << 10
 const MaxResponseBytes = 8 << 20
 const MaxSubmitTaskBytes = 128 << 10
 const MaxTriggerPasswordBytes = 4 << 10
+const MaxTryDecisionBytes = 128 << 10
 const OperatorTokenFileEnv = "GOWORKER_OPERATOR_TOKEN_FILE"
 const PauseBudget = "budget"
 const PauseConfigChanged = "config_changed"
@@ -529,6 +530,9 @@ type TriggerList struct
 type TriggerList.Triggers []Trigger json:"triggers"
 type TriggerPasswordRequest struct
 type TriggerPasswordRequest.Password string json:"password"
+type TryDecisionRequest struct
+type TryDecisionRequest.Decision json.RawMessage json:"decision"
+type TryDecisionRequest.Values map[string]json.RawMessage json:"values,omitempty"
 type UsageAttempt struct
 type UsageAttempt.Attempt int json:"attempt"
 type UsageAttempt.CostMicroUSD *int64 json:"cost_micro_usd"

@@ -75,6 +75,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 			respond(w, wireRevision(value), err)
 		}},
 		{"POST /config", person, s.handlePublish},
+		{"POST /decisions/try", operate, handleTryDecision}, // reads and changes nothing
 		{"GET /events", operate, s.handleEvents},
 		{"GET /hub", operate, s.handleHub},
 		{"GET /inbox", operate, s.handleInbox},
@@ -189,6 +190,15 @@ func (s *server) handleChoosePath(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.hub.ChoosePath(r.Context(), r.PathValue("id"), req.Decision, req.Path)
 	respond(w, wireTask(value), err)
+}
+
+func handleTryDecision(w http.ResponseWriter, r *http.Request) {
+	var req client.TryDecisionRequest
+	if !decode(w, r, &req, client.MaxTryDecisionBytes) {
+		return
+	}
+	value, err := hub.TryDecision(req.Decision, req.Values)
+	respond(w, value, err)
 }
 
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {

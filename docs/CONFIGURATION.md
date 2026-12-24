@@ -516,6 +516,8 @@ steps:
 
 **A missing value.** An optional input or field without a value is neither a yes nor a no, not even for a `not_` rule. With `match: all` one rule that is not met still says no, and with `any` one that is met says yes. Otherwise the decision cannot tell, and it does not try the later paths. `unknown` says what happens then: `wait` (default) pauses the task until a person chooses the path with `goworker choose TASK PATH`, and the name of a path, or `else`, takes that one. An automatic approval never answers for the person. An empty text is a value. An agent whose answer a decision reads is told to leave out an optional field when it is not sure.
 
+**Trying it.** `goworker config try FILE WORKFLOW DECISION --values '{"classify.kind": "invoice", "classify.amount": 1850}'` prints the path that a decision gives for some values, the rules it read, and what was missing. It needs no daemon and no agent. A field that you leave out is a missing value.
+
 **Rounds.** A task takes a decision once. When a review or an approval sends the work back, the later rounds keep the path, so they run the same steps. If the rules would now give another path, the event of the decision says so. To take another path, start the task again.
 
 **What publication refuses.** A decision never takes a review away:

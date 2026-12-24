@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -280,6 +281,37 @@ func (h *Hub) Decisions(ctx context.Context, task tasks.Task) ([]client.TaskDeci
 		}
 	}
 	return taken, &question, nil
+}
+
+// TryDecision returns the path that a decision step gives for the values, with
+// the evaluator that tasks use. It reads and stores nothing.
+func TryDecision(step json.RawMessage, values map[string]json.RawMessage) (client.TaskDecision, error) {
+	decision, err := manifest.ParseDecision(step)
+	if err != nil {
+		return client.TaskDecision{}, &Error{Kind: ConfigInvalid, Err: err}
+	}
+	ruling, err := decision.Try(values)
+	if err != nil {
+		return client.TaskDecision{}, &Error{Kind: InputInvalid, Err: err}
+	}
+	record := decisionRecord{By: byRules, Ruling: ruling}
+	switch {
+	case ruling.Path == "":
+		record.By = ""
+	case len(ruling.Missing) > 0:
+		record.By = byUnknown
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return client.TaskDecision{}, err
+	}
+	tried, err := wireDecision(data)
+	if err != nil {
+		return client.TaskDecision{}, err
+	}
+	path, _ := decision.Path(ruling.Path)
+	tried.Label = path.Label
+	return tried, nil
 }
 
 // wireDecision reads the record of a decision, which has the names of the wire

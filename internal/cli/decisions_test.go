@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 )
 
 func TestChoosePath(t *testing.T) {
@@ -69,5 +73,42 @@ func TestReportSaysWhyAPathWasTaken(t *testing.T) {
 `
 	if out.String() != want {
 		t.Errorf("decisions =\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+func TestConfigTry(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "goworker.json")
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":` + strconv.Quote(root) + `}},"profiles":{"p":{"adapter":"fake"}},"workflows":{"w":{"projects":["repo"],
+		"inputs":{"amount":{"type":"decimal"}},"steps":[{"id":"route","type":"decision","paths":[{"name":"big","rules":[{"field":"input.amount","is":"greater_than","value":"1000"}],"steps":[{"id":"a","type":"agent","profile":"p"}]}]}]}}}`
+	if err := os.WriteFile(file, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{Adapters: manifest.Adapters{{Name: "fake"}}}
+	try := func(args ...string) (string, error) {
+		var err error
+		out := captureStdout(t, func() {
+			err = Run(t.Context(), deps, nil, append([]string{"config", "try", file}, args...), "")
+		})
+		return out, err
+	}
+	for values, want := range map[string]string{
+		`{"input.amount":1000.01}`: `{"path":"big","readings":[`,
+		`{"input.amount":1000}`:    `{"path":"else","readings":[`,
+		`{}`:                       `{"missing":["input.amount"],"readings":[`,
+	} {
+		if out, err := try("w", "route", "--values", values); err != nil || !strings.HasPrefix(out, want) {
+			t.Errorf("%s = %q, %v, want %q", values, out, err, want)
+		}
+	}
+	for _, args := range [][]string{{"w"}, {"w", "route", "extra"}, {"w", "route", "--values", "1000"}} {
+		if _, err := try(args...); ExitStatus(err) != 2 {
+			t.Errorf("%v = %v, want a usage error", args, err)
+		}
+	}
+	for _, args := range [][]string{{"x", "route"}, {"w", "a"}, {"w", "route", "--values", `{"amount":1}`}} {
+		if _, err := try(args...); err == nil || ExitStatus(err) == 2 {
+			t.Errorf("%v = %v, want what is wrong", args, err)
+		}
 	}
 }

@@ -190,6 +190,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. Takes `{note}`. See [Handle](#handle). Body limit 4 KiB. | `operate` |
 | `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required |
 | `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | `operate` |
+| `POST /decisions/try` | The path that a decision step gives for some values, with `{decision, values?}`. It runs no agent and stores nothing. Body limit 128 KiB. See [Decisions](#decisions). | `operate` |
 | `POST /tasks/{id}/path` | Choose the path of a task paused with `decision_needed`, with `{decision, path}`, and queue it again. Body limit 4 KiB. See [Decisions](#decisions). | Required |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. See [Recovery](#recovery). | `operate` |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. See [Recovery](#recovery). | Required |
@@ -288,6 +289,8 @@ Cancel also works on a held task.
 A task paused with `decision_needed` also has a `question`: `step`, `missing`, `readings`, and `paths`, the ones to choose from. Each path has `name`, `label`, and `finish` when the task ends after its steps. The question is in its inbox item too.
 
 `POST /tasks/{id}/path` takes `{decision, path}`, with the `step` of the question and the `name` of a path. It answers with the task, now `ready` at the step after the decision. The task goes on once its project has a free reservation. A person must choose: a scoped token gets `403`. It fails with `INPUT_INVALID` when the decision has no such path, and with `409 CONFLICT` when the task does not wait on that decision, for example because someone else already chose.
+
+`POST /decisions/try` rules on values without a task, with the same evaluator. `decision` is the step as the [configuration](CONFIGURATION.md#decisions) writes it, in JSON; the steps inside its paths can be left out. `values` holds a text, a number, a boolean, or a list of texts for each field that the rules read. A field that is `null` or not there is missing. The answer has `path`, `label`, `by`, `missing`, and `readings`. Without a `path`, a person would have to choose. A decision with errors returns `CONFIG_INVALID`, and a field that no rule reads returns `INPUT_INVALID`.
 
 ### Handle
 

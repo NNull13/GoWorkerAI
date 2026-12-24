@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // choosePath answers the decision that a paused task waits on.
@@ -26,6 +29,44 @@ func choosePath(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	return printJSON(task)
+}
+
+// tryDecision prints the path that a decision of the catalog gives for some
+// values, with the evaluator that tasks use.
+func tryDecision(catalog workflows.Catalog, args []string) error {
+	if len(args) < 2 {
+		return usage(Usage("config"))
+	}
+	flags := flag.NewFlagSet("config try", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	given := flags.String("values", "{}", "the values of the fields that the rules read, as a JSON object")
+	if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
+		return usage(Usage("config"))
+	}
+	flow, ok := catalog.Workflows[args[0]]
+	if !ok {
+		return fmt.Errorf("the configuration has no workflow %q", args[0])
+	}
+	step, _, ok := flow.Step(args[1])
+	if !ok || step.Decision == nil {
+		return fmt.Errorf("workflow %q has no decision %q", args[0], args[1])
+	}
+	data := []byte(*given)
+	if *given == "-" {
+		var err error
+		if data, err = readInput("-"); err != nil {
+			return err
+		}
+	}
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(data, &values); err != nil {
+		return usage("--values must be a JSON object, such as {\"input.amount\": 1000.5}")
+	}
+	ruling, err := step.Decision.Try(values)
+	if err != nil {
+		return err
+	}
+	return printJSON(ruling)
 }
 
 // printQuestion prints what is missing for a decision and the paths to choose

@@ -123,7 +123,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 		}
 		return printJSON(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)})
 	}
-	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate") {
+	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate" && args[0] != "try") {
 		return usage(Usage("config"))
 	}
 	payload, err := manifest.LoadSnapshot(args[1], adapters)
@@ -133,6 +133,9 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	catalog, err := manifest.Parse(payload, adapters)
 	if err != nil {
 		return invalidFileError{err}
+	}
+	if args[0] == "try" {
+		return tryDecision(catalog, args[2:])
 	}
 	warnings := manifest.Warnings(catalog)
 	if args[0] == "validate" {

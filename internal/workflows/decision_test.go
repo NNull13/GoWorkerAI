@@ -427,3 +427,72 @@ func TestContinues(t *testing.T) {
 		}
 	}
 }
+
+// TestTryGivesThePathOfARealRun compares values that a person writes with the
+// same ones from the inputs and the handoff of a task.
+func TestTryGivesThePathOfARealRun(t *testing.T) {
+	t.Parallel()
+	decision := Decision{Paths: []Path{
+		{Name: "big", Rules: rules.Set{Rules: []rules.Rule{{Field: "a.kind", Is: "equals", Value: "invoice"}, {Field: "input.amount", Is: "greater_than", Value: "1000"}}}},
+		{Name: "urgent", Rules: rules.Set{Match: rules.MatchAny, Rules: []rules.Rule{{Field: "a.urgent", Is: "equals", Value: "true"}, {Field: FilesField, Is: "starts_with", Value: "docs/"}}}},
+		{Name: ElsePath},
+	}}
+	texts := func(values ...string) []json.RawMessage {
+		out := []json.RawMessage{nil}
+		for _, value := range values {
+			out = append(out, json.RawMessage(value))
+		}
+		return out
+	}
+	paths := map[string]int{}
+	for _, kind := range texts(`"invoice"`, `"other"`, `""`) {
+		for _, amount := range texts("1000", "1000.01", "null") {
+			for _, urgent := range texts("true", "false") {
+				for _, files := range texts(`[]`, `["docs/a.md","b.go"]`) {
+					fields, inputs, tried := map[string]json.RawMessage{}, map[string]json.RawMessage{}, map[string]json.RawMessage{}
+					set := func(target map[string]json.RawMessage, name, field string, value json.RawMessage) {
+						if value != nil {
+							target[name], tried[field] = value, value
+						}
+					}
+					set(fields, "kind", "a.kind", kind)
+					set(fields, "urgent", "a.urgent", urgent)
+					set(inputs, "amount", "input.amount", amount)
+					var changed []string
+					if files != nil {
+						tried[FilesField] = files
+						if err := json.Unmarshal(files, &changed); err != nil {
+							t.Fatal(err)
+						}
+					}
+					handoff, _ := json.Marshal(fields)
+					task, _ := json.Marshal(inputs)
+					run := decision.Rule(decision.Values(task, map[string]StepEvidence{"a": {Output: string(handoff), Handoff: true}}, changed))
+					got, err := decision.Try(tried)
+					if err != nil || !reflect.DeepEqual(got, run) {
+						t.Fatalf("try %v = %+v, %v, want %+v", tried, got, err, run)
+					}
+					paths[got.Path]++
+				}
+			}
+		}
+	}
+	if len(paths) != 4 {
+		t.Errorf("paths = %v, want each of them and a wait for a person", paths)
+	}
+}
+
+func TestTryRefusesValuesThatNoFieldHolds(t *testing.T) {
+	t.Parallel()
+	decision := Decision{Paths: []Path{{Name: "a", Rules: rules.Set{Rules: []rules.Rule{{Field: "input.x", Is: "equals", Value: "1"}}}}, {Name: ElsePath}}}
+	for field, value := range map[string]string{"input.y": "1", "input.x": "{}"} {
+		if _, err := decision.Try(map[string]json.RawMessage{field: json.RawMessage(value)}); err == nil || !strings.Contains(err.Error(), field) {
+			t.Errorf("%s = %s gives %v", field, value, err)
+		}
+	}
+	for _, value := range []string{"[1]", "{", ""} {
+		if _, err := decision.Try(map[string]json.RawMessage{"input.x": json.RawMessage(value)}); err == nil {
+			t.Errorf("value %q is accepted", value)
+		}
+	}
+}

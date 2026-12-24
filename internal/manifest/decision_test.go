@@ -401,3 +401,27 @@ func TestDecisionManifestJSON(t *testing.T) {
 		t.Errorf("paths = %s\nwant    %s", got, want)
 	}
 }
+
+func TestParseDecisionAlone(t *testing.T) {
+	const valid = `{"id":"route","type":"decision","unknown":"big","paths":[{"name":"big","label":"Big","rules":[{"field":"gone.amount","is":"greater_than","value":"1"}],"steps":[{"id":"x","type":"agent"}]}]}`
+	decision, err := ParseDecision([]byte(valid))
+	if err != nil || decision.Unknown != "big" || len(decision.Paths) != 2 || decision.Paths[0].Label != "Big" || decision.Paths[1].Name != workflows.ElsePath {
+		t.Fatalf("decision = %+v, %v", decision, err)
+	}
+	for _, tt := range []struct{ name, old, new, code, path string }{
+		{"no JSON", `{"id"`, `{{`, CodeSyntax, ""},
+		{"unknown field", `"unknown"`, `"unknowns"`, CodeUnknownField, "unknowns"},
+		{"another type", `"type":"decision"`, `"type":"agent"`, CodeInvalidValue, "type"},
+		{"reserved name", `"name":"big"`, `"name":"wait"`, CodeInvalidValue, "paths[0].name"},
+		{"comparison of nothing", "greater_than", "more_than", CodeInvalidValue, "paths[0].rules[0]"},
+		{"number with a comma", `"value":"1"`, `"value":"1,000"`, CodeInvalidValue, "paths[0].rules[0]"},
+	} {
+		_, err := ParseDecision([]byte(strings.Replace(valid, tt.old, tt.new, 1)))
+		t.Run(tt.name, func(t *testing.T) { checkDecisionError(t, err, tt.code, tt.path) })
+	}
+	for _, data := range []string{"", "null", "[]"} {
+		if _, err := ParseDecision([]byte(data)); err == nil {
+			t.Errorf("%q is a decision", data)
+		}
+	}
+}

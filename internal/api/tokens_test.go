@@ -108,6 +108,7 @@ func requireProblem(t *testing.T, w *httptest.ResponseRecorder, status int, code
 func TestScopeOfEveryOperatorRoute(t *testing.T) {
 	want := map[string]string{
 		"POST /tasks":                        client.ScopeOperate,
+		"POST /decisions/try":                client.ScopeOperate,
 		"POST /tasks/{id}/cancel":            client.ScopeOperate,
 		"POST /tasks/{id}/handle":            client.ScopeOperate,
 		"POST /tasks/{id}/repin":             client.ScopeOperate,

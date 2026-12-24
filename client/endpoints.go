@@ -161,6 +161,13 @@ func (c *Client) ChoosePath(ctx context.Context, id string, req ChoosePathReques
 	return call[Task](ctx, c, http.MethodPost, path+"/path", req, MaxChoosePathBytes)
 }
 
+// TryDecision returns the path that a decision step gives for some values, with
+// the rules it read. It runs no agent and stores nothing. The path is empty when
+// a person would have to choose.
+func (c *Client) TryDecision(ctx context.Context, req TryDecisionRequest) (TaskDecision, error) {
+	return call[TaskDecision](ctx, c, http.MethodPost, "/decisions/try", req, MaxTryDecisionBytes)
+}
+
 // CancelTaskTree requests cancellation of a task and its non-terminal descendants.
 func (c *Client) CancelTaskTree(ctx context.Context, id string) (Acceptance, error) {
 	path, err := resourcePath("tasks", id)

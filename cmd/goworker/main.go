@@ -125,7 +125,7 @@ func isOfflineCommand(args []string) bool {
 	case "init", "version":
 		return true
 	case "config":
-		return len(args) >= 2 && args[1] == "validate"
+		return len(args) >= 2 && (args[1] == "validate" || args[1] == "try")
 	case "doctor":
 		return len(args) >= 2
 	default:
