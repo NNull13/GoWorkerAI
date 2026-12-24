@@ -167,6 +167,19 @@ type backend interface {
 func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bool, chooseFolder func() (string, error)) http.Handler {
 	mux := http.NewServeMux()
 	handleProjects(mux, chooseFolder)
+	handleConfig(mux, data)
+	handleTaskViews(mux, data, copyText)
+	handleApprovals(mux, data)
+	handleReports(mux, data)
+	handleTriggers(mux, data)
+	handleTaskActions(mux, data)
+	handleHub(mux, data)
+	mux.Handle("/", assets)
+	return mux
+}
+
+// handleConfig registers the routes that read and publish the configuration.
+func handleConfig(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("GET /config", func(w http.ResponseWriter, r *http.Request) {
 		v, err := data.Config(r.Context())
 		writeResult(w, v, err)
@@ -187,8 +200,7 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 			}
 		}
 		if err != nil {
-			var large *http.MaxBytesError
-			if errors.As(err, &large) {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				writeJSON(w, http.StatusRequestEntityTooLarge, apiError{Code: "TOO_LARGE", Message: err.Error()})
 			} else {
 				writeJSON(w, http.StatusBadRequest, apiError{Code: "BAD_REQUEST", Message: err.Error()})
@@ -207,6 +219,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	})
+}
+
+// handleTaskViews registers the routes that list, launch and describe tasks.
+func handleTaskViews(mux *http.ServeMux, data backend, copyText func(string) bool) {
 	mux.HandleFunc("GET /snapshot.json", func(w http.ResponseWriter, r *http.Request) {
 		view, err := data.Snapshot(r.Context())
 		if err != nil {
@@ -275,6 +291,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		}
 		writeResult(w, map[string]bool{"copied": err == nil}, err)
 	})
+}
+
+// handleApprovals registers the routes that decide an approval or recover a task.
+func handleApprovals(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("POST /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var decision approvalDecision
 		if !decodeJSON(w, r, &decision, 32<<10) {
@@ -300,6 +320,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		res, err := data.Recover(r.Context(), r.PathValue("id"), r.PathValue("action"))
 		writeResult(w, res, err)
 	})
+}
+
+// handleReports registers the routes about usage, providers and the team.
+func handleReports(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("GET /usage", func(w http.ResponseWriter, r *http.Request) {
 		days := 0
 		if raw := r.URL.Query().Get("days"); raw != "" {
@@ -321,6 +345,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		view, err := data.Team(r.Context())
 		writeResult(w, view, err)
 	})
+}
+
+// handleTriggers registers the routes of the triggers and their webhooks.
+func handleTriggers(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("GET /triggers", func(w http.ResponseWriter, r *http.Request) {
 		list, err := data.Triggers(r.Context())
 		writeResult(w, list, err)
@@ -369,6 +397,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		t, err := data.FireTrigger(r.Context(), r.PathValue("id"))
 		writeResult(w, t, err)
 	})
+}
+
+// handleTaskActions registers the routes that change a task.
+func handleTaskActions(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("POST /tasks/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("tree") == "true" {
 			cancelled, err := data.CancelTree(r.Context(), r.PathValue("id"))
@@ -418,6 +450,10 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		value, err := data.RetryTask(r.Context(), r.PathValue("id"))
 		writeResult(w, value, err)
 	})
+}
+
+// handleHub registers the routes that pause and resume work.
+func handleHub(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("POST /autonomy/pause", func(w http.ResponseWriter, r *http.Request) {
 		err := data.PauseAutonomy(r.Context(), r.URL.Query().Get("reason"))
 		writeResult(w, map[string]bool{"paused": err == nil}, err)
@@ -439,8 +475,6 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		}
 		writeResult(w, map[string]bool{"resumed": err == nil}, err)
 	})
-	mux.Handle("/", assets)
-	return mux
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
@@ -463,8 +497,7 @@ func writeResult(w http.ResponseWriter, value any, err error) {
 		writeJSON(w, http.StatusOK, value)
 		return
 	}
-	var apiErr *apiError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*apiError](err); ok {
 		status := apiErr.status
 		if status == 0 {
 			status = http.StatusInternalServerError
