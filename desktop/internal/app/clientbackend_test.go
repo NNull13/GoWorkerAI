@@ -351,7 +351,7 @@ func TestChoosePathRoute(t *testing.T) {
 		{"chosen", "t_1", `{"decision":"route","path":"big"}`, http.StatusOK, `"accepted":true`},
 		{"somebody else chose", "t_conflict", `{"decision":"route","path":"big"}`, http.StatusConflict, "CONFLICT"},
 		{"unknown field", "t_1", `{"path":"big","force":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
-		{"body over the limit", "t_1", `{"path":"` + strings.Repeat("x", client.MaxChoosePathBytes) + `"}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"body over the limit", "t_1", `{"path":"` + strings.Repeat("x", client.MaxChoosePathBytes) + `"}`, http.StatusBadRequest, "http: request body too large"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -378,7 +378,7 @@ func TestTryDecisionRoute(t *testing.T) {
 	}{
 		{"decision with an error", `{"decision":{}}`, http.StatusBadRequest, "CONFIG_INVALID"},
 		{"unknown field", `{"decision":{},"run":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
-		{"body over the limit", `{"decision":"` + strings.Repeat("x", client.MaxTryDecisionBytes) + `"}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"body over the limit", `{"decision":"` + strings.Repeat("x", client.MaxTryDecisionBytes) + `"}`, http.StatusBadRequest, "http: request body too large"},
 		{"exact number", exact, http.StatusOK, `"path":"big","by":"rules"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
