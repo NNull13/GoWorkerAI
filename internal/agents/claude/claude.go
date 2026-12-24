@@ -47,6 +47,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -93,57 +94,22 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		return res, err
 	}
 	if len(step.Skills) > 0 {
-		dir, createErr := agents.SkillsDir(step.LogPath, step.Workspace)
-		if createErr != nil {
-			return res, fmt.Errorf("claude: %w", createErr)
+		dir, installErr := agents.SkillsDir(step.LogPath, step.Workspace)
+		if installErr != nil {
+			return res, fmt.Errorf("claude: %w", installErr)
 		}
 		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-		plugin := filepath.Join(dir, ".claude-plugin")
-		if createErr := os.Mkdir(plugin, 0700); createErr != nil {
-			return res, createErr
-		}
-		if createErr := os.WriteFile(filepath.Join(plugin, "plugin.json"), []byte(`{"name":"goworker"}`), 0600); createErr != nil {
-			return res, createErr
-		}
-		if createErr := agents.InstallSkills(filepath.Join(dir, "skills"), step.Skills); createErr != nil {
-			return res, createErr
+		if err := installPlugin(dir, step.Skills); err != nil {
+			return res, err
 		}
 		argv = append(argv, "--plugin-dir", dir)
 	}
 	if len(step.MCPServers) > 0 {
-		if step.LogPath == "" {
-			return res, errors.New("claude: direct MCP servers require a log path")
-		}
-		servers := map[string]any{}
-		for _, server := range step.MCPServers {
-			env := map[string]string{}
-			for _, item := range server.Env {
-				k, v, ok := strings.Cut(item, "=")
-				if !ok {
-					return res, fmt.Errorf("claude: invalid environment for MCP server %s", server.Name)
-				}
-				env[k] = v
-			}
-			servers[server.Name] = map[string]any{"command": server.Command, "args": server.Args, "env": env}
-		}
-		data, marshalErr := json.Marshal(map[string]any{"mcpServers": servers})
-		if marshalErr != nil {
-			return res, marshalErr
-		}
-		path := filepath.Join(filepath.Dir(step.LogPath), "mcp.json")
-		f, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if createErr != nil {
-			return res, fmt.Errorf("claude: create MCP config: %w", createErr)
+		path, err := writeMCPConfig(step)
+		if err != nil {
+			return res, err
 		}
 		defer os.Remove(path)
-		_, writeErr := f.Write(data)
-		closeErr := f.Close()
-		if writeErr != nil {
-			return res, writeErr
-		}
-		if closeErr != nil {
-			return res, closeErr
-		}
 		argv = append(argv, "--mcp-config", path)
 	}
 	if step.PersistSession && step.Session != "" {
@@ -192,6 +158,53 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	return res, err
 }
 
+// installPlugin writes a Claude plugin with the skills in dir.
+func installPlugin(dir string, installed []skills.Skill) error {
+	plugin := filepath.Join(dir, ".claude-plugin")
+	if err := os.Mkdir(plugin, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(plugin, "plugin.json"), []byte(`{"name":"goworker"}`), 0o600); err != nil {
+		return err
+	}
+	return agents.InstallSkills(filepath.Join(dir, "skills"), installed)
+}
+
+// writeMCPConfig writes the direct MCP servers of the step next to its log and
+// returns the path. The caller removes the file, which can hold secrets.
+func writeMCPConfig(step agents.Step) (string, error) {
+	if step.LogPath == "" {
+		return "", errors.New("claude: direct MCP servers require a log path")
+	}
+	servers := map[string]any{}
+	for _, server := range step.MCPServers {
+		env := map[string]string{}
+		for _, item := range server.Env {
+			k, v, ok := strings.Cut(item, "=")
+			if !ok {
+				return "", fmt.Errorf("claude: invalid environment for MCP server %s", server.Name)
+			}
+			env[k] = v
+		}
+		servers[server.Name] = map[string]any{"command": server.Command, "args": server.Args, "env": env}
+	}
+	data, err := json.Marshal(map[string]any{"mcpServers": servers})
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(filepath.Dir(step.LogPath), "mcp.json")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("claude: create MCP config: %w", err)
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
+}
+
 func summary(p *parser, errs, status string) string {
 	var b strings.Builder
 	if m := strings.TrimSpace(p.message); m != "" {
@@ -233,48 +246,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		// workspace; plain dontAsk lets Read reach any file the user can.
 		"--restricted",
 	}
-	hasSocket, hasToken := false, false
-	for _, entry := range s.Env {
-		hasSocket = hasSocket || strings.HasPrefix(entry, "GOWORKER_SOCKET=")
-		hasToken = hasToken || strings.HasPrefix(entry, "GOWORKER_AGENT_TOKEN_FILE=")
-	}
-	if hasSocket && hasToken {
-		for i := range len(flags) - 1 {
-			switch flags[i] {
-			case "--tools":
-				tools := strings.Split(flags[i+1], ",")
-				if !slices.Contains(tools, "Bash") {
-					flags[i+1] += ",Bash"
-				}
-			case "--allowedTools":
-				flags[i+1] += ",Bash(goworker agent:*)"
-			case "--disallowedTools":
-				var kept []string
-				for _, t := range strings.Split(flags[i+1], ",") {
-					if t != "" && t != "Bash" {
-						kept = append(kept, t)
-					}
-				}
-				flags[i+1] = strings.Join(kept, ",")
-			}
-		}
-	}
-	if len(s.Skills) > 0 {
-		for i := 0; i+1 < len(flags); i++ {
-			if flags[i] == "--allowedTools" || flags[i] == "--tools" {
-				flags[i+1] += ",Skill"
-			}
-		}
-	}
-	if len(s.MCPServers) > 0 {
-		for i, flag := range flags {
-			if flag == "--allowedTools" || flag == "--tools" {
-				for _, server := range s.MCPServers {
-					flags[i+1] += ",mcp__" + server.Name + "__*"
-				}
-			}
-		}
-	}
+	extendTools(flags, s)
 	argv = append(argv, flags...)
 	argv = append(argv,
 		"--strict-mcp-config",
@@ -293,6 +265,41 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 		argv = append(argv, "--max-turns", strconv.Itoa(s.MaxTurns))
 	}
 	return argv, nil
+}
+
+// extendTools adds to the tool flags of the policy what the step brings: the
+// goworker agent command, skills and direct MCP servers.
+func extendTools(flags []string, s agents.Step) {
+	hasVar := func(name string) bool {
+		return slices.ContainsFunc(s.Env, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
+	}
+	hub := hasVar("GOWORKER_SOCKET") && hasVar("GOWORKER_AGENT_TOKEN_FILE")
+	for i := range len(flags) - 1 {
+		value := &flags[i+1]
+		switch flags[i] {
+		case "--tools":
+			if hub && !slices.Contains(strings.Split(*value, ","), "Bash") {
+				*value += ",Bash"
+			}
+		case "--allowedTools":
+			if hub {
+				*value += ",Bash(goworker agent:*)"
+			}
+		case "--disallowedTools":
+			if hub {
+				*value = strings.Join(slices.DeleteFunc(strings.Split(*value, ","), func(tool string) bool { return tool == "" || tool == "Bash" }), ",")
+			}
+			continue
+		default:
+			continue
+		}
+		if len(s.Skills) > 0 {
+			*value += ",Skill"
+		}
+		for _, server := range s.MCPServers {
+			*value += ",mcp__" + server.Name + "__*"
+		}
+	}
 }
 
 var supportedPolicies = []workflows.Policy{

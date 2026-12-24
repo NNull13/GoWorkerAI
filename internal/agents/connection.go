@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -36,7 +34,7 @@ var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|bet
 
 // ParseVersion extracts a version from the first nonblank output line.
 func ParseVersion(line, prefix, suffix string) *string {
-	for _, part := range strings.Split(line, "\n") {
+	for part := range strings.SplitSeq(line, "\n") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -71,84 +69,103 @@ func (runner probeRunner) probe(ctx context.Context, executable, provider string
 	if err != nil || home == "" {
 		return result
 	}
-	run := func(capture bool, args ...string) (string, int, bool) {
-		out := &probeOutput{}
-		spec := process.Spec{Argv: append([]string{path}, args...), Dir: home, Stdout: out, Timeout: runner.timeout, TermGrace: 250 * time.Millisecond, KillWait: 500 * time.Millisecond, PipeDelay: 250 * time.Millisecond}
-		if !capture {
-			spec.Stdout = nil
-		}
-		// agy prints its help on stderr, so its help check reads both streams.
-		if provider == "antigravity" && len(args) == 2 && args[1] == "--help" {
-			spec.Stderr = out
-		}
-		if provider == "codex" {
-			spec.EnvKeys = []string{"CODEX_HOME"}
-		}
-		outcome, err := process.Run(ctx, spec)
-		return out.buf.String(), outcome.ExitCode(), err == nil && outcome.Err() == nil && !out.overflow
+	probe := providerProbe{runner: runner, provider: provider, path: path, home: home}
+	version := make(chan *string, 1)
+	go func() { version <- probe.version(ctx) }()
+	result.Auth = probe.auth(ctx)
+	result.Version = <-version
+	return result
+}
+
+// providerProbe runs the connection checks of one installed provider.
+type providerProbe struct {
+	runner               probeRunner
+	provider, path, home string
+}
+
+// run runs the provider with args and returns its output, which stays empty
+// unless capture is set. ok says that it ended by itself within the limits.
+func (p providerProbe) run(ctx context.Context, capture bool, args ...string) (output string, code int, ok bool) {
+	out := &probeOutput{}
+	spec := process.Spec{Argv: append([]string{p.path}, args...), Dir: p.home, Stdout: out, Timeout: p.runner.timeout, TermGrace: 250 * time.Millisecond, KillWait: 500 * time.Millisecond, PipeDelay: 250 * time.Millisecond}
+	if !capture {
+		spec.Stdout = nil
 	}
-	versionDone := make(chan *string, 1)
-	go func() {
-		version, code, ok := run(true, "--version")
-		var parsed *string
-		if ok && code == 0 {
-			switch provider {
-			case "codex":
-				parsed = ParseVersion(version, "codex-cli ", "")
-			case "claude":
-				parsed = ParseVersion(version, "", " (Claude Code)")
-			default:
-				parsed = ParseVersion(version, "", "")
-			}
-		}
-		versionDone <- parsed
-	}()
-	defer func() { result.Version = <-versionDone }()
+	// agy prints its help on stderr, so its help check reads both streams.
+	if p.provider == "antigravity" && len(args) == 2 && args[1] == "--help" {
+		spec.Stderr = out
+	}
+	if p.provider == "codex" {
+		spec.EnvKeys = []string{"CODEX_HOME"}
+	}
+	outcome, err := process.Run(ctx, spec)
+	return out.buf.String(), outcome.ExitCode(), err == nil && outcome.Err() == nil && !out.overflow
+}
+
+func (p providerProbe) version(ctx context.Context) *string {
+	output, code, ok := p.run(ctx, true, "--version")
+	if !ok || code != 0 {
+		return nil
+	}
+	switch p.provider {
+	case "codex":
+		return ParseVersion(output, "codex-cli ", "")
+	case "claude":
+		return ParseVersion(output, "", " (Claude Code)")
+	default:
+		return ParseVersion(output, "", "")
+	}
+}
+
+// statusFlag finds --status as a whole flag in a help text.
+var statusFlag = regexp.MustCompile(`(^|[^[:alnum:]_-])--status([^[:alnum:]_-]|$)`)
+
+// auth asks the provider whether somebody is signed in.
+func (p providerProbe) auth(ctx context.Context) AuthState {
 	var code int
 	var ok bool
-	switch provider {
+	switch p.provider {
 	case "codex":
-		_, code, ok = run(false, "login", "status")
+		_, code, ok = p.run(ctx, false, "login", "status")
 	case "claude":
-		var raw string
-		raw, code, ok = run(true, "auth", "status", "--json")
-		if ok && (code == 0 || code == 1) {
-			var obj map[string]json.RawMessage
-			decoder := json.NewDecoder(strings.NewReader(raw))
-			if decoder.Decode(&obj) == nil && obj != nil {
-				var extra any
-				if errors.Is(decoder.Decode(&extra), io.EOF) {
-					var logged bool
-					v := obj["loggedIn"]
-					if string(v) != "null" && json.Unmarshal(v, &logged) == nil {
-						if logged && code == 0 {
-							result.Auth = AuthSignedIn
-						}
-						if !logged {
-							result.Auth = AuthSignedOut
-						}
-					}
-				}
-			}
+		output, code, ok := p.run(ctx, true, "auth", "status", "--json")
+		if !ok || (code != 0 && code != 1) {
+			return AuthUnknown
 		}
-		return result
+		return claudeAuth(output, code)
 	case "antigravity":
-		var help string
-		help, code, ok = run(true, "login", "--help")
-		if !ok || code != 0 || !regexp.MustCompile(`(^|[^[:alnum:]_-])--status([^[:alnum:]_-]|$)`).MatchString(help) {
-			return result
+		help, helpCode, helpOK := p.run(ctx, true, "login", "--help")
+		if !helpOK || helpCode != 0 || !statusFlag.MatchString(help) {
+			return AuthUnknown
 		}
-		_, code, ok = run(false, "login", "--status")
+		_, code, ok = p.run(ctx, false, "login", "--status")
 	}
-	if ok {
-		if code == 0 {
-			result.Auth = AuthSignedIn
-		}
-		if code == 1 {
-			result.Auth = AuthSignedOut
-		}
+	switch {
+	case ok && code == 0:
+		return AuthSignedIn
+	case ok && code == 1:
+		return AuthSignedOut
+	default:
+		return AuthUnknown
 	}
-	return result
+}
+
+// claudeAuth reads the JSON status of Claude. A session counts only when the
+// exit status agrees with it.
+func claudeAuth(output string, code int) AuthState {
+	var status map[string]json.RawMessage
+	var loggedIn *bool
+	if json.Unmarshal([]byte(output), &status) != nil || json.Unmarshal(status["loggedIn"], &loggedIn) != nil || loggedIn == nil {
+		return AuthUnknown
+	}
+	switch {
+	case !*loggedIn:
+		return AuthSignedOut
+	case code == 0:
+		return AuthSignedIn
+	default:
+		return AuthUnknown
+	}
 }
 
 type probeOutput struct {
