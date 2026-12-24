@@ -41,9 +41,11 @@ func dialMail(ctx context.Context, address string) (net.Conn, error) {
 // imapSession speaks the few commands that reading a folder needs. None of
 // them changes the mailbox.
 type imapSession struct {
-	conn   net.Conn
-	reader *bufio.Reader
-	tag    int
+	conn net.Conn
+	// release stops the cancellation of the context from closing conn.
+	release func() bool
+	reader  *bufio.Reader
+	tag     int
 }
 
 // imapReply holds the lines before the final one, and the literals in them.
@@ -62,26 +64,33 @@ func openIMAP(ctx context.Context, dial MailDialer, server, user, password, fold
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
-	s = &imapSession{conn: conn, reader: bufio.NewReaderSize(conn, maxIMAPLine)}
-	defer func() {
-		if err != nil {
+	opened := &imapSession{conn: conn, reader: bufio.NewReaderSize(conn, maxIMAPLine)}
+	// A read knows the deadline of the context but not its cancellation, and a
+	// silent server must not keep the daemon from stopping.
+	opened.release = context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
 			_ = conn.Close()
 		}
+	})
+	defer func() {
+		if err != nil {
+			opened.close()
+		}
 	}()
-	greeting, err := s.line()
+	greeting, err := opened.line()
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("read the greeting of %s: %w", server, err)
 	}
 	if !strings.HasPrefix(greeting, "* OK") {
 		return nil, 0, 0, fmt.Errorf("%s does not accept sign-in", server)
 	}
-	if _, err = s.command("LOGIN " + quoteIMAP(user) + " " + quoteIMAP(password)); err != nil {
+	if _, err = opened.command("LOGIN " + quoteIMAP(user) + " " + quoteIMAP(password)); err != nil {
 		if errors.Is(err, errIMAPRefused) {
 			err = ErrMailLogin
 		}
 		return nil, 0, 0, err
 	}
-	reply, err := s.command("EXAMINE " + quoteIMAP(folder))
+	reply, err := opened.command("EXAMINE " + quoteIMAP(folder))
 	if errors.Is(err, errIMAPRefused) {
 		return nil, 0, 0, fmt.Errorf("the mailbox has no folder %q", folder)
 	}
@@ -92,11 +101,14 @@ func openIMAP(ctx context.Context, dial MailDialer, server, user, password, fold
 	if validity == 0 || next == 0 {
 		return nil, 0, 0, errors.New("the mail server does not number its mail")
 	}
-	return s, validity, next, nil
+	return opened, validity, next, nil
 }
 
 // close ends the session. The mailbox is read-only, so nothing can be lost.
-func (s *imapSession) close() { _ = s.conn.Close() }
+func (s *imapSession) close() {
+	s.release()
+	_ = s.conn.Close()
+}
 
 // between lists the UIDs of the mail numbered from first to last.
 func (s *imapSession) between(first, last uint32) ([]uint32, error) {

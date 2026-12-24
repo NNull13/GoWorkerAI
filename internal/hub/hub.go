@@ -68,6 +68,8 @@ type Hub struct {
 	now            func() time.Time
 	githubAPI      triggers.GitHubAPI
 	mailDialer     triggers.MailDialer
+	polls          triggerPolls
+	sourceReads    chan struct{}
 	catalogs       catalogMemo
 	notify         notifier
 	feed           Feed
@@ -125,7 +127,7 @@ func New(deps Deps) *Hub {
 	h := &Hub{
 		providerProbes: deps.ProviderProbes, probeContext: deps.ProbeContext,
 		newBroker: factory, db: deps.Store, ws: deps.Workspace, newAgent: deps.NewAgent, specs: deps.Specs, uncertain: deps.Uncertain,
-		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI, mailDialer: deps.MailDialer,
+		stateDir: deps.StateDir, artifactsDir: deps.ArtifactsDir, socketPath: deps.SocketPath, now: deps.Now, githubAPI: deps.GitHubAPI, mailDialer: deps.MailDialer, sourceReads: make(chan struct{}, maxSourceReads),
 		sessions: make(map[[32]byte]*attemptBroker), brokers: make(map[string]*attemptBroker),
 		notify: notifier{wake: make(chan struct{}, 1)}, ready: make(chan struct{}),
 		maintenanceEvery: time.Second,

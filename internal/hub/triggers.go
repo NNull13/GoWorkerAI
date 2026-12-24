@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -222,13 +224,48 @@ func triggerDiagnostic(summary string, err error) string {
 	return triggers.Trunc(maxTriggerDiagnostic, text)
 }
 
+// maxSourceReads bounds the event sources that are read at the same time.
+const maxSourceReads = 8
+
+// triggerPolls knows the triggers whose source is being read.
+type triggerPolls struct {
+	mu   sync.Mutex
+	busy map[string]bool
+}
+
+// start claims a trigger, unless a pass before is still reading its source.
+func (p *triggerPolls) start(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.busy[id] {
+		return false
+	}
+	if p.busy == nil {
+		p.busy = make(map[string]bool)
+	}
+	p.busy[id] = true
+	return true
+}
+
+func (p *triggerPolls) end(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.busy, id)
+}
+
+// runTriggers starts a pass each second. A pass that waits for a slow source
+// does not keep the next one from serving the other triggers.
 func (h *Hub) runTriggers(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var passes sync.WaitGroup
+	defer passes.Wait()
 	for ctx.Err() == nil {
-		if err := h.pollTriggers(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("poll triggers: %v", err)
-		}
+		passes.Go(func() {
+			if err := h.pollTriggers(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("poll triggers: %v", err)
+			}
+		})
 		select {
 		case <-ctx.Done():
 			return
@@ -238,46 +275,71 @@ func (h *Hub) runTriggers(ctx context.Context) {
 }
 
 // pollTriggers handles at most one slot per trigger per pass, allowing every
-// schedule to make progress while a catch-up backlog is being replayed.
+// schedule to make progress while a catch-up backlog is being replayed. It
+// reads the sources at the same time and returns when all of them are done.
 func (h *Hub) pollTriggers(ctx context.Context) error {
 	// Cursors and pending slots stay put, so nothing is lost until resume.
 	if h.autonomyPaused(ctx) {
 		return nil
 	}
-	h.policy.Lock()
-	defer h.policy.Unlock()
-	cat, err := h.activeCatalog(ctx)
+	revision, err := h.db.Active(ctx)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var failures []error
+	cat, err := h.catalog(revision)
+	if err != nil {
+		return err
+	}
 	now := h.now().UTC()
-	for _, id := range slices.Sorted(maps.Keys(cat.Triggers)) {
-		trigger := cat.Triggers[id]
-		if trigger.Source == triggers.FireSource {
+	ids := slices.Sorted(maps.Keys(cat.Triggers))
+	failures := make([]error, len(ids))
+	var polls sync.WaitGroup
+	for i, id := range ids {
+		if cat.Triggers[id].Source == triggers.FireSource || !h.polls.start(id) {
 			continue
 		}
-		if err := h.pollTrigger(ctx, cat, id, trigger, now); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", id, err))
-		}
+		polls.Go(func() {
+			defer h.polls.end(id)
+			if err := h.pollTrigger(ctx, revision.ID, cat, id, now); err != nil {
+				failures[i] = fmt.Errorf("%s: %w", id, err)
+			}
+		})
 	}
+	polls.Wait()
 	return errors.Join(failures...)
 }
 
-func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string, t workflows.Trigger, now time.Time) error {
-	state, err := h.db.TriggerState(ctx, id)
-	if err != nil || state.Paused {
+// triggerReading is what reading the source of a trigger gave: the item that
+// was pending, or the next one.
+type triggerReading struct {
+	poll triggers.Poll
+	err  error
+}
+
+// pollTrigger reads the source of a trigger without the policy lock, because a
+// slow server must not hold up the approvals, publications and other triggers.
+// It then takes the lock to act on what it read, unless the configuration or
+// the state of the trigger changed meanwhile: the next pass reads again.
+func (h *Hub) pollTrigger(ctx context.Context, revision string, cat workflows.Catalog, id string, now time.Time) error {
+	trigger := cat.Triggers[id]
+	stored, err := h.db.TriggerState(ctx, id)
+	if errors.Is(err, storage.ErrNotFound) {
+		// A publication removed the trigger after the catalog was read.
+		return nil
+	}
+	if err != nil || stored.Paused {
 		return err
 	}
+	state := stored
 	if state.LastPolledAt != nil && state.LastPolledAt.After(now.Add(time.Minute)) {
 		// The clock was ahead at the last poll and is right again. What it left
 		// in the future would keep the trigger quiet until then. A slot that was
 		// admitted already is recognized by its key.
 		state.NextPollAt = nil
-		if minute := now.Truncate(time.Minute).Format(time.RFC3339); t.Schedule != nil && state.Cursor > minute {
+		if minute := now.Truncate(time.Minute).Format(time.RFC3339); trigger.Schedule != nil && state.Cursor > minute {
 			state.Cursor = minute
 		}
 	}
@@ -285,10 +347,50 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 		return nil
 	}
 	state.LastPolledAt = &now
+	reading := h.readTrigger(ctx, cat, trigger, state, now)
+
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	active, err := h.db.Active(ctx)
+	if err != nil {
+		return err
+	}
+	if active.ID != revision {
+		return nil
+	}
+	current, err := h.db.TriggerState(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(current, stored) {
+		return nil
+	}
+	return h.handleReading(ctx, id, trigger, state, reading, now)
+}
+
+// readTrigger reads the pending item of a trigger, or else its next one.
+func (h *Hub) readTrigger(ctx context.Context, cat workflows.Catalog, t workflows.Trigger, state storage.TriggerState, now time.Time) (r triggerReading) {
+	if t.Schedule == nil {
+		select {
+		case h.sourceReads <- struct{}{}:
+			defer func() { <-h.sourceReads }()
+		case <-ctx.Done():
+			return triggerReading{err: ctx.Err()}
+		}
+	}
 	source := h.triggerSource(cat, t)
-	var item triggers.Item
 	if state.Pending != "" {
-		item, err = source.Resolve(ctx, state.Pending, state.Cursor)
+		r.poll.Item, r.err = source.Resolve(ctx, state.Pending, state.Cursor)
+		return r
+	}
+	r.poll, r.err = source.Poll(ctx, state.Cursor, now)
+	return r
+}
+
+// handleReading admits what a trigger read and moves its state on.
+func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger, state storage.TriggerState, reading triggerReading, now time.Time) error {
+	item, err := reading.poll.Item, reading.err
+	if state.Pending != "" {
 		if err != nil {
 			// The cursor stays, so the next poll finds the item again if it is still there.
 			event := triggerEvent(id, state.Pending, tasks.TriggerError, triggerDiagnostic("pending slot is unreadable", err))
@@ -297,11 +399,9 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 			return h.db.SaveTrigger(ctx, &state, event)
 		}
 	} else {
-		result, err := source.Poll(ctx, state.Cursor, now)
 		if err != nil {
 			return h.failTriggerPoll(ctx, state, now, triggerEvent(id, "", tasks.TriggerError, triggerDiagnostic("source polling failed", err)))
 		}
-		item = result.Item
 		skip := item.Refused
 		if skip == "" && item.Key != "" && !t.Conditions.Met(item.Fields) {
 			skip = "conditions"
@@ -312,13 +412,13 @@ func (h *Hub) pollTrigger(ctx context.Context, cat workflows.Catalog, id string,
 			return h.db.SaveTrigger(ctx, &state, triggerEvent(id, item.Key, tasks.TriggerSkipped, skip))
 		}
 		var events []storage.TriggerEvent
-		if result.Skipped != "" {
-			events = append(events, triggerEvent(id, result.Skipped, tasks.TriggerSkipped, "catch_up: "+t.CatchUp))
+		if reading.poll.Skipped != "" {
+			events = append(events, triggerEvent(id, reading.poll.Skipped, tasks.TriggerSkipped, "catch_up: "+t.CatchUp))
 		}
 		if item.Key == "" {
 			minute := now.Truncate(time.Minute)
-			if result.Cursor != "" {
-				state.Cursor = result.Cursor
+			if reading.poll.Cursor != "" {
+				state.Cursor = reading.poll.Cursor
 			} else if t.Schedule != nil {
 				state.Cursor = max(state.Cursor, minute.Format(time.RFC3339))
 			}

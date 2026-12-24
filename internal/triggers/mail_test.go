@@ -1,6 +1,7 @@
 package triggers
 
 import (
+	"context"
 	"errors"
 	"net"
 	"strings"
@@ -33,6 +34,24 @@ func poll(t *testing.T, m *Mail, cursor string) Poll {
 		t.Fatal(err)
 	}
 	return result
+}
+
+func TestMailPollStopsWithItsContext(t *testing.T) {
+	m, _ := exampleMailbox(t)
+	client, silent := net.Pipe()
+	t.Cleanup(func() { _ = silent.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	m = m.WithDialer(func(context.Context, string) (net.Conn, error) {
+		time.AfterFunc(10*time.Millisecond, cancel)
+		return client, nil
+	})
+	start := time.Now()
+	if _, err := m.Poll(ctx, "7-1", time.Time{}); err == nil {
+		t.Fatal("a silent server gave an answer")
+	}
+	if waited := time.Since(start); waited > mailTimeout/2 {
+		t.Fatalf("the poll ended after %s, want it to end with its context", waited)
+	}
 }
 
 func TestMailPoll(t *testing.T) {

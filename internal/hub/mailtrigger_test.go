@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,13 +26,14 @@ type mailFixture struct {
 	db     *sqlite.Store
 	server *imaptest.Server
 	state  string
-	now    time.Time
+	clock  atomic.Int64
 }
 
 func newMailFixture(t *testing.T, definition string) *mailFixture {
 	t.Helper()
-	f := &mailFixture{t: t, db: openTestStore(t), server: imaptest.New(), state: t.TempDir(), now: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)}
-	f.Hub = New(Deps{Store: f.db, Specs: testAdapters(), StateDir: f.state, MailDialer: f.server.Dial, Now: func() time.Time { return f.now }})
+	f := &mailFixture{t: t, db: openTestStore(t), server: imaptest.New(), state: t.TempDir()}
+	f.clock.Store(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC).UnixNano())
+	f.Hub = New(Deps{Store: f.db, Specs: testAdapters(), StateDir: f.state, MailDialer: f.server.Dial, Now: func() time.Time { return time.Unix(0, f.clock.Load()).UTC() }})
 	if _, err := f.Publish(t.Context(), triggerConfig(definition), "none", true); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func newMailFixture(t *testing.T, definition string) *mailFixture {
 
 func (f *mailFixture) nextPoll() []string {
 	f.t.Helper()
-	f.now = f.now.Add(time.Minute)
+	f.clock.Add(int64(time.Minute))
 	pollTimes(f.t, f.Hub, 3)
 	return taskInputs(f.t, f.db)
 }
@@ -116,7 +118,7 @@ func TestMailTriggerKeepsAWaitingMailWithoutNetwork(t *testing.T) {
 		t.Fatalf("error = %q", f.lastError())
 	}
 	f.server.SetDown(false)
-	f.now = f.now.Add(2 * time.Hour)
+	f.clock.Add(int64(2 * time.Hour))
 	if got := f.nextPoll(); len(got) != 2 {
 		t.Fatalf("the waiting mail was lost: %q", got)
 	}
