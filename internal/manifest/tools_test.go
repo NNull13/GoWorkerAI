@@ -129,6 +129,8 @@ func submitManifest(tool string) []byte {
   "build":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"},{"id":"ok","type":"approval","of":["work"]}]},
   "fix":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"},{"id":"ok","type":"approval","of":["work"]}]},
   "open":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"}]},
+  "escape":{"projects":["p"],"inputs":{"kind":{"type":"string","max_bytes":20}},"steps":[{"id":"work","type":"agent","profile":"dev"},
+   {"id":"route","type":"decision","paths":[{"name":"easy","rules":[{"field":"input.kind","is":"equals","value":"easy"}],"then":"finish"}]},{"id":"ok","type":"approval","of":["work"]}]},
   "nested":{"projects":["p"],"steps":[{"id":"again","type":"agent","profile":"lead"},{"id":"ok","type":"approval","of":["again"]}]}
  }}`)
 }
@@ -144,6 +146,7 @@ func TestTaskSubmitToolValidation(t *testing.T) {
 		{"duplicate", `{"name":"task.submit","kind":"hub","workflows":["build","build"]}`, "tools[0].workflows[1]", CodeInvalidValue},
 		{"unknown", `{"name":"task.submit","kind":"hub","workflows":["missing"]}`, "tools[0].workflows[0]", CodeInvalidValue},
 		{"no approval", `{"name":"task.submit","kind":"hub","workflows":["open"]}`, "tools[0].workflows[0]", CodeInvalidValue},
+		{"a path without approval", `{"name":"task.submit","kind":"hub","workflows":["escape"]}`, "tools[0].workflows[0]", CodeInvalidValue},
 		{"nested grant", `{"name":"task.submit","kind":"hub","workflows":["nested"]}`, "tools[0].workflows[0]", CodeConflict},
 		{"schema", `{"name":"task.submit","kind":"hub","workflows":["build"],"input_schema":{"type":"object"}}`, "tools[0].input_schema", CodeConflict},
 		{"max children low", `{"name":"task.submit","kind":"hub","workflows":["build"],"max_children":0}`, "tools[0].max_children", CodeInvalidValue},

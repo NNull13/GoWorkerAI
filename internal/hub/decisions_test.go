@@ -833,6 +833,36 @@ func TestSkippedStopCutsNoStep(t *testing.T) {
 	}
 }
 
+// Each event after a stop says that the step which was cut is not the next one.
+func TestCutStepOfAPastRun(t *testing.T) {
+	flow := workflows.Workflow{Steps: append([]workflows.Step{editStep("a"), okStep, routeStep}, inPath("big", editStep("b"))...)}
+	stopped := tasks.Event{Kind: tasks.EventKind(tasks.Ready), Step: 0, Data: json.RawMessage(`{"reason":"` + tasks.ReadyDaemonStopped + `"}`)}
+	for _, tt := range []struct {
+		name  string
+		after []tasks.Event
+		want  bool
+	}{
+		{"nothing after it", nil, true},
+		{"the step finished", []tasks.Event{{Kind: tasks.StepCompleted, Data: json.RawMessage(`{"step":"a"}`)}}, false},
+		{"its check failed", []tasks.Event{{Kind: tasks.CheckFailed, Data: json.RawMessage(`{"step":"a"}`)}}, false},
+		{"a decision", []tasks.Event{{Kind: tasks.StepDecided, Step: 2, Data: json.RawMessage(`{"step":"route","path":"big"}`)}}, false},
+		{"a skipped step", []tasks.Event{{Kind: tasks.StepSkipped, Step: 3, Data: json.RawMessage(`{"step":"b"}`)}}, false},
+		{"another stop", []tasks.Event{{Kind: tasks.StepSkipped, Step: 3, Data: json.RawMessage(`{"step":"b"}`)}, stopped}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			past := &pastRun{workflow: flow, evidence: executionEvidence{latest: map[string]workflows.StepEvidence{}, taken: workflows.Taken{}}}
+			for _, event := range append([]tasks.Event{stopped}, tt.after...) {
+				if err := past.observe(t.Context(), event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if past.evidence.cut != tt.want {
+				t.Errorf("cut = %t, want %t", past.evidence.cut, tt.want)
+			}
+		})
+	}
+}
+
 func TestNextGateRevise(t *testing.T) {
 	gate := func(revise string) workflows.Step {
 		return workflows.Step{ID: "gate-" + revise, Kind: workflows.StepApproval, Revise: revise}

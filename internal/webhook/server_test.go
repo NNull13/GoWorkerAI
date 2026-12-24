@@ -270,6 +270,12 @@ func TestServerEncryptsTheNetwork(t *testing.T) {
 			t.Errorf("%s: %v", address, err)
 		}
 	}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: waitFor}, "tcp", fmt.Sprintf("127.0.0.1:%d", port),
+		&tls.Config{ServerName: "example.com", InsecureSkipVerify: true}) //nolint:gosec // the server has to refuse before anybody verifies
+	if err == nil {
+		_ = conn.Close()
+		t.Error("the server has a certificate for a name that is not local")
+	}
 	if code, err := f.post(&http.Client{Timeout: waitFor}, fmt.Sprintf("https://127.0.0.1:%d", port)); err == nil {
 		t.Errorf("a sender that does not trust the certificate got %d", code)
 	}

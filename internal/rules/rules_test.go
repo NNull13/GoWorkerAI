@@ -96,6 +96,16 @@ func TestSetAnswer(t *testing.T) {
 	}
 }
 
+// A trigger without conditions starts for every item, however its empty list is matched.
+func TestSetWithoutRulesIsMet(t *testing.T) {
+	t.Parallel()
+	for _, match := range []string{"", MatchAll, MatchAny} {
+		if !(Set{Match: match}).Met(map[string]any{"title": "Fix the Login"}) {
+			t.Errorf("match %q without rules is not met", match)
+		}
+	}
+}
+
 func TestRuleValidate(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

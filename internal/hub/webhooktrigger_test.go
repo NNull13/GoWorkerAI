@@ -166,6 +166,22 @@ func TestWebhookKeyErrors(t *testing.T) {
 	}
 }
 
+func TestReceiveWebhookRefusesOtherTriggers(t *testing.T) {
+	f := newWebhookFixture(t)
+	item := webhookItem(t, "one", `{"title":"Hello"}`)
+	if _, _, err := f.ReceiveWebhook(t.Context(), "nobody", item); !errors.Is(err, storage.ErrNotFound) {
+		t.Errorf("trigger that does not exist = %v, want not found", err)
+	}
+	// The same ID now belongs to a trigger that a request from outside must not start.
+	f.publish(strings.Replace(webhookTrigger, `"webhook"`, `"fire"`, 1))
+	if _, _, err := f.ReceiveWebhook(t.Context(), "intake", item); !errors.Is(err, storage.ErrNotFound) {
+		t.Errorf("trigger of another source = %v, want not found", err)
+	}
+	if got := taskInputs(t, f.db); len(got) != 0 {
+		t.Errorf("tasks = %q, want none", got)
+	}
+}
+
 func TestWebhookStartsOnlyByRequest(t *testing.T) {
 	f := newWebhookFixture(t)
 	wantLines(t, try(t, f.Hub, "intake", "", ""), "Example||Example")
