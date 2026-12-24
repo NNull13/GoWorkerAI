@@ -303,14 +303,13 @@ func (m *Mail) read(s *imapSession, validity, uid uint32) (item Item, ok bool, e
 	if err != nil {
 		subject = message.Header.Get("Subject")
 	}
-	parts := maxMailParts
 	date := ""
 	if at, err := message.Header.Date(); err == nil {
 		date = at.UTC().Format(time.RFC3339)
 	}
 	item.Fields = map[string]any{
 		"subject": Trunc(maxMailSubject, strings.Join(strings.Fields(cleanText(subject)), " ")),
-		"body":    Trunc(maxMailBody, strings.TrimSpace(plainText(textproto.MIMEHeader(message.Header), message.Body, maxMailDepth, &parts))),
+		"body":    Trunc(maxMailBody, mailText(raw)),
 		"from":    sender, "date": date,
 	}
 	return item, true, nil
@@ -383,9 +382,25 @@ func verifiedSender(header mail.Header, verifier, sender string) bool {
 	return false
 }
 
-// plainText returns the first text/plain part that is not an attachment. A
-// part cut by the read limit keeps what was read.
-func plainText(header textproto.MIMEHeader, body io.Reader, depth int, parts *int) string {
+// mailText returns the plain text of a mail or, without one, what its HTML says.
+func mailText(raw []byte) string {
+	part := func(mediaType string) string {
+		message, err := mail.ReadMessage(bytes.NewReader(raw))
+		if err != nil {
+			return ""
+		}
+		parts := maxMailParts
+		return textPart(mediaType, textproto.MIMEHeader(message.Header), message.Body, maxMailDepth, &parts)
+	}
+	if text := strings.TrimSpace(part("text/plain")); text != "" {
+		return text
+	}
+	return cleanText(htmlText(part("text/html")))
+}
+
+// textPart returns the first part of a media type that has text and is not an
+// attachment. A part cut by the read limit keeps what was read.
+func textPart(wanted string, header textproto.MIMEHeader, body io.Reader, depth int, parts *int) string {
 	mediaType, params, err := mime.ParseMediaType(cmp.Or(header.Get("Content-Type"), "text/plain"))
 	if err != nil {
 		return ""
@@ -403,13 +418,13 @@ func plainText(header textproto.MIMEHeader, body io.Reader, depth int, parts *in
 			if err != nil {
 				return ""
 			}
-			if text := plainText(part.Header, part, depth-1, parts); text != "" {
+			if text := textPart(wanted, part.Header, part, depth-1, parts); strings.TrimSpace(text) != "" {
 				return text
 			}
 		}
 		return ""
 	}
-	if mediaType != "text/plain" {
+	if mediaType != wanted {
 		return ""
 	}
 	switch strings.ToLower(strings.TrimSpace(header.Get("Content-Transfer-Encoding"))) {
@@ -418,23 +433,38 @@ func plainText(header textproto.MIMEHeader, body io.Reader, depth int, parts *in
 	case "quoted-printable":
 		body = quotedprintable.NewReader(body)
 	}
-	if body, err = charsetReader(params["charset"], body); err != nil {
-		return ""
+	// An unknown character set still has its letters without accents.
+	if decoded, err := charsetReader(params["charset"], body); err == nil {
+		body = decoded
 	}
 	data, _ := io.ReadAll(io.LimitReader(body, maxMailRead))
 	return cleanText(string(data))
 }
 
-// charsetReader reads the character sets that mail in our languages uses.
+// Letters and signs that these character sets have where Latin-1 has control
+// characters or others. windows-1252 leaves five places without a character.
+var (
+	windows1252 = [32]rune{'€', '\uFFFD', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\uFFFD', 'Ž', '\uFFFD',
+		'\uFFFD', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\uFFFD', 'ž', 'Ÿ'}
+	latin9 = map[byte]rune{0xA4: '€', 0xA6: 'Š', 0xA8: 'š', 0xB4: 'Ž', 0xB8: 'ž', 0xBC: 'Œ', 0xBD: 'œ', 0xBE: 'Ÿ'}
+)
+
+// charsetReader reads the character sets that mail in our languages uses. Mail
+// programs write windows-1252 and call it iso-8859-1, so both read alike.
 func charsetReader(charset string, input io.Reader) (io.Reader, error) {
 	switch strings.ToLower(charset) {
-	case "", "utf-8", "us-ascii":
+	case "", "utf-8", "utf8", "us-ascii":
 		return input, nil
-	case "iso-8859-1", "iso-8859-15", "windows-1252":
+	case "iso-8859-1", "latin1", "iso-8859-15", "windows-1252", "cp1252":
 		data, err := io.ReadAll(io.LimitReader(input, maxMailRead))
 		text := make([]rune, len(data))
 		for i, b := range data {
 			text[i] = rune(b)
+			if b >= 0x80 && b < 0xA0 {
+				text[i] = windows1252[b-0x80]
+			} else if sign, ok := latin9[b]; ok && strings.EqualFold(charset, "iso-8859-15") {
+				text[i] = sign
+			}
 		}
 		if len(data) > 0 {
 			err = nil
