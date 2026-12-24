@@ -103,111 +103,151 @@ func writeReport(b *strings.Builder, r client.TaskReport) {
 		b.WriteString("\nBRIEF\n")
 		block(b, "  ", r.Brief)
 	}
-	if len(r.Choices) > 0 {
-		b.WriteString("\nCHOICES\n")
-		w := newTable(b)
-		_, _ = fmt.Fprintln(w, "TASK\tWORKFLOW\tTOUCHES")
-		for _, c := range r.Choices {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", cell(c.ID), dashEmpty(cell(c.Workflow)), dashEmpty(cell(touchList(c.Touches))))
-		}
-		_ = w.Flush()
-		for _, c := range r.Choices {
-			if c.Brief != "" {
-				fmt.Fprintf(b, "  %s brief:\n", cell(c.ID))
-				block(b, "    ", c.Brief)
-			}
-		}
-	}
+	writeChoices(b, r.Choices)
 	if r.OmittedChoices > 0 {
 		fmt.Fprintf(b, "  %d more choices are not listed\n", r.OmittedChoices)
 	}
-	if len(r.Steps) > 0 {
-		b.WriteString("\nSTEPS\n")
-		w := newTable(b)
-		_, _ = fmt.Fprintln(w, "STEP\tMEMBER\tPROFILE\tPROVIDER\tMODEL\tWAITED\tDURATION\tIN\tCACHED\tOUT")
-		for _, s := range r.Steps {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cell(s.StepID), dashEmpty(cell(s.Member)), dashEmpty(cell(s.Profile)), dashEmpty(cell(s.Provider)), dashEmpty(cell(s.Model)),
-				formatMS(s.WaitedMS), formatMS(s.DurationMS), formatCount(s.TokensIn), formatCount(s.TokensCached), formatCount(s.TokensOut))
-		}
-		_ = w.Flush()
-	}
-	if len(r.Decisions) > 0 {
-		b.WriteString("\nDECISIONS\n")
-		for _, d := range r.Decisions {
-			writeDecision(b, d)
-		}
-	}
-	if len(r.Checks) > 0 {
-		b.WriteString("\nCHECKS\n")
-		w := newTable(b)
-		_, _ = fmt.Fprintln(w, "STEP\tRESULT\tEXIT\tSCOPE\tREPAIRED\tFAILED")
-		for _, c := range r.Checks {
-			var failed []string
-			for _, f := range c.Failures {
-				failed = append(failed, cell(f.Package))
-			}
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%t\t%s\n", cell(c.StepID), cell(c.Result), c.ExitCode, dashEmpty(cell(c.ScopeResult)), c.Repaired, joinOrDash(failed))
-		}
-		_ = w.Flush()
-	}
-	if len(r.Repairs) > 0 {
-		b.WriteString("\nREPAIRS\n")
-		w := newTable(b)
-		_, _ = fmt.Fprintln(w, "STEP\tATTEMPT\tSTATE\tSCOPE\tKIND")
-		for _, p := range r.Repairs {
-			_, _ = fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", cell(p.StepID), p.Attempt, cell(p.State), dashEmpty(cell(p.ScopeResult)), dashEmpty(cell(p.Kind)))
-		}
-		_ = w.Flush()
-		for _, p := range r.Repairs {
-			if p.Excerpt != "" {
-				fmt.Fprintf(b, "  %s repair %d%s:\n", cell(p.StepID), p.Attempt, truncatedMark(p.Truncated))
-				block(b, "    ", p.Excerpt)
-			}
-		}
-	}
-	if len(r.Handoffs) > 0 {
-		b.WriteString("\nHANDOFFS\n")
-		for _, h := range r.Handoffs {
-			fmt.Fprintf(b, "  %s %s%s:\n", cell(h.StepID), cell(h.Kind), truncatedMark(h.Truncated))
-			block(b, "    ", h.Excerpt)
-		}
-	}
-	if len(r.Approvals) > 0 {
-		b.WriteString("\nAPPROVALS\n")
-		w := newTable(b)
-		_, _ = fmt.Fprintln(w, "APPROVAL\tSTEP\tSTATE\tBY\tREVISIONS")
-		for _, a := range r.Approvals {
-			by := "-"
-			if a.DecidedBy != nil {
-				by = cell(a.DecidedBy.String())
-			}
-			_, _ = fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%d/%d\n", cell(a.ID), a.Step, cell(string(a.State)), by, a.Revisions, a.MaxRevisions)
-		}
-		_ = w.Flush()
-		for _, a := range r.Approvals {
-			if a.Feedback != "" {
-				fmt.Fprintf(b, "  %s feedback:\n", cell(a.ID))
-				block(b, "    ", a.Feedback)
-			}
-			if a.Reason != "" {
-				fmt.Fprintf(b, "  %s reason:\n", cell(a.ID))
-				block(b, "    ", a.Reason)
-			}
-		}
-	}
-	if len(r.OutOfScope) > 0 {
-		b.WriteString("\nOUT OF SCOPE\n")
-		for _, n := range r.OutOfScope {
-			fmt.Fprintf(b, "  step %d %s:\n", n.Step, cell(n.Source))
-			block(b, "    ", n.Text)
-		}
-	}
+	writeSteps(b, r.Steps)
+	writeDecisions(b, r.Decisions)
+	writeChecks(b, r.Checks)
+	writeRepairs(b, r.Repairs)
+	writeHandoffs(b, r.Handoffs)
+	writeApprovals(b, r.Approvals)
+	writeOutOfScope(b, r.OutOfScope)
 	if r.OmittedTasks > 0 {
 		fmt.Fprintf(b, "\n%d more tasks below this one are counted in the totals but not listed\n", r.OmittedTasks)
 	}
 	for _, child := range r.Children {
 		b.WriteString("\n")
 		writeReport(b, child)
+	}
+}
+
+func writeChoices(b *strings.Builder, choices []client.ReportChoice) {
+	if len(choices) == 0 {
+		return
+	}
+	b.WriteString("\nCHOICES\n")
+	w := newTable(b)
+	_, _ = fmt.Fprintln(w, "TASK\tWORKFLOW\tTOUCHES")
+	for _, c := range choices {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", cell(c.ID), dashEmpty(cell(c.Workflow)), dashEmpty(cell(touchList(c.Touches))))
+	}
+	_ = w.Flush()
+	for _, c := range choices {
+		if c.Brief != "" {
+			fmt.Fprintf(b, "  %s brief:\n", cell(c.ID))
+			block(b, "    ", c.Brief)
+		}
+	}
+}
+
+func writeSteps(b *strings.Builder, steps []client.ReportStep) {
+	if len(steps) == 0 {
+		return
+	}
+	b.WriteString("\nSTEPS\n")
+	w := newTable(b)
+	_, _ = fmt.Fprintln(w, "STEP\tMEMBER\tPROFILE\tPROVIDER\tMODEL\tWAITED\tDURATION\tIN\tCACHED\tOUT")
+	for _, s := range steps {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", cell(s.StepID), dashEmpty(cell(s.Member)), dashEmpty(cell(s.Profile)), dashEmpty(cell(s.Provider)), dashEmpty(cell(s.Model)),
+			formatMS(s.WaitedMS), formatMS(s.DurationMS), formatCount(s.TokensIn), formatCount(s.TokensCached), formatCount(s.TokensOut))
+	}
+	_ = w.Flush()
+}
+
+func writeDecisions(b *strings.Builder, decisions []client.TaskDecision) {
+	if len(decisions) == 0 {
+		return
+	}
+	b.WriteString("\nDECISIONS\n")
+	for _, d := range decisions {
+		writeDecision(b, d)
+	}
+}
+
+func writeChecks(b *strings.Builder, checks []client.ReportCheck) {
+	if len(checks) == 0 {
+		return
+	}
+	b.WriteString("\nCHECKS\n")
+	w := newTable(b)
+	_, _ = fmt.Fprintln(w, "STEP\tRESULT\tEXIT\tSCOPE\tREPAIRED\tFAILED")
+	for _, c := range checks {
+		var failed []string
+		for _, f := range c.Failures {
+			failed = append(failed, cell(f.Package))
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%t\t%s\n", cell(c.StepID), cell(c.Result), c.ExitCode, dashEmpty(cell(c.ScopeResult)), c.Repaired, joinOrDash(failed))
+	}
+	_ = w.Flush()
+}
+
+func writeRepairs(b *strings.Builder, repairs []client.ReportRepair) {
+	if len(repairs) == 0 {
+		return
+	}
+	b.WriteString("\nREPAIRS\n")
+	w := newTable(b)
+	_, _ = fmt.Fprintln(w, "STEP\tATTEMPT\tSTATE\tSCOPE\tKIND")
+	for _, p := range repairs {
+		_, _ = fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\n", cell(p.StepID), p.Attempt, cell(p.State), dashEmpty(cell(p.ScopeResult)), dashEmpty(cell(p.Kind)))
+	}
+	_ = w.Flush()
+	for _, p := range repairs {
+		if p.Excerpt != "" {
+			fmt.Fprintf(b, "  %s repair %d%s:\n", cell(p.StepID), p.Attempt, truncatedMark(p.Truncated))
+			block(b, "    ", p.Excerpt)
+		}
+	}
+}
+
+func writeHandoffs(b *strings.Builder, handoffs []client.ReportHandoff) {
+	if len(handoffs) == 0 {
+		return
+	}
+	b.WriteString("\nHANDOFFS\n")
+	for _, h := range handoffs {
+		fmt.Fprintf(b, "  %s %s%s:\n", cell(h.StepID), cell(h.Kind), truncatedMark(h.Truncated))
+		block(b, "    ", h.Excerpt)
+	}
+}
+
+func writeApprovals(b *strings.Builder, approvals []client.ReportApproval) {
+	if len(approvals) == 0 {
+		return
+	}
+	b.WriteString("\nAPPROVALS\n")
+	w := newTable(b)
+	_, _ = fmt.Fprintln(w, "APPROVAL\tSTEP\tSTATE\tBY\tREVISIONS")
+	for _, a := range approvals {
+		by := "-"
+		if a.DecidedBy != nil {
+			by = cell(a.DecidedBy.String())
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%d/%d\n", cell(a.ID), a.Step, cell(string(a.State)), by, a.Revisions, a.MaxRevisions)
+	}
+	_ = w.Flush()
+	for _, a := range approvals {
+		if a.Feedback != "" {
+			fmt.Fprintf(b, "  %s feedback:\n", cell(a.ID))
+			block(b, "    ", a.Feedback)
+		}
+		if a.Reason != "" {
+			fmt.Fprintf(b, "  %s reason:\n", cell(a.ID))
+			block(b, "    ", a.Reason)
+		}
+	}
+}
+
+func writeOutOfScope(b *strings.Builder, notes []client.ReportNote) {
+	if len(notes) == 0 {
+		return
+	}
+	b.WriteString("\nOUT OF SCOPE\n")
+	for _, n := range notes {
+		fmt.Fprintf(b, "  step %d %s:\n", n.Step, cell(n.Source))
+		block(b, "    ", n.Text)
 	}
 }
 
