@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
+	"net/netip"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +29,58 @@ func freePort(t *testing.T) int {
 	}
 	defer listener.Close()
 	return listener.Addr().(*net.TCPAddr).Port
+}
+
+// ownAddresses returns the addresses of this computer, other than its loopback,
+// where a program of the same computer finds a server. Some networks, as those
+// of a VPN, do not bring back what a computer sends to itself.
+func ownAddresses(t *testing.T) []netip.Addr {
+	t.Helper()
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Skipf("no network: %v", err)
+	}
+	probe := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: waitFor}
+	go func() { _ = probe.Serve(listener) }()
+	t.Cleanup(func() { _ = probe.Close() })
+	interfaces, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asker := &http.Client{Timeout: time.Second}
+	var found []netip.Addr
+	for _, address := range interfaces {
+		prefix, err := netip.ParsePrefix(address.String())
+		if err != nil || prefix.Addr().IsLoopback() {
+			continue
+		}
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+hostPort(prefix.Addr(), listener.Addr().(*net.TCPAddr).Port), http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := asker.Do(r)
+		if err != nil {
+			t.Logf("this computer does not find itself at %s: %v", address, err)
+			continue
+		}
+		resp.Body.Close()
+		found = append(found, prefix.Addr())
+	}
+	return found
+}
+
+func hostPort(address netip.Addr, port int) string {
+	return netip.AddrPortFrom(address, uint16(port)).String()
+}
+
+// opens reports whether something listens at an address.
+func opens(address netip.Addr, port int) bool {
+	conn, err := net.DialTimeout("tcp", hostPort(address, port), time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // serve runs a server over the fixture until the test ends.
@@ -104,17 +158,8 @@ func TestServerFollowsTheConfiguration(t *testing.T) {
 		t.Fatalf("answer = %d, %v", code, err)
 	}
 	// Only this computer: no other interface has the port.
-	interfaces, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, address := range interfaces {
-		ip, _, err := net.ParseCIDR(address.String())
-		if err != nil || ip.IsLoopback() {
-			continue
-		}
-		if conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip.String(), strconv.Itoa(first)), time.Second); err == nil {
-			_ = conn.Close()
+	for _, address := range ownAddresses(t) {
+		if opens(address, first) {
 			t.Fatalf("%s has the port open", address)
 		}
 	}
@@ -190,9 +235,39 @@ func TestServerEncryptsTheNetwork(t *testing.T) {
 		t.Fatalf("certificate = %q", status.Certificate)
 	}
 	sender := &http.Client{Timeout: waitFor, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted}}}
-	for _, address := range append(status.Addresses, fmt.Sprintf("https://localhost:%d", port)) {
+	accepts := func(address string) {
+		t.Helper()
 		if code, err := f.post(sender, address); err != nil || code != http.StatusAccepted {
 			t.Errorf("%s = %d, %v", address, code, err)
+		}
+	}
+	accepts(fmt.Sprintf("https://127.0.0.1:%d", port))
+	accepts(fmt.Sprintf("https://localhost:%d", port))
+	// The port is open to the network, and a private address is one of those listed.
+	for _, address := range ownAddresses(t) {
+		if !opens(address, port) {
+			t.Errorf("%s does not have the port open", address)
+		}
+		listed := "https://" + hostPort(address, port)
+		if slices.Contains(status.Addresses, listed) != address.IsPrivate() {
+			t.Errorf("addresses = %q, with %s", status.Addresses, address)
+		}
+		if address.IsPrivate() {
+			accepts(listed)
+		}
+	}
+	// Whether this computer finds itself there or not, the certificate is valid at every address listed.
+	for _, address := range status.Addresses {
+		listed, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, err := s.ca.leaf(listed.Hostname(), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := leaf.Leaf.Verify(x509.VerifyOptions{Roots: trusted, DNSName: listed.Hostname()}); err != nil {
+			t.Errorf("%s: %v", address, err)
 		}
 	}
 	if code, err := f.post(&http.Client{Timeout: waitFor}, fmt.Sprintf("https://127.0.0.1:%d", port)); err == nil {
