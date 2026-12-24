@@ -44,9 +44,6 @@ func NewGit(project, branch string) *Git {
 	return &Git{project: project, branch: branch}
 }
 
-// Branch is the branch it watches.
-func (g *Git) Branch() string { return g.branch }
-
 // SourceKey identifies the branch, so changing it restarts the trigger from
 // the commit the new one has.
 func (g *Git) SourceKey() string { return GitSource + "/" + g.project + "/" + g.branch }

@@ -286,3 +286,21 @@ func TestWorkflowTriggerConfigurationErrors(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestWorkflowTriggerWaitsForItsLimit(t *testing.T) {
+	f := newChainFixture(t, strings.Replace(notesAfterBuild, `"target"`, `"limits":{"max_open":1},"target"`, 1))
+	first, second := f.build("repo", `{"brief":"one"}`, ""), f.build("repo", `{"brief":"two"}`, "")
+	f.end(first, "done", tasks.Succeeded, tasks.Delivery{})
+	f.end(second, "done too", tasks.Succeeded, tasks.Delivery{Branch: "goworker/t_0002", Commit: "abc"})
+	f.want("notes", "t_0001 succeeded: one / done @ ")
+	state, err := f.db.TriggerState(t.Context(), "intake")
+	if err != nil || state.Pending != second || state.Deferred == "" {
+		t.Fatalf("state = %+v, %v, want %s waiting", state, err, second)
+	}
+
+	// The one that waited is read again, also after a restart.
+	f.end("t_0003", "written", tasks.Succeeded, tasks.Delivery{})
+	f.Hub = New(Deps{Store: f.db, Specs: testAdapters(), Now: func() time.Time { return f.now }})
+	f.now = f.now.Add(time.Hour)
+	f.want("notes", "t_0001 succeeded: one / done @ ", "t_0002 succeeded: two / done too @ goworker/t_0002")
+}
