@@ -107,7 +107,7 @@ type modelRun struct {
 	refusedBefore map[stepProfile]bool
 }
 
-func (r *modelRun) restore(ctx context.Context, db storage.Store, task tasks.Task) error {
+func (r *modelRun) restore(ctx context.Context, db storage.Reader, task tasks.Task) error {
 	if r.chosen != nil {
 		return nil
 	}

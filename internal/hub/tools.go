@@ -12,7 +12,7 @@ import (
 )
 
 type brokerAuditor struct {
-	store storage.Store
+	store storage.Attempts
 	task  tasks.Task
 }
 
