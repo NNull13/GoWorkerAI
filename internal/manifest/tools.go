@@ -96,18 +96,9 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var reservedEnv = []string{"GOWORKER_STATE_DIR", "GOWORKER_OPERATOR_TOKEN_FILE"}
 
 func (c configDTO) hasGrant(grant string) bool {
-	for _, t := range c.Tools {
-		if grant == t.Name {
-			return true
-		}
-		if t.Kind == "mcp" && strings.HasPrefix(grant, t.Name+".") {
-			suffix := strings.TrimPrefix(grant, t.Name+".")
-			if suffix == "*" || slices.Contains(t.Expose, suffix) {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(c.Tools, func(t Tool) bool {
+		return grant == t.Name || (t.Kind == "mcp" && workflows.GrantsServer([]string{grant}, t.Name, t.Expose))
+	})
 }
 
 // validateTools checks the tool registry. publishing adds the reserved
@@ -134,54 +125,66 @@ func (c configDTO) validateTools(errs *Errors, publishing bool) {
 		} else {
 			c.validateSubmitTool(errs, p, t)
 		}
-		switch t.Kind {
-		case "hub":
-			if !slices.Contains([]string{workflows.TaskSubmitTool, "task.status", "task.note"}, t.Name) {
-				errs.add(CodeInvalidValue, joinPath(p, "name"), "unknown hub tool")
-			}
-		case "script":
-			if len(t.Argv) == 0 || !filepath.IsAbs(t.Argv[0]) {
-				errs.add(CodeInvalidValue, joinPath(p, "argv"), "first argument must be an absolute path")
-			}
-			if t.InputSchema == nil {
-				errs.add(CodeRequired, joinPath(p, "input_schema"), "schema is required")
-			} else {
-				validateSchema(errs, joinPath(p, "input_schema"), t.InputSchema)
-				if typ, ok := t.InputSchema["type"].(string); !ok || typ != "object" {
-					errs.add(CodeInvalidValue, joinPath(p, "input_schema.type"), "root schema type must be object")
-				}
-			}
-			if t.Timeout != "" {
-				checkDuration(errs, joinPath(p, "timeout"), t.Timeout, 10*time.Minute)
-			}
-		case "mcp":
-			if !filepath.IsAbs(t.Command) {
-				errs.add(CodeInvalidValue, joinPath(p, "command"), "command must be an absolute path")
-			}
-			if t.ProtocolVersion == "" {
-				errs.add(CodeRequired, joinPath(p, "protocol_version"), "protocol version is required")
-			}
-			if t.Mode != "brokered" && t.Mode != "direct" {
-				errs.add(CodeInvalidValue, joinPath(p, "mode"), "mode must be brokered or direct")
-			}
-			if len(t.Expose) == 0 {
-				errs.add(CodeRequired, joinPath(p, "expose"), "expose must not be empty")
-			}
-		default:
-			errs.add(CodeInvalidValue, joinPath(p, "kind"), "unknown tool kind")
+		t.validateKind(errs, p)
+		t.validateEnv(errs, p, publishing)
+	}
+}
+
+func (t Tool) validateKind(errs *Errors, p string) {
+	switch t.Kind {
+	case "hub":
+		if !slices.Contains([]string{workflows.TaskSubmitTool, "task.status", "task.note"}, t.Name) {
+			errs.add(CodeInvalidValue, joinPath(p, "name"), "unknown hub tool")
 		}
-		if (t.Kind == "script" || t.Kind == "mcp") && t.Effect == nil {
-			errs.add(CodeRequired, joinPath(p, "effect"), "effect is required")
+	case "script":
+		t.validateScript(errs, p)
+	case "mcp":
+		if !filepath.IsAbs(t.Command) {
+			errs.add(CodeInvalidValue, joinPath(p, "command"), "command must be an absolute path")
 		}
-		for k, v := range t.Env {
-			if !envName.MatchString(k) || !strings.HasPrefix(v, "env:") || !envName.MatchString(strings.TrimPrefix(v, "env:")) {
-				errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "expected an env:VAR reference")
-				continue
-			}
-			for _, reserved := range reservedEnv {
-				if publishing && (k == reserved || v == "env:"+reserved) {
-					errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "%s is reserved: tools are not told where an operator token is", reserved)
-				}
+		if t.ProtocolVersion == "" {
+			errs.add(CodeRequired, joinPath(p, "protocol_version"), "protocol version is required")
+		}
+		if t.Mode != "brokered" && t.Mode != "direct" {
+			errs.add(CodeInvalidValue, joinPath(p, "mode"), "mode must be brokered or direct")
+		}
+		if len(t.Expose) == 0 {
+			errs.add(CodeRequired, joinPath(p, "expose"), "expose must not be empty")
+		}
+	default:
+		errs.add(CodeInvalidValue, joinPath(p, "kind"), "unknown tool kind")
+	}
+	if (t.Kind == "script" || t.Kind == "mcp") && t.Effect == nil {
+		errs.add(CodeRequired, joinPath(p, "effect"), "effect is required")
+	}
+}
+
+func (t Tool) validateScript(errs *Errors, p string) {
+	if len(t.Argv) == 0 || !filepath.IsAbs(t.Argv[0]) {
+		errs.add(CodeInvalidValue, joinPath(p, "argv"), "first argument must be an absolute path")
+	}
+	if t.InputSchema == nil {
+		errs.add(CodeRequired, joinPath(p, "input_schema"), "schema is required")
+	} else {
+		validateSchema(errs, joinPath(p, "input_schema"), t.InputSchema)
+		if typ, ok := t.InputSchema["type"].(string); !ok || typ != "object" {
+			errs.add(CodeInvalidValue, joinPath(p, "input_schema.type"), "root schema type must be object")
+		}
+	}
+	if t.Timeout != "" {
+		checkDuration(errs, joinPath(p, "timeout"), t.Timeout, 10*time.Minute)
+	}
+}
+
+func (t Tool) validateEnv(errs *Errors, p string, publishing bool) {
+	for k, v := range t.Env {
+		if !envName.MatchString(k) || !strings.HasPrefix(v, "env:") || !envName.MatchString(strings.TrimPrefix(v, "env:")) {
+			errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "expected an env:VAR reference")
+			continue
+		}
+		for _, reserved := range reservedEnv {
+			if publishing && (k == reserved || v == "env:"+reserved) {
+				errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "%s is reserved: tools are not told where an operator token is", reserved)
 			}
 		}
 	}
@@ -237,6 +240,8 @@ func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
 	}
 }
 
+var wholeNumber = regexp.MustCompile(`^\d+$`)
+
 func validateSchema(errs *Errors, path string, schema map[string]any) {
 	for k, v := range schema {
 		p := joinPath(path, k)
@@ -289,7 +294,7 @@ func validateSchema(errs *Errors, path string, schema map[string]any) {
 			}
 		case "maxLength":
 			n := fmt.Sprint(v)
-			if !regexp.MustCompile(`^\d+$`).MatchString(n) {
+			if !wholeNumber.MatchString(n) {
 				errs.add(CodeInvalidValue, p, "expected non-negative integer")
 			}
 		default:

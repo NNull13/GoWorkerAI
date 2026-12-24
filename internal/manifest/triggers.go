@@ -140,102 +140,9 @@ func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, err
 	if err := t.Conditions.Validate(t.Source); err != nil {
 		return result, err
 	}
-	var sample map[string]any
-	switch t.Source {
-	case triggers.ScheduleSource:
-		if t.Repository != "" || t.Label != "" {
-			return result, errors.New("repository and label are only supported for github triggers")
-		}
-		if t.Sample != nil {
-			return result, errors.New("sample is only supported for fire and webhook triggers")
-		}
-		if t.Timezone == "" {
-			return result, errors.New("timezone is required")
-		}
-		schedule, err := triggers.ParseSchedule(t.Cron, t.Timezone, t.CatchUp)
-		if err != nil {
-			return result, err
-		}
-		result.Schedule = schedule
-		item, err := schedule.Item(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
-		if err != nil {
-			return result, err
-		}
-		sample = item.Fields
-	case triggers.GitHubSource:
-		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil {
-			return result, errors.New("cron, timezone, catch_up, and sample are not supported for github triggers")
-		}
-		source, err := triggers.NewGitHub(t.Repository, t.Label)
-		if err != nil {
-			return result, err
-		}
-		result.GitHub = source
-		sample = source.Fields()
-	case triggers.GitSource:
-		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
-			return result, errors.New("git triggers take only a branch")
-		}
-		if !validBranch(t.Branch) {
-			return result, errors.New("branch must name a local branch of the project")
-		}
-		result.Git = triggers.NewGit(t.Project, t.Branch).WithConditions(t.Conditions)
-		sample = result.Git.Fields()
-	case triggers.MailSource:
-		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
-			return result, errors.New("mail triggers take only a mail section")
-		}
-		source, err := triggers.NewMail(*t.Mail)
-		if err != nil {
-			return result, fmt.Errorf("mail: %w", err)
-		}
-		result.Mail, result.MailConfig = source, *t.Mail
-		sample = source.Fields()
-	case triggers.WorkflowSource:
-		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
-			return result, errors.New("workflow triggers take only after and outcome")
-		}
-		if !after.AllowsProject(t.Project) {
-			return result, errors.New("after must name a workflow that is allowed on the trigger project")
-		}
-		if t.Outcome != triggers.OutcomeSucceeded && t.Outcome != triggers.OutcomeFailed && t.Outcome != triggers.OutcomeAny {
-			return result, errors.New("outcome must be succeeded, failed, or any")
-		}
-		result.Finished = triggers.NewFinished(t.Project, t.After, t.Outcome, sampleInputs(after))
-		sample = result.Finished.Fields()
-	case triggers.WebhookSource:
-		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Repository != "" || t.Label != "" {
-			return result, errors.New("webhook triggers take only a sample")
-		}
-		if t.Limits.MaxPerHour == 0 && t.Limits.MaxPerDay == 0 {
-			return result, errors.New("webhook triggers need limits.max_per_hour or limits.max_per_day, so whoever gets the key cannot spend without end")
-		}
-		item, err := triggers.WebhookSample(t.Sample)
-		if err != nil {
-			return result, fmt.Errorf("sample: %w", err)
-		}
-		result.Sample = &item
-		sample = item.Fields
-	case triggers.FireSource:
-		if t.Repository != "" || t.Label != "" {
-			return result, errors.New("repository and label are only supported for github triggers")
-		}
-		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" {
-			return result, errors.New("cron, timezone, and catch_up are only supported for schedule triggers")
-		}
-		data, err := json.Marshal(t.Sample)
-		if err != nil {
-			return result, err
-		}
-		if t.Sample == nil {
-			data = nil
-		}
-		sample, err = triggers.FireFields("sample", data)
-		if err != nil {
-			return result, fmt.Errorf("sample: %w", err)
-		}
-	default:
-		return result, errors.New("source must be schedule, git, github, mail, workflow, webhook, or fire")
+	sample, err := t.compileSource(&result, after)
+	if err != nil {
+		return result, err
 	}
 	fields := make(map[string]triggers.Field, len(w.Inputs))
 	for _, in := range w.Inputs {
@@ -259,6 +166,136 @@ func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, err
 		return result, err
 	}
 	return result, nil
+}
+
+// compileSource checks what the source of the trigger needs, adds it to result
+// and returns sample fields of its items.
+func (t triggerDTO) compileSource(result *workflows.Trigger, after workflows.Workflow) (map[string]any, error) {
+	switch t.Source {
+	case triggers.ScheduleSource:
+		return t.compileSchedule(result)
+	case triggers.GitHubSource:
+		return t.compileGitHub(result)
+	case triggers.GitSource:
+		return t.compileGit(result)
+	case triggers.MailSource:
+		return t.compileMail(result)
+	case triggers.WorkflowSource:
+		return t.compileFinished(result, after)
+	case triggers.WebhookSource:
+		return t.compileWebhook(result)
+	case triggers.FireSource:
+		return t.compileFire()
+	default:
+		return nil, errors.New("source must be schedule, git, github, mail, workflow, webhook, or fire")
+	}
+}
+
+func (t triggerDTO) compileSchedule(result *workflows.Trigger) (map[string]any, error) {
+	if t.Repository != "" || t.Label != "" {
+		return nil, errors.New("repository and label are only supported for github triggers")
+	}
+	if t.Sample != nil {
+		return nil, errors.New("sample is only supported for fire and webhook triggers")
+	}
+	if t.Timezone == "" {
+		return nil, errors.New("timezone is required")
+	}
+	schedule, err := triggers.ParseSchedule(t.Cron, t.Timezone, t.CatchUp)
+	if err != nil {
+		return nil, err
+	}
+	result.Schedule = schedule
+	item, err := schedule.Item(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	return item.Fields, nil
+}
+
+func (t triggerDTO) compileGitHub(result *workflows.Trigger) (map[string]any, error) {
+	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil {
+		return nil, errors.New("cron, timezone, catch_up, and sample are not supported for github triggers")
+	}
+	source, err := triggers.NewGitHub(t.Repository, t.Label)
+	if err != nil {
+		return nil, err
+	}
+	result.GitHub = source
+	return source.Fields(), nil
+}
+
+func (t triggerDTO) compileGit(result *workflows.Trigger) (map[string]any, error) {
+	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
+		return nil, errors.New("git triggers take only a branch")
+	}
+	if !validBranch(t.Branch) {
+		return nil, errors.New("branch must name a local branch of the project")
+	}
+	result.Git = triggers.NewGit(t.Project, t.Branch).WithConditions(t.Conditions)
+	return result.Git.Fields(), nil
+}
+
+func (t triggerDTO) compileMail(result *workflows.Trigger) (map[string]any, error) {
+	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
+		return nil, errors.New("mail triggers take only a mail section")
+	}
+	source, err := triggers.NewMail(*t.Mail)
+	if err != nil {
+		return nil, fmt.Errorf("mail: %w", err)
+	}
+	result.Mail, result.MailConfig = source, *t.Mail
+	return source.Fields(), nil
+}
+
+func (t triggerDTO) compileFinished(result *workflows.Trigger, after workflows.Workflow) (map[string]any, error) {
+	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
+		return nil, errors.New("workflow triggers take only after and outcome")
+	}
+	if !after.AllowsProject(t.Project) {
+		return nil, errors.New("after must name a workflow that is allowed on the trigger project")
+	}
+	if t.Outcome != triggers.OutcomeSucceeded && t.Outcome != triggers.OutcomeFailed && t.Outcome != triggers.OutcomeAny {
+		return nil, errors.New("outcome must be succeeded, failed, or any")
+	}
+	result.Finished = triggers.NewFinished(t.Project, t.After, t.Outcome, sampleInputs(after))
+	return result.Finished.Fields(), nil
+}
+
+func (t triggerDTO) compileWebhook(result *workflows.Trigger) (map[string]any, error) {
+	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Repository != "" || t.Label != "" {
+		return nil, errors.New("webhook triggers take only a sample")
+	}
+	if t.Limits.MaxPerHour == 0 && t.Limits.MaxPerDay == 0 {
+		return nil, errors.New("webhook triggers need limits.max_per_hour or limits.max_per_day, so whoever gets the key cannot spend without end")
+	}
+	item, err := triggers.WebhookSample(t.Sample)
+	if err != nil {
+		return nil, fmt.Errorf("sample: %w", err)
+	}
+	result.Sample = &item
+	return item.Fields, nil
+}
+
+func (t triggerDTO) compileFire() (map[string]any, error) {
+	if t.Repository != "" || t.Label != "" {
+		return nil, errors.New("repository and label are only supported for github triggers")
+	}
+	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" {
+		return nil, errors.New("cron, timezone, and catch_up are only supported for schedule triggers")
+	}
+	data, err := json.Marshal(t.Sample)
+	if err != nil {
+		return nil, err
+	}
+	if t.Sample == nil {
+		data = nil
+	}
+	sample, err := triggers.FireFields("sample", data)
+	if err != nil {
+		return nil, fmt.Errorf("sample: %w", err)
+	}
+	return sample, nil
 }
 
 // sampleInputs returns a value that each input of a workflow accepts.

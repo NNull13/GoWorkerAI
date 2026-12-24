@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -94,4 +95,13 @@ func (c Catalog) StepProfiles(step Step) []string {
 		}
 	}
 	return profiles
+}
+
+// GrantsServer reports whether the tool grants of a profile include an MCP
+// server: all of it, or one of the tools that it exposes.
+func GrantsServer(grants []string, server string, expose []string) bool {
+	return slices.ContainsFunc(grants, func(grant string) bool {
+		tool, ok := strings.CutPrefix(grant, server+".")
+		return grant == server || (ok && (tool == "*" || slices.Contains(expose, tool)))
+	})
 }

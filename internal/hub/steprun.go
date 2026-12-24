@@ -190,10 +190,7 @@ func (s *stepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 func (s *stepRun) mcpServers(profile workflows.Profile) ([]agents.MCPServer, error) {
 	var servers []agents.MCPServer
 	for _, tool := range s.cfg.Tools {
-		if tool.Kind != "mcp" || tool.Mode != "direct" || !slices.ContainsFunc(profile.Tools, func(grant string) bool {
-			name, ok := strings.CutPrefix(grant, tool.Name+".")
-			return grant == tool.Name || (ok && (name == "*" || slices.Contains(tool.Expose, name)))
-		}) {
+		if tool.Kind != "mcp" || tool.Mode != "direct" || !workflows.GrantsServer(profile.Tools, tool.Name, tool.Expose) {
 			continue
 		}
 		env, withheld, err := process.ResolveEnv(tool.Env)

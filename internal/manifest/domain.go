@@ -49,84 +49,14 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 	}
 
 	for _, id := range sortedKeys(c.Projects) {
-		p := c.Projects[id]
-		check, err := p.Check.domain(joinPath(joinPath("projects", id), "check"))
-		if err != nil {
+		if cat.Projects[id], err = c.Projects[id].domain(id); err != nil {
 			return workflows.Catalog{}, err
 		}
-		var lint workflows.Command
-		if p.Check.Lint != nil {
-			if lint, err = p.Check.Lint.domain(joinPath(joinPath("projects", id), "check.lint")); err != nil {
-				return workflows.Catalog{}, err
-			}
-		}
-		rails, err := p.Rails.catalog(joinPath(joinPath("projects", id), "rails"))
-		if err != nil {
-			return workflows.Catalog{}, err
-		}
-		cat.Projects[id] = workflows.Project{ID: id, Root: p.Root, BaseBranch: p.BaseBranch, Check: check, Lint: lint, MaxParallel: dispatchLimit(p.MaxParallel), Rails: rails}
 	}
 
 	for _, id := range sortedKeys(c.Profiles) {
-		p := c.Profiles[id]
-		timeout, err := parseDuration(joinPath(joinPath("profiles", id), "timeout"), p.Timeout, DefaultProfileTimeout)
-		if err != nil {
+		if cat.Profiles[id], err = c.profile(id); err != nil {
 			return workflows.Catalog{}, err
-		}
-		var resolved []skills.Skill
-		for _, name := range p.Skills {
-			source := c.Skills[name]
-			value := skills.Skill{Name: name, Description: source.Description}
-			for _, f := range source.Files {
-				data, err := base64.StdEncoding.DecodeString(f.Data)
-				if err != nil {
-					return workflows.Catalog{}, err
-				}
-				value.Files = append(value.Files, skills.File{Path: f.Path, Data: data})
-			}
-			resolved = append(resolved, value)
-		}
-		model, strategy := "", p.ModelStrategy
-		models := cloneStrings(p.Models)
-		switch {
-		case len(models) > 0:
-			model = models[0]
-		case p.Model != nil && *p.Model != "":
-			model = *p.Model
-			models = []string{model}
-		}
-		if len(models) > 1 && strategy == "" {
-			strategy = workflows.ModelFallback
-		}
-		cat.Profiles[id] = workflows.Profile{
-			Skills:        resolved,
-			ID:            id,
-			Tools:         cloneStrings(p.Tools),
-			Adapter:       p.Adapter,
-			Model:         model,
-			Models:        models,
-			ModelStrategy: strategy,
-			Instructions:  p.Instructions,
-			Timeout:       timeout,
-			Isolation:     p.Isolation,
-			Access:        p.Access,
-			Network:       p.Network,
-			Executable:    c.Executables[p.Adapter],
-		}
-		if p.MaxContinues != nil {
-			profile := cat.Profiles[id]
-			profile.MaxContinues = *p.MaxContinues
-			cat.Profiles[id] = profile
-		}
-		if p.MaxTurns != nil {
-			profile := cat.Profiles[id]
-			profile.MaxTurns = *p.MaxTurns
-			cat.Profiles[id] = profile
-		}
-		if p.MaxOutputBytes != nil {
-			profile := cat.Profiles[id]
-			profile.MaxOutputBytes = *p.MaxOutputBytes
-			cat.Profiles[id] = profile
 		}
 	}
 
@@ -159,6 +89,93 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		}
 	}
 	return cat, nil
+}
+
+func (p Project) domain(id string) (workflows.Project, error) {
+	path := joinPath("projects", id)
+	check, err := p.Check.domain(joinPath(path, "check"))
+	if err != nil {
+		return workflows.Project{}, err
+	}
+	var lint workflows.Command
+	if p.Check.Lint != nil {
+		if lint, err = p.Check.Lint.domain(joinPath(path, "check.lint")); err != nil {
+			return workflows.Project{}, err
+		}
+	}
+	rails, err := p.Rails.catalog(joinPath(path, "rails"))
+	if err != nil {
+		return workflows.Project{}, err
+	}
+	return workflows.Project{ID: id, Root: p.Root, BaseBranch: p.BaseBranch, Check: check, Lint: lint, MaxParallel: dispatchLimit(p.MaxParallel), Rails: rails}, nil
+}
+
+// profile maps one profile, with its skills and the executable of its adapter.
+func (c configDTO) profile(id string) (workflows.Profile, error) {
+	p := c.Profiles[id]
+	timeout, err := parseDuration(joinPath(joinPath("profiles", id), "timeout"), p.Timeout, DefaultProfileTimeout)
+	if err != nil {
+		return workflows.Profile{}, err
+	}
+	resolved, err := c.resolveSkills(p.Skills)
+	if err != nil {
+		return workflows.Profile{}, err
+	}
+	model, strategy := "", p.ModelStrategy
+	models := cloneStrings(p.Models)
+	switch {
+	case len(models) > 0:
+		model = models[0]
+	case p.Model != nil && *p.Model != "":
+		model = *p.Model
+		models = []string{model}
+	}
+	if len(models) > 1 && strategy == "" {
+		strategy = workflows.ModelFallback
+	}
+	profile := workflows.Profile{
+		Skills:        resolved,
+		ID:            id,
+		Tools:         cloneStrings(p.Tools),
+		Adapter:       p.Adapter,
+		Model:         model,
+		Models:        models,
+		ModelStrategy: strategy,
+		Instructions:  p.Instructions,
+		Timeout:       timeout,
+		Isolation:     p.Isolation,
+		Access:        p.Access,
+		Network:       p.Network,
+		Executable:    c.Executables[p.Adapter],
+	}
+	if p.MaxContinues != nil {
+		profile.MaxContinues = *p.MaxContinues
+	}
+	if p.MaxTurns != nil {
+		profile.MaxTurns = *p.MaxTurns
+	}
+	if p.MaxOutputBytes != nil {
+		profile.MaxOutputBytes = *p.MaxOutputBytes
+	}
+	return profile, nil
+}
+
+// resolveSkills returns the content of the named skills.
+func (c configDTO) resolveSkills(names []string) ([]skills.Skill, error) {
+	var resolved []skills.Skill
+	for _, name := range names {
+		source := c.Skills[name]
+		value := skills.Skill{Name: name, Description: source.Description}
+		for _, f := range source.Files {
+			data, err := base64.StdEncoding.DecodeString(f.Data)
+			if err != nil {
+				return nil, err
+			}
+			value.Files = append(value.Files, skills.File{Path: f.Path, Data: data})
+		}
+		resolved = append(resolved, value)
+	}
+	return resolved, nil
 }
 
 func (cmd Command) domain(path string) (workflows.Command, error) {
@@ -209,63 +226,13 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		}
 	}
 	for _, s := range flat {
-		step := workflows.Step{
-			In:            s.in,
-			ID:            s.ID,
-			Kind:          workflows.StepKind(s.Type),
-			Profile:       s.Profile,
-			Role:          s.Role,
-			CrossProvider: s.CrossProvider != nil && *s.CrossProvider,
-			Check:         s.hasImplicitCheck(),
-			Prompt:        s.Prompt,
-			From:          cloneStrings(s.From),
-		}
+		step := s.domain(profiles[s.Profile])
+		step.In = s.in
 		for _, ref := range s.Of {
 			step.Of = append(step.Of, ref)
 			if checkID, ok := implicitChecks[ref]; ok {
 				step.Of = append(step.Of, checkID)
 			}
-		}
-		step.CompletionStatus = s.Type == StepAgent && profiles[s.Profile].MaxContinues > 0
-		if s.FreshSession != nil {
-			step.FreshSession = *s.FreshSession
-		}
-		step.AllowEmpty = s.AllowEmpty != nil && *s.AllowEmpty
-		if s.Context != nil {
-			ctx := workflows.StepContext{Touches: cloneStrings(s.Context.Touches)}
-			if s.Context.TouchesInput != nil {
-				ctx.TouchesInput = *s.Context.TouchesInput
-			}
-			if s.Context.Evidence != nil {
-				ctx.Evidence = *s.Context.Evidence
-			}
-			step.Context = &ctx
-		}
-		if s.Output != nil {
-			out := workflows.Output{MaxBytes: s.Output.MaxBytes}
-			for _, f := range s.Output.Fields {
-				out.Fields = append(out.Fields, workflows.Input{
-					Name: f.Name, Type: workflows.InputType(f.Type), Required: f.Required,
-					MaxBytes: f.MaxBytes, Enum: cloneStrings(f.Enum),
-				})
-			}
-			step.Output = &out
-		}
-		if s.MaxFixAttempts != nil {
-			step.MaxFixAttempts = *s.MaxFixAttempts
-		}
-		if s.MaxRevisions != nil {
-			step.MaxRevisions = *s.MaxRevisions
-		}
-		step.Revise, step.Policy, step.Judge = s.Revise, s.Policy, s.Judge
-		if s.Wake != nil {
-			step.Wake = s.Wake.normalized().domain()
-		}
-		if s.Rework != nil {
-			step.Rework = s.Rework.normalized().domain()
-		}
-		if s.Type == StepDecision {
-			step.Decision = s.decision()
 		}
 		step.Unsure = read[s.ID]
 		out.Steps = append(out.Steps, step)
@@ -274,6 +241,70 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 		}
 	}
 	return out
+}
+
+// domain maps a step on its own. The workflow adds what depends on other steps.
+func (s Step) domain(profile workflows.Profile) workflows.Step {
+	step := workflows.Step{
+		ID:            s.ID,
+		Kind:          workflows.StepKind(s.Type),
+		Profile:       s.Profile,
+		Role:          s.Role,
+		CrossProvider: s.CrossProvider != nil && *s.CrossProvider,
+		Check:         s.hasImplicitCheck(),
+		Prompt:        s.Prompt,
+		From:          cloneStrings(s.From),
+	}
+	step.CompletionStatus = s.Type == StepAgent && profile.MaxContinues > 0
+	if s.FreshSession != nil {
+		step.FreshSession = *s.FreshSession
+	}
+	step.AllowEmpty = s.AllowEmpty != nil && *s.AllowEmpty
+	if s.Context != nil {
+		step.Context = s.Context.domain()
+	}
+	if s.Output != nil {
+		step.Output = s.Output.domain()
+	}
+	if s.MaxFixAttempts != nil {
+		step.MaxFixAttempts = *s.MaxFixAttempts
+	}
+	if s.MaxRevisions != nil {
+		step.MaxRevisions = *s.MaxRevisions
+	}
+	step.Revise, step.Policy, step.Judge = s.Revise, s.Policy, s.Judge
+	if s.Wake != nil {
+		step.Wake = s.Wake.normalized().domain()
+	}
+	if s.Rework != nil {
+		step.Rework = s.Rework.normalized().domain()
+	}
+	if s.Type == StepDecision {
+		step.Decision = s.decision()
+	}
+	return step
+}
+
+func (c StepContext) domain() *workflows.StepContext {
+	ctx := workflows.StepContext{Touches: cloneStrings(c.Touches)}
+	if c.TouchesInput != nil {
+		ctx.TouchesInput = *c.TouchesInput
+	}
+	if c.Evidence != nil {
+		ctx.Evidence = *c.Evidence
+	}
+	return &ctx
+}
+
+func (o Output) domain() *workflows.Output {
+	out := workflows.Output{MaxBytes: o.MaxBytes}
+	for _, f := range o.Fields {
+		out.Fields = append(out.Fields, workflows.Input{
+			Name: f.Name, Type: workflows.InputType(f.Type), Required: f.Required,
+			MaxBytes: f.MaxBytes, Enum: cloneStrings(f.Enum),
+		})
+	}
+	return &out
 }
 
 const implicitCheckSuffix = ".check"
