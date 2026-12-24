@@ -166,7 +166,7 @@ func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, err
 		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil {
 			return result, errors.New("cron, timezone, catch_up, and sample are not supported for github triggers")
 		}
-		source, err := triggers.NewGitHub(t.Repository, t.Label, nil)
+		source, err := triggers.NewGitHub(t.Repository, t.Label)
 		if err != nil {
 			return result, err
 		}

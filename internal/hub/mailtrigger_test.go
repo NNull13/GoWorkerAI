@@ -14,7 +14,8 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imaptest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap/imaptest"
 )
 
 const mailTrigger = `{"source":"mail","project":"repo","mail":{"address":"me@gmail.com","from":["ana@example.com"]},
@@ -35,7 +36,7 @@ func newMailFixture(t *testing.T, definition string) *mailFixture {
 	t.Helper()
 	f := &mailFixture{t: t, db: openTestStore(t), server: imaptest.New(), state: t.TempDir()}
 	f.clock.Store(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC).UnixNano())
-	f.Hub = New(Deps{Store: f.db, Specs: testAdapters(), StateDir: f.state, MailDialer: f.server.Dial, Now: func() time.Time { return time.Unix(0, f.clock.Load()).UTC() }})
+	f.Hub = New(Deps{Store: f.db, Specs: testAdapters(), StateDir: f.state, OpenMail: imap.Opener(f.server.Dial), Now: func() time.Time { return time.Unix(0, f.clock.Load()).UTC() }})
 	if _, err := f.Publish(t.Context(), triggerConfig(definition), "none", true); err != nil {
 		t.Fatal(err)
 	}
@@ -144,12 +145,12 @@ func TestMailTriggerStartsOverInAnotherMailbox(t *testing.T) {
 		second.Deliver(exampleMail + "Subject: old " + title + "\n\nText.")
 	}
 	f := newMailFixture(t, mailTrigger)
-	f.mailDialer = func(ctx context.Context, server string) (net.Conn, error) {
+	f.openMail = imap.Opener(func(ctx context.Context, server string) (net.Conn, error) {
 		if server == "imap.example.com:993" {
 			return second.Dial(ctx, server)
 		}
 		return first.Dial(ctx, server)
-	}
+	})
 	signIn := func() {
 		t.Helper()
 		if err := f.SetTriggerPassword(t.Context(), "intake", imaptest.Password); err != nil {

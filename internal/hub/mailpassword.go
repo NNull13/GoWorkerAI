@@ -63,9 +63,7 @@ func (h *Hub) SetTriggerPassword(ctx context.Context, id, password string) error
 
 // mailbox prepares a mail source with the password that the hub keeps, if any.
 func (h *Hub) mailbox(m *triggers.Mail) *triggers.Mail {
-	if h.mailDialer != nil {
-		m = m.WithDialer(h.mailDialer)
-	}
+	m = m.WithOpener(h.openMail)
 	// A missing password makes the poll say so.
 	password, err := os.ReadFile(h.mailPasswordPath(m))
 	if err != nil {

@@ -20,10 +20,11 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, decisions and the ways through a workflow, and execution authority policy. |
 | `internal/rules` | Exact numbers, and rules that compare a text, a number, or a yes or no, for the conditions of triggers and the decisions of workflows. A filter reads a missing value as an empty one; a strict reading answers that it cannot tell. |
-| `internal/triggers` | Cron schedule evaluation, commits on a branch, GitHub label events, manual event data, and input templates. |
-| `internal/skills` | Skill values, front matter validation, and private installation. |
+| `internal/triggers` | What starts a trigger: cron schedules, commits on a branch, GitHub label events, mail, finished tasks, requests, and input templates. It reaches GitHub and mail servers through the `GitHubAPI` and `MailOpener` ports. |
+| `internal/triggers/{gh,imap}` | The readers behind those ports: the logged-in `gh` command line, and an IMAP client that only reads. |
+| `internal/skills` | Skill values and front matter validation. |
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
-| `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, and the `Registry` that maps agent names to constructors. It imports no implementation. |
+| `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, the `Registry` that maps agent names to constructors, and the private installation of skills. It imports no implementation. |
 | `internal/agents/{fake,command,codex,claude,antigravity}` | One agent per CLI. `fake` is scriptable and needs no credentials. `command` runs the configured checks. `codex`, `claude` and `antigravity` run the provider CLIs. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
 | `internal/tools` | The tool broker, which checks grants and runs tools, and its input validation. `tools/hub`, `tools/mcp` and `tools/script` run the three kinds of tool. |
 | `internal/workspaces` | The `Workspace` port: isolated task files and diff evidence. |
@@ -48,9 +49,9 @@ The daemon recovers orphaned attempts before it serves requests. The dispatcher 
 
 For imports between GoWorkerAI packages, apply these rules to production code.
 
-1. Domain packages may import only the Go standard library. The workflow catalog also uses values from `internal/skills` and `internal/triggers`. The workflow catalog and the triggers share the rules of `internal/rules`. The skills package uses YAML for front matter.
+1. Domain packages may import only the Go standard library, without the packages that reach files, processes, databases or the network. The workflow catalog also uses values from `internal/skills` and `internal/triggers`. The workflow catalog and the triggers share the rules of `internal/rules`. The skills package uses YAML for front matter.
 2. Capability packages (`internal/agents`, `internal/tools`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
-3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
+3. Implementations below a capability package or `internal/triggers` may import their own parent, domain and platform packages, and the public `client`.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.
 5. Application packages (`internal/hub`, `internal/api`, `internal/cli`, `internal/eval`, `internal/agentmcp`, and `internal/webhook`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` and `internal/webhook` may also import the hub.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.

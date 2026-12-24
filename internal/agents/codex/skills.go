@@ -67,7 +67,7 @@ func installSkills(step agents.Step) (func() error, error) {
 		}
 		created = append(created, path)
 	}
-	if e := skills.Install(parent, step.Skills); e != nil {
+	if e := agents.InstallSkills(parent, step.Skills); e != nil {
 		return fail(e)
 	}
 	return cleanup, nil

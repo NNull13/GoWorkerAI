@@ -20,6 +20,8 @@ import (
 	hubtool "github.com/NNull13/GoWorkerAI/v2/internal/tools/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mcp"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/script"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/gh"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 	gitworkspace "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
@@ -47,6 +49,8 @@ func daemonDeps(stateDir string) serveDeps {
 			return store, nil
 		},
 		Workspace: gitworkspace.New(),
+		GitHubAPI: gh.Read,
+		OpenMail:  imap.Opener(nil),
 		NewAgent:  registry.New,
 		Specs:     manifestAdapters(),
 	}

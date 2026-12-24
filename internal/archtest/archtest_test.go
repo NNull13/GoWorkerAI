@@ -78,7 +78,8 @@ func classify(path string) packageRole {
 		if !ok {
 			continue
 		}
-		if entry.class == capability {
+		// The triggers are domain, and what reads their sources is below them.
+		if entry.class == capability || entry.prefix == "internal/triggers" {
 			class := implementation
 			if strings.Contains("/"+child+"/", "/internal/") {
 				class = testHelper
@@ -88,6 +89,13 @@ func classify(path string) packageRole {
 		return packageRole{class: entry.class}
 	}
 	return packageRole{}
+}
+
+// performsIO lists the standard packages that reach files, processes, databases
+// or the network. The domain reaches them only through what it is given.
+var performsIO = map[string]bool{
+	"crypto/tls": true, "database/sql": true, "io/ioutil": true, "log": true, "log/slog": true, "net/http": true,
+	"os": true, "os/exec": true, "os/signal": true, "syscall": true,
 }
 
 func permitsImport(from, to packageRole, source, target string, standard bool) bool {
@@ -101,7 +109,9 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 		return true
 	}
 	switch from.class {
-	case domain, platform, public:
+	case domain:
+		return standard && !performsIO[target]
+	case platform, public:
 		return standard
 	case root:
 		return true

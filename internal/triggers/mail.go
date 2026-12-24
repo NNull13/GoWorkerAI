@@ -38,11 +38,40 @@ const (
 	mailPort       = "993"
 	// checkTimeout is shorter than what a client of the daemon waits.
 	checkTimeout = 10 * time.Second
+	mailTimeout  = 20 * time.Second
 	gmailServer  = "imap.gmail.com:" + mailPort
 )
 
 // ErrMailPassword reports that nobody gave the password of the mailbox yet.
 var ErrMailPassword = errors.New("the mailbox has no password yet: edit the trigger in the window, or run goworker triggers password")
+
+// ErrMailLogin reports that the mail server refused the address or password.
+// It never carries the words of the server.
+var ErrMailLogin = errors.New("the mail server refused the address or the password; providers such as Gmail need an app password")
+
+// MailLogin says which folder to open and how to sign in to its server.
+type MailLogin struct {
+	Server, Address, Password, Folder string
+}
+
+// MailOpener opens a folder for reading only. It returns ErrMailLogin when the
+// server refuses the address or the password.
+type MailOpener func(ctx context.Context, login MailLogin) (MailFolder, error)
+
+// MailFolder is an open mail folder. Nothing it does changes the mailbox.
+type MailFolder interface {
+	// Numbering returns the UIDVALIDITY of the folder and the UID that its next
+	// mail will get. Neither is zero.
+	Numbering() (validity, next uint32)
+	// Between lists the UIDs of the mail numbered from first to last.
+	Between(first, last uint32) ([]uint32, error)
+	// Fetch reads up to limit bytes of a part of a mail: "HEADER", or "" for
+	// all of it. It returns nil for a mail that is gone.
+	Fetch(uid uint32, part string, limit int) ([]byte, error)
+	// Sent reports whether the server filed the mail as sent by the account itself.
+	Sent(uid uint32) (bool, error)
+	Close()
+}
 
 // mailProvider is what the providers that take an app password need.
 type mailProvider struct {
@@ -77,7 +106,7 @@ func (c MailConfig) Equal(other MailConfig) bool {
 type Mail struct {
 	config   MailConfig
 	password string
-	dial     MailDialer
+	opener   MailOpener
 }
 
 // NewMail validates the mailbox and fills in what its provider needs.
@@ -128,7 +157,7 @@ func NewMail(config MailConfig) (*Mail, error) {
 		}
 		config.From[i] = strings.ToLower(sender)
 	}
-	return &Mail{config: config, dial: dialMail}, nil
+	return &Mail{config: config}, nil
 }
 
 var mailHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
@@ -160,10 +189,10 @@ func (m *Mail) WithPassword(password string) *Mail {
 	return &copied
 }
 
-// WithDialer returns a copy that connects through dial.
-func (m *Mail) WithDialer(dial MailDialer) *Mail {
+// WithOpener returns a copy that reads the mailbox through opener.
+func (m *Mail) WithOpener(opener MailOpener) *Mail {
 	copied := *m
-	copied.dial = dial
+	copied.opener = opener
 	return &copied
 }
 
@@ -176,16 +205,19 @@ func (m *Mail) Fields() map[string]any {
 func (m *Mail) Check(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	s, _, _, err := m.open(ctx)
+	folder, err := m.open(ctx)
 	if err == nil {
-		s.close()
+		folder.Close()
 	}
 	return err
 }
 
-func (m *Mail) open(ctx context.Context) (s *imapSession, validity, next uint32, err error) {
+func (m *Mail) open(ctx context.Context) (MailFolder, error) {
+	if m.opener == nil {
+		return nil, errors.New("no mail client is configured")
+	}
 	if m.password == "" {
-		return nil, 0, 0, ErrMailPassword
+		return nil, ErrMailPassword
 	}
 	password := m.password
 	if m.config.Server == gmailServer {
@@ -193,9 +225,9 @@ func (m *Mail) open(ctx context.Context) (s *imapSession, validity, next uint32,
 		password = strings.ReplaceAll(password, " ", "")
 	}
 	if !printableASCII(password) {
-		return nil, 0, 0, ErrMailLogin
+		return nil, ErrMailLogin
 	}
-	return openIMAP(ctx, m.dial, m.config.Server, m.config.Address, password, m.config.Folder)
+	return m.opener(ctx, MailLogin{Server: m.config.Server, Address: m.config.Address, Password: password, Folder: m.config.Folder})
 }
 
 // Poll returns the oldest mail after cursor from an allowed sender. The cursor
@@ -205,11 +237,12 @@ func (m *Mail) open(ctx context.Context) (s *imapSession, validity, next uint32,
 func (m *Mail) Poll(ctx context.Context, cursor string, _ time.Time) (Poll, error) {
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	s, validity, next, err := m.open(ctx)
+	folder, err := m.open(ctx)
 	if err != nil {
 		return Poll{}, err
 	}
-	defer s.close()
+	defer folder.Close()
+	validity, next := folder.Numbering()
 	known, last, ok := parseMailKey(cursor)
 	if !ok || known != validity {
 		return Poll{Cursor: mailKey(validity, next-1)}, nil
@@ -218,13 +251,13 @@ func (m *Mail) Poll(ctx context.Context, cursor string, _ time.Time) (Poll, erro
 		return Poll{}, nil
 	}
 	newest := min(next-1, last+min(maxMailRange, next-1-last))
-	uids, err := s.between(last+1, newest)
+	uids, err := folder.Between(last+1, newest)
 	if err != nil {
 		return Poll{}, err
 	}
 	slices.Sort(uids)
 	for _, uid := range uids[:min(len(uids), maxMailPerPoll)] {
-		item, ok, err := m.read(s, validity, uid)
+		item, ok, err := m.read(folder, validity, uid)
 		if err != nil && uid != uids[0] {
 			// Keep what this poll examined, so a slow server cannot stop it for good.
 			return Poll{Cursor: mailKey(validity, last)}, nil
@@ -251,15 +284,15 @@ func (m *Mail) Resolve(ctx context.Context, key, _ string) (Item, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	s, current, _, err := m.open(ctx)
+	folder, err := m.open(ctx)
 	if err != nil {
 		return Item{}, err
 	}
-	defer s.close()
-	if current != validity {
+	defer folder.Close()
+	if current, _ := folder.Numbering(); current != validity {
 		return Item{}, errors.New("the mail server numbered the folder again")
 	}
-	item, ok, err := m.read(s, validity, uid)
+	item, ok, err := m.read(folder, validity, uid)
 	if err == nil && (!ok || item.Refused != "") {
 		err = errors.New("the mail is gone or no longer qualifies")
 	}
@@ -271,15 +304,16 @@ func (m *Mail) Resolve(ctx context.Context, key, _ string) (Item, error) {
 func (m *Mail) Recent(ctx context.Context) ([]Item, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	s, validity, next, err := m.open(ctx)
+	folder, err := m.open(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer s.close()
+	defer folder.Close()
+	validity, next := folder.Numbering()
 	if next == 1 {
 		return nil, nil
 	}
-	uids, err := s.between(next-min(maxMailRange, next-1), next-1)
+	uids, err := folder.Between(next-min(maxMailRange, next-1), next-1)
 	if err != nil {
 		return nil, err
 	}
@@ -287,14 +321,14 @@ func (m *Mail) Recent(ctx context.Context) ([]Item, error) {
 	slices.Reverse(uids)
 	var items []Item
 	for _, uid := range uids[:min(len(uids), MaxRecent)] {
-		header, err := s.header(uid)
+		header, err := mailHeader(folder, uid)
 		if err != nil {
 			return nil, err
 		}
 		if header == nil {
 			continue
 		}
-		item, ok, err := m.item(s, validity, uid, header)
+		item, ok, err := m.item(folder, validity, uid, header)
 		if err != nil {
 			return nil, err
 		}
@@ -307,10 +341,10 @@ func (m *Mail) Recent(ctx context.Context) ([]Item, error) {
 	return items, nil
 }
 
-// header reads the header of a mail. It is nil for one that is gone or that
+// mailHeader reads the header of a mail. It is nil for one that is gone or that
 // cannot be read.
-func (s *imapSession) header(uid uint32) (mail.Header, error) {
-	raw, err := s.fetch(uid, "HEADER", maxMailHeader)
+func mailHeader(folder MailFolder, uid uint32) (mail.Header, error) {
+	raw, err := folder.Fetch(uid, "HEADER", maxMailHeader)
 	if err != nil || raw == nil {
 		return nil, err
 	}
@@ -322,15 +356,15 @@ func (s *imapSession) header(uid uint32) (mail.Header, error) {
 }
 
 // read returns a mail of an allowed sender. ok is false for any other mail.
-func (m *Mail) read(s *imapSession, validity, uid uint32) (item Item, ok bool, err error) {
-	header, err := s.header(uid)
+func (m *Mail) read(folder MailFolder, validity, uid uint32) (item Item, ok bool, err error) {
+	header, err := mailHeader(folder, uid)
 	if err != nil || header == nil {
 		return Item{}, false, err
 	}
-	return m.item(s, validity, uid, header)
+	return m.item(folder, validity, uid, header)
 }
 
-func (m *Mail) item(s *imapSession, validity, uid uint32, header mail.Header) (item Item, ok bool, err error) {
+func (m *Mail) item(folder MailFolder, validity, uid uint32, header mail.Header) (item Item, ok bool, err error) {
 	sender, ok := mailSender(header)
 	if !ok || !slices.Contains(m.config.From, sender) {
 		return Item{}, false, nil
@@ -339,7 +373,7 @@ func (m *Mail) item(s *imapSession, validity, uid uint32, header mail.Header) (i
 	verified := verifiedSender(header, m.config.Verifier, sender)
 	if !verified && m.config.Server == gmailServer && sender == strings.ToLower(m.config.Address) {
 		// Gmail delivers what the account sends to itself without checking it.
-		if verified, err = s.sent(uid); err != nil {
+		if verified, err = folder.Sent(uid); err != nil {
 			return Item{}, false, err
 		}
 	}
@@ -347,7 +381,7 @@ func (m *Mail) item(s *imapSession, validity, uid uint32, header mail.Header) (i
 		item.Refused = RefusedVerification
 		return item, true, nil
 	}
-	raw, err := s.fetch(uid, "", maxMailRead)
+	raw, err := folder.Fetch(uid, "", maxMailRead)
 	if err != nil || raw == nil {
 		return Item{}, false, err
 	}
@@ -554,4 +588,8 @@ func parseMailKey(key string) (validity, uid uint32, ok bool) {
 	v, errV := strconv.ParseUint(first, 10, 32)
 	u, errU := strconv.ParseUint(second, 10, 32)
 	return uint32(v), uint32(u), errV == nil && errU == nil && v > 0
+}
+
+func printableASCII(text string) bool {
+	return text != "" && strings.IndexFunc(text, func(r rune) bool { return r < ' ' || r > '~' }) < 0
 }

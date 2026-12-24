@@ -2,30 +2,13 @@ package skills
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
-func TestParseAndInstall(t *testing.T) {
-	data := []byte("---\nname: review\ndescription: Review changes\n---\nInstructions\n")
-	name, description, err := Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	value := Skill{Name: name, Description: description, Files: []File{{Path: "SKILL.md", Data: data}, {Path: "scripts/test", Data: []byte("content")}}}
-	dir := t.TempDir()
-	if err := Install(dir, []Skill{value}); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "review", "scripts", "test")
-	got, err := os.ReadFile(path)
-	if err != nil || string(got) != "content" {
-		t.Fatalf("read: %q %v", got, err)
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("mode: %v %v", info, err)
+func TestParse(t *testing.T) {
+	name, description, err := Parse([]byte("---\nname: review\ndescription: Review changes\n---\nInstructions\n"))
+	if err != nil || name != "review" || description != "Review changes" {
+		t.Fatalf("Parse = %q, %q, %v", name, description, err)
 	}
 }
 
@@ -36,30 +19,8 @@ func TestRejectInvalid(t *testing.T) {
 		}
 	}
 	value := Skill{Name: "ok", Description: "x", Files: []File{{Path: "../outside", Data: []byte("x")}}}
-	if err := Install(t.TempDir(), []Skill{value}); err == nil {
+	if err := Validate(value); err == nil {
 		t.Fatal("accepted traversal")
-	}
-}
-
-func TestAttemptDir(t *testing.T) {
-	root := t.TempDir()
-	workspace := filepath.Join(root, "work")
-	if err := os.Mkdir(workspace, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := AttemptDir("", workspace); err == nil {
-		t.Fatal("accepted missing log path")
-	}
-	if _, err := AttemptDir(filepath.Join(workspace, "run.log"), workspace); err == nil {
-		t.Fatal("accepted log inside workspace")
-	}
-	dir, err := AttemptDir(filepath.Join(root, "run.log"), workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0700 {
-		t.Fatalf("attempt permissions: %v %v", info, err)
 	}
 }
 
@@ -80,12 +41,5 @@ func TestValidateFileLimitsAndCollisions(t *testing.T) {
 		if err := Validate(value); err == nil {
 			t.Fatalf("accepted invalid skill: %s", value.Name)
 		}
-	}
-	dir := t.TempDir()
-	if err := Install(dir, []Skill{valid}); err != nil {
-		t.Fatal(err)
-	}
-	if err := Install(dir, []Skill{valid}); err == nil {
-		t.Fatal("overwrote existing skill")
 	}
 }

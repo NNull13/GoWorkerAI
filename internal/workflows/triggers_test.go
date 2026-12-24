@@ -55,7 +55,7 @@ func TestTriggerSourceKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issues, err := triggers.NewGitHub("octo/widgets", "ready", nil)
+	issues, err := triggers.NewGitHub("octo/widgets", "ready")
 	if err != nil {
 		t.Fatal(err)
 	}

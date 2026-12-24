@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imaptest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap/imaptest"
 )
 
 // slowMailbox answers a connection only after release.
@@ -43,7 +44,7 @@ func (f *mailFixture) startSlowPoll() (finish func()) {
 	f.nextPoll()
 	f.server.Deliver(exampleMail + "Subject: hello\n\nText.")
 	slow := newSlowMailbox(f.server)
-	f.mailDialer = slow.Dial
+	f.openMail = imap.Opener(slow.Dial)
 	f.clock.Add(int64(time.Minute))
 	done := make(chan error, 1)
 	go func() { done <- f.pollTriggers(f.t.Context()) }()
@@ -108,7 +109,7 @@ func TestReadingOfATriggerThatChangedIsDropped(t *testing.T) {
 		{"other conditions", publish(withConditions(mailTrigger, `{"rules":[{"field":"subject","is":"equals","value":"bye"}]}`)), 0},
 		{"another source", publish(manualTrigger), 0},
 		{"another password", func(f *mailFixture) error {
-			f.mailDialer = f.server.Dial
+			f.openMail = imap.Opener(f.server.Dial)
 			return f.SetTriggerPassword(f.t.Context(), "intake", imaptest.Password)
 		}, 1},
 	} {
@@ -147,7 +148,7 @@ func TestSourcesAreReadAFewAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	slow := newSlowMailbox(f.server)
-	f.mailDialer = slow.Dial
+	f.openMail = imap.Opener(slow.Dial)
 	f.clock.Add(int64(time.Minute))
 	done := make(chan error, 1)
 	go func() { done <- f.pollTriggers(t.Context()) }()

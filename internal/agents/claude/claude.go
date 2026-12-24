@@ -47,7 +47,6 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
-	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -94,7 +93,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		return res, err
 	}
 	if len(step.Skills) > 0 {
-		dir, createErr := skills.AttemptDir(step.LogPath, step.Workspace)
+		dir, createErr := agents.SkillsDir(step.LogPath, step.Workspace)
 		if createErr != nil {
 			return res, fmt.Errorf("claude: %w", createErr)
 		}
@@ -106,7 +105,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 		if createErr := os.WriteFile(filepath.Join(plugin, "plugin.json"), []byte(`{"name":"goworker"}`), 0600); createErr != nil {
 			return res, createErr
 		}
-		if createErr := skills.Install(filepath.Join(dir, "skills"), step.Skills); createErr != nil {
+		if createErr := agents.InstallSkills(filepath.Join(dir, "skills"), step.Skills); createErr != nil {
 			return res, createErr
 		}
 		argv = append(argv, "--plugin-dir", dir)

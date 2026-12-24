@@ -69,7 +69,7 @@ func (s *Server) Commands() []string {
 	return append([]string(nil), s.commands...)
 }
 
-// Dial connects to the server. It is a triggers.MailDialer.
+// Dial connects to the server. It is an imap.Dialer.
 func (s *Server) Dial(context.Context, string) (net.Conn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

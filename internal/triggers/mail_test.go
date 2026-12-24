@@ -1,4 +1,4 @@
-package triggers
+package triggers_test
 
 import (
 	"context"
@@ -8,26 +8,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imaptest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap/imaptest"
 )
 
 const verified = "Authentication-Results: mx.example.net; dkim=pass header.d=example.com; dmarc=pass header.from=example.com\n"
 
-func newMailbox(t *testing.T, config MailConfig) (*Mail, *imaptest.Server) {
+func newMailbox(t *testing.T, config triggers.MailConfig) (*triggers.Mail, *imaptest.Server) {
 	t.Helper()
-	m, err := NewMail(config)
+	m, err := triggers.NewMail(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := imaptest.New()
-	return m.WithDialer(server.Dial).WithPassword(imaptest.Password), server
+	return m.WithOpener(imap.Opener(server.Dial)).WithPassword(imaptest.Password), server
 }
 
-func exampleMailbox(t *testing.T) (*Mail, *imaptest.Server) {
-	return newMailbox(t, MailConfig{Address: "bot@example.net", Server: "imap.example.net", Verifier: "mx.example.net", From: []string{"Ana@example.com"}})
+func exampleMailbox(t *testing.T) (*triggers.Mail, *imaptest.Server) {
+	return newMailbox(t, triggers.MailConfig{Address: "bot@example.net", Server: "imap.example.net", Verifier: "mx.example.net", From: []string{"Ana@example.com"}})
 }
 
-func poll(t *testing.T, m *Mail, cursor string) Poll {
+func poll(t *testing.T, m *triggers.Mail, cursor string) triggers.Poll {
 	t.Helper()
 	result, err := m.Poll(t.Context(), cursor, time.Time{})
 	if err != nil {
@@ -41,15 +43,15 @@ func TestMailPollStopsWithItsContext(t *testing.T) {
 	client, silent := net.Pipe()
 	t.Cleanup(func() { _ = silent.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
-	m = m.WithDialer(func(context.Context, string) (net.Conn, error) {
+	m = m.WithOpener(imap.Opener(func(context.Context, string) (net.Conn, error) {
 		time.AfterFunc(10*time.Millisecond, cancel)
 		return client, nil
-	})
+	}))
 	start := time.Now()
 	if _, err := m.Poll(ctx, "7-1", time.Time{}); err == nil {
 		t.Fatal("a silent server gave an answer")
 	}
-	if waited := time.Since(start); waited > mailTimeout/2 {
+	if waited := time.Since(start); waited > triggers.MailTimeout/2 {
 		t.Fatalf("the poll ended after %s, want it to end with its context", waited)
 	}
 }
@@ -98,7 +100,7 @@ func TestMailPoll(t *testing.T) {
 
 func TestMailPassesOverALotOfForeignMail(t *testing.T) {
 	m, server := exampleMailbox(t)
-	for range maxMailPerPoll + 5 {
+	for range triggers.MaxMailPerPoll + 5 {
 		server.Deliver("From: eve@example.com\n\nx")
 	}
 	if got := poll(t, m, "7-0").Cursor; got != "7-50" {
@@ -152,7 +154,7 @@ func TestMailBelievesOnlyVerifiedSenders(t *testing.T) {
 }
 
 func TestGmailBelievesWhatTheAccountSends(t *testing.T) {
-	m, server := newMailbox(t, MailConfig{Address: "me@gmail.com", From: []string{"me@gmail.com", "ana@example.com"}})
+	m, server := newMailbox(t, triggers.MailConfig{Address: "me@gmail.com", From: []string{"me@gmail.com", "ana@example.com"}})
 	server.DeliverSent("From: me@gmail.com\nSubject: note\n\nto myself")
 	server.Deliver("From: me@gmail.com\nSubject: forged\n\nx")
 	server.DeliverSent("From: ana@example.com\nSubject: other\n\nx")
@@ -168,7 +170,7 @@ func TestGmailBelievesWhatTheAccountSends(t *testing.T) {
 
 // Only Gmail says which mail the account sent, so nobody else is asked.
 func TestOwnMailNeedsVerificationElsewhere(t *testing.T) {
-	m, server := newMailbox(t, MailConfig{Address: "me@icloud.com", From: []string{"me@icloud.com"}})
+	m, server := newMailbox(t, triggers.MailConfig{Address: "me@icloud.com", From: []string{"me@icloud.com"}})
 	server.DeliverSent("From: me@icloud.com\nSubject: x\n\nx")
 	if item := poll(t, m, "7-0").Item; item.Refused == "" {
 		t.Fatalf("unverified mail started a task: %+v", item)
@@ -190,7 +192,7 @@ func TestMailText(t *testing.T) {
 		"windows-1252": {"Content-Type: text/plain; charset=windows-1252\nContent-Transfer-Encoding: quoted-printable\n\n=9320 =80=94 =96 a=F1o\n", "“20 €” – año"},
 		"latin9":       {"Content-Type: text/plain; charset=ISO-8859-15\nContent-Transfer-Encoding: quoted-printable\n\n20 =A4\n", "20 €"},
 		"control":      {"\na\x1b[31mb\x00c\n", "a[31mbc"},
-		"cut":          {"Content-Type: multipart/mixed; boundary=a\n\n--a\nContent-Type: text/plain; charset=utf-8\n\n" + big + "--a--\n", Trunc(maxMailBody, strings.TrimSpace(big))},
+		"cut":          {"Content-Type: multipart/mixed; boundary=a\n\n--a\nContent-Type: text/plain; charset=utf-8\n\n" + big + "--a--\n", triggers.Trunc(triggers.MaxMailBody, strings.TrimSpace(big))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, server := exampleMailbox(t)
@@ -207,74 +209,43 @@ func TestMailSignIn(t *testing.T) {
 	if err := m.Check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.WithPassword("secret one").Check(t.Context()); !errors.Is(err, ErrMailLogin) || strings.Contains(err.Error(), "secret") {
+	if err := m.WithPassword("secret one").Check(t.Context()); !errors.Is(err, triggers.ErrMailLogin) || strings.Contains(err.Error(), "secret") {
 		t.Errorf("wrong password = %v", err)
 	}
-	if err := m.WithPassword("").Check(t.Context()); !errors.Is(err, ErrMailPassword) {
+	if err := m.WithPassword("").Check(t.Context()); !errors.Is(err, triggers.ErrMailPassword) {
 		t.Errorf("no password = %v", err)
 	}
 	before := len(server.Commands())
-	if err := m.WithPassword("x\"\r\na9 DELETE INBOX").Check(t.Context()); !errors.Is(err, ErrMailLogin) || len(server.Commands()) != before {
+	if err := m.WithPassword("x\"\r\na9 DELETE INBOX").Check(t.Context()); !errors.Is(err, triggers.ErrMailLogin) || len(server.Commands()) != before {
 		t.Errorf("a password with line ends reached the server: %v", err)
 	}
-	gmail, _ := newMailbox(t, MailConfig{Address: "me@gmail.com", From: []string{"me@gmail.com"}})
+	gmail, _ := newMailbox(t, triggers.MailConfig{Address: "me@gmail.com", From: []string{"me@gmail.com"}})
 	if err := gmail.WithPassword("app pass word").Check(t.Context()); err != nil {
 		t.Errorf("app password in groups = %v", err)
 	}
 }
 
-// The default connection is encrypted and checks who answers.
-func TestMailNeedsTLS(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	received := make(chan string, 1)
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		_, _ = conn.Write([]byte("* OK ready\r\n"))
-		data := make([]byte, 1024)
-		n, _ := conn.Read(data)
-		received <- string(data[:n])
-	}()
-	m, err := NewMail(MailConfig{Address: "bot@example.net", Server: listener.Addr().String(), Verifier: "mx", From: []string{"a@example.com"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.WithPassword("hunter2").Check(t.Context()); err == nil {
-		t.Fatal("signed in without TLS")
-	}
-	if got := <-received; strings.Contains(got, "hunter2") {
-		t.Fatal("the password went out in the clear")
-	}
-}
-
 func TestNewMail(t *testing.T) {
-	good := MailConfig{Address: "me@gmail.com", From: []string{"me@gmail.com"}}
+	good := triggers.MailConfig{Address: "me@gmail.com", From: []string{"me@gmail.com"}}
 	for name, tt := range map[string]struct {
-		change func(*MailConfig)
+		change func(*triggers.MailConfig)
 		want   string
 	}{
-		"gmail":            {func(*MailConfig) {}, ""},
-		"icloud":           {func(c *MailConfig) { c.Address = "me@icloud.com" }, ""},
-		"no address":       {func(c *MailConfig) { c.Address = "" }, "address:"},
-		"name and address": {func(c *MailConfig) { c.Address = "Me <me@gmail.com>" }, "address:"},
-		"no senders":       {func(c *MailConfig) { c.From = nil }, "allowed senders"},
-		"whole domain":     {func(c *MailConfig) { c.From = []string{"@gmail.com"} }, "from:"},
-		"unknown server":   {func(c *MailConfig) { c.Address = "me@example.com" }, "server must name"},
-		"no verifier":      {func(c *MailConfig) { c.Server = "imap.example.com" }, "verifier must be"},
-		"bad host":         {func(c *MailConfig) { c.Server = "a b" }, "host name"},
-		"bad port":         {func(c *MailConfig) { c.Server = "a:0" }, "invalid port"},
-		"folder":           {func(c *MailConfig) { c.Folder = "a\r\nb" }, "folder must have"},
+		"gmail":            {func(*triggers.MailConfig) {}, ""},
+		"icloud":           {func(c *triggers.MailConfig) { c.Address = "me@icloud.com" }, ""},
+		"no address":       {func(c *triggers.MailConfig) { c.Address = "" }, "address:"},
+		"name and address": {func(c *triggers.MailConfig) { c.Address = "Me <me@gmail.com>" }, "address:"},
+		"no senders":       {func(c *triggers.MailConfig) { c.From = nil }, "allowed senders"},
+		"whole domain":     {func(c *triggers.MailConfig) { c.From = []string{"@gmail.com"} }, "from:"},
+		"unknown server":   {func(c *triggers.MailConfig) { c.Address = "me@example.com" }, "server must name"},
+		"no verifier":      {func(c *triggers.MailConfig) { c.Server = "imap.example.com" }, "verifier must be"},
+		"bad host":         {func(c *triggers.MailConfig) { c.Server = "a b" }, "host name"},
+		"bad port":         {func(c *triggers.MailConfig) { c.Server = "a:0" }, "invalid port"},
+		"folder":           {func(c *triggers.MailConfig) { c.Folder = "a\r\nb" }, "folder must have"},
 	} {
 		config := good
 		tt.change(&config)
-		_, err := NewMail(config)
+		_, err := triggers.NewMail(config)
 		if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
 		}

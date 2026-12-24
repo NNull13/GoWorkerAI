@@ -1,14 +1,11 @@
 package triggers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,13 +18,11 @@ import (
 const GitHubSource = "github"
 
 const (
-	githubPageSize  = 100
-	githubMaxPages  = 10
-	githubTimeout   = 30 * time.Second
-	githubMaxBody   = 16 << 10
-	githubMaxTitle  = 512
-	githubMaxLabel  = 100
-	githubMaxStderr = 200
+	githubPageSize = 100
+	githubMaxPages = 10
+	githubMaxBody  = 16 << 10
+	githubMaxTitle = 512
+	githubMaxLabel = 100
 )
 
 var (
@@ -52,19 +47,19 @@ type GitHub struct {
 	api        GitHubAPI
 }
 
-// NewGitHub validates the repository ("owner/name") and label. A nil api
-// reads through the `gh` command line.
-func NewGitHub(repository, label string, api GitHubAPI) (*GitHub, error) {
+// NewGitHub validates the repository ("owner/name") and label.
+func NewGitHub(repository, label string) (*GitHub, error) {
 	if !githubRepository.MatchString(repository) || strings.Contains(repository, "..") {
 		return nil, errors.New("repository must be OWNER/NAME")
 	}
 	if label == "" || len(label) > githubMaxLabel || strings.IndexFunc(label, unicode.IsControl) >= 0 {
 		return nil, fmt.Errorf("label must be 1 to %d characters without control characters", githubMaxLabel)
 	}
-	if api == nil {
-		api = ghCommand
-	}
-	return &GitHub{repository: repository, label: label, api: api}, nil
+	return &GitHub{repository: repository, label: label, api: noGitHubAPI}, nil
+}
+
+func noGitHubAPI(context.Context, string) ([]byte, error) {
+	return nil, errors.New("no GitHub reader is configured")
 }
 
 // SourceKey identifies the repository and label, so changing either restarts
@@ -83,6 +78,9 @@ func (g *GitHub) Fields() map[string]any {
 
 // WithAPI returns a copy that reads through api.
 func (g *GitHub) WithAPI(api GitHubAPI) *GitHub {
+	if api == nil {
+		api = noGitHubAPI
+	}
 	copied := *g
 	copied.api = api
 	return &copied
@@ -286,27 +284,4 @@ func cmpInt64(a, b int64) int {
 	default:
 		return 0
 	}
-}
-
-// ghCommand reads a path with the logged-in `gh` command line.
-func ghCommand(ctx context.Context, path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, githubTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "api", "-H", "Accept: application/vnd.github+json", path)
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "NO_COLOR=1")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if strings.Contains(stderr.String(), "HTTP 404") {
-			return nil, ErrNotFound
-		}
-		if errors.Is(err, exec.ErrNotFound) {
-			return nil, errors.New("gh is not installed")
-		}
-		return nil, fmt.Errorf("gh api failed (run gh auth status): %s", Trunc(githubMaxStderr, strings.Join(strings.Fields(stderr.String()), " ")))
-	}
-	return stdout.Bytes(), nil
 }

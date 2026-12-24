@@ -9,7 +9,8 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imaptest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap/imaptest"
 )
 
 // wantStart starts a trigger by hand and checks the task that comes back.
@@ -182,7 +183,7 @@ func TestStartOfATriggerThatChangedIsRefused(t *testing.T) {
 	f.server.Deliver(exampleMail + "Subject: Invoice\n\nPay.")
 	key := trialKeys(t, f.Hub)["Invoice"]
 	slow := newSlowMailbox(f.server)
-	f.mailDialer = slow.Dial
+	f.openMail = imap.Opener(slow.Dial)
 	failed := make(chan error, 1)
 	go func() {
 		_, _, err := f.StartTrigger(t.Context(), "intake", key)

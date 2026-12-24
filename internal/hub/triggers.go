@@ -528,8 +528,7 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 	return h.db.SaveTrigger(ctx, &state, append(recovered, events...)...)
 }
 
-// triggerSource returns what polls t, reading GitHub through the hub's
-// configured reader when one is set.
+// triggerSource returns what polls t.
 func (h *Hub) triggerSource(cat workflows.Catalog, id string, t workflows.Trigger) triggers.Source {
 	if t.Finished != nil {
 		return t.Finished.WithLog(&finishedLog{h, id, t})
@@ -541,10 +540,7 @@ func (h *Hub) triggerSource(cat workflows.Catalog, id string, t workflows.Trigge
 		return h.mailbox(t.Mail)
 	}
 	if t.GitHub != nil {
-		if h.githubAPI != nil {
-			return t.GitHub.WithAPI(h.githubAPI)
-		}
-		return t.GitHub
+		return t.GitHub.WithAPI(h.githubAPI)
 	}
 	return t.Schedule
 }

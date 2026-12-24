@@ -12,7 +12,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imaptest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap/imaptest"
 )
 
 // try returns a line per item: what it is, and its input or why it is skipped.

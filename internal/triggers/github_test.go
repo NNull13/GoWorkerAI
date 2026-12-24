@@ -30,7 +30,7 @@ func TestNewGitHub(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := NewGitHub(tt.repository, tt.label, nil)
+			_, err := NewGitHub(tt.repository, tt.label)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -79,11 +79,11 @@ const eventsPath = "repos/owner/repo/issues/events?page=1&per_page=100"
 
 func newTestGitHub(t *testing.T, api *fakeAPI) *GitHub {
 	t.Helper()
-	g, err := NewGitHub("owner/repo", "Goworker", api.read)
+	g, err := NewGitHub("owner/repo", "Goworker")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return g
+	return g.WithAPI(api.read)
 }
 
 func TestGitHubPoll(t *testing.T) {
@@ -258,7 +258,7 @@ func TestGitHubResolve(t *testing.T) {
 
 func TestGitHubSourceKey(t *testing.T) {
 	t.Parallel()
-	g, _ := NewGitHub("owner/repo", "ready", nil)
+	g, _ := NewGitHub("owner/repo", "ready")
 	if got := g.SourceKey(); got != "github/owner/repo/ready" {
 		t.Fatalf("key = %q", got)
 	}
