@@ -23,6 +23,7 @@
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_form.js"></script>
+    <script defer src="./app/views/trigger_trial.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/views/notifications.js"></script>
     <script defer src="./app/main.js"></script>
@@ -788,9 +789,11 @@
                 </div>
               </div>
             </details>
+            <div id="trigger-trial" class="trigger-trial" role="status"></div>
             <p id="trigger-error" class="field-error" role="alert"></p>
             <div class="trigger-actions">
               <button type="button" id="trigger-remove" class="action-button" data-i18n="triggers.remove">Delete</button>
+              <button type="button" id="trigger-try" class="action-button" data-i18n="triggers.try">Try it</button>
               <button type="button" id="trigger-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
               <button type="submit" id="trigger-save" class="action-button action-primary" data-i18n="triggers.save">Save</button>
             </div>

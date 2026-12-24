@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
 )
@@ -37,23 +38,37 @@ func (w *Workspace) NewCommits(ctx context.Context, project, branch, after, unti
 	if !known {
 		revs, limit = until, 1
 	}
+	commits, err := readCommits(ctx, project, revs, limit, files)
+	return until, commits, err
+}
+
+// RecentCommits returns the last commits of branch as NewCommits does, at most count.
+func (w *Workspace) RecentCommits(ctx context.Context, project, branch string, count int, files bool) ([]triggers.Commit, error) {
+	tip, err := w.BranchTip(ctx, project, branch)
+	if err != nil {
+		return nil, err
+	}
+	return readCommits(ctx, project, tip, count, files)
+}
+
+func readCommits(ctx context.Context, project, revs string, limit int, files bool) ([]triggers.Commit, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	const fields = 4
+	const fields = 5
 	args := []string{
 		"-c", "core.quotePath=false", "log", "--first-parent", "--no-show-signature", "--no-color", "--encoding=UTF-8",
-		"--max-count=" + strconv.Itoa(limit), "--format=tformat:%H%x00%an%x00%s%x00%B%x00",
+		"--max-count=" + strconv.Itoa(limit), "--format=tformat:%H%x00%an%x00%cI%x00%s%x00%B%x00",
 	}
 	if files {
 		args = append(args, "--name-only", "--no-renames", "--diff-merges=first-parent")
 	}
 	out, err := run(ctx, project, nil, append(args, "--end-of-options", revs, "--")...)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	parts := strings.Split(strings.ToValidUTF8(string(out), "�"), "\x00")
 	if len(parts)%fields != 1 {
-		return "", nil, fmt.Errorf("git log returned %d fields", len(parts))
+		return nil, fmt.Errorf("git log returned %d fields", len(parts))
 	}
 	commits := make([]triggers.Commit, 0, len(parts)/fields)
 	for ; len(parts) > fields; parts = parts[fields:] {
@@ -63,11 +78,15 @@ func (w *Workspace) NewCommits(ctx context.Context, project, branch, after, unti
 		if len(parts) == fields+1 && last != "" {
 			paths = append(paths, last)
 		}
+		at, err := time.Parse(time.RFC3339, parts[2])
+		if err != nil {
+			return nil, fmt.Errorf("read the date of a commit: %w", err)
+		}
 		commits = append(commits, triggers.Commit{
-			Hash: hash, Author: parts[1], Title: parts[2], Message: strings.TrimSpace(parts[3]), Files: paths,
+			Hash: hash, Author: parts[1], At: at, Title: parts[3], Message: strings.TrimSpace(parts[4]), Files: paths,
 		})
 	}
-	return until, commits, nil
+	return commits, nil
 }
 
 // cutLast splits the lines of a text into the ones before the last and the last.

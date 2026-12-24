@@ -44,6 +44,7 @@ const MaxResponseBytes = 8 << 20
 const MaxSubmitTaskBytes = 128 << 10
 const MaxTriggerPasswordBytes = 4 << 10
 const MaxTryDecisionBytes = 128 << 10
+const MaxTryTriggerBytes = 512 << 10
 const OperatorTokenFileEnv = "GOWORKER_OPERATOR_TOKEN_FILE"
 const PauseBudget = "budget"
 const PauseConfigChanged = "config_changed"
@@ -533,9 +534,24 @@ type TriggerList struct
 type TriggerList.Triggers []Trigger json:"triggers"
 type TriggerPasswordRequest struct
 type TriggerPasswordRequest.Password string json:"password"
+type TriggerTrial struct
+type TriggerTrial.Items []TriggerTrialItem json:"items"
+type TriggerTrialItem struct
+type TriggerTrialItem.At *time.Time json:"at,omitempty"
+type TriggerTrialItem.By string json:"by,omitempty"
+type TriggerTrialItem.Detail string json:"detail,omitempty"
+type TriggerTrialItem.Inputs json.RawMessage json:"inputs,omitempty"
+type TriggerTrialItem.Item string json:"item"
+type TriggerTrialItem.Reason string json:"reason,omitempty"
+type TriggerTrialItem.Starts bool json:"starts"
+type TriggerTrialItem.Title string json:"title,omitempty"
 type TryDecisionRequest struct
 type TryDecisionRequest.Decision json.RawMessage json:"decision"
 type TryDecisionRequest.Values map[string]json.RawMessage json:"values,omitempty"
+type TryTriggerRequest struct
+type TryTriggerRequest.ID string json:"id,omitempty"
+type TryTriggerRequest.Password string json:"password,omitempty"
+type TryTriggerRequest.Trigger json.RawMessage json:"trigger,omitempty"
 type UsageAttempt struct
 type UsageAttempt.Attempt int json:"attempt"
 type UsageAttempt.CostMicroUSD *int64 json:"cost_micro_usd"

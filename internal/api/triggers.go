@@ -37,6 +37,21 @@ func (s *server) handleTriggerFire(w http.ResponseWriter, r *http.Request) {
 	respond(w, result, err)
 }
 
+func (s *server) handleTriggerTry(w http.ResponseWriter, r *http.Request) {
+	var req client.TryTriggerRequest
+	if !decode(w, r, &req, client.MaxTryTriggerBytes) {
+		return
+	}
+	items, err := s.hub.TryTrigger(r.Context(), req.ID, req.Trigger, req.Password)
+	respond(w, client.TriggerTrial{Items: wireList(items, func(item hub.TriggerTrial) client.TriggerTrialItem {
+		wire := client.TriggerTrialItem{Item: item.Key, Title: item.Title, By: item.By, Starts: item.Skip == "", Reason: item.Skip, Detail: item.Detail, Inputs: item.Inputs}
+		if !item.At.IsZero() {
+			wire.At = new(item.At.UTC())
+		}
+		return wire
+	})}, err)
+}
+
 func (s *server) handleTriggerPassword(w http.ResponseWriter, r *http.Request) {
 	var req client.TriggerPasswordRequest
 	if !decode(w, r, &req, client.MaxTriggerPasswordBytes) {

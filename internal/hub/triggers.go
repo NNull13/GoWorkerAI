@@ -443,7 +443,7 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 		}
 		skip := item.Refused
 		if skip == "" && item.Key != "" && !t.Conditions.Met(item.Fields) {
-			skip = "conditions"
+			skip = skipConditions
 		}
 		if skip != "" {
 			// Nothing to retry: the next poll goes on from the item.
@@ -539,16 +539,22 @@ func (h *Hub) commitLog(root, branch string, files bool) triggers.CommitLog {
 		if err != nil || len(commits) == 0 {
 			return end, nil, err
 		}
-		hashes := make([]string, len(commits))
-		for i, c := range commits {
-			hashes[i] = c.Hash
-		}
-		own, err := h.db.TriggeredDeliveries(ctx, hashes)
+		own, err := h.ownDeliveries(ctx, commits)
 		if err != nil {
 			return "", nil, err
 		}
 		return end, slices.DeleteFunc(commits, func(c triggers.Commit) bool { return slices.Contains(own, c.Hash) }), nil
 	}
+}
+
+// ownDeliveries returns the hashes of the commits that the hub delivered for a
+// task that a trigger started.
+func (h *Hub) ownDeliveries(ctx context.Context, commits []triggers.Commit) ([]string, error) {
+	hashes := make([]string, len(commits))
+	for i, c := range commits {
+		hashes[i] = c.Hash
+	}
+	return h.db.TriggeredDeliveries(ctx, hashes)
 }
 
 // failTriggerPoll keeps the pending slot and retries after an exponential

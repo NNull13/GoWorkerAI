@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -279,5 +280,48 @@ func TestGitHubPollStopsAtPublicationTime(t *testing.T) {
 	}
 	if len(api.calls) != 1 {
 		t.Fatalf("poll read %d paths, want only the first page: %v", len(api.calls), api.calls)
+	}
+}
+
+func TestGitHubRecentSaysWhatEachLabelDoes(t *testing.T) {
+	t.Parallel()
+	const at = "2026-01-01T10:01:30Z"
+	pull := strings.Replace(event(5, "labeled", "goworker", "writer", "open", 9, at), `"state"`, `"pull_request":{},"state"`, 1)
+	var many []string
+	for id := int64(30); id > 30-MaxRecent-3; id-- {
+		many = append(many, event(id, "labeled", "goworker", "writer", "open", int(id), at))
+	}
+	for _, tt := range []struct {
+		name   string
+		events []string
+		want   []string
+	}{
+		{"reasons", []string{
+			event(9, "labeled", "GoWorker", "writer", "open", 1, at), event(8, "labeled", "goworker", "reader", "open", 2, at),
+			event(7, "labeled", "goworker", "writer", "closed", 3, at), event(6, "labeled", "bug", "writer", "open", 4, at), pull,
+			event(4, "unlabeled", "goworker", "writer", "open", 1, at),
+		}, []string{"9 Title 1 ", "8 Title 2 not_collaborator", "7 Title 3 issue_closed", "5 Title 9 pull_request"}},
+		{"none", nil, nil},
+		{"the last ones", many, []string{"30 Title 30 ", "29 Title 29 ", "28 Title 28 ", "27 Title 27 ", "26 Title 26 ", "25 Title 25 ",
+			"24 Title 24 ", "23 Title 23 ", "22 Title 22 ", "21 Title 21 "}},
+	} {
+		api := &fakeAPI{events: map[string]string{eventsPath: "[" + strings.Join(tt.events, ",") + "]"}, permissions: map[string]string{"writer": "write", "reader": "read"}}
+		items, err := newTestGitHub(t, api).Recent(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range items {
+			if item.At.IsZero() || item.By == "" {
+				t.Errorf("%s: item without date or author: %+v", tt.name, item)
+			}
+			got = append(got, item.Key+" "+item.Title+" "+item.Refused)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	if _, err := newTestGitHub(t, &fakeAPI{err: errors.New("no network")}).Recent(t.Context()); err == nil {
+		t.Error("a failed read gave no error")
 	}
 }

@@ -144,6 +144,7 @@ type backend interface {
 	Triggers(context.Context) ([]triggerView, error)
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	SetTriggerPassword(ctx context.Context, id, password string) error
+	TryTrigger(ctx context.Context, req client.TryTriggerRequest) (client.TriggerTrial, error)
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
 	TaskWork(context.Context, string) (workView, error)
@@ -312,6 +313,14 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	mux.HandleFunc("GET /triggers", func(w http.ResponseWriter, r *http.Request) {
 		list, err := data.Triggers(r.Context())
 		writeResult(w, list, err)
+	})
+	mux.HandleFunc("POST /triggers/try", func(w http.ResponseWriter, r *http.Request) {
+		var req client.TryTriggerRequest
+		if !decodeJSON(w, r, &req, client.MaxTryTriggerBytes) {
+			return
+		}
+		trial, err := data.TryTrigger(r.Context(), req)
+		writeResult(w, trial, err)
 	})
 	mux.HandleFunc("POST /triggers/{id}/pause", func(w http.ResponseWriter, r *http.Request) {
 		err := data.SetTriggerPaused(r.Context(), r.PathValue("id"), true)

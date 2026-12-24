@@ -53,6 +53,42 @@ func (c *Client) FireTrigger(ctx context.Context, id string, req FireTriggerRequ
 	return call[Task](ctx, c, http.MethodPost, path+"/fire", req, MaxSubmitTaskBytes)
 }
 
+// TryTriggerRequest asks what a trigger would do. Without Trigger, the
+// published trigger with the ID is tried.
+type TryTriggerRequest struct {
+	ID string `json:"id,omitempty"`
+	// Trigger is a definition that need not be published, as the configuration
+	// writes it.
+	Trigger json.RawMessage `json:"trigger,omitempty"`
+	// Password signs in to the mailbox of a mail trigger. It is not kept.
+	Password string `json:"password,omitempty"`
+}
+
+// TriggerTrial is what a trigger does with the last items of its source,
+// newest first, or with the next times of its schedule.
+type TriggerTrial struct {
+	Items []TriggerTrialItem `json:"items"`
+}
+
+// TriggerTrialItem is a commit, an issue, a mail or a time.
+type TriggerTrialItem struct {
+	Item  string     `json:"item"`
+	Title string     `json:"title,omitempty"`
+	By    string     `json:"by,omitempty"`
+	At    *time.Time `json:"at,omitempty"`
+	// Starts says that it starts a task, which gets Inputs. Otherwise Reason is
+	// a code that says why not, and Detail explains it when it is not enough.
+	Starts bool            `json:"starts"`
+	Reason string          `json:"reason,omitempty"`
+	Detail string          `json:"detail,omitempty"`
+	Inputs json.RawMessage `json:"inputs,omitempty"`
+}
+
+// TryTrigger shows what a trigger would do, without starting anything.
+func (c *Client) TryTrigger(ctx context.Context, req TryTriggerRequest) (TriggerTrial, error) {
+	return call[TriggerTrial](ctx, c, http.MethodPost, "/triggers/try", req, MaxTryTriggerBytes)
+}
+
 // TriggerPasswordRequest carries the password of the mailbox of a mail trigger.
 type TriggerPasswordRequest struct {
 	Password string `json:"password"`

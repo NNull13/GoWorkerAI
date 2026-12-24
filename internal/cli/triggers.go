@@ -23,6 +23,8 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 		return printResult(c.ListTriggers(ctx))
 	case len(args) <= 2 && len(args) > 0 && args[0] == "log":
 		return triggerLog(ctx, c, args[1:])
+	case len(args) == 2 && args[0] == "try":
+		return printResult(c.TryTrigger(ctx, client.TryTriggerRequest{ID: args[1]}))
 	case len(args) == 2 && args[0] == "pause":
 		return printResult(c.PauseTrigger(ctx, args[1]))
 	case len(args) == 2 && args[0] == "resume":

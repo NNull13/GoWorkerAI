@@ -45,6 +45,11 @@ func triggerDaemon(t *testing.T) (*ClientBackend, *recorder) {
 		}
 		reply(w, http.StatusOK, client.Task{ID: "t_7", Status: client.TaskQueued, Source: "trigger/" + r.PathValue("id")})
 	})
+	mux.HandleFunc("POST /triggers/try", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		rec.add(r, string(body))
+		reply(w, http.StatusOK, client.TriggerTrial{Items: []client.TriggerTrialItem{{Item: "7-1", Reason: "conditions"}}})
+	})
 	dir := stubDaemon(t, mux)
 	api := client.New(client.SocketPath(dir))
 	t.Cleanup(api.CloseIdleConnections)
@@ -111,7 +116,13 @@ func TestTriggerRoutes(t *testing.T) {
 	if !rec.has("POST /triggers/deploy/fire") {
 		t.Fatalf("requests = %v", rec.reqs)
 	}
+	const tried = `{"trigger":{"source":"mail"},"password":"p"}`
 	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/triggers/try", strings.NewReader(tried)))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"reason":"conditions"`) || rec.body["POST /triggers/try"] != tried {
+		t.Fatalf("try = %d %s, sent %s", w.Code, w.Body, rec.body["POST /triggers/try"])
+	}
+	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/triggers/nightly/fire", http.NoBody))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "TRIGGER_PAUSED") {
 		t.Fatalf("paused fire = %d %s", w.Code, w.Body.String())

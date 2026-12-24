@@ -28,7 +28,24 @@ type Item struct {
 	Fields map[string]any
 	// Refused says why the item can start nothing. The trigger passes over it.
 	Refused string
+	// Title, By and At let a person recognize the item: its subject, who wrote
+	// it and when.
+	Title, By string
+	At        time.Time
 }
+
+// MaxRecent is how many items a trial of a source looks at.
+const MaxRecent = 10
+
+// Reasons of an item that its source refuses.
+const (
+	RefusedSender       = "sender_not_allowed"
+	RefusedVerification = "sender_not_verified"
+	RefusedPullRequest  = "pull_request"
+	RefusedClosedIssue  = "issue_closed"
+	RefusedActor        = "not_collaborator"
+	RefusedOwnDelivery  = "own_delivery"
+)
 
 // Poll reports the next item and, when catch-up passes over missed slots, the
 // latest slot it passed over. Without an item, a non-empty Cursor moves the
@@ -242,6 +259,16 @@ func (s *Schedule) find(ctx context.Context, from, through time.Time, step time.
 	return time.Time{}, nil
 }
 
+// Upcoming returns the next slots after now.
+func (s *Schedule) Upcoming(now time.Time, count int) []Item {
+	var items []Item
+	until := now.AddDate(5, 0, 0)
+	for slot := s.Next(now, until); !slot.IsZero() && len(items) < count; slot = s.Next(slot, until) {
+		items = append(items, s.item(slot))
+	}
+	return items
+}
+
 // Resolve reconstructs a pending schedule slot from its durable key.
 func (s *Schedule) Resolve(_ context.Context, key, _ string) (Item, error) { return s.Item(key) }
 
@@ -259,7 +286,7 @@ func (s *Schedule) item(slot time.Time) Item {
 		return Item{}
 	}
 	key := slot.UTC().Format(time.RFC3339)
-	return Item{Key: key, Fields: map[string]any{
+	return Item{Key: key, At: slot, Fields: map[string]any{
 		"slot": key, "local_slot": slot.In(s.location).Format(time.RFC3339),
 	}}
 }

@@ -338,6 +338,56 @@ assert.equal(errorFor({code: "REVISION_CONFLICT", message: "x"}), "general");
 `, "app/views/trigger_form.js")
 }
 
+func TestTriggerTrial(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const win = makeWindow();
+const {context, $} = win;
+const run = (code) => vm.runInContext(code, context);
+context.triggerForm = {id: "in"};
+context.readTrigger = () => context.definition;
+context.definition = {source: "mail"};
+context.triggerErrorText = (error) => error.message;
+context.post = (body) => JSON.parse(body);
+const drawn = [];
+load(context, process.argv[1]);
+run('renderTriggerTrial = (source, items) => { drawn.push([source, items]); }', context.drawn = drawn);
+$("trigger-password").value = "secret";
+let answers = [];
+const sent = [];
+context.request = (path, body) => { sent.push([path, body]); return new Promise((resolve, reject) => answers.push({resolve, reject})); };
+(async () => {
+  const first = run('tryTrigger()');
+  assert.deepEqual(sent, [["./triggers/try", {id: "in", trigger: {source: "mail"}, password: "secret"}]]);
+  assert.equal($("trigger-try").disabled, true);
+  // The form changed while the first one was on its way.
+  run('clearTriggerTrial()');
+  assert.equal($("trigger-try").disabled, false);
+  answers[0].resolve({items: [{item: "old"}]});
+  await first;
+  assert.deepEqual(drawn, [], "a late answer is not shown");
+
+  context.definition = {source: "git"};
+  const second = run('tryTrigger()');
+  assert.equal(sent[1][1].password, undefined, "only a mailbox gets the password");
+  answers[1].resolve({items: [{item: "new"}]});
+  await second;
+  assert.equal(JSON.stringify(drawn), JSON.stringify([["git", [{item: "new"}]]]));
+  assert.equal($("trigger-try").disabled, false);
+
+  const third = run('tryTrigger()');
+  answers[2].reject(new Error("no branch"));
+  await third;
+  assert.equal($("trigger-error").textContent, "no branch");
+  assert.equal($("trigger-try").disabled, false);
+
+  context.definition = null;
+  await run('tryTrigger()');
+  assert.equal(sent.length, 3, "a form that lacks something asks nothing");
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "app/views/trigger_trial.js")
+}
+
 func TestTriggerPassword(t *testing.T) {
 	t.Parallel()
 	runNode(t, fakeWindow+`

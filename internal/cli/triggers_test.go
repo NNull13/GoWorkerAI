@@ -255,7 +255,7 @@ func TestTriggersCommandDaemonError(t *testing.T) {
 }
 
 func TestTriggersCommandUsageLine(t *testing.T) {
-	const wantLine = "usage: goworker triggers list | log [ID] | pause ID | resume ID | password ID | run|fire ID --request-id ID [--input FILE|-]"
+	const wantLine = "usage: goworker triggers list | log [ID] | try ID | pause ID | resume ID | password ID | run|fire ID --request-id ID [--input FILE|-]"
 	for _, args := range [][]string{
 		{"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
 		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "bogus"},

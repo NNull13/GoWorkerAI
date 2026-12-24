@@ -26,6 +26,8 @@ const (
 	MaxDecideApprovalBytes = 32 << 10
 	// MaxTriggerPasswordBytes limits a request body with the password of a mailbox.
 	MaxTriggerPasswordBytes = 4 << 10
+	// MaxTryTriggerBytes limits a request body with the definition of a trigger.
+	MaxTryTriggerBytes = 512 << 10
 	// MaxPruneRequestBytes limits a storage prune request body.
 	MaxPruneRequestBytes = 4 << 10
 	// MaxResponseBytes limits the response body the client will read.

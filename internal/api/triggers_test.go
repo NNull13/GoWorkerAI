@@ -77,3 +77,33 @@ func TestTriggerRoutes(t *testing.T) {
 		t.Fatalf("pause audit = %+v", oldest)
 	}
 }
+
+func TestTryTriggerRoute(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	h := hub.New(hub.Deps{Store: db, Specs: manifest.Adapters{{Name: "fake"}}})
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"reviewer":{"adapter":"fake"}},
+		"workflows":{"review":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer"}]}}}`
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(h, db, testOperatorToken)
+	for _, tt := range []struct {
+		name, body string
+		status     int
+		want       string
+	}{
+		{"schedule", `{"trigger":{"source":"schedule","project":"repo","cron":"0 9 * * *","target":{"workflow":"review"}}}`, http.StatusOK, `"starts":true`},
+		{"not valid", `{"trigger":{"source":"schedule","project":"repo","cron":"x","target":{"workflow":"review"}}}`, http.StatusBadRequest, "CONFIG_INVALID"},
+		{"unknown", `{"id":"nope"}`, http.StatusNotFound, "NOT_FOUND"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, operatorRequest(http.MethodPost, "/triggers/try", strings.NewReader(tt.body)))
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("%s = %d %s, want %d %s", tt.name, w.Code, w.Body, tt.status, tt.want)
+		}
+	}
+}

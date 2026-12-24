@@ -21,6 +21,7 @@ const (
 // Commit is a commit that reached the branch of a git trigger.
 type Commit struct {
 	Hash, Title, Message, Author string
+	At                           time.Time
 	// Files are the paths it changes, read only for conditions that need them.
 	Files []string
 }
@@ -104,17 +105,30 @@ func (g *Git) Resolve(ctx context.Context, key, cursor string) (Item, error) {
 	return g.item(cursor, commits), nil
 }
 
+// Each returns an item per commit, newest first, as if each had arrived alone.
+func (g *Git) Each(commits []Commit) []Item {
+	items := make([]Item, len(commits))
+	for i, c := range commits {
+		previous := ""
+		if i+1 < len(commits) {
+			previous = commits[i+1].Hash
+		}
+		items[i] = g.item(previous, []Commit{c})
+	}
+	return items
+}
+
 func (g *Git) item(previous string, commits []Commit) Item {
 	newest := commits[0]
-	fields := newest.fields()
+	shown, fields := newest, newest.fields()
 	for _, c := range commits {
 		if candidate := c.fields(); g.conditions.Met(candidate) {
-			fields = candidate
+			shown, fields = c, candidate
 			break
 		}
 	}
 	fields["branch"], fields["commit"], fields["previous"], fields["count"] = g.branch, newest.Hash, previous, len(commits)
-	return Item{Key: commitKey(newest.Hash), Fields: fields}
+	return Item{Key: commitKey(newest.Hash), Fields: fields, Title: shown.Title, By: shown.Author, At: shown.At}
 }
 
 func (c Commit) fields() map[string]any {

@@ -50,6 +50,28 @@ func (t triggerDTO) normalized() triggerDTO {
 	return t
 }
 
+// WithTrigger returns a JSON snapshot with a trigger added or replaced. The
+// definition is the JSON of one entry of triggers.
+func WithTrigger(snapshot []byte, id string, definition json.RawMessage) ([]byte, error) {
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(snapshot, &config); err != nil {
+		return nil, fmt.Errorf("read the configuration: %w", err)
+	}
+	all := make(map[string]json.RawMessage)
+	if raw, ok := config["triggers"]; ok {
+		if err := json.Unmarshal(raw, &all); err != nil {
+			return nil, fmt.Errorf("read the triggers: %w", err)
+		}
+	}
+	all[id] = definition
+	raw, err := json.Marshal(all)
+	if err != nil {
+		return nil, newErrors(CodeInvalidValue, "triggers."+id, "the definition is not valid JSON")
+	}
+	config["triggers"] = raw
+	return json.Marshal(config)
+}
+
 func (c configDTO) validateTriggers(errs *Errors) {
 	checkEntries(errs, "triggers", len(c.Triggers))
 	for _, id := range sortedKeys(c.Triggers) {

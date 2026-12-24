@@ -121,6 +121,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /autonomy/pause", person, s.handleAutonomyPause},
 		{"POST /autonomy/resume", person, s.handleAutonomyResume},
 		{"GET /triggers", operate, s.handleTriggers},
+		{"POST /triggers/try", person, s.handleTriggerTry},
 		{"POST /triggers/{id}/fire", operate, s.handleTriggerFire},
 		{"POST /triggers/{id}/password", person, s.handleTriggerPassword},
 		{"POST /triggers/{id}/pause", person, s.handleTriggerPause(true)},

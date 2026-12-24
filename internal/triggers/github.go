@@ -198,6 +198,36 @@ func (g *GitHub) Resolve(ctx context.Context, key, _ string) (Item, error) {
 	return g.item(e), nil
 }
 
+// Recent returns the last times that the label was put on something, newest
+// first. It looks at the newest page of events.
+func (g *GitHub) Recent(ctx context.Context) ([]Item, error) {
+	events, err := g.events(ctx, 1)
+	if err != nil {
+		return nil, err
+	}
+	var items []Item
+	trusted := make(map[string]bool)
+	for _, e := range events {
+		if e.Name != "labeled" || !strings.EqualFold(e.Label.Name, g.label) || e.Issue.Number <= 0 {
+			continue
+		}
+		item := g.item(e)
+		if len(e.Issue.PullRequest) > 0 {
+			item.Refused = RefusedPullRequest
+		} else if e.Issue.State != "open" {
+			item.Refused = RefusedClosedIssue
+		} else if ok, err := g.collaborator(ctx, e.Actor.Login, trusted); err != nil {
+			return nil, err
+		} else if !ok {
+			item.Refused = RefusedActor
+		}
+		if items = append(items, item); len(items) == MaxRecent {
+			break
+		}
+	}
+	return items, nil
+}
+
 func (g *GitHub) events(ctx context.Context, page int) ([]githubEvent, error) {
 	query := url.Values{"per_page": {strconv.Itoa(githubPageSize)}, "page": {strconv.Itoa(page)}}
 	body, err := g.api(ctx, "repos/"+g.repository+"/issues/events?"+query.Encode())
@@ -240,7 +270,7 @@ func (g *GitHub) collaborator(ctx context.Context, login string, seen map[string
 }
 
 func (g *GitHub) item(e githubEvent) Item {
-	return Item{Key: strconv.FormatInt(e.ID, 10), Fields: map[string]any{
+	return Item{Key: strconv.FormatInt(e.ID, 10), Title: e.Issue.Title, By: e.Actor.Login, At: e.CreatedAt, Fields: map[string]any{
 		"repository": g.repository, "number": e.Issue.Number,
 		"title": Trunc(githubMaxTitle, e.Issue.Title), "body": Trunc(githubMaxBody, e.Issue.Body),
 		"url": e.Issue.HTMLURL, "author": e.Issue.User.Login, "actor": e.Actor.Login,

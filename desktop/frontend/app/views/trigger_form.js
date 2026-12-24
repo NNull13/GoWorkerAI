@@ -211,8 +211,8 @@ function readTriggerForm() {
   };
 }
 
-async function submitTriggerForm(event) {
-  event.preventDefault();
+// readTrigger is the trigger that the form describes, or null after saying what is missing.
+function readTrigger() {
   $("trigger-error").textContent = "";
   const missing = missingTriggerField();
   if (missing) {
@@ -220,10 +220,16 @@ async function submitTriggerForm(event) {
     const title = missing.getAttribute("aria-label") ?? (field.querySelector(".field-head > :first-child") ?? field.querySelector("span")).textContent;
     $("trigger-error").textContent = t("submit.field_required", { name: title });
     missing.focus();
-    return;
+    return null;
   }
-  const { workflow, trigger: previous } = triggerForm;
-  const trigger = GoWorkerLogic.buildTrigger(readTriggerForm(), previous);
+  return GoWorkerLogic.buildTrigger(readTriggerForm(), triggerForm.trigger);
+}
+
+async function submitTriggerForm(event) {
+  event.preventDefault();
+  const trigger = readTrigger();
+  if (!trigger) return;
+  const { workflow } = triggerForm;
   const id = triggerForm.id ?? GoWorkerLogic.newTriggerID(currentConfig.triggers, workflow, trigger.source);
   await publishTrigger(id, trigger, t("triggers.saved", { workflow, text: triggerText(id, trigger.source, trigger) }));
 }
@@ -306,6 +312,7 @@ async function saveTriggerPassword(id, trigger) {
 // The daemon says exactly what is wrong with a trigger. A cron is the common slip, so it has its own words.
 function triggerErrorText(error) {
   const { code, message = "" } = error.payload ?? {};
+  if (code === "INPUT_INVALID" && message) return triggerErrorWords(message);
   if (code !== "CONFIG_INVALID" || !message) return errorText(error);
   return /\bcron\b/.test(message) ? t("triggers.error.cron") : message;
 }
@@ -322,7 +329,15 @@ function initTriggerForm() {
   $("trigger-repeat").addEventListener("change", syncTriggerRepeat);
   for (const name of ["address", "server", "verifier"]) $(`trigger-${name}`).addEventListener("input", syncTriggerMail);
   $("trigger-form").addEventListener("submit", submitTriggerForm);
-  $("trigger-form").addEventListener("input", () => { $("trigger-error").textContent = ""; });
+  $("trigger-try").addEventListener("click", tryTrigger);
+  // What was tried is not what the form says anymore.
+  for (const kind of ["input", "click"]) {
+    $("trigger-form").addEventListener(kind, (event) => {
+      if (kind === "click" && !event.target.closest(".segmented, .trigger-rules, .trigger-values")) return;
+      $("trigger-error").textContent = "";
+      clearTriggerTrial();
+    });
+  }
   $("trigger-remove").addEventListener("click", removeTrigger);
   $("trigger-remove").addEventListener("blur", disarmTriggerRemoval);
   $("trigger-close").addEventListener("click", () => $("trigger-dialog").close());
@@ -331,6 +346,7 @@ function initTriggerForm() {
     const { workflow, opener } = triggerForm;
     triggerForm = null;
     $("trigger-password").value = "";
+    clearTriggerTrial();
     // Saving draws the cards again, so the button that opened the form may be gone.
     const add = document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
     (opener.isConnected ? opener : add)?.focus();

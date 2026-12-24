@@ -266,22 +266,77 @@ func (m *Mail) Resolve(ctx context.Context, key, _ string) (Item, error) {
 	return item, err
 }
 
-// read returns a mail of an allowed sender. ok is false for any other mail.
-func (m *Mail) read(s *imapSession, validity, uid uint32) (item Item, ok bool, err error) {
+// Recent returns the last mail of the folder, newest first. Of the mail that
+// the trigger does not accept it tells only the sender and the date.
+func (m *Mail) Recent(ctx context.Context) ([]Item, error) {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	s, validity, next, err := m.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.close()
+	if next == 1 {
+		return nil, nil
+	}
+	uids, err := s.between(next-min(maxMailRange, next-1), next-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(uids)
+	slices.Reverse(uids)
+	var items []Item
+	for _, uid := range uids[:min(len(uids), MaxRecent)] {
+		header, err := s.header(uid)
+		if err != nil {
+			return nil, err
+		}
+		if header == nil {
+			continue
+		}
+		item, ok, err := m.item(s, validity, uid, header)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			from, _ := mailSender(header)
+			item = Item{Key: mailKey(validity, uid), By: from, At: mailDate(header), Refused: RefusedSender}
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// header reads the header of a mail. It is nil for one that is gone or that
+// cannot be read.
+func (s *imapSession) header(uid uint32) (mail.Header, error) {
 	raw, err := s.fetch(uid, "HEADER", maxMailHeader)
 	if err != nil || raw == nil {
-		return Item{}, false, err
+		return nil, err
 	}
 	message, err := mail.ReadMessage(io.MultiReader(bytes.NewReader(raw), strings.NewReader("\r\n\r\n")))
 	if err != nil {
+		return nil, nil //nolint:nilerr // A mail that nobody can read is passed over.
+	}
+	return message.Header, nil
+}
+
+// read returns a mail of an allowed sender. ok is false for any other mail.
+func (m *Mail) read(s *imapSession, validity, uid uint32) (item Item, ok bool, err error) {
+	header, err := s.header(uid)
+	if err != nil || header == nil {
+		return Item{}, false, err
+	}
+	return m.item(s, validity, uid, header)
+}
+
+func (m *Mail) item(s *imapSession, validity, uid uint32, header mail.Header) (item Item, ok bool, err error) {
+	sender, ok := mailSender(header)
+	if !ok || !slices.Contains(m.config.From, sender) {
 		return Item{}, false, nil
 	}
-	sender, ok := m.sender(message.Header)
-	if !ok {
-		return Item{}, false, nil
-	}
-	item = Item{Key: mailKey(validity, uid)}
-	verified := verifiedSender(message.Header, m.config.Verifier, sender)
+	item = Item{Key: mailKey(validity, uid), By: sender, At: mailDate(header)}
+	verified := verifiedSender(header, m.config.Verifier, sender)
 	if !verified && m.config.Server == gmailServer && sender == strings.ToLower(m.config.Address) {
 		// Gmail delivers what the account sends to itself without checking it.
 		if verified, err = s.sent(uid); err != nil {
@@ -289,34 +344,42 @@ func (m *Mail) read(s *imapSession, validity, uid uint32) (item Item, ok bool, e
 		}
 	}
 	if !verified {
-		item.Refused = "sender_not_verified"
+		item.Refused = RefusedVerification
 		return item, true, nil
 	}
-	if raw, err = s.fetch(uid, "", maxMailRead); err != nil || raw == nil {
+	raw, err := s.fetch(uid, "", maxMailRead)
+	if err != nil || raw == nil {
 		return Item{}, false, err
 	}
-	message, err = mail.ReadMessage(bytes.NewReader(raw))
+	subject, err := (&mime.WordDecoder{CharsetReader: charsetReader}).DecodeHeader(header.Get("Subject"))
 	if err != nil {
-		return Item{}, false, nil
-	}
-	subject, err := (&mime.WordDecoder{CharsetReader: charsetReader}).DecodeHeader(message.Header.Get("Subject"))
-	if err != nil {
-		subject = message.Header.Get("Subject")
+		subject = header.Get("Subject")
 	}
 	date := ""
-	if at, err := message.Header.Date(); err == nil {
-		date = at.UTC().Format(time.RFC3339)
+	if !item.At.IsZero() {
+		date = item.At.Format(time.RFC3339)
 	}
+	item.Title = Trunc(maxMailSubject, strings.Join(strings.Fields(cleanText(subject)), " "))
 	item.Fields = map[string]any{
-		"subject": Trunc(maxMailSubject, strings.Join(strings.Fields(cleanText(subject)), " ")),
+		"subject": item.Title,
 		"body":    Trunc(maxMailBody, mailText(raw)),
 		"from":    sender, "date": date,
 	}
 	return item, true, nil
 }
 
-// sender returns the address of the only sender when it is an allowed one.
-func (m *Mail) sender(header mail.Header) (string, bool) {
+// mailDate is the date that the sender wrote, or the zero time.
+func mailDate(header mail.Header) time.Time {
+	at, err := header.Date()
+	if err != nil {
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
+// mailSender returns the address of the sender. ok is false unless there is
+// exactly one.
+func mailSender(header mail.Header) (address string, ok bool) {
 	from := header["From"]
 	if len(from) != 1 {
 		return "", false
@@ -325,8 +388,7 @@ func (m *Mail) sender(header mail.Header) (string, bool) {
 	if err != nil || len(list) != 1 {
 		return "", false
 	}
-	address := strings.ToLower(list[0].Address)
-	return address, slices.Contains(m.config.From, address)
+	return strings.ToLower(list[0].Address), true
 }
 
 var (

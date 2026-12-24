@@ -57,6 +57,12 @@ func (b *ClientBackend) SetTriggerPaused(ctx context.Context, id string, paused 
 	return b.mapError(err)
 }
 
+// TryTrigger shows what a trigger would do, without starting anything.
+func (b *ClientBackend) TryTrigger(ctx context.Context, req client.TryTriggerRequest) (client.TriggerTrial, error) {
+	trial, err := b.api.TryTrigger(ctx, req)
+	return trial, b.mapError(err)
+}
+
 // SetTriggerPassword signs in to the mailbox of a mail trigger and keeps the
 // password when the server accepts it.
 func (b *ClientBackend) SetTriggerPassword(ctx context.Context, id, password string) error {
