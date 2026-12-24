@@ -1348,6 +1348,15 @@ button.row-button:hover strong { text-decoration: underline; text-underline-offs
 .decision-verdict { margin: 0; font-weight: 620; color: var(--tone, var(--muted)); }
 .decision-findings-label { margin: 6px 0 2px; color: var(--muted); font-size: 12px; }
 .decision-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+/* A question can have many paths, so it does not cover the task while a person scrolls. */
+#path-panel { position: static; box-shadow: none; }
+.path-why { overflow-wrap: anywhere; }
+.path-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.path-actions .action-button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.path-actions small { color: var(--muted); font-size: 12px; }
+.task-decisions { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; color: #d1d9e4; font-size: 13px; overflow-wrap: anywhere; }
+.decision-skipped > summary, .decision-skipped p, .decision-kept { color: var(--muted); font-size: 12px; }
+.decision-kept { display: block; }
 .decision-actions button[aria-pressed="true"] { outline: 2px solid var(--amber); outline-offset: 1px; }
 kbd {
   display: inline-block;

@@ -52,6 +52,10 @@ type task struct {
 	Handled      bool                `json:"handled"`
 	// Superseded is true for a failure that a newer identical task replaced.
 	Superseded bool `json:"superseded,omitempty"`
+	// Decisions are the paths that the task took and Question the one that it
+	// waits for a person to choose. Only the detail of one task has them.
+	Decisions []client.TaskDecision `json:"decisions,omitempty"`
+	Question  *client.TaskDecision  `json:"question,omitempty"`
 	// Source is who admitted the task (operator, agent, or recovery) and
 	// ParentID the task that launched it, so the app can nest subtasks.
 	Source   string `json:"source,omitempty"`
@@ -127,6 +131,8 @@ type backend interface {
 	RequestChanges(context.Context, string, string, string) error
 	CancelTask(context.Context, string) error
 	RepinTask(context.Context, string) error
+	// ChoosePath takes a path at the decision that a task waits on.
+	ChoosePath(ctx context.Context, id string, req client.ChoosePathRequest) error
 	DeliverTask(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error)
 	CancelTree(context.Context, string) ([]string, error)
 	PauseHub(context.Context, string) error
@@ -372,6 +378,14 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	})
 	mux.HandleFunc("POST /tasks/{id}/repin", func(w http.ResponseWriter, r *http.Request) {
 		err := data.RepinTask(r.Context(), r.PathValue("id"))
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /tasks/{id}/path", func(w http.ResponseWriter, r *http.Request) {
+		var req client.ChoosePathRequest
+		if !decodeJSON(w, r, &req, client.MaxChoosePathBytes) {
+			return
+		}
+		err := data.ChoosePath(r.Context(), r.PathValue("id"), req)
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/deliver", func(w http.ResponseWriter, r *http.Request) {

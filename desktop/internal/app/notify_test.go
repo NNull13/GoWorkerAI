@@ -97,6 +97,8 @@ func TestEventNotices(t *testing.T) {
 			want: []string{"Task interrupted | Login breaks needs a look."}},
 		{name: "provider limit", events: []client.Event{taskEvent(1, "t_1", "paused", `{"reason":"provider_limit"}`)},
 			want: []string{"Task paused | Login breaks: the provider reached its limit."}},
+		{name: "a value is missing", events: []client.Event{taskEvent(1, "t_1", "paused", `{"reason":"decision_needed"}`)},
+			want: []string{"Task paused | Login breaks: a value is missing, so choose the path to follow."}},
 		{name: "unknown pause reason", events: []client.Event{taskEvent(1, "t_1", "paused", `{"reason":"new"}`)},
 			want: []string{"Task paused | Login breaks: paused."}},
 		{name: "mission finished", events: []client.Event{taskEvent(1, "t_2", "succeeded", `{}`)},

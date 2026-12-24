@@ -128,7 +128,7 @@ function boardCard(name, task, family, ageMs) {
   const project = ageMs === undefined ? task.project
     : t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ageMs, formatNumber, formatDecimal) });
   card.append(top, element("strong", "board-card-title", taskTitle(task)), element("span", "board-card-note", project));
-  const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step);
+  const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step, GoWorkerLogic.takenPaths({ events: taskEvents.get(task.id) }));
   const waitsToStart = task.status === "queued" && task.step === 0;
   if (position.total && position.n !== null && name !== "done" && !waitsToStart) {
     card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })));

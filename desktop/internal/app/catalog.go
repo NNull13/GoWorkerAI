@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -36,16 +37,80 @@ func resolveStepBudgets(cfg *activeCatalog) {
 type workflowForm struct {
 	Projects []string              `json:"projects"`
 	Inputs   map[string]inputField `json:"inputs"`
-	Steps    []struct {
-		ID    string `json:"id"`
-		Kind  string `json:"type"`
-		Check bool   `json:"check,omitempty"`
-		// Profile and Timeout let the cockpit name the agent of a step and its time budget.
-		Profile string `json:"profile,omitempty"`
-		Timeout string `json:"timeout,omitempty"`
-		// Role names the team role of a role step, so the desktop can find the coordinator flow.
-		Role string `json:"role,omitempty"`
-	} `json:"steps"`
+	// Steps are in the order of the daemon's step counter: those inside the
+	// paths of a decision follow it, path by path.
+	Steps formSteps `json:"steps"`
+}
+
+type formStep struct {
+	ID    string `json:"id"`
+	Kind  string `json:"type"`
+	Check bool   `json:"check,omitempty"`
+	// Profile and Timeout let the cockpit name the agent of a step and its time budget.
+	Profile string `json:"profile,omitempty"`
+	Timeout string `json:"timeout,omitempty"`
+	// Role names the team role of a role step, so the desktop can find the coordinator flow.
+	Role string `json:"role,omitempty"`
+	// In is the paths that hold the step, from the outermost one.
+	In []formBranch `json:"in,omitempty"`
+	// Paths are the ways out of a decision step.
+	Paths []formPath `json:"paths,omitempty"`
+}
+
+type formBranch struct {
+	Decision string `json:"decision"`
+	Path     string `json:"path"`
+}
+
+type formPath struct {
+	Name   string `json:"name"`
+	Label  string `json:"label,omitempty"`
+	Finish bool   `json:"finish,omitempty"`
+}
+
+type formSteps []formStep
+
+// elsePath names the last path of every decision, as the daemon does.
+const elsePath = "else"
+
+// UnmarshalJSON reads the nested steps of a configuration into one list.
+func (s *formSteps) UnmarshalJSON(data []byte) error {
+	var nested []nestedStep
+	if err := json.Unmarshal(data, &nested); err != nil {
+		return err
+	}
+	*s = flatSteps(nil, nested, nil)
+	return nil
+}
+
+type nestedStep struct {
+	formStep
+	Paths []nestedPath `json:"paths"`
+	Else  nestedPath   `json:"else"`
+}
+
+type nestedPath struct {
+	Name  string       `json:"name"`
+	Label string       `json:"label"`
+	Steps []nestedStep `json:"steps"`
+	Then  string       `json:"then"`
+}
+
+func flatSteps(flat formSteps, steps []nestedStep, in []formBranch) formSteps {
+	for _, nested := range steps {
+		step, at := nested.formStep, len(flat)
+		step.In = in
+		flat = append(flat, step)
+		if step.Kind != "decision" {
+			continue
+		}
+		nested.Else.Name = elsePath
+		for _, path := range append(nested.Paths, nested.Else) {
+			flat[at].Paths = append(flat[at].Paths, formPath{Name: path.Name, Label: path.Label, Finish: path.Then == "finish"})
+			flat = flatSteps(flat, path.Steps, append(slices.Clip(in), formBranch{Decision: step.ID, Path: path.Name}))
+		}
+	}
+	return flat
 }
 
 type inputField struct {

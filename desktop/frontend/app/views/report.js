@@ -99,6 +99,8 @@ function renderTaskReport(report) {
   }
   body.append(reportFactsList(report.totals));
   if (cut.detailOmitted) body.append(element("p", "report-note", t("report.detail_omitted")));
+  // The report names the paths, and the detail of the task knows how a person reads them.
+  const labels = new Map(taskPaths.get(report.task.id)?.decisions?.map((item) => [item.step, item.label]));
   const sections = [
     reportSection("report.checks", report.checks, reportCheckItem),
     reportSection("report.repairs", report.repairs, (repair) => {
@@ -107,6 +109,7 @@ function renderTaskReport(report) {
       if (repair.excerpt) item.append(reportExcerpt(repair.excerpt, repair.truncated));
       return item;
     }),
+    reportSection("report.decisions", GoWorkerLogic.taskDecisions(report.decisions?.map((item) => ({ label: labels.get(item.step), ...item }))), decisionItem),
     reportSection("report.approvals", report.approvals, (approval) => {
       const item = element("li");
       item.append(badge(approval.state));

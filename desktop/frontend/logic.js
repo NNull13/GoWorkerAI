@@ -109,11 +109,83 @@
     return columns;
   }
 
+  // The words of a decision that the daemon fixes: its last path, and the field of the changed files.
+  const elsePath = "else";
+  const filesField = "files";
+
+  // ruleField splits what a rule looks at into the step that answers it and the name of the answer.
+  // A value of the task has no step.
+  function ruleField(field) {
+    if (field.startsWith("input.")) return { step: "", name: field.slice("input.".length) };
+    const dot = field.lastIndexOf(".");
+    return { step: field.slice(0, Math.max(dot, 0)), name: field.slice(dot + 1) };
+  }
+
+  // taskDecisions pairs each decision of a task with the path that its rules give now, when a later
+  // round found another one. A task keeps the path of the first round.
+  function taskDecisions(decisions) {
+    const byStep = new Map();
+    for (const decision of decisions ?? []) {
+      const seen = byStep.get(decision.step);
+      if (!seen) byStep.set(decision.step, { decision, now: decision.now ?? "" });
+      else seen.now = decision.now ?? "";
+    }
+    return [...byStep.values()];
+  }
+
+  // takenPaths maps each decision that a task took to its path. The detail of the task says it, and
+  // so do the events of the feed; later rounds repeat the same path.
+  function takenPaths({ decisions, events } = {}) {
+    const taken = {};
+    for (const event of events ?? []) {
+      if (event.kind === "step_decided" && event.data?.path) taken[event.data.step] = event.data.path;
+    }
+    for (const decision of decisions ?? []) {
+      if (decision.path) taken[decision.step] = decision.path;
+    }
+    return taken;
+  }
+
+  // stepRoute says whether a task that took these paths runs the step at position i of the workflow:
+  // "runs", "skips", or "open" while it depends on a decision whose path is not known.
+  function stepRoute(steps, i, taken = {}) {
+    const inside = steps[i].in ?? [];
+    let route = "runs";
+    for (const { decision, path } of inside) {
+      if (taken[decision] === undefined) route = "open";
+      else if (taken[decision] !== path) return "skips";
+    }
+    for (const step of steps.slice(0, i)) {
+      const path = step.paths?.find((item) => item.name === taken[step.id]);
+      if (path?.finish && !inside.some((branch) => branch.decision === step.id)) return "skips";
+    }
+    return route;
+  }
+
+  // stepAt is the position in the workflow of the step that the daemon's counter points at, or -1
+  // past the last one. The counter counts the check of an agent step on its own.
+  function stepAt(steps, stepIndex) {
+    let position = 0;
+    return steps.findIndex((step) => {
+      position += step.type === "agent" && step.check === true ? 2 : 1;
+      return stepIndex < position;
+    });
+  }
+
+  // knownPaths adds to the paths taken those that hold the current step, since a task on a step took
+  // the paths that lead to it.
+  function knownPaths(steps, stepIndex, taken) {
+    const inside = steps[stepAt(steps, stepIndex)]?.in ?? [];
+    return { ...taken, ...Object.fromEntries(inside.map(({ decision, path }) => [decision, path])) };
+  }
+
   // stepProgress lists the steps of a workflow for the task strip. An agent step
   // with a check is one entry, since the check belongs to it; index is the entry's
   // first position in the daemon's step counter, which counts the check on its own.
-  // owners maps a step id to the member who worked it, when known.
-  function stepProgress(steps, stepIndex, status, owners = {}) {
+  // owners maps a step id to the member who worked it, when known. taken holds the paths of the
+  // decisions: a step of another path is "skipped", and one that still depends on a decision
+  // is left out.
+  function stepProgress(steps, stepIndex, status, owners = {}, taken = {}) {
     if (!Array.isArray(steps) || !Number.isInteger(stepIndex) || stepIndex < 0) return [];
     const expanded = steps.reduce((total, step) => total + (step.type === "agent" && step.check === true ? 2 : 1), 0);
     // A finished task points one past its last step.
@@ -121,9 +193,11 @@
     const stateAt = (position) => status === "succeeded" || position < stepIndex ? "done"
       : position === stepIndex && ["failed", "interrupted"].includes(status) ? "failed"
       : position === stepIndex && status !== "cancelled" ? "current" : "pending";
+    const paths = knownPaths(steps, stepIndex, taken);
     let position = 0;
-    return steps.map((step) => {
+    return steps.flatMap((step, i) => {
       const check = step.type === "agent" && step.check === true;
+      const route = stepRoute(steps, i, paths);
       const states = [stateAt(position), ...(check ? [stateAt(position + 1)] : [])];
       const entry = {
         id: step.id, type: step.type, check, index: position,
@@ -131,21 +205,24 @@
           : states.every((state) => state === "done") ? "done" : "pending",
       };
       if (step.type === "agent" && owners[step.id]) entry.member = owners[step.id];
+      if (step.type === "decision" && paths[step.id] !== undefined) entry.path = step.paths?.find((path) => path.name === paths[step.id]) ?? { name: paths[step.id] };
       position += check ? 2 : 1;
-      return entry;
+      if (route === "open") return [];
+      return [route === "skips" ? { ...entry, state: "skipped" } : entry];
     });
   }
 
-  // stepPosition says which entry of the task strip a step counter value falls in,
-  // counting an agent step and its check as one. n is null when the task is past its last step.
-  function stepPosition(steps, stepIndex) {
+  // stepPosition says which entry of the task strip a step counter value falls in, counting an
+  // agent step and its check as one and leaving out the steps that the task skips. past is true when
+  // the task is past its last step, and then n is null. A decision whose path is not known also
+  // leaves out n when it comes before that step, and total wherever it is.
+  function stepPosition(steps, stepIndex, taken = {}) {
     const list = Array.isArray(steps) ? steps : [];
-    let position = 0;
-    for (const [i, step] of list.entries()) {
-      position += step.type === "agent" && step.check === true ? 2 : 1;
-      if (stepIndex < position) return { n: i + 1, total: list.length };
-    }
-    return { n: null, total: list.length };
+    const paths = knownPaths(list, stepIndex, taken);
+    const at = stepAt(list, stepIndex);
+    const routes = list.map((step, i) => stepRoute(list, i, paths));
+    const count = (some) => some.includes("open") ? null : some.filter((route) => route === "runs").length;
+    return { n: at < 0 ? null : count(routes.slice(0, at + 1)), total: count(routes), past: list.length > 0 && at < 0 };
   }
 
   // stepOwners maps each step id to the member who worked it: the recorded usage
@@ -549,8 +626,8 @@
   }
 
   // taskStatus is the status to show. A paused task that waits for the
-  // operator (a login or a repin) shows that instead of a usage limit.
-  const operatorPauses = new Set(["login_required", "config_changed"]);
+  // operator (a login, a repin, or the path of a decision) shows that instead of a usage limit.
+  const operatorPauses = new Set(["login_required", "config_changed", "decision_needed"]);
   function waitsForOperator(task) {
     return task?.status === "paused" && operatorPauses.has(task.reason);
   }
@@ -564,6 +641,7 @@
     switch (taskStatus(task)) {
       case "paused_config_changed":
       case "paused_login_required":
+      case "paused_decision_needed":
         return { kind: taskStatus(task), tone: "amber" };
       case "paused_budget":
       case "paused": {
@@ -2479,16 +2557,17 @@
       const steps = expandSteps(workflows?.[task.workflow]?.steps);
       const since = taskStepStart(events);
       const budget = stepBudgetMs(task, task.step, workflows);
-      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step);
+      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step, takenPaths({ events }));
       const elapsed = since === null ? null : Math.max(0, nowMs - since);
       const step = Math.min(task.step, Math.max(steps.length - 1, 0));
       lanes.push({
         taskId: task.id, title: taskTitle(task), project: task.project,
         profile: profileAt(task, task.step, workflows, members), member: memberAt(task, step, events, workflows, members),
         stepId: steps[task.step]?.id ?? null, stepType: steps[task.step]?.type ?? null,
-        stepNumber: position.n ?? task.step + 1, stepTotal: position.total || null,
+        // Without the workflow, the counter of the daemon is all there is.
+        stepNumber: steps.length ? position.n : task.step + 1, stepTotal: position.total || null,
         // Past its last step, the daemon saves the work and closes the task.
-        finishing: position.total > 0 && position.n === null,
+        finishing: position.past,
         elapsedMs: elapsed, budgetMs: budget,
         overBudget: elapsed !== null && budget !== null && elapsed > budget,
       });
@@ -2585,11 +2664,12 @@
       }
       const task = top.task;
       const steps = expandSteps(workflows?.[task.workflow]?.steps);
+      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step, takenPaths({ events: eventsOf(task.id) }));
       const since = top.state === "working" ? taskStepStart(eventsOf(task.id)) : null;
       result.set(member.name, {
         state: top.state, taskId: task.id, title: taskTitle(task),
-        stepNumber: stepPosition(workflows?.[task.workflow]?.steps, task.step).n ?? task.step + 1,
-        stepTotal: steps.length > task.step ? workflows[task.workflow].steps.length : null,
+        stepNumber: position.n ?? task.step + 1,
+        stepTotal: steps.length > task.step && position.n !== null ? position.total : null,
         elapsedMs: since === null ? null : Math.max(0, nowMs - since),
         resumeAt: top.state === "paused" ? task.resume_at ?? null : null,
         queued, others: items.length - 1,
@@ -2675,6 +2755,9 @@
       if (words[0] !== "goworker" || !verb || ["status", "recover"].includes(verb)) continue;
       if (item.kind === "approval" && APPROVAL_VERBS[verb]) {
         actions.push({ kind: "decide", mode: APPROVAL_VERBS[verb][0], labelKey: APPROVAL_VERBS[verb][1], verb, command });
+      } else if (verb === "choose") {
+        // The task asks with one button for each path.
+        if (!actions.some((action) => action.kind === "path")) actions.push({ kind: "path", labelKey: "paths.choose", verb, command });
       } else if (verb === "handle") {
         actions.push({ kind: "handle", labelKey: "task.handle", verb, command });
       } else if (item.kind === "autonomy_paused" && words.length === 3 && verb === "autonomy" && words[2] === "resume") {
@@ -3026,6 +3109,12 @@
     taskTitle,
     stepProgress,
     stepPosition,
+    elsePath,
+    filesField,
+    ruleField,
+    stepRoute,
+    takenPaths,
+    taskDecisions,
     stepOwners,
     memberOfTask,
     isClosed,

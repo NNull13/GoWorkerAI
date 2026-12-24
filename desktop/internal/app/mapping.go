@@ -24,6 +24,8 @@ func viewTask(t client.Task) task {
 		ParentID:     t.ParentID,
 		BaseTask:     t.BaseTask,
 		Superseded:   t.Superseded,
+		Decisions:    t.Decisions,
+		Question:     t.Question,
 	}
 }
 

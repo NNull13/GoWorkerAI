@@ -17,6 +17,8 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		{Step: 0, StepID: "implement", Profile: "dev", Provider: "codex", DurationMS: 4200, TokensIn: &inTokens, TokensOut: &outTokens},
 		{Step: 1, StepID: "review", Profile: "reviewer", Provider: "antigravity", DurationMS: 1800},
 	}
+	decisions := []client.TaskDecision{{Step: "route", Path: "big"}}
+	question := &client.TaskDecision{Step: "again", Missing: []string{"input.amount"}}
 	ct := client.Task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
 		Inputs: json.RawMessage(`{"a":1}`), Status: client.TaskAwaitingApproval,
@@ -25,6 +27,7 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		Integration: &client.Integration{State: client.IntegrationPending, Into: "main", Protected: true, Untested: true},
 		Steps:       steps, Deduplicated: true, Handled: true,
 		Source: "agent", ParentID: "t_0", BaseTask: "t_9", Superseded: true,
+		Decisions: decisions, Question: question,
 	}
 	want := task{
 		ID: "t_1", Seq: 7, Revision: "rev", Workflow: "w", Project: "p",
@@ -34,6 +37,7 @@ func TestViewTypesKeepEveryField(t *testing.T) {
 		Integration: &client.Integration{State: client.IntegrationPending, Into: "main", Protected: true, Untested: true},
 		Steps:       steps, Deduplicated: true, Handled: true,
 		Source: "agent", ParentID: "t_0", BaseTask: "t_9", Superseded: true,
+		Decisions: decisions, Question: question,
 	}
 	if got := viewTasks([]client.Task{ct}); !reflect.DeepEqual(got, []task{want}) {
 		t.Fatalf("viewTasks = %+v, want %+v", got, want)

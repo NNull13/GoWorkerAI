@@ -103,6 +103,7 @@ const groupedAlertKeys = {
   quota: "cockpit.alert.group.quota",
   config_changed: "cockpit.alert.group.config_changed",
   login_required: "cockpit.alert.group.login_required",
+  decision_needed: "cockpit.alert.group.decision_needed",
   coordinator: "cockpit.alert.group.coordinator",
   rail_blocked: "cockpit.alert.group.rail_blocked",
   needs_human: "cockpit.alert.group.needs_human",
@@ -126,13 +127,14 @@ async function copyCommand(command) {
 function alertActionButton(alert, action) {
   const id = encodeURIComponent(alert.taskId);
   const label = action.kind === "copy" ? t(action.labelKey, { verb: action.verb }) : t(action.labelKey);
-  const button = element("button", `action-button${action.kind === "decide" && action.mode === "approve" ? " action-primary" : ""}${action.mode === "reject" ? " action-danger" : ""}`, label);
+  const button = element("button", `action-button${(action.kind === "decide" && action.mode === "approve") || action.kind === "path" ? " action-primary" : ""}${action.mode === "reject" ? " action-danger" : ""}`, label);
   button.type = "button";
   const run = {
     decide: () => {
       openTask(alert.taskId);
       openDecisionMode(action.mode);
     },
+    path: () => openQuestion(alert.taskId),
     repin: () => sendAction(`./tasks/${id}/repin`, undefined, t("task.repin_requested", { id: alert.taskId })),
     resume: () => sendAction("./resume", undefined, t("hub.resumed")),
     autonomy_resume: resumeAutonomy,
@@ -159,7 +161,7 @@ function alertActionButton(alert, action) {
   if (action.kind === "handle") button.dataset.handleKey = `alert-${alert.taskId}`;
   button.onclick = async (event) => {
     await run(event.currentTarget);
-    if (!["decide", "copy", "handle", "trigger"].includes(action.kind)) void loadInbox();
+    if (!["decide", "path", "copy", "handle", "trigger"].includes(action.kind)) void loadInbox();
   };
   return button;
 }
@@ -248,7 +250,7 @@ function renderLanes(lanes) {
     button.onclick = () => openTask(lane.taskId);
     const step = lane.finishing ? t("cockpit.lanes.finishing") : lane.stepTotal
       ? t("cockpit.lanes.step", { n: lane.stepNumber, total: lane.stepTotal, step: lane.stepId ?? "—" })
-      : t("cockpit.lanes.step_short", { n: lane.stepNumber });
+      : lane.stepNumber === null ? lane.stepId ?? "—" : t("cockpit.lanes.step_short", { n: lane.stepNumber });
     const parts = [step];
     if (lane.elapsedMs !== null && !lane.finishing) parts.push(t("cockpit.lanes.in_step", { time: spanText(lane.elapsedMs) }));
     const usage = usageByTask[lane.taskId];

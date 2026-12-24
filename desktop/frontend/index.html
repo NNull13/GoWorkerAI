@@ -20,6 +20,7 @@
     <script defer src="./app/views/board.js"></script>
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/team.js"></script>
+    <script defer src="./app/views/decisions.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_form.js"></script>
@@ -230,6 +231,7 @@
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title">
             <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
             <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
+            <section id="path-panel" class="decision-panel" aria-labelledby="path-title" hidden></section>
             <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
@@ -244,6 +246,7 @@
               </div>
               <section id="task-summary" class="summary-card"></section>
               <ol id="task-steps" class="step-progress"></ol>
+              <ul id="task-decisions" class="task-decisions" data-i18n-aria-label="paths.heading" hidden></ul>
               <dl id="task-meta" class="task-meta"></dl>
               <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
               <p id="task-reason" class="task-reason" hidden></p>

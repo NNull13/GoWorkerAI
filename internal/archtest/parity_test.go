@@ -111,7 +111,6 @@ var parityGaps = map[string]map[string]string{
 	},
 	"desktop": {
 		"POST /decisions/try":        "Not offered yet: the window does not edit decisions.",
-		"POST /tasks/{id}/path":      "Not offered yet: the window does not show the decisions of a task.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",

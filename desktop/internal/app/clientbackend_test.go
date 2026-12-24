@@ -115,6 +115,13 @@ func stubMux(rec *recorder) *http.ServeMux {
 	mux.HandleFunc("POST /tasks/{id}/repin", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.Task{ID: "t_2", Status: client.TaskReady})
 	}))
+	mux.HandleFunc("POST /tasks/{id}/path", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "t_conflict" {
+			reply(w, 409, client.ErrorResponse{Code: "CONFLICT", Message: "the task does not wait for a path"})
+			return
+		}
+		reply(w, 200, client.Task{ID: "t_1", Status: client.TaskReady})
+	}))
 	mux.HandleFunc("POST /tasks/{id}/deliver", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") == "t_conflict" {
 			reply(w, 409, client.ErrorResponse{Code: "DELIVERY_FAILED", Message: "the merge conflicts in a.go"})
@@ -323,6 +330,32 @@ func TestDeliverRoute(t *testing.T) {
 	}
 	if body := rec.body["POST /tasks/t_1/deliver"]; !strings.Contains(body, `"confirm_protected":"main"`) {
 		t.Errorf("forwarded body = %s, want the confirmation", body)
+	}
+}
+
+func TestChoosePathRoute(t *testing.T) {
+	b, rec := newStubBackend(t)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	for _, tt := range []struct {
+		name, id, body string
+		status         int
+		want           string
+	}{
+		{"chosen", "t_1", `{"decision":"route","path":"big"}`, http.StatusOK, `"accepted":true`},
+		{"somebody else chose", "t_conflict", `{"decision":"route","path":"big"}`, http.StatusConflict, "CONFLICT"},
+		{"unknown field", "t_1", `{"path":"big","force":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"body over the limit", "t_1", `{"path":"` + strings.Repeat("x", client.MaxChoosePathBytes) + `"}`, http.StatusBadRequest, "INVALID_REQUEST"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/tasks/"+tt.id+"/path", strings.NewReader(tt.body)))
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+				t.Errorf("answer = %d %s, want %d %s", w.Code, w.Body, tt.status, tt.want)
+			}
+		})
+	}
+	if body := rec.body["POST /tasks/t_1/path"]; body != `{"decision":"route","path":"big"}` {
+		t.Errorf("forwarded body = %s", body)
 	}
 }
 

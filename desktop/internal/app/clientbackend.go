@@ -196,6 +196,12 @@ func (b *ClientBackend) RepinTask(ctx context.Context, id string) error {
 	return b.mapError(err)
 }
 
+// ChoosePath takes a path at the decision that a task waits on.
+func (b *ClientBackend) ChoosePath(ctx context.Context, id string, req client.ChoosePathRequest) error {
+	_, err := b.api.ChoosePath(ctx, id, req)
+	return b.mapError(err)
+}
+
 // CancelTree cancels a task and the non-terminal tasks it launched.
 func (b *ClientBackend) CancelTree(ctx context.Context, id string) ([]string, error) {
 	result, err := b.api.CancelTaskTree(ctx, id)

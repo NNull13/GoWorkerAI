@@ -52,7 +52,7 @@ function appendAuditEvent(list, event) {
   const tone = statusTones[event.kind] ?? (event.kind === "step_completed" ? "green" : "neutral");
   const row = element("li", `event tone-${tone}`);
   const header = element("div", "event-header");
-  const title = label(event.kind);
+  const title = label(event.kind === "paused" ? GoWorkerLogic.taskStatus({ status: "paused", reason: event.data?.reason }) : event.kind);
   const time = timestamp(event.at, formatTime);
   header.append(element("strong", "", title), time);
   row.append(header);
@@ -85,7 +85,7 @@ function updateSummaryTimes(events) {
 }
 
 // detailKinds are the events after which the task detail has news that the snapshot lacks.
-const detailKinds = new Set(["agent_usage", "step_completed", "step_continued", "delivery_started", "delivered", "delivery_failed"]);
+const detailKinds = new Set(["agent_usage", "step_completed", "step_decided", "step_continued", "paused", "delivery_started", "delivered", "delivery_failed"]);
 
 let stepsRequestSeq = 0;
 
@@ -104,7 +104,10 @@ async function loadTaskSteps(taskId) {
     const steps = Array.isArray(detail?.steps) ? detail.steps : [];
     taskSteps.set(taskId, steps);
     if (reqId === stepsRequestSeq) taskIntegration.set(taskId, detail?.integration);
+    if (reqId === stepsRequestSeq) taskPaths.set(taskId, { decisions: detail?.decisions, question: detail?.question });
     if (reqId === stepsRequestSeq && selectedTaskId === taskId) {
+      renderTaskPaths(detail);
+      renderPathPanel(detail);
       renderTaskCost(steps);
       renderStopBanner(detail);
       renderDelivery(detail);
@@ -155,8 +158,8 @@ function renderStopBanner(task) {
   const node = $("task-stop-banner");
   node.replaceChildren();
   const banner = GoWorkerLogic.taskStopBanner(task, Date.now());
-  // A pending approval is shown by the decision panel above, so it needs no banner.
-  if (!banner || banner.kind === "awaiting_approval") {
+  // The panels above show a pending approval and the question of a decision, so they need no banner.
+  if (!banner || ["awaiting_approval", "paused_decision_needed"].includes(banner.kind)) {
     stopQuotaCountdown();
     node.hidden = true;
     node.className = "task-stop-banner";
@@ -474,18 +477,8 @@ function renderTask(task, approval) {
   const meta = $("task-meta");
   meta.replaceChildren();
   appendField(meta, t("task.workflow"), task.workflow, "mono");
-  const steps = currentSnapshot.workflows?.[task.workflow]?.steps;
-  const owners = GoWorkerLogic.stepOwners({ task: { ...task, steps: taskSteps.get(task.id) ?? task.steps }, members: currentMembers, steps });
-  const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status, owners);
-  const list = $("task-steps");
-  list.replaceChildren();
-  for (const [index, step] of progress.entries()) {
-    const marker = {done: "✓ ", current: "● ", failed: "✕ ", pending: ""}[step.state];
-    const item = element("li", `step-${step.state}`, `${marker}${index + 1}. ${taskStepLabel(step)}`);
-    item.title = step.member ? `${step.id} · ${step.member}` : step.id;
-    list.append(item);
-  }
-  if (!progress.length) appendField(meta, t("task.step"), t("task.progress_short", { n: task.step + 1 }));
+  renderPathPanel(task);
+  if (!renderTaskPaths(task).length) appendField(meta, t("task.step"), t("task.progress_short", { n: task.step + 1 }));
   appendField(meta, t("task.started_by"), taskOriginNode(task));
   const family = GoWorkerLogic.taskFamily(currentSnapshot.tasks, task.id);
   if (task.parent_id) {
@@ -623,6 +616,9 @@ function inputLabelText(key) {
 // taskStepLabel names a step as the Flows tab does: an agent step by its id, with
 // "· check" when it has a check and the member when known; an approval as the review.
 function taskStepLabel(step) {
+  if (step.type === "decision") {
+    return t("paths.step", { decision: decisionName(step.id), path: step.path ? pathName(step.path) : t("paths.undecided") });
+  }
   if (step.type !== "agent") return t(`task.kind.${step.type}`);
   const name = step.check ? t("task.kind.agent_check", { id: step.id }) : step.id;
   return step.member ? `${name} (${step.member})` : name;

@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/desktop/internal/daemon"
@@ -49,6 +50,39 @@ func TestActiveCatalogMapsWorkflowForm(t *testing.T) {
 	raw, err := json.Marshal(cfg.Workflows)
 	if err != nil || !json.Valid(raw) || cfg.Projects["repo"].Root != "/tmp/a repo" {
 		t.Fatalf("catalog = %+v, form JSON = %s, error = %v", cfg, raw, err)
+	}
+}
+
+// The step counter of the daemon counts the steps inside the paths, so the window
+// needs them in one list that says where each one is.
+func TestWorkflowFormListsTheStepsOfDecisions(t *testing.T) {
+	t.Parallel()
+	const config = `{"steps":[{"id":"classify","type":"agent"},
+		{"id":"route","type":"decision","paths":[
+			{"name":"big","label":"Big invoice","steps":[{"id":"draft","type":"agent","check":true},
+				{"id":"again","type":"decision","paths":[{"name":"a","steps":[{"id":"deep","type":"agent"}]}]}]},
+			{"name":"zero","then":"finish"}],
+			"else":{"label":"The rest","steps":[{"id":"answer","type":"agent"}]}},
+		{"id":"ok","type":"approval"}]}`
+	var form workflowForm
+	if err := json.Unmarshal([]byte(config), &form); err != nil {
+		t.Fatal(err)
+	}
+	inBig := formBranch{Decision: "route", Path: "big"}
+	want := formSteps{
+		{ID: "classify", Kind: "agent"},
+		{ID: "route", Kind: "decision", Paths: []formPath{{Name: "big", Label: "Big invoice"}, {Name: "zero", Finish: true}, {Name: "else", Label: "The rest"}}},
+		{ID: "draft", Kind: "agent", Check: true, In: []formBranch{inBig}},
+		{ID: "again", Kind: "decision", In: []formBranch{inBig}, Paths: []formPath{{Name: "a"}, {Name: "else"}}},
+		{ID: "deep", Kind: "agent", In: []formBranch{inBig, {Decision: "again", Path: "a"}}},
+		{ID: "answer", Kind: "agent", In: []formBranch{{Decision: "route", Path: "else"}}},
+		{ID: "ok", Kind: "approval"},
+	}
+	if !reflect.DeepEqual(form.Steps, want) {
+		t.Errorf("steps =\n%+v\nwant\n%+v", form.Steps, want)
+	}
+	if err := json.Unmarshal([]byte(`{"steps":{}}`), &form); err == nil {
+		t.Error("steps that are no list are read")
 	}
 }
 
