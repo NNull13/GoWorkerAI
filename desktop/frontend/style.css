@@ -1468,3 +1468,4 @@ kbd {
 #integration-state { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
 .mission-confirm-list { margin: 6px 0; padding-left: 18px; }
 .mission-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#flow-dialog-actions { margin-top: 16px; }
