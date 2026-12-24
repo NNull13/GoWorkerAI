@@ -17,8 +17,11 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/hub/checks` | Reads what a check printed: the Go tests that failed, whether a change can be the cause, and the lines worth keeping. |
+| `internal/hub/patch` | Reads what a Git patch changes. |
 | `internal/hub/report` | Builds the audit report of a task and of the tasks it launched, within the size a client accepts. |
 | `internal/hub/retention` | Removes the old files and events of finished tasks, by hand and every day. |
+| `internal/hub/risk` | Rates a change against the rails of a project. |
+| `internal/hub/slots` | Limits how many tasks a team member runs and how many commands a project runs at once. |
 | `internal/hub/statedir` | Names the files in the state directory, and reads and writes them without following planted links. |
 | `internal/hub/handoff` | Reads the structured answer at the end of an agent's report. |
 | `internal/webhook` | The port that other programs send their requests to: who can reach it, how they prove the key, and its certificate. It follows the published configuration. |

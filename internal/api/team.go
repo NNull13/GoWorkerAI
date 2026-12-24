@@ -10,6 +10,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/slots"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
@@ -88,7 +89,7 @@ func (s *server) handleTeam(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var load map[string]hub.MemberLoad
+	var load map[string]slots.Load
 	if s.hub != nil {
 		load = s.hub.MemberLoad()
 	}

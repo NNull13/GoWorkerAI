@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/patch"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -65,12 +66,12 @@ func (e *decisionError) Error() string {
 // position index, if it is one, and then the steps of the paths not taken. It
 // adds the path to evidence.taken and returns the position of the next step.
 // The cursor and the events move together, so a crash leaves the decision open
-// or taken, never half way. patch reads the changes of the workspace.
-func (h *Hub) pass(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow, index int, evidence executionEvidence, patch func() ([]byte, error)) (int, error) {
+// or taken, never half way. readPatch reads the changes of the workspace.
+func (h *Hub) pass(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow, index int, evidence executionEvidence, readPatch func() ([]byte, error)) (int, error) {
 	var events []tasks.Event
 	next := index
 	if step := workflow.Steps[index]; step.Decision != nil && workflow.Route(index, evidence.taken) == workflows.RouteRuns {
-		record, err := h.decide(ctx, task, cfg, step, evidence, patch)
+		record, err := h.decide(ctx, task, cfg, step, evidence, readPatch)
 		if err != nil {
 			return 0, err
 		}
@@ -98,7 +99,7 @@ func (h *Hub) pass(ctx context.Context, task tasks.Task, cfg workflows.Catalog, 
 // decide returns the path of a decision step. A path that the task took in an
 // earlier round stays, whatever the rules give now, so that every round runs the
 // same steps. It fails with a *decisionError when only a person can choose.
-func (h *Hub) decide(ctx context.Context, task tasks.Task, cfg workflows.Catalog, step workflows.Step, evidence executionEvidence, patch func() ([]byte, error)) (decisionRecord, error) {
+func (h *Hub) decide(ctx context.Context, task tasks.Task, cfg workflows.Catalog, step workflows.Step, evidence executionEvidence, readPatch func() ([]byte, error)) (decisionRecord, error) {
 	kept, again := evidence.taken[step.ID]
 	if !again {
 		if err := h.requireStep(ctx, task, cfg, step.ID); err != nil {
@@ -107,13 +108,13 @@ func (h *Hub) decide(ctx context.Context, task tasks.Task, cfg workflows.Catalog
 	}
 	var files []string
 	if step.Decision.Reads(workflows.FilesField) {
-		diff, err := patch()
+		diff, err := readPatch()
 		if err != nil {
 			return decisionRecord{}, fmt.Errorf("step %s: read the changed files: %w", step.ID, err)
 		}
 		// Files that nobody could read are a missing value, not an empty list.
-		if change := parsePatch(diff); !change.unread {
-			files = change.paths()
+		if change := patch.Parse(diff); !change.Unread {
+			files = change.Paths()
 		}
 	}
 	record := decisionRecord{Step: step.ID, By: byRules, Ruling: step.Decision.Rule(step.Decision.Values(task.Inputs, evidence.latest, files))}

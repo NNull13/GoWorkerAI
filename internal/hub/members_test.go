@@ -3,187 +3,17 @@ package hub
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/slots"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
-
-type grant struct {
-	task   string
-	member string
-	err    error
-}
-
-func acquireAsync(ctx context.Context, q *memberQueue, seq int64, candidates ...memberCandidate) <-chan grant {
-	out := make(chan grant, 1)
-	task := fmt.Sprintf("t_%04d", seq)
-	go func() {
-		member, err := q.acquire(ctx, seq, task, "implementer", candidates, nil)
-		out <- grant{task, member, err}
-	}()
-	return out
-}
-
-func waitQueued(t *testing.T, q *memberQueue, member string, want []string) {
-	t.Helper()
-	deadline := time.Now().Add(testWait)
-	for {
-		if got := q.snapshot()[member].Queued; slices.Equal(got, want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("queued on %s = %v, want %v", member, q.snapshot()[member].Queued, want)
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
-func receiveGrant(t *testing.T, ch <-chan grant) grant {
-	t.Helper()
-	select {
-	case g := <-ch:
-		return g
-	case <-time.After(testWait):
-		t.Fatal("no member granted")
-		return grant{}
-	}
-}
-
-func TestMemberQueueServesWaitersInSeqOrderWhateverTheJoinOrder(t *testing.T) {
-	var q memberQueue
-	ada := memberCandidate{name: "ada", limit: 1}
-	first := receiveGrant(t, acquireAsync(t.Context(), &q, 1, ada))
-	if first.member != "ada" || first.err != nil {
-		t.Fatalf("first = %+v", first)
-	}
-	// Tasks rejoining after a restart can arrive in any order.
-	third := acquireAsync(t.Context(), &q, 3, ada)
-	waitQueued(t, &q, "ada", []string{"t_0003"})
-	second := acquireAsync(t.Context(), &q, 2, ada)
-	waitQueued(t, &q, "ada", []string{"t_0002", "t_0003"})
-	if load := q.snapshot()["ada"]; !slices.Equal(load.Running, []string{"t_0001"}) {
-		t.Fatalf("running = %v", load.Running)
-	}
-	q.release("ada", "t_0001")
-	if g := receiveGrant(t, second); g.member != "ada" {
-		t.Fatalf("second = %+v", g)
-	}
-	select {
-	case g := <-third:
-		t.Fatalf("third served while the member is busy: %+v", g)
-	default:
-	}
-	q.release("ada", "t_0002")
-	if g := receiveGrant(t, third); g.member != "ada" {
-		t.Fatalf("third = %+v", g)
-	}
-	q.release("ada", "t_0003")
-	if load := q.snapshot(); len(load) != 0 {
-		t.Fatalf("load after release = %+v", load)
-	}
-}
-
-func TestMemberQueueReportsPositionWithinTheRole(t *testing.T) {
-	var q memberQueue
-	ada := []memberCandidate{{name: "ada", limit: 1}}
-	if _, err := q.acquire(t.Context(), 1, "t_0001", "implementer", ada, nil); err != nil {
-		t.Fatal(err)
-	}
-	other := []memberCandidate{{name: "lin", limit: 1}}
-	if _, err := q.acquire(t.Context(), 2, "t_0002", "reviewer", other, nil); err != nil {
-		t.Fatal(err)
-	}
-	positions := make(chan int, 2)
-	go func() {
-		_, _ = q.acquire(t.Context(), 3, "t_0003", "reviewer", other, func(p int) error { positions <- p; return nil })
-	}()
-	if got := <-positions; got != 1 {
-		t.Fatalf("reviewer position = %d, want 1", got)
-	}
-	go func() {
-		_, _ = q.acquire(t.Context(), 4, "t_0004", "implementer", ada, func(p int) error { positions <- p; return nil })
-	}()
-	if got := <-positions; got != 1 {
-		t.Fatalf("implementer position = %d, want 1: other roles do not count", got)
-	}
-	q.release("lin", "t_0002")
-	q.release("ada", "t_0001")
-}
-
-func TestMemberQueueCancelRemovesTheWaiter(t *testing.T) {
-	var q memberQueue
-	ada := memberCandidate{name: "ada", limit: 1}
-	receiveGrant(t, acquireAsync(t.Context(), &q, 1, ada))
-	ctx, cancel := context.WithCancel(t.Context())
-	cancelled := acquireAsync(ctx, &q, 2, ada)
-	next := acquireAsync(t.Context(), &q, 3, ada)
-	waitQueued(t, &q, "ada", []string{"t_0002", "t_0003"})
-	cancel()
-	if g := receiveGrant(t, cancelled); !errors.Is(g.err, context.Canceled) {
-		t.Fatalf("cancelled waiter = %+v", g)
-	}
-	waitQueued(t, &q, "ada", []string{"t_0003"})
-	q.release("ada", "t_0001")
-	if g := receiveGrant(t, next); g.member != "ada" || g.err != nil {
-		t.Fatalf("next = %+v", g)
-	}
-}
-
-func TestMemberQueueAbandonReturnsAConcurrentGrant(t *testing.T) {
-	var q memberQueue
-	waiter := &memberWaiter{seq: 1, task: "t_0001", candidates: []memberCandidate{{name: "ada", limit: 1}}, granted: make(chan string, 1)}
-	q.waiters = []*memberWaiter{waiter}
-	q.dispatchLocked()
-	q.abandon(waiter)
-	if load := q.snapshot(); len(load) != 0 {
-		t.Fatalf("load = %+v, want the abandoned grant released", load)
-	}
-}
-
-func TestMemberQueueQueuedErrorAbandonsTheWait(t *testing.T) {
-	var q memberQueue
-	ada := []memberCandidate{{name: "ada", limit: 1}}
-	if _, err := q.acquire(t.Context(), 1, "t_0001", "implementer", ada, nil); err != nil {
-		t.Fatal(err)
-	}
-	boom := errors.New("store down")
-	if _, err := q.acquire(t.Context(), 2, "t_0002", "implementer", ada, func(int) error { return boom }); !errors.Is(err, boom) {
-		t.Fatalf("err = %v", err)
-	}
-	if queued := q.snapshot()["ada"].Queued; len(queued) != 0 {
-		t.Fatalf("queued = %v", queued)
-	}
-	if _, err := q.acquire(t.Context(), 3, "t_0003", "implementer", nil, nil); err == nil {
-		t.Fatal("acquire without candidates succeeded")
-	}
-}
-
-func TestMemberQueueHonorsLimitsAndPrefersTheLowestLoad(t *testing.T) {
-	var q memberQueue
-	pool := []memberCandidate{{name: "bob", limit: 1}, {name: "ada", limit: 2}}
-	var got []string
-	for seq := int64(1); seq <= 3; seq++ {
-		g := receiveGrant(t, acquireAsync(t.Context(), &q, seq, pool...))
-		got = append(got, g.member)
-	}
-	if !slices.Equal(got, []string{"ada", "bob", "ada"}) {
-		t.Fatalf("grants = %v, want lowest load then name", got)
-	}
-	fourth := acquireAsync(t.Context(), &q, 4, pool...)
-	waitQueued(t, &q, "ada", []string{"t_0004"})
-	waitQueued(t, &q, "bob", []string{"t_0004"})
-	q.release("bob", "t_0002")
-	if g := receiveGrant(t, fourth); g.member != "bob" {
-		t.Fatalf("fourth = %+v", g)
-	}
-}
 
 func TestMemberLeaseCoversTheFollowingCheckOnly(t *testing.T) {
 	workflow := workflows.Workflow{Steps: []workflows.Step{
@@ -225,16 +55,16 @@ func TestMemberCandidatesApplyStickinessAndCrossProvider(t *testing.T) {
 		{ID: "implement.check", Kind: workflows.StepCheck},
 		review,
 	}}
-	names := func(candidates []memberCandidate) []string {
+	names := func(candidates []slots.Candidate) []string {
 		var out []string
 		for _, c := range candidates {
-			out = append(out, c.name)
+			out = append(out, c.Name)
 		}
 		return out
 	}
 	run := &memberRun{cfg: roleCatalog(), workflow: workflow, assigned: map[int]string{}}
 	all, err := run.candidates(workflow.Steps[0], 0)
-	if err != nil || !slices.Equal(names(all), []string{"ada", "bob"}) || all[1].limit != 2 {
+	if err != nil || !slices.Equal(names(all), []string{"ada", "bob"}) || all[1].Limit != 2 {
 		t.Fatalf("implementers = %+v, %v", all, err)
 	}
 	if _, err := run.candidates(review, 2); err == nil {
@@ -276,7 +106,7 @@ func TestMemberSkipExhausted(t *testing.T) {
 	cfg := roleCatalog()
 	cfg.Profiles["rev-c"] = workflows.Profile{Adapter: "fake-b", Model: "m1", Models: []string{"m1", "m2"}, Access: workflows.AccessReadOnly}
 	cfg.Team["zed"] = workflows.TeamMember{Name: "zed", Profile: "rev-c", Role: "reviewer", MaxParallel: 1}
-	lin, sam, zed := memberCandidate{name: "lin", limit: 1}, memberCandidate{name: "sam", limit: 1}, memberCandidate{name: "zed", limit: 1}
+	lin, sam, zed := slots.Candidate{Name: "lin", Limit: 1}, slots.Candidate{Name: "sam", Limit: 1}, slots.Candidate{Name: "zed", Limit: 1}
 	limit := func(provider, model, reason string, renews time.Time) storage.ProviderQuota {
 		return storage.ProviderQuota{Provider: provider, Model: model, ExhaustedAt: now, RenewsAt: renews, Reason: reason}
 	}
@@ -285,27 +115,27 @@ func TestMemberSkipExhausted(t *testing.T) {
 		quotas      []storage.ProviderQuota
 		remembered  bool
 		storeErr    error
-		candidates  []memberCandidate
-		want        []memberCandidate
+		candidates  []slots.Candidate
+		want        []slots.Candidate
 		wantSkipped []memberSkip
 	}{
 		{
 			name:       "no quota pause",
-			candidates: []memberCandidate{lin, sam},
-			want:       []memberCandidate{lin, sam},
+			candidates: []slots.Candidate{lin, sam},
+			want:       []slots.Candidate{lin, sam},
 		},
 		{
 			name:        "exhausted provider is skipped",
 			quotas:      []storage.ProviderQuota{limit("fake-b", "", "provider_limit", now.Add(135*time.Hour))},
-			candidates:  []memberCandidate{lin, sam},
-			want:        []memberCandidate{lin},
+			candidates:  []slots.Candidate{lin, sam},
+			want:        []slots.Candidate{lin},
 			wantSkipped: []memberSkip{{Member: "sam", Reason: "provider_limit"}},
 		},
 		{
 			name:        "retry window in memory is skipped",
 			remembered:  true,
-			candidates:  []memberCandidate{lin, sam},
-			want:        []memberCandidate{sam},
+			candidates:  []slots.Candidate{lin, sam},
+			want:        []slots.Candidate{sam},
 			wantSkipped: []memberSkip{{Member: "lin", Reason: "retry_window"}},
 		},
 		{
@@ -314,26 +144,26 @@ func TestMemberSkipExhausted(t *testing.T) {
 				limit("fake", "", "provider_limit", now.Add(time.Hour)),
 				limit("fake-b", "", "provider_limit", now.Add(2*time.Hour)),
 			},
-			candidates: []memberCandidate{lin, sam},
-			want:       []memberCandidate{lin, sam},
+			candidates: []slots.Candidate{lin, sam},
+			want:       []slots.Candidate{lin, sam},
 		},
 		{
 			name:       "single exhausted candidate is kept",
 			quotas:     []storage.ProviderQuota{limit("fake-b", "", "provider_limit", now.Add(time.Hour))},
-			candidates: []memberCandidate{sam},
-			want:       []memberCandidate{sam},
+			candidates: []slots.Candidate{sam},
+			want:       []slots.Candidate{sam},
 		},
 		{
 			name:       "store error keeps every candidate",
 			storeErr:   errors.New("store down"),
-			candidates: []memberCandidate{lin, sam},
-			want:       []memberCandidate{lin, sam},
+			candidates: []slots.Candidate{lin, sam},
+			want:       []slots.Candidate{lin, sam},
 		},
 		{
 			name:       "one exhausted model leaves the member eligible",
 			quotas:     []storage.ProviderQuota{limit("fake-b", "m1", "provider_limit", now.Add(time.Hour))},
-			candidates: []memberCandidate{lin, zed},
-			want:       []memberCandidate{lin, zed},
+			candidates: []slots.Candidate{lin, zed},
+			want:       []slots.Candidate{lin, zed},
 		},
 		{
 			name: "every model exhausted skips the member",
@@ -341,15 +171,15 @@ func TestMemberSkipExhausted(t *testing.T) {
 				limit("fake-b", "m1", "provider_limit", now.Add(time.Hour)),
 				limit("fake-b", "m2", "provider_limit", now.Add(time.Hour)),
 			},
-			candidates:  []memberCandidate{lin, zed},
-			want:        []memberCandidate{lin},
+			candidates:  []slots.Candidate{lin, zed},
+			want:        []slots.Candidate{lin},
 			wantSkipped: []memberSkip{{Member: "zed", Reason: "provider_limit"}},
 		},
 		{
 			name:       "resumed quota is eligible again",
 			quotas:     []storage.ProviderQuota{limit("fake-b", "", "provider_limit", now.Add(-time.Minute))},
-			candidates: []memberCandidate{lin, sam},
-			want:       []memberCandidate{lin, sam},
+			candidates: []slots.Candidate{lin, sam},
+			want:       []slots.Candidate{lin, sam},
 		},
 	}
 	for _, tt := range tests {
@@ -453,57 +283,8 @@ func TestRoleStepAvoidsMemberPausedByAnEarlierTask(t *testing.T) {
 		Profiles: map[string]workflows.Profile{"rev-a": {Adapter: "fake", Model: "lin"}, "rev-b": {Adapter: "fake-b", Model: "sam"}},
 		Team:     map[string]workflows.TeamMember{"lin": {Profile: "rev-a"}, "sam": {Profile: "rev-b"}},
 	}}
-	open, skipped := restarted.skipExhausted(t.Context(), []memberCandidate{{name: "lin"}, {name: "sam"}})
-	if !slices.Equal(open, []memberCandidate{{name: "sam"}}) || !slices.Equal(skipped, want) {
+	open, skipped := restarted.skipExhausted(t.Context(), []slots.Candidate{{Name: "lin"}, {Name: "sam"}})
+	if !slices.Equal(open, []slots.Candidate{{Name: "sam"}}) || !slices.Equal(skipped, want) {
 		t.Fatalf("after restart candidates = %+v, skipped = %+v", open, skipped)
-	}
-}
-
-func TestMemberQueueFollowsTheLimitsOfEachWaiter(t *testing.T) {
-	const role = "implementer"
-	old := memberCandidate{name: "ada", limit: 2}
-	lowered := memberCandidate{name: "ada", limit: 1}
-	for _, tt := range []struct {
-		name string
-		// held lists the tasks that hold a place on ada before the waiter joins.
-		held       []string
-		candidates []memberCandidate
-		// releases are the tasks that free their place before the waiter is served.
-		releases   []string
-		wantMember string
-	}{
-		{"a lowered limit waits until the load is under it", []string{"t_0001", "t_0002"}, []memberCandidate{lowered}, []string{"t_0001", "t_0002"}, "ada"},
-		{"the old limit still admits a second task", []string{"t_0001"}, []memberCandidate{old}, nil, "ada"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			var q memberQueue
-			for i, task := range tt.held {
-				if _, err := q.acquire(t.Context(), int64(i+1), task, role, []memberCandidate{old}, nil); err != nil {
-					t.Fatal(err)
-				}
-			}
-			waiting := make(chan int, 1)
-			granted := make(chan grant, 1)
-			go func() {
-				member, err := q.acquire(t.Context(), 9, "t_0009", role, tt.candidates, func(position int) error {
-					waiting <- position
-					return nil
-				})
-				granted <- grant{"t_0009", member, err}
-			}()
-			if len(tt.releases) > 0 {
-				<-waiting
-				for _, task := range tt.releases[:len(tt.releases)-1] {
-					q.release("ada", task)
-					if !slices.Contains(q.snapshot()["ada"].Queued, "t_0009") {
-						t.Fatalf("waiter served after %s left, with the load still at the limit", task)
-					}
-				}
-				q.release("ada", tt.releases[len(tt.releases)-1])
-			}
-			if got := receiveGrant(t, granted); got.err != nil || got.member != tt.wantMember {
-				t.Fatalf("grant = %+v, want %s", got, tt.wantMember)
-			}
-		})
 	}
 }

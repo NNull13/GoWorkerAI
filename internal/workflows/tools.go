@@ -80,3 +80,18 @@ func ToolsDigest(tools []Tool) string {
 	b, _ := json.Marshal(canonical)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
+
+// StepProfiles lists the profiles that may run an agent step: its own, or those
+// of the members of its role.
+func (c Catalog) StepProfiles(step Step) []string {
+	if step.Role == "" {
+		return []string{step.Profile}
+	}
+	var profiles []string
+	for _, member := range c.Team {
+		if member.Role == step.Role {
+			profiles = append(profiles, member.Profile)
+		}
+	}
+	return profiles
+}

@@ -597,7 +597,7 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 		}
 		editors := c.stepCandidates(earlier[i])
 		if !slices.ContainsFunc(editors, func(editor stepCandidate) bool {
-			return canEdit(c.Profiles[editor.profile].Access)
+			return workflows.CanEdit(c.Profiles[editor.profile].Access)
 		}) {
 			continue
 		}
@@ -689,7 +689,7 @@ func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int
 func (c configDTO) validateEditAccess(errs *Errors, path string, s Step) {
 	for _, candidate := range c.stepCandidates(s) {
 		p, ok := c.Profiles[candidate.profile]
-		if !ok || canEdit(p.Access) {
+		if !ok || workflows.CanEdit(p.Access) {
 			continue
 		}
 		if candidate.member == "" {
@@ -698,10 +698,6 @@ func (c configDTO) validateEditAccess(errs *Errors, path string, s Step) {
 			errs.add(CodeInvalidValue, path, "step %q member %q uses profile %q with access %q; it needs %q or %q", s.ID, candidate.member, candidate.profile, accessOrDefault(p.Access), AccessEdit, AccessEditAndRun)
 		}
 	}
-}
-
-func canEdit(access string) bool {
-	return access == AccessEdit || access == AccessEditAndRun
 }
 
 func accessOrDefault(a string) string {

@@ -93,6 +93,9 @@ const (
 	ModelRotate   = "rotate"
 )
 
+// CanEdit reports whether an agent with the access may change its workspace.
+func CanEdit(access string) bool { return access == AccessEdit || access == AccessEditAndRun }
+
 // Profile describes how an agent step runs.
 type Profile struct {
 	ID string

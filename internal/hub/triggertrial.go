@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/risk"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
@@ -174,7 +175,7 @@ func tryItem(cat workflows.Catalog, t workflows.Trigger, item triggers.Item) Tri
 		return trial
 	}
 	trial.Inputs = inputs
-	if touch, pattern, denied := deniedTouch(cat, storage.Request{Workflow: t.Workflow, Project: t.Project, Inputs: inputs}); denied {
+	if touch, pattern, denied := risk.DeniedTouch(cat, t.Workflow, t.Project, inputs); denied {
 		trial.Skip, trial.Detail = reasonPathsDeny, fmt.Sprintf("declared path %q matches paths.deny %q", touch, pattern)
 	}
 	return trial

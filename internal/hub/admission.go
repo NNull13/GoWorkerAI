@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"slices"
-	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/risk"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -30,14 +29,14 @@ func (e *railError) Error() string { return e.detail }
 // rails deny. A refused agent submission is audited on its parent; a trigger
 // records its own event.
 func (h *Hub) admitRails(ctx context.Context, cat workflows.Catalog, req storage.Request) error {
-	touch, pattern, denied := deniedTouch(cat, req)
+	touch, pattern, denied := risk.DeniedTouch(cat, req.Workflow, req.Project, req.Inputs)
 	if !denied {
 		return nil
 	}
-	fact := workflows.RiskFact{Level: workflows.RiskBlock, Rule: "paths.deny", Detail: clip(touch+" matches "+pattern, maxRiskDetailBytes)}
+	fact := workflows.RiskFact{Level: workflows.RiskBlock, Rule: "paths.deny", Detail: risk.Clip(touch+" matches "+pattern, risk.MaxDetailBytes)}
 	refusal := &railError{
 		code:   reasonPathsDeny,
-		detail: clip(fmt.Sprintf("rails block workflow %s on project %s: declared path %q matches paths.deny %q", req.Workflow, req.Project, touch, pattern), maxTriggerDiagnostic),
+		detail: risk.Clip(fmt.Sprintf("rails block workflow %s on project %s: declared path %q matches paths.deny %q", req.Workflow, req.Project, touch, pattern), maxTriggerDiagnostic),
 		facts:  []string{fact.String()},
 	}
 	h.auditRefusal(ctx, req, map[string]any{"reason": refusal.code, "detail": refusal.detail, "facts": refusal.facts})
@@ -76,38 +75,4 @@ func (h *Hub) admitAgent(ctx context.Context, activeID string, req storage.Reque
 	h.admission.Lock()
 	defer h.admission.Unlock()
 	return h.db.Submit(ctx, activeID, req)
-}
-
-// deniedTouch returns the first path an editing agent step of the request
-// declares that a deny pattern of the effective rails matches.
-func deniedTouch(cat workflows.Catalog, req storage.Request) (touch, pattern string, denied bool) {
-	rails := workflows.EffectiveRails(cat, req.Project, req.Workflow)
-	for _, step := range cat.Workflows[req.Workflow].Steps {
-		if step.Kind != workflows.StepAgent || !slices.ContainsFunc(stepProfiles(cat, step), func(name string) bool {
-			return editCapable(cat.Profiles[name].Access)
-		}) {
-			continue
-		}
-		for _, declared := range step.Context.ResolveTouches(req.Inputs) {
-			if pattern, ok := firstMatch(rails.Paths.Deny, strings.TrimSuffix(declared, "/")); ok {
-				return declared, pattern, true
-			}
-		}
-	}
-	return "", "", false
-}
-
-// stepProfiles lists the profiles that may run an agent step: its own, or
-// those of the members of its role.
-func stepProfiles(cat workflows.Catalog, step workflows.Step) []string {
-	if step.Role == "" {
-		return []string{step.Profile}
-	}
-	var profiles []string
-	for _, member := range cat.Team {
-		if member.Role == step.Role {
-			profiles = append(profiles, member.Profile)
-		}
-	}
-	return profiles
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/retention"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/slots"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -73,10 +74,10 @@ type Hub struct {
 	catalogs       catalogMemo
 	notify         notifier
 	feed           Feed
-	members        memberQueue
-	checkSlots     checkSlots
+	members        slots.Members
+	checkSlots     slots.Pool
 	// deliveries lets one delivery at a time into the branches of a repository.
-	deliveries checkSlots
+	deliveries slots.Pool
 	// pending holds the roots with an automatic delivery still ahead.
 	pending pendingDeliveries
 	// stopping ends when Run stops, and with it the deliveries of API requests.

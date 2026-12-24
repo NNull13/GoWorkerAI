@@ -14,6 +14,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/risk"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -240,7 +241,7 @@ func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.Deliv
 		}
 		return client.Integration{}, err
 	}
-	release, err := h.deliveries.acquire(ctx, d.project.Root, 1, func() error { return nil })
+	release, err := h.deliveries.Acquire(ctx, d.project.Root, 1, func() error { return nil })
 	if err != nil {
 		if actor == deliveredAuto {
 			err = h.failAuto(ctx, d, err)
@@ -474,7 +475,7 @@ func (h *Hub) mergeTask(ctx context.Context, d delivery) (tip, merged string, er
 // checkMerged runs the project check and lint on the merged commit in a
 // temporary workspace.
 func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error {
-	release, err := h.checkSlots.acquire(ctx, d.task.Project, d.project.Check.MaxParallel, func() error { return nil })
+	release, err := h.checkSlots.Acquire(ctx, d.task.Project, d.project.Check.MaxParallel, func() error { return nil })
 	if err != nil {
 		return err
 	}
@@ -597,7 +598,7 @@ func (h *Hub) finishLanded(ctx context.Context, d delivery) (bool, error) {
 
 // failDelivery records why a delivery failed and returns the failure.
 func (h *Hub) failDelivery(ctx context.Context, d delivery, cause error) error {
-	d.Commit, d.Reason = "", clip(cause.Error(), 500)
+	d.Commit, d.Reason = "", risk.Clip(cause.Error(), 500)
 	var conflict *workspaces.ConflictError
 	if errors.As(cause, &conflict) {
 		d.Reason, d.Conflicts = "the merge into "+d.Into+" has conflicts", conflict.Files

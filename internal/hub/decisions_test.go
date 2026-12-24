@@ -646,12 +646,12 @@ func TestCrossProviderAfterSkippedEditor(t *testing.T) {
 	catalog.Profiles["dev"] = workflows.Profile{Adapter: "fake-b", Access: workflows.AccessEdit}
 	run := &memberRun{cfg: catalog, workflow: workflows.Workflow{Steps: steps}, assigned: map[int]string{2: "ada"}, taken: workflows.Taken{"route": "big"}}
 	// ada drafted on the adapter "fake", so sam reviews on the other one.
-	if got, err := run.candidates(steps[3], 3); err != nil || len(got) != 1 || got[0].name != "sam" {
+	if got, err := run.candidates(steps[3], 3); err != nil || len(got) != 1 || got[0].Name != "sam" {
 		t.Errorf("reviewers after the path that edits = %+v, %v", got, err)
 	}
 	// Without a draft the last editor is plan, which ran on "fake-b".
 	run.taken, run.assigned = workflows.Taken{"route": workflows.ElsePath}, map[int]string{}
-	if got, err := run.candidates(steps[3], 3); err != nil || len(got) != 1 || got[0].name != "lin" {
+	if got, err := run.candidates(steps[3], 3); err != nil || len(got) != 1 || got[0].Name != "lin" {
 		t.Errorf("reviewers after the path that does not = %+v, %v", got, err)
 	}
 	// Nobody edited, so there is nobody to be different from.

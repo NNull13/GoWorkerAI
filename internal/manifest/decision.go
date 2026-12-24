@@ -395,7 +395,7 @@ func (c configDTO) validateWays(errs *Errors, flat []flatStep, order ways) {
 // edits reports whether the step can run with a profile that can edit.
 func (c configDTO) edits(s Step) bool {
 	return s.Type == StepAgent && slices.ContainsFunc(c.stepCandidates(s), func(candidate stepCandidate) bool {
-		return canEdit(c.Profiles[candidate.profile].Access)
+		return workflows.CanEdit(c.Profiles[candidate.profile].Access)
 	})
 }
 

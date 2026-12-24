@@ -17,6 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/checks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/handoff"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/patch"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -539,7 +540,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		switch {
 		case stream.modelFallback:
 			agentStep.Prompt = modelFallbackPreamble + agentStep.Prompt
-		case stream.cut && editCapable(profile.Access):
+		case stream.cut && workflows.CanEdit(profile.Access):
 			agentStep.Prompt = cutPreamble + agentStep.Prompt
 		}
 	case workflows.StepCheck:
@@ -625,7 +626,7 @@ func (h *Hub) executeStep(ctx context.Context, cfg workflows.Catalog, project wo
 		if recorder.Last != "" {
 			report = recorder.Last
 		}
-		editing := editCapable(agentStep.Access)
+		editing := workflows.CanEdit(agentStep.Access)
 		if editing && !continuing {
 			// Without a continuation budget an incomplete status is final. The byte
 			// limit and strict parsing apply before a bare status counts.
@@ -725,11 +726,7 @@ const (
 // workspace diff. Every workflow ends in approval or delivery of that diff, so
 // only allow_empty exempts a step.
 func mustChange(step workflows.Step, access string) bool {
-	return step.Kind == workflows.StepAgent && !step.AllowEmpty && editCapable(access)
-}
-
-func editCapable(access string) bool {
-	return access == workflows.AccessEdit || access == workflows.AccessEditAndRun
+	return step.Kind == workflows.StepAgent && !step.AllowEmpty && workflows.CanEdit(access)
 }
 
 // recordReason adds a feed observation that names why a step failed.
@@ -764,7 +761,7 @@ func (h *Hub) withChangedFiles(step workflows.Step, prior map[string]workflows.S
 		if err != nil {
 			return prior
 		}
-		last.Changed = workflows.NewChangedFiles(parsePatch(diff).changedFiles())
+		last.Changed = workflows.NewChangedFiles(patch.Parse(diff).ChangedFiles())
 		if last.Changed == nil {
 			return prior
 		}
