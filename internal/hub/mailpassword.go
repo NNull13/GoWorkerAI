@@ -56,8 +56,9 @@ func (h *Hub) SetTriggerPassword(ctx context.Context, id, password string) error
 	if err != nil {
 		return err
 	}
+	recovered := recovery(state)
 	state.NextPollAt, state.LastError, state.Failures = nil, "", 0
-	return h.db.SaveTrigger(ctx, &state)
+	return h.db.SaveTrigger(ctx, &state, recovered...)
 }
 
 // mailbox prepares a mail source with the password that the hub keeps, if any.

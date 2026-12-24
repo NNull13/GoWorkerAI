@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -243,5 +245,54 @@ func TestInboxShowsARailsBlock(t *testing.T) {
 		!slices.Equal(item.Risk.Reasons, []string{"block secrets: private key in a.go"}) ||
 		item.NextActions[0] != "goworker approve "+task.ID+` --reason "..."` {
 		t.Fatalf("inbox item = %+v", item)
+	}
+}
+
+func TestInboxListsTriggersThatStoppedWorking(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	h := hub.New(hub.Deps{Store: db, Specs: manifest.Adapters{{Name: "fake"}}})
+	target := `"project":"repo","target":{"workflow":"review"}`
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"reviewer":{"adapter":"fake"}},
+		"workflows":{"review":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer"}]}},
+		"triggers":{"commits":{"source":"git","branch":"main",` + target + `},"fine":{"source":"git","branch":"dev",` + target + `},
+			"mail":{"source":"mail","mail":{"address":"me@gmail.com","from":["ana@example.com"]},` + target + `}}}`
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	for id, failures := range map[string]int{"commits": 50, "fine": 1, "mail": 50} {
+		if err := db.SaveTrigger(t.Context(), &storage.TriggerState{ID: id, Failures: failures, LastError: "cannot read"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := NewHandler(h, db, testOperatorToken)
+	get := func(path string, into any) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, operatorRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), into) != nil {
+			t.Fatalf("GET %s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	var inbox client.Inbox
+	get("/inbox", &inbox)
+	want := []client.InboxItem{
+		{Kind: client.InboxTrigger, TriggerID: "commits", Workflow: "review", Project: "repo", Reason: "cannot read",
+			NextActions: []string{"goworker triggers log commits", "goworker triggers pause commits"}},
+		{Kind: client.InboxTrigger, TriggerID: "mail", Workflow: "review", Project: "repo", Reason: "cannot read",
+			NextActions: []string{"goworker triggers password mail", "goworker triggers log mail", "goworker triggers pause mail"}},
+	}
+	if !reflect.DeepEqual(inbox.Items, want) {
+		t.Fatalf("inbox = %+v, want %+v", inbox.Items, want)
+	}
+	var list client.TriggerList
+	get("/triggers", &list)
+	for _, trigger := range list.Triggers {
+		if trigger.Failing != (trigger.ID != "fine") {
+			t.Errorf("trigger %s failing = %t", trigger.ID, trigger.Failing)
+		}
 	}
 }

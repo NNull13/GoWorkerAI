@@ -19,7 +19,7 @@ func (s *server) handleTriggers(w http.ResponseWriter, r *http.Request) {
 		}
 		return client.Trigger{
 			ID: state.ID, Source: item.Source, Project: item.Project, Workflow: item.Workflow,
-			Paused: state.Paused, Cursor: state.Cursor, Pending: state.Pending, Deferred: state.Deferred, Failures: state.Failures,
+			Paused: state.Paused, Cursor: state.Cursor, Pending: state.Pending, Deferred: state.Deferred, Failures: state.Failures, Failing: item.Failing(),
 			NextAt: next, NextPollAt: state.NextPollAt, LastPolledAt: state.LastPolledAt, LastError: state.LastError,
 			Events: wireList(item.Events, func(event tasks.Event) client.Event { return wireEvent(event, nil) }),
 		}

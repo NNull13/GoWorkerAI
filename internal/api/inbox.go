@@ -11,11 +11,12 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 // handleInbox lists what needs the operator: a paused autonomy, pending approvals, then open
-// failures, then failed deliveries, then paused tasks. A failure that a newer identical task
+// failures, then failed deliveries, then triggers that stopped working, then paused tasks. A failure that a newer identical task
 // replaced is not listed. It reads existing state only.
 func (s *server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	inbox, err := s.inbox(r)
@@ -115,6 +116,14 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 		}
 	}
 	items = append(items, undelivered...)
+	failing, err := s.hub.FailingTriggers(ctx)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	for _, trigger := range failing {
+		items = append(items, client.InboxItem{Kind: client.InboxTrigger, TriggerID: trigger.State.ID, Workflow: trigger.Workflow,
+			Project: trigger.Project, Reason: trigger.State.LastError, NextActions: triggerActions(trigger)})
+	}
 	// Pauses that wait for the operator have no resume time and come first.
 	slices.SortStableFunc(paused, func(a, b tasks.Task) int { return a.ResumeAt.Compare(b.ResumeAt) })
 	for _, task := range paused {
@@ -190,6 +199,17 @@ func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 	default:
 		return []string{"goworker resubmit " + task.ID + " --cancel"}
 	}
+}
+
+// triggerActions show why a trigger fails, or stop it. Most mailboxes that
+// fail have a password that the provider revoked.
+func triggerActions(trigger hub.TriggerStatus) []string {
+	id := trigger.State.ID
+	actions := []string{"goworker triggers log " + id, "goworker triggers pause " + id}
+	if trigger.Source == triggers.MailSource {
+		actions = append([]string{"goworker triggers password " + id}, actions...)
+	}
+	return actions
 }
 
 // deliveryActions repeats a failed delivery as it was asked for, or dismisses it.

@@ -2666,9 +2666,9 @@
     return "approval";
   }
 
-  const INBOX_KINDS = new Set(["approval", "coordinator", "rail_blocked", "needs_human", "budget", "autonomy_paused", "delivery"]);
+  const INBOX_KINDS = new Set(["approval", "coordinator", "rail_blocked", "needs_human", "budget", "autonomy_paused", "delivery", "trigger"]);
 
-  const RED_ALERTS = new Set(["failed", "interrupted", "rail_blocked", "delivery"]);
+  const RED_ALERTS = new Set(["failed", "interrupted", "rail_blocked", "delivery", "trigger"]);
 
   // integrationView says where the work of a succeeded task stands and, while a person can
   // deliver it, into which branch. protectedKey explains a protected branch, whose name the
@@ -2718,6 +2718,13 @@
     const byId = new Map((tasks ?? []).map((task) => [task.id, task]));
     for (const item of inbox?.items ?? []) {
       const kind = inboxAlertKind(item);
+      if (kind === "trigger") {
+        alerts.push({
+          kind, tone: "red", params: { id: item.trigger_id, workflow: item.workflow }, reason: item.reason ?? "",
+          actions: [{ kind: "trigger", labelKey: "cockpit.alert.trigger_open" }],
+        });
+        continue;
+      }
       const title = byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.summary || item.workflow || item.task_id;
       // The alert kind already says what a pause code or a rails block means.
       const coded = item.kind === "paused" || item.reason === "rail_blocked";

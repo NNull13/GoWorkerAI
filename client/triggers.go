@@ -23,7 +23,9 @@ type Trigger struct {
 	LastPolledAt *time.Time `json:"last_polled_at,omitempty"`
 	LastError    string     `json:"last_error,omitempty"`
 	Failures     int        `json:"failures"`
-	Events       []Event    `json:"events"`
+	// Failing says that it stopped working and needs a person. The inbox lists it.
+	Failing bool    `json:"failing,omitempty"`
+	Events  []Event `json:"events"`
 }
 
 // FireTriggerRequest identifies a manual event and supplies its template data.

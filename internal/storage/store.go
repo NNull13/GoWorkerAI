@@ -351,6 +351,8 @@ type Store interface {
 	Existing(ctx context.Context, key, signature string) (tasks.Task, error)
 	Submit(ctx context.Context, revision string, request Request) (tasks.Task, error)
 	TriggerState(ctx context.Context, id string) (TriggerState, error)
+	// TriggerStates returns the state of every active trigger, in ID order.
+	TriggerStates(ctx context.Context) ([]TriggerState, error)
 	TriggerEvents(ctx context.Context, id string, limit int) ([]tasks.Event, error)
 	// TriggeredDeliveries returns which of commits are deliveries of tasks that
 	// a trigger started, directly or through their parents.

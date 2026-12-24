@@ -39,6 +39,7 @@ const stateKinds = new Set([
   "approval_expired", "approval_cancelled", "approval_superseded", "approval_changes_requested",
   "config_published", "hub_paused", "hub_resumed", "budget_exhausted", "rail_blocked_admission",
   "autonomy_paused", "autonomy_resumed", "delivery_started", "delivered", "delivery_failed",
+  "trigger_error", "trigger_paused", "trigger_resumed",
 ]);
 
 let currentSnapshot = null;

@@ -29,6 +29,9 @@ const (
 	maxTriggerDiagnostic = 300
 	// scheduleHorizon is how far ahead a published cron must have a slot.
 	scheduleHorizon = 5 * 365 * 24 * time.Hour
+	// failingAfter is how many failures in a row, about nine minutes of retries,
+	// tell a trigger that needs a person from a network that comes back.
+	failingAfter = 10
 )
 
 var triggerRequestID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -42,34 +45,61 @@ type TriggerStatus struct {
 	Events []tasks.Event
 }
 
+// Failing reports whether the trigger has stopped working and needs a person.
+func (t TriggerStatus) Failing() bool { return failing(t.State) }
+
+func failing(state storage.TriggerState) bool {
+	return !state.Paused && state.Failures >= failingAfter
+}
+
 // Triggers lists active triggers in ID order. It only reads, so it does not
 // wait for a poll or publication in progress.
 func (h *Hub) Triggers(ctx context.Context) ([]TriggerStatus, error) {
-	result := make([]TriggerStatus, 0)
-	cat, err := h.activeCatalog(ctx)
-	if errors.Is(err, storage.ErrNotFound) {
-		return result, nil
-	}
+	states, err := h.db.TriggerStates(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range slices.Sorted(maps.Keys(cat.Triggers)) {
-		trigger := cat.Triggers[id]
-		state, err := h.db.TriggerState(ctx, id)
-		if errors.Is(err, storage.ErrNotFound) {
-			// A publication replaced the catalog after it was read.
+	result, err := h.describeTriggers(ctx, states)
+	if err != nil {
+		return nil, err
+	}
+	for i, status := range result {
+		if result[i].Events, err = h.db.TriggerEvents(ctx, status.State.ID, triggerHistory); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// FailingTriggers lists the active triggers that stopped working, without
+// their events.
+func (h *Hub) FailingTriggers(ctx context.Context) ([]TriggerStatus, error) {
+	states, err := h.db.TriggerStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return h.describeTriggers(ctx, slices.DeleteFunc(states, func(state storage.TriggerState) bool { return !failing(state) }))
+}
+
+// describeTriggers adds what the configuration says about each trigger.
+func (h *Hub) describeTriggers(ctx context.Context, states []storage.TriggerState) ([]TriggerStatus, error) {
+	result := make([]TriggerStatus, 0, len(states))
+	if len(states) == 0 {
+		return result, nil
+	}
+	cat, err := h.activeCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := h.now()
+	for _, state := range states {
+		trigger, ok := cat.Triggers[state.ID]
+		if !ok {
+			// A publication removed it after the states were read.
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		events, err := h.db.TriggerEvents(ctx, id, triggerHistory)
-		if err != nil {
-			return nil, err
-		}
-		status := TriggerStatus{Source: trigger.Source, Project: trigger.Project, Workflow: trigger.Workflow, State: state, Events: events}
+		status := TriggerStatus{Source: trigger.Source, Project: trigger.Project, Workflow: trigger.Workflow, State: state}
 		if trigger.Schedule != nil {
-			now := h.now()
 			status.NextAt = trigger.Schedule.Next(now, now.Add(scheduleHorizon))
 		}
 		result = append(result, status)
@@ -166,6 +196,14 @@ func (h *Hub) admitTrigger(ctx context.Context, id string, t workflows.Trigger, 
 
 func triggerEvent(id, item string, kind tasks.EventKind, reason string) storage.TriggerEvent {
 	return storage.TriggerEvent{Kind: kind, ID: id, Item: item, Reason: reason}
+}
+
+// recovery returns the event of a trigger that was failing and works again.
+func recovery(state storage.TriggerState) []storage.TriggerEvent {
+	if state.Failures < failingAfter {
+		return nil
+	}
+	return []storage.TriggerEvent{triggerEvent(state.ID, "", tasks.TriggerResumed, "recovered")}
 }
 
 // admission classifies the result of admitting a trigger item.
@@ -390,6 +428,7 @@ func (h *Hub) readTrigger(ctx context.Context, cat workflows.Catalog, t workflow
 // handleReading admits what a trigger read and moves its state on.
 func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger, state storage.TriggerState, reading triggerReading, now time.Time) error {
 	item, err := reading.poll.Item, reading.err
+	recovered := recovery(state)
 	if state.Pending != "" {
 		if err != nil {
 			// The cursor stays, so the next poll finds the item again if it is still there.
@@ -409,7 +448,7 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 		if skip != "" {
 			// Nothing to retry: the next poll goes on from the item.
 			state.Cursor, state.LastError, state.Failures = item.Key, "", 0
-			return h.db.SaveTrigger(ctx, &state, triggerEvent(id, item.Key, tasks.TriggerSkipped, skip))
+			return h.db.SaveTrigger(ctx, &state, append(recovered, triggerEvent(id, item.Key, tasks.TriggerSkipped, skip))...)
 		}
 		var events []storage.TriggerEvent
 		if reading.poll.Skipped != "" {
@@ -425,7 +464,7 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 			state.NextPollAt = new(minute.Add(time.Minute))
 			// last_error stays visible until a slot is admitted.
 			state.Failures = 0
-			return h.db.SaveTrigger(ctx, &state, events...)
+			return h.db.SaveTrigger(ctx, &state, append(recovered, events...)...)
 		}
 		state.Pending = item.Key
 		events = append(events, triggerEvent(id, item.Key, tasks.TriggerFired, ""))
@@ -461,7 +500,7 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 		state.Cursor, state.Pending, state.Deferred, state.NextPollAt = item.Key, "", "", nil
 		state.LastError, state.Failures = "", 0
 	}
-	return h.db.SaveTrigger(ctx, &state, events...)
+	return h.db.SaveTrigger(ctx, &state, append(recovered, events...)...)
 }
 
 // triggerSource returns what polls t, reading GitHub through the hub's

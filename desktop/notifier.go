@@ -82,7 +82,7 @@ func (s *systemNotifier) openOnClick(window *application.WebviewWindow) {
 		window.Show()
 		window.Focus()
 		id, ok := result.Response.UserInfo["task"].(string)
-		if !ok {
+		if !ok || id == "" {
 			return
 		}
 		quoted, err := json.Marshal(id)

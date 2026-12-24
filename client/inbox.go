@@ -15,6 +15,9 @@ const (
 	// InboxDelivery is a succeeded task whose work could not go into a branch;
 	// its Reason says why.
 	InboxDelivery = "delivery"
+	// InboxTrigger is a trigger that stopped working. It names no task, and its
+	// Reason is the last error.
+	InboxTrigger = "trigger"
 	// InboxPaused is a paused task; its Reason is the pause reason.
 	InboxPaused = "paused"
 	// InboxCoordinator is a waiting coordinator that has used every wake it
@@ -29,14 +32,16 @@ const (
 
 // InboxItem is one thing that needs the operator, with the commands that resolve it.
 type InboxItem struct {
-	Kind string `json:"kind"` // InboxAutonomyPaused, InboxApproval, InboxFailure, InboxDelivery, InboxPaused,
+	Kind string `json:"kind"` // InboxAutonomyPaused, InboxApproval, InboxFailure, InboxDelivery, InboxTrigger, InboxPaused,
 	// InboxBudget, or InboxCoordinator.
-	TaskID   string     `json:"task_id"`
-	Workflow string     `json:"workflow"`
-	Project  string     `json:"project"`
-	Summary  string     `json:"summary,omitempty"`
-	Status   TaskStatus `json:"status"`
-	Reason   string     `json:"reason,omitempty"`
+	TaskID string `json:"task_id"`
+	// TriggerID names the trigger of an InboxTrigger item.
+	TriggerID string     `json:"trigger_id,omitempty"`
+	Workflow  string     `json:"workflow"`
+	Project   string     `json:"project"`
+	Summary   string     `json:"summary,omitempty"`
+	Status    TaskStatus `json:"status"`
+	Reason    string     `json:"reason,omitempty"`
 	// Step, StepID and Member name the step an approval waits after.
 	Step         int    `json:"step,omitempty"`
 	StepID       string `json:"step_id,omitempty"`
@@ -66,7 +71,7 @@ type InboxItem struct {
 
 // Inbox is what needs the operator: a paused autonomy first, then pending
 // approvals, open
-// failures, failed deliveries, paused tasks, then coordinators out of wakes.
+// failures, failed deliveries, triggers that stopped working, paused tasks, then coordinators out of wakes.
 type Inbox struct {
 	Items []InboxItem `json:"items"`
 }

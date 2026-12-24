@@ -76,23 +76,46 @@ func syncTriggers(ctx context.Context, tx *sql.Tx, definitions map[string]string
 	return nil
 }
 
+const triggerColumns = "id, cursor, pending, deferred, next_poll_at, last_polled_at, last_error, paused, failures"
+
 // TriggerState returns the runtime state of an active trigger.
 func (s *Store) TriggerState(ctx context.Context, id string) (storage.TriggerState, error) {
-	state := storage.TriggerState{ID: id}
-	var lastPolled, nextPoll sql.NullInt64
-	err := s.readDB.QueryRowContext(ctx, `SELECT cursor, pending, deferred, next_poll_at, last_polled_at, last_error,
-		paused, failures FROM trigger_state WHERE id = ?`, id).Scan(&state.Cursor, &state.Pending, &state.Deferred,
-		&nextPoll, &lastPolled, &state.LastError, &state.Paused, &state.Failures)
+	state, err := scanTrigger(s.readDB.QueryRowContext(ctx, "SELECT "+triggerColumns+" FROM trigger_state WHERE id = ?", id))
 	if err != nil {
 		return storage.TriggerState{}, findError(err)
 	}
+	return state, nil
+}
+
+// TriggerStates returns the state of every active trigger, in ID order.
+func (s *Store) TriggerStates(ctx context.Context) ([]storage.TriggerState, error) {
+	rows, err := s.readDB.QueryContext(ctx, "SELECT "+triggerColumns+" FROM trigger_state ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var states []storage.TriggerState
+	for rows.Next() {
+		state, err := scanTrigger(rows)
+		if err != nil {
+			return nil, err
+		}
+		states = append(states, state)
+	}
+	return states, rows.Err()
+}
+
+func scanTrigger(row interface{ Scan(dest ...any) error }) (state storage.TriggerState, err error) {
+	var lastPolled, nextPoll sql.NullInt64
+	err = row.Scan(&state.ID, &state.Cursor, &state.Pending, &state.Deferred, &nextPoll, &lastPolled, &state.LastError,
+		&state.Paused, &state.Failures)
 	if nextPoll.Valid {
 		state.NextPollAt = new(time.UnixMilli(nextPoll.Int64).UTC())
 	}
 	if lastPolled.Valid {
 		state.LastPolledAt = new(time.UnixMilli(lastPolled.Int64).UTC())
 	}
-	return state, nil
+	return state, err
 }
 
 // SetTriggerPaused toggles a trigger without changing its cursor. A change

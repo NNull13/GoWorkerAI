@@ -53,7 +53,7 @@ function localTimezone() {
 
 function triggerStateText(trigger) {
   if (trigger.paused) return t("triggers.state.paused");
-  if (trigger.last_error) return t("triggers.state.error", { error: mailErrorText(trigger.last_error) ?? trigger.last_error });
+  if (trigger.last_error) return t("triggers.state.error", { error: triggerErrorWords(trigger.last_error) });
   if (trigger.deferred) return t(`triggers.state.${trigger.deferred}`);
   if (trigger.next_at) return t("triggers.state.next_at", { time: formatDate(trigger.next_at) });
   const last = GoWorkerLogic.triggerLastEvent(trigger);
@@ -71,6 +71,23 @@ function triggerStateText(trigger) {
 function mailErrorText(message) {
   if (/refused the address or the password/.test(message)) return t("triggers.error.mail_login");
   return /has no password yet/.test(message) ? t("triggers.error.mail_password") : null;
+}
+
+// triggerErrorWords says why a trigger fails, in the words of the window when it has them.
+function triggerErrorWords(message) {
+  const cause = message.replace(/^source polling failed: /, "");
+  if (/\bgh (is not installed|api failed)/.test(cause)) return t("triggers.error.github");
+  const branch = /^branch (.+) does not exist$/.exec(cause)?.[1];
+  if (branch) return t("triggers.error.branch", { branch });
+  return mailErrorText(cause) ?? reasonText(cause);
+}
+
+// showTrigger opens the form of a trigger from another tab.
+async function showTrigger(workflow, id) {
+  setTab("workflows");
+  await loadWorkflows();
+  const add = document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
+  if (add && currentConfig?.triggers?.[id]) openTriggerDialog(workflow, id, add);
 }
 
 async function triggerAction(trigger, action, button) {

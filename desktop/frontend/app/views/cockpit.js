@@ -108,6 +108,7 @@ const groupedAlertKeys = {
   needs_human: "cockpit.alert.group.needs_human",
   budget: "cockpit.alert.group.budget",
   delivery: "cockpit.alert.group.delivery",
+  trigger: "cockpit.alert.group.trigger",
   other: "cockpit.alert.group.other",
 };
 
@@ -139,10 +140,13 @@ function alertActionButton(alert, action) {
     retry: (opener) => retryTask(alert.taskId, opener),
     cancel: () => sendAction(`./tasks/${id}/cancel`, undefined, t("task.cancel_requested", { id: alert.taskId })),
     copy: () => copyCommand(action.command),
+    trigger: () => showTrigger(alert.params.workflow, alert.params.id),
   }[action.kind];
   if (action.kind === "copy") {
     button.title = t("cockpit.alert.copy_title", { command: action.command });
     button.setAttribute("aria-label", `${label}. ${t("cockpit.alert.copy_title", { command: action.command })}`);
+  } else if (action.kind === "trigger") {
+    button.setAttribute("aria-label", `${label} · ${alert.params.workflow}`);
   } else if (action.kind === "autonomy_resume") {
     button.setAttribute("aria-label", label);
   } else {
@@ -155,7 +159,7 @@ function alertActionButton(alert, action) {
   if (action.kind === "handle") button.dataset.handleKey = `alert-${alert.taskId}`;
   button.onclick = async (event) => {
     await run(event.currentTarget);
-    if (action.kind !== "decide" && action.kind !== "copy" && action.kind !== "handle") void loadInbox();
+    if (!["decide", "copy", "handle", "trigger"].includes(action.kind)) void loadInbox();
   };
   return button;
 }
@@ -186,12 +190,12 @@ function renderAlerts(alerts, oldestApprovalMs) {
     dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "cockpit-alert-text", text);
     for (const fact of alert.facts ?? []) copy.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t)));
-    if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", GoWorkerLogic.firstLine(reasonText(alert.reason))));
+    if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", GoWorkerLogic.firstLine(alert.kind === "trigger" ? triggerErrorWords(alert.reason) : reasonText(alert.reason))));
     item.append(dot, copy);
     if (alert.grouped) {
       const review = element("button", "action-button", t("cockpit.alert.review"));
       review.type = "button";
-      review.onclick = () => setTab("work");
+      review.onclick = () => setTab(alert.kind === "trigger" ? "workflows" : "work");
       item.append(review);
     } else if (alert.taskId) {
       const open = element("button", "action-button", t("cockpit.alert.open"));

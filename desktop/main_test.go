@@ -2367,6 +2367,9 @@ assert.equal(words("en", alerts[1].facts[0]), "Blocked · forbidden path: .env m
 // The daemon's own item has no task, is not repeated, and offers its command.
 const own = logic.cockpitAlerts({inbox: {items: [{kind: "autonomy_paused", task_id: "", reason: "release", next_actions: ["goworker autonomy resume"]}]}, autonomy: {by: "operator"}});
 assert.deepEqual(own.map((x) => [x.kind, x.taskId, x.reason, x.actions.map((y) => y.kind)]), [["autonomy_paused", "", "release", ["autonomy_resume"]]]);
+// A trigger that stopped working names its workflow and leads to its form.
+const stopped = logic.cockpitAlerts({inbox: {items: [{kind: "trigger", task_id: "", trigger_id: "mail", workflow: "review", reason: "no network", next_actions: ["goworker triggers log mail"]}]}});
+assert.deepEqual(stopped.map((x) => [x.kind, x.tone, x.params, x.reason, x.actions.map((y) => y.kind)]), [["trigger", "red", {id: "mail", workflow: "review"}, "no network", ["trigger"]]]);
 // Any other autonomy command stays a command to copy.
 assert.deepEqual(logic.alertActions({kind: "autonomy_paused", next_actions: ["goworker autonomy pause"]}).map((x) => x.kind), ["copy"]);
 `

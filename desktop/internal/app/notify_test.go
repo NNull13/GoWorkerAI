@@ -19,6 +19,8 @@ type fakeNoticeAPI struct {
 	inbox int
 	// waiting are the tasks with an approval for a person.
 	waiting []string
+	// failing are the triggers that stopped working.
+	failing []string
 }
 
 func (f *fakeNoticeAPI) GetTask(_ context.Context, id string) (client.Task, error) {
@@ -33,6 +35,9 @@ func (f *fakeNoticeAPI) Inbox(context.Context) (client.Inbox, error) {
 	items := slices.Repeat([]client.InboxItem{{}}, f.inbox)
 	for _, id := range f.waiting {
 		items = append(items, client.InboxItem{TaskID: id, Kind: client.InboxApproval})
+	}
+	for _, id := range f.failing {
+		items = append(items, client.InboxItem{TriggerID: id, Workflow: "review", Kind: client.InboxTrigger})
 	}
 	return client.Inbox{Items: items}, nil
 }
@@ -185,6 +190,48 @@ func TestAutonomyPauseUpdatesBadge(t *testing.T) {
 	if got := out.badges[len(out.badges)-1]; got != 1 {
 		t.Fatalf("badges = %v", out.badges)
 	}
+}
+
+func TestTriggerThatStoppedWorkingNotifiesOnce(t *testing.T) {
+	t.Parallel()
+	notes, api, out := newTestNotifications()
+	event := func(kind string, after time.Duration) {
+		notes.Observe(t.Context(), []client.Event{{Kind: kind, Data: json.RawMessage(`{"trigger_id":"mail"}`), At: noticeStart.Add(after)}})
+	}
+	titles := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, notice := range out.notices {
+			got = append(got, notice.Title+": "+notice.Body)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("notices = %q, want %q", got, want)
+		}
+	}
+	const stopped = "A trigger stopped working: review does not start by itself anymore. The Cockpit says why."
+	event("trigger_error", time.Second) // may work again
+	titles()
+	api.failing = []string{"mail"}
+	event("trigger_error", -time.Second) // before the window opened
+	titles()
+	event("trigger_error", 2*time.Second)
+	event("trigger_error", 3*time.Second)
+	titles(stopped)
+	if got := out.badges[len(out.badges)-1]; got != 1 {
+		t.Fatalf("badges = %v, want 1 at the end", out.badges)
+	}
+	api.failing = nil
+	event("trigger_resumed", 4*time.Second)
+	if got := out.badges[len(out.badges)-1]; got != 0 {
+		t.Fatalf("badges = %v, want 0 at the end", out.badges)
+	}
+	api.failing = []string{"mail"}
+	event("trigger_error", 5*time.Second)
+	titles(stopped, stopped)
+	notes.SetPrefs(NotifyPrefs{Lang: "es"})
+	event("trigger_resumed", 6*time.Second)
+	event("trigger_error", 7*time.Second)
+	titles(stopped, stopped)
 }
 
 func TestNotifySettingsRoute(t *testing.T) {

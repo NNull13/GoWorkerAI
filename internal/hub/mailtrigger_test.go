@@ -219,6 +219,26 @@ func TestMailPasswordFile(t *testing.T) {
 	}
 }
 
+func TestMailPasswordRecoversAFailingTrigger(t *testing.T) {
+	f := newMailFixture(t, mailTrigger)
+	for range failingAfter {
+		f.clock.Add(int64(time.Hour))
+		pollTimes(t, f.Hub, 1)
+	}
+	if list, err := f.FailingTriggers(t.Context()); err != nil || len(list) != 1 {
+		t.Fatalf("failing = %+v, %v, want the trigger without a password", list, err)
+	}
+	if err := f.SetTriggerPassword(t.Context(), "intake", imaptest.Password); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := f.FailingTriggers(t.Context()); err != nil || len(list) != 0 {
+		t.Fatalf("failing = %+v, %v, want none", list, err)
+	}
+	if got := triggerEvents(t, f.db, tasks.TriggerResumed); len(got) != 1 || got[0]["reason"] != "recovered" {
+		t.Fatalf("events = %v, want one that says it recovered", got)
+	}
+}
+
 func TestSetTriggerPasswordErrors(t *testing.T) {
 	f := newMailFixture(t, manualTrigger)
 	if err := f.SetTriggerPassword(t.Context(), "intake", "x"); err == nil || !strings.Contains(err.Error(), "only mail triggers") {

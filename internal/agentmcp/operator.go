@@ -128,7 +128,7 @@ func operatorTools() []operatorTool {
 	idSchema := objectSchema([]string{"id"}, map[string]any{"id": typed("string", "Task or approval ID.")})
 	return []operatorTool{
 		{mcpToolDef{Name: "hub_status", Description: "Hub dispatch state and provider connection and quota state, without probing providers.", InputSchema: objectSchema(nil, map[string]any{})}, opHubStatus},
-		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed, or decision_needed, which a person answers), tasks paused on a spent budget, coordinators out of wakes, and a paused autonomy first. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
+		{mcpToolDef{Name: "inbox", Description: "What needs the operator, in order: pending approvals, open failures, triggers that stopped working, paused tasks (reason says why: provider_limit, retry_window, login_required, config_changed, or decision_needed, which a person answers), tasks paused on a spent budget, coordinators out of wakes, and a paused autonomy first. Each item has next_actions, the exact goworker commands that resolve it.", InputSchema: objectSchema(nil, map[string]any{})}, func(ctx context.Context, c *client.Client, _ json.RawMessage) (any, error) {
 			return c.Inbox(ctx)
 		}},
 		{mcpToolDef{Name: "next", Description: "The first inbox item, or null when nothing needs the operator.", InputSchema: objectSchema(nil, map[string]any{})}, opNext},

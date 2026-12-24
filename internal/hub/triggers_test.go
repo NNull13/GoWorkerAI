@@ -723,3 +723,65 @@ func TestGitHubTriggerConfigurationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestTriggerThatKeepsFailingNeedsAPerson(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	down := true
+	api := func(context.Context, string) ([]byte, error) {
+		if down {
+			return nil, errors.New("gh api failed")
+		}
+		return []byte("[]"), nil
+	}
+	h := New(Deps{Store: db, Specs: testAdapters(), Now: func() time.Time { return now }, GitHubAPI: api})
+	if _, err := h.Publish(t.Context(), triggerConfig(githubTrigger), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	poll := func() {
+		now = now.Add(time.Hour)
+		// A failed poll returns no error: it is recorded and tried again.
+		pollTimes(t, h, 1)
+	}
+	failing := func() int {
+		t.Helper()
+		list, err := h.FailingTriggers(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	for range failingAfter - 1 {
+		poll()
+	}
+	if got := failing(); got != 0 {
+		t.Fatalf("failing after %d failures = %d, want none yet", failingAfter-1, got)
+	}
+	poll()
+	if got := failing(); got != 1 {
+		t.Fatalf("failing after %d failures = %d, want 1", failingAfter, got)
+	}
+	if err := h.PauseTrigger(t.Context(), "intake", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := failing(); got != 0 {
+		t.Fatalf("a paused trigger is failing")
+	}
+	if err := h.PauseTrigger(t.Context(), "intake", false); err != nil {
+		t.Fatal(err)
+	}
+
+	down = false
+	poll()
+	poll()
+	if got := failing(); got != 0 {
+		t.Fatalf("a trigger that works again is failing")
+	}
+	var reasons []string
+	for _, event := range triggerEvents(t, db, tasks.TriggerResumed) {
+		reasons = append(reasons, event["reason"])
+	}
+	if want := []string{"", "recovered"}; !slices.Equal(reasons, want) {
+		t.Fatalf("reasons of trigger_resumed = %q, want %q", reasons, want)
+	}
+}

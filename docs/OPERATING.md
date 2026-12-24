@@ -53,6 +53,7 @@ The workflow and its inputs, here `implement` and `task`, are those of the [star
 | `failure`, "not allowed to read the project folder" | The system keeps the daemon out of that folder. macOS protects Documents, Desktop and Downloads. | Allow it in System Settings, Privacy & Security, Files and Folders, or move the project. Restart the daemon and run `goworker resubmit TASK`. |
 | `failure`, task `interrupted` | The daemon could not finish the task safely, or was killed four times in the same step. Its workspace is kept and its project is held: no other task of the project starts. | `goworker recover show TASK`, then `goworker recover retry TASK`, `keep` or `discard`. |
 | `delivery` | The merge conflicted, its check failed, or changes in your checkout of the target are in the way. The target did not move. | Fix it and repeat `goworker deliver TASK`, or dismiss it with `goworker handle TASK --note "..."`. |
+| `trigger` | A trigger cannot read its mailbox, repository or branch, so nothing starts from it. | The reason says why. For a mailbox, create a new app password and run `goworker triggers password ID`. For GitHub, run `gh auth login`. |
 | `coordinator` | A coordinator used every wake it may and keeps waiting. | `goworker status TASK`, or `goworker cancel TASK --tree` to stop it and its tasks. |
 | `autonomy_paused` | Unattended work is stopped. | `goworker autonomy resume` |
 

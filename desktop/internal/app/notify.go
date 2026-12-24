@@ -13,7 +13,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 )
 
-// Notice is one operating-system notification about a task.
+// Notice is one operating-system notification. TaskID is empty when it is not
+// about a task.
 type Notice struct {
 	ID     string
 	TaskID string
@@ -61,6 +62,7 @@ var inboxEvents = map[string]bool{
 	"coordinator_woken": true, "coordinator_budget_spent": true,
 	"autonomy_paused": true, "autonomy_resumed": true,
 	"delivery_started": true, "delivered": true, "delivery_failed": true,
+	"trigger_error": true, "trigger_paused": true, "trigger_resumed": true, "config_published": true,
 }
 
 // Notifications turns daemon events into notices and keeps the app badge at
@@ -73,8 +75,9 @@ type Notifications struct {
 	mu    sync.Mutex
 	prefs NotifyPrefs
 
-	// sent holds the task and notice kind pairs already shown. A task that runs
-	// again may notify again, so its pairs are dropped when it does.
+	// sent holds the task and notice kind pairs already shown, and the triggers
+	// that stopped working. A task that runs again and a trigger that works again
+	// may notify again, so they are dropped then.
 	sent  map[string]bool
 	badge int
 }
@@ -126,7 +129,10 @@ func (n *Notifications) Observe(ctx context.Context, events []client.Event) {
 	refresh := n.badge < 0
 	for _, event := range events {
 		if event.TaskID == nil {
-			refresh = refresh || (inboxEvents[event.Kind] && !event.At.Before(n.start))
+			if !event.At.Before(n.start) {
+				refresh = refresh || inboxEvents[event.Kind]
+				n.notifyTriggers(ctx, event)
+			}
 			continue
 		}
 		if event.Kind == "running" {
@@ -191,6 +197,39 @@ func (n *Notifications) notify(ctx context.Context, event client.Event) {
 	}
 }
 
+// notifyTriggers shows a notice for each trigger that stopped working. One
+// failure is not enough: the inbox lists a trigger once it kept failing.
+func (n *Notifications) notifyTriggers(ctx context.Context, event client.Event) {
+	if event.Kind == "trigger_resumed" {
+		var data struct {
+			ID string `json:"trigger_id"`
+		}
+		if json.Unmarshal(event.Data, &data) == nil {
+			delete(n.sent, triggerNotice(data.ID))
+		}
+		return
+	}
+	prefs := n.currentPrefs()
+	if event.Kind != "trigger_error" || !prefs.Failure {
+		return
+	}
+	inbox, err := n.api.Inbox(ctx)
+	if err != nil {
+		return
+	}
+	for _, item := range inbox.Items {
+		key := triggerNotice(item.TriggerID)
+		if item.Kind != client.InboxTrigger || n.sent[key] {
+			continue
+		}
+		text := noticeText[prefs.Lang]
+		notice := Notice{ID: fmt.Sprintf("%s-%d", key, event.Seq), Title: text["trigger.title"], Body: fmt.Sprintf(text["trigger.body"], item.Workflow)}
+		n.sent[key] = n.out.Notify(notice) == nil
+	}
+}
+
+func triggerNotice(id string) string { return "trigger/" + id }
+
 // asksPerson reports whether an approval of the task waits for a person.
 func (n *Notifications) asksPerson(ctx context.Context, taskID string) bool {
 	inbox, err := n.api.Inbox(ctx)
@@ -220,6 +259,8 @@ var noticeText = map[string]map[string]string{
 		"failure.body":         "%s needs a look.",
 		"pause.title":          "Task paused",
 		"pause.body":           "%s: %s.",
+		"trigger.title":        "A trigger stopped working",
+		"trigger.body":         "%s does not start by itself anymore. The Cockpit says why.",
 		"mission.title":        "Mission finished",
 		"mission.body":         "%s and its subtasks are done.",
 		"pause.provider_limit": "the provider reached its limit",
@@ -237,6 +278,8 @@ var noticeText = map[string]map[string]string{
 		"failure.body":         "%s necesita que la revises.",
 		"pause.title":          "Tarea en pausa",
 		"pause.body":           "%s: %s.",
+		"trigger.title":        "Un disparador dejó de funcionar",
+		"trigger.body":         "%s ya no arranca solo. La Cabina dice por qué.",
 		"mission.title":        "Misión terminada",
 		"mission.body":         "%s y sus subtareas están listas.",
 		"pause.provider_limit": "el proveedor alcanzó su límite",

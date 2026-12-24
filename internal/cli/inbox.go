@@ -51,6 +51,8 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 	switch item.Kind {
 	case client.InboxAutonomyPaused:
 		line = item.Kind
+	case client.InboxTrigger:
+		line = fmt.Sprintf("%s  %s  %s", item.Kind, item.TriggerID, item.Workflow)
 	case client.InboxBudget:
 		if item.ResumeAt != nil {
 			line += "  resumes " + item.ResumeAt.Local().Format("2006-01-02 15:04")

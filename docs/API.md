@@ -225,8 +225,9 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 2. Pending approvals, kind `approval`.
 3. Open `failed` or `interrupted` tasks that are not handled, and interrupted tasks that hold their project even if handled, kind `failure`. A failed or interrupted task that a newer identical task replaced is not listed, unless it holds its project.
 4. Succeeded tasks whose last delivery failed, kind `delivery`.
-5. `paused` tasks, kind `paused`: those without `resume_at` first, then by `resume_at`. A task paused on a spent budget has kind `budget`, with `resume_at` and no `reason`.
-6. Coordinators that used every wake, kind `coordinator`.
+5. Triggers that stopped working, kind `trigger`: those that failed 10 times in a row, which takes about nine minutes, and are not paused. An item has no task. It names its trigger in `trigger_id` and has the last error as `reason`. Its actions are `goworker triggers log ID` and `goworker triggers pause ID`, after `goworker triggers password ID` for a mailbox. It leaves the list when the trigger works again.
+6. `paused` tasks, kind `paused`: those without `resume_at` first, then by `resume_at`. A task paused on a spent budget has kind `budget`, with `resume_at` and no `reason`.
+7. Coordinators that used every wake, kind `coordinator`.
 
 Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_actions`, the exact `goworker` commands that resolve it. It also has `summary` and `reason` when they are not empty. The other fields depend on the kind:
 
@@ -485,13 +486,13 @@ Each deleted file records an `artifact_pruned` event on its task with `path` (re
 
 ## Triggers
 
-`GET /triggers` returns `{"triggers":[...]}`, sorted by ID. Each entry includes `id`, `source`, `project`, `workflow`, `paused`, `failures`, and an `events` array with up to 20 recent trigger events, newest first. Schedule state can also include `cursor`, `pending`, `deferred` (the limit holding back the pending slot: `max_per_hour`, `max_per_day`, or `max_open`), `next_at` (the next time of the schedule), `next_poll_at`, `last_polled_at`, and `last_error` (one line of at most 300 bytes, kept until a slot is admitted).
+`GET /triggers` returns `{"triggers":[...]}`, sorted by ID. Each entry includes `id`, `source`, `project`, `workflow`, `paused`, `failures` (in a row), `failing` when that stopped the trigger and the [inbox](#inbox) lists it, and an `events` array with up to 20 recent trigger events, newest first. Schedule state can also include `cursor`, `pending`, `deferred` (the limit holding back the pending slot: `max_per_hour`, `max_per_day`, or `max_open`), `next_at` (the next time of the schedule), `next_poll_at`, `last_polled_at`, and `last_error` (one line of at most 300 bytes, kept until a slot is admitted).
 
 `POST /triggers/{id}/fire` accepts events for triggers configured with `source: fire`. Its JSON body contains a required `request_id` and an optional `data` object. An unknown trigger returns `NOT_FOUND`. A trigger with another source, or a request ID that is not valid, returns `INPUT_INVALID`. Request IDs start with an ASCII letter or digit and may also contain dots, underscores, or hyphens. The full key `trig/<trigger-id>/<request-id>` is limited to 128 bytes. The `trig/` key prefix is reserved for trigger admissions. The response is the admitted task. Repeating a request ID with the same mapped inputs returns the original task with `deduplicated: true`, while different mapped inputs return `IDEMPOTENCY_CONFLICT`.
 
 `POST /triggers/{id}/password` returns `{"accepted":true}` once the mail server accepted the password and the daemon wrote it to its private file; the next check of the mailbox comes at once. A password that the server refuses, a server that does not answer in 10 seconds, or a trigger with another source returns `INPUT_INVALID` and keeps what was there. No route returns the password.
 
-The pause and resume routes take no body and return `{"accepted":true}`. Both routes persist the runtime setting and retain the schedule cursor and any pending slot. A change records `trigger_paused` or `trigger_resumed`; repeating the current setting records nothing. Triggers use the same admission and task queue as direct submissions.
+The pause and resume routes take no body and return `{"accepted":true}`. Both routes persist the runtime setting and retain the schedule cursor and any pending slot. A change records `trigger_paused` or `trigger_resumed`; repeating the current setting records nothing. `trigger_resumed` with the reason `recovered` says that a trigger that was failing works again. Triggers use the same admission and task queue as direct submissions.
 
 `trigger_fired`, `trigger_skipped`, `trigger_admitted`, `trigger_error`, `trigger_paused`, `trigger_resumed`, and `rail_blocked_admission` also appear in the global event feed. The event envelope has `task_id: null`, and `data` includes `trigger_id` and the item key where available. Admission events include the admitted task identifier inside `data`. Skips and errors carry a reason: `duplicate`, `sender_not_verified`, the limit name for a deferral, `catch_up: skip` or `catch_up: once` for passed-over slots (one event names only the latest slot passed over, however many were missed), `schedule changed` for a dropped pending slot, `conditions` for an item that does not meet the [conditions](CONFIGURATION.md#triggers) of the trigger, or a bounded error message.
 
