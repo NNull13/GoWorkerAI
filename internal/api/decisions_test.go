@@ -55,18 +55,20 @@ func TestTaskShowsTheDecisionItWaitsOn(t *testing.T) {
 	}
 	const body = `{"decision":"route","path":"big"}`
 	for _, tt := range []struct {
-		path, body, code string
-		status           int
+		name, path, body, code string
+		status                 int
 	}{
-		{"/tasks/t_0002/path", body, "CONFLICT", http.StatusConflict},
-		{"/tasks/t_9999/path", body, "NOT_FOUND", http.StatusNotFound},
-		{"/tasks/t_0002/path", `{"decision":"route","path":"big","more":1}`, "INVALID_REQUEST", http.StatusBadRequest},
-		{"/tasks/t_0002/path", `{"path":"` + strings.Repeat("x", client.MaxChoosePathBytes) + `"}`, "too large", http.StatusBadRequest},
+		{"task that does not wait", "/tasks/t_0002/path", body, "CONFLICT", http.StatusConflict},
+		{"no such task", "/tasks/t_9999/path", body, "NOT_FOUND", http.StatusNotFound},
+		{"unknown field", "/tasks/t_0002/path", `{"decision":"route","path":"big","more":1}`, "INVALID_REQUEST", http.StatusBadRequest},
+		{"body over the limit", "/tasks/t_0002/path", `{"path":"` + strings.Repeat("x", client.MaxChoosePathBytes) + `"}`, "too large", http.StatusBadRequest},
 	} {
-		w := postJSON(handler, tt.path, tt.body, testOperatorToken)
-		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.code) {
-			t.Errorf("POST %s = %d %s, want %d %s", tt.path, w.Code, w.Body, tt.status, tt.code)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			w := postJSON(handler, tt.path, tt.body, testOperatorToken)
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.code) {
+				t.Errorf("POST %s = %d %s, want %d %s", tt.path, w.Code, w.Body, tt.status, tt.code)
+			}
+		})
 	}
 }
 
@@ -153,25 +155,29 @@ func TestTryDecision(t *testing.T) {
 	try := func(more, values string) *httptest.ResponseRecorder {
 		return postJSON(handler, "/decisions/try", `{"decision":`+strings.Replace(step, "%s", more, 1)+`,"values":`+values+`}`, testOperatorToken)
 	}
-	for _, tt := range []struct{ more, values, path, label, by string }{
-		{"", `{"input.amount":1000.01}`, "big", "Big invoice", client.DecidedByRules},
-		{"", `{"input.amount":1000}`, "else", "", client.DecidedByRules},
-		{"", `{"input.amount":null}`, "", "", ""},
-		{`,"unknown":"big"`, `{}`, "big", "Big invoice", client.DecidedByUnknown},
+	for _, tt := range []struct{ name, more, values, path, label, by string }{
+		{"path of its rules", "", `{"input.amount":1000.01}`, "big", "Big invoice", client.DecidedByRules},
+		{"last path", "", `{"input.amount":1000}`, "else", "", client.DecidedByRules},
+		{"a person chooses", "", `{"input.amount":null}`, "", "", ""},
+		{"path for a missing value", `,"unknown":"big"`, `{}`, "big", "Big invoice", client.DecidedByUnknown},
 	} {
-		got := decodeFeedJSON[client.TaskDecision](t, try(tt.more, tt.values))
-		if got.Path != tt.path || got.Label != tt.label || got.By != tt.by || len(got.Readings) != 1 {
-			t.Errorf("%s with %s = %+v, want %q by %q", tt.values, tt.more, got, tt.path, tt.by)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			got := decodeFeedJSON[client.TaskDecision](t, try(tt.more, tt.values))
+			if got.Path != tt.path || got.Label != tt.label || got.By != tt.by || len(got.Readings) != 1 {
+				t.Errorf("decision = %+v, want %q by %q", got, tt.path, tt.by)
+			}
+		})
 	}
-	if w := try("", `{"amount":1}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "INPUT_INVALID") {
-		t.Errorf("unknown field = %d %s", w.Code, w.Body)
-	}
-	if w := try(`,"unknown":"small"`, `{}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "CONFIG_INVALID") {
-		t.Errorf("wrong decision = %d %s", w.Code, w.Body)
-	}
-	if w := postJSON(handler, "/decisions/try", `{"values":{"input.amount":"`+strings.Repeat("x", client.MaxTryDecisionBytes)+`"}}`, testOperatorToken); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "too large") {
-		t.Errorf("body over the limit = %d %.200s", w.Code, w.Body)
+	for _, tt := range []struct{ name, more, values, want string }{
+		{"field that no rule reads", "", `{"amount":1}`, "INPUT_INVALID"},
+		{"wrong decision", `,"unknown":"small"`, `{}`, "CONFIG_INVALID"},
+		{"body over the limit", "", `{"input.amount":"` + strings.Repeat("x", client.MaxTryDecisionBytes) + `"}`, "too large"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if w := try(tt.more, tt.values); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tt.want) {
+				t.Errorf("POST = %d %.200s, want %d %s", w.Code, w.Body, http.StatusBadRequest, tt.want)
+			}
+		})
 	}
 	if list, err := db.List(t.Context()); err != nil || len(list) != 0 {
 		t.Errorf("tasks = %+v, %v, want none", list, err)

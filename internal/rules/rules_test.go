@@ -87,9 +87,12 @@ func TestSetAnswer(t *testing.T) {
 		{"any keeps a missing value before a no", MatchAny, []Rule{unknown, no}, Unknown},
 		{"a yes settles any after a missing value", MatchAny, []Rule{unknown, yes}, Yes},
 	} {
-		if got := (Set{Match: tt.match, Rules: tt.rules}).Answer(fields); got != tt.want {
-			t.Errorf("%s: answer = %d, want %d", tt.name, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := (Set{Match: tt.match, Rules: tt.rules}).Answer(fields); got != tt.want {
+				t.Errorf("answer = %d, want %d", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -116,9 +119,12 @@ func TestRuleValidate(t *testing.T) {
 		{"yes", YesNo, rule("f", "equals", "true"), ""},
 		{"yes in words", YesNo, rule("f", "equals", "yes"), "true or false"},
 	} {
-		err := tt.rule.ValidateFor(tt.kind)
-		if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
-			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := tt.rule.ValidateFor(tt.kind)
+			if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("%v, want %q", err, tt.want)
+			}
+		})
 	}
 }

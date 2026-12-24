@@ -448,9 +448,11 @@ func TestPassStepsMovesTheCursorWithItsEvents(t *testing.T) {
 		{"a gap", []tasks.Event{event(tasks.StepDecided, 0), event(tasks.StepSkipped, 2)}},
 		{"a step that ran", []tasks.Event{event(tasks.StepDecided, 0), event(tasks.StepCompleted, 1)}},
 	} {
-		if err := s.PassSteps(ctx, task.ID, task.AttemptID, tt.events); !errors.Is(err, storage.ErrConflict) {
-			t.Errorf("%s: %v, want a conflict", tt.name, err)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			if err := s.PassSteps(ctx, task.ID, task.AttemptID, tt.events); !errors.Is(err, storage.ErrConflict) {
+				t.Errorf("%v, want a conflict", err)
+			}
+		})
 	}
 	good := []tasks.Event{event(tasks.StepDecided, 0), event(tasks.StepSkipped, 1), event(tasks.StepSkipped, 2)}
 	if err := s.PassSteps(ctx, task.ID, "a_9999", good); !errors.Is(err, storage.ErrConflict) {

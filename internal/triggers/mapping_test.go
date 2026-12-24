@@ -28,11 +28,11 @@ func TestRenderTriggerMapping(t *testing.T) {
 		t.Fatalf("Render = %s, %v", result, err)
 	}
 	for _, text := range []string{"1e3", "1,5", "", strings.Repeat("1", 65)} {
-		mapping, err := Compile(map[string]string{"amount": text}, map[string]Field{"amount": {Type: "decimal"}})
+		number, err := Compile(map[string]string{"amount": text}, map[string]Field{"amount": {Type: "decimal"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := mapping.Render(nil); err == nil || !strings.Contains(err.Error(), "must render a number") {
+		if _, err := number.Render(nil); err == nil || !strings.Contains(err.Error(), "must render a number") {
 			t.Errorf("amount %q: %v", text, err)
 		}
 	}

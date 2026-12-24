@@ -140,14 +140,17 @@ func TestDecimalInputIsExact(t *testing.T) {
 		{`{"count":1.5}`, ""},
 		{`{"count":12345678901234567890}`, ""},
 	} {
-		got, err := w.ValidateInputs(json.RawMessage(tt.raw))
-		if string(got) != tt.want || (err == nil) != (tt.want != "") {
-			t.Errorf("ValidateInputs(%s) = %s, %v, want %s", tt.raw, got, err, tt.want)
-		}
-		// A submission takes the canonical form first; both have to agree.
-		if canonical, err := CanonicalInputs(json.RawMessage(tt.raw)); tt.want != "" && (err != nil || string(canonical) != tt.want) {
-			t.Errorf("CanonicalInputs(%s) = %s, %v, want %s", tt.raw, canonical, err, tt.want)
-		}
+		t.Run(tt.raw, func(t *testing.T) {
+			t.Parallel()
+			got, err := w.ValidateInputs(json.RawMessage(tt.raw))
+			if string(got) != tt.want || (err == nil) != (tt.want != "") {
+				t.Errorf("ValidateInputs(%s) = %s, %v, want %s", tt.raw, got, err, tt.want)
+			}
+			// A submission takes the canonical form first; both have to agree.
+			if canonical, err := CanonicalInputs(json.RawMessage(tt.raw)); tt.want != "" && (err != nil || string(canonical) != tt.want) {
+				t.Errorf("CanonicalInputs(%s) = %s, %v, want %s", tt.raw, canonical, err, tt.want)
+			}
+		})
 	}
 }
 

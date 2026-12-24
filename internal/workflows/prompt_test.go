@@ -220,10 +220,13 @@ func TestPromptAsksNotToGuessWhatADecisionReads(t *testing.T) {
 		"no decision reads it": func(s *Step) { s.Unsure = false },
 		"every field required": func(s *Step) { s.Output = &Output{Fields: s.Output.Fields[:1]} },
 	} {
-		other := step
-		edit(&other)
-		if got := Prompt("", other, []byte("{}"), nil, ""); strings.Contains(got, ask) {
-			t.Errorf("%s: prompt = %q", name, got)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			other := step
+			edit(&other)
+			if got := Prompt("", other, []byte("{}"), nil, ""); strings.Contains(got, ask) {
+				t.Errorf("prompt = %q", got)
+			}
+		})
 	}
 }

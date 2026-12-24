@@ -199,11 +199,14 @@ func TestRouteOfAnOpenDecision(t *testing.T) {
 		{"outer taken", Taken{"d": "a"}, []Route{RouteRuns, RouteRuns, RouteOpen, RouteRuns}},
 		{"finishes", Taken{"d": ElsePath}, []Route{RouteRuns, RouteSkips, RouteSkips, RouteSkips}},
 	} {
-		for i, want := range tt.want {
-			if got := w.Route(i, tt.taken); got != want {
-				t.Errorf("%s: route of %s = %d, want %d", tt.name, w.Steps[i].ID, got, want)
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for i, want := range tt.want {
+				if got := w.Route(i, tt.taken); got != want {
+					t.Errorf("route of %s = %d, want %d", w.Steps[i].ID, got, want)
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -249,9 +252,12 @@ func TestFinishingPathNeedsItsReview(t *testing.T) {
 		{"finishes with its own", flow(true, "edit", "ok-inside"), nil},
 		{"edits after its own", flow(true, "ok-inside", "edit"), []string{"edit"}},
 	} {
-		if got := uncovered(tt.flow); !slices.Equal(got, tt.want) {
-			t.Errorf("%s: uncovered = %v, want %v", tt.name, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := uncovered(tt.flow); !slices.Equal(got, tt.want) {
+				t.Errorf("uncovered = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -316,11 +322,14 @@ func TestDecisionRule(t *testing.T) {
 		{"nothing known", `{}`, "", "", []string{"classify.kind", "classify.amount"}},
 		{"null is no value", `{"kind":null,"amount":5}`, "", "", []string{"classify.kind"}},
 	} {
-		d := invoiceDecision(tt.unknown)
-		ruling := d.Rule(d.Values(nil, map[string]StepEvidence{"classify": {Output: tt.handoff, Handoff: true}}, nil))
-		if ruling.Path != tt.path || !slices.Equal(ruling.Missing, tt.missing) {
-			t.Errorf("%s: path %q missing %v, want %q missing %v", tt.name, ruling.Path, ruling.Missing, tt.path, tt.missing)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := invoiceDecision(tt.unknown)
+			ruling := d.Rule(d.Values(nil, map[string]StepEvidence{"classify": {Output: tt.handoff, Handoff: true}}, nil))
+			if ruling.Path != tt.path || !slices.Equal(ruling.Missing, tt.missing) {
+				t.Errorf("path %q missing %v, want %q missing %v", ruling.Path, ruling.Missing, tt.path, tt.missing)
+			}
+		})
 	}
 }
 
@@ -390,12 +399,15 @@ func TestRuleEditChangesAuthority(t *testing.T) {
 		{"step moved out of the path", func(steps []Step, _ *Decision) { steps[2].In = Branch{} }, true},
 		{"step moved to another path", func(steps []Step, _ *Decision) { steps[2].In.Path = "claim" }, true},
 	} {
-		next := decisionCatalog()
-		steps := next.Workflows["flow"].Steps
-		tt.edit(steps, steps[1].Decision)
-		if got := len(AuthorityChanges(decisionCatalog(), next)) > 0; got != tt.want {
-			t.Errorf("%s: authority changed = %t, want %t", tt.name, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			next := decisionCatalog()
+			steps := next.Workflows["flow"].Steps
+			tt.edit(steps, steps[1].Decision)
+			if got := len(AuthorityChanges(decisionCatalog(), next)) > 0; got != tt.want {
+				t.Errorf("authority changed = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -420,11 +432,14 @@ func TestContinues(t *testing.T) {
 		{"a decision taken in an earlier round", Taken{"route": "big"}, 0, func(w *Workflow) { w.Steps[1].Decision.Paths[0].Rules.Rules = nil }, false},
 		{"a decision taken in an earlier round, removed", Taken{"route": "big"}, 0, func(w *Workflow) { w.Steps = w.Steps[:1] }, false},
 	} {
-		next := decisionCatalog().Workflows["flow"]
-		tt.edit(&next)
-		if got := decisionCatalog().Workflows["flow"].Continues(next, tt.taken, tt.done); got != tt.want {
-			t.Errorf("%s: continues = %t, want %t", tt.name, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			next := decisionCatalog().Workflows["flow"]
+			tt.edit(&next)
+			if got := decisionCatalog().Workflows["flow"].Continues(next, tt.taken, tt.done); got != tt.want {
+				t.Errorf("continues = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -485,14 +500,18 @@ func TestTryGivesThePathOfARealRun(t *testing.T) {
 func TestTryRefusesValuesThatNoFieldHolds(t *testing.T) {
 	t.Parallel()
 	decision := Decision{Paths: []Path{{Name: "a", Rules: rules.Set{Rules: []rules.Rule{{Field: "input.x", Is: "equals", Value: "1"}}}}, {Name: ElsePath}}}
-	for field, value := range map[string]string{"input.y": "1", "input.x": "{}"} {
-		if _, err := decision.Try(map[string]json.RawMessage{field: json.RawMessage(value)}); err == nil || !strings.Contains(err.Error(), field) {
-			t.Errorf("%s = %s gives %v", field, value, err)
-		}
-	}
-	for _, value := range []string{"[1]", "{", ""} {
-		if _, err := decision.Try(map[string]json.RawMessage{"input.x": json.RawMessage(value)}); err == nil {
-			t.Errorf("value %q is accepted", value)
-		}
+	for _, tt := range []struct{ name, field, value string }{
+		{"field that no rule reads", "input.y", "1"},
+		{"object", "input.x", "{}"},
+		{"list of numbers", "input.x", "[1]"},
+		{"broken JSON", "input.x", "{"},
+		{"nothing", "input.x", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := decision.Try(map[string]json.RawMessage{tt.field: json.RawMessage(tt.value)}); err == nil || !strings.Contains(err.Error(), tt.field) {
+				t.Errorf("Try = %v, want an error that names %s", err, tt.field)
+			}
+		})
 	}
 }

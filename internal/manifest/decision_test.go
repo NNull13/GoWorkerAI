@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -156,6 +157,20 @@ func TestValidateDecision(t *testing.T) {
 		gate   = "      - {id: ok, type: approval, of: [classify]}\n"
 	)
 	rule := func(text string) []string { return []string{amount, text} }
+	paths := func(count int) []string {
+		var added strings.Builder
+		for i := range count - 2 {
+			fmt.Fprintf(&added, "          - {name: more%d, rules: [{field: files, is: contains, value: x}]}\n", i)
+		}
+		return []string{"        else:\n", added.String() + "        else:\n"}
+	}
+	agents := func(count int) string {
+		var added strings.Builder
+		for i := range count {
+			fmt.Fprintf(&added, "              - {id: more%d, type: agent, profile: reader}\n", i)
+		}
+		return added.String()
+	}
 	inBig := func(steps string) []string { return []string{"              - " + draft + "\n", steps} }
 	for _, tt := range []struct {
 		name, code, path string
@@ -170,6 +185,11 @@ func TestValidateDecision(t *testing.T) {
 		{name: "valid yes or no", edits: rule(`{field: input.urgent, is: equals, value: "true"}`)},
 		{name: "valid files", edits: rule("{field: files, is: starts_with, value: docs/}")},
 
+		{name: "valid with the most paths", edits: paths(workflows.MaxPaths)},
+		{"too many paths", CodeTooLarge, "workflows.demo.steps[1].paths", paths(workflows.MaxPaths + 1)},
+		// The other steps are classify, route, answer, and ok.
+		{name: "valid with the most steps", edits: inBig(agents(MaxSteps - 4))},
+		{"too many steps inside a path", CodeTooLarge, "workflows.demo.steps", inBig(agents(MaxSteps - 3))},
 		{"no paths", CodeRequired, "workflows.demo.steps[1].paths", []string{"        paths:\n", "        paths: []\n        ignored:\n"}},
 		{"name twice", CodeInvalidValue, second + ".name", []string{"name: other\n", "name: big\n"}},
 		{"reserved else", CodeInvalidValue, second + ".name", []string{"name: other\n", "name: else\n"}},
@@ -241,8 +261,8 @@ func TestValidateDecision(t *testing.T) {
 	}
 }
 
-// checkDecisionError fails unless err is the one error with the code at the
-// path, or nil for no code.
+// checkDecisionError fails unless one of the errors in err has the code at the
+// path, or err is nil for no code.
 func checkDecisionError(t *testing.T, err error, code, path string) {
 	t.Helper()
 	if code == "" {
@@ -419,9 +439,11 @@ func TestParseDecisionAlone(t *testing.T) {
 		_, err := ParseDecision([]byte(strings.Replace(valid, tt.old, tt.new, 1)))
 		t.Run(tt.name, func(t *testing.T) { checkDecisionError(t, err, tt.code, tt.path) })
 	}
-	for _, data := range []string{"", "null", "[]"} {
-		if _, err := ParseDecision([]byte(data)); err == nil {
-			t.Errorf("%q is a decision", data)
-		}
+	for _, tt := range []struct{ name, data string }{{"nothing", ""}, {"null", "null"}, {"a list", "[]"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := ParseDecision([]byte(tt.data)); err == nil {
+				t.Errorf("%q is a decision", tt.data)
+			}
+		})
 	}
 }

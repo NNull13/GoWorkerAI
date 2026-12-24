@@ -327,34 +327,36 @@ func routed() []workflows.Step {
 
 func TestDecisionNotHandedOff(t *testing.T) {
 	for _, tt := range []struct {
-		kind, amount string
+		name, amount string
 		ran, skipped []string
 		path, last   string
 	}{
-		{"invoice", "1000.01", []string{"classify", "draft", "draft.check"}, []string{"answer"}, "big", "draft.check"},
-		{"invoice", "1000", []string{"classify", "answer"}, []string{"draft", "draft.check"}, "else", "answer"},
+		{"the path of its rules", "1000.01", []string{"classify", "draft", "draft.check"}, []string{"answer"}, "big", "draft.check"},
+		{"the last path", "1000", []string{"classify", "answer"}, []string{"draft", "draft.check"}, "else", "answer"},
 	} {
-		h := startDecisions(t, &decisionAgents{answers: map[string][]string{"classify": {classified(tt.kind, tt.amount)}}}, routed()...)
-		task := h.submit()
-		h.wait(task.ID, tasks.AwaitingApproval)
-		if got := h.steps(); !slices.Equal(got, tt.ran) {
-			t.Errorf("steps = %v, want %v", got, tt.ran)
-		}
-		if got := h.skipped(task.ID); !slices.Equal(got, tt.skipped) {
-			t.Errorf("skipped steps = %v, want %v", got, tt.skipped)
-		}
-		if got := h.decided(task.ID); len(got) != 1 || got[0].Step != "route" || got[0].Path != tt.path || got[0].By != byRules || len(got[0].Readings) != 2 {
-			t.Errorf("decisions = %+v, want path %s by its rules", got, tt.path)
-		}
-		// The first step of the path gets the answer that came before the decision.
-		if prompt := h.prompt(tt.ran[1]); !strings.Contains(prompt, `"step":"classify"`) || strings.Contains(prompt, `"step":"route"`) {
-			t.Errorf("prompt of %s = %q", tt.ran[1], prompt)
-		}
-		if got := h.evidence(); !slices.Equal(got, []string{"classify", tt.last}) {
-			t.Errorf("approval evidence = %v", got)
-		}
-		h.decide(tasks.Approve, "")
-		h.wait(task.ID, tasks.Succeeded)
+		t.Run(tt.name, func(t *testing.T) {
+			h := startDecisions(t, &decisionAgents{answers: map[string][]string{"classify": {classified("invoice", tt.amount)}}}, routed()...)
+			task := h.submit()
+			h.wait(task.ID, tasks.AwaitingApproval)
+			if got := h.steps(); !slices.Equal(got, tt.ran) {
+				t.Errorf("steps = %v, want %v", got, tt.ran)
+			}
+			if got := h.skipped(task.ID); !slices.Equal(got, tt.skipped) {
+				t.Errorf("skipped steps = %v, want %v", got, tt.skipped)
+			}
+			if got := h.decided(task.ID); len(got) != 1 || got[0].Step != "route" || got[0].Path != tt.path || got[0].By != byRules || len(got[0].Readings) != 2 {
+				t.Errorf("decisions = %+v, want path %s by its rules", got, tt.path)
+			}
+			// The first step of the path gets the answer that came before the decision.
+			if prompt := h.prompt(tt.ran[1]); !strings.Contains(prompt, `"step":"classify"`) || strings.Contains(prompt, `"step":"route"`) {
+				t.Errorf("prompt of %s = %q", tt.ran[1], prompt)
+			}
+			if got := h.evidence(); !slices.Equal(got, []string{"classify", tt.last}) {
+				t.Errorf("approval evidence = %v", got)
+			}
+			h.decide(tasks.Approve, "")
+			h.wait(task.ID, tasks.Succeeded)
+		})
 	}
 }
 
@@ -408,14 +410,20 @@ func TestMissingValueWaitsForAPerson(t *testing.T) {
 	h.wait(first.ID, tasks.Paused)
 
 	for _, tt := range []struct {
-		decision, path string
-		kind           ErrorKind
-	}{{"route", "small", InputInvalid}, {"route", "", InputInvalid}, {"other", "big", 0}} {
-		_, err := h.ChoosePath(ctx, first.ID, tt.decision, tt.path)
-		var known *Error
-		if tt.kind != 0 && (!errors.As(err, &known) || known.Kind != tt.kind) || tt.kind == 0 && !errors.Is(err, storage.ErrConflict) {
-			t.Errorf("choose %s of %s = %v", tt.path, tt.decision, err)
-		}
+		name, decision, path string
+		kind                 ErrorKind
+	}{
+		{"no such path", "route", "small", InputInvalid},
+		{"no path", "route", "", InputInvalid},
+		{"another decision", "other", "big", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := h.ChoosePath(ctx, first.ID, tt.decision, tt.path)
+			var known *Error
+			if tt.kind != 0 && (!errors.As(err, &known) || known.Kind != tt.kind) || tt.kind == 0 && !errors.Is(err, storage.ErrConflict) {
+				t.Errorf("choose %s of %s = %v", tt.path, tt.decision, err)
+			}
+		})
 	}
 	if _, err := h.ChoosePath(ctx, first.ID, "route", "big"); err != nil {
 		t.Fatal(err)
@@ -451,29 +459,31 @@ func TestMissingValueTakesTheNamedPath(t *testing.T) {
 
 func TestDecisionReadsTheChangedFiles(t *testing.T) {
 	rename := "diff --git a/legal/terms.md b/public/terms.md\nsimilarity index 100%\nrename from legal/terms.md\nrename to public/terms.md\n"
-	for _, tt := range []struct{ patch, path string }{
-		{patchOf("legal/a.md", "x"), "big"},
-		{rename, "big"},
-		{patchOf("notes.md", "x"), "else"},
-		{"not a patch", ""},
+	for _, tt := range []struct{ name, patch, path string }{
+		{"in the folder", patchOf("legal/a.md", "x"), "big"},
+		{"moved out of the folder", rename, "big"},
+		{"somewhere else", patchOf("notes.md", "x"), "else"},
+		{"unreadable", "not a patch", ""},
 	} {
-		steps := routed()
-		steps[0] = editStep("classify")
-		steps[1].Decision = &workflows.Decision{Paths: []workflows.Path{
-			{Name: "big", Rules: rules.Set{Rules: []rules.Rule{{Field: workflows.FilesField, Is: "starts_with", Value: "legal/"}}}},
-			{Name: workflows.ElsePath},
-		}}
-		h := startDecisions(t, &decisionAgents{edits: map[string]string{"classify": tt.patch}}, steps...)
-		task := h.submit()
-		if tt.path == "" {
-			// Nobody could read the files, so nobody can say that they do not match.
-			h.wait(task.ID, tasks.Paused)
-			continue
-		}
-		h.wait(task.ID, tasks.AwaitingApproval)
-		if got := h.decided(task.ID); len(got) != 1 || got[0].Path != tt.path {
-			t.Errorf("decisions after %q = %+v, want %s", tt.patch, got, tt.path)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			steps := routed()
+			steps[0] = editStep("classify")
+			steps[1].Decision = &workflows.Decision{Paths: []workflows.Path{
+				{Name: "big", Rules: rules.Set{Rules: []rules.Rule{{Field: workflows.FilesField, Is: "starts_with", Value: "legal/"}}}},
+				{Name: workflows.ElsePath},
+			}}
+			h := startDecisions(t, &decisionAgents{edits: map[string]string{"classify": tt.patch}}, steps...)
+			task := h.submit()
+			if tt.path == "" {
+				// Nobody could read the files, so nobody can say that they do not match.
+				h.wait(task.ID, tasks.Paused)
+				return
+			}
+			h.wait(task.ID, tasks.AwaitingApproval)
+			if got := h.decided(task.ID); len(got) != 1 || got[0].Path != tt.path {
+				t.Errorf("decisions after %q = %+v, want %s", tt.patch, got, tt.path)
+			}
+		})
 	}
 }
 
@@ -593,14 +603,22 @@ func TestSkippedJudgeNeedsPerson(t *testing.T) {
 	steps := append([]workflows.Step{classifyStep, routeStep}, inPath("big", judge)...)
 	ok := okStep
 	ok.Judge, ok.Policy = "judge", workflows.ApprovalNever
-	for amount, want := range map[string]tasks.Status{"2000": tasks.Succeeded, "5": tasks.AwaitingApproval} {
-		h := startDecisions(t, &decisionAgents{answers: map[string][]string{
-			"classify": {classified("invoice", amount)}, "judge": {"```json\n{\"verdict\":\"approve\"}\n```"},
-		}}, append(steps, ok)...)
-		task := h.submit()
-		h.wait(task.ID, want)
-		awaitMaintenance()
-		h.wait(task.ID, want)
+	for _, tt := range []struct {
+		name, amount string
+		want         tasks.Status
+	}{
+		{"judge ran", "2000", tasks.Succeeded},
+		{"judge skipped", "5", tasks.AwaitingApproval},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := startDecisions(t, &decisionAgents{answers: map[string][]string{
+				"classify": {classified("invoice", tt.amount)}, "judge": {"```json\n{\"verdict\":\"approve\"}\n```"},
+			}}, append(steps, ok)...)
+			task := h.submit()
+			h.wait(task.ID, tt.want)
+			awaitMaintenance()
+			h.wait(task.ID, tt.want)
+		})
 	}
 }
 
@@ -834,9 +852,12 @@ func TestNextGateRevise(t *testing.T) {
 		{"not decided", flow("a", "b"), nil, ""},
 		{"not decided, but the same", flow("a", "a"), nil, "a"},
 	} {
-		if got := nextGateRevise(tt.flow, 0, tt.taken); got != tt.want {
-			t.Errorf("%s: target = %q, want %q", tt.name, got, tt.want)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := nextGateRevise(tt.flow, 0, tt.taken); got != tt.want {
+				t.Errorf("target = %q, want %q", got, tt.want)
+			}
+		})
 	}
 	if got := nextGateRevise(flow("a", "b"), 5, nil); got != "" {
 		t.Errorf("target past the end = %q", got)

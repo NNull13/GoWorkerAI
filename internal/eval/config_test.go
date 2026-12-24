@@ -83,8 +83,11 @@ func TestScratchConfigReachesTheStepsOfADecision(t *testing.T) {
 		t.Errorf("workflows = %s\nwant %s", got, want)
 	}
 	for name, steps := range map[string]string{"paths": `{"type":"decision","paths":{}}`, "else": `{"type":"decision","else":[]}`, "steps": `{"type":"decision","else":{"steps":{}}}`} {
-		if _, err := scratchConfig(json.RawMessage(`{"workflows":{"w":{"steps":[`+steps+`]}}}`), "eval-0", manifest.Project{}, "w", "p"); err == nil {
-			t.Errorf("%s: no error", name)
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := scratchConfig(json.RawMessage(`{"workflows":{"w":{"steps":[`+steps+`]}}}`), "eval-0", manifest.Project{}, "w", "p"); err == nil {
+				t.Error("no error")
+			}
+		})
 	}
 }

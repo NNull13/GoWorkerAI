@@ -225,8 +225,8 @@ func TestPickNeedsTheSamePause(t *testing.T) {
 	if err := s.ChoosePath(ctx, task.ID, choice); !errors.Is(err, storage.ErrConflict) {
 		t.Errorf("a second answer: %v, want a conflict", err)
 	}
-	if events, err := s.Events(ctx, task.ID, tasks.StepDecided); err != nil || len(events) != 1 {
-		t.Fatalf("decisions = %+v, %v, want one", events, err)
+	if decided, err := s.Events(ctx, task.ID, tasks.StepDecided); err != nil || len(decided) != 1 {
+		t.Fatalf("decisions = %+v, %v, want one", decided, err)
 	}
 	again, err := s.Claim(ctx)
 	if err != nil || again.ID != task.ID || again.SessionID != "fake:sess-1" {

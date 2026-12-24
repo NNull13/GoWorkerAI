@@ -14,8 +14,11 @@ func TestDecimal(t *testing.T) {
 		{"", ""}, {"1e3", ""}, {"1E-3", ""}, {"01", ""}, {".5", ""}, {"5.", ""}, {"+5", ""}, {"1,5", ""}, {" 1", ""}, {"1\n", ""},
 		{"0x10", ""}, {"NaN", ""}, {"Inf", ""}, {"1/3", ""}, {"--1", ""}, {strings.Repeat("9", 33), ""},
 	} {
-		if got, ok := Decimal(tt.text); got != tt.want || ok != (tt.want != "") {
-			t.Errorf("Decimal(%q) = %q, %t, want %q", tt.text, got, ok, tt.want)
-		}
+		t.Run(tt.text, func(t *testing.T) {
+			t.Parallel()
+			if got, ok := Decimal(tt.text); got != tt.want || ok != (tt.want != "") {
+				t.Errorf("Decimal(%q) = %q, %t, want %q", tt.text, got, ok, tt.want)
+			}
+		})
 	}
 }
