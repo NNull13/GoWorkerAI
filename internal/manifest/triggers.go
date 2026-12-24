@@ -147,7 +147,7 @@ func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, err
 			return result, errors.New("repository and label are only supported for github triggers")
 		}
 		if t.Sample != nil {
-			return result, errors.New("sample is only supported for fire triggers")
+			return result, errors.New("sample is only supported for fire and webhook triggers")
 		}
 		if t.Timezone == "" {
 			return result, errors.New("timezone is required")
@@ -203,6 +203,19 @@ func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, err
 		}
 		result.Finished = triggers.NewFinished(t.Project, t.After, t.Outcome, sampleInputs(after))
 		sample = result.Finished.Fields()
+	case triggers.WebhookSource:
+		if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Repository != "" || t.Label != "" {
+			return result, errors.New("webhook triggers take only a sample")
+		}
+		if t.Limits.MaxPerHour == 0 && t.Limits.MaxPerDay == 0 {
+			return result, errors.New("webhook triggers need limits.max_per_hour or limits.max_per_day, so whoever gets the key cannot spend without end")
+		}
+		item, err := triggers.WebhookSample(t.Sample)
+		if err != nil {
+			return result, fmt.Errorf("sample: %w", err)
+		}
+		result.Sample = &item
+		sample = item.Fields
 	case triggers.FireSource:
 		if t.Repository != "" || t.Label != "" {
 			return result, errors.New("repository and label are only supported for github triggers")
@@ -222,7 +235,7 @@ func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, err
 			return result, fmt.Errorf("sample: %w", err)
 		}
 	default:
-		return result, errors.New("source must be schedule, git, github, mail, workflow, or fire")
+		return result, errors.New("source must be schedule, git, github, mail, workflow, webhook, or fire")
 	}
 	fields := make(map[string]triggers.Field, len(w.Inputs))
 	for _, in := range w.Inputs {

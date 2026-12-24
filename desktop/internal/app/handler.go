@@ -145,6 +145,8 @@ type backend interface {
 	SetTriggerPaused(ctx context.Context, id string, paused bool) error
 	SetTriggerPassword(ctx context.Context, id, password string) error
 	StartTrigger(ctx context.Context, id string, req client.StartTriggerRequest) (task, error)
+	Webhooks(ctx context.Context) (client.Webhooks, error)
+	CreateWebhookKey(ctx context.Context, id string) (client.WebhookKey, error)
 	TryTrigger(ctx context.Context, req client.TryTriggerRequest) (client.TriggerTrial, error)
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
@@ -338,6 +340,14 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		}
 		err := data.SetTriggerPassword(r.Context(), r.PathValue("id"), req.Password)
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("GET /webhooks", func(w http.ResponseWriter, r *http.Request) {
+		status, err := data.Webhooks(r.Context())
+		writeResult(w, status, err)
+	})
+	mux.HandleFunc("POST /triggers/{id}/key", func(w http.ResponseWriter, r *http.Request) {
+		key, err := data.CreateWebhookKey(r.Context(), r.PathValue("id"))
+		writeResult(w, key, err)
 	})
 	mux.HandleFunc("POST /triggers/{id}/start", func(w http.ResponseWriter, r *http.Request) {
 		var req client.StartTriggerRequest

@@ -16,6 +16,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `client/repository` | Git root, project name, and check command detection for a local repository, shared by `goworker init` and the desktop first run. |
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
+| `internal/webhook` | The port that other programs send their requests to: who can reach it, how they prove the key, and its certificate. It follows the published configuration. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, decisions and the ways through a workflow, and execution authority policy. |
 | `internal/rules` | Exact numbers, and rules that compare a text, a number, or a yes or no, for the conditions of triggers and the decisions of workflows. A filter reads a missing value as an empty one; a strict reading answers that it cannot tell. |
@@ -37,7 +38,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 - Keep the public `client` independent of `internal/`. Preserve the [wire contract](API.md) across refactors.
 - Define small interfaces where the consuming code needs them. Introduce an adapter boundary with its first use. Wire dependencies at startup and put shared code in a package named for its responsibility.
 
-`cmd/goworker` is the only place that names concrete adapters. It wires the SQLite store, Git workspace, agent registry's constructor, and registry's manifest specs into the hub. It serves `api.NewHandler` on the control socket and uses the same registry entries for manifest validation and `doctor`.
+`cmd/goworker` is the only place that names concrete adapters. It wires the SQLite store, Git workspace, agent registry's constructor, and registry's manifest specs into the hub. It serves `api.NewHandler` on the control socket, runs the server of the webhooks beside it, and uses the same registry entries for manifest validation and `doctor`.
 
 A daemon owns its private state directory through an exclusive process lock. It refuses a state directory that other users can open.
 
@@ -51,7 +52,7 @@ For imports between GoWorkerAI packages, apply these rules to production code.
 2. Capability packages (`internal/agents`, `internal/tools`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
 3. Implementations below a capability package may import their own capability, domain and platform packages, and the public `client`.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.
-5. Application packages (`internal/hub`, `internal/api`, `internal/cli`, `internal/eval`, and `internal/agentmcp`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` may also import the hub.
+5. Application packages (`internal/hub`, `internal/api`, `internal/cli`, `internal/eval`, `internal/agentmcp`, and `internal/webhook`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` and `internal/webhook` may also import the hub.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.
 7. The public `client` and its subpackages may import only the Go standard library.
 8. The composition root (`cmd/goworker`) and the endurance program (`evals/endurance`) may import any package.

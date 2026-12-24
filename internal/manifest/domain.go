@@ -38,6 +38,7 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 	if cat.Rails, err = c.Rails.catalog("rails"); err != nil {
 		return workflows.Catalog{}, err
 	}
+	cat.Webhooks = c.Webhooks.domain()
 	if cat.Retention, err = c.Retention.domain(); err != nil {
 		return workflows.Catalog{}, err
 	}

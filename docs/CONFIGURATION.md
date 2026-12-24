@@ -53,7 +53,8 @@ The rest of this page is the reference.
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
 | `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. See [`approvals`](#approvals). |
-| `triggers` | no | Map from trigger ID to a workflow launch on a schedule, on commits to a branch, on a GitHub label, on a mail, or by request. |
+| `triggers` | no | Map from trigger ID to a workflow launch on a schedule, on commits to a branch, on a GitHub label, on a mail, or when a person or another program asks. |
+| `webhooks` | no | Who can reach the `webhook` triggers: `{reach, port, public_url}`. Without it nothing listens. See [Webhooks](#webhooks). |
 | `retention` | no | `{max_age, max_bytes}` limits for the automatic prune of old run data. See [Retention](#retention). |
 
 ### Triggers
@@ -149,6 +150,23 @@ triggers:
   Templates can use `.task` (its ID), `.workflow`, `.status` (`succeeded`, `failed` or `rejected`), `.reason` (why it failed), `.title`, `.result` (what its last agent step answered, cut to 16 KiB), `.branch` and `.commit` (where its work is, empty if it left none), and `.inputs.NAME` for each input of that workflow, empty if the task did not have it. The result comes from an agent that may have read untrusted text: treat it as untrusted input too.
 
   Workflows that would start each other in a circle are refused at publication. If an agent of a task that the trigger started launches the first workflow again, its end is passed over with the reason `own_chain`. So a chain always ends. `cron`, `timezone`, `catch_up`, `sample`, `repository`, `branch`, `label` and `mail` are not allowed. Changing `after` or `outcome` starts from the tasks that end later.
+- `webhook` starts the workflow when another program sends a request with the key of the trigger. It needs [`webhooks`](#webhooks), which decides who can reach it, and `max_per_hour` or `max_per_day`, so that whoever gets the key cannot spend without end:
+
+  ```yaml
+    support:
+      source: webhook
+      project: sandbox
+      limits:
+        max_per_day: 20
+      sample:
+        title: "The invoice shows the wrong date"
+      target:
+        workflow: review
+        inputs:
+          brief: "{{.data.title}}\n\n{{.text}}"
+  ```
+
+  Templates can use `.data` (the fields of a JSON object or of a form), `.text` (the whole body, up to 1 MiB) and `.event` (what GitHub says happened, such as `issues`). `sample` is a representative body, needed when a template reads fields of `.data`. `conditions` can use `text` and `event`. `cron`, `timezone`, `catch_up`, `repository`, `branch`, `label` and `mail` are not allowed. Whoever has the key writes the text, and it may repeat what others wrote: treat it as untrusted input.
 - `fire` takes a manual request with a stable `request_id` and optional JSON object `data`. Templates can access `.request_id` and fields such as `.data.title`. Absent `data` and `"data": null` both give an empty object. Supply `sample` with representative data when templates read payload fields. The sample defaults to an empty object.
 - Mappings use Go text templates. Strings are cut to their input's `max_bytes` on a UTF-8 boundary with a truncation marker. Use `{{.data.title | trunc 80}}` for an explicit byte limit. Integer and boolean inputs must render as decimal integers or `true`/`false`, and decimal inputs as numbers such as `1000.50`.
 - `max_per_hour` and `max_per_day` count admitted tasks in rolling 1-hour and 24-hour windows. `max_open` counts all non-terminal tasks from the trigger, including queued tasks. Omitted limits and zero are unlimited, and negative limits are rejected. A limited schedule retries its pending slot every minute and keeps its cursor; it records one `trigger_skipped` event naming the limit when the deferral starts, and `deferred` in the trigger state shows the limit until the slot is admitted. A limited manual request can be retried with the same ID.
@@ -160,6 +178,51 @@ Before you save a trigger in the window, **Try it** shows what it would do with 
 To start one yourself, press **Run now** in the card of a schedule, or **Run with…** in the card of any other trigger and choose one of its last commits, issues or mails, even one that does not meet the conditions or arrived before the trigger. `goworker triggers start ID [ITEM]` does the same, with an `item` that `goworker triggers try ID` lists. Its limits still count, and an item starts one task, whether the trigger or you started it.
 
 Use `goworker triggers list` for runtime state, `goworker triggers log [ID]` for recent events, and `goworker triggers pause ID` or `goworker triggers resume ID` to control admission. To fire a manual trigger, use `goworker triggers fire ID --request-id REQUEST [--input FILE|-]`. The input file contains the event data object. `goworker triggers run` is an alias for `fire`. See the [control socket routes](API.md#triggers).
+
+### Webhooks
+
+A `webhook` trigger waits for a request of another program: a script, Shortcuts, n8n, a form, GitHub. The daemon listens only while the configuration has this section, and opening it to more senders needs `config apply --yes`:
+
+```yaml
+webhooks:
+  reach: computer
+```
+
+| `reach` | Who can send | How |
+| --- | --- | --- |
+| `computer` | Programs of this computer. | `http://127.0.0.1:8765` |
+| `network` | Also other devices of your private network. A sender from any other address is dropped, even if your router forwards the port. | `https://`, with a certificate that the daemon makes. Each sender has to trust it once. |
+| `outside` | Also programs on the internet, through a tunnel that you run. | The `https://` address of the tunnel, which goes in `public_url`. |
+
+- `port` is 8765 by default and can be 1024 to 65535. If another program has it, `goworker triggers webhooks` says so and the daemon keeps trying.
+- `public_url` is only for `outside`, and required there: `https://` and a host, without a path. The daemon opens no router port and starts no tunnel. With [Tailscale Funnel](https://tailscale.com/kb/1223/funnel), `tailscale funnel 8765` prints an address that stays the same, and only your computer can decrypt what arrives. `cloudflared tunnel --url http://localhost:8765` needs no account, but its address changes each time and Cloudflare can read what passes. Any tunnel to `127.0.0.1` works if it keeps the `Host` of the request.
+- In a container, `network` is what lets the host in. Publish the port too.
+
+Each trigger has its own address, `/hooks/ID`, and its own key. `goworker triggers key ID` makes the key and shows it once; run it again to replace a key that leaked, which ends the old one at once. `goworker triggers webhooks` prints the addresses, the certificate, which triggers have a key, and why the last request of each was refused.
+
+```bash
+curl http://127.0.0.1:8765/hooks/support \
+  -H "Authorization: Bearer $KEY" \
+  -H "Idempotency-Key: ticket-7" \
+  --json '{"title":"The invoice shows the wrong date"}'
+```
+
+A sender proves in one of three ways that it has the key:
+
+- `Authorization: Bearer KEY`. A repeated `Idempotency-Key` starts nothing new, so a sender can try again after a cut. Without one, each request starts a task.
+- The signature of [Standard Webhooks](https://www.standardwebhooks.com). The key does not travel, the request counts for 5 minutes, and each `webhook-id` starts one task.
+- `X-Hub-Signature-256`, as GitHub sends it. Paste the key as the secret of the webhook and choose the content type `application/json`. The key does not travel, and the same body starts one task.
+
+The answer comes once the task is stored:
+
+| Status | Meaning |
+| --- | --- |
+| 202 | Accepted. `duplicate` says that it had started before. A request that does not meet the `conditions` also gets this answer; the history of the trigger says it. |
+| 400, 413, 422 | The body cannot be read, is larger than 1 MiB, or lacks what the workflow needs. |
+| 401 | Wrong key, or no trigger with a key at that address. |
+| 409 | That `Idempotency-Key` belongs to another request, or the rails refuse the task. |
+| 421 | The request came through an address that the configuration does not name. |
+| 429, 503 | A limit, or the trigger is paused. `Retry-After` says when to send it again: the daemon keeps nothing for later. |
 
 ### Tools
 

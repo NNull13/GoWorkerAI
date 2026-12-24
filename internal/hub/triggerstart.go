@@ -68,7 +68,12 @@ func (h *Hub) StartTrigger(ctx context.Context, id, itemKey string) (tasks.Task,
 	if !trigger.Conditions.Met(item.Fields) {
 		item.Key += chosenKey
 	}
-	task, duplicate, err := h.admitTrigger(ctx, id, trigger, item, startedByHand)
+	return h.admitAnswered(ctx, id, trigger, item, startedByHand)
+}
+
+// admitAnswered admits an item for someone who waits for the answer.
+func (h *Hub) admitAnswered(ctx context.Context, id string, t workflows.Trigger, item triggers.Item, reason string) (tasks.Task, bool, error) {
+	task, duplicate, err := h.admitTrigger(ctx, id, t, item, reason)
 	// A limit or a pause is only told to who asks: no item is left waiting.
 	if outcome, event := triggerOutcome(id, item, duplicate, err); outcome == rejected || outcome == failed {
 		if saveErr := h.db.SaveTrigger(ctx, nil, event); saveErr != nil {
@@ -83,6 +88,8 @@ func (h *Hub) itemToStart(ctx context.Context, cat workflows.Catalog, id string,
 	switch {
 	case t.Source == triggers.FireSource:
 		return triggers.Item{}, errors.New("this trigger starts with data: use goworker triggers fire")
+	case t.Source == triggers.WebhookSource:
+		return triggers.Item{}, errors.New("this trigger starts when another program sends it a request")
 	case t.Schedule != nil && key != "":
 		return triggers.Item{}, errors.New("a schedule starts at this minute: leave out the item")
 	case t.Schedule != nil:

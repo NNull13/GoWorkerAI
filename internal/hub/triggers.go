@@ -355,7 +355,7 @@ func (h *Hub) pollTriggers(ctx context.Context) error {
 	failures := make([]error, len(ids))
 	var polls sync.WaitGroup
 	for i, id := range ids {
-		if cat.Triggers[id].Source == triggers.FireSource || !h.polls.start(id) {
+		if cat.Triggers[id].ByRequest() || !h.polls.start(id) {
 			continue
 		}
 		polls.Go(func() {

@@ -193,6 +193,10 @@ func TestTriggersCommandWire(t *testing.T) {
 			[]recorded{{Method: "POST", URI: "/triggers/nightly/resume"}}, "{\"accepted\":true}\n"},
 		{"fire without input", []string{"triggers", "fire", "manual", "--request-id", "r1"}, map[string]canned{"POST /triggers/manual/fire": {body: task}},
 			[]recorded{{Method: "POST", URI: "/triggers/manual/fire", Body: `{"request_id":"r1"}`}}, string(wantTask) + "\n"},
+		{"new key", []string{"triggers", "key", "orders"}, map[string]canned{"POST /triggers/orders/key": {body: `{"key":"whsec_x"}`}},
+			[]recorded{{Method: "POST", URI: "/triggers/orders/key"}}, "{\"key\":\"whsec_x\"}\n"},
+		{"webhooks", []string{"triggers", "webhooks"}, map[string]canned{"GET /webhooks": {body: `{"listening":false,"addresses":[],"triggers":[]}`}},
+			[]recorded{{Method: "GET", URI: "/webhooks"}}, "{\"listening\":false,\"addresses\":[],\"triggers\":[]}\n"},
 		{"log of all triggers, newest first", []string{"triggers", "log"}, map[string]canned{"GET /triggers": {body: triggerList}},
 			[]recorded{{Method: "GET", URI: "/triggers"}}, `{"events":[` + eventFired + `,` + eventAdmit + `,` + eventPaused + "]}\n"},
 		{"log of one trigger", []string{"triggers", "log", "nightly"}, map[string]canned{"GET /triggers": {body: triggerList}},
@@ -270,10 +274,10 @@ func TestTriggersCommandDaemonError(t *testing.T) {
 }
 
 func TestTriggersCommandUsageLine(t *testing.T) {
-	const wantLine = "usage: goworker triggers list | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | run|fire ID --request-id ID [--input FILE|-]"
+	const wantLine = "usage: goworker triggers list | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | key ID | webhooks | run|fire ID --request-id ID [--input FILE|-]"
 	for _, args := range [][]string{
 		{"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
-		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "bogus"},
+		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "key"}, {"triggers", "webhooks", "extra"}, {"triggers", "bogus"},
 	} {
 		c, seen := startRecordingDaemon(t, nil)
 		err := Run(t.Context(), Deps{}, c, args, "")

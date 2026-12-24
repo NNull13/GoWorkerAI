@@ -139,3 +139,50 @@ func (c *Client) setTriggerPause(ctx context.Context, id, action string) (Accept
 	}
 	return call[Acceptance](ctx, c, http.MethodPost, path+"/"+action, nil, 0)
 }
+
+// Webhooks says how other programs can reach the webhook triggers.
+type Webhooks struct {
+	// Reach is computer, network or outside. It is empty while webhooks are off.
+	Reach string `json:"reach,omitempty"`
+	Port  int    `json:"port,omitempty"`
+	// Listening says that the port is open. Otherwise Error can say why not.
+	Listening bool   `json:"listening"`
+	Error     string `json:"error,omitempty"`
+	// Addresses are where senders find the daemon, the likeliest first. The
+	// address of a trigger is one of them and its Path.
+	Addresses []string `json:"addresses"`
+	// Certificate is what a sender of the network has to trust, in PEM.
+	Certificate string           `json:"certificate,omitempty"`
+	Triggers    []WebhookTrigger `json:"triggers"`
+}
+
+// WebhookTrigger is a trigger that other programs start.
+type WebhookTrigger struct {
+	ID     string `json:"id"`
+	Path   string `json:"path"`
+	HasKey bool   `json:"has_key"`
+	// RefusedAt and Refused are the last request that was turned down since the
+	// daemon started: no_key, wrong_key, wrong_time, limit, paused or invalid.
+	RefusedAt *time.Time `json:"refused_at,omitempty"`
+	Refused   string     `json:"refused,omitempty"`
+}
+
+// WebhookKey is the key of a webhook trigger. No other call returns it.
+type WebhookKey struct {
+	Key string `json:"key"`
+}
+
+// Webhooks returns how other programs can reach the webhook triggers.
+func (c *Client) Webhooks(ctx context.Context) (Webhooks, error) {
+	return call[Webhooks](ctx, c, http.MethodGet, "/webhooks", nil, 0)
+}
+
+// CreateWebhookKey gives a webhook trigger a new key. The one that it had
+// stops working at once.
+func (c *Client) CreateWebhookKey(ctx context.Context, id string) (WebhookKey, error) {
+	path, err := resourcePath("triggers", id)
+	if err != nil {
+		return WebhookKey{}, err
+	}
+	return call[WebhookKey](ctx, c, http.MethodPost, path+"/key", nil, 0)
+}

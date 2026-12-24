@@ -26,6 +26,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
+	"github.com/NNull13/GoWorkerAI/v2/internal/webhook"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
@@ -108,8 +109,9 @@ func serve(ctx context.Context, deps serveDeps) error {
 		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
 		Uncertain: leftErr != nil,
 	})
+	webhooks := webhook.NewServer(app, filepath.Join(dir, "webhooks"))
 	httpServer := &http.Server{
-		Handler:           api.NewHandler(app, db, operatorToken, api.WithShutdown(stop)),
+		Handler:           api.NewHandler(app, db, operatorToken, api.WithShutdown(stop), api.WithWebhooks(webhooks.Status)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -126,6 +128,11 @@ func serve(ctx context.Context, deps serveDeps) error {
 	}
 	stopKeepAwake := startKeepAwake(workerCtx, app.KeepAwakeNeeded)
 	defer stopKeepAwake()
+	webhooksDone := make(chan struct{})
+	go func() {
+		defer close(webhooksDone)
+		webhooks.Run(workerCtx)
+	}()
 	httpDone := make(chan error, 1)
 	go func() { httpDone <- httpServer.Serve(listener) }()
 	select {
@@ -133,6 +140,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	case err = <-httpDone:
 	}
 	stopWorker()
+	<-webhooksDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

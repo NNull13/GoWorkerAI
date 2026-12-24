@@ -92,6 +92,7 @@ type configDTO struct {
 	Team      map[string]TeamMember `json:"team,omitempty" yaml:"team,omitempty"`
 	Workflows map[string]Workflow   `json:"workflows,omitempty" yaml:"workflows,omitempty"`
 	Triggers  map[string]triggerDTO `json:"triggers,omitempty" yaml:"triggers,omitempty"`
+	Webhooks  *Webhooks             `json:"webhooks,omitempty" yaml:"webhooks,omitempty"`
 	Rails     *Rails                `json:"rails,omitempty" yaml:"rails,omitempty"`
 
 	// Retention bounds the automatic prune of run data. It grants nothing, so
@@ -401,6 +402,7 @@ func (c configDTO) normalized() configDTO {
 		APIVersion: c.APIVersion,
 		Tools:      append([]Tool(nil), c.Tools...),
 		Language:   c.Language,
+		Webhooks:   c.Webhooks.normalized(),
 		Rails:      c.Rails.normalized(),
 		Retention:  c.Retention.normalized(),
 	}

@@ -72,6 +72,20 @@ func (s *server) handleTriggerPassword(w http.ResponseWriter, r *http.Request) {
 	respond(w, client.Acceptance{Accepted: err == nil}, err)
 }
 
+func (s *server) handleTriggerKey(w http.ResponseWriter, r *http.Request) {
+	key, err := s.hub.CreateWebhookKey(r.Context(), r.PathValue("id"))
+	respond(w, client.WebhookKey{Key: key}, err)
+}
+
+func (s *server) handleWebhooks(w http.ResponseWriter, r *http.Request) {
+	if s.webhooks == nil {
+		respond(w, client.Webhooks{Addresses: []string{}, Triggers: []client.WebhookTrigger{}}, nil)
+		return
+	}
+	status, err := s.webhooks(r.Context())
+	respond(w, status, err)
+}
+
 func (s *server) handleTriggerPause(paused bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := s.hub.PauseTrigger(r.Context(), r.PathValue("id"), paused)

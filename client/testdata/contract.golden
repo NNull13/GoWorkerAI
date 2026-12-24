@@ -591,3 +591,19 @@ type WaitOptions.Any bool json:""
 type WaitOptions.Timeout time.Duration json:""
 type WaitOptions.Until WaitUntil json:""
 type WaitUntil string
+type WebhookKey struct
+type WebhookKey.Key string json:"key"
+type WebhookTrigger struct
+type WebhookTrigger.HasKey bool json:"has_key"
+type WebhookTrigger.ID string json:"id"
+type WebhookTrigger.Path string json:"path"
+type WebhookTrigger.Refused string json:"refused,omitempty"
+type WebhookTrigger.RefusedAt *time.Time json:"refused_at,omitempty"
+type Webhooks struct
+type Webhooks.Addresses []string json:"addresses"
+type Webhooks.Certificate string json:"certificate,omitempty"
+type Webhooks.Error string json:"error,omitempty"
+type Webhooks.Listening bool json:"listening"
+type Webhooks.Port int json:"port,omitempty"
+type Webhooks.Reach string json:"reach,omitempty"
+type Webhooks.Triggers []WebhookTrigger json:"triggers"

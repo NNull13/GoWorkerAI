@@ -57,6 +57,7 @@ func classify(path string) packageRole {
 		{"internal/storage", capability},
 		{"internal/manifest", config},
 		{"internal/api", app},
+		{"internal/webhook", app},
 		{"internal/hub", app},
 		{"internal/cli", app},
 		{"internal/eval", app},
@@ -118,7 +119,7 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 	case config:
 		return to.class == domain || to.class == capability
 	case app:
-		if source == modulePrefix+"internal/api" && target == modulePrefix+"internal/hub" {
+		if (source == modulePrefix+"internal/api" || source == modulePrefix+"internal/webhook") && target == modulePrefix+"internal/hub" {
 			return true
 		}
 		return to.class == domain || to.class == config || to.class == capability || to.class == platform || to.class == public

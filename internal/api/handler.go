@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ type server struct {
 	reader        storage.Reader
 	operatorToken []byte
 	stop          func()
+	webhooks      func(context.Context) (client.Webhooks, error)
 }
 
 // Option adjusts a handler built by NewHandler.
@@ -32,6 +34,12 @@ type Option func(*server)
 // be the same path that a stop signal takes. Without it the route is refused.
 func WithShutdown(stop func()) Option {
 	return func(s *server) { s.stop = stop }
+}
+
+// WithWebhooks gives GET /webhooks what the port of the webhooks is doing.
+// Without it the route says that nothing listens.
+func WithWebhooks(status func(context.Context) (client.Webhooks, error)) Option {
+	return func(s *server) { s.webhooks = status }
 }
 
 // NewHandler serves the control socket routes using h for mutations and r for queries.
@@ -125,6 +133,8 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /triggers/{id}/fire", operate, s.handleTriggerFire},
 		{"POST /triggers/{id}/start", person, s.handleTriggerStart},
 		{"POST /triggers/{id}/password", person, s.handleTriggerPassword},
+		{"POST /triggers/{id}/key", person, s.handleTriggerKey},
+		{"GET /webhooks", operate, s.handleWebhooks},
 		{"POST /triggers/{id}/pause", person, s.handleTriggerPause(true)},
 		{"POST /triggers/{id}/resume", person, s.handleTriggerPause(false)},
 		{"GET /whoami", operate, s.handleWhoAmI},

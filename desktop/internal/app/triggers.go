@@ -73,6 +73,18 @@ func (b *ClientBackend) StartTrigger(ctx context.Context, id string, req client.
 	return viewTask(t), nil
 }
 
+// Webhooks returns how other programs can reach the webhook triggers.
+func (b *ClientBackend) Webhooks(ctx context.Context) (client.Webhooks, error) {
+	status, err := b.api.Webhooks(ctx)
+	return status, b.mapError(err)
+}
+
+// CreateWebhookKey gives a webhook trigger a new key, which ends the one it had.
+func (b *ClientBackend) CreateWebhookKey(ctx context.Context, id string) (client.WebhookKey, error) {
+	key, err := b.api.CreateWebhookKey(ctx, id)
+	return key, b.mapError(err)
+}
+
 // SetTriggerPassword signs in to the mailbox of a mail trigger and keeps the
 // password when the server accepts it.
 func (b *ClientBackend) SetTriggerPassword(ctx context.Context, id, password string) error {

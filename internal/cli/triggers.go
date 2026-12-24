@@ -25,6 +25,10 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 		return triggerLog(ctx, c, args[1:])
 	case len(args) == 2 && args[0] == "try":
 		return printResult(c.TryTrigger(ctx, client.TryTriggerRequest{ID: args[1]}))
+	case len(args) == 1 && args[0] == "webhooks":
+		return printResult(c.Webhooks(ctx))
+	case len(args) == 2 && args[0] == "key":
+		return printResult(c.CreateWebhookKey(ctx, args[1]))
 	case (len(args) == 2 || len(args) == 3) && args[0] == "start":
 		var req client.StartTriggerRequest
 		if len(args) == 3 {

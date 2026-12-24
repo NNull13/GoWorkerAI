@@ -50,6 +50,18 @@ func triggerDaemon(t *testing.T) (*ClientBackend, *recorder) {
 		rec.add(r, string(body))
 		reply(w, http.StatusOK, client.Task{ID: "t_8", Status: client.TaskQueued, Deduplicated: true})
 	})
+	mux.HandleFunc("GET /webhooks", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r, "")
+		reply(w, http.StatusOK, client.Webhooks{Reach: "computer", Listening: true})
+	})
+	mux.HandleFunc("POST /triggers/{id}/key", func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r, "")
+		if r.PathValue("id") == "gone" {
+			reply(w, http.StatusNotFound, map[string]string{"code": "NOT_FOUND", "message": "trigger gone"})
+			return
+		}
+		reply(w, http.StatusOK, client.WebhookKey{Key: "whsec_x"})
+	})
 	mux.HandleFunc("POST /triggers/try", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		rec.add(r, string(body))
@@ -111,6 +123,8 @@ func TestTriggerRoutes(t *testing.T) {
 		{"POST", "/triggers/deploy/pause", `"accepted":true`},
 		{"POST", "/triggers/deploy/resume", `"accepted":true`},
 		{"POST", "/triggers/deploy/fire", `"id":"t_7"`},
+		{"POST", "/triggers/orders/key", `"key":"whsec_x"`},
+		{"GET", "/webhooks", `"reach":"computer","listening":true`},
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(c.method, c.path, http.NoBody))
@@ -136,5 +150,10 @@ func TestTriggerRoutes(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/triggers/nightly/fire", http.NoBody))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "TRIGGER_PAUSED") {
 		t.Fatalf("paused fire = %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/triggers/gone/key", http.NoBody))
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "NOT_FOUND") {
+		t.Fatalf("key of a trigger that is gone = %d %s", w.Code, w.Body)
 	}
 }

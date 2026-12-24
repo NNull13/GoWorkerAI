@@ -90,7 +90,7 @@ func (h *Hub) privatePaths(taskID string) (deny, allow []string, err error) {
 			deny = append(deny, filepath.Join(state, name))
 		}
 	}
-	deny = append(deny, client.OperatorTokenPath(state), filepath.Join(state, "tokens"), filepath.Join(state, "mail"), filepath.Join(state, "deliveries"))
+	deny = append(deny, client.OperatorTokenPath(state), filepath.Join(state, "tokens"), filepath.Join(state, "mail"), filepath.Join(state, "webhooks"), filepath.Join(state, "deliveries"))
 	for _, name := range []string{"artifacts", "workspaces"} {
 		deny = append(deny, filepath.Join(state, name))
 		allow = append(allow, filepath.Join(state, name, taskID))

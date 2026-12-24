@@ -273,6 +273,8 @@ type Catalog struct {
 	Workflows   map[string]Workflow
 	Team        map[string]TeamMember
 	Triggers    map[string]Trigger
+	// Webhooks opens the port of the webhook triggers. It is no authority of a workflow.
+	Webhooks Webhooks
 	// Rails are the top level of the rails; see EffectiveRails. They are not
 	// part of workflow authority.
 	Rails Rails

@@ -21,6 +21,8 @@ type Trigger struct {
 	Git      *triggers.Git
 	Mail     *triggers.Mail
 	Finished *triggers.Finished
+	// Sample is a representative request of a webhook trigger.
+	Sample *triggers.Item
 	// MailConfig is the mailbox of a mail trigger as the manifest writes it.
 	MailConfig triggers.MailConfig
 	// Repository and Label configure a github trigger.
@@ -59,6 +61,12 @@ func (t Trigger) SourceKey() string {
 	default:
 		return t.Source
 	}
+}
+
+// ByRequest reports whether someone sends the items of the trigger, so there is
+// no source to poll.
+func (t Trigger) ByRequest() bool {
+	return t.Source == triggers.FireSource || t.Source == triggers.WebhookSource
 }
 
 func (t Trigger) widens(prior Trigger) bool {

@@ -131,6 +131,9 @@ func (h *Hub) trialItems(ctx context.Context, cat workflows.Catalog, id string, 
 	case *triggers.Finished:
 		return (&finishedLog{h, id, t}).recent(ctx)
 	}
+	if t.Sample != nil {
+		return []triggers.Item{*t.Sample}, nil
+	}
 	if t.Schedule == nil {
 		return nil, errors.New("a trigger that starts by request has nothing to look at")
 	}

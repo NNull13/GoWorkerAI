@@ -33,6 +33,7 @@ var conditionFields = map[string][]string{
 	MailSource:   {"subject", "body", "from"},
 
 	WorkflowSource: {"title", "result", "status"},
+	WebhookSource:  {"text", "event"},
 }
 
 // Validate checks the rules against the fields of a source.

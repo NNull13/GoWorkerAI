@@ -70,7 +70,7 @@ func TestPrivatePathsLeaveTheTaskItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "operator.token", "tokens", "mail", "deliveries", "artifacts", "workspaces"} {
+	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "operator.token", "tokens", "mail", "webhooks", "deliveries", "artifacts", "workspaces"} {
 		want = append(want, filepath.Join(state, name))
 	}
 	if !slices.Equal(deny, want) {

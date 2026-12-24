@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -139,5 +140,42 @@ func TestStartTriggerRoute(t *testing.T) {
 		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
 			t.Errorf("%s %s = %d %s, want %d %s", tt.path, tt.body, w.Code, w.Body, tt.status, tt.want)
 		}
+	}
+}
+
+func TestWebhookRoutes(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	h := hub.New(hub.Deps{Store: db, Specs: manifest.Adapters{{Name: "fake"}}, StateDir: t.TempDir()})
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"reviewer":{"adapter":"fake"}},
+		"workflows":{"review":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer"}]}},
+		"triggers":{"orders":{"source":"webhook","project":"repo","limits":{"max_per_day":20},"target":{"workflow":"review"}}}}`
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	status := func(context.Context) (client.Webhooks, error) {
+		return client.Webhooks{Reach: "computer", Port: 8765, Listening: true, Addresses: []string{"http://127.0.0.1:8765"}}, nil
+	}
+	for _, tt := range []struct {
+		name, method, path string
+		options            []Option
+		status             int
+		want               string
+	}{
+		{"new key", http.MethodPost, "/triggers/orders/key", nil, http.StatusOK, `{"key":"whsec_`},
+		{"key of no trigger", http.MethodPost, "/triggers/nope/key", nil, http.StatusNotFound, "NOT_FOUND"},
+		{"a daemon that never listens", http.MethodGet, "/webhooks", nil, http.StatusOK, `{"listening":false,"addresses":[],"triggers":[]}`},
+		{"what the port does", http.MethodGet, "/webhooks", []Option{WithWebhooks(status)}, http.StatusOK, `"addresses":["http://127.0.0.1:8765"]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			NewHandler(h, db, testOperatorToken, tt.options...).ServeHTTP(w, operatorRequest(tt.method, tt.path, nil))
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+				t.Fatalf("answer = %d %s, want %d %s", w.Code, w.Body, tt.status, tt.want)
+			}
+		})
 	}
 }

@@ -300,7 +300,7 @@ func roleAuthority(cat Catalog, step Step, members []string) (any, bool) {
 	}{step.Role, step.CrossProvider, authorities}, true
 }
 
-// AuthorityChanges lists new or changed project, profile, workflow, and trigger authority.
+// AuthorityChanges lists new or changed project, profile, workflow, trigger, and webhook authority.
 func AuthorityChanges(prior, next Catalog) []string {
 	changes := make([]string, 0)
 	for id, p := range next.Projects {
@@ -330,6 +330,9 @@ func AuthorityChanges(prior, next Catalog) []string {
 		if old, ok := prior.Triggers[id]; !ok || trigger.widens(old) {
 			changes = append(changes, "trigger/"+id)
 		}
+	}
+	if next.Webhooks.Widens(prior.Webhooks) {
+		changes = append(changes, "webhooks/"+next.Webhooks.Reach)
 	}
 	slices.Sort(changes)
 	return changes

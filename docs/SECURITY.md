@@ -82,6 +82,19 @@ A [mail trigger](CONFIGURATION.md#triggers) signs in with an app password that y
 - An app password opens the whole mailbox, and what can read files as you can read it; see [Residual risk](#residual-risk). A mailbox made only for GoWorkerAI limits what is at stake, and you can revoke the password at your provider at any time.
 - Who can write from an allowed address can start tasks with any text. The [rails](CONFIGURATION.md#admission-rails), the limits of the trigger and your approvals apply to them like to any other task.
 
+## Webhooks
+
+[Webhooks](CONFIGURATION.md#webhooks) let other programs start tasks. They are off until the configuration turns them on, and turning them on or widening who can reach them needs a confirmation.
+
+- They have their own port and one route, `POST /hooks/ID`. The control API is not there: no request to that port can approve, read or change anything, and the answer to one never says which task started.
+- Every request needs the key of its trigger, 32 random bytes. The daemon accepts it only in a header, because addresses end up in logs, or as a signature that does not carry it. A wrong key, a trigger without a key and one that does not exist get the same answer.
+- `computer` and `outside` listen only on the loopback interface. `outside` answers only to the published address, so a tunnel started by mistake reaches nothing. `network` drops senders whose address is not private, before they can say anything.
+- The network always uses TLS. The daemon signs its certificate with an authority of its own, which can only vouch for private addresses and `.local` names: a device that trusts it does not trust it for any other site.
+- The key and the authority are in `STATE_DIR/webhooks`, in files with mode 0600 that are not encrypted. They are not in the configuration, the database or the logs. The key is deleted with its trigger. Making or replacing one needs `operator.token`.
+- Requests are bounded in size, time and number, and those with a wrong key are not written to the database.
+- The provider of a tunnel can read the key and the text if it ends TLS on its servers. A signature protects at least the key.
+- A leaked key starts tasks of its trigger, with any text, up to its required limit. It opens nothing else. The [rails](CONFIGURATION.md#admission-rails) and your approvals apply to those tasks like to any other.
+
 ## Residual risk
 
 The operator token stops a process from performing operator actions just because it can reach the socket. It is not a boundary between processes of the same OS user:
@@ -90,8 +103,8 @@ The operator token stops a process from performing operator actions just because
 - Withholding `GOWORKER_STATE_DIR` does not hide the default location. When the daemon uses the default state directory, an agent with a shell and `isolation: none` can run the ordinary CLI, such as `goworker approve`, and the CLI loads the token from that directory on its own, exactly as it does for the operator. The same holds for the confirmation of a protected branch: the daemon checks that the request names the branch, not that a person typed it.
 - The same process can read any file in `STATE_DIR/tokens` and act under that name. The audit names the token that was used, not who used it: `operator` means someone who could read `operator.token`, not proof of a person.
 - What keeps `operator.token` from an agent is its provider's own limits.
-  - **Claude Code.** Its file tools stay in the workspace. For `edit_and_run` the daemon tells its command sandbox to refuse reads of `operator.token`, `tokens`, `mail`, `deliveries`, the database and its backups, and the artifacts and workspaces of other tasks.
-  - **Codex.** GoWorkerAI uses no such setting. Its commands can read any file you can, the token, the mail passwords and the database included.
+  - **Claude Code.** Its file tools stay in the workspace. For `edit_and_run` the daemon tells its command sandbox to refuse reads of `operator.token`, `tokens`, `mail`, `webhooks`, `deliveries`, the database and its backups, and the artifacts and workspaces of other tasks.
+  - **Codex.** GoWorkerAI uses no such setting. Its commands can read any file you can, the token, the mail passwords, the webhook keys and the database included.
   - **Antigravity.** It runs only on macOS. Its sandbox hides your home directory except for its workspace and sign-in, so keep the state directory inside your home.
   - Keep secrets out of task inputs.
 - A scoped token still spends your quota: it can submit work and fire triggers up to the [rails](CONFIGURATION.md#admission-rails) and budgets you set, and automatic approval and delivery treat that work like any other.

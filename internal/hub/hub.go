@@ -220,7 +220,7 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 		if expect != "none" {
 			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.Describe(storage.ErrConflict, "no configuration is published yet, so revision %s does not exist: apply without --expect", expect)}
 		}
-		changed = workflows.AuthorityChanges(prior, workflows.Catalog{Triggers: next.Triggers})
+		changed = workflows.AuthorityChanges(prior, workflows.Catalog{Triggers: next.Triggers, Webhooks: next.Webhooks})
 	default:
 		return tasks.Revision{}, err
 	}
@@ -248,6 +248,7 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	}
 	if err == nil {
 		h.pruneMailPasswords(next)
+		h.pruneWebhookKeys(next)
 		h.notify.signal()
 	}
 	return revision, err

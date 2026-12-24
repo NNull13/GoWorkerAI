@@ -46,7 +46,7 @@ var commandUsage = map[string]string{
 	"recover":         usagePrefix + "recover show|discard|keep|retry TASK",
 	"usage":           usagePrefix + "usage [--days N]",
 	"team":            usagePrefix + "team [--json]",
-	"triggers":        usagePrefix + "triggers list | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | run|fire ID --request-id ID [--input FILE|-]",
+	"triggers":        usagePrefix + "triggers list | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | key ID | webhooks | run|fire ID --request-id ID [--input FILE|-]",
 	"report":          usagePrefix + "report TASK [--json]",
 	"logs":            usagePrefix + "logs TASK [--step ID [--round N] [--repair N] [--tail BYTES]]",
 	"storage":         usagePrefix + "storage stats | prune [--older-than DURATION] [--max-bytes N] [--dry-run]",
