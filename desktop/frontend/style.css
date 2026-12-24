@@ -1099,6 +1099,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .flow-ask { padding: 12px; border: 1px solid #304052; border-radius: 8px; }
 .decision-unknown, .decision-path-body > .form-field:has(> select) { max-width: 320px; }
 .review-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border: 1px solid #635337; border-radius: 8px; background: #31291b; color: var(--amber); font-size: 12.5px; }
+.decision-path.is-taken { border-left-color: var(--green); background: #14211d; }
+.path-taken { color: var(--green); font-size: 12px; font-weight: 640; }
+.decision-try[open] > summary { margin-bottom: 8px; }
+.try-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px 12px; margin: 8px 0; }
+.try-result { margin-top: 8px; color: var(--tone, var(--text)); font-size: 13px; overflow-wrap: anywhere; }
+.try-result:empty { display: none; }
 .card-menu { position: relative; }
 .card-menu > summary { list-style: none; }
 .card-menu > summary::-webkit-details-marker { display: none; }

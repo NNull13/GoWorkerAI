@@ -43,7 +43,7 @@ function decisionToEditor(step) {
     steps: (path.steps ?? []).map(stepToEditorStep),
     finish: path.then === "finish",
   }));
-  return { name: decisionName(step.id), paths, unknown: paths.find((path) => path.name === step.unknown)?.uid ?? "" };
+  return { name: decisionName(step.id), paths, unknown: paths.find((path) => path.name === step.unknown)?.uid ?? "", trying: newTry() };
 }
 
 // linkRules ties each rule to the field that it reads, so the rule follows when a person renames it.
@@ -226,7 +226,7 @@ function decisionBody(decision, branches) {
     focusFlow(path.uid, ".path-title");
   });
   add.hidden = decision.paths.length > GoWorkerLogic.maxPaths;
-  return [flowField(t("flow.decision.name"), name), paths, add, unknownField(decision)];
+  return [flowField(t("flow.decision.name"), name), paths, add, unknownField(decision), tryPanel(decision, paths)];
 }
 
 // renameDecision gives a decision the ID that its name makes. An empty name keeps the ID it had.
@@ -243,7 +243,10 @@ function unknownField(decision) {
   const select = element("select");
   const field = flowField(t("flow.unknown"), select);
   field.classList.add("decision-unknown");
-  select.onchange = () => { decision.unknown = select.value; };
+  select.onchange = () => {
+    decision.unknown = select.value;
+    refreshDecisions();
+  };
   const refresh = () => {
     const sources = ruleSources(decision);
     const optional = decision.paths.some((path) => path.rules.some((rule) => sourceOf(rule, sources)?.field.required === false));
@@ -283,7 +286,9 @@ function pathCard(decision, path, branches) {
   card.setAttribute("aria-labelledby", toggle.id);
 
   const head = element("div", "decision-path-head");
-  head.append(toggle, cardMenu(t("flow.path.menu", { path: pathTitle(decision, path) }), pathMenu(decision, path)));
+  const taken = element("small", "path-taken", t("flow.try.taken"));
+  taken.hidden = true;
+  head.append(toggle, taken, cardMenu(t("flow.path.menu", { path: pathTitle(decision, path) }), pathMenu(decision, path)));
 
   if (path.renaming || (!isElse(path) && !path.title)) {
     const title = element("input", "path-title");
@@ -627,6 +632,116 @@ function readingProfile() {
   return profiles.find((profile) => !canEditFiles(profile)) ?? profiles[0] ?? "";
 }
 
+// ---- Trying a decision ---------------------------------------------------------
+
+// newTry holds what a person types to try a decision, by the uid of each field that the rules read.
+function newTry() {
+  return { open: false, values: {} };
+}
+
+// tryPanel asks the daemon which path some values take. It runs no agent and stores nothing.
+function tryPanel(decision, paths) {
+  const { trying } = decision;
+  const panel = element("details", "decision-try");
+  panel.open = trying.open;
+  panel.ontoggle = () => { trying.open = panel.open; };
+  const fields = element("div", "try-fields");
+  const result = element("p", "try-result");
+  result.setAttribute("role", "status");
+  const show = (text, tone, taken) => {
+    result.textContent = text;
+    result.className = `try-result${tone ? ` tone-${tone}` : ""}`;
+    [...paths.children].forEach((card, index) => {
+      card.classList.toggle("is-taken", index === taken);
+      card.querySelector(".path-taken").hidden = index !== taken;
+    });
+  };
+  const run = flowButton("action-button", t("flow.try.run"), () => tryDecision(decision, run, show));
+  const refresh = () => {
+    const sources = ruleSources(decision);
+    const read = new Set(decision.paths.flatMap((path) => path.rules.map((rule) => rule.source)));
+    fields.replaceChildren(
+      ...sources.filter(({ field }) => read.has(field.uid)).map((source) => tryField(trying, source)),
+      ...(read.has(GoWorkerLogic.filesField) ? [flowField(t("paths.files"), tryControl(trying, GoWorkerLogic.filesField, element("input"), t("flow.try.files")))] : []),
+    );
+    run.disabled = fields.children.length === 0;
+  };
+  refresh();
+  // An answer about other rules or values is no answer.
+  decisionRefreshers.push(() => {
+    refresh();
+    show("");
+  });
+  panel.oninput = paths.oninput = () => show("");
+  panel.append(element("summary", "", t("flow.try")), element("p", "path-rule-note", t("flow.try.hint")), fields, run, result);
+  return panel;
+}
+
+function tryField(trying, { field, step }) {
+  const choices = field.kind === "yes-no" ? [["true", t("paths.true")], ["false", t("paths.false")]]
+    : field.kind === "choice" ? fieldChoices(field).map((choice) => [choice, choice]) : null;
+  const control = element(choices ? "select" : "input");
+  if (choices) control.append(option("", t("flow.try.empty")), ...choices.map(([id, text]) => option(id, text)));
+  else if (field.kind !== "text") control.inputMode = "decimal";
+  return flowField(sourceName({ field, step }), tryControl(trying, field.uid, control, t("flow.try.empty")));
+}
+
+function tryControl(trying, uid, control, placeholder) {
+  control.value = trying.values[uid] ?? "";
+  control.placeholder = placeholder;
+  control.oninput = () => { trying.values[uid] = control.value; };
+  return control;
+}
+
+// tryBody writes a try as JSON text, which keeps every digit of a number. A field that is empty is
+// left out, so it counts as missing. It gives null when a number is not one.
+function tryBody(decision) {
+  const sources = ruleSources(decision);
+  const entries = [];
+  const rules = new Map(decision.paths.flatMap((path) => path.rules).map((rule) => [rule.source, rule]));
+  for (const [uid, rule] of rules) {
+    const value = (decision.trying.values[uid] ?? "").trim();
+    // A task always knows its files, also when it changed none.
+    if (!value && uid !== GoWorkerLogic.filesField) continue;
+    const kind = ruleKind(rule, sources);
+    let json = JSON.stringify(value);
+    if (uid === GoWorkerLogic.filesField) json = JSON.stringify(value.split(",").map((file) => file.trim()).filter(Boolean));
+    else if (kind === "yes-no") json = value;
+    else if (["number", "decimal"].includes(kind)) json = GoWorkerLogic.decimalText(value);
+    if (json === null) return null;
+    entries.push(`${JSON.stringify(ruleFieldText(rule, sources))}:${json}`);
+  }
+  // The steps say nothing about the choice.
+  const payload = decisionPayload(decision, () => null);
+  for (const path of [...payload.paths, payload.else]) path.steps = [];
+  const { workflows } = GoWorkerLogic.applyWorkflowEdit({}, { isNew: true, name: "try", steps: [payload] });
+  return `{"decision":${JSON.stringify(workflows.try.steps[0])},"values":{${entries.join()}}}`;
+}
+
+async function tryDecision(decision, button, show) {
+  clearWorkflowDrawerErrors();
+  const place = GoWorkerLogic.placedSteps(workflowEditorState.steps).find(({ step }) => step === decision);
+  if (!validateDecision(place)) return;
+  const body = tryBody(decision);
+  if (body === null) {
+    show(t("input.decimal"), "red");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const answer = await request("./decisions/try", post(body));
+    // Somebody who goes on writing meanwhile has other rules or values by now.
+    if (tryBody(decision) !== body) return;
+    const missing = joinNames((answer.missing ?? []).map(fieldName));
+    if (answer.path) show(decisionReason(answer), "green", GoWorkerLogic.pathNames(decision.paths).indexOf(answer.path));
+    else show(tn("flow.try.waits", { count: answer.missing?.length ?? 0, value: missing }), "amber");
+  } catch (error) {
+    show(errorText(error), "red");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // ---- Reviews -------------------------------------------------------------------
 
 function canEditFiles(profile) {
@@ -771,6 +886,7 @@ function copySteps(steps, used, renamed) {
       copy.name = decisionName(copy.id);
       copy.paths = copyPaths(step.paths, used, renamed);
       copy.unknown = renamed.get(step.unknown) ?? "";
+      copy.trying = newTry();
     }
     return copy;
   });

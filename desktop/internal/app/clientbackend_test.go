@@ -115,6 +115,13 @@ func stubMux(rec *recorder) *http.ServeMux {
 	mux.HandleFunc("POST /tasks/{id}/repin", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.Task{ID: "t_2", Status: client.TaskReady})
 	}))
+	mux.HandleFunc("POST /decisions/try", wrap(func(w http.ResponseWriter, _ *http.Request) {
+		if strings.Contains(rec.body["POST /decisions/try"], `"decision":{}`) {
+			reply(w, 400, client.ErrorResponse{Code: "CONFIG_INVALID", Message: "a decision needs at least one path"})
+			return
+		}
+		reply(w, 200, client.TaskDecision{Path: "big", By: "rules"})
+	}))
 	mux.HandleFunc("POST /tasks/{id}/path", wrap(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") == "t_conflict" {
 			reply(w, 409, client.ErrorResponse{Code: "CONFLICT", Message: "the task does not wait for a path"})
@@ -356,6 +363,34 @@ func TestChoosePathRoute(t *testing.T) {
 	}
 	if body := rec.body["POST /tasks/t_1/path"]; body != `{"decision":"route","path":"big"}` {
 		t.Errorf("forwarded body = %s", body)
+	}
+}
+
+func TestTryDecisionRoute(t *testing.T) {
+	b, rec := newStubBackend(t)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	// The number keeps the digits that the person wrote.
+	const exact = `{"decision":{"type":"decision"},"values":{"input.amount":1000.50}}`
+	for _, tt := range []struct {
+		name, body string
+		status     int
+		want       string
+	}{
+		{"decision with an error", `{"decision":{}}`, http.StatusBadRequest, "CONFIG_INVALID"},
+		{"unknown field", `{"decision":{},"run":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"body over the limit", `{"decision":"` + strings.Repeat("x", client.MaxTryDecisionBytes) + `"}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"exact number", exact, http.StatusOK, `"path":"big","by":"rules"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/decisions/try", strings.NewReader(tt.body)))
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+				t.Errorf("answer = %d %s, want %d %s", w.Code, w.Body, tt.status, tt.want)
+			}
+		})
+	}
+	if body := rec.body["POST /decisions/try"]; body != exact {
+		t.Errorf("forwarded body = %s, want %s", body, exact)
 	}
 }
 

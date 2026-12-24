@@ -310,7 +310,10 @@ function flowPage(config, name, lang = "en") {
   let lastFocus;
   context.localStorage = { getItem: () => lang, setItem() {} };
   context.document.addEventListener = () => {};
-  Object.assign(context.FakeNode.prototype, { classList: { add() {}, toggle() {} }, showModal() { this.open = true; }, close() { this.onclose?.(); } });
+  Object.defineProperty(context.FakeNode.prototype, "classList", { get() {
+    return { add() {}, toggle: (name, on) => { (this.on ??= {})[name] = on; } };
+  } });
+  Object.assign(context.FakeNode.prototype, { querySelector(name) { return byClass(name.slice(1), this)[0]; }, querySelectorAll: () => [], showModal() { this.open = true; }, close() { this.onclose?.(); } });
   Object.assign(context, { Intl, currentConfig: config, workflowEditorState: null });
   load(context, ...process.argv.slice(1));
   Object.assign(context, { addHint() {}, focusFlow: (uid, ...selectors) => { lastFocus = [uid, ...selectors]; } });
@@ -651,6 +654,94 @@ menu.open = true;
 assert.equal(key("a"), false);
 assert.equal(key("Escape"), true);
 assert.equal(menu.open, false);
+`, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+}
+
+// Trying a decision sends its rules with the values as a person wrote them, and lights the path up.
+func TestTryADecision(t *testing.T) {
+	t.Parallel()
+	runNode(t, flowPage+`
+const steps = [agent("read", "reader", answers), { id: "route", type: "decision", unknown: "two", paths: [
+  { name: "one", label: "Big one", rules: [{ field: "input.amount", is: "greater_than", value: "1000" }, { field: "files", is: "contains", value: "x" }], steps: [agent("a", "reader")] },
+  { name: "two", rules: rules("input.kind", "equals", "ad") },
+] }];
+const { state, context, card, byClass, press, all } = flowPage(config(steps), "mail");
+class RequestError extends Error {}
+const sent = [];
+let answer = {};
+Object.assign(context, {
+  RequestError, errorText: () => "The daemon is not there.",
+  post: (body) => body,
+  request: async (url, body) => {
+    sent.push([url, body]);
+    if (answer instanceof Error) throw answer;
+    return typeof answer === "function" ? answer() : answer;
+  },
+});
+const route = state.steps[1];
+const [amount] = state.inputs;
+const panel = byClass("decision-try", card(route.uid))[0];
+const fields = () => byClass("try-fields", panel)[0].children;
+const fill = (index, value) => {
+  const control = fields()[index].children[1];
+  control.value = value;
+  control.oninput();
+};
+const result = () => byClass("try-result", panel)[0].textContent;
+const lit = () => route.paths.map((path) => [card(path.uid).on?.["is-taken"] === true, !byClass("path-taken", card(path.uid))[0].hidden]);
+const run = async () => {
+  press("See the path", panel);
+  await new Promise(setImmediate);
+};
+(async () => {
+  assert.deepEqual(fields().map((field) => field.children[0].textContent), ["amount", "kind", "Changed files"]);
+  const decision = '"decision":{"id":"route","type":"decision","unknown":"two","paths":[' +
+    '{"name":"one","label":"Big one","rules":[{"field":"input.amount","is":"greater_than","value":"1000"},{"field":"files","is":"contains","value":"x"}]},' +
+    '{"name":"two","rules":[{"field":"input.kind","is":"equals","value":"ad"}]}]}';
+  for (const [name, values, want] of [
+    ["empty", ["", "", ""], '"values":{"files":[]}'],
+    ["every kind", ["12345678901234567890,10", "Bill", " x/a.go, b.md ,"], '"values":{"input.amount":12345678901234567890.10,"files":["x/a.go","b.md"],"input.kind":"Bill"}'],
+  ]) {
+    values.forEach((value, index) => fill(index, value));
+    answer = { path: "one", label: "Big one", by: "rules", readings: [{ path: "one", field: "input.amount", is: "greater_than", value: "1000", got: "2000", met: "yes" }] };
+    await run();
+    assert.deepEqual(sent.splice(0), [["./decisions/try", "{" + decision + "," + want + "}"]], name);
+  }
+  assert.equal(result(), "Big one, because amount 2,000 is more than 1,000.");
+  same(lit(), [[true, true], [false, false], [false, false]]);
+
+  answer = { path: "else", by: "rules" };
+  await run();
+  same(lit(), [[false, false], [false, false], [true, true]]);
+  panel.oninput();
+  same([result(), lit().flat().some(Boolean)], ["", false], "other values have no answer yet");
+
+  answer = { path: "", by: "rules", missing: ["input.amount", "input.kind"] };
+  await run();
+  assert.equal(result(), "The task would wait for you to choose, because amount and kind are missing.");
+  answer = () => {
+    fill(0, "5");
+    return { path: "one", by: "rules" };
+  };
+  context.refreshDecisions();
+  await run();
+  assert.equal(result(), "", "an answer about other values does not show");
+  answer = new RequestError();
+  await run();
+  assert.equal(result(), "The daemon is not there.");
+  assert.equal(all((node) => node.textContent === "See the path", panel)[0].disabled, false);
+
+  // What the window can see is wrong does not go to the daemon.
+  sent.length = 0;
+  fill(0, "many");
+  await run();
+  assert.match(result(), /Enter a number/);
+  Object.assign(context, { showPathError: () => { sent.push("rule"); } });
+  route.paths[0].rules[0].value = "";
+  await run();
+  assert.deepEqual(sent, ["rule"]);
+  assert.equal(route.trying.values[amount.uid], "many");
+})().catch((error) => { console.error(error); process.exit(1); });
 `, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 

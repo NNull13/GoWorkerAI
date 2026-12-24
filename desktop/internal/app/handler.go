@@ -133,6 +133,8 @@ type backend interface {
 	RepinTask(context.Context, string) error
 	// ChoosePath takes a path at the decision that a task waits on.
 	ChoosePath(ctx context.Context, id string, req client.ChoosePathRequest) error
+	// TryDecision gives the path that a decision takes for some values, without a task.
+	TryDecision(ctx context.Context, req client.TryDecisionRequest) (client.TaskDecision, error)
 	DeliverTask(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error)
 	CancelTree(context.Context, string) ([]string, error)
 	PauseHub(context.Context, string) error
@@ -387,6 +389,14 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 		}
 		err := data.ChoosePath(r.Context(), r.PathValue("id"), req)
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /decisions/try", func(w http.ResponseWriter, r *http.Request) {
+		var req client.TryDecisionRequest
+		if !decodeJSON(w, r, &req, client.MaxTryDecisionBytes) {
+			return
+		}
+		value, err := data.TryDecision(r.Context(), req)
+		writeResult(w, value, err)
 	})
 	mux.HandleFunc("POST /tasks/{id}/deliver", func(w http.ResponseWriter, r *http.Request) {
 		var req client.DeliverTaskRequest

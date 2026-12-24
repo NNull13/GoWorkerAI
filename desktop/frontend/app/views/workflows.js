@@ -993,7 +993,7 @@ function newEditorStep(type, profile = "") {
 function addStep(type, list) {
   const step = newEditorStep(type, type === "agent" ? profileOptionsList(currentConfig, "")[0]?.value : "");
   step.id = GoWorkerLogic.nextStepId(type, allStepIds());
-  if (type === "decision") Object.assign(step, { name: "", paths: newDecisionPaths(), unknown: "" });
+  if (type === "decision") Object.assign(step, { name: "", paths: newDecisionPaths(), unknown: "", trying: newTry() });
   list.push(step);
   if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.type === "agent").map(({ id }) => id);
   renderEditorSteps();

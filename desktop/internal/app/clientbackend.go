@@ -202,6 +202,12 @@ func (b *ClientBackend) ChoosePath(ctx context.Context, id string, req client.Ch
 	return b.mapError(err)
 }
 
+// TryDecision gives the path that a decision takes for some values, without a task.
+func (b *ClientBackend) TryDecision(ctx context.Context, req client.TryDecisionRequest) (client.TaskDecision, error) {
+	value, err := b.api.TryDecision(ctx, req)
+	return value, b.mapError(err)
+}
+
 // CancelTree cancels a task and the non-terminal tasks it launched.
 func (b *ClientBackend) CancelTree(ctx context.Context, id string) ([]string, error) {
 	result, err := b.api.CancelTaskTree(ctx, id)
