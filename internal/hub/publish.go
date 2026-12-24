@@ -1,0 +1,143 @@
+package hub
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+)
+
+// Publish validates and activates an immutable revision after checking authority.
+func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm bool) (tasks.Revision, error) {
+	if expect == "" {
+		return tasks.Revision{}, &Error{Kind: ExpectRequired, Err: errors.New("provide the expected active revision or none")}
+	}
+	next, data, err := manifest.ParseSnapshot(data, h.specs)
+	if err != nil {
+		return tasks.Revision{}, &Error{Kind: ConfigInvalid, Err: err}
+	}
+	if err := checkSchedules(next, h.now()); err != nil {
+		return tasks.Revision{}, &Error{Kind: ConfigInvalid, Err: err}
+	}
+	h.policy.Lock()
+	defer h.policy.Unlock()
+	var prior workflows.Catalog
+	var changed []string
+	active, err := h.db.Active(ctx)
+	switch {
+	case err == nil:
+		if expect == "none" {
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.Describe(storage.ErrConflict, "another configuration is published now: look at goworker config show, then apply without --expect to replace it")}
+		}
+		if active.ID != expect {
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.Describe(storage.ErrConflict, "the published configuration is not revision %s: look at goworker config show, then apply without --expect to replace it", expect)}
+		}
+		prior, err = h.catalog(active)
+		if err != nil {
+			return tasks.Revision{}, err
+		}
+		changed = workflows.AuthorityChanges(prior, next)
+	case errors.Is(err, storage.ErrNotFound):
+		if expect != "none" {
+			return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: storage.Describe(storage.ErrConflict, "no configuration is published yet, so revision %s does not exist: apply without --expect", expect)}
+		}
+		changed = workflows.AuthorityChanges(prior, workflows.Catalog{Triggers: next.Triggers, Webhooks: next.Webhooks})
+	default:
+		return tasks.Revision{}, err
+	}
+	if !confirm {
+		// Rails stay out of workflow authority, so narrowing them never fails
+		// admitted tasks; only widenings need confirmation.
+		changed = append(changed, dispatchIncreases(prior, next)...)
+		changed = append(changed, workflows.RailsWidened(prior, next)...)
+		if len(changed) > 0 {
+			slices.Sort(changed)
+			stops, err := h.stoppedTasks(ctx, next)
+			if err != nil {
+				return tasks.Revision{}, err
+			}
+			message := "authority changed in " + strings.Join(changed, ", ")
+			if len(stops) > 0 {
+				message += "; tasks " + strings.Join(stops, ", ") + " stop before their changed steps until repinned"
+			}
+			return tasks.Revision{}, &Error{Kind: AuthorityConfirmation, Err: fmt.Errorf("%s; review the manifest and apply with --yes", message), Changes: changed, Stops: stops}
+		}
+	}
+	revision, err := h.publishCatalog(ctx, expect, data, next)
+	if errors.Is(err, storage.ErrConflict) {
+		return tasks.Revision{}, &Error{Kind: RevisionConflict, Err: err}
+	}
+	if err == nil {
+		h.pruneMailPasswords(next)
+		h.pruneWebhookKeys(next)
+		h.notify.signal()
+	}
+	return revision, err
+}
+
+// stoppedTasks lists the unfinished tasks that next would hold for a repin:
+// those with a step left to run whose authority differs in next. A step that
+// waits on a decision may still run.
+func (h *Hub) stoppedTasks(ctx context.Context, next workflows.Catalog) ([]string, error) {
+	list, err := h.db.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var stops []string
+	for _, task := range list {
+		if task.Status.Terminal() || task.Status == tasks.Cancelling || task.Reason == tasks.PauseConfigChanged {
+			continue
+		}
+		revision, err := h.db.Revision(ctx, task.Revision)
+		if err != nil {
+			return nil, err
+		}
+		pinned, err := h.catalog(revision)
+		if err != nil {
+			return nil, err
+		}
+		workflow := pinned.Workflows[task.Workflow]
+		taken, err := h.taken(ctx, task.ID, workflow)
+		if err != nil {
+			return nil, err
+		}
+		for i := task.Step; i < len(workflow.Steps); i++ {
+			step := workflow.Steps[i]
+			if _, decided := taken[step.ID]; decided || workflow.Route(i, taken) == workflows.RouteSkips {
+				continue
+			}
+			if !workflows.SameStepAuthority(pinned, next, task.Project, task.Workflow, step.ID) {
+				stops = append(stops, task.ID)
+				break
+			}
+		}
+	}
+	return stops, nil
+}
+
+func dispatchIncreases(prior, next workflows.Catalog) []string {
+	var changed []string
+	if next.MaxSlots > max(1, prior.MaxSlots) {
+		changed = append(changed, "dispatch/max_slots")
+	}
+	for id, project := range next.Projects {
+		if project.MaxParallel > max(1, prior.Projects[id].MaxParallel) {
+			changed = append(changed, "dispatch/project/"+id)
+		}
+	}
+	slices.Sort(changed)
+	return changed
+}
+
+func hashJSON(value any) string {
+	data, _ := json.Marshal(value)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}

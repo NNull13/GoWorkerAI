@@ -102,9 +102,3 @@ func scopeProcessError(ctx context.Context, err error) error {
 	}
 	return context.Cause(ctx)
 }
-
-// checkBody returns what the check printed, from its log.
-func (h *Hub) checkBody(rel string) string {
-	_, body, _ := strings.Cut(h.files.ReadLog(rel), "\n---\n")
-	return body
-}

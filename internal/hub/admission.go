@@ -3,8 +3,12 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/risk"
@@ -24,6 +28,113 @@ type railError struct {
 }
 
 func (e *railError) Error() string { return e.detail }
+
+// Submit validates a request against the active catalog or returns its prior admission.
+func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool, error) {
+	if req.Workflow == "" || req.Project == "" || len(req.Key) > 128 {
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: errors.New("workflow and project are required and key must be at most 128 bytes")}
+	}
+	if strings.HasPrefix(req.Key, "trig/") && req.Trigger == nil {
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: errors.New("trig/ is reserved for trigger request keys")}
+	}
+	inputs, err := workflows.CanonicalInputs(req.Inputs)
+	if err != nil {
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
+	}
+	identity := []any{req.Workflow, req.Project, inputs}
+	if req.BaseTaskID != "" {
+		identity = append(identity, req.BaseTaskID)
+	}
+	req.Signature = hashJSON(identity)
+	if req.ParentTaskID != "" && req.Key == "" {
+		// A retried identical launch from the same parent returns the first child.
+		req.Key = "child/" + req.ParentTaskID + "/" + req.Signature[:40]
+	}
+	if req.Key != "" {
+		value, err := h.db.Existing(ctx, req.Key, req.Signature)
+		if err == nil {
+			return value, true, nil
+		}
+		if errors.Is(err, storage.ErrConflict) {
+			return tasks.Task{}, false, &Error{Kind: IdempotencyConflict, Err: err}
+		}
+		if !errors.Is(err, storage.ErrNotFound) {
+			return tasks.Task{}, false, err
+		}
+	}
+	active, err := h.db.Active(ctx)
+	if errors.Is(err, storage.ErrNotFound) {
+		return tasks.Task{}, false, &Error{Kind: NoActiveConfig, Err: storage.Describe(storage.ErrNotFound, "no configuration is published yet: run goworker config apply goworker.yaml")}
+	}
+	if err != nil {
+		return tasks.Task{}, false, err
+	}
+	cfg, err := h.catalog(active)
+	if err != nil {
+		return tasks.Task{}, false, err
+	}
+	workflow, ok := cfg.Workflows[req.Workflow]
+	if !ok || !workflow.AllowsProject(req.Project) {
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: refusedTarget(cfg, req)}
+	}
+	req.Inputs, err = workflow.ValidateInputs(inputs)
+	if err != nil {
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
+	}
+	if req.BaseTaskID != "" {
+		if err := h.checkBaseTask(ctx, cfg.Projects[req.Project], req); err != nil {
+			return tasks.Task{}, false, err
+		}
+	}
+	if err := h.admitRails(ctx, cfg, req); err != nil {
+		return tasks.Task{}, false, err
+	}
+	var value tasks.Task
+	if req.ParentTaskID != "" {
+		value, err = h.admitAgent(ctx, active.ID, req)
+	} else {
+		h.admission.Lock()
+		value, err = h.db.Submit(ctx, active.ID, req)
+		h.admission.Unlock()
+	}
+	if err == nil {
+		h.notify.signal()
+	}
+	return value, value.Deduplicated, err
+}
+
+// refusedTarget says why req names no workflow that may run in its project.
+// Only the operator, whose Source is empty, may read the names of the
+// catalog; every other caller gets one text that does not tell a missing
+// workflow from a missing project.
+func refusedTarget(cfg workflows.Catalog, req storage.Request) error {
+	if req.Source != "" {
+		return errors.New("workflow or allowed project not found")
+	}
+	workflow, ok := cfg.Workflows[req.Workflow]
+	if !ok {
+		return fmt.Errorf("unknown workflow %q; workflows: %s", req.Workflow, nameList(slices.Collect(maps.Keys(cfg.Workflows))))
+	}
+	if _, ok := cfg.Projects[req.Project]; !ok {
+		return fmt.Errorf("unknown project %q; projects: %s", req.Project, nameList(slices.Collect(maps.Keys(cfg.Projects))))
+	}
+	return fmt.Errorf("workflow %q is not allowed in project %q; projects it allows: %s", req.Workflow, req.Project, nameList(workflow.Projects))
+}
+
+// maxListedNames is how many names a refusal lists before it counts the rest.
+const maxListedNames = 10
+
+// nameList sorts names and writes the first maxListedNames, then how many more.
+func nameList(names []string) string {
+	if len(names) == 0 {
+		return "none"
+	}
+	sorted := slices.Sorted(slices.Values(names))
+	if len(sorted) <= maxListedNames {
+		return strings.Join(sorted, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(sorted[:maxListedNames], ", "), len(sorted)-maxListedNames)
+}
 
 // admitRails refuses a submission whose editing steps declare a path the
 // rails deny. A refused agent submission is audited on its parent; a trigger

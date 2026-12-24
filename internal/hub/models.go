@@ -238,11 +238,3 @@ func (w quotaWindow) projection() client.ProviderQuota {
 	}
 	return client.ProviderQuota{State: "exhausted", ExhaustedAt: new(w.start.UTC()), RenewsAt: new(w.end.UTC()), Reason: w.reason}
 }
-
-// Keep the retry prompt bounded even if the old model emitted a long transcript.
-const modelFallbackPreamble = "A previous invocation stopped at a usage limit. " + continuePartial
-
-// cutPreamble starts the prompt of a step that ran when the daemon stopped.
-const cutPreamble = "A previous run of this step was cut when the computer or the daemon stopped. " + continuePartial
-
-const continuePartial = "Continue the task from the partial changes already in this workspace. Inspect what has been done, preserve useful work, and follow the original instructions below.\n\n"
