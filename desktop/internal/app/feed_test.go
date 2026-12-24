@@ -109,7 +109,7 @@ func TestFeedResumesAfterDaemonRestart(t *testing.T) {
 // of the last failed try.
 func TestFeedReadWaitsForTheNextTryAfterAnError(t *testing.T) {
 	feed := newLiveFeed(nil)
-	feed.publish(nil, errors.New("connection refused"))
+	feed.publish(client.EventsPage{}, errors.New("connection refused"))
 	type result struct {
 		page client.EventsPage
 		err  error
@@ -125,7 +125,7 @@ func TestFeedReadWaitsForTheNextTryAfterAnError(t *testing.T) {
 		t.Fatalf("read answered with the old state: %+v", got)
 	case <-time.After(50 * time.Millisecond):
 	}
-	feed.publish([]client.Event{{Seq: 1}}, nil)
+	feed.publish(client.EventsPage{Events: []client.Event{{Seq: 1}}}, nil)
 	if got := <-results; got.err != nil || got.page.Next != 1 {
 		t.Fatalf("read after the reconnection = %+v", got)
 	}
@@ -143,13 +143,21 @@ func TestFeedReplaysDiscardedPage(t *testing.T) {
 	for i := range events {
 		events[i].Seq = int64(i + 1)
 	}
-	feed.publish(events, nil)
+	feed.publish(client.EventsPage{Events: events}, nil)
 	page, err := feed.read(t.Context(), 0)
 	if err != nil || page.Next != 1 {
 		t.Fatalf("durable replay = %+v, %v", page, err)
 	}
 	page, err = feed.read(t.Context(), 1)
-	if err != nil || len(page.Events) != feedPageSize || page.Events[0].Seq != 2 {
-		t.Fatalf("buffered replay = %+v, %v", page, err)
+	if err != nil || len(page.Events) != feedPageSize || page.Events[0].Seq != 2 || !page.More {
+		t.Fatalf("buffered replay has %d events from %d, more %t, %v", len(page.Events), page.Events[0].Seq, page.More, err)
+	}
+	// The end of what is kept is the end only when the daemon has no more either.
+	for _, more := range []bool{true, false} {
+		feed.publish(client.EventsPage{More: more}, nil)
+		page, err = feed.read(t.Context(), 1+feedPageSize)
+		if err != nil || page.Next != 2*feedPageSize+1 || page.More != more {
+			t.Fatalf("last buffered page ends at %d, more %t, %v, want more %t", page.Next, page.More, err, more)
+		}
 	}
 }

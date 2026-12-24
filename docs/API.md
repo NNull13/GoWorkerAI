@@ -335,7 +335,7 @@ A delivery records `delivery_started`, `delivered`, and `delivery_failed` events
 {"events":[],"next":42}
 ```
 
-Each item in `events` has the Event shape above. `next` is the last returned `seq`, or the requested `after` when the list is empty. Save the cursor after handling the page and pass it as `after` to continue after a disconnect or daemon restart. Keep the same task filter when resuming a filtered feed.
+Each item in `events` has the Event shape above. `next` is the last returned `seq`, or the requested `after` when the list is empty. `more` is `true` when later events already wait, so a client that reads a long history can refresh what it shows once, after the last page. It is absent otherwise. Save the cursor after handling the page and pass it as `after` to continue after a disconnect or daemon restart. Keep the same task filter when resuming a filtered feed.
 
 Approval decisions record `approval_approved`, `approval_rejected`, `approval_expired`, `approval_cancelled`, and `approval_superseded`. Their `data` has `approval_id`, `subject_hash`, and `reason`. `approval_changes_requested` has `data` with `approval_id`, `subject_hash`, `revision` (the number of this request at the gate), and `feedback_length`. The feedback text is stored with the approval and returned by `GET /approvals/{id}`. It is never in the event.
 

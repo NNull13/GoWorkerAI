@@ -164,6 +164,7 @@ type EventsOptions.Task string json:""
 type EventsOptions.Wait time.Duration json:""
 type EventsPage struct
 type EventsPage.Events []Event json:"events"
+type EventsPage.More bool json:"more,omitempty"
 type EventsPage.Next int64 json:"next"
 type FireTriggerRequest struct
 type FireTriggerRequest.Data json.RawMessage json:"data,omitempty"

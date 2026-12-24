@@ -11,7 +11,7 @@ import (
 )
 
 const feedWait = 25 * time.Second
-const feedPageSize = 200
+const feedPageSize = 1000 // the most that the daemon gives
 
 type liveFeed struct {
 	api                     *client.Client
@@ -19,6 +19,7 @@ type liveFeed struct {
 	changed                 chan struct{}
 	events                  []client.Event
 	after, discardedThrough int64
+	more                    bool // the daemon has later events than the last page read
 	err                     error
 	// observe sees every page the loop reads, before the next read. Set it before run.
 	observe func(context.Context, []client.Event)
@@ -39,7 +40,7 @@ func (f *liveFeed) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		lastSeq = f.publish(page.Events, err)
+		lastSeq = f.publish(page, err)
 		if err == nil {
 			if f.observe != nil {
 				f.observe(ctx, page.Events)
@@ -56,12 +57,12 @@ func (f *liveFeed) run(ctx context.Context) {
 	}
 }
 
-func (f *liveFeed) publish(events []client.Event, err error) int64 {
+func (f *liveFeed) publish(page client.EventsPage, err error) int64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	wasOffline := f.err != nil
-	f.err = err
-	for _, event := range events {
+	f.err, f.more = err, page.More
+	for _, event := range page.Events {
 		if event.Seq > f.after {
 			f.events = append(f.events, event)
 			f.after = event.Seq
@@ -71,7 +72,7 @@ func (f *liveFeed) publish(events []client.Event, err error) int64 {
 		f.discardedThrough = f.events[n-1].Seq
 		f.events = slices.Clone(f.events[n:])
 	}
-	if len(events) > 0 || err != nil || wasOffline {
+	if len(page.Events) > 0 || err != nil || wasOffline {
 		close(f.changed)
 		f.changed = make(chan struct{})
 	}
@@ -89,11 +90,12 @@ func (f *liveFeed) read(parent context.Context, after int64) (client.EventsPage,
 			return f.api.Events(ctx, after, client.EventsOptions{Limit: feedPageSize})
 		}
 		i := sort.Search(len(f.events), func(i int) bool { return f.events[i].Seq > after })
-		events := slices.Clone(f.events[i:min(i+feedPageSize, len(f.events))])
+		end := min(i+feedPageSize, len(f.events))
+		events, more := slices.Clone(f.events[i:end]), f.more || end < len(f.events)
 		changed, err := f.changed, f.err
 		f.mu.Unlock()
 		if len(events) > 0 {
-			return client.EventsPage{Events: events, Next: events[len(events)-1].Seq}, nil
+			return client.EventsPage{Events: events, Next: events[len(events)-1].Seq, More: more}, nil
 		}
 		// The stored error may be old: report it only if the next try fails too.
 		if err != nil && waited {

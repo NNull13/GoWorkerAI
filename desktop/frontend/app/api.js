@@ -191,12 +191,17 @@ async function checkHomeConfig(force = false) {
   return homeConfigRequest;
 }
 
+// watchFeed follows the events. While a page says that more wait, as when the window opens on a
+// long history, it only keeps them, and reads and draws the state again once, after the last one.
 async function watchFeed() {
   let after = 0;
   let refresh = true;
+  let more = false;
+  // What the pages read since the last drawing ask to read again.
+  let news = new Set();
   while (true) {
     try {
-      if (refresh) {
+      if (refresh && !more) {
         renderSnapshot(await loadSnapshot());
         refresh = false;
         void loadInbox();
@@ -204,13 +209,13 @@ async function watchFeed() {
       }
       const page = await request(`./api/feed?after=${after}`);
       connectionStatus(null);
+      more = page.more === true;
       const selected = [];
-      let configPublished = false;
       for (const event of page.events ?? []) {
         if (event.seq <= after) continue;
         after = event.seq;
         if (stateKinds.has(event.kind)) refresh = true;
-        if (event.kind === "config_published") configPublished = true;
+        news.add(event.kind);
         if (GoWorkerLogic.isAutonomyEvent(event.kind)) {
           autonomyEvents.push(event);
           if (autonomyEvents.length > maxAutonomyEvents) autonomyEvents.shift();
@@ -223,13 +228,14 @@ async function watchFeed() {
         if (event.task_id === shownTaskId) selected.push(event);
       }
       if (selected.length) appendEvents(selected);
-      if (page.events?.length) {
-        cockpitSoon();
-        refreshTeamActivity();
-        if (page.events.some((event) => event.kind === "member_assigned" || event.kind === "member_queued")) void loadRoster();
-        if (activeTab === "workflows" && page.events.some((event) => event.kind.startsWith("trigger_"))) loadTriggers();
-      }
-      if (configPublished) {
+      if (more || news.size === 0) continue;
+      const kinds = news;
+      news = new Set();
+      cockpitSoon();
+      refreshTeamActivity();
+      if (kinds.has("member_assigned") || kinds.has("member_queued")) void loadRoster();
+      if (activeTab === "workflows" && [...kinds].some((kind) => kind.startsWith("trigger_"))) loadTriggers();
+      if (kinds.has("config_published")) {
         void checkHomeConfig(true);
         if (activeTab === "team" && !$("team-drawer")?.open) void loadTeam();
         if (activeTab === "workflows" && !$("workflow-drawer")?.open) void loadWorkflows();
@@ -238,6 +244,7 @@ async function watchFeed() {
       connectionStatus(error);
       // A snapshot tells at once when the daemon is back; the feed answers only with news.
       refresh = true;
+      more = false;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }

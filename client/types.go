@@ -327,6 +327,7 @@ type EventsOptions struct {
 type EventsPage struct {
 	Events []Event `json:"events"`
 	Next   int64   `json:"next"`
+	More   bool    `json:"more,omitempty"` // later events already waited when the page was made
 }
 
 // HubStatus reports dispatch state and the active configuration revision.

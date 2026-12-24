@@ -134,17 +134,48 @@ func TestEventPageStopsAtResponseSizeAndPreservesCursor(t *testing.T) {
 		events[i].Seq = int64(i + 1)
 		events[i].Data = payload
 	}
-	first, err := feedPage(0, events)
-	if err != nil || len(first.Events) == 0 || len(first.Events) >= len(events) || first.Next != int64(len(first.Events)) {
+	first, err := feedPage(0, events, len(events))
+	if err != nil || len(first.Events) == 0 || len(first.Events) >= len(events) || first.Next != int64(len(first.Events)) || !first.More {
 		t.Fatalf("first page has %d rows, cursor %d, error %v", len(first.Events), first.Next, err)
 	}
 	raw, err := json.Marshal(first)
 	if err != nil || len(raw) > client.MaxResponseBytes {
 		t.Fatalf("first page encoded to %d bytes, error %v", len(raw), err)
 	}
-	second, err := feedPage(first.Next, events[first.Next:])
-	if err != nil || len(first.Events)+len(second.Events) != len(events) || second.Next != int64(len(events)) {
+	second, err := feedPage(first.Next, events[first.Next:], len(events))
+	if err != nil || len(first.Events)+len(second.Events) != len(events) || second.Next != int64(len(events)) || second.More {
 		t.Fatalf("second page has %d rows, cursor %d, error %v", len(second.Events), second.Next, err)
+	}
+}
+
+func TestEventsSayWhetherMoreWait(t *testing.T) {
+	db := openFeedStore(t)
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
+	expected := ""
+	for i := range 3 {
+		revision, err := db.Publish(t.Context(), expected, fmt.Appendf(nil, `{"n":%d}`, i), storage.DispatchLimits{MaxSlots: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected = revision.ID
+	}
+	read := func(query string) client.EventsPage {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, operatorRequest(http.MethodGet, "/events?"+query, nil))
+		return decodeFeedJSON[client.EventsPage](t, response)
+	}
+	all := read("")
+	if len(all.Events) < 3 || all.More {
+		t.Fatalf("whole feed has %d events, more %t", len(all.Events), all.More)
+	}
+	n := len(all.Events)
+	for limit, more := range map[int]bool{1: true, n - 1: true, n: false} {
+		if page := read(fmt.Sprintf("limit=%d", limit)); len(page.Events) != limit || page.More != more {
+			t.Errorf("limit %d of %d = %d events, more %t, want more %t", limit, n, len(page.Events), page.More, more)
+		}
+	}
+	if page := read(fmt.Sprintf("after=%d", all.Next)); len(page.Events) != 0 || page.More {
+		t.Errorf("page after the end = %+v", page)
 	}
 }
 

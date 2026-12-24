@@ -19,24 +19,28 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
 		return
 	}
-	events, err := s.hub.Events(r.Context(), after, opts.Limit, opts.Wait, opts.Task)
+	// One event beyond the page tells whether more wait.
+	events, err := s.hub.Events(r.Context(), after, opts.Limit+1, opts.Wait, opts.Task)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	page, err := feedPage(after, events)
+	page, err := feedPage(after, events, opts.Limit)
 	respond(w, page, err)
 }
 
 type eventPage struct {
 	Events []json.RawMessage `json:"events"`
 	Next   int64             `json:"next"`
+	More   bool              `json:"more,omitempty"`
 }
 
-func feedPage(after int64, events []storage.FeedEvent) (eventPage, error) {
-	page := eventPage{Events: make([]json.RawMessage, 0, len(events)), Next: after}
+// feedPage holds the first limit events, or fewer when they are too big for one
+// answer, and says whether some are left out.
+func feedPage(after int64, events []storage.FeedEvent, limit int) (eventPage, error) {
+	page := eventPage{Events: make([]json.RawMessage, 0, len(events)), Next: after, More: len(events) > limit}
 	remaining := client.MaxResponseBytes - 64 // Reserve space for the list and cursor.
-	for _, event := range events {
+	for _, event := range events[:min(limit, len(events))] {
 		value, err := json.Marshal(wireEvent(event.Event, event.TaskID))
 		if err != nil {
 			return eventPage{}, err
@@ -46,6 +50,7 @@ func feedPage(after int64, events []storage.FeedEvent) (eventPage, error) {
 			if len(page.Events) == 0 {
 				return eventPage{}, client.ErrResponseTooLarge
 			}
+			page.More = true
 			break
 		}
 		page.Events = append(page.Events, value)
