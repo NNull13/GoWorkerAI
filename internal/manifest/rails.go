@@ -301,7 +301,7 @@ func validBranch(v string) bool {
 	if !branchPattern.MatchString(v) || strings.Contains(v, "..") || strings.HasSuffix(v, ".") {
 		return false
 	}
-	for _, part := range strings.Split(v, "/") {
+	for part := range strings.SplitSeq(v, "/") {
 		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
 			return false
 		}

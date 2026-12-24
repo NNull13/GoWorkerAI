@@ -456,7 +456,7 @@ func verifiedSender(header mail.Header, verifier, sender string) bool {
 		if strings.ContainsAny(results, "()") {
 			return false
 		}
-		for _, result := range strings.Split(results, ";") {
+		for result := range strings.SplitSeq(results, ";") {
 			match := mailResult.FindStringSubmatch(strings.TrimSpace(result))
 			if len(match) != 3 || match[2] != "pass" {
 				continue

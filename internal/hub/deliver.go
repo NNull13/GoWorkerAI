@@ -599,8 +599,7 @@ func (h *Hub) finishLanded(ctx context.Context, d delivery) (bool, error) {
 // failDelivery records why a delivery failed and returns the failure.
 func (h *Hub) failDelivery(ctx context.Context, d delivery, cause error) error {
 	d.Commit, d.Reason = "", risk.Clip(cause.Error(), 500)
-	var conflict *workspaces.ConflictError
-	if errors.As(cause, &conflict) {
+	if conflict, ok := errors.AsType[*workspaces.ConflictError](cause); ok {
 		d.Reason, d.Conflicts = "the merge into "+d.Into+" has conflicts", conflict.Files
 	}
 	return &Error{Kind: DeliveryFailed, Err: errors.Join(cause, h.recordDelivery(ctx, d, tasks.DeliveryFailed))}

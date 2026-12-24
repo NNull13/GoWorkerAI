@@ -132,7 +132,7 @@ func (s *server) teamMember(cfg teamConfigView, name string, mcpServers []string
 		states = s.hub.ModelStates(p.Adapter, p.Models)
 	} else {
 		for _, model := range p.Models {
-			states = append(states, client.ModelQuota{Model: model, ProviderQuota: client.ProviderQuota{State: "available"}})
+			states = append(states, client.ModelQuota{Model: model, State: "available"})
 		}
 	}
 	grantedTools, grantedMCP := splitToolsAndMCP(p.Tools, mcpServers)

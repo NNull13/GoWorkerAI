@@ -88,12 +88,10 @@ func ExitStatus(err error) int {
 	if errors.Is(err, client.ErrRequestTooLarge) {
 		return 2
 	}
-	var transport *client.TransportError
-	if errors.As(err, &transport) {
+	if _, ok := errors.AsType[*client.TransportError](err); ok {
 		return 5
 	}
-	var api *client.APIError
-	if errors.As(err, &api) {
+	if api, ok := errors.AsType[*client.APIError](err); ok {
 		switch api.StatusCode {
 		case http.StatusBadRequest:
 			return 2

@@ -448,8 +448,7 @@ func runTo(ctx context.Context, stdout io.Writer, dir string, env []string, args
 // exitCode returns the exit status err reports, or -1 when git did not exit
 // on its own.
 func exitCode(err error) int {
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exit.ExitCode()
 	}
 	return -1

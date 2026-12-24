@@ -146,6 +146,6 @@ func (s *Server) answer(command string) string {
 
 // withTag fills in the tag of the last line. A mail can contain "%s" too.
 func withTag(reply, tag string) string {
-	i := strings.LastIndex(reply, "%s")
-	return reply[:i] + tag + reply[i+len("%s"):]
+	before, after, _ := strings.CutLast(reply, "%s")
+	return before + tag + after
 }

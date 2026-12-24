@@ -254,8 +254,8 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 	cmd.Dir, cmd.Env = s.Dir, append(Environ(s.EnvKeys...), s.Env...)
 	if len(s.PathPrepend) > 0 {
 		for i, entry := range cmd.Env {
-			if strings.HasPrefix(entry, "PATH=") {
-				cmd.Env[i] = "PATH=" + strings.Join(s.PathPrepend, string(os.PathListSeparator)) + string(os.PathListSeparator) + strings.TrimPrefix(entry, "PATH=")
+			if after, ok := strings.CutPrefix(entry, "PATH="); ok {
+				cmd.Env[i] = "PATH=" + strings.Join(s.PathPrepend, string(os.PathListSeparator)) + string(os.PathListSeparator) + after
 				break
 			}
 		}

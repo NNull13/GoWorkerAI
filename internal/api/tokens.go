@@ -76,7 +76,7 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request, headers []
 		return caller{}, false
 	}
 	if len(s.operatorToken) > 0 && subtle.ConstantTimeCompare([]byte(secret), s.operatorToken) == 1 {
-		return caller{Actor: tasks.Actor{Kind: tasks.ActorOperator}, scope: client.ScopeAll}, true
+		return caller{Kind: tasks.ActorOperator, scope: client.ScopeAll}, true
 	}
 	if _, agent := s.hub.AgentSession(secret); agent {
 		problem(w, http.StatusForbidden, "FORBIDDEN_AGENT", errors.New("agent credentials cannot access operator routes"))
@@ -91,7 +91,7 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request, headers []
 		respond(w, nil, err)
 		return caller{}, false
 	}
-	return caller{Actor: tasks.Actor{Kind: tasks.ActorToken, Name: token.Name}, scope: token.Scope, expires: &token.ExpiresAt}, true
+	return caller{Kind: tasks.ActorToken, Name: token.Name, scope: token.Scope, expires: &token.ExpiresAt}, true
 }
 
 // allow reports whether the caller has scope, and answers the request with the

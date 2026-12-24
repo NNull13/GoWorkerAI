@@ -143,7 +143,7 @@ func (s *session) Between(first, last uint32) ([]uint32, error) {
 		if !ok {
 			continue
 		}
-		for _, field := range strings.Fields(rest) {
+		for field := range strings.FieldsSeq(rest) {
 			if uid, err := strconv.ParseUint(field, 10, 32); err == nil && uid >= uint64(first) && uid <= uint64(last) {
 				uids = append(uids, uint32(uid))
 			}

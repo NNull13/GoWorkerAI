@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -70,11 +71,11 @@ func findingsField(fields map[string]any) string {
 // LatestReview returns the verdict and findings of the last typed handoff in
 // evidence that carries a verdict, as Review reads them.
 func LatestReview(evidence []StepEvidence) (verdict, findings string, ok bool) {
-	for i := len(evidence) - 1; i >= 0; i-- {
-		if !evidence[i].Handoff {
+	for _, e := range slices.Backward(evidence) {
+		if !e.Handoff {
 			continue
 		}
-		if verdict, findings, ok = Review(evidence[i].Output); ok {
+		if verdict, findings, ok = Review(e.Output); ok {
 			return verdict, findings, true
 		}
 	}

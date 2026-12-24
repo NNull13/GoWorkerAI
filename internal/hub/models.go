@@ -62,8 +62,7 @@ func quotaFor(windows map[quotaKey]quotaWindow, adapter, model string) quotaWind
 func (h *Hub) markModelQuota(adapter, model string, cause error) (quotaKey, quotaWindow) {
 	now := h.now()
 	window := quotaWindow{start: now, end: now.Add(defaultQuotaPause), reason: "retry_window"}
-	var quota *agents.QuotaError
-	if errors.As(cause, &quota) {
+	if quota, ok := errors.AsType[*agents.QuotaError](cause); ok {
 		if quota.ResumeAt.After(now) {
 			window.end, window.reason = quota.ResumeAt, "provider_limit"
 		}

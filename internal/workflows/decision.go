@@ -232,11 +232,11 @@ func (d Decision) Values(inputs json.RawMessage, evidence map[string]StepEvidenc
 // CutStepField splits STEP.FIELD at its last dot, since the ID of a step may
 // have dots. A handoff field with a dot in its name cannot be read.
 func CutStepField(field string) (step, name string, ok bool) {
-	i := strings.LastIndexByte(field, '.')
-	if i < 0 {
+	step, name, ok = strings.CutLast(field, ".")
+	if !ok {
 		return "", "", false
 	}
-	return field[:i], field[i+1:], true
+	return step, name, true
 }
 
 // Route says whether a task runs a step.

@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
@@ -40,8 +41,8 @@ func (s *Store) ReportTree(ctx context.Context, id string, kinds ...tasks.EventK
 			return nil, err
 		}
 		// Push in reverse so the oldest child is read first.
-		for i := len(children) - 1; i >= 0; i-- {
-			child, err := parseID(taskPrefix, children[i])
+		for _, c := range slices.Backward(children) {
+			child, err := parseID(taskPrefix, c)
 			if err != nil {
 				return nil, err
 			}

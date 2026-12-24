@@ -261,7 +261,7 @@ func truncatedMark(truncated bool) string {
 // touchList joins the one-path-per-line touches field into one cell.
 func touchList(touches string) string {
 	var paths []string
-	for _, line := range strings.Split(touches, "\n") {
+	for line := range strings.SplitSeq(touches, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			paths = append(paths, line)
 		}
@@ -288,7 +288,7 @@ func lines(text string) string {
 // multi-line values stay visible and complete.
 func block(b *strings.Builder, indent, text string) {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
 		b.WriteString(indent)
 		writeSafe(b, line, false)
 		b.WriteString("\n")

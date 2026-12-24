@@ -328,8 +328,7 @@ func InitCommand(ctx context.Context, args []string) error {
 		return usage(path + " already exists; use --force to overwrite it")
 	}
 	if err != nil {
-		var refused refusedError
-		if errors.As(err, &refused) {
+		if _, ok := errors.AsType[refusedError](err); ok {
 			return usage(err.Error())
 		}
 		return fmt.Errorf("write manifest: %w", err)

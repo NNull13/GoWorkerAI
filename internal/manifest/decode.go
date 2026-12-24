@@ -334,8 +334,7 @@ func checkShape(v any, t reflect.Type, path string, errs *Errors) {
 // jsonFields maps the JSON names of t's fields to their types.
 func jsonFields(t reflect.Type) map[string]reflect.Type {
 	fields := make(map[string]reflect.Type, t.NumField())
-	for i := range t.NumField() {
-		f := t.Field(i)
+	for f := range t.Fields() {
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if name != "" && name != "-" {
 			fields[name] = f.Type

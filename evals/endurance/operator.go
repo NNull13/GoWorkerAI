@@ -260,8 +260,7 @@ func (o *operator) settle(ctx context.Context, j *job) error {
 		}
 	}
 	_, err = o.client.DeliverTask(ctx, j.task, client.DeliverTaskRequest{})
-	var refused *client.APIError
-	if errors.As(err, &refused) {
+	if refused, ok := errors.AsType[*client.APIError](err); ok {
 		o.report.find("delivering %s (%s) by hand was refused: %s", j.task, j.id, refused.Message)
 		j.done = true
 		return nil

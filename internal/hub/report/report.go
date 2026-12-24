@@ -3,6 +3,7 @@ package report
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -71,7 +72,7 @@ func Build(tree []storage.TaskAudit) client.TaskReport {
 		kept[i] = depth[i] <= maxNesting
 	}
 	fitToBudget(nodes, kept, parents)
-	for i := len(tree) - 1; i >= 0; i-- {
+	for i := range slices.Backward(tree) {
 		for _, c := range children[i] {
 			if kept[c] && depth[i] < maxNesting {
 				nodes[i].Children = append(nodes[i].Children, *nodes[c])

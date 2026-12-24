@@ -273,12 +273,12 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 		return // The unknown role is reported at the role field.
 	}
 	found := false
-	for i := len(earlier) - 1; i >= 0; i-- {
+	for _, e := range slices.Backward(earlier) {
 		// Paths can bring several editors here, up to one that always runs.
-		if earlier[i].Type != StepAgent || !order.can(earlier[i].ID, s.ID) {
+		if e.Type != StepAgent || !order.can(e.ID, s.ID) {
 			continue
 		}
-		editors := c.stepCandidates(earlier[i])
+		editors := c.stepCandidates(e)
 		if !slices.ContainsFunc(editors, func(editor stepCandidate) bool {
 			return workflows.CanEdit(c.Profiles[editor.profile].Access)
 		}) {
@@ -298,7 +298,7 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 				errs.add(CodeInvalidValue, path, "no cross-provider reviewer for member %q", editor.member)
 			}
 		}
-		if order.sure(earlier[i].ID, s.ID) {
+		if order.sure(e.ID, s.ID) {
 			return
 		}
 		found = true

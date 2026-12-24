@@ -31,8 +31,7 @@ func (s *stepRun) runCheck(ctx context.Context) (workflows.StepEvidence, error) 
 	data, err := s.command(ctx, s.project.Check, s.step.ID)
 	if lint := s.project.Lint; err == nil && len(lint.Argv) > 0 {
 		_, err = s.command(ctx, lint, s.step.ID+".lint")
-		var failed *checkError
-		if errors.As(err, &failed) {
+		if failed, ok := errors.AsType[*checkError](err); ok {
 			failed.lint = true
 		} else if err != nil {
 			err = fmt.Errorf("lint: %w", err)

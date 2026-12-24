@@ -45,7 +45,7 @@ func proofOf(header http.Header) proof {
 	if signed := header.Get("webhook-signature"); signed != "" {
 		p := proof{kind: proofStandard, id: header.Get("webhook-id"), time: header.Get("webhook-timestamp")}
 		// A sender may sign with several keys and in several ways.
-		for _, signature := range strings.Fields(signed) {
+		for signature := range strings.FieldsSeq(signed) {
 			if value, ok := strings.CutPrefix(signature, "v1,"); ok {
 				p.signatures = append(p.signatures, value)
 			}

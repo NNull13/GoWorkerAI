@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
@@ -29,8 +30,8 @@ func installSkills(step agents.Step) (func() error, error) {
 		for _, path := range created {
 			result = errors.Join(result, os.RemoveAll(path))
 		}
-		for i := len(createdDirs) - 1; i >= 0; i-- {
-			if e := os.Remove(createdDirs[i]); e != nil && !errors.Is(e, os.ErrNotExist) && !errors.Is(e, syscall.ENOTEMPTY) {
+		for _, createdDir := range slices.Backward(createdDirs) {
+			if e := os.Remove(createdDir); e != nil && !errors.Is(e, os.ErrNotExist) && !errors.Is(e, syscall.ENOTEMPTY) {
 				result = errors.Join(result, e)
 			}
 		}

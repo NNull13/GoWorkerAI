@@ -397,8 +397,7 @@ func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 }
 
 func respond(w http.ResponseWriter, value any, err error) {
-	var failure *hub.Error
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*hub.Error](err); ok {
 		if status, code := useCaseProblem(failure.Kind); code != "" {
 			problem(w, status, code, err)
 			return
