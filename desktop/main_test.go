@@ -492,22 +492,12 @@ assert.equal(yamlDoc, [
   '',
 ].join("\n"));
 
-// moveStep & nextStepId
-const origSteps = [{ id: "s1", type: "agent" }, { id: "s2", type: "check" }, { id: "s3", type: "approval" }];
-const origStepsSnap = JSON.stringify(origSteps);
-assert.deepEqual(logic.moveStep(origSteps, 0, -1).map((s) => s.id), ["s1", "s2", "s3"]);
-assert.deepEqual(logic.moveStep(origSteps, 2, 1).map((s) => s.id), ["s1", "s2", "s3"]);
-const movedDown = logic.moveStep(origSteps, 0, 1);
-assert.deepEqual(movedDown.map((s) => s.id), ["s2", "s1", "s3"]);
-movedDown[0].id = "mutated";
-assert.equal(JSON.stringify(origSteps), origStepsSnap, "moveStep must not mutate input");
-assert.deepEqual(logic.moveStep(origSteps, 2, -1).map((s) => s.id), ["s1", "s3", "s2"]);
-assert.deepEqual(logic.moveStep(null, 0, 1), []);
-
+// nextStepId
 assert.equal(logic.nextStepId("agent", []), "agent");
 assert.equal(logic.nextStepId("agent", [{ id: "agent" }]), "agent-2");
 assert.equal(logic.nextStepId("check", [{ id: "check" }, { id: "check-2" }]), "check-3");
 assert.equal(logic.nextStepId("approval", [{ id: "review" }]), "review-2");
+assert.equal(logic.nextStepId("decision", ["agent"]), "decision");
 
 // workflowTemplate
 const tplFix = logic.workflowTemplate("fix-issue", baseConfig);
@@ -747,6 +737,15 @@ assert.deepEqual(logic.workflowFieldForPath("workflows.fix.steps[2].max_revision
   section: "step", stepIndex: 2, field: "max_revisions", advanced: true,
 });
 assert.equal(logic.workflowFieldForPath("profiles.dev.adapter", "fix"), null);
+for (const [path, want] of [
+  ["steps[1].paths[0].rules[2].value", { stepIndex: 1, field: "path", pathIndex: 0, advanced: false }],
+  ["steps[1].else.label", { stepIndex: 1, field: "path", pathIndex: "else", advanced: false }],
+  ["steps[1].unknown", { stepIndex: 1, field: "card", advanced: false }],
+  ["steps[1].paths[2].steps[0].prompt", { stepIndex: 1, field: "prompt", advanced: false, inside: [[2, 0]] }],
+  ["steps[1].else.steps[3]", { stepIndex: 1, field: "card", advanced: false, inside: [["else", 3]] }],
+  ["steps[1].else.steps[3].paths[1].steps[4].from[0]", { stepIndex: 1, field: "from", advanced: true, inside: [["else", 3], [1, 4]] }],
+  ["steps[1].paths[0].steps[2].paths[1].name", { stepIndex: 1, field: "path", pathIndex: 1, advanced: false, inside: [[0, 2]] }],
+]) assert.deepEqual(logic.workflowFieldForPath("workflows.fix." + path, "fix"), { section: "step", ...want }, path);
 
 // First run: providers, proposed team, check command and starter manifest.
 const report = (rows) => ({providers: Object.entries(rows).map(([id, auth]) => ({id, installed: auth !== null, auth: auth ?? "unknown", login_command: id + " login"}))});

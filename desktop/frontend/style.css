@@ -845,6 +845,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .mini-step-glyph { font-size: 12px; line-height: 1; }
 .mini-step-agent { color: var(--green); background: #142823; border-color: #325a4e; }
 .mini-step-check { color: var(--blue); background: #172333; border-color: #384e6d; }
+.mini-step-decision { color: #c3b1ee; background: #201b2e; border-color: #4a4066; }
 .mini-step-approval { color: var(--amber); background: #2a2217; border-color: #5c4b32; }
 .mini-step-arrow { color: var(--muted); font-size: 12px; }
 .workflow-starts { margin-top: 2px; }
@@ -1036,6 +1037,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .step-kind-agent { border-left-color: #3f7c69; }
 .step-kind-check { border-left-color: #48658f; }
 .step-kind-approval { border-left-color: #7d663e; }
+.step-kind-decision { border-left-color: #6d5a94; }
 .step-card-header {
   display: flex;
   align-items: center;
@@ -1064,7 +1066,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   color: var(--muted);
   font-size: 12px;
 }
-.step-card-controls { display: flex; align-items: center; gap: 6px; }
+.step-card-controls { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .step-move-btn { padding: 4px 8px; min-width: 30px; }
 .step-card-body { display: grid; gap: 11px; }
 .step-check-note { color: var(--muted); font-size: 12.5px; }
@@ -1075,7 +1077,40 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   padding-top: 2px;
 }
 .add-step-btn { border-style: dashed; border-color: #38495c; }
+.path-add-step > .add-step-bar { padding-top: 8px; }
 .add-step-btn:hover { border-style: solid; border-color: #4b7d6c; color: var(--green); }
+
+/* Decisions of the flow editor: paths one under the other, each with its rules, steps and end. */
+.decision-paths { display: grid; gap: 12px; }
+.decision-path { padding-left: 12px; border-left: 2px solid #4a4066; }
+.decision-path.is-finish { border-left-style: dashed; }
+.decision-path-head, .path-rule-line { display: flex; align-items: center; gap: 8px; }
+.path-toggle { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 640; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.decision-path-body { display: grid; gap: 11px; padding: 6px 0 4px; }
+.steps-builder-list:empty { display: none; }
+.path-rules { display: grid; gap: 8px; }
+.path-rule { display: grid; gap: 4px; }
+.path-rule-line > select { flex: 1 1 0; }
+.path-rule-value { flex: 1 1 0; min-width: 0; }
+.path-rule-line :is(select, input) { width: 100%; min-width: 0; height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--inset); color: inherit; font: inherit; }
+.path-rule-line :is(select, input):focus-visible, .path-toggle:focus-visible, .card-menu > summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.path-rule-line :is(select, input)[aria-invalid="true"] { border-color: var(--red); }
+.path-rule-note { color: var(--muted); font-size: 12px; }
+.flow-ask { padding: 12px; border: 1px solid #304052; border-radius: 8px; }
+.decision-unknown, .decision-path-body > .form-field:has(> select) { max-width: 320px; }
+.review-warning { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border: 1px solid #635337; border-radius: 8px; background: #31291b; color: var(--amber); font-size: 12.5px; }
+.card-menu { position: relative; }
+.card-menu > summary { list-style: none; }
+.card-menu > summary::-webkit-details-marker { display: none; }
+.card-menu-items { position: absolute; right: 0; z-index: 5; display: grid; min-width: 190px; margin-top: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 14px rgba(0, 0, 0, .35); }
+.card-menu-item { min-height: 32px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.card-menu-item:is(:hover, :focus-visible) { background: var(--hover); }
+@media (max-width: 480px) {
+  .workflow-drawer .step-builder-card { padding-inline: 8px; }
+  .decision-path { padding-left: 8px; }
+  .path-rule-line { flex-wrap: wrap; }
+  .path-rule-line > :is(select, .path-rule-value) { flex-basis: 100%; }
+}
 
 /* First-run onboarding card. Until it is done there is nothing else to show. */
 .onboarding-card:not([hidden]) ~ .view-tabs,

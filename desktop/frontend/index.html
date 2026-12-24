@@ -21,6 +21,7 @@
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/decisions.js"></script>
+    <script defer src="./app/views/decision_editor.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
     <script defer src="./app/views/trigger_form.js"></script>
@@ -631,11 +632,13 @@
                   </div>
                   <p id="workflow-steps-empty" class="chip-empty" data-i18n="workflows.steps.empty" hidden>Add at least one step below.</p>
                   <div id="workflow-steps-list" class="steps-builder-list"></div>
+                  <p id="flow-announcement" class="sr-only" aria-live="polite"></p>
                   <p id="error-workflow-steps" class="field-error" role="alert" hidden></p>
                   <div id="workflow-add-step-bar" class="add-step-bar">
                     <button type="button" id="workflow-add-step-agent" class="action-button add-step-btn" data-i18n="workflows.steps.add_agent">+ Agent</button>
                     <button type="button" id="workflow-add-step-check" class="action-button add-step-btn" data-i18n="workflows.steps.add_check">+ Check</button>
                     <button type="button" id="workflow-add-step-approval" class="action-button add-step-btn" data-i18n="workflows.steps.add_approval">+ Your review</button>
+                    <button type="button" id="workflow-add-step-decision" class="action-button add-step-btn" data-i18n="workflows.steps.add_decision">+ Decision</button>
                   </div>
                 </section>
               </div>
@@ -647,6 +650,12 @@
                 </div>
               </div>
             </form>
+          </dialog>
+
+          <dialog id="flow-dialog" class="usage-dialog" aria-labelledby="flow-dialog-title">
+            <div class="dialog-heading"><h2 id="flow-dialog-title"></h2></div>
+            <div id="flow-dialog-body" class="usage-body"></div>
+            <div id="flow-dialog-actions" class="mission-confirm-actions"></div>
           </dialog>
 
           <dialog id="workflow-yaml-dialog" class="yaml-dialog" aria-labelledby="workflow-yaml-title">

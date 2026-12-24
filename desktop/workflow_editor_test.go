@@ -23,7 +23,7 @@ const node = (tag, className, text) => ({
   setAttribute() {},
 });
 const logic = require(process.argv[1]);
-const [logicPath, viewPath, root, workflowName, setup, edit] = process.argv.slice(1);
+const [logicPath, views, root, workflowName, setup, edit] = process.argv.slice(1);
 const config = logic.starterManifest({
   root, name: "app", check: logic.checkArgv("go test ./...", null),
   implementer: "codex", reviewer: "claude", coordinator: "claude",
@@ -32,25 +32,25 @@ new Function("config", setup)(config);
 const refused = [];
 const shown = {
   set textContent(message) { refused.push(message); },
-  setAttribute() {}, focus() {}, scrollIntoView() {}, classList: { add() {}, remove() {} },
+  setAttribute() {}, focus() {}, scrollIntoView() {}, classList: { add() {}, remove() {} }, querySelector: () => shown,
 };
-const fake = {
-  ...shown, querySelectorAll: () => [fake], querySelector: () => shown, append() {},
-};
+const fake = Object.assign(Object.create(shown), { querySelectorAll: () => [fake], append() {} });
 const view = vm.createContext({
   GoWorkerLogic: logic, currentConfig: config,
   t: (key) => key,
+  inputLabelText: (name) => name,
   tn: (key, params) => key + "|" + params.role + "|" + params.count,
   element: node,
   $: () => fake,
 });
-vm.runInContext(fs.readFileSync(viewPath, "utf8"), view);
+for (const name of ["decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
-new Function("state", edit)(state);
+view.workflowEditorState = state;
+Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {} });
+new Function("state", "view", edit)(state, view);
 state.projects = ["app"];
-view.state = state;
 view.refused = refused;
-view.published = vm.runInContext("workflowEditorState = state; validateWorkflowFormBeforePublish()", view);
+view.published = vm.runInContext("validateWorkflowFormBeforePublish()", view);
 const edited = logic.applyWorkflowEdit(config, view.editorStateToEditPayload(state));
 process.stdout.write(JSON.stringify({
   before: config.workflows[workflowName],
@@ -85,11 +85,11 @@ func runEditor(t *testing.T, workflow, setup, edit string) editorResult {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, err := filepath.Abs("frontend/app/views/workflows.js")
+	views, err := filepath.Abs("frontend/app/views")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.CommandContext(t.Context(), node, "-e", editorScript, logic, view, t.TempDir(), workflow, setup, edit).Output()
+	out, err := exec.CommandContext(t.Context(), node, "-e", editorScript, logic, views, t.TempDir(), workflow, setup, edit).Output()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
 		t.Fatalf("node: %v: %s", err, exitErr.Stderr)

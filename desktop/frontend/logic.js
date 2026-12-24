@@ -112,6 +112,7 @@
   // The words of a decision that the daemon fixes: its last path, and the field of the changed files.
   const elsePath = "else";
   const filesField = "files";
+  const inputField = "input.";
 
   // ruleField splits what a rule looks at into the step that answers it and the name of the answer.
   // A value of the task has no step.
@@ -1141,13 +1142,7 @@
   }
 
   function nextStepId(kind, existingSteps = []) {
-    const base = kind === "agent"
-      ? "agent"
-      : kind === "check"
-        ? "check"
-        : kind === "approval"
-          ? "review"
-          : "step";
+    const base = { agent: "agent", check: "check", approval: "review", decision: "decision" }[kind] ?? "step";
     const used = new Set();
     if (existingSteps instanceof Set) {
       for (const item of existingSteps) used.add(String(item));
@@ -1157,22 +1152,113 @@
         if (id) used.add(String(id));
       }
     }
+    return freeId(base, used);
+  }
+
+  function freeId(base, used) {
     if (!used.has(base)) return base;
     let n = 2;
     while (used.has(`${base}-${n}`)) n++;
     return `${base}-${n}`;
   }
 
-  function moveStep(steps, index, delta) {
-    if (!Array.isArray(steps)) return [];
-    const copy = deepClone(steps);
-    if (!Number.isInteger(index) || !Number.isInteger(delta) || delta === 0) return copy;
-    if (index < 0 || index >= copy.length) return copy;
-    const target = index + delta;
-    if (target < 0 || target >= copy.length) return copy;
-    const [moved] = copy.splice(index, 1);
-    copy.splice(target, 0, moved);
-    return copy;
+  // idFromText turns the name that a person gives to something into an ID, "" when the text has no
+  // letter or digit that an ID can hold. It leaves room for the number of freeId.
+  function idFromText(text) {
+    return String(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
+  }
+
+  // ---- Decisions in the flow editor ----------------------------------------------
+  // A decision step of the editor holds its paths in order, the else path last, and each path its
+  // steps and whether it finishes the task.
+
+  // placedSteps lists the steps in the order of the daemon, where the steps of a path follow their
+  // decision. branches are the paths around a step, the outermost first.
+  function placedSteps(steps, branches = []) {
+    return (steps ?? []).flatMap((step) => [
+      { step, branches },
+      ...(step.paths ?? []).flatMap((path) => placedSteps(path.steps, [...branches, { step, path }])),
+    ]);
+  }
+
+  // passes reports whether some task that takes the path goes on below its decision.
+  function passes(path) {
+    return !path.finish && path.steps.every((step) => !step.paths || step.paths.some(passes));
+  }
+
+  // leaves reports whether accepts agrees with each branch that earlier leaves on the way to later.
+  // A step in another path of the same decision never runs after it.
+  function leaves(earlier, later, accepts) {
+    return earlier.branches.every(({ step, path }, depth) => {
+      const at = later.branches[depth];
+      return at?.path === path || (at?.step !== step && accepts(step, path));
+    });
+  }
+
+  // alwaysBefore reports whether every task that runs later has run earlier, which placedSteps lists
+  // before it.
+  function alwaysBefore(earlier, later) {
+    return leaves(earlier, later, (decision, path) => decision.paths.every((other) => other === path || !passes(other)));
+  }
+
+  // canBefore reports whether some task runs earlier and then later.
+  function canBefore(earlier, later) {
+    return leaves(earlier, later, (_, path) => passes(path));
+  }
+
+  // missingReviews finds where a task can end with changes that nobody reviewed. path is the one that
+  // makes them, null for the steps outside every decision, and steps is the list that ends the task.
+  function missingReviews(steps, edits) {
+    const missing = [];
+    const walk = (list, path, before) => {
+      let pending = before;
+      for (const step of list) {
+        if (step.type === "approval") {
+          pending = new Set();
+        } else if (step.paths) {
+          const after = new Set();
+          for (const inner of step.paths) {
+            const left = walk(inner.steps, inner, pending);
+            if (inner.finish) report(left, inner.steps);
+            else for (const source of left) after.add(source);
+          }
+          pending = after;
+        } else if (edits(step)) {
+          pending = new Set([...pending, path]);
+        }
+      }
+      return pending;
+    };
+    const report = (sources, end) => {
+      for (const path of sources) missing.push({ path, steps: end });
+    };
+    report(walk(steps, null, new Set()), steps);
+    return missing;
+  }
+
+  // Comparisons that fit what a field holds, the usual one first.
+  const textTests = ["contains", "not_contains", "equals", "not_equals", "starts_with", "not_starts_with", "ends_with", "not_ends_with"];
+  const ruleTests = {
+    text: textTests, choice: ["equals"], "yes-no": ["equals"],
+    number: ["greater_than", "less_than", "equals"], decimal: ["greater_than", "less_than", "equals"],
+  };
+  // How many decisions can hold each other, how many paths one can have besides the last, and how
+  // many rules a path can have.
+  const maxDecisionDepth = 2;
+  const maxPaths = 10;
+  const maxPathRules = 10;
+
+  // pathNames gives each path of the editor its name in the configuration. A path that has one keeps
+  // it, because tasks that run and other settings know it by that name.
+  function pathNames(paths) {
+    const used = new Set([elsePath, "wait", ...paths.map((path) => path.name).filter(Boolean)]);
+    return paths.map((path, index) => {
+      if (path.name) return path.name;
+      const name = freeId(idFromText(path.title) || `path-${index + 1}`, used);
+      used.add(name);
+      return name;
+    });
   }
 
   function catalogFirstProject(catalog) {
@@ -1528,27 +1614,44 @@
   }
 
   const stepKnownKeys = new Set([
-    "id", "type", "profile", "role", "member", "prompt", "from", "of",
+    "id", "originalId", "type", "profile", "role", "member", "prompt", "from", "of", "paths", "else", "unknown",
     "output", "max_fix_attempts", "maxFixAttempts",
     "max_revisions", "maxRevisions", "fresh_session", "freshSession",
   ]);
 
+  // manifestSteps lists the steps of a workflow in the configuration with those inside its decisions.
+  function manifestSteps(steps) {
+    return (Array.isArray(steps) ? steps : []).flatMap((step) => [
+      step, ...[...(step?.paths ?? []), step?.else].flatMap((path) => manifestSteps(path?.steps)),
+    ]);
+  }
+
   function normalizeWorkflowSteps(rawSteps, prevSteps, teamMap) {
     if (!Array.isArray(rawSteps)) return [];
     const prevById = new Map();
-    for (const ps of Array.isArray(prevSteps) ? prevSteps : []) {
+    for (const ps of manifestSteps(prevSteps)) {
       if (ps && typeof ps.id === "string" && ps.id) {
         prevById.set(ps.id, ps);
       }
     }
     const usedIds = new Set();
-    for (const item of rawSteps) {
+    for (const item of manifestSteps(rawSteps)) {
       if (item && typeof item.id === "string" && item.id.trim()) {
         usedIds.add(item.id.trim());
       }
     }
 
-    return rawSteps.map((raw) => {
+    // normalizePath writes a path without the words that say the default.
+    const normalizePath = ({ name, label, match, rules, steps, then }) => ({
+      ...(name && { name }),
+      ...(label && { label }),
+      ...(match === "any" && { match }),
+      ...(rules && { rules: rules.map(({ field, is, value }) => ({ field, is, value })) }),
+      ...(steps?.length > 0 && { steps: steps.map(normalizeStep) }),
+      ...(then === "finish" && { then }),
+    });
+
+    const normalizeStep = (raw) => {
       const item = raw && typeof raw === "object" ? raw : {};
       const type = typeof item.type === "string" && item.type.trim() ? item.type.trim() : "agent";
       let id = typeof item.id === "string" ? item.id.trim() : "";
@@ -1556,7 +1659,8 @@
         id = nextStepId(type, usedIds);
         usedIds.add(id);
       }
-      const prev = prevById.get(id);
+      // originalId is the step that this one was, or was copied from: "" for a new one.
+      const prev = prevById.get(item.originalId ?? id);
       const extra = {};
       if (prev && typeof prev === "object") {
         for (const [k, v] of Object.entries(prev)) {
@@ -1641,13 +1745,20 @@
         if (parsedRev !== undefined) {
           step.max_revisions = parsedRev;
         }
+      } else if (type === "decision") {
+        const { paths = [], else: last, unknown } = item.paths ? item : prev ?? {};
+        if (unknown && unknown !== "wait") step.unknown = unknown;
+        step.paths = paths.map(normalizePath);
+        const otherwise = normalizePath(last ?? {});
+        if (Object.keys(otherwise).length > 0) step.else = otherwise;
       }
 
       for (const [k, v] of Object.entries(extra)) {
         step[k] = v;
       }
       return step;
-    });
+    };
+    return rawSteps.map(normalizeStep);
   }
 
   function applyWorkflowEdit(config, edit) {
@@ -1743,10 +1854,20 @@
     if (rest === "steps") {
       return { section: "steps" };
     }
-    const stepMatch = /^steps\[(\d+)](?:\.(.*))?$/.exec(rest);
+    const stepMatch = /^steps\[(\d+)]((?:\.(?:paths\[\d+]|else)\.steps\[\d+])*)(?:\.(.*))?$/.exec(rest);
     if (stepMatch) {
       const stepIndex = Number(stepMatch[1]);
-      const sub = stepMatch[2] || "";
+      const sub = stepMatch[3] || "";
+      // A step inside decisions comes after the path and the position that hold it at each level.
+      const inside = [...stepMatch[2].matchAll(/\.(?:paths\[(\d+)]|else)\.steps\[(\d+)]/g)]
+        .map(([, path, step]) => [path === undefined ? elsePath : Number(path), Number(step)]);
+      if (inside.length > 0) {
+        return { ...workflowFieldForPath(`${prefix}.steps[${stepIndex}]${sub && `.${sub}`}`, workflowName), inside };
+      }
+      const pathMatch = /^(?:paths\[(\d+)]|else)/.exec(sub);
+      if (pathMatch) {
+        return { section: "step", stepIndex, field: "path", pathIndex: pathMatch[1] === undefined ? elsePath : Number(pathMatch[1]), advanced: false };
+      }
       if (!sub || sub === "id" || sub === "type") {
         return { section: "step", stepIndex, field: "card", advanced: false };
       }
@@ -3111,6 +3232,7 @@
     stepPosition,
     elsePath,
     filesField,
+    inputField,
     ruleField,
     stepRoute,
     takenPaths,
@@ -3171,7 +3293,18 @@
     applyMemberEdit,
     toYAML,
     nextStepId,
-    moveStep,
+    freeId,
+    idFromText,
+    placedSteps,
+    alwaysBefore,
+    canBefore,
+    missingReviews,
+    ruleTests,
+    maxDecisionDepth,
+    maxPaths,
+    maxPathRules,
+    pathNames,
+    manifestSteps,
     workflowTemplate,
     inputKindFromSchema,
     applyWorkflowEdit,
