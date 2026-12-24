@@ -53,6 +53,22 @@ func (c *Client) FireTrigger(ctx context.Context, id string, req FireTriggerRequ
 	return call[Task](ctx, c, http.MethodPost, path+"/fire", req, MaxSubmitTaskBytes)
 }
 
+// StartTriggerRequest chooses what a trigger starts with: an item that
+// TryTrigger lists. A schedule takes none.
+type StartTriggerRequest struct {
+	Item string `json:"item,omitempty"`
+}
+
+// StartTrigger starts a task of a trigger now. An item starts one task: when it
+// had one already, that task comes back with Deduplicated.
+func (c *Client) StartTrigger(ctx context.Context, id string, req StartTriggerRequest) (Task, error) {
+	path, err := resourcePath("triggers", id)
+	if err != nil {
+		return Task{}, err
+	}
+	return call[Task](ctx, c, http.MethodPost, path+"/start", req, MaxStartTriggerBytes)
+}
+
 // TryTriggerRequest asks what a trigger would do. Without Trigger, the
 // published trigger with the ID is tried.
 type TryTriggerRequest struct {
@@ -82,6 +98,8 @@ type TriggerTrialItem struct {
 	Reason string          `json:"reason,omitempty"`
 	Detail string          `json:"detail,omitempty"`
 	Inputs json.RawMessage `json:"inputs,omitempty"`
+	// TaskID is the task that the published trigger already started with it.
+	TaskID string `json:"task_id,omitempty"`
 }
 
 // TryTrigger shows what a trigger would do, without starting anything.

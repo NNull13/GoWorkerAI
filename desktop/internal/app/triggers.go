@@ -63,6 +63,16 @@ func (b *ClientBackend) TryTrigger(ctx context.Context, req client.TryTriggerReq
 	return trial, b.mapError(err)
 }
 
+// StartTrigger starts a task of a trigger now, with the item that the person
+// chose or, for a schedule, at this minute.
+func (b *ClientBackend) StartTrigger(ctx context.Context, id string, req client.StartTriggerRequest) (task, error) {
+	t, err := b.api.StartTrigger(ctx, id, req)
+	if err != nil {
+		return task{}, b.mapError(err)
+	}
+	return viewTask(t), nil
+}
+
 // SetTriggerPassword signs in to the mailbox of a mail trigger and keeps the
 // password when the server accepts it.
 func (b *ClientBackend) SetTriggerPassword(ctx context.Context, id, password string) error {

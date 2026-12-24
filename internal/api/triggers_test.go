@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
@@ -104,6 +105,39 @@ func TestTryTriggerRoute(t *testing.T) {
 		handler.ServeHTTP(w, operatorRequest(http.MethodPost, "/triggers/try", strings.NewReader(tt.body)))
 		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
 			t.Errorf("%s = %d %s, want %d %s", tt.name, w.Code, w.Body, tt.status, tt.want)
+		}
+	}
+}
+
+func TestStartTriggerRoute(t *testing.T) {
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	h := hub.New(hub.Deps{Store: db, Specs: manifest.Adapters{{Name: "fake"}}, Now: func() time.Time { return now }})
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"reviewer":{"adapter":"fake"}},
+		"workflows":{"review":{"projects":["repo"],"steps":[{"id":"review","type":"agent","profile":"reviewer"}]}},
+		"triggers":{"daily":{"source":"schedule","project":"repo","cron":"0 9 * * *","target":{"workflow":"review"}}}}`
+	if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(h, db, testOperatorToken)
+	for _, tt := range []struct {
+		path, body string
+		status     int
+		want       string
+	}{
+		{"daily", `{}`, http.StatusOK, `"id":"t_0001"`},
+		{"daily", `{}`, http.StatusOK, `"deduplicated":true`},
+		{"daily", `{"item":"x"}`, http.StatusBadRequest, "INPUT_INVALID"},
+		{"nope", `{}`, http.StatusNotFound, "NOT_FOUND"},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, operatorRequest(http.MethodPost, "/triggers/"+tt.path+"/start", strings.NewReader(tt.body)))
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("%s %s = %d %s, want %d %s", tt.path, tt.body, w.Code, w.Body, tt.status, tt.want)
 		}
 	}
 }

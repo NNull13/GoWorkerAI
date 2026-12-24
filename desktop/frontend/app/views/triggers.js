@@ -92,7 +92,7 @@ async function showTrigger(workflow, id) {
   if (add && currentConfig?.triggers?.[id]) openTriggerDialog(workflow, id, add);
 }
 
-async function triggerAction(trigger, action, button) {
+async function triggerAction(trigger, action, button, body) {
   const key = `${trigger.id}/${action}`;
   if (triggerActionsPending.has(key)) return;
   triggerActionsPending.add(key);
@@ -101,10 +101,13 @@ async function triggerAction(trigger, action, button) {
     pause: t("triggers.paused_feedback", { id: trigger.id }),
     resume: t("triggers.resumed_feedback", { id: trigger.id }),
     fire: t("triggers.fired_feedback", { id: trigger.id }),
+    start: t("triggers.fired_feedback", { id: trigger.id }),
   };
   try {
-    const result = await request(`./triggers/${encodeURIComponent(trigger.id)}/${action}`, post());
-    setWorkflowsFeedback(action === "fire" && result?.id ? t("triggers.fired_task", { id: trigger.id, task: result.id }) : messages[action]);
+    const result = await request(`./triggers/${encodeURIComponent(trigger.id)}/${action}`, post(body && JSON.stringify(body)));
+    const started = result?.deduplicated ? "triggers.started_before" : "triggers.fired_task";
+    setWorkflowsFeedback(result?.id ? t(started, { id: trigger.id, task: result.id }) : messages[action]);
+    return result;
   } catch (error) {
     setWorkflowsFeedback(errorText(error), "red");
   } finally {
@@ -180,17 +183,23 @@ function workflowTriggersNode(workflow) {
     history.onclick = () => {
       if (opened) openTriggerHistories.delete(trigger.id);
       else openTriggerHistories.add(trigger.id);
+      triggerItems.delete(trigger.id);
       renderWorkflowTriggers();
     };
-    actions.append(history, toggle);
-    if (trigger.source === "fire") {
-      const fire = element("button", "action-button", t("triggers.fire"));
-      fire.type = "button";
-      fire.disabled = trigger.paused;
-      fire.setAttribute("aria-label", t("triggers.fire_named", { text }));
-      fire.onclick = () => triggerAction(trigger, "fire", fire);
-      actions.append(fire);
-    } else if (config) {
+    // A schedule or a request starts at once; any other source, with an item that the person chooses.
+    const chooses = trigger.source !== "schedule" && trigger.source !== "fire";
+    const run = element("button", "action-button", t(chooses ? "triggers.start_with" : "triggers.fire"));
+    run.type = "button";
+    run.disabled = trigger.paused;
+    run.setAttribute("aria-label", t(chooses ? "triggers.start_with_named" : "triggers.fire_named", { text }));
+    if (chooses) run.setAttribute("aria-expanded", String(triggerItems.has(trigger.id)));
+    run.onclick = () => {
+      if (chooses) toggleTriggerItems(trigger);
+      else if (trigger.source === "fire") void triggerAction(trigger, "fire", run);
+      else void triggerAction(trigger, "start", run, {});
+    };
+    actions.append(run, history, toggle);
+    if (trigger.source !== "fire" && config) {
       const edit = element("button", "action-button", t("triggers.edit"));
       edit.type = "button";
       edit.setAttribute("aria-label", t("triggers.edit_named", { text }));
@@ -199,6 +208,7 @@ function workflowTriggersNode(workflow) {
     }
     item.append(head, state, actions);
     if (opened) item.append(triggerHistoryNode(trigger));
+    if (triggerItems.has(trigger.id)) item.append(triggerItemsNode(trigger));
     list.append(item);
   }
   section.append(list);

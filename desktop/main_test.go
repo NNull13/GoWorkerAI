@@ -2108,7 +2108,7 @@ assert.deepEqual(logic.authorityChangeItems(["trigger/new"]), [{key: "authority.
 
 func TestTriggersAreWired(t *testing.T) {
 	triggers := readFrontend(t, "app/views/triggers.js")
-	for _, want := range []string{`request("./triggers")`, "/${action}`, post())", "GoWorkerLogic.workflowTriggers(", "GoWorkerLogic.taskOrigin("} {
+	for _, want := range []string{`request("./triggers")`, "/${action}`, post(", "GoWorkerLogic.workflowTriggers(", "GoWorkerLogic.taskOrigin("} {
 		if !strings.Contains(triggers, want) {
 			t.Errorf("triggers.js lacks %s", want)
 		}

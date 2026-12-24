@@ -269,6 +269,10 @@ func (s *Schedule) Upcoming(now time.Time, count int) []Item {
 	return items
 }
 
+// Now returns the slot of this minute, whether the cron has it or not. When it
+// does, both are the same item.
+func (s *Schedule) Now(now time.Time) Item { return s.item(now.UTC().Truncate(time.Minute)) }
+
 // Resolve reconstructs a pending schedule slot from its durable key.
 func (s *Schedule) Resolve(_ context.Context, key, _ string) (Item, error) { return s.Item(key) }
 

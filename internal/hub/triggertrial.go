@@ -35,6 +35,8 @@ type TriggerTrial struct {
 	Detail string
 	// Inputs are what the task gets.
 	Inputs json.RawMessage
+	// TaskID is the task that the trigger already started with this item.
+	TaskID string
 }
 
 // TryTrigger shows what a trigger does with the last items of its source, or
@@ -59,6 +61,17 @@ func (h *Hub) TryTrigger(ctx context.Context, id string, definition json.RawMess
 	trials := make([]TriggerTrial, len(items))
 	for i, item := range items {
 		trials[i] = tryItem(cat, trigger, item)
+	}
+	if live, err := h.activeCatalog(ctx); err != nil || live.Triggers[id].SourceKey() != trigger.SourceKey() {
+		// The items of another source may have the same keys.
+		return trials, err
+	}
+	for i := range trials {
+		task, err := h.startedTask(ctx, id, trials[i].Key)
+		if err != nil {
+			return nil, err
+		}
+		trials[i].TaskID = task.ID
 	}
 	return trials, nil
 }

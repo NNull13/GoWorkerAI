@@ -37,6 +37,17 @@ func (s *server) handleTriggerFire(w http.ResponseWriter, r *http.Request) {
 	respond(w, result, err)
 }
 
+func (s *server) handleTriggerStart(w http.ResponseWriter, r *http.Request) {
+	var req client.StartTriggerRequest
+	if !decode(w, r, &req, client.MaxStartTriggerBytes) {
+		return
+	}
+	task, duplicate, err := s.hub.StartTrigger(r.Context(), r.PathValue("id"), req.Item)
+	result := wireTask(task)
+	result.Deduplicated = duplicate
+	respond(w, result, err)
+}
+
 func (s *server) handleTriggerTry(w http.ResponseWriter, r *http.Request) {
 	var req client.TryTriggerRequest
 	if !decode(w, r, &req, client.MaxTryTriggerBytes) {
@@ -44,7 +55,7 @@ func (s *server) handleTriggerTry(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.hub.TryTrigger(r.Context(), req.ID, req.Trigger, req.Password)
 	respond(w, client.TriggerTrial{Items: wireList(items, func(item hub.TriggerTrial) client.TriggerTrialItem {
-		wire := client.TriggerTrialItem{Item: item.Key, Title: item.Title, By: item.By, Starts: item.Skip == "", Reason: item.Skip, Detail: item.Detail, Inputs: item.Inputs}
+		wire := client.TriggerTrialItem{Item: item.Key, Title: item.Title, By: item.By, Starts: item.Skip == "", Reason: item.Skip, Detail: item.Detail, Inputs: item.Inputs, TaskID: item.TaskID}
 		if !item.At.IsZero() {
 			wire.At = new(item.At.UTC())
 		}

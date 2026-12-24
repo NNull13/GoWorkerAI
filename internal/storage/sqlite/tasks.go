@@ -22,7 +22,8 @@ const taskFrom = `FROM tasks t LEFT JOIN slots sl ON sl.task_id = t.id`
 const taskReturning = `id, revision_id, workflow, project, inputs, status, step, 0, reason, delivered_branch, delivered_commit, resume_at, COALESCE(provider_session, ''), COALESCE(revise_session, ''), source, COALESCE(parent_task_id, 0), COALESCE(base_task_id, 0), handled_at, COALESCE(handled_note, '')`
 
 // Existing returns a previously admitted task matching key and signature.
-// It returns storage.ErrConflict if key belongs to a different request.
+// If key belongs to a different request it returns that task with
+// storage.ErrConflict.
 func (s *Store) Existing(ctx context.Context, key, signature string) (tasks.Task, error) {
 	return existing(ctx, s.readDB, key, signature)
 }
@@ -36,10 +37,10 @@ func existing(ctx context.Context, db taskQueryer, key, signature string) (tasks
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	if signature != gotSignature {
-		return tasks.Task{}, fmt.Errorf("%w: idempotency key already belongs to a different request", storage.ErrConflict)
-	}
 	task.Deduplicated = true
+	if signature != gotSignature {
+		return task, fmt.Errorf("%w: idempotency key already belongs to a different request", storage.ErrConflict)
+	}
 	return task, nil
 }
 
@@ -123,7 +124,7 @@ func (s *Store) Submit(ctx context.Context, revision string, request storage.Req
 			return false, err
 		}
 		if rule := request.Trigger; rule != nil {
-			event := storage.TriggerEvent{Kind: tasks.TriggerAdmitted, ID: rule.ID, Item: rule.Item, Title: rule.Title}
+			event := storage.TriggerEvent{Kind: tasks.TriggerAdmitted, ID: rule.ID, Item: rule.Item, Title: rule.Title, Reason: rule.Reason}
 			if err := recordTrigger(ctx, tx, event, task.ID, now); err != nil {
 				return false, err
 			}

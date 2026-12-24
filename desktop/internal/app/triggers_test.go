@@ -45,6 +45,11 @@ func triggerDaemon(t *testing.T) (*ClientBackend, *recorder) {
 		}
 		reply(w, http.StatusOK, client.Task{ID: "t_7", Status: client.TaskQueued, Source: "trigger/" + r.PathValue("id")})
 	})
+	mux.HandleFunc("POST /triggers/{id}/start", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		rec.add(r, string(body))
+		reply(w, http.StatusOK, client.Task{ID: "t_8", Status: client.TaskQueued, Deduplicated: true})
+	})
 	mux.HandleFunc("POST /triggers/try", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		rec.add(r, string(body))
@@ -121,6 +126,11 @@ func TestTriggerRoutes(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/triggers/try", strings.NewReader(tried)))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"reason":"conditions"`) || rec.body["POST /triggers/try"] != tried {
 		t.Fatalf("try = %d %s, sent %s", w.Code, w.Body, rec.body["POST /triggers/try"])
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/triggers/deploy/start", strings.NewReader(`{"item":"7-1"}`)))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deduplicated":true`) || rec.body["POST /triggers/deploy/start"] != `{"item":"7-1"}` {
+		t.Fatalf("start = %d %s, sent %s", w.Code, w.Body, rec.body["POST /triggers/deploy/start"])
 	}
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/triggers/nightly/fire", http.NoBody))

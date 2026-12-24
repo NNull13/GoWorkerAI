@@ -171,7 +171,7 @@ func (h *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 	if err != nil {
 		err = &Error{Kind: InputInvalid, Err: err}
 	} else {
-		value, duplicate, err = h.admitTrigger(ctx, id, trigger, item)
+		value, duplicate, err = h.admitTrigger(ctx, id, trigger, item, "")
 	}
 	if _, event := triggerOutcome(id, item, duplicate, err); event.Kind != "" {
 		if saveErr := h.db.SaveTrigger(ctx, nil, event); saveErr != nil {
@@ -183,7 +183,7 @@ func (h *Hub) FireTrigger(ctx context.Context, id, requestID string, data json.R
 
 func triggerKey(id, item string) string { return "trig/" + id + "/" + item }
 
-func (h *Hub) admitTrigger(ctx context.Context, id string, t workflows.Trigger, item triggers.Item) (tasks.Task, bool, error) {
+func (h *Hub) admitTrigger(ctx context.Context, id string, t workflows.Trigger, item triggers.Item, reason string) (tasks.Task, bool, error) {
 	inputs, err := t.Mapping.Render(item.Fields)
 	if err != nil {
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
@@ -191,7 +191,7 @@ func (h *Hub) admitTrigger(ctx context.Context, id string, t workflows.Trigger, 
 	return h.Submit(ctx, storage.Request{
 		Workflow: t.Workflow, Project: t.Project, Inputs: inputs,
 		Key: triggerKey(id, item.Key), Source: "trigger/" + id,
-		Trigger: &storage.TriggerAdmission{ID: id, Item: item.Key, Title: itemTitle(item),
+		Trigger: &storage.TriggerAdmission{ID: id, Item: item.Key, Title: itemTitle(item), Reason: reason,
 			MaxPerHour: t.Limits.MaxPerHour, MaxPerDay: t.Limits.MaxPerDay, MaxOpen: t.Limits.MaxOpen},
 	})
 }
@@ -492,7 +492,7 @@ func (h *Hub) handleReading(ctx context.Context, id string, t workflows.Trigger,
 		}
 	}
 
-	_, duplicate, err := h.admitTrigger(ctx, id, t, item)
+	_, duplicate, err := h.admitTrigger(ctx, id, t, item, "")
 	outcome, event := triggerOutcome(id, item, duplicate, err)
 	var events []storage.TriggerEvent
 	switch outcome {

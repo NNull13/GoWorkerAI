@@ -26,6 +26,8 @@ var ErrTriggerPaused = errors.New("trigger is paused")
 type TriggerAdmission struct {
 	ID, Item, Title                string
 	MaxPerHour, MaxPerDay, MaxOpen int
+	// Reason says why it starts when its source did not, such as "by_hand".
+	Reason string
 }
 
 // TriggerState stores the acknowledged schedule cursor and any pending slot.

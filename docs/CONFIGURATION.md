@@ -138,6 +138,8 @@ triggers:
 
 Before you save a trigger in the window, **Try it** shows what it would do with the last 10 commits, labels or mails, or its next 5 times: which ones start a task, with which text, and why the others do not. It reads the real source, starts no task, calls no agent and keeps nothing. `goworker triggers try ID` does the same for a published trigger. It leaves out the limits, which depend on the tasks of that moment, and shows each commit as if it had arrived alone.
 
+To start one yourself, press **Run now** in the card of a schedule, or **Run with…** in the card of any other trigger and choose one of its last commits, issues or mails, even one that does not meet the conditions or arrived before the trigger. `goworker triggers start ID [ITEM]` does the same, with an `item` that `goworker triggers try ID` lists. Its limits still count, and an item starts one task, whether the trigger or you started it.
+
 Use `goworker triggers list` for runtime state, `goworker triggers log [ID]` for recent events, and `goworker triggers pause ID` or `goworker triggers resume ID` to control admission. To fire a manual trigger, use `goworker triggers fire ID --request-id REQUEST [--input FILE|-]`. The input file contains the event data object. `goworker triggers run` is an alias for `fire`. See the [control socket routes](API.md#triggers).
 
 ### Tools

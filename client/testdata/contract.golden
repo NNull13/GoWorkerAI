@@ -41,6 +41,7 @@ const MaxPublishConfigBytes = 2 << 20
 const MaxReportBytes = MaxResponseBytes / 2
 const MaxReportExcerptBytes = 2 << 10
 const MaxResponseBytes = 8 << 20
+const MaxStartTriggerBytes = 4 << 10
 const MaxSubmitTaskBytes = 128 << 10
 const MaxTriggerPasswordBytes = 4 << 10
 const MaxTryDecisionBytes = 128 << 10
@@ -370,6 +371,8 @@ type ResumeResult.Resumed bool json:"resumed"
 type Revision struct
 type Revision.Data []byte json:"data"
 type Revision.ID string json:"id"
+type StartTriggerRequest struct
+type StartTriggerRequest.Item string json:"item,omitempty"
 type StorageStats struct
 type StorageStats.EligibleBytes int64 json:"eligible_bytes"
 type StorageStats.FileCount int json:"file_count"
@@ -544,6 +547,7 @@ type TriggerTrialItem.Inputs json.RawMessage json:"inputs,omitempty"
 type TriggerTrialItem.Item string json:"item"
 type TriggerTrialItem.Reason string json:"reason,omitempty"
 type TriggerTrialItem.Starts bool json:"starts"
+type TriggerTrialItem.TaskID string json:"task_id,omitempty"
 type TriggerTrialItem.Title string json:"title,omitempty"
 type TryDecisionRequest struct
 type TryDecisionRequest.Decision json.RawMessage json:"decision"

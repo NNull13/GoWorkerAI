@@ -21,6 +21,7 @@ type fakeTriggerDaemon struct {
 	paused   map[string]bool
 	requests []string
 	fired    []client.FireTriggerRequest
+	started  []string
 }
 
 func startTriggerDaemon(t *testing.T) (*fakeTriggerDaemon, *client.Client) {
@@ -63,6 +64,14 @@ func startTriggerDaemon(t *testing.T) (*fakeTriggerDaemon, *client.Client) {
 			}
 			d.fired = append(d.fired, req)
 			_ = json.NewEncoder(w).Encode(client.Task{ID: "t_0001", Source: "trigger/" + id})
+		case "start":
+			var req client.StartTriggerRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "bad", http.StatusBadRequest)
+				return
+			}
+			d.started = append(d.started, id+" "+req.Item)
+			_ = json.NewEncoder(w).Encode(client.Task{ID: "t_0002", Source: "trigger/" + id})
 		default:
 			http.NotFound(w, r)
 		}
@@ -115,6 +124,12 @@ func TestTriggersCommandListPauseResumeFire(t *testing.T) {
 		t.Fatalf("fired = %+v", d.fired)
 	}
 
+	runJSON[client.Task](t, c, "triggers", "start", "nightly")
+	runJSON[client.Task](t, c, "triggers", "start", "inbox", "7-1")
+	if want := []string{"nightly ", "inbox 7-1"}; !slices.Equal(d.started, want) {
+		t.Fatalf("started = %q, want %q", d.started, want)
+	}
+
 	if events := runJSON[client.EventList](t, c, "triggers", "log").Events; len(events) != 3 || events[0].Seq != 5 || events[2].Seq != 1 {
 		t.Fatalf("log = %+v, want all events newest first", events)
 	}
@@ -124,7 +139,7 @@ func TestTriggersCommandListPauseResumeFire(t *testing.T) {
 	if err := Run(t.Context(), Deps{}, c, []string{"triggers", "log", "missing"}, ""); ExitStatus(err) == 0 {
 		t.Fatal("log of a missing trigger succeeded")
 	}
-	want := []string{"list", "pause nightly", "list", "resume nightly", "fire manual", "fire manual", "list", "list", "list"}
+	want := []string{"list", "pause nightly", "list", "resume nightly", "fire manual", "fire manual", "start nightly", "start inbox", "list", "list", "list"}
 	if !slices.Equal(d.requests, want) {
 		t.Fatalf("requests = %v, want %v", d.requests, want)
 	}
@@ -255,7 +270,7 @@ func TestTriggersCommandDaemonError(t *testing.T) {
 }
 
 func TestTriggersCommandUsageLine(t *testing.T) {
-	const wantLine = "usage: goworker triggers list | log [ID] | try ID | pause ID | resume ID | password ID | run|fire ID --request-id ID [--input FILE|-]"
+	const wantLine = "usage: goworker triggers list | log [ID] | try ID | start ID [ITEM] | pause ID | resume ID | password ID | run|fire ID --request-id ID [--input FILE|-]"
 	for _, args := range [][]string{
 		{"triggers", "list", "extra"}, {"triggers", "pause"}, {"triggers", "log", "a", "b"},
 		{"triggers", "fire", "manual"}, {"triggers", "fire", "manual", "--request-id", "r1", "extra"}, {"triggers", "bogus"},
