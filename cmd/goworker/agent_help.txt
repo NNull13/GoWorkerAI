@@ -70,8 +70,8 @@ PAUSED TASKS
     login_required                a provider CLI is signed out. Log in, then:
                                   goworker resume
     config_changed                a step's permissions changed. Either:
-                                  goworker repin TASK
-                                  goworker cancel TASK
+                                  goworker repin TASK, or goworker cancel TASK
+    decision_needed               a value is missing: goworker choose TASK PATH
     budget                        a daily budget is spent; resumes the next day.
   Other inbox kinds:
     failure (failed, interrupted) goworker report TASK, then goworker resubmit TASK

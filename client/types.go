@@ -78,6 +78,9 @@ const (
 	PauseLoginRequired = "login_required" // log in to the provider, then resume
 	PauseBudget        = "budget"         // a daily budget is spent; resumes at ResumeAt
 	PauseConfigChanged = "config_changed" // repin the task to continue
+	// PauseDecisionNeeded waits until a person chooses the path of a decision
+	// that a missing value leaves open: see Task.Question.
+	PauseDecisionNeeded = "decision_needed"
 )
 
 // Task is a queued or executed workflow submission.
@@ -112,11 +115,83 @@ type Task struct {
 	HandledNote string     `json:"handled_note,omitempty"`
 	// Children lists the tasks this one launched. Only GET /tasks/{id} sets it.
 	Children []string `json:"children,omitempty"`
+	// Decisions are the paths that the task took, in order. Only
+	// GET /tasks/{id} sets it.
+	Decisions []TaskDecision `json:"decisions,omitempty"`
+	// Question is the decision that a task paused for PauseDecisionNeeded waits
+	// on. Answer it with [Client.ChoosePath]. Only GET /tasks/{id} sets it.
+	Question *TaskDecision `json:"question,omitempty"`
 	// Superseded is true for a failed or interrupted task that a newer task
 	// with the same workflow, project, parent, base and inputs replaced. Only
 	// GET /tasks sets it.
 	Superseded bool `json:"superseded,omitempty"`
 }
+
+// Who gave a decision its path: the By of a [TaskDecision].
+const (
+	// DecidedByRules says that the rules of the path were met, or, for the last
+	// path, those of no other one.
+	DecidedByRules = "rules"
+	// DecidedByUnknown says that a value was missing and the workflow names the
+	// path to take then.
+	DecidedByUnknown = "unknown"
+	// DecidedByPerson says that a value was missing and a person chose.
+	DecidedByPerson = "person"
+	// DecidedByRound says that an earlier round took the path and a later one
+	// keeps it.
+	DecidedByRound = "kept"
+)
+
+// TaskDecision is a decision step of a task: the path that it took and why, or
+// the question that the task waits on.
+type TaskDecision struct {
+	// Step is the ID of the decision step.
+	Step string `json:"step"`
+	// Path is the path taken, By who gave it, and Label how a person reads it.
+	// A question has none of them.
+	Path  string `json:"path,omitempty"`
+	Label string `json:"label,omitempty"`
+	By    string `json:"by,omitempty"`
+	// Now is the path that the rules give in a later round when it is not the
+	// one that the task keeps.
+	Now string `json:"now,omitempty"`
+	// Missing names the fields without a value that left the choice open.
+	Missing []string `json:"missing,omitempty"`
+	// Readings are the rules read, in order, until one path was taken.
+	Readings []DecisionReading `json:"readings,omitempty"`
+	// Paths are the ones to choose from. Only a question has them.
+	Paths []DecisionPath `json:"paths,omitempty"`
+}
+
+// DecisionReading is a rule of a path with the value that it found.
+type DecisionReading struct {
+	Path  string `json:"path"`
+	Field string `json:"field"`
+	Is    string `json:"is"`
+	Value string `json:"value"`
+	// Got is the start of the value. It is nil when there was none.
+	Got *string `json:"got,omitempty"`
+	// Met is yes, no, or unknown.
+	Met string `json:"met"`
+}
+
+// DecisionPath is a path that a person can choose.
+type DecisionPath struct {
+	Name  string `json:"name"`
+	Label string `json:"label,omitempty"`
+	// Finish says that the task ends after the steps of the path.
+	Finish bool `json:"finish,omitempty"`
+}
+
+// ChoosePathRequest names the path to take at a decision. Decision is the Step
+// of the task's Question, so a late answer never reaches another question.
+type ChoosePathRequest struct {
+	Decision string `json:"decision"`
+	Path     string `json:"path"`
+}
+
+// MaxChoosePathBytes bounds the request body of [Client.ChoosePath].
+const MaxChoosePathBytes = 4 << 10
 
 // ListTasksOptions controls a task list request. Zero values return the
 // default page of finished tasks, the newest ones.
@@ -614,7 +689,9 @@ type TaskReport struct {
 	Repairs        []ReportRepair   `json:"repairs"`
 	Handoffs       []ReportHandoff  `json:"handoffs"`
 	Approvals      []ReportApproval `json:"approvals"`
-	OutOfScope     []ReportNote     `json:"out_of_scope"`
+	// Decisions are the paths that the task took, in order.
+	Decisions  []TaskDecision `json:"decisions,omitempty"`
+	OutOfScope []ReportNote   `json:"out_of_scope"`
 	// Totals covers this task alone. TreeTotals adds every child, recursively.
 	Totals     ReportTotals `json:"totals"`
 	TreeTotals ReportTotals `json:"tree_totals"`

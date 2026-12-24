@@ -65,6 +65,10 @@ func TestEndpoints(t *testing.T) {
 			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
 				return c.RepinTask(ctx, "t_0001")
 			})},
+		{"choose path", http.MethodPost, "/tasks/t_0001/path", `{"decision":"route","path":"big"}`, task,
+			asAny(func(c *client.Client, ctx context.Context) (client.Task, error) {
+				return c.ChoosePath(ctx, "t_0001", client.ChoosePathRequest{Decision: "route", Path: "big"})
+			})},
 		{"cancel task", http.MethodPost, "/tasks/t_0001/cancel", "", `{"accepted":true}`,
 			asAny(func(c *client.Client, ctx context.Context) (client.Acceptance, error) {
 				return c.CancelTask(ctx, "t_0001")

@@ -98,6 +98,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 			value, err := s.hub.Repin(r.Context(), r.PathValue("id"))
 			respond(w, wireTask(value), err)
 		}},
+		{"POST /tasks/{id}/path", person, s.handleChoosePath},
 		{"GET /tasks/{id}/recovery", operate, s.handleRecovery},
 		{"POST /tasks/{id}/recovery/{action}", person, s.handleRecoverAction},
 		{"GET /approvals", operate, func(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +175,20 @@ func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
+	if task.Decisions, task.Question, err = s.hub.Decisions(r.Context(), value); err != nil {
+		respond(w, nil, err)
+		return
+	}
 	respond(w, task, nil)
+}
+
+func (s *server) handleChoosePath(w http.ResponseWriter, r *http.Request) {
+	var req client.ChoosePathRequest
+	if !decode(w, r, &req, client.MaxChoosePathBytes) {
+		return
+	}
+	value, err := s.hub.ChoosePath(r.Context(), r.PathValue("id"), req.Decision, req.Path)
+	respond(w, wireTask(value), err)
 }
 
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {

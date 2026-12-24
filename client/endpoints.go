@@ -151,6 +151,16 @@ func (c *Client) RepinTask(ctx context.Context, id string) (Task, error) {
 	return call[Task](ctx, c, http.MethodPost, path+"/repin", nil, 0)
 }
 
+// ChoosePath takes a path at the decision that a paused task waits on, and
+// queues the task again. Only a person may choose.
+func (c *Client) ChoosePath(ctx context.Context, id string, req ChoosePathRequest) (Task, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Task{}, err
+	}
+	return call[Task](ctx, c, http.MethodPost, path+"/path", req, MaxChoosePathBytes)
+}
+
 // CancelTaskTree requests cancellation of a task and its non-terminal descendants.
 func (c *Client) CancelTaskTree(ctx context.Context, id string) (Acceptance, error) {
 	path, err := resourcePath("tasks", id)

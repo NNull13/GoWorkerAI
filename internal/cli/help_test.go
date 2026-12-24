@@ -99,7 +99,7 @@ func TestEveryCommandHasUsage(t *testing.T) {
 	t.Parallel()
 	for _, command := range []string{
 		"init", "serve", "service", "stop", "doctor", "config", "submit", "resubmit", "list", "status", "diff",
-		"inbox", "next", "watch", "cancel", "repin", "pause", "resume", "handle", "deliver", "approvals", "approve",
+		"inbox", "next", "watch", "cancel", "repin", "choose", "pause", "resume", "handle", "deliver", "approvals", "approve",
 		"reject", "request-changes", "recover", "usage", "team", "triggers", "report", "storage", "mcp", "eval", "agent", "version", "help",
 	} {
 		t.Run(command, func(t *testing.T) {

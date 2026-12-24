@@ -64,6 +64,8 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		switch {
 		case item.Reason == client.PauseConfigChanged:
 			line += "  a step's permissions changed; repin to continue with the current configuration"
+		case item.Reason == client.PauseDecisionNeeded:
+			line += "  a value is missing; choose a path"
 		case item.Reason == client.PauseLoginRequired:
 			line += "  log in to the provider, then resume"
 		case item.ResumeAt != nil:
@@ -81,6 +83,9 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 	_, _ = fmt.Fprintln(w, line)
 	if item.Holds != "" {
 		_, _ = fmt.Fprintf(w, "  project %s is held: its queued tasks wait until this task is recovered\n", item.Holds)
+	}
+	if item.Question != nil {
+		printQuestion(w, *item.Question)
 	}
 	if item.Verdict != "" {
 		var review strings.Builder

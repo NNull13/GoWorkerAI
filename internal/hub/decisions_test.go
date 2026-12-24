@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
@@ -410,16 +411,16 @@ func TestMissingValueWaitsForAPerson(t *testing.T) {
 		decision, path string
 		kind           ErrorKind
 	}{{"route", "small", InputInvalid}, {"route", "", InputInvalid}, {"other", "big", 0}} {
-		err := h.ChoosePath(ctx, first.ID, tt.decision, tt.path)
+		_, err := h.ChoosePath(ctx, first.ID, tt.decision, tt.path)
 		var known *Error
 		if tt.kind != 0 && (!errors.As(err, &known) || known.Kind != tt.kind) || tt.kind == 0 && !errors.Is(err, storage.ErrConflict) {
 			t.Errorf("choose %s of %s = %v", tt.path, tt.decision, err)
 		}
 	}
-	if err := h.ChoosePath(ctx, first.ID, "route", "big"); err != nil {
+	if _, err := h.ChoosePath(ctx, first.ID, "route", "big"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.ChoosePath(ctx, first.ID, "route", "else"); !errors.Is(err, storage.ErrConflict) {
+	if _, err := h.ChoosePath(ctx, first.ID, "route", "else"); !errors.Is(err, storage.ErrConflict) {
 		t.Errorf("second choice = %v, want a conflict", err)
 	}
 	h.wait(first.ID, tasks.AwaitingApproval)
@@ -780,7 +781,7 @@ func chosenWhileStopped(t *testing.T) (*decisionHub, tasks.Task) {
 	if got, err := h.db.Get(t.Context(), task.ID); err != nil || got.Status != tasks.Paused || got.Reason != tasks.PauseDecisionNeeded {
 		t.Fatalf("task after a restart = %+v, %v", got, err)
 	}
-	if err := h.ChoosePath(t.Context(), task.ID, "route", workflows.ElsePath); err != nil {
+	if _, err := h.ChoosePath(t.Context(), task.ID, "route", workflows.ElsePath); err != nil {
 		t.Fatal(err)
 	}
 	claimed, err := h.db.Claim(t.Context())
@@ -855,5 +856,37 @@ func TestDecisionRecordFitsAnEvent(t *testing.T) {
 	}
 	if err != nil || len(data) > maxDecisionBytes || len(kept.Readings) == 0 || kept.Readings[len(kept.Readings)-1].Path != "109" {
 		t.Errorf("record of %d bytes with %d readings, %v", len(data), len(kept.Readings), err)
+	}
+}
+
+func TestDecisionsTellThePathsAndTheQuestion(t *testing.T) {
+	h := startDecisions(t, &decisionAgents{answers: map[string][]string{"classify": {classified("invoice", "")}}}, routed()...)
+	ctx := t.Context()
+	task := h.submit()
+	taken, question, err := h.Decisions(ctx, task)
+	if err != nil || taken != nil || question != nil {
+		t.Fatalf("before the decision = %+v, %+v, %v", taken, question, err)
+	}
+	paused := h.wait(task.ID, tasks.Paused)
+	taken, question, err = h.Decisions(ctx, paused)
+	want := []client.DecisionPath{{Name: "big", Label: "Big invoice"}, {Name: workflows.ElsePath}}
+	if err != nil || len(taken) != 0 || question == nil || question.Step != "route" || !slices.Equal(question.Missing, []string{"classify.amount"}) || !slices.Equal(question.Paths, want) {
+		t.Fatalf("while it waits = %+v, %+v, %v", taken, question, err)
+	}
+	if got := question.Readings; len(got) != 2 || got[0].Met != workflows.ReadingYes || got[0].Got == nil || *got[0].Got != "invoice" || got[1].Met != workflows.ReadingUnknown || got[1].Got != nil {
+		t.Errorf("readings = %+v", got)
+	}
+	ready, err := h.ChoosePath(ctx, task.ID, "route", "big")
+	if err != nil || ready.Step != 2 {
+		t.Fatalf("chosen = %+v, %v", ready, err)
+	}
+	waiting := h.wait(task.ID, tasks.AwaitingApproval)
+	taken, question, err = h.Decisions(ctx, waiting)
+	if err != nil || question != nil || len(taken) != 1 || taken[0].Path != "big" || taken[0].Label != "Big invoice" || taken[0].By != client.DecidedByPerson {
+		t.Fatalf("afterwards = %+v, %+v, %v", taken, question, err)
+	}
+	report, err := h.Report(ctx, task.ID)
+	if err != nil || len(report.Decisions) != 1 || report.Decisions[0].Path != "big" || len(report.Decisions[0].Readings) != 2 {
+		t.Errorf("decisions of the report = %+v, %v", report.Decisions, err)
 	}
 }

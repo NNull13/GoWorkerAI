@@ -36,6 +36,7 @@ Decide
   approve          Accept the work that waits for approval
   request-changes  Send the work back to the agent with feedback
   reject           End a task by rejecting its approval
+  choose           Choose the path of a task when a value is missing
   deliver          Merge the branch of a finished task into yours
 
 When something goes wrong

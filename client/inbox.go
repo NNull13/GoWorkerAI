@@ -52,6 +52,9 @@ type InboxItem struct {
 	Risk *ApprovalRisk `json:"risk,omitempty"`
 	// Conflicts lists the files a failed delivery conflicts in.
 	Conflicts []string `json:"conflicts,omitempty"`
+	// Question is the decision that a task paused for PauseDecisionNeeded waits
+	// on, with the paths to choose from.
+	Question *TaskDecision `json:"question,omitempty"`
 	// ResumeAt is when a task paused for a provider limit is queued again.
 	ResumeAt *time.Time `json:"resume_at,omitempty"`
 	// Holds names the project whose queued tasks wait until this interrupted

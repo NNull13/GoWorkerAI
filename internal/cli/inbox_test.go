@@ -228,6 +228,7 @@ func TestPausedInboxItemSaysWhatResumesIt(t *testing.T) {
 		want   string
 	}{
 		{"configuration changed", client.PauseConfigChanged, "repin to continue with the current configuration"},
+		{"decision", client.PauseDecisionNeeded, "a value is missing; choose a path"},
 		{"login required", client.PauseLoginRequired, "log in to the provider, then resume"},
 		{"provider limit", client.PauseProviderLimit, "resumes 2026-12-22 10:00"},
 	} {

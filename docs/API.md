@@ -99,6 +99,7 @@ Task `status`: `queued`, `running`, `cancelling`, `awaiting_approval`, `ready`, 
   - `budget`: a daily budget is spent. The task has a `resume_at`: the start of the next day in the daemon's time zone.
   - `login_required`: log in to the provider, then run `goworker resume`. There is no `resume_at`.
   - `config_changed`: run `goworker repin TASK`; see [Repin](#repin). There is no `resume_at`.
+  - `decision_needed`: a value is missing for a decision, so a person chooses the path; see [Decisions](#decisions). There is no `resume_at`. The task holds no project reservation.
 
 Approval `state`: `pending`, `approved`, `rejected`, `expired`, `cancelled`, `superseded`, `changes_requested`. `revisions` counts the revisions requested at the same gate before this approval. `max_revisions` is the gate's limit. Both are omitted when zero. `feedback` holds the reviewer's request once the state is `changes_requested`.
 
@@ -180,7 +181,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /triggers/{id}/resume` | Resume a trigger. See [Triggers](#triggers). | Required |
 | `GET /tasks` | Every unfinished task and a page of the newest finished ones, in `seq` order, as `{tasks, next?}` with clipped `inputs`. See [Task list](#task-list). Query `limit`, `before`. | `operate` |
 | `POST /tasks` | Submit `{workflow, project, inputs?, key?, base_task?}`. Omitted inputs default to an empty object. `key` is an idempotency key; repeating it with the same request returns the first task with `deduplicated: true`. `base_task` is the ID of the task to [build on](CONFIGURATION.md#building-on-another-task); one that cannot be built on returns `INPUT_INVALID` with the reason. The reply comes after the task is committed. Body limit 128 KiB. | `operate` |
-| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded, the tasks it launched in `children`, and `integration` when it left work to deliver. | `operate` |
+| `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded, the tasks it launched in `children`, `integration` when it left work to deliver, and its [decisions](#decisions) in `decisions` and `question`. | `operate` |
 | `GET /tasks/{id}/events` | `{events}`, every event of one task, in order. | `operate` |
 | `GET /tasks/{id}/diff` | The latest diff a step of the task stored, or with `?snapshot=DIGEST` the one an approval or step names. See [Stored diffs](#stored-diffs). Query `snapshot`. | `operate` |
 | `GET /tasks/{id}/logs` | The logs of a task, or with `?step=ID` the end of one. See [Task logs](#task-logs). Query `step`, `round`, `repair`, `tail`. | `operate` |
@@ -189,6 +190,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. Takes `{note}`. See [Handle](#handle). Body limit 4 KiB. | `operate` |
 | `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required |
 | `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | `operate` |
+| `POST /tasks/{id}/path` | Choose the path of a task paused with `decision_needed`, with `{decision, path}`, and queue it again. Body limit 4 KiB. See [Decisions](#decisions). | Required |
 | `GET /tasks/{id}/recovery` | Inspect an interrupted task and its recovery choices. See [Recovery](#recovery). | `operate` |
 | `POST /tasks/{id}/recovery/{action}` | Reconcile with `discard`, `keep`, or `retry`. See [Recovery](#recovery). | Required |
 | `GET /inbox` | What needs the operator, as `{items}`. See [Inbox](#inbox). | `operate` |
@@ -232,7 +234,7 @@ Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_acti
 - An `approval` item adds `approval_id`, `hash`, `step`, `step_id`, `member`, `revisions`, `max_revisions`, `verdict`, `findings`, and `risk`, as on an approval. `step_id` and `member` are set when usage was recorded for the step. Its actions are `goworker approve TASK`, `goworker request-changes TASK --feedback -` while revisions remain, and `goworker reject TASK --reason "..."`.
 - An approval whose change the rails block has the `reason` `rail_blocked`, and its approve action is `goworker approve TASK --reason "..."`.
 - A `delivery` item has the failure as `reason` and the conflicting files as `conflicts`. Its actions repeat the delivery as it was asked for, with `goworker deliver TASK`, or dismiss it with `goworker handle TASK --note "..."`.
-- A `paused` item has the pause reason as `reason`. A usage limit also adds `resume_at`. The actions are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit.
+- A `paused` item has the pause reason as `reason`. A usage limit also adds `resume_at`. The actions are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit. For `decision_needed` the item adds `step`, `step_id`, and the `question` of the [decision](#decisions), and the actions are one `goworker choose TASK PATH` for each path and `goworker cancel TASK`.
 - A `budget` item has the action `goworker cancel TASK`, because the task resumes by itself.
 - A `coordinator` item has the actions `goworker status TASK` and `goworker cancel TASK --tree`.
 
@@ -271,6 +273,21 @@ When the step's authority differs, the attempt ends and the task becomes `paused
 - the task's inputs no longer validate.
 
 Cancel also works on a held task.
+
+### Decisions
+
+`GET /tasks/{id}` lists the paths that the task took in `decisions`, in order. The [report](#task-report) has the same list, without `label`. Each one has:
+
+- `step`: the ID of the decision step;
+- `path` and `label`: the path taken, and how a person reads it;
+- `by`: `rules`; `unknown`, when a value was missing and the workflow names the path for that; `person`; or `kept`, when a later round reaches the decision again and keeps the path;
+- `now`: in a later round, the path that the rules give when it is not the one the task keeps;
+- `missing`: the fields without a value that left the choice open;
+- `readings`: the rules read until a path was taken. Each has `path`, `field`, `is`, `value`, `met` (`yes`, `no`, or `unknown`), and `got`, the first 200 bytes of the value it found, which is absent when there was none.
+
+A task paused with `decision_needed` also has a `question`: `step`, `missing`, `readings`, and `paths`, the ones to choose from. Each path has `name`, `label`, and `finish` when the task ends after its steps. The question is in its inbox item too.
+
+`POST /tasks/{id}/path` takes `{decision, path}`, with the `step` of the question and the `name` of a path. It answers with the task, now `ready` at the step after the decision. The task goes on once its project has a free reservation. A person must choose: a scoped token gets `403`. It fails with `INPUT_INVALID` when the decision has no such path, and with `409 CONFLICT` when the task does not wait on that decision, for example because someone else already chose.
 
 ### Handle
 

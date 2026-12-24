@@ -32,6 +32,7 @@ var parityRoutes = map[string][]string{
 	"POST /tasks/{id}/handle":            {"HandleTask"},
 	"POST /tasks/{id}/deliver":           {"DeliverTask"},
 	"POST /tasks/{id}/repin":             {"RepinTask"},
+	"POST /tasks/{id}/path":              {"ChoosePath"},
 	"GET /tasks/{id}/recovery":           {"Recovery"},
 	"POST /tasks/{id}/recovery/{action}": {"Recover"},
 	"GET /approvals":                     {"ListApprovals"},
@@ -79,6 +80,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tasks/{id}/cancel":            "Not offered yet: operatorHumanOnly keeps cancel from external coordinators, but the API lets a scoped token cancel what it submitted.",
 		"POST /tasks/{id}/handle":            "Not offered yet: the API lets a scoped token mark a task handled.",
 		"POST /tasks/{id}/deliver":           humanOnly,
+		"POST /tasks/{id}/path":              humanOnly,
 		"GET /tasks/{id}/recovery":           "Not offered yet: recovering is for a person, but reading what recovery offers is not.",
 		"POST /tasks/{id}/recovery/{action}": humanOnly,
 		"GET /storage":                       "Storage is daemon housekeeping for a person.",
@@ -97,6 +99,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"POST /tasks/{id}/path":      "Not offered yet: the window does not show the decisions of a task.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",

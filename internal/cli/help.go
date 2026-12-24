@@ -34,6 +34,7 @@ var commandUsage = map[string]string{
 	"wait":            usagePrefix + "wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]",
 	"cancel":          usagePrefix + "cancel TASK [--tree]",
 	"repin":           usagePrefix + "repin TASK",
+	"choose":          usagePrefix + "choose TASK PATH",
 	"pause":           usagePrefix + "pause [--reason REASON]",
 	"resume":          usagePrefix + "resume [--force]",
 	"handle":          usagePrefix + `handle TASK --note "..."`,

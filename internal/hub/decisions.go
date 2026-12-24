@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -166,47 +168,51 @@ func keepPath(taken workflows.Taken, event tasks.Event) error {
 // because a value is missing, and readies the task. No automatic decision calls
 // it. It fails with storage.ErrConflict when the task does not wait on that
 // decision, and with InputInvalid when the decision has no such path.
-func (h *Hub) ChoosePath(ctx context.Context, id, decision, path string) error {
+func (h *Hub) ChoosePath(ctx context.Context, id, decision, path string) (tasks.Task, error) {
 	task, err := h.db.Get(ctx, id)
 	if err != nil {
-		return err
+		return tasks.Task{}, err
 	}
 	if task.Status != tasks.Paused || task.Reason != tasks.PauseDecisionNeeded {
-		return storage.Describe(storage.ErrConflict, "task %s is %s and does not wait for a path", id, task.Status)
+		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s is %s and does not wait for a path", id, task.Status)
 	}
 	revision, err := h.db.Revision(ctx, task.Revision)
 	if err != nil {
-		return err
+		return tasks.Task{}, err
 	}
 	cfg, err := h.catalog(revision)
 	if err != nil {
-		return err
+		return tasks.Task{}, err
 	}
 	steps := cfg.Workflows[task.Workflow].Steps
 	if task.Step >= len(steps) || steps[task.Step].Decision == nil {
-		return fmt.Errorf("task %s waits for a path at a step that is not a decision", id)
+		return tasks.Task{}, fmt.Errorf("task %s waits for a path at a step that is not a decision", id)
 	}
 	step := steps[task.Step]
 	if step.ID != decision {
-		return storage.Describe(storage.ErrConflict, "task %s waits on decision %q, not on %q", id, step.ID, decision)
+		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s waits on decision %q, not on %q", id, step.ID, decision)
 	}
 	if _, ok := step.Decision.Path(path); !ok {
-		return &Error{Kind: InputInvalid, Err: fmt.Errorf("decision %q has no path %q", decision, path)}
+		names := make([]string, len(step.Decision.Paths))
+		for i, p := range step.Decision.Paths {
+			names[i] = p.Name
+		}
+		return tasks.Task{}, &Error{Kind: InputInvalid, Err: fmt.Errorf("decision %q has no path %q; it has %s", decision, path, strings.Join(names, ", "))}
 	}
 	record, err := h.question(ctx, id)
 	if err != nil {
-		return err
+		return tasks.Task{}, err
 	}
 	record.Step, record.By, record.Path = step.ID, byPerson, path
 	data, err := record.data()
 	if err != nil {
-		return err
+		return tasks.Task{}, err
 	}
 	if err := h.db.ChoosePath(ctx, id, tasks.Event{Kind: tasks.StepDecided, Step: task.Step, Data: data}); err != nil {
-		return err
+		return tasks.Task{}, err
 	}
 	h.notify.signal()
-	return nil
+	return h.db.Get(ctx, id)
 }
 
 // question returns what the task asked when it last paused.
@@ -220,4 +226,66 @@ func (h *Hub) question(ctx context.Context, id string) (decisionRecord, error) {
 	}
 	err = json.Unmarshal(events[len(events)-1].Data, &data)
 	return data.Decision, err
+}
+
+// Decisions returns the paths that the task took, in order, and the decision
+// that it waits on, or nil.
+func (h *Hub) Decisions(ctx context.Context, task tasks.Task) ([]client.TaskDecision, *client.TaskDecision, error) {
+	events, err := h.db.Events(ctx, task.ID, tasks.StepDecided)
+	if err != nil {
+		return nil, nil, err
+	}
+	waits := task.Status == tasks.Paused && task.Reason == tasks.PauseDecisionNeeded
+	if len(events) == 0 && !waits {
+		return nil, nil, nil
+	}
+	// The labels and the paths to choose from come from the task's own revision.
+	// A revision that cannot be read any more leaves them out.
+	var workflow workflows.Workflow
+	if revision, err := h.db.Revision(ctx, task.Revision); err == nil {
+		if cfg, err := h.catalog(revision); err == nil {
+			workflow = cfg.Workflows[task.Workflow]
+		}
+	}
+	taken := make([]client.TaskDecision, 0, len(events))
+	for _, event := range events {
+		decision, err := wireDecision(event.Data)
+		if err != nil {
+			return nil, nil, err
+		}
+		if step, _, _ := workflow.Step(decision.Step); step.Decision != nil {
+			path, _ := step.Decision.Path(decision.Path)
+			decision.Label = path.Label
+		}
+		taken = append(taken, decision)
+	}
+	if !waits {
+		return taken, nil, nil
+	}
+	record, err := h.question(ctx, task.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return nil, nil, err
+	}
+	question, err := wireDecision(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	if step, _, _ := workflow.Step(question.Step); step.Decision != nil {
+		for _, path := range step.Decision.Paths {
+			question.Paths = append(question.Paths, client.DecisionPath{Name: path.Name, Label: path.Label, Finish: path.Finish})
+		}
+	}
+	return taken, &question, nil
+}
+
+// wireDecision reads the record of a decision, which has the names of the wire
+// type.
+func wireDecision(data []byte) (client.TaskDecision, error) {
+	var decision client.TaskDecision
+	err := json.Unmarshal(data, &decision)
+	return decision, err
 }

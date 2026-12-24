@@ -123,7 +123,15 @@ func (s *server) inbox(r *http.Request) (client.Inbox, error) {
 			// The kind says why it is paused.
 			item.Kind, item.Reason = client.InboxBudget, ""
 		}
-		item.NextActions = pauseActions(task)
+		if task.Reason == tasks.PauseDecisionNeeded {
+			if _, item.Question, err = s.hub.Decisions(ctx, task); err != nil {
+				return client.Inbox{}, err
+			}
+			if item.Question != nil {
+				item.Step, item.StepID = task.Step, item.Question.Step
+			}
+		}
+		item.NextActions = pauseActions(task, item.Question)
 		items = append(items, item)
 	}
 	for _, task := range spent {
@@ -160,11 +168,20 @@ func approvalActions(taskID string, approval tasks.Approval, risk *client.Approv
 }
 
 // pauseActions resolves a pause by its reason: a repin for a changed
-// configuration, a resume after logging in, or a fresh run for a limit.
-func pauseActions(task tasks.Task) []string {
+// configuration, a path for an open decision, a resume after logging in, or a
+// fresh run for a limit.
+func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 	switch task.Reason {
 	case tasks.PauseConfigChanged:
 		return []string{"goworker repin " + task.ID, "goworker cancel " + task.ID}
+	case tasks.PauseDecisionNeeded:
+		var actions []string
+		if question != nil {
+			for _, path := range question.Paths {
+				actions = append(actions, "goworker choose "+task.ID+" "+path.Name)
+			}
+		}
+		return append(actions, "goworker cancel "+task.ID)
 	case tasks.PauseLoginRequired:
 		return []string{"goworker resume"}
 	case tasks.PauseBudget:

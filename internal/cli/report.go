@@ -131,6 +131,12 @@ func writeReport(b *strings.Builder, r client.TaskReport) {
 		}
 		_ = w.Flush()
 	}
+	if len(r.Decisions) > 0 {
+		b.WriteString("\nDECISIONS\n")
+		for _, d := range r.Decisions {
+			writeDecision(b, d)
+		}
+	}
 	if len(r.Checks) > 0 {
 		b.WriteString("\nCHECKS\n")
 		w := newTable(b)

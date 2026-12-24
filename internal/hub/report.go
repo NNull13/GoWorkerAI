@@ -24,7 +24,7 @@ var reportKinds = []tasks.EventKind{
 	tasks.MemberAssigned, tasks.AgentNote,
 	tasks.EventKind(tasks.AwaitingApproval),
 	tasks.ApprovalApproved, tasks.ApprovalRejected, tasks.ApprovalExpired, tasks.ApprovalCancelled,
-	tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested,
+	tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.StepDecided,
 }
 
 // Report builds the audit report of a task and, recursively, the tasks it
@@ -392,6 +392,10 @@ func readEvents(report *client.TaskReport, events []storage.AuditEvent) {
 	repairOf := map[int]int{} // index into report.Repairs -> index into report.Checks
 	for _, event := range events {
 		switch event.Kind {
+		case tasks.StepDecided:
+			if decision, err := wireDecision(event.Data); err == nil {
+				report.Decisions = append(report.Decisions, decision)
+			}
 		case tasks.CheckFailed:
 			var data struct {
 				Step        string                       `json:"step"`
