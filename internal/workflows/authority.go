@@ -255,6 +255,20 @@ func profileAuthority(p Profile) []any {
 	if len(p.Skills) > 0 {
 		fields = append(fields, p.Skills)
 	}
+	if len(p.Alternates) > 0 {
+		// JSON tags define the canonical bytes of the alternates; changing them changes the workflow authority hash.
+		type alternate struct {
+			Adapter    string `json:"adapter"`
+			Executable string `json:"executable,omitempty"`
+		}
+		alternates := make([]alternate, 0, len(p.Alternates))
+		for _, choice := range p.Alternates {
+			alternates = append(alternates, alternate{choice.Adapter, choice.Executable})
+		}
+		fields = append(fields, struct {
+			Alternates []alternate `json:"alternates"`
+		}{alternates})
+	}
 	return fields
 }
 

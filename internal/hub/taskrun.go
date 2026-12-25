@@ -99,7 +99,10 @@ func (r *taskRun) prepare(ctx context.Context) error {
 		// belongs to the last agent that ran before approval.
 		r.output.resume = sessionRef{}
 	}
-	r.members, err = r.hub.newMemberRun(ctx, r.task, r.cfg, r.workflow, r.evidence.taken)
+	if err := r.models.restore(ctx, r.hub.db, r.task); err != nil {
+		return err
+	}
+	r.members, err = r.hub.newMemberRun(ctx, r.task, r.cfg, r.workflow, r.evidence.taken, &r.models)
 	return err
 }
 
@@ -325,18 +328,18 @@ func (r *taskRun) runStep(ctx context.Context, step workflows.Step, index, fixAt
 		// The checkpoint is the original run's session, so only the first run of
 		// the step resumes it; a fix attempt starts its own conversation.
 		if r.revision.ownsCheckpoint() && fixAttempt == 0 {
-			checkpoint = revisionSessionID(r.checkpoint, step.Profile, member)
+			checkpoint = r.checkpoint
 		}
 	}
 	profile := r.cfg.Profiles[step.Profile]
 	newStream := func() *stepOutput {
 		return &stepOutput{attempt: r.output, id: step.ID, index: index, member: member, maxOutputBytes: profile.MaxOutputBytes, cut: r.evidence.cut}
 	}
-	if step.Kind == workflows.StepAgent && len(profile.Models) > 1 {
+	if step.Kind == workflows.StepAgent && len(profile.Choices()) > 1 {
 		return r.runWithFallback(ctx, run, profile, checkpoint, newStream)
 	}
 	run.stream = newStream()
-	run.stream.resumeRevision = checkpoint
+	run.stream.resumeRevision = revisionSessionID(checkpoint, step.Profile, run.stream.seat())
 	data, err := run.run(ctx)
 	r.checked = run.stream.check
 	if step.Kind == workflows.StepAgent && errors.Is(err, agents.ErrQuota) && !errors.Is(err, agents.ErrUncertain) {
@@ -364,24 +367,27 @@ func (r *taskRun) latestSteps(index int) []string {
 	return from
 }
 
-// runWithFallback runs an agent step of a profile with several models, and runs
-// it again with the next model while one stops at its usage limit.
+// runWithFallback runs an agent step of a profile with several models or
+// adapters, and runs it again with the next one while one stops at its usage limit.
 func (r *taskRun) runWithFallback(ctx context.Context, run stepRun, profile workflows.Profile, checkpoint string, newStream func() *stepOutput) (workflows.StepEvidence, string, error) {
+	excluded := ""
+	if run.step.CrossProvider {
+		var err error
+		if excluded, err = r.members.editorAdapter(newStream().index); err != nil {
+			return workflows.StepEvidence{}, "", fmt.Errorf("step %s: %w", run.step.ID, err)
+		}
+	}
 	var refused map[quotaKey]quotaWindow
 	for {
 		run.stream = newStream()
-		if refused == nil {
-			// A revision checkpoint belongs to the model that wrote it; a fallback model starts fresh.
-			run.stream.resumeRevision = checkpoint
-		}
-		if err := r.hub.chooseModel(ctx, r.task, profile, run.stream, &r.models, refused); err != nil {
+		if err := r.hub.chooseModel(ctx, r.task, profile, excluded, checkpoint, run.stream, &r.models, refused); err != nil {
 			return workflows.StepEvidence{}, "", err
 		}
 		data, err := run.run(ctx)
 		if !errors.Is(err, agents.ErrQuota) || errors.Is(err, agents.ErrUncertain) {
 			return data, run.stream.reviseSession, err
 		}
-		key, window := r.hub.markModelQuota(profile.Adapter, run.stream.model, err)
+		key, window := r.hub.markModelQuota(run.stream.choice.Adapter, run.stream.choice.Model, err)
 		if refused == nil {
 			refused = make(map[quotaKey]quotaWindow)
 		}

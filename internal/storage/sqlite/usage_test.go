@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -748,6 +749,29 @@ func TestModelTokensSinceUsesAdapterAndRollingWindow(t *testing.T) {
 	got, err := s.ModelTokensSince(ctx, "fake", since)
 	if err != nil || len(got) != 2 || got["a"] != 10 || got["b"] != 0 {
 		t.Fatalf("tokens = %v, %v", got, err)
+	}
+}
+
+func TestProfileTurnsListTheOldestFirst(t *testing.T) {
+	s := openTestStore(t, ":memory:")
+	task := claimTestTask(t, s)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-24 * time.Hour)
+	for _, row := range []storage.StepUsage{
+		{Profile: "one", Provider: "codex", StartedAt: now.Add(-3 * time.Hour)},
+		{Profile: "one", Provider: "claude", StartedAt: now.Add(-2 * time.Hour)},
+		{Profile: "one", Provider: "codex", StartedAt: now.Add(-time.Hour)},
+		{Profile: "one", Provider: "claude", Model: "opus", StartedAt: now},
+		{Profile: "one", Provider: "antigravity", StartedAt: since.Add(-time.Millisecond)},
+		{Profile: "two", Provider: "fake", StartedAt: now},
+	} {
+		if err := s.RecordStepUsage(t.Context(), task.ID, task.AttemptID, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ProfileTurns(t.Context(), "one", since)
+	if want := []storage.ProviderModel{{Provider: "claude"}, {Provider: "codex"}, {Provider: "claude", Model: "opus"}}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("turns = %+v, %v, want %+v", got, err, want)
 	}
 }
 

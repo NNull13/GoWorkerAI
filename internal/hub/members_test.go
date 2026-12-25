@@ -70,7 +70,7 @@ func TestMemberCandidatesApplyStickinessAndCrossProvider(t *testing.T) {
 		}
 		return out
 	}
-	run := &memberRun{cfg: roleCatalog(), workflow: workflow, assigned: map[int]string{}}
+	run := &memberRun{cfg: roleCatalog(), workflow: workflow, assigned: map[int]string{}, models: &modelRun{}}
 	all, err := run.candidates(workflow.Steps[0], 0)
 	if err != nil || !slices.Equal(names(all), []string{"ada", "bob"}) || all[1].Limit != 2 {
 		t.Fatalf("implementers = %+v, %v", all, err)

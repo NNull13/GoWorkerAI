@@ -15,6 +15,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
 const (
@@ -113,7 +114,7 @@ type stepOutput struct {
 	index          int
 	member         string // team member name for role steps, else the profile ID
 	maxOutputBytes int
-	model          string
+	choice         workflows.Choice // what runs the step, when its profile has several choices
 	modelFallback  bool
 	cut            bool // the daemon stopped during the previous run of the step
 	bindProfile    func(context.Context) func()
@@ -128,6 +129,16 @@ type stepOutput struct {
 	capturedBytes int
 	capExceeded   bool
 	cancel        context.CancelCauseFunc
+}
+
+// seat names who holds the conversation of the step: the member, and the adapter
+// when its profile can run on several. A session of one adapter means nothing to
+// another.
+func (s *stepOutput) seat() string {
+	if s.choice.Adapter == "" {
+		return s.member
+	}
+	return s.member + "@" + s.choice.Adapter
 }
 
 func (s *stepOutput) outputLimit() int {

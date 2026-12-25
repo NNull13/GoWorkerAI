@@ -44,8 +44,8 @@ A check step publishes `check_queued` (with `step`) when every check slot of its
 
 Role steps publish `member_queued` when the task has to wait for a team member and `member_assigned` when a member takes the step, under the active task attempt. Member queues are not stored: a waiting task is `running`, holds its slot and project reservation, and its queue place is rebuilt when it runs again. The `member_assigned` events of a task are durable milestones, and the hub reads them to run a step again on the member that ran it before. When a member was passed over because its provider or model had an active quota pause, `member_assigned` lists it in `skipped` as `{member, reason}`, where `reason` is `provider_limit` or `retry_window`; the field is absent otherwise.
 
-For a profile with multiple models, `model_selected` and `model_fallback` are
-durable milestones. The hub reads them to recover each task step's model across
+For a profile with multiple models or providers, `model_selected` and `model_fallback` are
+durable milestones. The hub reads them to recover each task step's choice across
 attempts. It tracks exhaustion deadlines in memory by adapter and model and
 discards them on restart. If all choices are exhausted, the task's pause
 deadline is the earliest available reset. Sessions are stored as

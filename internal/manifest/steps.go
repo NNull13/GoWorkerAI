@@ -286,9 +286,12 @@ func (c configDTO) validateCrossProvider(errs *Errors, path string, earlier []St
 		}
 		for _, editor := range editors {
 			profile, ok := c.Profiles[editor.profile]
-			if !ok || slices.ContainsFunc(reviewers, func(reviewer stepCandidate) bool {
-				p, known := c.Profiles[reviewer.profile]
-				return known && p.Adapter != profile.Adapter
+			// Whichever adapter makes the change, another one has to review it.
+			if !ok || !slices.ContainsFunc(profile.adapters(), func(adapter string) bool {
+				return !slices.ContainsFunc(reviewers, func(reviewer stepCandidate) bool {
+					p, known := c.Profiles[reviewer.profile]
+					return known && slices.ContainsFunc(p.adapters(), func(name string) bool { return name != adapter })
+				})
 			}) {
 				continue
 			}

@@ -92,6 +92,8 @@ profiles:
     skills: [review]
   ops:
     adapter: fake
+    alternates: [{adapter: fake, model: other}]
+    adapter_strategy: rotate
     access: read_only
     network: true
     tools: [task.submit]
@@ -159,6 +161,10 @@ workflows:
 	if !slices.Equal(ada.Models, []string{"fake-model-1", "fake-model-2"}) || ada.ModelStrategy != "rotate" ||
 		len(ada.ModelState) != 2 || ada.ModelState[0].Model != ada.Model || ada.ModelState[0].State != "available" {
 		t.Fatalf("unexpected model projection: %+v", ada)
+	}
+	if zoe := resp.Members[len(resp.Members)-1]; ada.AdapterStrategy != "" || len(ada.Alternates) > 0 || zoe.AdapterStrategy != "rotate" ||
+		!slices.Equal(zoe.Alternates, []client.TeamAlternate{{Adapter: "fake", Model: "other"}}) {
+		t.Fatalf("unexpected providers: ada %+v, zoe %+v", ada, zoe)
 	}
 	if ada.Usage7d.TokensIn != nil || ada.Usage7d.TokensOut != nil || ada.Usage7d.CostMicroUSD != nil {
 		t.Fatalf("expected null usage for ada, got %+v", ada.Usage7d)

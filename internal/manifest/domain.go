@@ -137,20 +137,30 @@ func (c configDTO) profile(id string) (workflows.Profile, error) {
 	if len(models) > 1 && strategy == "" {
 		strategy = workflows.ModelFallback
 	}
+	var alternates []workflows.Choice
+	for _, alternate := range p.Alternates {
+		alternates = append(alternates, workflows.Choice{Adapter: alternate.Adapter, Model: alternate.Model, Executable: c.Executables[alternate.Adapter]})
+	}
+	adapterStrategy := p.AdapterStrategy
+	if len(alternates) > 0 && adapterStrategy == "" {
+		adapterStrategy = workflows.ModelFallback
+	}
 	profile := workflows.Profile{
-		Skills:        resolved,
-		ID:            id,
-		Tools:         cloneStrings(p.Tools),
-		Adapter:       p.Adapter,
-		Model:         model,
-		Models:        models,
-		ModelStrategy: strategy,
-		Instructions:  p.Instructions,
-		Timeout:       timeout,
-		Isolation:     p.Isolation,
-		Access:        p.Access,
-		Network:       p.Network,
-		Executable:    c.Executables[p.Adapter],
+		Skills:          resolved,
+		ID:              id,
+		Tools:           cloneStrings(p.Tools),
+		Adapter:         p.Adapter,
+		Model:           model,
+		Models:          models,
+		ModelStrategy:   strategy,
+		Alternates:      alternates,
+		AdapterStrategy: adapterStrategy,
+		Instructions:    p.Instructions,
+		Timeout:         timeout,
+		Isolation:       p.Isolation,
+		Access:          p.Access,
+		Network:         p.Network,
+		Executable:      c.Executables[p.Adapter],
 	}
 	if p.MaxContinues != nil {
 		profile.MaxContinues = *p.MaxContinues

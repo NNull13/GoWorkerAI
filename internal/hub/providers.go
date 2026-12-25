@@ -56,7 +56,11 @@ func (h *Hub) projectProviderQuotas(ctx context.Context, now time.Time, provider
 	}
 	models := make(map[string][]string)
 	for _, profile := range catalog.Profiles {
-		models[profile.Adapter] = append(models[profile.Adapter], profile.Models...)
+		for _, choice := range profile.Choices() {
+			if choice.Model != "" {
+				models[choice.Adapter] = append(models[choice.Adapter], choice.Model)
+			}
+		}
 	}
 
 	windows, err := h.quotaWindows(ctx, now)

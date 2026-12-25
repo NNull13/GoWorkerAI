@@ -286,6 +286,9 @@ type Tokens interface {
 type Spending interface {
 	// ModelTokensSince totals recorded input and output tokens by model for an adapter.
 	ModelTokensSince(ctx context.Context, provider string, since time.Time) (map[string]int64, error)
+	// ProfileTurns lists the adapters and models that ran a profile since a
+	// time, the one that was used longest ago first.
+	ProfileTurns(ctx context.Context, profile string, since time.Time) ([]ProviderModel, error)
 	// DayUsage counts the work since a time; an empty project or workflow
 	// counts any.
 	DayUsage(ctx context.Context, since time.Time, project, workflow string) (DayUsage, error)

@@ -74,6 +74,12 @@ func TestAuthorityChangesOnRoleSteps(t *testing.T) {
 		{"change member profile permissions", func(c Catalog) {
 			c.Profiles["editor"] = Profile{Adapter: "fake", Access: AccessEdit, Network: true}
 		}, []string{"profile/editor", "workflow/flow/repo"}},
+		{"add an alternate adapter", func(c Catalog) {
+			c.Profiles["editor"] = Profile{Adapter: "fake", Access: AccessEdit, Alternates: []Choice{{Adapter: "codex"}}}
+		}, []string{"profile/editor", "workflow/flow/repo"}},
+		{"change how the adapters share the work", func(c Catalog) {
+			c.Profiles["editor"] = Profile{Adapter: "fake", Access: AccessEdit, AdapterStrategy: ModelRotate}
+		}, nil},
 		{"toggle cross provider", func(c Catalog) { c.Workflows["flow"].Steps[0].CrossProvider = true }, []string{"workflow/flow/repo"}},
 		{"change member description", func(c Catalog) {
 			c.Team["ada"] = TeamMember{Profile: "agent", Role: "worker", Description: "Reviews changes."}

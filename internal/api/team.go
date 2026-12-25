@@ -22,14 +22,16 @@ type teamConfigView struct {
 		Kind string `json:"kind"`
 	} `json:"tools"`
 	Profiles map[string]struct {
-		Adapter       string   `json:"adapter"`
-		Model         string   `json:"model"`
-		Models        []string `json:"models"`
-		ModelStrategy string   `json:"model_strategy"`
-		Access        string   `json:"access"`
-		Network       bool     `json:"network"`
-		Tools         []string `json:"tools"`
-		Skills        []string `json:"skills"`
+		Adapter         string                 `json:"adapter"`
+		Model           string                 `json:"model"`
+		Models          []string               `json:"models"`
+		ModelStrategy   string                 `json:"model_strategy"`
+		Alternates      []client.TeamAlternate `json:"alternates"`
+		AdapterStrategy string                 `json:"adapter_strategy"`
+		Access          string                 `json:"access"`
+		Network         bool                   `json:"network"`
+		Tools           []string               `json:"tools"`
+		Skills          []string               `json:"skills"`
 	} `json:"profiles"`
 	Team map[string]struct {
 		Profile     string `json:"profile"`
@@ -127,6 +129,9 @@ func (s *server) teamMember(cfg teamConfigView, name string, mcpServers []string
 	if len(p.Models) > 1 && p.ModelStrategy == "" {
 		p.ModelStrategy = workflows.ModelFallback
 	}
+	if len(p.Alternates) > 0 && p.AdapterStrategy == "" {
+		p.AdapterStrategy = workflows.ModelFallback
+	}
 	states := make([]client.ModelQuota, 0, len(p.Models))
 	if s.hub != nil {
 		states = s.hub.ModelStates(p.Adapter, p.Models)
@@ -146,23 +151,25 @@ func (s *server) teamMember(cfg teamConfigView, name string, mcpServers []string
 		limit = *m.MaxParallel
 	}
 	return client.TeamMember{
-		Name:          name,
-		Role:          m.Role,
-		Description:   m.Description,
-		Profile:       m.Profile,
-		Adapter:       p.Adapter,
-		Model:         p.Model,
-		Models:        p.Models,
-		ModelStrategy: p.ModelStrategy,
-		ModelState:    states,
-		Access:        p.Access,
-		Network:       p.Network,
-		Tools:         grantedTools,
-		MCP:           grantedMCP,
-		Skills:        skills,
-		MaxParallel:   limit,
-		Running:       []string{},
-		Queued:        []string{},
+		Name:            name,
+		Role:            m.Role,
+		Description:     m.Description,
+		Profile:         m.Profile,
+		Adapter:         p.Adapter,
+		Model:           p.Model,
+		Models:          p.Models,
+		ModelStrategy:   p.ModelStrategy,
+		ModelState:      states,
+		Alternates:      p.Alternates,
+		AdapterStrategy: p.AdapterStrategy,
+		Access:          p.Access,
+		Network:         p.Network,
+		Tools:           grantedTools,
+		MCP:             grantedMCP,
+		Skills:          skills,
+		MaxParallel:     limit,
+		Running:         []string{},
+		Queued:          []string{},
 	}
 }
 

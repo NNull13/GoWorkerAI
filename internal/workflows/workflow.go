@@ -90,7 +90,7 @@ type Project struct {
 	Rails Rails
 }
 
-// Model selection strategies for profiles with multiple models.
+// Selection strategies for profiles with several models or adapters.
 const (
 	ModelFallback = "fallback"
 	ModelRotate   = "rotate"
@@ -108,9 +108,14 @@ type Profile struct {
 	Model         string
 	Models        []string
 	ModelStrategy string
-	Instructions  string
-	Timeout       time.Duration
-	Isolation     string
+	// Alternates are the other ways to run the profile, after Adapter in order
+	// of preference. A profile with alternates has at most one model of its own.
+	Alternates []Choice
+	// AdapterStrategy says how the work is shared among Adapter and Alternates.
+	AdapterStrategy string
+	Instructions    string
+	Timeout         time.Duration
+	Isolation       string
 	// Access is the access level enforced by the adapter's own CLI.
 	Access string
 	// Network allows the agent's own tools and commands to reach the network.
@@ -125,6 +130,34 @@ type Profile struct {
 	// MaxOutputBytes bounds the agent output of one step; zero means the hub default.
 	MaxOutputBytes int
 	Skills         []skills.Skill
+}
+
+// Choice is one adapter and model that can run a profile.
+type Choice struct {
+	Adapter string
+	// Model is empty for the adapter default.
+	Model string
+	// Executable is the optional absolute path bound to the adapter.
+	Executable string
+}
+
+// Choices lists what can run the profile, in order of preference. It is never
+// empty.
+func (p Profile) Choices() []Choice {
+	if len(p.Alternates) == 0 && len(p.Models) > 1 {
+		choices := make([]Choice, 0, len(p.Models))
+		for _, model := range p.Models {
+			choices = append(choices, Choice{p.Adapter, model, p.Executable})
+		}
+		return choices
+	}
+	return append([]Choice{{p.Adapter, p.Model, p.Executable}}, p.Alternates...)
+}
+
+// On returns the profile as the choice runs it.
+func (p Profile) On(choice Choice) Profile {
+	p.Adapter, p.Model, p.Executable = choice.Adapter, choice.Model, choice.Executable
+	return p
 }
 
 // Input declares a primitive field of a task's input payload.

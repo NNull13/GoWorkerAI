@@ -79,6 +79,7 @@ type Hub struct {
 	// background tracks automatic deliveries, which outlive their attempt.
 	background  sync.WaitGroup
 	modelQuotas modelQuotas
+	turns       adapterTurns
 	policy      sync.Mutex
 	recovery    sync.Mutex
 	gitMu       sync.Mutex

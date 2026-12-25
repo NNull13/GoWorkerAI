@@ -125,6 +125,27 @@ func (s *Store) ModelTokensSince(ctx context.Context, provider string, since tim
 	return totals, rows.Err()
 }
 
+// ProfileTurns lists the adapters and models that ran a profile since a time,
+// the one that was used longest ago first.
+func (s *Store) ProfileTurns(ctx context.Context, profile string, since time.Time) ([]storage.ProviderModel, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT provider, model FROM step_usage
+		WHERE profile = ? AND started_at >= ? GROUP BY provider, model ORDER BY MAX(started_at)`,
+		profile, since.UTC().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var turns []storage.ProviderModel
+	for rows.Next() {
+		var turn storage.ProviderModel
+		if err := rows.Scan(&turn.Provider, &turn.Model); err != nil {
+			return nil, err
+		}
+		turns = append(turns, turn)
+	}
+	return turns, rows.Err()
+}
+
 // TaskSteps returns per-step usage rows for one task in execution order.
 // Unknown counts and costs stay nil.
 func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, error) {

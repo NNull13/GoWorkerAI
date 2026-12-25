@@ -42,11 +42,13 @@ type memberRun struct {
 	assigned map[int]string
 	// taken are the paths of the task, which the execution updates.
 	taken workflows.Taken
-	lease *memberLease
+	// models knows the adapter that ran each step, which the execution updates.
+	models *modelRun
+	lease  *memberLease
 }
 
-func (h *Hub) newMemberRun(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow, taken workflows.Taken) (*memberRun, error) {
-	run := &memberRun{hub: h, task: task, cfg: cfg, workflow: workflow, assigned: make(map[int]string), taken: taken}
+func (h *Hub) newMemberRun(ctx context.Context, task tasks.Task, cfg workflows.Catalog, workflow workflows.Workflow, taken workflows.Taken, models *modelRun) (*memberRun, error) {
+	run := &memberRun{hub: h, task: task, cfg: cfg, workflow: workflow, assigned: make(map[int]string), taken: taken, models: models}
 	if !slices.ContainsFunc(workflow.Steps, func(step workflows.Step) bool { return step.Role != "" }) {
 		return run, nil
 	}
@@ -66,8 +68,10 @@ func (h *Hub) newMemberRun(ctx context.Context, task tasks.Task, cfg workflows.C
 
 // JSON tags define the member_assigned event data.
 type memberAssignment struct {
-	Member   string `json:"member"`
-	Profile  string `json:"profile"`
+	Member  string `json:"member"`
+	Profile string `json:"profile"`
+	// Provider is empty when the member can use several: a model_selected or
+	// model_fallback event names the one that runs the step.
 	Provider string `json:"provider"`
 	WaitedMS int64  `json:"waited_ms"`
 	// Skipped lists the eligible members passed over because their provider
@@ -122,9 +126,11 @@ func (r *memberRun) hold(ctx context.Context, step workflows.Step, index int) (s
 	}
 	r.lease = &memberLease{member: member, index: index}
 	r.assigned[index] = member
-	profile := r.cfg.Team[member].Profile
-	assignment := memberAssignment{Member: member, Profile: profile, Provider: r.cfg.Profiles[profile].Adapter,
-		WaitedMS: r.hub.now().Sub(started).Milliseconds(), Skipped: skipped}
+	profile := r.cfg.Profiles[r.cfg.Team[member].Profile]
+	assignment := memberAssignment{Member: member, Profile: r.cfg.Team[member].Profile, WaitedMS: r.hub.now().Sub(started).Milliseconds(), Skipped: skipped}
+	if len(profile.Alternates) == 0 {
+		assignment.Provider = profile.Adapter
+	}
 	if err := r.hub.recordStepObservation(ctx, r.task, tasks.MemberAssigned, index, assignment); err != nil {
 		return "", err
 	}
@@ -162,18 +168,12 @@ func (r *memberRun) skipExhausted(ctx context.Context, candidates []slots.Candid
 }
 
 // exhaustion returns the quota window that stops the member, or the zero
-// window when one of its models can still run. When every model is exhausted
-// it returns the window that ends first. A profile without a model list
-// uses its single model, or the adapter default when that is empty.
+// window when one of its choices can still run. When every one is exhausted
+// it returns the window that ends first.
 func (r *memberRun) exhaustion(windows map[quotaKey]quotaWindow, name string) quotaWindow {
-	profile := r.cfg.Profiles[r.cfg.Team[name].Profile]
-	models := profile.Models
-	if len(models) == 0 {
-		models = []string{profile.Model}
-	}
 	var earliest quotaWindow
-	for _, model := range models {
-		window := quotaFor(windows, profile.Adapter, model)
+	for _, choice := range r.cfg.Profiles[r.cfg.Team[name].Profile].Choices() {
+		window := quotaFor(windows, choice.Adapter, choice.Model)
 		if window.end.IsZero() {
 			return quotaWindow{}
 		}
@@ -202,7 +202,7 @@ func (r *memberRun) candidates(step workflows.Step, index int) ([]slots.Candidat
 			return slots.Candidate{}, false
 		}
 		profile, ok := r.cfg.Profiles[member.Profile]
-		if !ok || (excluded != "" && profile.Adapter == excluded) {
+		if !ok || !slices.ContainsFunc(profile.Choices(), func(choice workflows.Choice) bool { return choice.Adapter != excluded }) {
 			return slots.Candidate{}, false
 		}
 		return slots.Candidate{Name: name, Limit: member.MaxParallel}, true
@@ -241,7 +241,7 @@ func (r *memberRun) editorAdapter(index int) (string, error) {
 			if !workflows.CanEdit(profile.Access) {
 				continue
 			}
-			return profile.Adapter, nil
+			return r.models.adapter(i, profile), nil
 		}
 		editors := false
 		for _, member := range r.cfg.Team {
@@ -257,7 +257,7 @@ func (r *memberRun) editorAdapter(index int) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("cross_provider cannot tell which member ran step %s", step.ID)
 		}
-		return r.cfg.Profiles[r.cfg.Team[name].Profile].Adapter, nil
+		return r.models.adapter(i, r.cfg.Profiles[r.cfg.Team[name].Profile]), nil
 	}
 	if r.workflow.Decides() {
 		return "", nil

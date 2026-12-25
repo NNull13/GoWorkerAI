@@ -49,6 +49,16 @@ func (s *stepRun) run(ctx context.Context) (workflows.StepEvidence, error) {
 	}
 }
 
+// profile returns the profile of the step, on the adapter and model that were
+// chosen for it.
+func (s *stepRun) profile() workflows.Profile {
+	profile := s.cfg.Profiles[s.step.Profile]
+	if s.stream.choice.Adapter != "" {
+		profile = profile.On(s.stream.choice)
+	}
+	return profile
+}
+
 // logDir returns the directory for the logs of this run. A separate one keeps
 // retries from overwriting the original artifacts or colliding with another
 // step ID.
@@ -72,7 +82,7 @@ func (s *stepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 	if err != nil {
 		return workflows.StepEvidence{}, err
 	}
-	profile := s.cfg.Profiles[step.Profile]
+	profile := s.profile()
 	call, err := s.agentCall(profile)
 	if err != nil {
 		return workflows.StepEvidence{}, err
@@ -100,7 +110,7 @@ func (s *stepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 		if !incomplete {
 			data.Output, data.Handoff = string(answer), true
 			if call.PersistSession && session != "" {
-				s.stream.reviseSession = sessionRef{step.Profile, s.stream.member + ":" + session}.String()
+				s.stream.reviseSession = sessionRef{step.Profile, s.stream.seat() + ":" + session}.String()
 			}
 			break
 		}
@@ -138,7 +148,7 @@ func (s *stepRun) continues() bool { return s.step.Output != nil && s.step.Compl
 func (s *stepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 	step, attempt := s.step, s.stream.attempt
 	call := agents.Step{
-		Workspace: s.tree.path, Output: step.Output, Skills: profile.Skills, Model: cmp.Or(s.stream.model, profile.Model),
+		Workspace: s.tree.path, Output: step.Output, Skills: profile.Skills, Model: profile.Model,
 		Access: profile.Access, Network: profile.Network, Timeout: profile.Timeout, MaxTurns: profile.MaxTurns,
 	}
 	var err error
@@ -154,8 +164,8 @@ func (s *stepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 		return agents.Step{}, err
 	}
 	attempt.profile = step.Profile
-	if len(profile.Models) > 1 {
-		attempt.profile += "/" + call.Model
+	if len(profile.Choices()) > 1 {
+		attempt.profile += "/" + choiceName(profile, s.stream.choice)
 	}
 	if s.stream.modelFallback {
 		attempt.discardProfileSessions(step.Profile)
@@ -270,7 +280,7 @@ type invocation struct {
 // invoke runs the agent once and records what it used.
 func (s *stepRun) invoke(ctx context.Context, agent agents.Agent, call agents.Step, continuation int) (invocation, error) {
 	h, step, attempt := s.hub, s.step, s.stream.attempt
-	provider := s.cfg.Profiles[step.Profile].Adapter
+	provider := s.profile().Adapter
 	if err := h.checkBudget(ctx, s.task, s.cfg, s.stream.index); err != nil {
 		return invocation{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}

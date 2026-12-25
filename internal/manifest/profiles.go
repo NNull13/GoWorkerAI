@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -46,6 +47,7 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 		errs.add(CodeUnknownAdapter, adapterPath, "unknown adapter %q, want one of %s", p.Adapter, adapters.names())
 	}
 	p.validateModels(errs, path, adapter)
+	p.validateAlternates(errs, path, adapters)
 
 	if p.Instructions != "" && p.InstructionsFile != "" {
 		errs.add(CodeConflict, path, "instructions and instructions_file are mutually exclusive")
@@ -60,15 +62,11 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 	if p.MaxContinues != nil {
 		if *p.MaxContinues < 0 || *p.MaxContinues > 4 {
 			errs.add(CodeInvalidValue, joinPath(path, "max_continues"), "must be between 0 and 4")
-		} else if *p.MaxContinues > 0 && knownAdapter && !adapter.StepContinuation {
-			errs.add(CodeUnsupported, joinPath(path, "max_continues"), "adapter %q cannot continue steps", p.Adapter)
 		}
 	}
 	if p.MaxTurns != nil {
 		if *p.MaxTurns < 1 || *p.MaxTurns > 500 {
 			errs.add(CodeInvalidValue, joinPath(path, "max_turns"), "must be between 1 and 500")
-		} else if knownAdapter && !adapter.MaxTurns {
-			errs.add(CodeUnsupported, joinPath(path, "max_turns"), "adapter %q cannot enforce a turn limit", p.Adapter)
 		}
 	}
 	if p.MaxOutputBytes != nil && (*p.MaxOutputBytes < MinOutputBytes || *p.MaxOutputBytes > MaxOutputBytes) {
@@ -85,26 +83,85 @@ func (p Profile) validate(errs *Errors, path string, adapters Adapters) {
 		errs.add(CodeUnsupported, joinPath(nativePath, "shell"),
 			"native.shell was replaced by access (read_only, edit or edit_and_run) and network; remove native.shell")
 	}
-	accessPath := joinPath(path, "access")
-	switch p.Access {
-	case AccessReadOnly, AccessEdit, AccessEditAndRun:
-		policy := workflows.Policy{Access: p.Access, Network: p.Network}
-		switch {
-		case !knownAdapter || adapter.allows(policy):
-		case adapter.allowsAccess(p.Access):
-			errs.add(CodeUnsupported, joinPath(path, "network"),
-				"adapter %q cannot enforce access %q with network %t; it supports: %s",
-				p.Adapter, p.Access, p.Network, adapter.policyList())
-		default:
-			errs.add(CodeUnsupported, accessPath,
-				"adapter %q cannot enforce access %q; it supports: %s", p.Adapter, p.Access, adapter.policyList())
-		}
-	default:
-		errs.add(CodeInvalidValue, accessPath, "unknown access %q, want %q, %q or %q",
+	if !p.knownAccess() {
+		errs.add(CodeInvalidValue, joinPath(path, "access"), "unknown access %q, want %q, %q or %q",
 			p.Access, AccessReadOnly, AccessEdit, AccessEditAndRun)
+	}
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(p.adapters()))) {
+		if adapter, ok := adapters.lookup(name); ok {
+			p.validateSupport(errs, path, name, adapter)
+		}
 	}
 	if len(p.Native.MCP) > 0 {
 		errs.add(CodeUnsupported, joinPath(nativePath, "mcp"), "native MCP servers are not supported yet")
+	}
+}
+
+func (p Profile) knownAccess() bool {
+	return p.Access == AccessReadOnly || p.Access == AccessEdit || p.Access == AccessEditAndRun
+}
+
+// validateSupport checks that an adapter of the profile can do what it asks.
+func (p Profile) validateSupport(errs *Errors, path, name string, adapter Adapter) {
+	if n := p.MaxContinues; n != nil && *n > 0 && *n <= 4 && !adapter.StepContinuation {
+		errs.add(CodeUnsupported, joinPath(path, "max_continues"), "adapter %q cannot continue steps", name)
+	}
+	if n := p.MaxTurns; n != nil && *n >= 1 && *n <= 500 && !adapter.MaxTurns {
+		errs.add(CodeUnsupported, joinPath(path, "max_turns"), "adapter %q cannot enforce a turn limit", name)
+	}
+	switch {
+	case !p.knownAccess() || adapter.allows(workflows.Policy{Access: p.Access, Network: p.Network}):
+	case adapter.allowsAccess(p.Access):
+		errs.add(CodeUnsupported, joinPath(path, "network"),
+			"adapter %q cannot enforce access %q with network %t; it supports: %s", name, p.Access, p.Network, adapter.policyList())
+	default:
+		errs.add(CodeUnsupported, joinPath(path, "access"),
+			"adapter %q cannot enforce access %q; it supports: %s", name, p.Access, adapter.policyList())
+	}
+}
+
+func (p Profile) validateAlternates(errs *Errors, path string, adapters Adapters) {
+	alternatesPath := joinPath(path, "alternates")
+	switch {
+	case p.Alternates != nil && len(p.Alternates) == 0:
+		errs.add(CodeInvalidValue, alternatesPath, "alternates must contain at least one entry")
+	case len(p.Alternates) > MaxAlternates:
+		errs.add(CodeTooLarge, alternatesPath, "alternates must contain at most %d entries", MaxAlternates)
+	}
+	if len(p.Alternates) > 0 && p.Models != nil {
+		errs.add(CodeConflict, path, "models and alternates are mutually exclusive; name one model for each adapter")
+	}
+	first := Alternate{Adapter: p.Adapter}
+	if p.Model != nil {
+		first.Model = *p.Model
+	}
+	seen := map[Alternate]bool{first: true}
+	for i, alternate := range p.Alternates {
+		entry := indexPath(alternatesPath, i)
+		adapter, known := adapters.lookup(alternate.Adapter)
+		switch {
+		case alternate.Adapter == "":
+			errs.add(CodeRequired, joinPath(entry, "adapter"), "adapter is required")
+		case !known:
+			errs.add(CodeUnknownAdapter, joinPath(entry, "adapter"), "unknown adapter %q, want one of %s", alternate.Adapter, adapters.names())
+		case seen[alternate]:
+			errs.add(CodeConflict, entry, "adapter %q with model %q is listed more than once", alternate.Adapter, alternate.Model)
+		}
+		seen[alternate] = true
+		before := len(*errs)
+		checkText(errs, joinPath(entry, "model"), alternate.Model, MaxModelBytes, true)
+		if len(*errs) == before && alternate.Model != "" && adapter.ValidModel != nil && !adapter.ValidModel(alternate.Model) {
+			errs.add(CodeInvalidValue, joinPath(entry, "model"), "adapter %q does not accept model %q", alternate.Adapter, alternate.Model)
+		}
+	}
+	if p.AdapterStrategy == "" {
+		return
+	}
+	switch {
+	case p.AdapterStrategy != workflows.ModelFallback && p.AdapterStrategy != workflows.ModelRotate:
+		errs.add(CodeInvalidValue, joinPath(path, "adapter_strategy"), "adapter_strategy must be fallback or rotate")
+	case len(p.Alternates) == 0:
+		errs.add(CodeInvalidValue, joinPath(path, "adapter_strategy"), "adapter_strategy requires alternates")
 	}
 }
 
@@ -164,7 +221,7 @@ func accessOrDefault(a string) string {
 // validateCodexServers rejects direct MCP servers with an environment on a
 // Codex profile, because Codex cannot pass it.
 func (c configDTO) validateCodexServers(errs *Errors, path string, p Profile) {
-	if p.Adapter != "codex" {
+	if !slices.Contains(p.adapters(), "codex") {
 		return
 	}
 	for _, server := range c.Tools {

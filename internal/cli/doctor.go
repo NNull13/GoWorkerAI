@@ -26,12 +26,14 @@ func doctor(ctx context.Context, deps Deps, c *client.Client, args []string) err
 		return doctorTable(ctx, deps, cfg, probes)
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
-		line, err := DoctorProfileRow(ctx, deps, cfg, name, cfg.Profiles[name], probes)
-		if err != nil {
-			return fmt.Errorf("profile %s: %w", name, err)
-		}
-		if err := printJSON(line); err != nil {
-			return err
+		for _, profile := range perAdapter(cfg.Profiles[name]) {
+			line, err := DoctorProfileRow(ctx, deps, cfg, name, profile, probes)
+			if err != nil {
+				return fmt.Errorf("profile %s: %w", name, err)
+			}
+			if err := printJSON(line); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -46,18 +48,19 @@ func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes m
 	w := newTable(&b)
 	_, _ = fmt.Fprintln(w, "PROFILE\tTOOL\tVERSION\tSIGN-IN\tFILES\tNETWORK")
 	for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
-		profile := cfg.Profiles[name]
-		row, err := DoctorProfileRow(ctx, deps, cfg, name, profile, probes)
-		if err != nil {
-			failed = cmp.Or(failed, fmt.Errorf("profile %s: %w", name, err))
-			_, _ = fmt.Fprintf(w, "%s\t%s\tnot ready: %s\t\t\t\n", cell(name), cell(profile.Adapter), clip(err.Error(), 2*maxCell))
-			continue
+		for _, profile := range perAdapter(cfg.Profiles[name]) {
+			row, err := DoctorProfileRow(ctx, deps, cfg, name, profile, probes)
+			if err != nil {
+				failed = cmp.Or(failed, fmt.Errorf("profile %s: %w", name, err))
+				_, _ = fmt.Fprintf(w, "%s\t%s\tnot ready: %s\t\t\t\n", cell(name), cell(profile.Adapter), clip(err.Error(), 2*maxCell))
+				continue
+			}
+			if row["warning"] != "" {
+				warnings[row["adapter"]+": "+row["warning"]] = true
+			}
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", cell(name), cell(row["adapter"]), cell(row["version"]),
+				dashEmpty(cell(row["auth"])), words(row["access"]), yesNo(profile.Network))
 		}
-		if row["warning"] != "" {
-			warnings[row["adapter"]+": "+row["warning"]] = true
-		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", cell(name), cell(row["adapter"]), cell(row["version"]),
-			dashEmpty(cell(row["auth"])), words(row["access"]), yesNo(profile.Network))
 	}
 	_ = w.Flush()
 	for _, warning := range slices.Sorted(maps.Keys(warnings)) {
@@ -67,6 +70,17 @@ func doctorTable(ctx context.Context, deps Deps, cfg workflows.Catalog, probes m
 		return err
 	}
 	return failed
+}
+
+// perAdapter returns the profile once for each adapter that can run it.
+func perAdapter(profile workflows.Profile) []workflows.Profile {
+	var profiles []workflows.Profile
+	for _, choice := range profile.Choices() {
+		if !slices.ContainsFunc(profiles, func(p workflows.Profile) bool { return p.Adapter == choice.Adapter }) {
+			profiles = append(profiles, profile.On(choice))
+		}
+	}
+	return profiles
 }
 
 // loadDoctorCatalog reads the named file or the published configuration. Before

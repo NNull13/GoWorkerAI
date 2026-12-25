@@ -644,7 +644,7 @@ func TestCrossProviderAfterSkippedEditor(t *testing.T) {
 	steps = append(steps, workflows.Step{ID: "review", Kind: workflows.StepAgent, Role: "reviewer", CrossProvider: true})
 	catalog := roleCatalog()
 	catalog.Profiles["dev"] = workflows.Profile{Adapter: "fake-b", Access: workflows.AccessEdit}
-	run := &memberRun{cfg: catalog, workflow: workflows.Workflow{Steps: steps}, assigned: map[int]string{2: "ada"}, taken: workflows.Taken{"route": "big"}}
+	run := &memberRun{cfg: catalog, workflow: workflows.Workflow{Steps: steps}, assigned: map[int]string{2: "ada"}, taken: workflows.Taken{"route": "big"}, models: &modelRun{}}
 	// ada drafted on the adapter "fake", so sam reviews on the other one.
 	if got, err := run.candidates(steps[3], 3); err != nil || len(got) != 1 || got[0].Name != "sam" {
 		t.Errorf("reviewers after the path that edits = %+v, %v", got, err)

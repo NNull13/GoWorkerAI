@@ -626,6 +626,12 @@ type TeamUsage struct {
 	CostMicroUSD *int64 `json:"cost_micro_usd"`
 }
 
+// TeamAlternate is another provider that a member can use.
+type TeamAlternate struct {
+	Adapter string `json:"adapter"`
+	Model   string `json:"model,omitempty"`
+}
+
 // TeamMember describes a member of the active configuration's team roster.
 type TeamMember struct {
 	Name          string       `json:"name"`
@@ -637,12 +643,16 @@ type TeamMember struct {
 	Models        []string     `json:"models"`
 	ModelStrategy string       `json:"model_strategy,omitempty"`
 	ModelState    []ModelQuota `json:"model_state"`
-	Access        string       `json:"access"`
-	Network       bool         `json:"network"`
-	Tools         []string     `json:"tools"`
-	MCP           []string     `json:"mcp"`
-	Skills        []string     `json:"skills"`
-	Usage7d       TeamUsage    `json:"usage_7d"`
+	// Alternates are the other providers that the member can use, in order of
+	// preference after Adapter. AdapterStrategy says how they share the work.
+	Alternates      []TeamAlternate `json:"alternates,omitempty"`
+	AdapterStrategy string          `json:"adapter_strategy,omitempty"`
+	Access          string          `json:"access"`
+	Network         bool            `json:"network"`
+	Tools           []string        `json:"tools"`
+	MCP             []string        `json:"mcp"`
+	Skills          []string        `json:"skills"`
+	Usage7d         TeamUsage       `json:"usage_7d"`
 	// MaxParallel is how many role steps the member runs at once.
 	MaxParallel int `json:"max_parallel"`
 	// Running lists the tasks that hold a place on the member.

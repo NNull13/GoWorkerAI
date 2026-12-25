@@ -986,6 +986,69 @@ func TestModelListValidation(t *testing.T) {
 	}
 }
 
+func TestAlternatesValidation(t *testing.T) {
+	adapters := slices.Clone(testAdapters)
+	other := adapters[0]
+	other.Name = "other"
+	other.ValidModel = func(model string) bool { return !strings.HasPrefix(model, "-") }
+	limited := other
+	limited.Name, limited.StepContinuation = "limited", false
+	adapters = append(adapters, other, limited)
+	on := func(names ...string) []Alternate {
+		var list []Alternate
+		for _, name := range names {
+			adapter, model, _ := strings.Cut(name, "/")
+			list = append(list, Alternate{Adapter: adapter, Model: model})
+		}
+		return list
+	}
+	for _, tt := range []struct {
+		name       string
+		alternates []Alternate
+		strategy   string
+		edit       func(*Profile)
+		code       string
+	}{
+		{name: "by priority", alternates: on("other")},
+		{name: "by turns", alternates: on("other/sonnet", "other/opus"), strategy: "rotate"},
+		{name: "empty list", alternates: []Alternate{}, code: CodeInvalidValue},
+		{name: "too many", alternates: on("other/a", "other/b", "other/c", "other/d"), code: CodeTooLarge},
+		{name: "without an adapter", alternates: on(""), code: CodeRequired},
+		{name: "unknown adapter", alternates: on("nobody"), code: CodeUnknownAdapter},
+		{name: "same choice twice", alternates: on("other/a", "other/a"), code: CodeConflict},
+		{name: "refused model", alternates: on("other/-a"), code: CodeInvalidValue},
+		{name: "with a list of models", alternates: on("other"), edit: func(p *Profile) { p.Model, p.Models = nil, []string{"a", "b"} }, code: CodeConflict},
+		{name: "one that cannot do what the profile asks", alternates: on("limited"), edit: func(p *Profile) { p.MaxContinues = new(1) }, code: CodeUnsupported},
+		{name: "unknown strategy", alternates: on("other"), strategy: "random", code: CodeInvalidValue},
+		{name: "strategy alone", strategy: "rotate", code: CodeInvalidValue},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validConfig()
+			editProfile(&cfg, "dev", func(p *Profile) {
+				p.Alternates, p.AdapterStrategy = tt.alternates, tt.strategy
+				if tt.edit != nil {
+					tt.edit(p)
+				}
+			})
+			data, err := cfg.Canonical(adapters)
+			if tt.code != "" {
+				requireCode(t, err, tt.code)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			catalog, err := Parse(data, adapters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := catalog.Profiles["dev"].Choices(); len(got) != 1+len(tt.alternates) || got[1].Adapter != "other" || got[1].Model != tt.alternates[0].Model {
+				t.Fatalf("choices = %+v", got)
+			}
+		})
+	}
+}
+
 func TestModelListKeepsWorkflowAuthority(t *testing.T) {
 	cfg := validConfig()
 	editProfile(&cfg, "dev", func(p *Profile) { p.Model = new("a") })

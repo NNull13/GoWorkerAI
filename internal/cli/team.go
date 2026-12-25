@@ -39,16 +39,20 @@ func FormatTeamTable(resp client.TeamResponse) string {
 	for _, m := range resp.Members {
 		model := m.Model
 		if len(m.Models) > 1 {
-			if m.ModelStrategy == "rotate" {
-				model = strings.Join(m.Models, ", ") + " (rotate)"
-			} else {
-				model = strings.Join(m.Models, " > ") + " (" + m.ModelStrategy + ")"
+			model = strategyWords(m.Models, m.ModelStrategy)
+		}
+		provider := m.Adapter
+		if len(m.Alternates) > 0 {
+			names := []string{m.Adapter}
+			for _, alternate := range m.Alternates {
+				names = append(names, strings.TrimSuffix(alternate.Adapter+"/"+alternate.Model, "/"))
 			}
+			provider = strategyWords(names, m.AdapterStrategy)
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			dashEmpty(m.Name),
 			dashEmpty(m.Role),
-			dashEmpty(m.Adapter),
+			dashEmpty(provider),
 			dashEmpty(model),
 			dashEmpty(m.Access),
 			joinOrDash(m.Tools),
@@ -61,6 +65,15 @@ func FormatTeamTable(resp client.TeamResponse) string {
 	}
 	_ = w.Flush()
 	return b.String()
+}
+
+// strategyWords lists what a member can use, with ">" when the order matters.
+func strategyWords(names []string, strategy string) string {
+	separator := " > "
+	if strategy == "rotate" {
+		separator = ", "
+	}
+	return strings.Join(names, separator) + " (" + strategy + ")"
 }
 
 // formatMemberLoad shows running role steps against the member's limit.

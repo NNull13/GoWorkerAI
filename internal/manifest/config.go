@@ -50,14 +50,16 @@ const (
 	MaxPromptBytes       = 16 << 10 // per-step prompt
 	MaxModelBytes        = 256
 	MaxModels            = 4
-	MaxEntries           = 128 // projects, profiles or workflows
-	MaxArgs              = 256
-	MaxArgBytes          = 4 << 10
-	MaxSteps             = 64
-	MaxInputs            = 64
-	MaxEnum              = 256
-	MaxInputBytes        = 64 << 10 // upper bound for Input.MaxBytes
-	MaxHandoffBytes      = 64 << 10 // upper bound for Output.MaxBytes
+	// MaxAlternates bounds Profile.Alternates.
+	MaxAlternates   = 3
+	MaxEntries      = 128 // projects, profiles or workflows
+	MaxArgs         = 256
+	MaxArgBytes     = 4 << 10
+	MaxSteps        = 64
+	MaxInputs       = 64
+	MaxEnum         = 256
+	MaxInputBytes   = 64 << 10 // upper bound for Input.MaxBytes
+	MaxHandoffBytes = 64 << 10 // upper bound for Output.MaxBytes
 )
 
 // Duration bounds and defaults.
@@ -173,6 +175,11 @@ type Profile struct {
 	Models        []string `json:"models,omitempty" yaml:"models,omitempty"`
 	ModelStrategy string   `json:"model_strategy,omitempty" yaml:"model_strategy,omitempty"`
 
+	// Alternates are other adapters that can run the profile, in order of
+	// preference after Adapter. AdapterStrategy says how the work is shared.
+	Alternates      []Alternate `json:"alternates,omitempty" yaml:"alternates,omitempty"`
+	AdapterStrategy string      `json:"adapter_strategy,omitempty" yaml:"adapter_strategy,omitempty"`
+
 	// Instructions and InstructionsFile are mutually exclusive. Load replaces
 	// InstructionsFile, relative to the manifest directory, by its content.
 	Instructions     string `json:"instructions,omitempty" yaml:"instructions,omitempty"`
@@ -194,6 +201,22 @@ type Profile struct {
 	Network bool `json:"network,omitempty" yaml:"network,omitempty"`
 
 	Native Native `json:"native,omitzero" yaml:"native,omitempty"`
+}
+
+// Alternate is another adapter that can run a profile.
+type Alternate struct {
+	Adapter string `json:"adapter" yaml:"adapter"`
+	// Model is optional; the adapter default applies when empty.
+	Model string `json:"model,omitempty" yaml:"model,omitempty"`
+}
+
+// adapters lists every adapter that can run the profile.
+func (p Profile) adapters() []string {
+	names := []string{p.Adapter}
+	for _, alternate := range p.Alternates {
+		names = append(names, alternate.Adapter)
+	}
+	return names
 }
 
 // Native holds the controls enforced by the adapter's own CLI.
@@ -518,6 +541,10 @@ func (p Profile) normalized() Profile {
 	p.Models = slices.Clone(p.Models)
 	if len(p.Models) >= 2 && p.ModelStrategy == workflows.ModelFallback {
 		p.ModelStrategy = ""
+	}
+	p.Alternates = slices.Clone(p.Alternates)
+	if len(p.Alternates) > 0 && p.AdapterStrategy == workflows.ModelFallback {
+		p.AdapterStrategy = ""
 	}
 	if p.MaxContinues != nil && *p.MaxContinues == 0 {
 		p.MaxContinues = nil

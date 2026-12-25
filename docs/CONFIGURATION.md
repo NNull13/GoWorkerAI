@@ -366,6 +366,8 @@ Claude Code receives a temporary mode-0600 configuration in the attempt artifact
 | `model` | no | One explicit model for the adapter, on one line of at most 256 bytes. Omit both model fields to use the adapter's default. |
 | `models` | no | One to four distinct model names for the same adapter, in preference order, each valid as `model`. Mutually exclusive with `model`. |
 | `model_strategy` | no | `fallback` (default) or `rotate`. Requires at least two entries in `models`. |
+| `alternates` | no | One to three other providers that share the work of the profile, in order, each `{adapter, model}`; `model` is optional. Every adapter must support the access, network, and limits of the profile. Mutually exclusive with `models`. |
+| `adapter_strategy` | no | `fallback` (default) or `rotate`. Requires `alternates`. See [Several providers](#several-providers). |
 | `skills` | no | Names of top-level skills granted to this profile. |
 | `instructions` | no | Inline text of at most 64 KiB. Mutually exclusive with `instructions_file`. |
 | `instructions_file` | no | Path relative to and contained in the manifest directory. Read by the local CLI and stored as inline instructions on apply. |
@@ -398,10 +400,42 @@ model is exhausted, the task waits until the earliest reset. Model choices
 survive a daemon restart. The hub relearns quota exhaustion from subsequent
 refusals after a restart.
 
-All models in one profile share the same adapter and permissions. Model lists
+All models in `models` share the same adapter and permissions. Model lists
 and strategies are excluded from workflow authority. The fake adapter supports
 `quota-<duration>` model names such as `quota-30m` to simulate a model-scoped
 refusal for dry runs.
+
+### Several providers
+
+`alternates` lets one member use more than one subscription:
+
+```yaml
+profiles:
+  implementer:
+    adapter: codex
+    alternates:
+      - {adapter: claude, model: sonnet}
+    adapter_strategy: rotate
+    access: edit_and_run
+team:
+  implementer: {profile: implementer, role: Implementer, max_parallel: 2}
+```
+
+With `fallback`, every task uses `adapter` until its quota runs out and then the
+next alternate, even in the middle of a step. With `rotate`, each new task goes
+to the provider that has waited the longest, so a second task starts on the
+second provider. Give the member a `max_parallel` of at least the number of
+providers, and `max_slots` and the project room for them, to have them work at
+the same time.
+
+A step stays on its provider through check repairs, continuations, and change
+requests, so the conversation goes on. When that provider runs out of quota,
+another one takes over in the same workspace, as with models, and starts a new
+conversation. The task waits only when every provider is exhausted.
+
+A `cross_provider` step never runs on the provider that made the edits. The
+alternates and their executables are part of the workflow authority; the
+strategy and the models are not.
 
 ### Provider login problems
 

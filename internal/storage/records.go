@@ -246,6 +246,10 @@ type QuotaNotice struct {
 	Exhausted               []string
 }
 
+// ProviderModel names an adapter and one of its models, or its default model
+// when that is empty.
+type ProviderModel struct{ Provider, Model string }
+
 // ProviderQuota describes an active quota pause attributed to an adapter and, when known, a model.
 type ProviderQuota struct {
 	Provider, Model       string
