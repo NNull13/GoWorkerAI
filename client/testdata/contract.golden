@@ -29,6 +29,7 @@ const LogAgent = "agent"
 const LogCheck = "check"
 const LogDeliver = "deliver"
 const LogLint = "lint"
+const LogSetup = "setup"
 const MaxChoosePathBytes = 4 << 10
 const MaxCreateTokenBytes = 4 << 10
 const MaxDecideApprovalBytes = 32 << 10

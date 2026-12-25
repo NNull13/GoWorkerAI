@@ -10,6 +10,7 @@ This document defines the operator manifest, the task request, and the publish a
 | --- | --- |
 | Decide on every change yourself | `rails: {approval: {policy: always}}` at the top level |
 | Choose a model | `model: sonnet` in a profile |
+| Install the dependencies of the project | `setup: {argv: [npm, ci], timeout: 10m}` in the project |
 | Change the tests that run | `check: {argv: ["make", "test"], timeout: 10m}` in the project |
 | Add a project | Another entry in `projects`, and its name in the `projects` list of each workflow it uses |
 | Work on more tasks at once | Raise `max_slots` and the `max_parallel` of the project and of the team member |
@@ -348,6 +349,8 @@ Claude Code receives a temporary mode-0600 configuration in the attempt artifact
 | `root` | yes | Absolute path to the repository. It cannot be `/`. |
 | `base_branch` | no | Local branch (at most 200 characters, valid as a Git branch name) that task workspaces start from. By default they start from the branch checked out in `root` at that moment. Either way the task records the branch, and `goworker deliver` uses it by default. Part of project and workflow authority; omitting it leaves the project's authority unchanged. A change does not hold tasks that already run. |
 | `max_parallel` | no | Project reservation limit, from 1 to 64. Defaults to 1. |
+| `setup.argv` | no | Fixed command that prepares the copy of the project where a task works, such as `[npm, ci]`. See [Dependencies](#dependencies). Same form as `check.argv`. Part of project and workflow authority. |
+| `setup.timeout` | no | Timeout for the setup, from `1s` to `24h`. Defaults to `10m`. Needs `setup.argv`. |
 | `check.argv` | for check steps | Fixed command as an argv array of at most 256 nonempty entries of at most 4 KiB each. The program must be an absolute path or a name on `PATH`. Run a script of the project with its interpreter, such as `["sh", "check.sh"]`. |
 | `check.format` | no | Set to `go_test` to collect Go test text diagnostics from a wrapper. Needs `check.argv`. Part of project and workflow authority. Supported direct `go test` commands are detected from argv. |
 | `check.timeout` | no | Timeout for the check process group, from `1s` to `24h`. Defaults to `10m` when a check command is configured. Needs `check.argv`. |
@@ -520,6 +523,26 @@ workflows:
       - {id: review, type: agent, role: reviewer, cross_provider: true}
       - {id: gate, type: approval, of: [implement, review], revise: implement}
 ```
+
+### Dependencies
+
+Each task works in a new copy of the project with the files that Git holds. What Git ignores, such as `node_modules` or `.venv`, is not there, and tests that need it fail. `setup` installs it:
+
+```yaml
+projects:
+  shop:
+    root: /path/to/shop
+    setup: {argv: [npm, ci], timeout: 10m}
+    check: {argv: [npm, test], timeout: 10m}
+```
+
+- It runs once in each copy, before the first step that has a check or whose agent may run commands, and again before the check of a delivery. A flow that only reads does not run it.
+- It runs outside the sandbox of the agents, as your user and with your network, like the check.
+- If it fails, the task fails before any agent starts, and `setup_failed` comes with the end of its output. The whole log is the one of kind `setup` in `goworker logs TASK`.
+- Use a command that leaves the files that Git holds as they are, such as `npm ci` and not `npm install`. A change that it makes counts as work of the task.
+- An agent without network cannot install a package that it adds. Add it yourself first.
+
+`goworker init` and the window propose the command from the lock file: npm, pnpm, Yarn, Bun or uv. For a `package.json` with dependencies and no lock file they propose `npm install --no-package-lock`.
 
 ### Agent step context
 
@@ -1029,7 +1052,7 @@ approvals:
 Every template sets the project and the check the same way:
 
 - **Project.** The ID is the repository directory name, sanitized to the ID pattern, with a `project-` prefix when it starts with a digit or looks like a YAML scalar. `root` is the Git root.
-- **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
+- **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test`, `uv.lock` runs `uv run pytest`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
 
 ### Basic template
 
@@ -1088,6 +1111,7 @@ Without `--expect` the command behaves as `--expect current`, so the first publi
 If another apply changed the active revision first, the command fails with `REVISION_CONFLICT`. The winning revision stays active. Tasks already admitted keep their own revision.
 
 After the first publication, review the reported authority changes before repeating `config apply` with `--yes`. Confirmation covers new or changed projects, new profiles or changes to their adapter, executable, access, network, or isolation, and new or changed execution authority for a workflow and project. Workflow authority includes ordered step IDs, types, profiles, role step settings and matching members, evidence references, fix attempt limits, and revision limits. [Rails](#rails), including the approval timeout, are not part of workflow authority; widening them needs `--yes` as described there. Skill contents and profile skill grants affect workflow authority. Changes only to instructions or prompts need no confirmation. Removing a project or workflow assignment can revoke authority for admitted tasks. A running task stops only before a step whose own authority changed; the confirmation error lists those tasks in `stops` and in its message, and each one waits for `goworker repin TASK` (see [Repin](API.md#repin)). `serve` can start with no active revision. Admission then fails with `NO_ACTIVE_CONFIG`.
+
 
 On a terminal, `config apply` lists what needs confirmation and asks. Anywhere else it fails and `--yes` confirms.
 

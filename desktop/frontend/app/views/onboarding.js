@@ -15,6 +15,7 @@ let onboardingPicked = {};
 const onboardingFields = {
   root: ["onboarding-project-root", "error-onboarding-root"],
   check: ["onboarding-check", "error-onboarding-check"],
+  setup: ["onboarding-setup", "error-onboarding-setup"],
   name: ["onboarding-project-name", "error-onboarding-name"],
 };
 
@@ -76,6 +77,9 @@ function renderOnboardingProject() {
     onboardingFilledRoot = info.root;
     $("onboarding-check").value = info.check.argv?.join(" ") ?? "";
     $("onboarding-project-name").value = info.name;
+    $("onboarding-setup").value = info.setup?.join(" ") ?? "";
+    // Only a project whose tool installs its dependencies needs the field.
+    $("onboarding-setup-field").hidden = !info.setup;
   }
   renderOnboardingCheck();
 }
@@ -232,6 +236,7 @@ function handleOnboardingError(error) {
       let field = "name";
       if (path.endsWith(".root")) field = "root";
       else if (path.includes(".check")) field = "check";
+      else if (path.includes(".setup")) field = "setup";
       failOnboardingField(field, detail);
       return;
     }
@@ -275,6 +280,7 @@ async function submitOnboardingForm(event) {
   const manifest = GoWorkerLogic.starterManifest({
     root: info.root,
     name: projectName,
+    setup: GoWorkerLogic.checkArgv($("onboarding-setup").value, info.setup),
     check: GoWorkerLogic.checkArgv($("onboarding-check").value, info.check.argv),
     ...onboardingTeam(),
   });

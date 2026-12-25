@@ -6,6 +6,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,25 +15,60 @@ import (
 	"strings"
 )
 
-// checkDetector maps a marker file at the repository root to a check command.
-type checkDetector struct {
+// detector maps a marker file at the repository root to a command.
+type detector struct {
 	marker string
 	argv   []string
 }
 
 // checkDetectors lists the markers in priority order.
-var checkDetectors = []checkDetector{
+var checkDetectors = []detector{
 	{"go.mod", []string{"go", "test", "./..."}},
 	{"package.json", []string{"npm", "test"}},
+	{"uv.lock", []string{"uv", "run", "pytest"}},
 	{"pyproject.toml", []string{"pytest"}},
 	{"pytest.ini", []string{"pytest"}},
 	{"Cargo.toml", []string{"cargo", "test"}},
 }
 
+// setupDetectors lists the lock files whose tool installs exactly what they say
+// and leaves them as they are.
+var setupDetectors = []detector{
+	{"package-lock.json", []string{"npm", "ci"}},
+	{"npm-shrinkwrap.json", []string{"npm", "ci"}},
+	{"pnpm-lock.yaml", []string{"pnpm", "install", "--frozen-lockfile"}},
+	{"yarn.lock", []string{"yarn", "install", "--frozen-lockfile"}},
+	{"bun.lock", []string{"bun", "install", "--frozen-lockfile"}},
+	{"uv.lock", []string{"uv", "sync", "--locked"}},
+}
+
+// DetectSetup returns the command that installs the dependencies of the
+// repository at root, which a new checkout does not have, or nil when nothing
+// tells that it needs one.
+func DetectSetup(root string) []string {
+	if argv := detect(root, setupDetectors); argv != nil {
+		return argv
+	}
+	var manifest struct {
+		Dependencies    map[string]any `json:"dependencies"`
+		DevDependencies map[string]any `json:"devDependencies"`
+	}
+	data, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if err != nil || json.Unmarshal(data, &manifest) != nil || len(manifest.Dependencies)+len(manifest.DevDependencies) == 0 {
+		return nil
+	}
+	// A new lock file would count as work of the task.
+	return []string{"npm", "install", "--no-package-lock"}
+}
+
 // DetectCheck returns the check command for the repository at root, or nil
 // when no marker file tells which one it is.
 func DetectCheck(root string) []string {
-	for _, d := range checkDetectors {
+	return detect(root, checkDetectors)
+}
+
+func detect(root string, detectors []detector) []string {
+	for _, d := range detectors {
 		if _, err := os.Stat(filepath.Join(root, d.marker)); err == nil {
 			return d.argv
 		}

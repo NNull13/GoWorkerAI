@@ -18,8 +18,11 @@ type projectInfo struct {
 	Root string `json:"root"`
 	Name string `json:"name"`
 	// Subfolder is true when the chosen folder is inside Root, not Root itself.
-	Subfolder bool         `json:"subfolder"`
-	Check     projectCheck `json:"check"`
+	Subfolder bool `json:"subfolder"`
+	// Setup installs what a new checkout does not have; empty when nothing tells
+	// that the project needs it.
+	Setup []string     `json:"setup,omitempty"`
+	Check projectCheck `json:"check"`
 }
 
 type projectCheck struct {
@@ -59,6 +62,7 @@ func inspectProject(ctx context.Context, dir string) (projectInfo, error) {
 		Root:      root,
 		Name:      repository.ProjectID(root),
 		Subfolder: !os.SameFile(info, chosen),
+		Setup:     repository.DetectSetup(root),
 		Check:     projectCheck{Argv: argv, Detected: argv != nil},
 	}, nil
 }

@@ -29,6 +29,7 @@ var CheckPlaceholder = []string{"sh", "-c", "echo 'goworker: set projects.<id>.c
 type initManifest struct {
 	Project  string
 	Root     string
+	Setup    string // empty when the project needs none
 	Check    string
 	Detected bool
 	starterTeam
@@ -91,6 +92,10 @@ apiVersion: goworker/v1
 projects:
   {{.Project}}:
     root: {{.Root}}
+{{- if .Setup}}
+    # Prepares the copy of each task: Git does not hold your dependencies.
+    setup: {argv: {{.Setup}}, timeout: 10m}
+{{- end}}
 {{- if .Detected}}
     # Detected from the repository. Change it if your check differs.
 {{- else}}
@@ -269,6 +274,12 @@ func renderManifest(manifest *template.Template, root, file string, team starter
 	if err != nil {
 		return nil, err
 	}
+	var setup []byte
+	if argv := repository.DetectSetup(root); argv != nil {
+		if setup, err = json.Marshal(argv); err != nil {
+			return nil, err
+		}
+	}
 	quotedRoot, err := json.Marshal(root)
 	if err != nil {
 		return nil, err
@@ -277,7 +288,7 @@ func renderManifest(manifest *template.Template, root, file string, team starter
 	err = manifest.Execute(&buf, struct {
 		initManifest
 		File string
-	}{initManifest{repository.ProjectID(root), string(quotedRoot), string(check), detected, team}, file})
+	}{initManifest{repository.ProjectID(root), string(quotedRoot), string(setup), string(check), detected, team}, file})
 	return buf.Bytes(), err
 }
 

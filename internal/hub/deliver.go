@@ -500,7 +500,7 @@ func (h *Hub) checkMerged(ctx context.Context, d *delivery, commit string) error
 	if err := os.MkdirAll(artifacts, 0o700); err != nil {
 		return err
 	}
-	for _, command := range []workflows.Command{d.project.Check, d.project.Lint} {
+	for _, command := range []workflows.Command{d.project.Setup, d.project.Check, d.project.Lint} {
 		if len(command.Argv) == 0 {
 			continue
 		}

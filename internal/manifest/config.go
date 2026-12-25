@@ -136,6 +136,10 @@ type Project struct {
 	// the branch checked out in root when the task starts.
 	BaseBranch string `json:"base_branch,omitempty" yaml:"base_branch,omitempty"`
 
+	// Setup is the fixed command that prepares a new task workspace, such as one
+	// that installs the dependencies that Git does not hold.
+	Setup Command `json:"setup,omitzero" yaml:"setup,omitempty"`
+
 	// Check is the fixed command run by check steps. It may be left empty if
 	// no workflow runs a check step on this project.
 	Check Command `json:"check,omitzero" yaml:"check,omitempty"`
@@ -479,6 +483,7 @@ func (c configDTO) normalized() configDTO {
 
 func (p Project) normalized() Project {
 	p.Root = cleanPath(p.Root)
+	p.Setup = p.Setup.normalized()
 	p.Check = p.Check.normalized()
 	p.Rails = p.Rails.normalized()
 	if p.MaxParallel != nil {

@@ -2139,11 +2139,12 @@
   // of an implementer, a reviewer and a coordinator, the implement workflow and,
   // unless the coordinator is simulated, the big-goal one. Without a check
   // command implement has no check step.
-  function starterManifest({ root, name, check, implementer, reviewer, coordinator }) {
+  function starterManifest({ root, name, setup, check, implementer, reviewer, coordinator }) {
     if (!isValidManifestId(name)) {
       throw new Error(`invalid project name "${name}"`);
     }
     const project = { root, max_parallel: STARTER_PARALLEL };
+    if (setup) project.setup = { argv: setup, timeout: "10m" };
     const implement = {
       id: "implement",
       type: "agent",
@@ -3184,6 +3185,7 @@
     ["check_out_of_scope", /^check_failed_out_of_scope: step ([^;\s]+)/],
     ["check_failed", /^check_failed: step (\S+) failed with exit status -?\d+/],
     ["report", /^handoff (?:invalid|exceeds)/],
+    ["setup", /^setup_failed: .+ failed with exit status -?\d+/],
     ["project_missing", /^the project folder is not there/],
     ["project_not_allowed", /^the daemon is not allowed to read the project folder/],
     ["project_no_repository", /^the project folder is not a Git repository/],

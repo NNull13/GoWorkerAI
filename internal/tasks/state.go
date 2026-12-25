@@ -285,6 +285,9 @@ const (
 	ApprovalForced EventKind = "approval_forced"
 	// WorkspaceCreated records the branch a task's workspace started from.
 	WorkspaceCreated EventKind = "workspace_created"
+	// WorkspaceSetUp records that the setup command of the project prepared the
+	// workspace.
+	WorkspaceSetUp EventKind = "workspace_set_up"
 	// DeliveryStarted records that a succeeded task's work is on its way into
 	// a branch, and again with the merged commit just before the branch moves,
 	// so a delivery that stopped halfway can be told apart after a restart.

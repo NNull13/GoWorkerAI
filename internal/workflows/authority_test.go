@@ -170,7 +170,7 @@ func TestAuthorityRequiresRoleMembersAndTheirProfiles(t *testing.T) {
 	}
 }
 
-func TestAuthorityCheckFormat(t *testing.T) {
+func TestAuthorityOfProjectCommands(t *testing.T) {
 	prior := authorityFixture()
 	project := prior.Projects["repo"]
 	project.Check = Command{Argv: []string{"go", "test", "./..."}, Timeout: time.Minute}
@@ -182,11 +182,17 @@ func TestAuthorityCheckFormat(t *testing.T) {
 		t.Fatalf("authority with omitted format = %q, %t, want %s", got, ok, want)
 	}
 
-	next := authorityFixture()
-	project.Check.Format = CheckFormatGoTest
-	next.Projects["repo"] = project
-	if got, want := AuthorityChanges(prior, next), []string{"project/repo", "workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("AuthorityChanges = %v, want %v", got, want)
+	for name, change := range map[string]func(*Project){
+		"check format":  func(p *Project) { p.Check.Format = CheckFormatGoTest },
+		"setup":         func(p *Project) { p.Setup.Argv = []string{"npm", "ci"} },
+		"setup timeout": func(p *Project) { p.Setup = Command{Argv: []string{"npm", "ci"}, Timeout: time.Hour} },
+	} {
+		next, changed := authorityFixture(), project
+		change(&changed)
+		next.Projects["repo"] = changed
+		if got, want := AuthorityChanges(prior, next), []string{"project/repo", "workflow/flow/repo"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: AuthorityChanges = %v, want %v", name, got, want)
+		}
 	}
 }
 

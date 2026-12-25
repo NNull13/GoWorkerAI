@@ -1581,6 +1581,7 @@ for (const [reason, code, params] of [
   ["incomplete: step fix is still incomplete after 2 continuations; see artifacts/t_1/fix.log", "incomplete", {step: "fix", why: ""}],
   ["check_failed: step test.2 failed with exit status 1; see artifacts/t_1/test.2.log\nFAIL", "check_failed", {step: "test.2", why: ""}],
   ["check_failed_out_of_scope: step test; see artifacts/t_1/test.log", "check_out_of_scope", {step: "test", why: ""}],
+  ["setup_failed: npm failed with exit status 1; see artifacts/t_1/.setup.log\nnpm error", "setup", {step: "", why: ""}],
   ["the project folder is not there: /work/app", "project_missing", {step: "", why: ""}],
   ["the daemon is not allowed to read the project folder: /work/app", "project_not_allowed", {step: "", why: ""}],
   ["the project folder is not a Git repository: /work/app", "project_no_repository", {step: "", why: ""}],

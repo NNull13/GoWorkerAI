@@ -556,6 +556,7 @@ const (
 	LogCheck   = "check"
 	LogLint    = "lint"
 	LogDeliver = "deliver"
+	LogSetup   = "setup"
 )
 
 // MaxLogTail is the most bytes of one log that GET /tasks/{id}/logs returns.
@@ -568,7 +569,7 @@ type TaskLog struct {
 	Step   string    `json:"step"`
 	Round  int       `json:"round"`
 	Repair int       `json:"repair,omitempty"`
-	Kind   string    `json:"kind"` // LogAgent, LogCheck, LogLint or LogDeliver
+	Kind   string    `json:"kind"` // LogAgent, LogCheck, LogLint, LogDeliver or LogSetup
 	Size   int64     `json:"size"`
 	At     time.Time `json:"at"` // when it was last written
 }

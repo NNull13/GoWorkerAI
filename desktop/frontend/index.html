@@ -98,6 +98,12 @@
               </div>
               <div id="onboarding-found" class="onboarding-found" hidden>
                 <p id="onboarding-repository" class="onboarding-summary" role="status"></p>
+                <div id="onboarding-setup-field" class="form-field" hidden>
+                  <label for="onboarding-setup"><span data-i18n="onboarding.setup_label">Prepare command</span></label>
+                  <input id="onboarding-setup" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-setup-hint">
+                  <small id="onboarding-setup-hint" data-i18n="onboarding.setup_hint">Installs your dependencies in the copy of each task. Git does not hold them.</small>
+                  <p id="error-onboarding-setup" class="field-error" role="alert" hidden></p>
+                </div>
                 <div class="form-field">
                   <label for="onboarding-check"><span data-i18n="onboarding.check_label">Test command</span></label>
                   <input id="onboarding-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-check-hint">

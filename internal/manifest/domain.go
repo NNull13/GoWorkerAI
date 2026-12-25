@@ -93,6 +93,10 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 
 func (p Project) domain(id string) (workflows.Project, error) {
 	path := joinPath("projects", id)
+	setup, err := p.Setup.domain(joinPath(path, "setup"))
+	if err != nil {
+		return workflows.Project{}, err
+	}
 	check, err := p.Check.domain(joinPath(path, "check"))
 	if err != nil {
 		return workflows.Project{}, err
@@ -107,7 +111,7 @@ func (p Project) domain(id string) (workflows.Project, error) {
 	if err != nil {
 		return workflows.Project{}, err
 	}
-	return workflows.Project{ID: id, Root: p.Root, BaseBranch: p.BaseBranch, Check: check, Lint: lint, MaxParallel: dispatchLimit(p.MaxParallel), Rails: rails}, nil
+	return workflows.Project{ID: id, Root: p.Root, BaseBranch: p.BaseBranch, Setup: setup, Check: check, Lint: lint, MaxParallel: dispatchLimit(p.MaxParallel), Rails: rails}, nil
 }
 
 // profile maps one profile, with its skills and the executable of its adapter.

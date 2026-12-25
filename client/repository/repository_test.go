@@ -28,6 +28,7 @@ func TestDetectCheck(t *testing.T) {
 	}{
 		{"go", []string{"go.mod"}, []string{"go", "test", "./..."}},
 		{"node", []string{"package.json"}, []string{"npm", "test"}},
+		{"uv", []string{"pyproject.toml", "uv.lock"}, []string{"uv", "run", "pytest"}},
 		{"pyproject", []string{"pyproject.toml"}, []string{"pytest"}},
 		{"pytest.ini", []string{"pytest.ini"}, []string{"pytest"}},
 		{"cargo", []string{"Cargo.toml"}, []string{"cargo", "test"}},
@@ -45,6 +46,36 @@ func TestDetectCheck(t *testing.T) {
 			}
 			if got := repository.DetectCheck(dir); !slices.Equal(got, tt.want) {
 				t.Fatalf("DetectCheck = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDetectSetup(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"npm lock", map[string]string{"package.json": "{}", "package-lock.json": ""}, "npm ci"},
+		{"pnpm lock", map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, "pnpm install --frozen-lockfile"},
+		{"uv lock", map[string]string{"pyproject.toml": "", "uv.lock": ""}, "uv sync --locked"},
+		{"node without a lock", map[string]string{"package.json": `{"devDependencies":{"vite":"7"}}`}, "npm install --no-package-lock"},
+		{"node without dependencies", map[string]string{"package.json": `{"name":"x"}`}, ""},
+		{"broken package.json", map[string]string{"package.json": `{`}, ""},
+		{"go", map[string]string{"go.mod": ""}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for name, data := range tt.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := strings.Join(repository.DetectSetup(dir), " "); got != tt.want {
+				t.Fatalf("DetectSetup = %q, want %q", got, tt.want)
 			}
 		})
 	}

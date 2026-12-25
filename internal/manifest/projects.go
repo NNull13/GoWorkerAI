@@ -17,6 +17,11 @@ func (p Project) validate(errs *Errors, path string) {
 	if p.BaseBranch != "" && !validBranch(p.BaseBranch) {
 		errs.add(CodeInvalidValue, joinPath(path, "base_branch"), "invalid branch name %q", p.BaseBranch)
 	}
+	setupPath := joinPath(path, "setup")
+	if p.Setup.Format != "" || p.Setup.Lint != nil || p.Setup.MaxParallel != nil {
+		errs.add(CodeInvalidValue, setupPath, "setup accepts only argv and timeout")
+	}
+	p.Setup.validate(errs, setupPath)
 	p.Check.validate(errs, joinPath(path, "check"))
 	p.Check.validateLint(errs, joinPath(path, "check"))
 	p.validateCheckParallel(errs, joinPath(path, "check"))
@@ -86,11 +91,12 @@ func (p Project) validateCheckParallel(errs *Errors, path string) {
 	}
 }
 
-// validateCheckPrograms rejects a relative path as the program of a check or
-// its lint, which would not run from the task workspace.
+// validateCheckPrograms rejects a relative path as the program of a setup, a
+// check or its lint, which would not run from the task workspace.
 func (c configDTO) validateCheckPrograms(errs *Errors) {
 	for _, id := range sortedKeys(c.Projects) {
 		check, path := c.Projects[id].Check, joinPath(joinPath("projects", id), "check")
+		checkProgram(errs, joinPath(joinPath(joinPath("projects", id), "setup"), "argv"), c.Projects[id].Setup.Argv)
 		checkProgram(errs, joinPath(path, "argv"), check.Argv)
 		if check.Lint != nil {
 			checkProgram(errs, joinPath(joinPath(path, "lint"), "argv"), check.Lint.Argv)

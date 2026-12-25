@@ -103,6 +103,8 @@ func wireLog(log *statedir.Log, kinds map[string]workflows.StepKind) client.Task
 		kind = client.LogLint
 	case log.Step == "deliver":
 		kind = client.LogDeliver
+	case log.Step == setupLog:
+		kind = client.LogSetup
 	case kinds[log.Step] == workflows.StepCheck:
 		kind = client.LogCheck
 	}

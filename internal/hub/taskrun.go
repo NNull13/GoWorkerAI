@@ -40,6 +40,8 @@ type taskRun struct {
 	// checked is the timing of the check that ran last, zero after any other
 	// step.
 	checked checkTiming
+	// isSetUp says that the setup command of the project ran in the workspace.
+	isSetUp bool
 }
 
 // execute runs the steps that the task has left and returns how the attempt
@@ -301,6 +303,11 @@ func (r *taskRun) runStep(ctx context.Context, step workflows.Step, index, fixAt
 		}
 		member, step.Profile = held, r.cfg.Team[held].Profile
 		step.CompletionStatus = r.cfg.Profiles[step.Profile].MaxContinues > 0
+	}
+	if step.Kind == workflows.StepCheck || r.cfg.Profiles[step.Profile].Access == workflows.AccessEditAndRun {
+		if err := r.setUp(ctx, index); err != nil {
+			return workflows.StepEvidence{}, "", err
+		}
 	}
 	if step.From == nil {
 		step.From = r.latestSteps(index)

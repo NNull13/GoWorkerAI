@@ -79,6 +79,9 @@ type Project struct {
 	// BaseBranch is the branch task workspaces start from; empty means the
 	// one checked out in Root.
 	BaseBranch string
+	// Setup is the command that prepares a new workspace; zero if the project
+	// needs none.
+	Setup Command
 	// Check is the command run by check steps; zero if the project has none.
 	Check Command
 	// Lint is the command run after Check passes; zero if the project has none.

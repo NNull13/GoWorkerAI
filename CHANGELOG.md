@@ -6,6 +6,7 @@ User-visible changes on `develop`.
 
 - A change that is only on protected paths, such as a GitHub workflow, now waits for your decision. It went back to the agent, which removed it, and the task failed with "the agent made no changes". When the rules leave nothing of a change, the failure names the rule.
 - A reviewer now knows what your rules blocked, so it no longer asks the agent to put a blocked secret back.
+- Projects with dependencies that Git does not hold, such as `node_modules`, now work. The new `setup` command of a project installs them in the copy of each task and before the check of a delivery. `goworker init` and the window propose it from your lock file. An existing configuration needs the line, for example `setup: {argv: [npm, ci]}`.
 - On a terminal, `goworker config apply` lists what needs your confirmation and asks. The first publication of a team failed until you added `--yes`.
 - A delivery that conflicts says how to go on: merge the branch of the task with git, then deliver again. It only named the files. The window also gives the reason of a failed delivery in your language.
 - Agents that run commands can compile Go at the first try. Their sandbox blocked the Go build cache, so each Claude and Antigravity agent lost a call to find out. Each project now has a cache for its agents, apart from the one that checks use.
