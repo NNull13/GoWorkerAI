@@ -18,6 +18,8 @@ function renderConnection() {
   $("load-notice").classList.toggle("is-offline", state === "offline");
   // The window tries again every second: writing the same text would announce it each time.
   if ($("load-status").textContent !== text) $("load-status").textContent = text;
+  $("load-note").hidden = state !== "offline";
+  $("load-note").textContent = state === "offline" ? t(currentSnapshot ? "load.stale" : "load.retrying") : "";
   const command = connectionError?.payload?.command ?? "";
   $("load-recovery").hidden = !command;
   $("load-command").textContent = command;

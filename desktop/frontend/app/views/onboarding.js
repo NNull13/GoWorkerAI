@@ -86,6 +86,7 @@ function renderOnboardingCheck() {
   let key = command === detected ? "onboarding.check_detected" : "onboarding.check_custom";
   if (!command) key = detected ? "onboarding.check_skipped" : "onboarding.check_none";
   $("onboarding-check-hint").textContent = t(key);
+  renderOnboardingMap();
 }
 
 function onboardingTeam() {
@@ -104,13 +105,14 @@ function renderOnboardingTeam() {
   } else if (onboardingProvidersError) {
     list.replaceChildren(element("li", "tone-red", t("onboarding.providers_failed", { detail: errorText(onboardingProvidersError) })));
   } else {
+    const ready = choices.length > 1 && choices.every(({ state }) => state === "ready");
     const tones = { ready: "tone-green", unchecked: "tone-green", signed_out: "tone-amber" };
-    list.replaceChildren(...choices.map((choice) => {
+    list.replaceChildren(...(ready ? [element("li", "tone-green", t("onboarding.providers_ready", { tools: joinNames(choices.map(({ id }) => providerName(id))) }))] : choices.map((choice) => {
       const item = element("li", tones[choice.state] ?? "");
       item.append(element("strong", "", providerName(choice.id)), element("span", "", t(`onboarding.provider.${choice.state}`)));
       if (choice.loginCommand) item.append(element("code", "", choice.loginCommand));
       return item;
-    }));
+    })));
   }
 
   const team = onboardingTeam();
@@ -127,7 +129,25 @@ function renderOnboardingTeam() {
   const trial = $("onboarding-trial");
   trial.hidden = onboardingProvidersLoading || Object.values(team).some((id) => id !== "fake");
   trial.textContent = t(ids.length === 1 ? "onboarding.trial_no_tools" : "onboarding.trial");
+  renderOnboardingMap();
   renderOnboardingPublish();
+}
+
+// renderOnboardingMap shows the way of every change, with who does each step once the person chose.
+function renderOnboardingMap() {
+  const team = onboardingStep === 2 && !onboardingProvidersLoading ? onboardingTeam() : {};
+  const command = $("onboarding-check").value.trim();
+  const steps = [
+    { id: "implementer", type: "agent", name: t("onboarding.role.implementer"), by: team.implementer && providerName(team.implementer) },
+    // Until the folder is known, its tests are part of the promise.
+    ...(command || !onboardingProject?.info ? [{ id: "check", type: "check", name: t("onboarding.map.tests"), by: command }] : []),
+    { id: "reviewer", type: "agent", name: t("onboarding.role.reviewer"), by: team.reviewer && providerName(team.reviewer) },
+    { id: "approval", type: "approval", name: t("onboarding.map.you"), by: t("onboarding.map.decide") },
+  ];
+  $("onboarding-map").replaceChildren(flowMap(steps, {
+    label: steps.map(({ name, by }) => [name, by].filter(Boolean).join(": ")).join(", "),
+    name: (step) => [step.name, step.by ?? ""], pathText: pathName,
+  }));
 }
 
 function renderOnboardingPublish() {
@@ -152,23 +172,18 @@ async function loadOnboardingProviders(refresh) {
   renderOnboardingTeam();
 }
 
-function renderOnboardingSummary() {
-  const info = onboardingProject?.info;
-  if (!info) return;
-  const command = $("onboarding-check").value.trim();
-  const tests = command ? t("onboarding.summary_tests", { command }) : t("onboarding.check_skipped");
-  $("onboarding-project-summary").textContent = `${t("onboarding.project_summary", { name: $("onboarding-project-name").value.trim(), root: info.root })} · ${tests}`;
+function renderOnboardingHeading() {
+  $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step: onboardingStep });
+  $("onboarding-title").textContent = t(onboardingStep === 1 ? "onboarding.title" : "onboarding.team_title", { project: $("onboarding-project-name").value.trim() });
+  $("onboarding-subtitle").textContent = t(onboardingStep === 1 ? "onboarding.subtitle" : "onboarding.team_subtitle");
+  renderOnboardingMap();
 }
 
 function setOnboardingStep(step) {
   onboardingStep = step;
-  $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step });
-  $("onboarding-pill-1").classList.toggle("is-active", step === 1);
-  $("onboarding-pill-1").classList.toggle("is-done", step === 2);
-  $("onboarding-pill-2").classList.toggle("is-active", step === 2);
   $("onboarding-step-1").hidden = step !== 1;
   $("onboarding-step-2").hidden = step !== 2;
-  renderOnboardingSummary();
+  renderOnboardingHeading();
   renderOnboardingPublish();
 }
 
@@ -295,10 +310,9 @@ async function chooseOnboardingFolder() {
 
 function refreshOnboardingLanguage() {
   if (!$("onboarding-card") || $("onboarding-card").hidden) return;
-  $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step: onboardingStep });
   clearOnboardingErrors();
   renderOnboardingProject();
-  renderOnboardingSummary();
+  renderOnboardingHeading();
   renderOnboardingTeam();
 }
 

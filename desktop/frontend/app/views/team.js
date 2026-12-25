@@ -188,8 +188,9 @@ function renderTeam() {
     const titles = element("div", "member-titles");
     titles.append(
       element("h3", "member-name mono", member.name),
-      element("p", "member-role", member.role || "—"),
     );
+    // A member called like its role says it once.
+    if (member.role?.toLowerCase() !== member.name.toLowerCase()) titles.append(element("p", "member-role", member.role || "—"));
     identity.append(avatar, titles);
     top.append(identity);
     card.append(top);

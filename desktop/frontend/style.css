@@ -470,7 +470,8 @@ button.member-activity:focus-visible { outline: 2px solid var(--green); outline-
 
 main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 42px) 32px; }
 .load-notice { color: var(--muted); font-size: var(--t-s); overflow-wrap: anywhere; }
-.load-notice.is-offline { max-width: 760px; padding: 16px 18px; border: 1px solid var(--line); border-left: 3px solid var(--red); border-radius: 8px; color: var(--text); }
+.load-notice.is-offline { width: min(100%, 760px); margin: 0 auto var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--red-line); border-radius: var(--r-m); background: var(--red-bg); color: var(--text); font-size: var(--t-m); }
+.load-note { margin: var(--s-1) 0 0; color: var(--soft); font-size: var(--t-s); }
 .load-recovery { margin-top: 12px; }
 .load-recovery > div { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .load-recovery code { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; user-select: text; }
@@ -846,7 +847,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .workflow-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .workflow-card-projects { overflow: hidden; color: var(--muted); font-size: var(--t-xs); text-overflow: ellipsis; white-space: nowrap; }
 .workflow-card-name { font-size: var(--t-l); font-weight: 680; color: var(--text); overflow-wrap: anywhere; }
-.mini-step-arrow { color: var(--muted); font-size: var(--t-xs); }
 .workflow-starts { margin-top: auto; border-top: 1px solid var(--line-soft); font-size: var(--t-s); }
 .workflow-starts-line { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-3) 0 0; border-radius: var(--r-s); list-style: none; }
 .workflow-starts-line::-webkit-details-marker { display: none; }
@@ -1081,40 +1081,14 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .onboarding-card:not([hidden]) ~ .view-tabs,
 .onboarding-card:not([hidden]) ~ [role="tabpanel"],
 body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-button) { display: none; }
-.onboarding-card {
-  margin-bottom: 18px;
-  padding: 20px 22px;
-  border-color: var(--green-line);
-  background: linear-gradient(180deg, var(--surface) 0%, var(--panel) 100%);
-}
-.onboarding-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px 18px;
-  margin-bottom: 16px;
-}
-.onboarding-header h2 { margin-top: 4px; font-size: var(--t-xl); letter-spacing: -.02em; }
-.onboarding-pills { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.onboarding-pill {
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--inset);
-  color: var(--muted);
-  font-size: var(--t-xs);
-  font-weight: 620;
-}
-.onboarding-pill.is-active {
-  border-color: var(--green-line);
-  background: var(--green-bg);
-  color: var(--green);
-}
-.onboarding-pill.is-done {
-  border-color: var(--green-line);
-  color: var(--green);
-}
+.onboarding-card { width: min(100%, 760px); margin: clamp(0px, 7vh, 72px) auto var(--s-5); padding: clamp(var(--s-4), 4vw, var(--s-6)); }
+.onboarding-header { display: flex; flex-wrap: wrap-reverse; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-5); }
+.onboarding-header h2 { font-size: var(--t-2xl); letter-spacing: -.025em; }
+.onboarding-subtitle { max-width: 56ch; margin: var(--s-2) 0 0; color: var(--soft); }
+.onboarding-kicker { margin: 0; color: var(--muted); font-size: var(--t-s); }
+.onboarding-map { margin: var(--s-5) 0; padding: var(--s-5) var(--s-3) var(--s-4); border: 1px solid var(--line-soft); border-radius: var(--r-m); background: var(--field); }
+.onboarding-map .flow-map-canvas { margin-inline: auto; }
+.onboarding-tools-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); width: 100%; }
 .onboarding-step { display: grid; gap: 14px; }
 .onboarding-folder { display: flex; flex-wrap: wrap; gap: 8px; }
 .onboarding-folder input { flex: 1 1 260px; }
@@ -1185,6 +1159,9 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .cockpit-alerts:not(.has-alerts) { padding: 0; border: 0; background: none; }
 .cockpit-alerts:not(.has-alerts) .cockpit-card-head { display: none; }
 .cockpit-alerts.has-alerts { border-left: 3px solid var(--amber); }
+/* Before the first task every figure is a zero: the first steps say more. */
+.cockpit.is-new :is(.cockpit-kpis, .cockpit-column:first-child, .cockpit-card:has(#cockpit-intake)) { display: none; }
+.cockpit.is-new .cockpit-grid { grid-template-columns: minmax(0, 1fr); }
 .cockpit-clear { color: var(--green); }
 .cockpit-clear::before { content: "✓" / ""; margin-right: 8px; }
 .cockpit-alert-list { margin: 0; padding: 0; list-style: none; }
@@ -1290,7 +1267,7 @@ button.row-button:hover strong { text-decoration: underline; text-underline-offs
 .outcome-running { background: var(--blue-line); border-color: var(--blue); }
 .outcome-done { background: var(--green-line); border-color: var(--green); }
 .outcome-repair { background: var(--amber-line); border-color: var(--amber); }
-.outcome-paused { background: repeating-linear-gradient(45deg, var(--amber-line) 0 4px, var(--amber-line) 4px 8px); border-color: var(--amber); }
+.outcome-paused { background: repeating-linear-gradient(45deg, var(--amber-line) 0 4px, var(--amber-bg) 4px 8px); border-color: var(--amber); }
 .outcome-waiting { background: repeating-linear-gradient(45deg, var(--blue-line) 0 4px, var(--overlay) 4px 8px); border-color: var(--amber); }
 .outcome-failed { background: var(--red-line); border-color: var(--red); }
 .outcome-cancelled { background: var(--line-strong); border-color: var(--soft); }
@@ -1372,7 +1349,7 @@ kbd {
 .failure-log { margin-top: 6px; }
 .failure-log summary { color: var(--muted); font-size: var(--t-xs); }
 
-.submit-modes { margin: 0; }
+.submit-modes { margin: var(--s-3) 0 0; }
 .ask-form { display: grid; gap: 10px; }
 .ask-form textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--inset); color: var(--text); font: inherit; resize: vertical; }
 .ask-form textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }

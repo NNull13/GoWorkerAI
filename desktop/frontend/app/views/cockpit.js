@@ -518,6 +518,10 @@ function renderFirstSteps(tasks, approvals) {
     if (run) {
       const button = element("button", "action-button action-primary", t(id === "task" ? "new.title" : "cockpit.alert.open"));
       button.type = "button";
+      if (id === "task") {
+        button.dataset.needsDaemon = "";
+        button.disabled = !daemonLive();
+      }
       button.onclick = run;
       item.append(button);
     }
@@ -551,6 +555,7 @@ function renderCockpit() {
   renderLanes(lanes);
   // Panels without data stay hidden instead of announcing work that is not there.
   $("cockpit-timeline-card").hidden = !hasHistory(tasks, now);
+  $("cockpit").classList.toggle("is-new", tasks.length === 0);
   renderFirstSteps(tasks, approvals);
   renderWindowPicker();
   const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").flatMap((member) => [member.name, member.profile]);

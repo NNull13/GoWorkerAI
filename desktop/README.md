@@ -26,11 +26,11 @@ If no daemon answers there, the window starts one. It uses the `goworker` beside
 
 The window starts the daemon with the `PATH` of your login shell, so the daemon finds the same agent CLIs as your terminal. This matters most when you open the window from Finder.
 
-If the daemon does not answer, the window says why and shows the command to run. The window never starts a daemon in a directory that holds a forwarded socket or a copy of the token but no `state.sqlite`. That is the directory of a daemon on another machine. See [Remote](../docs/REMOTE.md).
+If the daemon does not answer, the window says why, shows the command to run, and keeps the last known state on the page until it connects again. The window never starts a daemon in a directory that holds a forwarded socket or a copy of the token but no `state.sqlite`. That is the directory of a daemon on another machine. See [Remote](../docs/REMOTE.md).
 
 ## First run
 
-With no configuration published, the window asks for two things:
+With no configuration published, the window shows the way of every change on a map and asks for two things:
 
 1. **Your project**: a folder inside a Git repository with at least one commit. It detects the test command, which you can change.
 2. **Your team**: an implementer, a reviewer and a coordinator, proposed from the agent CLIs that are installed and signed in. Without any, it proposes the simulated agent, which changes nothing.

@@ -885,3 +885,47 @@ assert.deepEqual(keys([empty], ["elevated_risk"]), [false], "with checks, the em
 assert.deepEqual(keys(["no check passed"], ["check_not_passed"]), [false]);
 `, "logic.js")
 }
+
+// The first screen shows the way of a change, and who does each step once the person chose.
+func TestOnboardingMap(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+let drawn = [];
+Object.assign(context, {
+  GoWorkerLogic: require(process.argv[1]),
+  pathName: () => "",
+  has: () => true,
+  flowMap: (steps, { name }) => { drawn = steps.map((step) => name(step).filter(Boolean).join("=")); return new context.FakeNode("div"); },
+});
+load(context, ...process.argv.slice(2));
+const draw = (given) => {
+  Object.assign(context, { given });
+  $("onboarding-check").value = given.check ?? "";
+  vm.runInContext("onboardingStep = given.step; onboardingProject = given.info ? { info: given.info } : null; onboardingPicked = given.picked ?? {}; renderOnboardingMap();", context);
+  return drawn.map((text) => text.replace(/onboarding\.(role|map)\./g, "")).join(" ");
+};
+const info = { root: "/work/shop" };
+assert.equal(draw({ step: 1 }), "implementer tests reviewer you=decide", "the promise, before any choice");
+assert.equal(draw({ step: 1, info, check: "go test ./..." }), "implementer tests=go test ./... reviewer you=decide");
+assert.equal(draw({ step: 1, info }), "implementer reviewer you=decide", "a project without tests runs none");
+assert.match(draw({ step: 2, info, picked: { reviewer: "fake" } }), /reviewer=onboarding.simulated/);
+`, "logic.js", "app/views/onboarding.js")
+}
+
+// Without the daemon the window says whether what it shows is old, and how to start it.
+func TestNoticeWithoutConnection(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+const classes = { toggle: () => {} };
+for (const id of ["load-notice"]) $(id).classList = classes;
+vm.runInContext("let connectionError = null, currentSnapshot = null;", context);
+load(context, process.argv[1]);
+const show = (code) => { vm.runInContext(code + "; renderConnection();", context); return [$("load-notice").hidden, $("load-note").textContent, $("load-command").textContent, $("new-task-button").disabled]; };
+assert.deepEqual(show(""), [false, "", "", true], "connecting");
+assert.deepEqual(show("connectionError = { payload: { command: 'goworker serve' } }"), [false, "load.retrying", "goworker serve", true], "nothing read yet");
+assert.deepEqual(show("currentSnapshot = {}"), [false, "load.stale", "goworker serve", true], "the last state stays on the page");
+assert.deepEqual(show("connectionError = null"), [true, "", "", false], "back again");
+`, "app/views/hub.js")
+}

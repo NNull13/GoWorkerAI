@@ -51,6 +51,7 @@
     <main>
       <section class="load-notice" id="load-notice">
         <p id="load-status" role="status" data-i18n="load.connecting">Connecting…</p>
+        <p id="load-note" class="load-note" hidden></p>
         <div id="load-recovery" class="load-recovery" hidden>
           <p data-i18n="load.start_daemon">To start it, run this in a terminal:</p>
           <div><code id="load-command" translate="no"></code> <button type="button" id="load-copy" class="action-button" data-i18n="settings.copy">Copy</button></div>
@@ -77,16 +78,12 @@
         <section id="onboarding-card" class="panel onboarding-card" aria-labelledby="onboarding-title" hidden>
           <div class="onboarding-header">
             <div>
-              <p id="onboarding-kicker" class="task-kicker"></p>
-              <h2 id="onboarding-title" data-i18n="onboarding.title">Set up your first project</h2>
-              <p class="team-subtitle" data-i18n="onboarding.subtitle">Pick a project and a team. You can change both later.</p>
+              <h2 id="onboarding-title"></h2>
+              <p id="onboarding-subtitle" class="onboarding-subtitle"></p>
             </div>
-            <div class="onboarding-pills" aria-hidden="true">
-              <span id="onboarding-pill-1" class="onboarding-pill is-active" data-i18n="onboarding.step1_pill">1. Your project</span>
-              <span class="mini-step-arrow">→</span>
-              <span id="onboarding-pill-2" class="onboarding-pill" data-i18n="onboarding.step2_pill">2. Your team</span>
-            </div>
+            <p id="onboarding-kicker" class="onboarding-kicker"></p>
           </div>
+          <div id="onboarding-map" class="onboarding-map"></div>
 
           <form id="onboarding-form" class="onboarding-form" novalidate>
             <div id="onboarding-step-1" class="onboarding-step">
@@ -123,11 +120,12 @@
             </div>
 
             <div id="onboarding-step-2" class="onboarding-step" hidden>
-              <p id="onboarding-project-summary" class="onboarding-summary"></p>
               <section aria-labelledby="onboarding-providers-heading" class="onboarding-block">
-                <h3 id="onboarding-providers-heading" data-i18n="onboarding.providers_heading">Agent tools on this computer</h3>
+                <div class="onboarding-tools-head">
+                  <h3 id="onboarding-providers-heading" data-i18n="onboarding.providers_heading">Agent tools on this computer</h3>
+                  <button type="button" id="onboarding-refresh" class="text-button" data-i18n="onboarding.refresh">Check again</button>
+                </div>
                 <ul id="onboarding-providers" class="onboarding-providers" aria-live="polite"></ul>
-                <button type="button" id="onboarding-refresh" class="action-button" data-i18n="onboarding.refresh">Check again</button>
               </section>
               <fieldset id="onboarding-team" class="drawer-fieldset">
                 <legend data-i18n="onboarding.team_legend">Your team</legend>
@@ -235,7 +233,7 @@
           <div id="work-overview">
             <p id="queue-stuck" class="queue-stuck" hidden></p>
             <select id="filter-project" class="board-filter" data-i18n-aria-label="filters.project" hidden></select>
-            <div class="empty-state" id="board-empty" hidden><p data-i18n="queue.empty"></p><button type="button" id="board-new-task" class="action-button action-primary" data-i18n="new.title"></button></div>
+            <div class="empty-state" id="board-empty" hidden><p data-i18n="queue.empty"></p><button type="button" id="board-new-task" data-needs-daemon class="action-button action-primary" data-i18n="new.title"></button></div>
             <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
           </div>
         <div id="task-page" hidden>
