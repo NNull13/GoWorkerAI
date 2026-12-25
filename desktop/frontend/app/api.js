@@ -126,6 +126,7 @@ function loadRoster() {
 
 async function loadTeam() {
   const errNode = $("team-error");
+  void loadTeamWork();
   try {
     const [teamData, configData] = await Promise.all([
       request("./team"),

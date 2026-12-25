@@ -44,10 +44,6 @@ function providerName(adapter) {
   return key === "team.provider.unknown" && adapter ? adapter : t(key);
 }
 
-function formatMemberTokens(member) {
-  return formatUsageTokens(member?.usage_7d);
-}
-
 function mergedTeamMembers() {
   const byName = new Map();
   for (const item of currentTeam?.members ?? []) {
@@ -56,7 +52,7 @@ function mergedTeamMembers() {
   if (currentConfig?.team && typeof currentConfig.team === "object") {
     const profiles = currentConfig.profiles ?? {};
     for (const [name, entry] of Object.entries(currentConfig.team)) {
-      const prev = byName.get(name) ?? { name, usage_7d: null };
+      const prev = byName.get(name) ?? { name };
       const prof = profiles[entry?.profile] ?? {};
       byName.set(name, {
         ...prev,
@@ -167,6 +163,7 @@ function refreshTeamActivity() {
 }
 
 function renderTeam() {
+  renderTeamWork();
   renderConnections();
   const grid = $("team-grid");
   const addCard = $("team-add-card");
@@ -230,13 +227,8 @@ function renderTeam() {
       element("dt", "", t("team.card.permissions")),
       element("dd", "member-permission", t(GoWorkerLogic.permissionLabelKey(member.access, member.network))),
     );
-    const tokRow = element("div", "member-fact");
-    tokRow.append(
-      element("dt", "", t("team.card.tokens_7d")),
-      element("dd", "numeric", formatMemberTokens(member)),
-    );
-    facts.append(providerRow, permRow, tokRow);
-    card.append(facts);
+    facts.append(providerRow, permRow);
+    card.append(memberPerformance(member.name), facts);
 
     const actions = element("div", "member-card-actions");
     const editBtn = element("button", "action-button member-edit-button", t("team.card.edit"));

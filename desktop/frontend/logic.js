@@ -3832,6 +3832,104 @@
     return String(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
   }
 
+  // minCompared is how many tasks a side needs before its share says something.
+  const minCompared = 10;
+
+  // wilson is the range where a share probably is, at 95 %, with n tasks seen.
+  function wilson(part, n) {
+    if (!n) return [0, 1];
+    const z = 1.96;
+    const p = part / n;
+    const d = 1 + z * z / n;
+    const middle = (p + z * z / (2 * n)) / d;
+    const half = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d;
+    return [Math.max(0, middle - half), Math.min(1, middle + half)];
+  }
+
+  // workResult is how the work of a member on a task ended: accepted at first, after more
+  // rounds, not accepted, or not counted. A review ends with what the reviewer asked for.
+  function workResult(row) {
+    if (row.kind === "review") return row.reviews_sent_back ? "sent_back" : "passed";
+    if (row.outcome !== "accepted") return row.outcome;
+    const { review, person, rules } = row.sent_back;
+    return review + person + rules ? "more" : "first";
+  }
+
+  // median of some numbers is null without any.
+  function median(values) {
+    if (!values.length) return null;
+    const sorted = values.toSorted((a, b) => a - b);
+    const half = sorted.length >> 1;
+    return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+  }
+
+  // sumWork reduces the rows of GET /team/work of one member or model.
+  function sumWork(rows) {
+    const results = rows.map(workResult);
+    const many = (result) => results.filter((item) => item === result).length;
+    const total = (field) => rows.reduce((sum, row) => sum + row[field], 0);
+    const [first, more, not] = [many("first"), many("more"), many("not_accepted")];
+    const counted = first + more + not;
+    const costs = rows.map((row) => row.cost_micro_usd).filter((cost) => cost !== null);
+    const checked = rows.filter((row) => row.checked);
+    const [low, high] = wilson(first, counted);
+    return {
+      rows, tasks: rows.length, counted, first, more, not, low, high, share: counted ? first / counted : 0,
+      rounds: rows.length ? total("rounds") / rows.length : 0,
+      durationMs: median(rows.map((row) => row.duration_ms)), cost: median(costs), costKnown: costs.length,
+      checked: checked.length, checksFirst: checked.filter((row) => !row.check_failures).length,
+      reviews: total("rounds"), reviewsBack: total("reviews_sent_back"), decided: total("person_decided"), disagreed: total("person_disagreed"),
+    };
+  }
+
+  // memberWork sums what a member did, of the kind of work that it does most.
+  function memberWork(rows, name) {
+    const own = rows.filter((row) => row.member === name);
+    const count = (kind) => own.filter((row) => row.kind === kind).length;
+    const kind = ["work", "review", "coordinate"].reduce((best, next) => count(next) > count(best) ? next : best);
+    return { kind, ...sumWork(own.filter((row) => row.kind === kind)) };
+  }
+
+  // workGroups lists the roles and workflows with work to compare, the ones with more tasks first.
+  function workGroups(rows) {
+    const groups = new Map();
+    for (const { kind, outcome, role, workflow } of rows) {
+      if (kind !== "work" || outcome === "not_counted") continue;
+      const key = JSON.stringify([role, workflow]);
+      const group = groups.get(key) ?? { role, workflow, count: 0 };
+      group.count++;
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) => b.count - a.count || a.role.localeCompare(b.role) || a.workflow.localeCompare(b.workflow));
+  }
+
+  // compareWork puts members or models side by side, the best first, for one role in one workflow. The
+  // difference is clear only when the range of the best is over the range of each other one.
+  function compareWork(rows, { by, role, workflow }) {
+    const sides = new Map();
+    let mixed = 0;
+    for (const row of rows) {
+      if (row.kind !== "work" || row.outcome === "not_counted" || row.role !== role || row.workflow !== workflow) continue;
+      if (by === "model" && row.runs.length !== 1) {
+        mixed++;
+        continue;
+      }
+      const side = by === "model" ? { provider: row.runs[0].provider, model: row.runs[0].model } : { member: row.member };
+      const key = JSON.stringify(side);
+      if (!sides.has(key)) sides.set(key, { ...side, rows: [] });
+      sides.get(key).rows.push(row);
+    }
+    const enough = ({ counted }) => counted >= minCompared;
+    const list = [...sides.values()].map((side) => ({ ...side, ...sumWork(side.rows) }))
+      .sort((a, b) => Number(enough(b)) - Number(enough(a)) || b.share - a.share || b.counted - a.counted);
+    const [best, ...others] = list.filter(enough);
+    let verdict = "close";
+    if (list.length < 2) verdict = "alone";
+    else if (!others.length) verdict = "few";
+    else if (others.every(({ high }) => best.low > high)) verdict = "clear";
+    return { sides: list, mixed, verdict };
+  }
+
   const api = {
     plainText,
     firstSteps,
@@ -3994,6 +4092,12 @@
     isLongInput,
     inputRoom,
     notifyPrefs,
+    minCompared,
+    wilson,
+    workResult,
+    memberWork,
+    workGroups,
+    compareWork,
   };
 
   if (typeof module !== "undefined" && module.exports) {

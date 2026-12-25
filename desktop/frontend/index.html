@@ -28,6 +28,7 @@
     <script defer src="./app/views/member_role.js"></script>
     <script defer src="./app/views/connections.js"></script>
     <script defer src="./app/views/team.js"></script>
+    <script defer src="./app/views/team_work.js"></script>
     <script defer src="./app/views/decisions.js"></script>
     <script defer src="./app/views/decision_editor.js"></script>
     <script defer src="./app/views/workflows.js"></script>
@@ -341,7 +342,12 @@
               <p class="team-subtitle" data-i18n="team.subtitle">Who works on tasks and what each member is allowed to do.</p>
             </div>
             <p id="team-count"></p>
+            <span id="team-views" class="segmented" role="group" data-i18n-aria-label="work.views">
+              <button type="button" data-view="members" aria-pressed="true" data-i18n="work.view.members">Members</button><button type="button" data-view="compare" aria-pressed="false" data-i18n="work.view.compare">Compare</button>
+            </span>
           </div>
+          <div id="team-work" class="team-work" hidden></div>
+          <div id="team-roster">
           <p id="team-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
           <p id="team-error" class="task-reason team-alert" role="alert" hidden></p>
           <div id="team-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
@@ -366,6 +372,7 @@
             <p id="connections-empty" class="empty queue-empty" data-i18n="connections.empty">No connections yet. Add one, and choose who can use it.</p>
             <ul id="connections-list" class="triggers-list"></ul>
           </section>
+          </div>
 
           <dialog id="connection-dialog" class="form-dialog" aria-labelledby="connection-title">
             <div class="dialog-heading"><h2 id="connection-title"></h2><button type="button" id="connection-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>

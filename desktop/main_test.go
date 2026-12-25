@@ -2214,9 +2214,8 @@ func TestCockpitPolishIsWired(t *testing.T) {
 		// The roster loads with the first snapshot and follows the feed on every tab.
 		{"app/views/hub.js", []string{"void loadRoster();", "$(\"cockpit-hub\").hidden = !paused"}},
 		{"app/api.js", []string{"function loadRoster()", "currentMembers = data?.members", "void loadRoster();"}},
-		// Agent lanes and Team cards share one compact token format.
 		{"app/views/cockpit.js", []string{"function formatUsageTokens(", "alertActionButton(alert, action)", "mainAlertAction(alert)"}},
-		{"app/views/team.js", []string{"formatUsageTokens(member?.usage_7d)"}},
+		{"app/views/team.js", []string{"memberPerformance(member.name)"}},
 	}
 	for _, tt := range tests {
 		src := readFrontend(t, tt.file)
