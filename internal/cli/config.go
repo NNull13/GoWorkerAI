@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
@@ -79,9 +81,15 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, warnings
 		*expect = current
 		AfterCurrentRevision()
 	}
-	rev, err := c.PublishConfig(ctx, client.PublishConfigRequest{
-		Config: payload, Expected: *expect, Confirm: *yes,
-	})
+	req := client.PublishConfigRequest{Config: payload, Expected: *expect, Confirm: *yes}
+	rev, err := c.PublishConfig(ctx, req)
+	if failure, ok := errors.AsType[*client.APIError](err); ok && failure.Code == "AUTHORITY_CONFIRMATION" && promptIsTTY() {
+		if !confirmAuthority(failure) {
+			return ExitError{Code: 1, Message: "configuration not published"}
+		}
+		req.Confirm = true
+		rev, err = c.PublishConfig(ctx, req)
+	}
 	if err != nil {
 		return err
 	}
@@ -90,6 +98,52 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, warnings
 		result["warnings"] = warnings
 	}
 	return say(ctx, result, "Published the configuration "+rev.ID+".\n")
+}
+
+// confirmAuthority shows what a configuration lets run that the published one
+// does not, and asks the person at the terminal to accept it.
+func confirmAuthority(failure *client.APIError) bool {
+	fmt.Fprintln(promptOut, "This configuration changes what may run:")
+	for _, change := range failure.Changes {
+		fmt.Fprintln(promptOut, "  "+authorityWords(change))
+	}
+	if len(failure.Stops) > 0 {
+		fmt.Fprintf(promptOut, "These tasks stop before their next changed step until you run goworker repin TASK: %s\n", strings.Join(failure.Stops, ", "))
+	}
+	fmt.Fprint(promptOut, "Publish it? [y/N] ")
+	answer, _ := bufio.NewReader(promptIn).ReadString('\n')
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
+}
+
+// authorityWords says in words what a code of Changes stands for.
+func authorityWords(change string) string {
+	kind, name, _ := strings.Cut(change, "/")
+	switch kind {
+	case "dispatch":
+		if project, ok := strings.CutPrefix(name, "project/"); ok {
+			return "project " + project + ": more tasks at once (max_parallel)"
+		}
+		return "more tasks at once (max_slots)"
+	case "project":
+		return "project " + name + ": its folder or its commands"
+	case "profile":
+		return "profile " + name + ": its agent tool or what it may do"
+	case "workflow":
+		workflow, project, _ := strings.Cut(name, "/")
+		return "flow " + workflow + " in project " + project + ": its steps or who does them"
+	case "trigger":
+		return "trigger " + name + ": what starts work by itself"
+	case "rails":
+		scope := strings.SplitN(name, "/", 3)
+		if len(scope) < 3 {
+			return change
+		}
+		return "flow " + scope[0] + " in project " + scope[1] + ": the rule " + scope[2] + " allows more"
+	case "webhooks":
+		return "webhooks: who can reach them (" + name + ")"
+	}
+	return change
 }
 
 // effectiveRails maps each workflow to the effective rails on each of its

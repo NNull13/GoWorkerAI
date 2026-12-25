@@ -58,7 +58,7 @@ In your repository:
 ```sh
 goworker init --template starter       # writes goworker.yaml: your project and the team
 goworker service install               # or run goworker serve in another terminal
-goworker config apply goworker.yaml
+goworker config apply goworker.yaml    # says what the team may run, and asks
 echo '{"task": "The export fails with an empty list."}' | goworker submit implement --project PROJECT --input -
 goworker wait TASK --until attention
 goworker next                          # what needs you, and the command that resolves it
