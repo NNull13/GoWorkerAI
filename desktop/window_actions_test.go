@@ -841,6 +841,17 @@ const run = (code) => vm.runInContext(code, context);
 run("appendEvents(first, true)");
 assert.deepEqual(list.children.map((row) => row.className), ["transcript-step", "transcript-entry is-words", "transcript-entry", "transcript-step", "transcript-entry is-words"]);
 assert.equal($("transcript-new").hidden, true);
+for (const [given, want] of [
+  [{command: "go test ./...\nls", description: "Run"}, "go test ./...\nls"],
+  [{file_path: "a.go"}, "a.go"],
+  [{file_path: "a.go", old: "x\ny", all: true}, "file_path: a.go\nold:\nx\ny\nall: true"],
+  [["a"], '["a"]'],
+]) assert.equal(context.GoWorkerLogic.toolCallText(JSON.stringify(given)), want);
+assert.equal(context.GoWorkerLogic.toolCallText('{"command":"cut'), '{"command":"cut');
+context.calls = [say("read", '{"command":"ls -la"}', "agent_tool_call")];
+run("appendEvents(calls, true)");
+assert.equal(list.children.at(-1).children.at(-1).textContent, "ls -la");
+run("appendEvents(first, true)");
 list.scrollTop = 100;
 context.more = [say("write", "Three"), say("write", "Four")];
 run("appendEvents(more)");

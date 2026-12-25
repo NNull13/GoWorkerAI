@@ -7,6 +7,7 @@ User-visible changes on `develop`.
 - `goworker wait TASK --until attention` also ends when a task that a coordinator launched needs you, and names it. For a big goal it waited in silence while an approval was pending. The same holds for `task_wait` in MCP.
 - A reviewer now knows what you asked for when you requested changes, so it does not ask you again about a point that you decided.
 - The reason why a reviewer wants you to decide shows whole. It was cut at 200 characters, in the middle of a word.
+- **Agent activity** shows the command that an agent ran, not the JSON around it.
 - Finished work that is ready to deliver no longer goes unnoticed: the Cockpit, the column **Waiting for you** of **Work**, `goworker inbox` and `goworker next` list it, and `GET /inbox` returns it in `ready`. It leaves the list when you deliver it, merge its branch with Git, delete the branch, or choose **Do not deliver** (`goworker handle`).
 - On a terminal the commands answer with text and tables, and name the command to run next. In a pipe, or with `--json` at the end, they print the same JSON as before. `goworker watch` reads as a story of the task.
 - `goworker doctor` works before you publish a configuration: it checks the `goworker.yaml` of the current folder. On a terminal it shows a table with the tool, the version and the sign-in of each profile, and lists every tool that is not ready in one run.

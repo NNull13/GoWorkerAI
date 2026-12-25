@@ -1169,6 +1169,7 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .cockpit-alert + .cockpit-alert { border-top: 1px solid var(--line-soft); }
 .cockpit-alert:last-child { padding-bottom: 0; }
 .cockpit-alert-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.cockpit-alert-text .cockpit-note { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
 .cockpit-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: hidden; }
 .metric { display: grid; gap: 4px; align-content: start; min-width: 0; padding: 16px; border: 0; background: none; color: var(--muted); text-align: left; cursor: pointer; }

@@ -227,6 +227,26 @@
     });
   }
 
+  // toolCallText is what an agent gave a tool, for a person: the command itself, or one line for each
+  // value. Text that is not a JSON object, such as one cut for its size, stays as it is.
+  function toolCallText(text) {
+    let input;
+    try {
+      input = JSON.parse(text);
+    } catch {
+      return text;
+    }
+    if (input === null || typeof input !== "object" || Array.isArray(input)) return text;
+    const shown = (value) => typeof value === "string" ? value : JSON.stringify(value);
+    if (typeof input.command === "string") return input.command;
+    const entries = Object.entries(input);
+    if (entries.length === 1) return shown(entries[0][1]);
+    return entries.map(([name, value]) => {
+      const words = shown(value);
+      return words.includes("\n") ? `${name}:\n${words}` : `${name}: ${words}`;
+    }).join("\n");
+  }
+
   // autoApprovals lists the positions of the approvals that the rules gave without asking a person. The
   // last word on each position counts.
   function autoApprovals(events) {
@@ -3483,6 +3503,7 @@
     stepProgress,
     stepPosition,
     autoApprovals,
+    toolCallText,
     elsePath,
     filesField,
     inputField,
