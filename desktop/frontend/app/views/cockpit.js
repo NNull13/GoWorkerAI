@@ -121,19 +121,13 @@ async function copyCommand(command) {
   }
 }
 
-// An approval is decided in the Work card, which asks for the reason and the confirmation.
-// The other actions the desktop can do run as they do in task detail; the rest copy their command.
+// The actions the desktop can do run as they do in task detail; the rest copy their command.
 function alertActionButton(alert, action) {
   const id = encodeURIComponent(alert.taskId);
   const label = action.kind === "copy" ? t(action.labelKey, { verb: action.verb }) : t(action.labelKey);
-  const button = element("button", `action-button${(action.kind === "decide" && action.mode === "approve") || action.kind === "path" ? " action-primary" : ""}${action.mode === "reject" ? " action-danger" : ""}`, label);
+  const button = element("button", "action-button", label);
   button.type = "button";
   const run = {
-    decide: () => {
-      openTask(alert.taskId);
-      openDecisionMode(action.mode);
-    },
-    path: () => openQuestion(alert.taskId),
     repin: () => sendAction(`./tasks/${id}/repin`, undefined, t("task.repin_requested", { id: alert.taskId })),
     resume: () => sendAction("./resume", undefined, t("hub.resumed")),
     autonomy_resume: resumeAutonomy,
@@ -160,9 +154,19 @@ function alertActionButton(alert, action) {
   if (action.kind === "handle") button.dataset.handleKey = `alert-${alert.taskId}`;
   button.onclick = async (event) => {
     await run(event.currentTarget);
-    if (!["decide", "path", "copy", "handle", "trigger"].includes(action.kind)) void loadInbox();
+    if (!["copy", "handle", "trigger"].includes(action.kind)) void loadInbox();
   };
   return button;
+}
+
+// mainAlertAction is the one thing to do for a matter that is settled inside its task or its tab.
+function mainAlertAction(alert) {
+  if (alert.grouped) return { label: "cockpit.alert.review", run: () => setTab(alert.kind === "trigger" ? "workflows" : "work") };
+  const kinds = (alert.actions ?? []).map(({ kind }) => kind);
+  if (kinds.includes("decide")) return { label: "cockpit.alert.review", run: () => openTask(alert.taskId) };
+  if (kinds.includes("path")) return { label: "paths.choose", run: () => openQuestion(alert.taskId) };
+  if (alert.kind === "failed") return { label: "cockpit.alert.see_failure", run: () => openTask(alert.taskId) };
+  return null;
 }
 
 function renderAlerts(alerts, oldestApprovalMs) {
@@ -193,19 +197,22 @@ function renderAlerts(alerts, oldestApprovalMs) {
     for (const fact of alert.facts ?? []) copy.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t)));
     if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", GoWorkerLogic.firstLine(alert.kind === "trigger" ? triggerErrorWords(alert.reason) : reasonText(alert.reason))));
     item.append(dot, copy);
-    if (alert.grouped) {
-      const review = element("button", "action-button", t("cockpit.alert.review"));
-      review.type = "button";
-      review.onclick = () => setTab(alert.kind === "trigger" ? "workflows" : "work");
-      item.append(review);
-    } else if (alert.taskId) {
-      const open = element("button", "action-button", t("cockpit.alert.open"));
-      open.type = "button";
-      open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: alert.taskId }));
-      open.onclick = () => openTask(alert.taskId);
-      item.append(open);
-    }
-    if (!alert.grouped) {
+    // Each matter has one way in, and only the first one is filled: the rest of the choices wait inside.
+    const main = mainAlertAction(alert);
+    if (main) {
+      const button = element("button", `action-button alert-main${rows.length ? "" : " action-primary"}`, t(main.label));
+      button.type = "button";
+      if (alert.taskId) button.setAttribute("aria-label", `${t(main.label)} · ${alert.params?.title ?? alert.taskId}`);
+      button.onclick = main.run;
+      item.append(button);
+    } else {
+      if (alert.taskId) {
+        const open = element("button", "action-button", t("cockpit.alert.open"));
+        open.type = "button";
+        open.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: alert.taskId }));
+        open.onclick = () => openTask(alert.taskId);
+        item.append(open);
+      }
       for (const action of alert.actions ?? []) item.append(alertActionButton(alert, action));
     }
     rows.push(item);
@@ -250,8 +257,8 @@ function renderProviders(gauges) {
 }
 
 // laneTrack draws the steps of a task as short lines: done, the one at work, and the ones to come.
-function laneTrack({ stepNumber, stepTotal, finishing }) {
-  const track = element("span", "lane-track");
+function laneTrack({ stepNumber, stepTotal, finishing, still = false }) {
+  const track = element("span", `lane-track${still ? " is-still" : ""}`);
   track.setAttribute("aria-hidden", "true");
   for (let n = 1; n <= (stepTotal ?? 0); n++) {
     track.append(element("span", finishing || n < stepNumber ? "is-done" : n === stepNumber ? "is-current" : ""));

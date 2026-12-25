@@ -283,12 +283,17 @@ function renderDiff(review, files) {
 
 // renderWork shows what a task did: the words of whoever did it, then the change, open unless it is long.
 function renderWork(parent, work) {
+  const words = [element("h4", "evidence-heading", t("review.summary")), ...answerNodes(work.summary || t("review.no_summary"))];
+  if (!work.files?.length && !work.diff_unavailable) {
+    parent.append(...words, element("p", "empty", t("review.no_changes")));
+    return;
+  }
   const changes = element("details");
   changes.open = (work.files ?? []).reduce((n, file) => n + file.patch.split("\n").length, 0) < 400;
   changes.append(element("summary", "", t("review.changes")));
   if (work.files?.length) renderDiff(changes, work.files);
-  else changes.append(element("p", "empty", work.diff_unavailable ? t("review.diff_unavailable") : t("review.no_changes")));
-  parent.append(element("h4", "evidence-heading", t("review.summary")), ...answerNodes(work.summary || t("review.no_summary")), changes);
+  else changes.append(element("p", "empty", t("review.diff_unavailable")));
+  parent.append(...words, changes);
 }
 
 // A task that ended shows its work, so that nobody has to deliver a change without seeing it.
@@ -309,6 +314,8 @@ async function loadTaskWork(task, key) {
   try {
     const work = await request(`./tasks/${encodeURIComponent(task.id)}/work`);
     if (shownWorkKey !== key) return;
+    // The words of a task that failed say what it meant to do, not what it did.
+    if (task.status === "failed" && !work.files?.length) return;
     // Without a branch, a missing change means that the task only had something to say.
     if (!task.delivery) work.diff_unavailable = false;
     if (!work.files?.length && !work.summary && !task.delivery) return;
@@ -331,9 +338,11 @@ async function loadApprovalReview(id, review) {
     const checks = element("details");
     checks.append(element("summary", "", t("review.output")));
     for (const check of detail.checks ?? []) renderCheck(checks, check);
-    if (!detail.checks?.length) checks.append(element("p", "empty", t("review.no_checks")));
     renderWork(review, detail);
-    review.append(checks);
+    // Without checks, the decision box already says so.
+    if (detail.checks?.length) review.append(checks);
+    // What the agent handed over is what the person decides on, so it stands with the decision.
+    if (detail.approval.state === "pending") showDecided(review);
 
     for (const item of detail.approval.subject?.evidence ?? []) {
       const card = element("details", "evidence-card");
@@ -354,6 +363,29 @@ async function loadApprovalReview(id, review) {
   }
 }
 
+// showDecided puts what the person decides on next to the buttons: the values, or the size of the change.
+function showDecided(review) {
+  const values = review.querySelector(".answer-values");
+  const size = review.querySelector(".diff-summary");
+  const context = $("decision-context");
+  const shown = [];
+  if (values) {
+    values.classList.add("decision-values");
+    shown.push(values);
+  }
+  if (size) {
+    const open = element("button", "text-button", `${size.textContent} ↓`);
+    open.type = "button";
+    open.onclick = () => {
+      size.closest("details").open = true;
+      size.scrollIntoView({ block: "center", behavior: calmMotion() ? "auto" : "smooth" });
+    };
+    shown.push(open);
+  }
+  context.prepend(...shown);
+  context.hidden = !context.hasChildNodes();
+}
+
 // Check status arrives as a stable code ("passed" or "failed").
 function renderCheck(parent, check) {
   const failed = check.status === "failed";
@@ -370,7 +402,7 @@ async function loadFailedStep(id, detail, agent) {
   try {
     const check = await request(`./tasks/${encodeURIComponent(id)}/check`);
     if (!check.status) return;
-    if (check.unavailable) detail.append(element("p", "empty", t("check.output_unavailable")));
+    if (check.unavailable && !agent) detail.append(element("p", "empty", t("check.output_unavailable")));
     if (!check.output) return;
     const tail = agent ? { cut: true } : GoWorkerLogic.tailLines(check.output, 20);
     if (!agent) detail.append(element("p", "failure-lines", tn("failure.last_lines", { count: Math.min(tail.total, 20) })), element("pre", "review-output", tail.text));

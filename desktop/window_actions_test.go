@@ -323,7 +323,7 @@ for (const tab of ["work", "cockpit", "team"]) {
   assert.equal(win.$("task-page").hidden, false);
   assert.equal(win.$("task-back-label").textContent, "work.back." + tab);
   win.run('openTask("t_2")');
-  assert.equal(win.$("task-back-label").textContent, 'work.back.task{"id":"t_1"}');
+  assert.equal(win.$("task-back-label").textContent, 'work.back.task');
   win.run('openTask("t_2")');
   win.run('openTask("gone")');
   same(win.at(), ["work", "t_2", 0], tab + ": the same task, or one that is not there, adds nothing");
@@ -869,5 +869,19 @@ for (const [name, given, want] of [
   ["a task that ended well", { workflows: { w: {} }, tasks: [{ status: "succeeded" }] }, "project task approve"],
   ["an approved result", { tasks: [{ status: "running" }], approvals: [{ state: "approved" }] }, "project task approve"],
 ]) assert.equal(firstSteps(given).filter(({ done }) => done).map(({ id }) => id).join(" "), want, name);
+`, "logic.js")
+}
+
+// An empty change that no check looked at is one reason to decide and not two.
+func TestUncheckedResultIsOneReason(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const { riskEntries } = require(process.argv[1]);
+const empty = "elevated risk: diff: the change is empty";
+const keys = (reasons, codes) => riskEntries({ reasons, codes }).map((entry) => entry.key === "autonomy.why.unchecked");
+assert.deepEqual(keys([empty, "no check passed", "unconfined"], ["elevated_risk", "check_not_passed", "unconfined"]), [true, false]);
+assert.deepEqual(keys([empty], ["elevated_risk"]), [false], "with checks, the empty change is still said");
+assert.deepEqual(keys(["no check passed"], ["check_not_passed"]), [false]);
 `, "logic.js")
 }

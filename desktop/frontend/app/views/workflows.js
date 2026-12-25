@@ -965,6 +965,14 @@ function isWorkflowChanged() {
   return Boolean(workflowEditorState) && draftText() !== workflowEditorState.saved;
 }
 
+// syncPublish says whether there is something to publish. A new workflow always can be.
+function syncPublish() {
+  if (!workflowEditorState || workflowEditorState.publishing) return;
+  const changed = isWorkflowChanged();
+  $("workflow-drawer-publish").disabled = !changed && !workflowEditorState.isNew;
+  $("workflow-drawer-state").textContent = workflowEditorState.isNew ? "" : t(changed ? "workflows.drawer.changed" : "workflows.drawer.unchanged");
+}
+
 function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   if (!currentConfig) return;
   setWorkflowsFeedback("");
@@ -975,6 +983,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
   workflowEditorState.saved = draftText();
+  syncPublish();
   $("workflow-undo").hidden = true;
   if (workflowEditorState.isNew) {
     $("workflow-name").focus();
@@ -1540,6 +1549,7 @@ async function submitWorkflowDrawer(event) {
   }
 
   const publishBtn = $("workflow-drawer-publish");
+  workflowEditorState.publishing = true;
   publishBtn.disabled = true;
   publishBtn.textContent = t("workflows.drawer.publishing");
   await publishConfig(nextConfig, {
@@ -1548,6 +1558,7 @@ async function submitWorkflowDrawer(event) {
     onError: (error) => handleWorkflowSaveError(error, workflowName),
   });
   publishBtn.disabled = false;
+  if (workflowEditorState) workflowEditorState.publishing = false;
   publishBtn.textContent = t("workflows.drawer.publish");
 }
 
@@ -1605,6 +1616,8 @@ async function reloadConflictedWorkflowConfig() {
       if (Object.prototype.hasOwnProperty.call(currentConfig.workflows ?? {}, target)) {
         workflowEditorState = buildInitialEditorState(target, null, workflowEditorState.triggerEl);
         renderWorkflowDrawerFromState();
+        workflowEditorState.saved = draftText();
+        syncPublish();
       } else {
         $("workflow-drawer").close();
         setWorkflowsFeedback(t("workflows.reloaded"), "green");
@@ -1625,7 +1638,8 @@ function refreshWorkflowsLanguage() {
   if ($("workflow-drawer")?.open && workflowEditorState) {
     renderWorkflowDrawerFromState();
     const publishBtn = $("workflow-drawer-publish");
-    publishBtn.textContent = publishBtn.disabled
+    syncPublish();
+    publishBtn.textContent = workflowEditorState.publishing
       ? t("workflows.drawer.publishing")
       : t("workflows.drawer.publish");
   }
@@ -1688,6 +1702,7 @@ function initWorkflowsView() {
   });
 
   for (const type of ["input", "change"]) $("workflow-drawer-form").addEventListener(type, syncUndo);
+  for (const type of ["input", "change", "click", "keyup"]) $("workflow-drawer").addEventListener(type, syncPublish);
   guardDrawer($("workflow-drawer"), isWorkflowChanged, [$("workflow-drawer-close"), $("workflow-drawer-cancel")]);
   $("workflow-drawer-reload").addEventListener("click", reloadConflictedWorkflowConfig);
   $("workflow-drawer-form").addEventListener("submit", submitWorkflowDrawer);

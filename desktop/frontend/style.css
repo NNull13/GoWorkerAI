@@ -50,8 +50,6 @@
   --ease-in: cubic-bezier(.4, 0, 1, 1);
   --ease-move: cubic-bezier(.3, 0, .1, 1);
 
-  /* Focus: a gap of the back and a ring of the accent, on everything */
-  --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 
   /* The names used until now */
   --panel: var(--surface);
@@ -119,7 +117,7 @@ button:focus-visible, summary:focus-visible {
 .segmented button + button { border-left: 1px solid var(--line); }
 .segmented button:hover { color: var(--text); background: var(--hover); }
 .segmented button[aria-pressed="true"] { background: var(--green-bg); color: var(--green); }
-.segmented button:focus-visible { outline-offset: -2px; }
+.segmented button:focus-visible, .metric:focus-visible { outline-offset: -3px; }
 
 .text-button { justify-self: start; min-height: 32px; padding: 4px 0; border: 0; background: none; color: var(--blue); font-size: var(--t-s); font-weight: 600; cursor: pointer; }
 .text-button:hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -1199,7 +1197,6 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .metric { display: grid; gap: 4px; align-content: start; min-width: 0; padding: 16px; border: 0; background: none; color: var(--muted); text-align: left; cursor: pointer; }
 .metric + .metric { border-left: 1px solid var(--line-soft); }
 .metric:hover { background: var(--hover); }
-.metric:focus-visible { outline-offset: -2px; }
 .metric-label { font-size: var(--t-s); font-weight: 600; }
 .metric-figure { font-size: var(--t-s); }
 .metric-figure strong { color: var(--tone, var(--text)); font-size: var(--t-2xl); font-weight: 600; line-height: 1.25; letter-spacing: -.02em; }
@@ -1538,7 +1535,8 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .undo-bar > span { overflow-wrap: anywhere; }
 
 /* ---- Fields, focus and buttons -------------------------------------------------- */
-:is(button, summary, a, [tabindex], input, select, textarea):focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: var(--focus); }
+/* An outline and not a shadow: a button without its shadow keeps its ring. */
+:is(button, summary, a, [tabindex], input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .form-field :is(input, select, textarea), .path-rule-line :is(select, input) { border-color: var(--line-strong); }
 .action-button { border-color: var(--line); border-radius: var(--r-s); background: var(--raised); box-shadow: var(--edge), var(--shadow-1); transition: background-color var(--d-1), border-color var(--d-1), transform var(--d-1); }
 .action-button:hover { background: var(--overlay); border-color: var(--line-strong); filter: none; }
@@ -1553,7 +1551,8 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 @media (max-width: 480px) { .step-card-body { padding-left: 12px; } }
 /* On a closed step the controls lie over the end of the line, so nothing moves when they appear. */
 .step-builder-card:not(.is-open) > .step-card-header { position: relative; }
-.step-builder-card:not(.is-open) > .step-card-header > .step-card-controls { position: absolute; right: 8px; padding-left: 12px; background: var(--raised); }
+.step-builder-card:not(.is-open) > .step-card-header > .step-card-controls { position: absolute; right: 8px; }
+.step-builder-card:not(.is-open) > .step-card-header { padding-right: 48px; }
 .step-builder-card:not(.is-open, :hover, :focus-within) > .step-card-header > .step-card-controls { pointer-events: none; }
 /* The map scrolls inside itself; it never makes its panel wider. */
 #workflow-steps-section, .flow-lines, .editor-map, .task-map, .steps-builder-list { min-width: 0; }
@@ -1564,7 +1563,7 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .palette[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); animation: arrive var(--d-2) var(--ease-out); }
 .palette::backdrop { background: var(--scrim); }
 #palette-input { width: 100%; padding: 16px 20px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: var(--t-l); }
-#palette-input:focus-visible { box-shadow: none; }
+#palette-input:focus-visible { outline-color: transparent; }
 #palette-list { margin: 0; padding: 8px; overflow-y: auto; list-style: none; }
 .palette-group { padding: 10px 12px 4px; color: var(--muted); font-size: var(--t-xs); }
 .palette-row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: var(--r-s); cursor: pointer; }
@@ -1606,7 +1605,11 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .submit-flow > * { min-width: 0; margin: 0; }
 .decision-panel, .decision-context { margin-inline: 20px; border: 1px solid var(--amber-line); background: var(--amber-bg); }
 .decision-panel { bottom: 12px; top: 12px; padding: 14px 16px; border-radius: var(--r-m); box-shadow: var(--shadow-2); }
-.decision-panel:has(+ .decision-context:not([hidden])) { border-radius: var(--r-m) var(--r-m) 0 0; border-bottom: 0; }
+/* It stays over the work while a person reads: closed on every side, with nothing showing above it. */
+.decision-panel:not(#path-panel) { top: 0; bottom: 0; }
+.decision-panel:not(#path-panel):has(+ .decision-context:not([hidden])) { border-radius: var(--r-m) var(--r-m) 0 0; }
+.decision-panel:not(#path-panel):has(+ .decision-context:not([hidden])) { border-bottom-color: var(--amber-line); }
+.decision-values { margin: 10px 0 4px; }
 .decision-context { margin-bottom: 20px; padding: 0 16px 14px; border-top: 0; border-radius: 0 0 var(--r-m) var(--r-m); }
 .decision-title { font-size: var(--t-l); }
 .decision-actions .action-button { min-height: 36px; }
@@ -1614,7 +1617,7 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .decision-form { animation: step-in var(--d-2) var(--ease-out); }
 /* Once a decision is chosen, the only filled button is the one that confirms it. */
 .decision-actions:has([aria-pressed="true"]) .action-button { border-color: transparent; background: none; box-shadow: none; color: var(--muted); }
-.decision-actions .action-button[aria-pressed="true"] { border-color: var(--amber); outline: 0; color: var(--text); }
+.decision-actions .action-button[aria-pressed="true"] { border-color: var(--amber); color: var(--text); }
 @media (max-width: 480px) { .decision-panel, .decision-context, .task-stop-banner { margin-inline: 12px; } .decision-actions { width: 100%; } .decision-actions .action-primary { flex: 1; } }
 
 /* ---- Cockpit: who works on what, and one clear action per line ------------------------- */
@@ -1630,12 +1633,22 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .lane-track > .is-current { background: var(--blue-line); }
 .lane-track > .is-current::after { content: ""; position: absolute; inset: 0; width: 40%; border-radius: 2px; background: var(--blue); animation: lane-run 1.6s var(--ease-move) infinite alternate; }
 @keyframes lane-run { to { transform: translateX(150%); } }
-.cockpit-alert .action-button:not(.action-primary) { border-color: transparent; background: none; box-shadow: none; color: var(--soft); font-weight: 500; }
-.cockpit-alert .action-button:not(.action-primary):hover { background: var(--overlay); color: var(--text); }
+.cockpit-alert .action-button:not(.alert-main) { border-color: transparent; background: none; box-shadow: none; color: var(--soft); font-weight: 500; }
+.cockpit-alert .action-button:not(.alert-main):hover { background: var(--overlay); color: var(--text); }
 #cockpit-alerts.has-alerts { border: 1px solid var(--amber-line); }
 .decision-paths + .add-step-btn { justify-self: start; }
 #cockpit-lanes .row-button > :not(.row-head) { padding-left: 0; }
 @media (max-width: 480px) { header .action-button { padding-inline: 9px; } header :has(> #palette-button) { gap: 6px; } }
+
+@media (max-width: 480px) {
+  .decision-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .decision-actions .action-primary { grid-column: 1 / -1; }
+  .decision-actions kbd { display: none; }
+  #trigger-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  #trigger-sources button { min-height: 44px; padding: 4px 6px; }
+  #trigger-sources button:nth-child(4) { border-left: 0; }
+  #trigger-sources button:nth-child(n + 4) { border-top: 1px solid var(--line); }
+}
 
 /* Honor the system "Reduce motion" setting: state changes apply at once, without slides or fades. */
 @media (prefers-reduced-motion: reduce) {
@@ -1696,3 +1709,16 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 
 /* These two hold cards and are not one. */
 #panel-team, #panel-workflows { box-shadow: none; }
+
+.path-when { color: var(--muted); font-size: inherit; font-weight: 400; }
+.path-rule > .text-button { min-height: 24px; padding: 0; }
+.path-add-step > summary { list-style: none; }
+.path-add-step > summary::-webkit-details-marker { display: none; }
+.drawer-state { flex: 1; min-width: 0; margin: 0; color: var(--muted); font-size: var(--t-s); }
+@media (max-width: 640px) { .drawer-state { order: -1; flex-basis: 100%; } .drawer-state:empty { display: none; } }
+/* A card that opens does not stretch its neighbours. */
+.workflows-grid:has(.workflow-starts[open]) { align-items: start; }
+.lane-track.is-still > .is-current { background: var(--amber); }
+.board-problems .lane-track.is-still > .is-current { background: var(--red); }
+.lane-track.is-still > .is-current::after { content: none; }
+.board-card .lane-track { margin-top: 0; }

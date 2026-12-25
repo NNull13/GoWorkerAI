@@ -21,8 +21,8 @@ function fieldName(field) {
   return step ? GoWorkerLogic.inputLabel(name) : inputLabelText(name);
 }
 
-function joinNames(names) {
-  return new Intl.ListFormat(languages[language], { type: "conjunction" }).format(names);
+function joinNames(names, type = "conjunction") {
+  return new Intl.ListFormat(languages[language], { type }).format(names);
 }
 
 // readingText is a rule that was met, as a sentence with the value that it found.
@@ -62,11 +62,16 @@ function renderTaskPaths(task) {
   const taken = GoWorkerLogic.takenPaths({ decisions, events: taskEvents.get(task.id) });
   const owners = GoWorkerLogic.stepOwners({ task: { ...task, steps: taskSteps.get(task.id) ?? task.steps }, members: currentMembers, steps });
   const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status, owners, taken);
-  const states = Object.fromEntries(progress.map((entry) => [entry.id, entry.state === "current" && ["awaiting_approval", "paused"].includes(task.status) ? "waiting" : entry.state]));
-  patchChildren($("task-map"), [flowMap(steps, {
-    label: t("flow.map.label"), pathText: pathName, states, taken,
-    name: (step) => [step.type === "agent" ? step.id : step.type === "decision" ? decisionName(step.id) : t(`task.kind.${step.type}`), owners[step.id] ?? ""],
-  })]);
+  drawTaskMap = (tried = {}) => {
+    const way = { ...taken, ...tried };
+    const states = Object.fromEntries(GoWorkerLogic.stepProgress(steps, task.step, task.status, owners, way)
+      .map((entry) => [entry.id, entry.state === "current" && ["awaiting_approval", "paused"].includes(task.status) ? "waiting" : entry.state]));
+    patchChildren($("task-map"), [flowMap(steps, {
+      label: t("flow.map.label"), pathText: pathName, states, taken: way,
+      name: (step) => [step.type === "agent" ? step.id : step.type === "decision" ? decisionName(step.id) : t(`task.kind.${step.type}`), owners[step.id] ?? ""],
+    })]);
+  };
+  drawTaskMap();
   const list = $("task-steps");
   list.replaceChildren();
   for (const [index, step] of progress.filter((entry) => entry.state !== "skipped").entries()) {
@@ -88,6 +93,15 @@ function renderTaskPaths(task) {
   $("task-decisions").hidden = reasons.length === 0;
   patchChildren($("task-decisions"), reasons);
   return progress;
+}
+
+// drawTaskMap draws the map of the open task. With a path to try, it shows where the task would go.
+let drawTaskMap = () => {};
+
+// tryPath shows on the map the path of the button under the pointer or the focus.
+function tryPath(event) {
+  const [step, path] = (event.target.closest?.("[data-path]")?.dataset.path ?? "").split("/");
+  drawTaskMap(path ? { [step]: path } : {});
 }
 
 // The task whose question takes the focus as soon as it is drawn.
@@ -123,7 +137,7 @@ function renderPathPanel(task) {
   const url = `./tasks/${encodeURIComponent(task.id)}`;
   for (const path of question?.paths ?? []) {
     const name = pathName(path);
-    const button = element("button", "action-button", t("paths.follow", { path: name }));
+    const button = element("button", "action-button", path.name === GoWorkerLogic.elsePath ? t("paths.follow_other") : t("paths.follow", { path: name }));
     button.type = "button";
     button.dataset.path = `${question.step}/${path.name}`;
     if (path.finish) button.append(element("small", "", ` ${t("paths.ends")}`));

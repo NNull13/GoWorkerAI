@@ -2255,7 +2255,7 @@ func TestCockpitPolishIsWired(t *testing.T) {
 		{"app/views/hub.js", []string{"void loadRoster();", "$(\"cockpit-hub\").hidden = !paused"}},
 		{"app/api.js", []string{"function loadRoster()", "currentMembers = data?.members", "void loadRoster();"}},
 		// Agent lanes and Team cards share one compact token format.
-		{"app/views/cockpit.js", []string{"function formatUsageTokens(", "tokens: formatUsageTokens(usage)", "lane.member ?? lane.profile", "alertActionButton(alert, action)", "openDecisionMode(action.mode)"}},
+		{"app/views/cockpit.js", []string{"function formatUsageTokens(", "tokens: formatUsageTokens(usage)", "lane.member ?? lane.profile", "alertActionButton(alert, action)", "mainAlertAction(alert)"}},
 		{"app/views/team.js", []string{"formatUsageTokens(member?.usage_7d)"}},
 	}
 	for _, tt := range tests {

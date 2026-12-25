@@ -57,6 +57,8 @@ for (const type of ["pointerdown", "click"]) {
 closeMenuOnEscape($("task-menu"));
 
 initFieldHints();
+for (const kind of ["pointerover", "focusin"]) $("path-panel").addEventListener(kind, tryPath);
+for (const kind of ["pointerleave", "focusout"]) $("path-panel").addEventListener(kind, () => drawTaskMap());
 initTranscript();
 initOnboardingView();
 initTeamView();

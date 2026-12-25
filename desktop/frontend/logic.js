@@ -2286,7 +2286,13 @@
   // riskEntries words why an approval needs a person. A reason without a known code
   // is shown as the daemon wrote it.
   function riskEntries(risk) {
-    return (risk?.reasons ?? []).map((reason, i) => {
+    const reasons = risk?.reasons ?? [];
+    // An empty change that no check looked at is one matter, not two.
+    const empty = reasons.findIndex((reason) => /: the change is empty$/.test(reason));
+    const unchecked = empty < 0 ? -1 : (risk.codes ?? []).indexOf("check_not_passed");
+    return reasons.flatMap((reason, i) => {
+      if (unchecked >= 0 && i === empty) return [];
+      if (i === unchecked) return { key: "autonomy.why.unchecked" };
       const code = risk.codes?.[i];
       return Object.hasOwn(REASON_CODES, code) ? REASON_CODES[code](String(reason)) : { text: String(reason) };
     });

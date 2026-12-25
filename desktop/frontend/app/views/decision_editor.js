@@ -140,6 +140,19 @@ function unsureText(source) {
   return t("flow.rule.unsure", { value: sourceName(source), step: source.step.id });
 }
 
+// rulesWords says in words when a task follows a path, "" while a rule is not finished.
+function rulesWords(decision, path) {
+  const sources = ruleSources(decision);
+  const words = path.rules.map((rule) => {
+    const source = sourceOf(rule, sources);
+    const files = rule.source === GoWorkerLogic.filesField;
+    if (rule.asking || !rule.value.trim() || (!source && !files)) return "";
+    const value = ruleKind(rule, sources) === "yes-no" ? t(`paths.${rule.value}`) : rule.value.trim();
+    return `${files ? t("paths.files") : sourceName(source)} ${t(numberTests[rule.is] ?? `triggers.rule.${rule.is}`)} ${value}`;
+  });
+  return words.every(Boolean) ? joinNames(words, path.match === "any" ? "disjunction" : "conjunction") : "";
+}
+
 // ruleProblem says what a rule still needs before the workflow can be published.
 function ruleProblem(decision, path, rule, sources) {
   if (rule.asking) return t("flow.ask.open", { path: pathTitle(decision, path) });
@@ -270,12 +283,17 @@ function pathCard(decision, path, branches) {
   toggle.setAttribute("aria-controls", body.id);
   const drawToggle = () => {
     toggle.setAttribute("aria-expanded", String(!path.folded));
-    const steps = path.steps.length > 0 ? tn("workflows.steps_count", { count: GoWorkerLogic.placedSteps(path.steps).length }) : t("flow.path.no_steps");
+    // An open path shows its steps, so only a folded one counts them.
+    const steps = !path.folded ? "" : path.steps.length > 0 ? tn("workflows.steps_count", { count: GoWorkerLogic.placedSteps(path.steps).length }) : t("flow.path.no_steps");
+    const rules = isElse(path) ? "" : rulesWords(decision, path);
     const arrow = element("span", "", path.folded ? "▸ " : "▾ ");
     arrow.setAttribute("aria-hidden", "true");
-    toggle.replaceChildren(arrow, element("span", "", t("flow.path.heading", { path: pathTitle(decision, path), steps })));
+    toggle.replaceChildren(arrow, element("span", "", pathTitle(decision, path)),
+      element("small", "path-when", [rules && t("flow.path.when", { rules }), steps].filter(Boolean).map((text) => ` · ${text}`).join("")));
   };
   drawToggle();
+  // The heading repeats the rules, so it follows them as they change.
+  body.oninput = body.onchange = drawToggle;
   card.setAttribute("role", "group");
   card.setAttribute("aria-labelledby", toggle.id);
 
@@ -394,9 +412,17 @@ function ruleRow(decision, path, rule, index) {
   field.setAttribute("aria-describedby", note.id);
   let shown = "";
 
+  // An agent may leave out what it does not always hand over, and then nobody can decide.
+  const always = flowButton("text-button", t("flow.rule.always"), () => {
+    sourceOf(rule, ruleSources(decision)).field.required = true;
+    renderEditorSteps();
+    focusFlow(path.uid, `.path-rule:nth-child(${index + 1}) select`);
+  });
+
   const refresh = () => {
     const sources = ruleSources(decision);
     const source = sourceOf(rule, sources);
+    const canMiss = Boolean(source?.step && source.sure && !source.field.required);
     // A person can delete the field that the rule reads.
     const known = source || rule.source === GoWorkerLogic.filesField;
     fillSources(field, sources);
@@ -414,7 +440,8 @@ function ruleRow(decision, path, rule, index) {
     test.value = rule.is;
     test.disabled = tests.length < 2;
     test.hidden = holder.hidden = !known;
-    note.textContent = unsureText(source);
+    note.textContent = canMiss ? t("flow.rule.can_miss", { value: sourceName(source) }) : unsureText(source);
+    always.hidden = !canMiss;
     note.hidden = !note.textContent;
   };
   field.onchange = () => {
@@ -436,7 +463,7 @@ function ruleRow(decision, path, rule, index) {
     remove.setAttribute("aria-label", t("triggers.rule.remove", { number: index + 1 }));
     line.append(remove);
   }
-  row.append(line, note, ...(rule.asking ? [questionForm(decision, path, rule)] : []));
+  row.append(line, note, always, ...(rule.asking ? [questionForm(decision, path, rule)] : []));
   return row;
 }
 

@@ -138,7 +138,7 @@ for (const [name, decision, en, es] of [
     "Big, because Amount 1,850.5 is more than 1,000.", "Big, porque Amount 1850,5 es más que 1000."],
   ["no other", {path: "else", by: "rules", readings: [{...amount, met: "no"}]}, "Otherwise, because no other path matched.", "En otro caso, porque no se cumplió ningún otro camino."],
   ["missing value", {path: "zero", by: "unknown", missing: ["classify.amount"]},
-    "Zero, the one chosen in the workflow for when Amount is missing.", "Zero, el elegido en el flujo para cuando falta Amount."],
+    "Zero, the one chosen in the flow for when Amount is missing.", "Zero, el elegido en el flujo para cuando falta Amount."],
   ["a person", {path: "big", by: "person", missing: ["classify.kind", "classify.amount"]},
     "Big, chosen by a person because Kind and Amount were missing.", "Big, elegido por una persona porque faltaban Kind y Amount."],
   ["nothing recorded", {path: "big", by: "rules"}, "Big", "Big"],
@@ -174,7 +174,7 @@ assert.deepEqual(buttons().map(text), ["Stop task"]);
 context.taskPaths.set("t_1", {question: {step: "route", missing: ["classify.amount"], paths: [{name: "big", label: "Big invoice"}, {name: "zero", finish: true}, {name: "else"}]}});
 context.renderPathPanel(task);
 assert.match(text($("path-panel")), /Which path should this task follow\?I couldn't decide “Route” because Amount is missing\./);
-assert.deepEqual(buttons().map(text), ["Follow Big invoice", "Follow Zero (ends the task)", "Follow Otherwise", "Stop task"]);
+assert.deepEqual(buttons().map(text), ["Follow Big invoice", "Follow Zero (ends the task)", "Follow the other path", "Stop task"]);
 for (const button of buttons()) button.onclick();
 assert.deepEqual(calls.map(([url, body]) => [url, body]).map((call) => JSON.stringify(call)), [
   '["./tasks/t_1/path",{"decision":"route","path":"big"}]', '["./tasks/t_1/path",{"decision":"route","path":"zero"}]',

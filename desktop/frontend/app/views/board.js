@@ -47,7 +47,7 @@ function renderWorkPage() {
   $("task-page").hidden = !open;
   if (!open) return;
   const place = taskTrail.at(-1);
-  $("task-back-label").textContent = place?.taskId ? t("work.back.task", { id: place.taskId }) : t(`work.back.${place?.tab ?? "work"}`);
+  $("task-back-label").textContent = place?.taskId ? t("work.back.task") : t(`work.back.${place?.tab ?? "work"}`);
 }
 
 $("task-back").onclick = closeTask;
@@ -115,7 +115,8 @@ function boardCard(name, task, family, ageMs) {
   const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step, GoWorkerLogic.takenPaths({ events: taskEvents.get(task.id) }));
   const waitsToStart = task.status === "queued" && task.step === 0;
   if (position.total && position.n !== null && name !== "done" && !waitsToStart) {
-    card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })));
+    card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })),
+      laneTrack({ stepNumber: position.n, stepTotal: position.total, finishing: position.past, still: task.status !== "running" }));
   }
   if (family.children.length) {
     const progress = GoWorkerLogic.childProgress(family.children);

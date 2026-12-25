@@ -607,7 +607,7 @@ steps:
 
 **Trying it.** `goworker config try FILE WORKFLOW DECISION --values '{"classify.kind": "invoice", "classify.amount": 1850}'` prints the path that a decision gives for some values, the rules it read, and what was missing. It needs no daemon and no agent. A field that you leave out is a missing value.
 
-**Starting from one.** In the window, **Flows**, **+ New workflow** has three templates with a decision: **Check invoices**, **Answer support mail** and **Review contracts**. [examples/check-invoice.yaml](../examples/check-invoice.yaml) is the first one as a file.
+**Starting from one.** In the window, **Flows**, **+ New flow** has three templates with a decision: **Check invoices**, **Answer support mail** and **Review contracts**. [examples/check-invoice.yaml](../examples/check-invoice.yaml) is the first one as a file.
 
 **Rounds.** A task takes a decision once. When a review or an approval sends the work back, the later rounds keep the path, so they run the same steps. If the rules would now give another path, the event of the decision says so. To take another path, start the task again.
 

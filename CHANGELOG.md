@@ -16,6 +16,10 @@ User-visible changes on `develop`.
 - The Cockpit leads a new person through the **First steps**: connect a project, run a task and approve its result. It also shows the tokens in one figure, and the providers in one line while all of them work.
 - **Agent activity** stands under the name of each step, reads as text, and says how many new entries there are while you read above.
 - Press **?** to see every keyboard shortcut, and **N** for a new task.
+- The box of a decision shows what you decide on next to the buttons: the values, or the size of the change with a link to it.
+- **Needs you** has one button for each matter. A task that asks which path to follow shows on its map where each answer goes.
+- The heading of a path says its rules, such as "when Amount is more than 1000". The editor warns when an agent may leave out that value, and makes it always ask for it with one click. **Publish** waits until there is something to publish.
+- The window always says **flow**, and the focus ring shows on every control.
 - The editors of **Flows** and **Team** ask before they close with changes that you did not save. Escape lost them.
 - After a change of language, a running task no longer shows the result of another one.
 - The window opens faster on a long history: it reads the events in larger pages and asks for the state once at the end, not after every page. A page of `GET /events` now says `more` when later events already wait.

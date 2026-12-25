@@ -357,7 +357,7 @@ const row = (index) => {
 };
 const names = (select) => select.children.map((node) => node.tag === "optgroup" ? [node.label, ...node.children.map((item) => item.textContent + (item.disabled ? " (off)" : ""))] : node.textContent);
 same(names(row(0).field), [
-  "What to look at", ["Data of the task", "amount", "kind"], ["Answers of earlier steps", "Tone · read"], ["Not available here: the step doesn't always run", "Tone · maybe (off)"],
+  "What to look at", ["Data of the task", "amount", "kind"], ["Answers of earlier steps", "Tone, from read"], ["Not available here: the step doesn't always run", "Tone, from maybe (off)"],
   "Changed files", "Ask a new question…",
 ]);
 for (const [index, tests, tag, value, note] of [
@@ -452,7 +452,7 @@ const open = () => {
     choose: (index) => page.all((node) => node.tag === "select", page.$("flow-dialog-body")).forEach((select) => { select.value = String(index); select.onchange(); }),
     answer: (index) => page.$("flow-dialog-actions").children[index].onclick() };
 };
-const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “Route”", "Deep: In", "Deep: Otherwise", "Below “Deep”", "At the end of the workflow"];
+const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “Route”", "Deep: In", "Deep: Otherwise", "Below “Deep”", "At the end of the flow"];
 {
   const page = open();
   const [draft] = page.route.paths[0].steps;
@@ -479,17 +479,17 @@ const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “
   const deep = page.route.paths[1].steps[0];
   // Two decisions can hold each other, and none can hold itself.
   page.press("Move to…", page.card(deep.uid));
-  assert.deepEqual(page.choices(), ["Route: Big", "Route: Otherwise", "Below “Route”", "At the end of the workflow"]);
+  assert.deepEqual(page.choices(), ["Route: Big", "Route: Otherwise", "Below “Route”", "At the end of the flow"]);
   page.choose(3);
   page.answer(0);
   assert.equal(page.outline(), "read route(draft check |  | ) ok deep(low | )");
   page.press("Move to…", page.card(page.route.uid));
-  assert.deepEqual(page.choices(), ["Deep: In", "Deep: Otherwise", "At the end of the workflow"]);
+  assert.deepEqual(page.choices(), ["Deep: In", "Deep: Otherwise", "At the end of the flow"]);
 }
 {
   const page = open();
   page.press("Duplicate to…", page.card(page.route.uid));
-  assert.deepEqual(page.choices(), ["Right below it", "At the end of the workflow"]);
+  assert.deepEqual(page.choices(), ["Right below it", "At the end of the flow"]);
   page.answer(0);
   assert.equal(page.outline(), "read route(draft check | deep(low | ) | ) route-2(draft-2 check-2 | deep-2(low-2 | ) | ) ok");
   const copy = page.state.steps[2];
@@ -508,13 +508,13 @@ const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “
   const { state, card, press, all, $, context } = flowPage(config([outer, other]), "mail");
   const places = () => all((node) => node.tag === "option", $("flow-dialog-body")).map((node) => node.textContent);
   press("Move to…", card(state.steps[0].uid));
-  assert.deepEqual(places(), ["At the end of the workflow"]);
+  assert.deepEqual(places(), ["At the end of the flow"]);
   $("flow-dialog-actions").children[1].onclick();
   // With room for more levels, it would still not fit inside what it holds.
   context.GoWorkerLogic = { ...context.GoWorkerLogic, maxDecisionDepth: 4 };
   context.renderEditorSteps();
   press("Move to…", card(state.steps[0].uid));
-  assert.deepEqual(places(), ["Other: P", "Other: Otherwise", "At the end of the workflow"]);
+  assert.deepEqual(places(), ["Other: P", "Other: Otherwise", "At the end of the flow"]);
   $("flow-dialog-actions").children[1].onclick();
   press("Duplicate to…", card(state.steps[0].uid));
   $("flow-dialog-actions").children[0].onclick();
@@ -825,7 +825,7 @@ press("ArrowDown");
 press("Home");
 press(" ");
 assert.deepEqual([step.profile, step.role], ["", "Builder"]);
-assert.match(button().attributes["aria-label"], /^Who does it, Any free Builder, 2 people/);
+assert.match(button().attributes["aria-label"], /^Who does it, Any free Builder, 2 members/);
 `, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
@@ -887,5 +887,44 @@ for (const [key, want] of [["ArrowDown", "ba"], ["ArrowDown", "ba"], ["ArrowUp",
   move(key);
   assert.equal(order(), want, key);
 }
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+}
+
+// A path says its rules in its heading. A rule that reads what an agent may leave out says so, and
+// one click makes the agent always hand it over.
+func TestPathReadsAsASentence(t *testing.T) {
+	t.Parallel()
+	runNode(t, flowPage+`
+const open = (required) => flowPage(config([
+  agent("read", "reader", { output: { fields: [{ name: "total", type: "decimal", required }] } }),
+  { id: "route", type: "decision", paths: [{ name: "big", match: "any", rules: [...rules("read.total", "greater_than", "1000"), ...rules("files", "contains", "docs/")] }] },
+]), "mail");
+const page = open(false);
+const [, route] = page.state.steps;
+const [big, other] = route.paths;
+const when = (path) => page.byClass("path-when", page.card(path.uid))[0].textContent;
+assert.match(when(big), /^ · when .*Total is more than 1000/);
+assert.match(when(big), / or /, "any of the rules is enough");
+assert.equal(when(other), "");
+big.rules.find(({ value }) => value === "1000").value = "";
+page.card(big.uid).children[1].oninput();
+assert.equal(when(big), "", "an unfinished rule says nothing");
+
+const link = () => page.all((node) => node.textContent === "Always ask for it", page.card(big.uid)).filter((node) => !node.hidden);
+assert.equal(link().length, 1);
+link()[0].onclick();
+assert.equal(page.state.steps[0].outputFields[0].required, true);
+assert.equal(link().length, 0);
+
+// There is nothing to publish until something changes.
+page.context.syncPublish();
+assert.equal(page.$("workflow-drawer-publish").disabled, false);
+page.state.saved = page.context.draftText();
+page.context.syncPublish();
+assert.equal(page.$("workflow-drawer-publish").disabled, true);
+assert.equal(page.$("workflow-drawer-state").textContent, "No changes yet");
+page.state.isNew = true;
+page.context.syncPublish();
+assert.equal(page.$("workflow-drawer-publish").disabled, false, "a new flow can always be published");
 `, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }

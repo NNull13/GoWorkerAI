@@ -361,7 +361,7 @@
                 <div class="form-field">
                   <label for="member-role"><span data-i18n="team.field.role">Role</span></label>
                   <input id="member-role" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="team.field.role_placeholder">
-                  <small class="field-hint" data-i18n="team.field.role_hint">What this member does, such as Reviewer. A workflow step can ask for a role, and any free member with that role takes it.</small>
+                  <small class="field-hint" data-i18n="team.field.role_hint">What this member does, such as Reviewer. A flow step can ask for a role, and any free member with that role takes it.</small>
                   <p id="error-member-role" class="field-error" role="alert" hidden></p>
                 </div>
 
@@ -513,7 +513,7 @@
             <div class="dialog-heading">
               <h2 id="team-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>
             </div>
-            <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your workflows:</p>
+            <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your flows:</p>
             <ul id="team-authority-changes" class="authority-message"></ul>
             <div class="authority-actions">
               <button type="button" id="team-authority-cancel" class="action-button" data-i18n="team.authority.cancel">Cancel</button>
@@ -524,12 +524,12 @@
         <section id="panel-workflows" class="panel workflows-panel" role="tabpanel" aria-labelledby="tab-workflows" hidden>
           <div class="queue-heading team-heading workflows-heading">
             <div>
-              <h2 data-i18n="workflows.heading">Workflows</h2>
+              <h2 data-i18n="workflows.heading">Flows</h2>
               <p class="team-subtitle" data-i18n="workflows.subtitle">Step-by-step recipes your team follows from task start to your review.</p>
             </div>
             <div class="workflows-heading-tools">
               <p id="workflows-count"></p>
-              <button type="button" id="workflow-new-button" class="action-button action-primary" data-i18n="workflows.new_button">+ New workflow</button>
+              <button type="button" id="workflow-new-button" class="action-button action-primary" data-i18n="workflows.new_button">+ New flow</button>
             </div>
           </div>
           <p id="workflows-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
@@ -543,7 +543,7 @@
           <div id="workflows-grid" class="workflows-grid" hidden>
             <button type="button" id="workflow-add-card" class="workflow-card member-add-card">
               <span class="add-card-icon" aria-hidden="true">+</span>
-              <span class="add-card-title" data-i18n="workflows.add.title">+ New workflow</span>
+              <span class="add-card-title" data-i18n="workflows.add.title">+ New flow</span>
               <span class="add-card-subtitle" data-i18n="workflows.add.subtitle">Start from a proven template or build a custom step-by-step flow.</span>
             </button>
           </div>
@@ -598,7 +598,7 @@
             <div class="drawer-header">
               <div>
                 <p id="workflow-drawer-kicker" class="task-kicker" hidden></p>
-                <h2 id="workflow-drawer-title" data-i18n="workflows.drawer.new_title">New workflow</h2>
+                <h2 id="workflow-drawer-title" data-i18n="workflows.drawer.new_title">New flow</h2>
               </div>
               <button type="button" id="workflow-drawer-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
             </div>
@@ -611,7 +611,7 @@
                 <p id="workflow-drawer-error" class="drawer-banner tone-red" role="alert" hidden></p>
 
                 <div id="workflow-name-wrap" class="form-field">
-                  <label for="workflow-name"><span data-i18n="workflows.field.name">Workflow name</span></label>
+                  <label for="workflow-name"><span data-i18n="workflows.field.name">Flow name</span></label>
                   <input id="workflow-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="workflows.field.name_placeholder">
                   <small class="field-hint" data-i18n="workflows.field.name_hint">Letters, numbers, hyphens, dots, or underscores (up to 64 characters).</small>
                   <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
@@ -632,7 +632,7 @@
                       <div id="workflow-start-body" class="step-card-body" hidden>
                         <fieldset id="workflow-projects-group" class="drawer-fieldset">
                           <legend data-i18n="workflows.field.projects">Projects</legend>
-                          <small class="fieldset-hint" data-i18n="workflows.field.projects_hint">Choose which projects can run this workflow.</small>
+                          <small class="fieldset-hint" data-i18n="workflows.field.projects_hint">Choose which projects can run this flow.</small>
                           <div id="workflow-projects-list" class="check-pill-list"></div>
                           <p id="error-workflow-projects" class="field-error" role="alert" hidden></p>
                         </fieldset>
@@ -641,7 +641,7 @@
                           <div class="subsection-bar">
                             <div>
                               <h3 id="workflow-inputs-heading" class="subsection-title" data-i18n="workflows.inputs.heading">Inputs</h3>
-                              <small class="subsection-hint" data-i18n="workflows.inputs.hint">Questions asked when starting a task with this workflow.</small>
+                              <small class="subsection-hint" data-i18n="workflows.inputs.hint">Questions asked when starting a task with this flow.</small>
                             </div>
                             <button type="button" id="workflow-add-input" class="action-button" data-i18n="workflows.inputs.add">+ Add input</button>
                           </div>
@@ -666,6 +666,7 @@
               <div id="workflow-undo" class="undo-bar" role="status" hidden></div>
               <div class="drawer-footer drawer-footer-split">
                 <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
+                <p id="workflow-drawer-state" class="drawer-state" aria-live="polite"></p>
                 <div class="drawer-footer-right">
                   <button type="button" id="workflow-drawer-cancel" class="action-button" data-i18n="workflows.drawer.cancel">Cancel</button>
                   <button type="submit" id="workflow-drawer-publish" class="action-button action-primary" data-i18n="workflows.drawer.publish">Publish</button>
@@ -677,7 +678,7 @@
           <dialog id="workflow-yaml-dialog" class="yaml-dialog" aria-labelledby="workflow-yaml-title">
             <div class="drawer-header">
               <div>
-                <h2 id="workflow-yaml-title" data-i18n="workflows.yaml.title">Workflow YAML</h2>
+                <h2 id="workflow-yaml-title" data-i18n="workflows.yaml.title">Flow YAML</h2>
                 <p class="team-subtitle" data-i18n="workflows.yaml.subtitle">Read-only preview generated from your current edits.</p>
               </div>
               <button type="button" id="workflow-yaml-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
@@ -702,7 +703,7 @@
               <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>
               <button type="button" data-source="github" data-i18n="triggers.source.github">GitHub issue</button>
               <button type="button" data-source="mail" data-i18n="triggers.source.mail">Mail</button>
-              <button type="button" data-source="workflow" data-i18n="triggers.source.workflow">Another workflow</button>
+              <button type="button" data-source="workflow" data-i18n="triggers.source.workflow">Another flow</button>
               <button type="button" data-source="webhook" data-i18n="triggers.source.webhook">Another program</button>
             </div>
             <div class="submit-fields" data-for="schedule">
@@ -763,9 +764,9 @@
             </div>
             <div class="submit-fields" data-for="workflow">
               <div class="form-field">
-                <label for="trigger-after"><span data-i18n="triggers.field.after">When this workflow ends</span></label>
+                <label for="trigger-after"><span data-i18n="triggers.field.after">When this flow ends</span></label>
                 <select id="trigger-after" required></select>
-                <small class="field-hint" data-i18n="triggers.field.after_hint">Each task of that workflow starts one of this one when it ends in the same project. If its work goes into a branch by itself, this one waits until it is there. Two workflows cannot start each other.</small>
+                <small class="field-hint" data-i18n="triggers.field.after_hint">Each task of that flow starts one of this one when it ends in the same project. If its work goes into a branch by itself, this one waits until it is there. Two flows cannot start each other.</small>
               </div>
               <label class="form-field"><span data-i18n="triggers.field.outcome">If it</span>
                 <select id="trigger-outcome">
@@ -867,7 +868,7 @@
           </form>
           <form id="submit-form" hidden>
             <div class="submit-selectors">
-              <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow" aria-describedby="submit-workflow-hint"></select></label>
+              <label class="form-field"><span data-i18n="submit.workflow">Flow</span><select id="submit-workflow" aria-describedby="submit-workflow-hint"></select></label>
               <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
             </div>
             <div class="submit-flow"><div id="submit-map"></div><p id="submit-who" class="cockpit-note"></p></div>
@@ -1008,7 +1009,7 @@
           <div class="dialog-heading">
             <h2 id="workflow-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>
           </div>
-          <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your workflows:</p>
+          <p class="authority-intro" data-i18n="team.authority.intro">Publishing this change updates execution permissions for your flows:</p>
           <ul id="workflow-authority-changes" class="authority-message"></ul>
           <div class="authority-actions">
             <button type="button" id="workflow-authority-cancel" class="action-button" data-i18n="team.authority.cancel">Cancel</button>

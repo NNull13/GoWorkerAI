@@ -294,7 +294,9 @@ async function openNewTask(workflowId, opener = $("new-task-button")) {
     workflow.value = workflowId;
     workflow.onchange?.();
   }
-  ($("ask-form").hidden ? workflow : $("ask-brief")).focus();
+  // Who starts a workflow from its card already chose it: what is left is what it asks for.
+  const first = workflowId ? $("submit-inputs").querySelector("input, select, textarea") : null;
+  ($("ask-form").hidden ? first ?? workflow : $("ask-brief")).focus();
 }
 
 $("mode-ask").onclick = () => setSubmitMode("ask");
