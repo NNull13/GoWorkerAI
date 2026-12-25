@@ -3067,8 +3067,11 @@
     if (state.state === "running") return { textKey: "deliver.running", params: { branch } };
     const protectedKey = state.protected ? (state.untested ? "deliver.protected_untested" : "deliver.protected") : null;
     if (state.state !== "failed") return { into: branch, protectedKey };
-    const reason = [state.reason, (state.conflicts ?? []).join(", ")].filter(Boolean).join(": ");
-    return { into: branch, protectedKey, method: state.method, keepBranch: state.keep_branch, textKey: "deliver.failed", params: { reason } };
+    const failed = { into: branch, protectedKey, method: state.method, keepBranch: state.keep_branch };
+    const files = (state.conflicts ?? []).join(", ");
+    return files
+      ? { ...failed, textKey: "deliver.conflict", params: { files, branch, work: task.delivery.branch } }
+      : { ...failed, textKey: "deliver.failed", params: { reason: state.reason ?? "" } };
   }
 
   // deliverRequest is the delivery the pilot confirmed, or null until typed is exactly the
@@ -3187,6 +3190,11 @@
     ["project_no_branch", /^the project has no branch /],
     ["workspace_gone", /^the workspace of the task is gone/],
     ["killed", /^the daemon was killed \d+ times during this step/],
+    ["delivery_conflict", /^the merge into .+ has conflicts$/],
+    ["delivery_check", /^.+ failed on the merged work with exit status -?\d+/],
+    ["delivery_moved", /^branch .+ moved \d+ times during the delivery/],
+    ["delivery_uncommitted", /^branch .+ is checked out in .+ with uncommitted changes/],
+    ["delivery_stopped", /^the daemon stopped (?:before the delivery finished|\d+ times during this delivery)/],
     ["step", /^step (\S+) failed with exit status -?\d+/],
   ];
 

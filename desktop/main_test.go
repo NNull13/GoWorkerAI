@@ -1588,6 +1588,12 @@ for (const [reason, code, params] of [
   ["the workspace of the task is gone, and with it", "workspace_gone", {step: "", why: ""}],
   ["the daemon was killed 4 times during this step", "killed", {step: "", why: ""}],
   ["handoff exceeds 512 bytes", "report", {step: "", why: ""}],
+  ["the merge into develop has conflicts", "delivery_conflict", {step: "", why: ""}],
+  ["go failed on the merged work with exit status 1; see artifacts/t_1/deliver.log", "delivery_check", {step: "", why: ""}],
+  ["branch develop moved 3 times during the delivery; deliver again", "delivery_moved", {step: "", why: ""}],
+  ["branch develop is checked out in /work/app with uncommitted changes (a.go); commit or undo them first", "delivery_uncommitted", {step: "", why: ""}],
+  ["the daemon stopped before the delivery finished", "delivery_stopped", {step: "", why: ""}],
+  ["the daemon stopped 3 times during this delivery", "delivery_stopped", {step: "", why: ""}],
   ["step fix failed with exit status 1; see artifacts/t_1/fix.log", "step", {step: "fix", why: ""}],
   ["step fix failed with exit status -1; see artifacts/t_1/fix.log\nAPI Error: overloaded", "step_because", {step: "fix", why: "API Error: overloaded"}],
 ]) assert.deepEqual(logic.failureReason(reason), {code, params}, reason);
@@ -2200,7 +2206,9 @@ assert.equal(view({state: "running", into: "develop"}).into, undefined);
 const failed = view({state: "failed", into: "develop", method: "squash", reason: "the merge has conflicts", conflicts: ["a.go", "b.go"]});
 assert.equal(failed.into, "develop");
 assert.equal(failed.method, "squash");
-assert.equal(failed.params.reason, "the merge has conflicts: a.go, b.go");
+assert.equal(failed.textKey, "deliver.conflict");
+assert.deepEqual(failed.params, {files: "a.go, b.go", branch: "develop", work: "goworker/t_1"});
+assert.equal(view({state: "failed", into: "develop", reason: "the check failed"}).textKey, "deliver.failed");
 const open = {into: "develop", method: "squash", keep_branch: undefined};
 assert.deepEqual(logic.deliverRequest(failed, ""), open);
 for (const [name, integration, key] of [

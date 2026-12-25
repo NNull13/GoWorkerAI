@@ -151,7 +151,7 @@ func TestDeliver(t *testing.T) {
 		{name: "dry run", req: client.DeliverTaskRequest{DryRun: true}},
 		{name: "conflict", kind: DeliveryFailed, wantErr: "conflicts in shared", recorded: true, conflicts: []string{"shared"},
 			prepare: func(t *testing.T, f *deliverFixture) { f.commit(t, "shared", "theirs") }},
-		{name: "conflict in a dry run", req: client.DeliverTaskRequest{DryRun: true}, kind: DeliveryFailed, wantErr: "conflicts in shared",
+		{name: "conflict in a dry run", req: client.DeliverTaskRequest{DryRun: true}, kind: DeliveryFailed, wantErr: "conflicts in shared; to resolve them, merge goworker/",
 			prepare: func(t *testing.T, f *deliverFixture) { f.commit(t, "shared", "theirs") }},
 		{name: "dirty checkout", kind: DeliveryFailed, wantErr: "uncommitted changes (shared)", recorded: true,
 			prepare: func(t *testing.T, f *deliverFixture) {

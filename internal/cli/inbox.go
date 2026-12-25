@@ -135,6 +135,7 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		for _, file := range item.Conflicts {
 			block(&files, "    ", file)
 		}
+		files.WriteString("  to resolve them, merge the branch of the task into the target in your checkout with git\n")
 		_, _ = io.WriteString(w, files.String())
 	}
 	for _, action := range item.NextActions {

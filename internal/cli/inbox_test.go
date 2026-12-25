@@ -309,7 +309,7 @@ func TestApprovalInboxItemShowsTheReviewerVerdict(t *testing.T) {
 			Blocked: true, Reasons: []string{"block secrets: private key in a.go"}}},
 			[]string{"block secrets: private key in a.go", "approving it needs --reason"}, ""},
 		{"delivery conflicts", client.InboxItem{Kind: client.InboxDelivery, TaskID: "t_1", Reason: "the merge into develop has conflicts", Conflicts: []string{"a.go", "b.go"}},
-			[]string{"delivery  t_1", "(the merge into develop has conflicts)\n  conflicts:\n    a.go\n    b.go\n"}, "reviewer"},
+			[]string{"delivery  t_1", "(the merge into develop has conflicts)\n  conflicts:\n    a.go\n    b.go\n  to resolve them, merge the branch of the task"}, "reviewer"},
 		{"held project", client.InboxItem{Kind: client.InboxFailure, TaskID: "t_1", Status: client.TaskInterrupted, Holds: "repo",
 			NextActions: []string{"goworker recover retry t_1"}},
 			[]string{"  project repo is held: its queued tasks wait until this task is recovered\n", "  goworker recover retry t_1\n"}, ""},

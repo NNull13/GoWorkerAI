@@ -278,7 +278,7 @@ func (h *Hub) deliverInto(ctx context.Context, task tasks.Task, req client.Deliv
 	}
 	if req.DryRun {
 		if _, _, err := h.mergeTask(ctx, d); err != nil {
-			return client.Integration{}, &Error{Kind: DeliveryFailed, Err: err}
+			return client.Integration{}, &Error{Kind: DeliveryFailed, Err: explainConflict(d, err)}
 		}
 		d.State = client.IntegrationPending
 		return d.Integration, nil
@@ -606,7 +606,15 @@ func (h *Hub) failDelivery(ctx context.Context, d delivery, cause error) error {
 	if conflict, ok := errors.AsType[*workspaces.ConflictError](cause); ok {
 		d.Reason, d.Conflicts = "the merge into "+d.Into+" has conflicts", conflict.Files
 	}
-	return &Error{Kind: DeliveryFailed, Err: errors.Join(cause, h.recordDelivery(ctx, d, tasks.DeliveryFailed))}
+	return &Error{Kind: DeliveryFailed, Err: errors.Join(explainConflict(d, cause), h.recordDelivery(ctx, d, tasks.DeliveryFailed))}
+}
+
+// explainConflict adds to a conflict what the person can do about it.
+func explainConflict(d delivery, err error) error {
+	if _, ok := errors.AsType[*workspaces.ConflictError](err); !ok {
+		return err
+	}
+	return fmt.Errorf("%w; to resolve them, merge %s into %s in your checkout with git, then deliver again", err, d.task.Delivery.Branch, d.Into)
 }
 
 // recordDelivery records a delivery event, dropping conflicts from the end to

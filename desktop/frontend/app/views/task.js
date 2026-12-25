@@ -469,7 +469,7 @@ function renderDelivery(task) {
 
   const state = $("integration-state");
   state.hidden = !view?.textKey;
-  state.textContent = view?.textKey ? t(view.textKey, view.params) : "";
+  state.textContent = view?.textKey ? t(view.textKey, { ...view.params, reason: reasonText(view.params.reason) }) : "";
   const open = $("deliver-button");
   open.hidden = !view?.into;
   $("leave-button").hidden = true;
