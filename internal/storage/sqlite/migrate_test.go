@@ -377,7 +377,8 @@ func TestUpgradeFromVersion11KeepsEveryTask(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "state.sqlite")
 	execRaw(t, path, schemaV8+"\nINSERT INTO hub_state (id, updated_at) VALUES (1, 0);\nPRAGMA application_id = 1196900681;\nPRAGMA user_version = 8;")
-	old, err := open(path, migrations[:3])
+	// The queries of this build need the columns of later versions, which go away below.
+	old, err := open(path, append(slices.Clone(migrations[:3]), migrations[4]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,6 +421,7 @@ func TestUpgradeFromVersion11KeepsEveryTask(t *testing.T) {
 	// The highest ID was used by a task that is gone.
 	execRaw(t, path, "UPDATE sqlite_sequence SET seq = 40 WHERE name = 'tasks'")
 	before := dumpTables(t, path)
+	execRaw(t, path, "ALTER TABLE tasks DROP COLUMN acceptance;\nPRAGMA user_version = 11")
 
 	s := openTestStore(t, path)
 	check(s.Close())

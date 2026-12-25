@@ -184,9 +184,10 @@ func TestTaskSubmitToolDomain(t *testing.T) {
 	schema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"workflow":  map[string]any{"type": "string", "enum": []any{"build", "fix"}},
-			"inputs":    map[string]any{"type": "object"},
-			"base_task": map[string]any{"type": "string"},
+			"workflow":   map[string]any{"type": "string", "enum": []any{"build", "fix"}},
+			"inputs":     map[string]any{"type": "object"},
+			"base_task":  map[string]any{"type": "string"},
+			"acceptance": map[string]any{"type": "string"},
 		},
 		"required":             []any{"workflow"},
 		"additionalProperties": false,
@@ -194,9 +195,10 @@ func TestTaskSubmitToolDomain(t *testing.T) {
 	if !reflect.DeepEqual(tool.InputSchema, schema) {
 		t.Fatalf("schema = %#v", tool.InputSchema)
 	}
-	// Approvals given before base_task existed must keep matching their digest.
+	// Approvals given before these fields existed must keep matching their digest.
 	before := tool
 	delete(schema["properties"].(map[string]any), "base_task")
+	delete(schema["properties"].(map[string]any), "acceptance")
 	before.InputSchema = schema
 	data, err := json.Marshal([]workflows.Tool{before})
 	if err != nil {

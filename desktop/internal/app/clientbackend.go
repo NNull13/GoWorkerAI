@@ -240,7 +240,7 @@ func (b *ClientBackend) RetryTask(ctx context.Context, id string) (task, error) 
 		return task{}, b.mapError(err)
 	}
 	return b.Submit(ctx, client.SubmitTaskRequest{
-		Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs, BaseTask: source.BaseTask, Key: "retry-" + source.ID,
+		Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs, BaseTask: source.BaseTask, Acceptance: source.Acceptance, Key: "retry-" + source.ID,
 	})
 }
 

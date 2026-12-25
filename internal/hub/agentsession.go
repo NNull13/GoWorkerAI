@@ -251,7 +251,7 @@ func (h *Hub) AgentHelp(session AgentSession) (AgentHelpInfo, error) {
 			"tools [query]",
 			"describe <tool>",
 			"call <tool> --json <json|->",
-			"task submit --workflow W --inputs <json|-> [--base TASK]",
+			"task submit --workflow W --inputs <json|-> [--base TASK] [--acceptance TEXT]",
 			"task status <id>",
 			"note <text|->",
 			"mcp",
@@ -362,7 +362,7 @@ func (h *Hub) activeSessionCatalog(session AgentSession) (workflows.Catalog, err
 // call from the same parent returns the existing child, marked Deduplicated,
 // before the child limit of the definition and the rails is counted. A base task must belong to the
 // caller's mission: the tasks that descend from the same first one.
-func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflow, baseTask string, inputs json.RawMessage) (tasks.Task, error) {
+func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflow, baseTask, acceptance string, inputs json.RawMessage) (tasks.Task, error) {
 	ctx, active, release, err := h.agentOperation(ctx, session)
 	if err != nil {
 		return tasks.Task{}, err
@@ -393,6 +393,7 @@ func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 		Source:        "agent",
 		ParentTaskID:  session.TaskID,
 		BaseTaskID:    baseTask,
+		Acceptance:    acceptance,
 		FollowUpLimit: rails.Budgets.Children(grant.ChildLimit()),
 		// Only a wake step reads its children's mailbox entries.
 		Mailbox: parent.Step < len(steps) && steps[parent.Step].Wake != nil,

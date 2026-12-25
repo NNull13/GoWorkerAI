@@ -62,6 +62,8 @@ type task struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// BaseTask is the task whose delivered commit this one starts from.
 	BaseTask string `json:"base_task,omitempty"`
+	// Acceptance says what must be true for the work to be accepted.
+	Acceptance string `json:"acceptance,omitempty"`
 }
 
 type approval struct {

@@ -1820,3 +1820,4 @@ span.connection-chips { display: contents; }
   .flow-editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(200px, 45%) minmax(0, 1fr); }
   .flow-stage { border-right: 0; border-bottom: 1px solid var(--line); }
 }
+.acceptance-list { display: grid; gap: 4px; margin: 0; padding-left: 18px; }

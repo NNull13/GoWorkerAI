@@ -17,6 +17,7 @@ type Request struct {
 	Source        string
 	ParentTaskID  string
 	BaseTaskID    string // the task whose delivered commit this one starts from; may be empty
+	Acceptance    string // what must be true for the work to be accepted; may be empty
 	FollowUpLimit int
 	Trigger       *TriggerAdmission
 	// Mailbox posts the child's transitions to its parent even while the

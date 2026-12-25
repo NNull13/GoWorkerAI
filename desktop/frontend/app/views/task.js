@@ -618,6 +618,7 @@ function renderTask(task, approval) {
       appendField(fields, labelText, wrap);
     }
   }
+  if (task.acceptance) appendField(fields, t("acceptance.title"), acceptanceList(task.acceptance));
   const times = element("p", "task-times");
   times.id = "task-summary-times";
   summary.append(times, fields, element("p", "", ""));

@@ -153,6 +153,13 @@ function buildDecisionPanel(panel, approval) {
     if (risk.blocked) why.append(element("p", "decision-verdict tone-red", t("decision.risk_blocked")));
     context.append(why);
   }
+  const acceptance = currentSnapshot?.tasks.find((task) => task.id === approval.task_id)?.acceptance;
+  if (acceptance) {
+    // What the person asked for is next to the buttons that accept the work.
+    const criteria = element("div", "decision-review");
+    criteria.append(element("p", "decision-findings-label", t("acceptance.title")), acceptanceList(acceptance));
+    context.append(criteria);
+  }
   context.hidden = !context.hasChildNodes();
 }
 

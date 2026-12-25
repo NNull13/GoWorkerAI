@@ -22,7 +22,7 @@ On a terminal the commands answer with text and name the command to run next. In
 ## The loop
 
 1. **Publish the configuration** once, and after each change: `goworker config apply goworker.yaml`. `goworker init` writes the first one. See [Configuration](CONFIGURATION.md).
-2. **Submit.** `goworker submit WORKFLOW --project ID --input FILE` queues a task and prints it. The input is JSON of at most 64 KiB, and `--input -` reads it from stdin. Without `--input` it is `{}`. With `--key KEY`, repeating the command returns the same task. `--base TASK` starts from the work of [another task](CONFIGURATION.md#building-on-another-task).
+2. **Submit.** `goworker submit WORKFLOW --project ID --input FILE` queues a task and prints it. The input is JSON of at most 64 KiB, and `--input -` reads it from stdin. Without `--input` it is `{}`. With `--key KEY`, repeating the command returns the same task. `--base TASK` starts from the work of [another task](CONFIGURATION.md#building-on-another-task). `--acceptance TEXT` says [when the work is accepted](CONFIGURATION.md#acceptance-criteria).
 3. **Follow.**
    - `goworker watch TASK` shows events until the task ends. On a terminal it leaves out what tools answered; `--json` shows every event. `goworker status TASK` shows it once.
    - `goworker wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]` blocks until the tasks end. With `--until attention` it also ends when one needs a person: an approval, or a pause with no `resume_at`. That holds for the tasks that a waiting coordinator launched too, and `next_actions` then names the one that needs you. A pause that ends by itself is not attention. It prints each task, and in JSON one line per task, with `next_actions`.

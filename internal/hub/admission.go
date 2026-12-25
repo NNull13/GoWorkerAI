@@ -22,6 +22,9 @@ import (
 const reasonPathsDeny = "paths_deny"
 
 // railError says why the rails refuse to admit a submission.
+// maxAcceptance bounds the acceptance criteria of a task.
+const maxAcceptance = 8000
+
 type railError struct {
 	code, detail string
 	facts        []string
@@ -44,6 +47,13 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	identity := []any{req.Workflow, req.Project, inputs}
 	if req.BaseTaskID != "" {
 		identity = append(identity, req.BaseTaskID)
+	}
+	req.Acceptance = strings.TrimSpace(req.Acceptance)
+	if len(req.Acceptance) > maxAcceptance {
+		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: fmt.Errorf("acceptance must be at most %d bytes", maxAcceptance)}
+	}
+	if req.Acceptance != "" {
+		identity = append(identity, map[string]string{"acceptance": req.Acceptance})
 	}
 	req.Signature = hashJSON(identity)
 	if req.ParentTaskID != "" && req.Key == "" {

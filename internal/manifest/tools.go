@@ -60,6 +60,8 @@ func submitSchema(ids []string) map[string]any {
 			"inputs":   map[string]any{"type": "object"},
 			// The task whose delivered commit the new one starts from.
 			"base_task": map[string]any{"type": "string"},
+			// What must be true for the work of the new task to be accepted.
+			"acceptance": map[string]any{"type": "string"},
 		},
 		"required":             []any{"workflow"},
 		"additionalProperties": false,

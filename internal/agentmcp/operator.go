@@ -144,11 +144,12 @@ func operatorTools() []operatorTool {
 			"data":       typed("object", "Optional event data for input templates."),
 		})}, opTriggerRun},
 		{mcpToolDef{Name: "task_submit", Description: "Submit a task to a workflow. Returns the task JSON.", InputSchema: objectSchema([]string{"workflow", "project"}, map[string]any{
-			"workflow":  typed("string", "Workflow name."),
-			"project":   typed("string", "Project ID."),
-			"inputs":    typed("object", "Workflow inputs. Defaults to {}."),
-			"key":       typed("string", "Optional idempotency key."),
-			"base_task": typed("string", "Optional ID of a succeeded task of the project to start from its delivered commit."),
+			"workflow":   typed("string", "Workflow name."),
+			"project":    typed("string", "Project ID."),
+			"inputs":     typed("object", "Workflow inputs. Defaults to {}."),
+			"key":        typed("string", "Optional idempotency key."),
+			"base_task":  typed("string", "Optional ID of a succeeded task of the project to start from its delivered commit."),
+			"acceptance": typed("string", "Optional acceptance criteria, one per line. The agents get them, and a reviewer checks each one."),
 		})}, opTaskSubmit},
 		{mcpToolDef{Name: "task_list", Description: "Recent tasks, newest first.", InputSchema: objectSchema(nil, map[string]any{
 			"status": typed("string", "Only tasks with this status."),
@@ -228,11 +229,12 @@ func opTriggerRun(ctx context.Context, c *client.Client, raw json.RawMessage) (a
 
 func opTaskSubmit(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
 	var a struct {
-		Workflow string          `json:"workflow"`
-		Project  string          `json:"project"`
-		Inputs   json.RawMessage `json:"inputs"`
-		Key      string          `json:"key"`
-		BaseTask string          `json:"base_task"`
+		Workflow   string          `json:"workflow"`
+		Project    string          `json:"project"`
+		Inputs     json.RawMessage `json:"inputs"`
+		Key        string          `json:"key"`
+		BaseTask   string          `json:"base_task"`
+		Acceptance string          `json:"acceptance"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, err
@@ -240,7 +242,7 @@ func opTaskSubmit(ctx context.Context, c *client.Client, raw json.RawMessage) (a
 	if a.Workflow == "" || a.Project == "" {
 		return nil, errors.New("workflow and project are required")
 	}
-	return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: a.Workflow, Project: a.Project, Inputs: a.Inputs, Key: a.Key, BaseTask: a.BaseTask})
+	return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: a.Workflow, Project: a.Project, Inputs: a.Inputs, Key: a.Key, BaseTask: a.BaseTask, Acceptance: a.Acceptance})
 }
 
 type taskSummary struct {
@@ -396,7 +398,7 @@ func opTaskResubmit(ctx context.Context, c *client.Client, raw json.RawMessage) 
 	default:
 		return nil, fmt.Errorf("task %s is %s; resubmit requires a terminal task", source.ID, source.Status)
 	}
-	return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs, BaseTask: source.BaseTask})
+	return c.SubmitTask(ctx, client.SubmitTaskRequest{Workflow: source.Workflow, Project: source.Project, Inputs: source.Inputs, BaseTask: source.BaseTask, Acceptance: source.Acceptance})
 }
 
 func opApprovalShow(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {

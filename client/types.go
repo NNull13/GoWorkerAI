@@ -27,6 +27,9 @@ type SubmitTaskRequest struct {
 	// BaseTask is a succeeded task of the same project whose delivered commit
 	// the new task starts from. Empty starts from the project's base branch.
 	BaseTask string `json:"base_task,omitempty"`
+	// Acceptance says what must be true for the work to be accepted, one
+	// criterion per line. Every agent of the task gets it.
+	Acceptance string `json:"acceptance,omitempty"`
 }
 
 // Decision is the action an operator takes at an approval gate.
@@ -108,6 +111,8 @@ type Task struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// BaseTask is the task whose delivered commit this one starts from, if any.
 	BaseTask string `json:"base_task,omitempty"`
+	// Acceptance says what must be true for the work to be accepted, if anyone did.
+	Acceptance string `json:"acceptance,omitempty"`
 	// Handled is true once the operator marked a failed, interrupted, or
 	// cancelled task handled. Count only unhandled ones as open failures.
 	Handled     bool       `json:"handled"`

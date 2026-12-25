@@ -86,6 +86,8 @@ type Task struct {
 	ParentID string
 	// BaseTaskID is the task whose delivered commit this one starts from, if any.
 	BaseTaskID string
+	// Acceptance says what must be true for the work to be accepted, if anyone did.
+	Acceptance string
 	// ReviseSession is the provider session for the named revision target.
 	ReviseSession string
 	// HandledAt is when the operator marked the task handled; zero while open.

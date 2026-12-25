@@ -91,6 +91,8 @@ CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND r
 CREATE INDEX tasks_trigger_source ON tasks (source, created_at);
 CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
 CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id);`,
+	// 13: a task can say what must be true for its work to be accepted.
+	"ALTER TABLE tasks ADD COLUMN acceptance TEXT NOT NULL DEFAULT '' CHECK (octet_length(acceptance) <= 8000)",
 }
 
 const schema = `
@@ -159,6 +161,7 @@ CREATE TABLE tasks (
 	handled_at       INTEGER,
 	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
 	base_task_id     INTEGER REFERENCES tasks(id),
+	acceptance       TEXT    NOT NULL DEFAULT '' CHECK (octet_length(acceptance) <= 8000),
 	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed', 'decision_needed')),
 	-- Only a provider limit, a retry window or a spent budget resumes on a timer.
 	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window', 'budget'))),

@@ -138,6 +138,7 @@ func TestAgentCommandsRequests(t *testing.T) {
 		{"call with stdin at the limit", []string{"call", "t", "--json", "-"}, atLimit, "POST", "/agent/v1/tools/t/call", atLimit, `{"output":1}` + "\n"},
 		{"call escapes special characters", []string{"call", "we?ird#n", "--json", "{}"}, "", "POST", "/agent/v1/tools/we%3Fird%23n/call", `{}`, `{"output":2}` + "\n"},
 		{"submit", []string{"task", "submit", "--workflow", "w", "--inputs", `{"x": 1}`}, "", "POST", "/agent/v1/tasks", `{"workflow":"w","inputs":{"x":1}}`, `{"id":"t_2"}` + "\n"},
+		{"submit with acceptance", []string{"task", "submit", "--workflow", "w", "--inputs", `{}`, "--acceptance", "It works"}, "", "POST", "/agent/v1/tasks", `{"workflow":"w","inputs":{},"acceptance":"It works"}`, `{"id":"t_2"}` + "\n"},
 		{"submit with base", []string{"task", "submit", "--workflow", "w", "--inputs", `{}`, "--base", "t_1"}, "", "POST", "/agent/v1/tasks", `{"workflow":"w","inputs":{},"base_task":"t_1"}`, `{"id":"t_2"}` + "\n"},
 		{"submit defaults inputs", []string{"task", "submit", "--workflow", "w"}, "", "POST", "/agent/v1/tasks", `{"workflow":"w","inputs":{}}`, `{"id":"t_2"}` + "\n"},
 		{"submit inputs from stdin", []string{"task", "submit", "--workflow", "w", "--inputs", "-"}, `{"y":2}`, "POST", "/agent/v1/tasks", `{"workflow":"w","inputs":{"y":2}}`, `{"id":"t_2"}` + "\n"},

@@ -39,7 +39,7 @@ func wireTask(value tasks.Task) client.Task {
 		Workflow: value.Workflow, Project: value.Project, Inputs: value.Inputs,
 		Status: client.TaskStatus(value.Status), Step: value.Step,
 		AttemptID: value.AttemptID, Reason: value.Reason, Deduplicated: value.Deduplicated,
-		Source: value.Source, ParentID: value.ParentID, BaseTask: value.BaseTaskID,
+		Source: value.Source, ParentID: value.ParentID, BaseTask: value.BaseTaskID, Acceptance: value.Acceptance,
 	}
 	if value.Delivery != nil {
 		result.Delivery = &client.Delivery{Branch: value.Delivery.Branch, Commit: value.Delivery.Commit}

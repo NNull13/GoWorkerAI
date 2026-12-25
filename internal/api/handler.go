@@ -223,7 +223,7 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	value, deduplicated, err := s.hub.Submit(r.Context(), storage.Request{
 		Workflow: req.Workflow, Project: req.Project, Inputs: req.Inputs, Key: req.Key, Source: callerOf(r).source(),
-		BaseTaskID: req.BaseTask,
+		BaseTaskID: req.BaseTask, Acceptance: req.Acceptance,
 	})
 	result := wireTask(value)
 	result.Deduplicated = deduplicated

@@ -76,11 +76,12 @@ func ToolsDigest(tools []Tool) string {
 	var canonical []Tool
 	for _, t := range tools {
 		if t.Kind == "hub" && t.Name == TaskSubmitTool {
-			// The base_task field of the built-in schema grants nothing. Without it
-			// in the digest, approvals from before it existed stay valid.
+			// These fields of the built-in schema grant nothing. Without them in the
+			// digest, approvals from before they existed stay valid.
 			if properties, ok := t.InputSchema["properties"].(map[string]any); ok {
 				properties = maps.Clone(properties)
 				delete(properties, "base_task")
+				delete(properties, "acceptance")
 				t.InputSchema = maps.Clone(t.InputSchema)
 				t.InputSchema["properties"] = properties
 			}

@@ -320,7 +320,7 @@ profiles:
     tools: [task.submit, task.status, task.note]
 ```
 
-The profile calls `goworker agent task submit --workflow W --inputs <json> [--base TASK]` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows, `inputs` is an object checked against that workflow's inputs, and `base_task` is optional. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
+The profile calls `goworker agent task submit --workflow W --inputs <json> [--base TASK] [--acceptance TEXT]` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows, `inputs` is an object checked against that workflow's inputs, and `base_task` and `acceptance` are optional. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
 
 - `workflows` is only valid on `task.submit`. It lists 1 to 16 unique, existing workflows.
 - Every listed workflow must end with an approval step, so each launched task stops for a person before it is delivered.
@@ -1211,7 +1211,7 @@ Deciding stays with a person. The server never exposes approve, reject, deliver,
 
 ## Submitting
 
-`goworker submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY] [--base TASK]`
+`goworker submit WORKFLOW --project PROJECT [--input FILE|-] [--key KEY] [--base TASK] [--acceptance TEXT]`
 
 - `FILE` is a JSON object with one member per input. Use `--input -` for stdin or omit the flag to submit `{}`. The CLI accepts at most 64 KiB of input JSON.
 - The daemon checks the workflow, the project membership, and every input against its definition. It rejects unknown members.
@@ -1234,6 +1234,14 @@ goworker watch t_0001
 Resubmit does not reuse the original idempotency key or supply a new one, so each invocation creates a new task rather than deduplicating against the source. The normal `submit --key` deduplication behavior remains unchanged. If submission fails after cancellation, the source remains cancelled.
 
 Task and approval IDs in examples are illustrative.
+
+### Acceptance criteria
+
+`--acceptance TEXT` (`acceptance` in the API, the operator MCP server, and `task.submit`) says what must be true for the work of a task to be accepted, one criterion per line, in at most 8000 bytes. It is optional, and works with every workflow.
+
+- An agent that edits files is told that its work is done only when it meets every criterion. A read-only agent, such as a reviewer, checks them one by one and reports each one that is not met as a problem. A coordinator hands each child the criteria that it must meet.
+- The criteria are instructions to the agents, not a check of the hub. Use a [check step](#check-steps) for what a command can prove.
+- `goworker status TASK` and the window show them. `resubmit` and `recover retry` keep them.
 
 ### Building on another task
 

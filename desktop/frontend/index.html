@@ -1000,6 +1000,7 @@
           </div>
           <form id="ask-form" class="ask-form" novalidate hidden>
             <label class="form-field"><span data-i18n="ask.brief">What should the team do?</span><textarea id="ask-brief" rows="5" data-i18n-placeholder="ask.placeholder"></textarea></label>
+            <label class="form-field"><span data-i18n="acceptance.field">It is accepted when… (optional)</span><textarea id="ask-acceptance" rows="3" data-i18n-placeholder="acceptance.placeholder"></textarea><small class="field-hint" data-i18n="acceptance.hint">One criterion per line. The team works to meet them, the reviewer checks each one, and you see them when you decide.</small></label>
             <p id="ask-routing" class="cockpit-note"></p>
             <label class="form-field"><span data-i18n="submit.project">Project</span><select id="ask-project"></select></label>
             <div class="submit-actions"><button type="submit" class="action-button action-primary" id="ask-button" data-i18n="ask.button">Send to the team</button><p id="ask-feedback" class="field-error" role="alert"></p></div>
@@ -1012,6 +1013,7 @@
             <div class="submit-flow"><div id="submit-map"></div><p id="submit-who" class="cockpit-note"></p></div>
             <p id="submit-workflow-hint" class="cockpit-note" hidden></p>
             <div id="submit-inputs" class="submit-fields"></div>
+            <label class="form-field"><span data-i18n="acceptance.field">It is accepted when… (optional)</span><textarea id="submit-acceptance" rows="3" data-i18n-placeholder="acceptance.placeholder"></textarea><small class="field-hint" data-i18n="acceptance.hint">One criterion per line. The team works to meet them, the reviewer checks each one, and you see them when you decide.</small></label>
             <details id="submit-advanced" class="drawer-advanced">
               <summary data-i18n="new.advanced">Advanced options</summary>
               <div id="submit-more" class="submit-fields"></div>

@@ -99,7 +99,7 @@ func Superseded(list []Task) map[string]bool {
 		}
 		for _, next := range list {
 			if next.Seq > old.Seq && next.Workflow == old.Workflow && next.Project == old.Project &&
-				next.ParentID == old.ParentID && next.BaseTask == old.BaseTask && sameJSON(next.Inputs, old.Inputs) {
+				next.ParentID == old.ParentID && next.BaseTask == old.BaseTask && next.Acceptance == old.Acceptance && sameJSON(next.Inputs, old.Inputs) {
 				replaced[old.ID] = true
 				break
 			}

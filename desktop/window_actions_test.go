@@ -270,8 +270,10 @@ for (const [name, mode, text, next, wantMode, wantText] of cases) {
   context.GoWorkerLogic = logic;
   context.request = () => new Promise(() => {});
   load(context, process.argv[2], process.argv[3]);
-  vm.runInContext('let activeApproval = null, shownApprovalKey = null', context);
+  vm.runInContext('let activeApproval = null, shownApprovalKey = null, currentSnapshot = {tasks: [{id: "t_1", acceptance: "- It works\\n\\nIt is fast"}]}', context);
   vm.runInContext("renderApproval(" + JSON.stringify(approval) + ")", context);
+  const criteria = $("decision-context").children[0].children[1];
+  assert.deepEqual(criteria.children.map((line) => line.textContent), ["It works", "It is fast"], name + ": acceptance criteria");
   vm.runInContext('openDecisionMode("' + mode + '")', context);
   $("decision-text").value = text;
   const before = focused.length;

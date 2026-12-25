@@ -40,8 +40,8 @@ func (s *Store) Reconcile(ctx context.Context, id, action string, fields map[str
 		case "discard", "keep":
 		case "retry":
 			replacement, err = scanTask(tx.QueryRowContext(ctx, `INSERT INTO tasks
-				(revision_id, workflow, project, inputs, signature, source, parent_task_id, base_task_id, created_at)
-				SELECT revision_id, workflow, project, inputs, signature, 'recovery', id, base_task_id, ? FROM tasks WHERE id = ?
+				(revision_id, workflow, project, inputs, signature, source, parent_task_id, base_task_id, acceptance, created_at)
+				SELECT revision_id, workflow, project, inputs, signature, 'recovery', id, base_task_id, acceptance, ? FROM tasks WHERE id = ?
 				RETURNING `+taskReturning, now, taskNum))
 			if err != nil {
 				return err

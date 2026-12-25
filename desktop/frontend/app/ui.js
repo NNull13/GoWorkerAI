@@ -301,3 +301,10 @@ function renderAuthorityChanges(list, changes, stops) {
     list.append(element("li", "", t("authority.stops", { tasks: stops.join(", ") })));
   }
 }
+
+// acceptanceList shows the acceptance criteria of a task, one per line.
+function acceptanceList(text) {
+  const list = element("ul", "acceptance-list");
+  list.append(...text.split("\n").map((line) => line.replace(/^\s*[-*•]\s*/, "").trim()).filter(Boolean).map((line) => element("li", "", line)));
+  return list;
+}

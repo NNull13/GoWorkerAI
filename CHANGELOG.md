@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A new task can say **when it is accepted**, one criterion per line. The team works to meet the criteria, the reviewer checks each one, a coordinator passes them on to the tasks that it starts, and you see them when you decide. In the terminal it is `goworker submit … --acceptance TEXT`.
 - **Connections**, in the tab Team, give your agents what they need outside the project: send mail, GitHub, Linear, Notion, a web browser, library docs, or any other MCP server, by its address or its command. You test each one before you save it, choose which of its tools your team may use, and give it to a member with one press.
 - Agents can send mail from your address with the new tool `mail`, only to the recipients that you list. MCP servers can be remote, with `url` and `credential`. Keys are kept by the daemon, apart from the configuration, and a manifest names them as `secret:NAME`: set one with `goworker secrets set NAME`. Agents now see the description and the input of each MCP tool.
 - Adding a team member starts with its role: coordinator, implementer, designer, reviewer, or a custom one. A standard role fills in the name, the responsibility and the permissions, and can also create the workflow that gives it work.

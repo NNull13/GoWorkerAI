@@ -25,7 +25,7 @@ goworker agent help
 goworker agent tools [query]
 goworker agent describe <tool>
 goworker agent call <tool> --json <json|->
-goworker agent task submit --workflow W --inputs <json|-> [--base TASK]
+goworker agent task submit --workflow W --inputs <json|-> [--base TASK] [--acceptance TEXT]
 goworker agent task status <id>
 goworker agent note <text|->
 goworker agent mcp
@@ -50,6 +50,7 @@ A `-` argument reads standard input. JSON input is limited to 64 KiB.
 - Repeating an identical submission returns the existing child with `deduplicated: true`. It does not queue another.
 - A parent can launch at most `max_children` tasks, 3 by default. The `budgets.children_per_objective` rail can lower the limit. A new child beyond it fails with `409 CONFLICT`.
 - `--base TASK` (`base_task` in JSON) starts the child from the delivered work of a succeeded task of the same mission. That is a task that descends from the same first task. See [Building on another task](CONFIGURATION.md#building-on-another-task).
+- `--acceptance TEXT` (`acceptance` in JSON) gives the child its [acceptance criteria](CONFIGURATION.md#acceptance-criteria).
 - `call task.submit --json '{"workflow": W, "inputs": {...}}'` follows the same rules and is audited as `broker_call`.
 
 ## Adapter integration

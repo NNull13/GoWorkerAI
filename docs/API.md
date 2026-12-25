@@ -84,7 +84,7 @@ A listed task whose work was delivered into another branch has its `integration`
 ## Resources
 
 ```text
-Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, base_task?, children?, integration?, handled, handled_at?, handled_note?, superseded?}
+Task      {id, seq, revision, workflow, project, inputs, status, step, attempt_id?, reason?, resume_at?, delivery?, steps?, deduplicated, source?, parent_id?, base_task?, acceptance?, children?, integration?, handled, handled_at?, handled_note?, superseded?}
 Approval  {id, task_id, attempt_id, step, hash, subject, state, expires_at, revisions?, max_revisions?, feedback?, verdict?, findings?, risk?}
 Revision  {id, data}
 Event     {seq, task_id, kind, step, data, at}
@@ -187,7 +187,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /triggers/{id}/key` | Give a `webhook` trigger a new key, which ends the one it had. See [Triggers](#triggers). | Required |
 | `GET /webhooks` | How other programs can reach the `webhook` triggers. See [Triggers](#triggers). | `operate` |
 | `GET /tasks` | Every unfinished task and a page of the newest finished ones, in `seq` order, as `{tasks, next?}` with clipped `inputs`. See [Task list](#task-list). Query `limit`, `before`. | `operate` |
-| `POST /tasks` | Submit `{workflow, project, inputs?, key?, base_task?}`. Omitted inputs default to an empty object. `key` is an idempotency key; repeating it with the same request returns the first task with `deduplicated: true`. `base_task` is the ID of the task to [build on](CONFIGURATION.md#building-on-another-task); one that cannot be built on returns `INPUT_INVALID` with the reason. The reply comes after the task is committed. Body limit 128 KiB. | `operate` |
+| `POST /tasks` | Submit `{workflow, project, inputs?, key?, base_task?, acceptance?}`. Omitted inputs default to an empty object. `key` is an idempotency key; repeating it with the same request returns the first task with `deduplicated: true`. `base_task` is the ID of the task to [build on](CONFIGURATION.md#building-on-another-task); one that cannot be built on returns `INPUT_INVALID` with the reason. `acceptance` has the [acceptance criteria](CONFIGURATION.md#acceptance-criteria). The reply comes after the task is committed. Body limit 128 KiB. | `operate` |
 | `GET /tasks/{id}` | One task with per-step usage rows in `steps` when recorded, the tasks it launched in `children`, `integration` when it left work to deliver, and its [decisions](#decisions) in `decisions` and `question`. | `operate` |
 | `GET /tasks/{id}/events` | `{events}`, every event of one task, in order. | `operate` |
 | `GET /tasks/{id}/diff` | The latest diff a step of the task stored, or with `?snapshot=DIGEST` the one an approval or step names. See [Stored diffs](#stored-diffs). Query `snapshot`. | `operate` |
@@ -219,7 +219,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `GET /agent/v1/tools?query=` | `{tools}`, the tools granted to the calling agent profile. | Agent token |
 | `GET /agent/v1/tools/{name}` | Tool description and input schema. A tool that is not granted returns `TOOL_NOT_FOUND`. | Agent token |
 | `POST /agent/v1/tools/{name}/call` | Call a granted tool through the broker under the session's task and profile. The body is the tool input, at most 64 KiB, and defaults to `{}`. Answers `{output, truncated}`. | Agent token |
-| `POST /agent/v1/tasks` | Submit `{workflow, inputs?, base_task?}` as a child task in the same project. Body limit 64 KiB. `base_task` must be a task of the same mission, else `INPUT_INVALID`. The calling profile needs the `task.submit` grant with the workflow listed in its definition, else `TOOL_DENIED`. Replies `{id, workflow, project, status, step, source, parent_id, deduplicated?}`, with `source` set to `agent/<task_id>`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Agent token |
+| `POST /agent/v1/tasks` | Submit `{workflow, inputs?, base_task?, acceptance?}` as a child task in the same project. Body limit 64 KiB. `base_task` must be a task of the same mission, else `INPUT_INVALID`. The calling profile needs the `task.submit` grant with the workflow listed in its definition, else `TOOL_DENIED`. Replies `{id, workflow, project, status, step, source, parent_id, deduplicated?}`, with `source` set to `agent/<task_id>`. An identical repeated call returns the existing child with `deduplicated: true`. A new child beyond the definition's `max_children` (default 3) fails with `CONFLICT`. | Agent token |
 | `GET /agent/v1/tasks/{id}` | Status of the calling task or a child it launched, as `{id, workflow, project, status, step, source}`. Any other task returns `NOT_FOUND`. | Agent token |
 | `POST /agent/v1/notes` | Append `{text}` as an `agent_note` event on the calling task. `text` is nonblank and at most 4 KiB, else `INPUT_INVALID`. Answers `{"accepted":true}`. | Agent token |
 | `GET /agent/v1/team` | `{members}`, each with only `{name, role, description}`. It never exposes profiles, tools, MCP servers, skills, models, or usage. | Agent token |

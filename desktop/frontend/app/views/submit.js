@@ -128,7 +128,7 @@ function renderSubmitForm(snapshot) {
         return;
       }
     }
-    await postTask({ workflow: workflow.value, project: project.value, key: idempotency.value, entries, feedback, button, fields,
+    await postTask({ workflow: workflow.value, project: project.value, key: idempotency.value, entries, acceptance: $("submit-acceptance"), feedback, button, fields,
       renewKey: () => {
         idempotency.value = randomKey();
         for (const { control, picker } of fields) {
@@ -186,9 +186,9 @@ function referencePicker(control, name) {
 }
 
 // postTask submits a task and reports the daemon's answer next to the form that sent it.
-async function postTask({ workflow, project, key, entries, feedback, button, fields, renewKey }) {
+async function postTask({ workflow, project, key, entries, acceptance, feedback, button, fields, renewKey }) {
   // Keep integer values exact, including values larger than Number can hold.
-  const requestBody = JSON.stringify({ workflow, project, key });
+  const requestBody = JSON.stringify({ workflow, project, key, acceptance: acceptance.value.trim() || undefined });
   const body = `${requestBody.slice(0, -1)},"inputs":{${entries.join(",")}}}`;
   button.disabled = true;
   try {
@@ -198,6 +198,7 @@ async function postTask({ workflow, project, key, entries, feedback, button, fie
     setFeedback(feedback.textContent, "green");
     feedback.textContent = "";
     renewKey();
+    acceptance.value = "";
     if (currentSnapshot.tasks.some((item) => item.id === task.id)) openTask(task.id, false);
     else submittedTaskId = task.id;
   } catch (error) {
@@ -260,7 +261,7 @@ async function submitAsk(event) {
     brief.focus();
     return;
   }
-  await postTask({ workflow, project: $("ask-project").value, key: askKey, entries: [entry], feedback, button: $("ask-button"),
+  await postTask({ workflow, project: $("ask-project").value, key: askKey, entries: [entry], acceptance: $("ask-acceptance"), feedback, button: $("ask-button"),
     renewKey: () => { askKey = randomKey(); brief.value = ""; } });
 }
 

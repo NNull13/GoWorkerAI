@@ -21,7 +21,7 @@ import (
 
 const (
 	applicationID = 1196900681 // 'GWAI' (0x47574149)
-	schemaVersion = 12
+	schemaVersion = 13
 	// baselineVersion is the oldest schema that migrations upgrade. Older
 	// databases come from development builds and are refused.
 	baselineVersion = 8

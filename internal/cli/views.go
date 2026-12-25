@@ -103,7 +103,7 @@ func (o output) viewTask(b *strings.Builder, task taskStatus) {
 	w := newTable(b)
 	for _, row := range [][2]string{
 		{"work", summaryOf(task.Inputs)}, {"workflow", task.Workflow}, {"project", task.Project},
-		{"started by", task.Source}, {"part of", task.ParentID}, {"built on", task.BaseTask},
+		{"started by", task.Source}, {"part of", task.ParentID}, {"built on", task.BaseTask}, {"accepted when", task.Acceptance},
 		{"tasks", strings.Join(task.Children, ", ")}, {"resumes", momentOf(task.ResumeAt)}, {"note", task.HandledNote},
 	} {
 		if row[1] != "" {
