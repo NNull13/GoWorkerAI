@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A team member can use several providers. Choose more than one in its form, and then how they share the work: by priority, where the next one goes on when the quota of the first runs out, or in turns, one task for each at the same time. In a manifest these are `alternates` and `adapter_strategy`.
+- The form of a team member opens in the middle of the window.
 - The first run recommends a team that you can change before you start: choose the tool of each member, remove the ones that you do not want and add others. It now has a designer, with a flow of its own.
 - Each flow shows a **+ Trigger** button, on its card and in the **Start** step of its editor. It was behind a line that did not look like a button.
 - The window says "automatic actions" where it said "autonomy", and explains what stops when you pause them.

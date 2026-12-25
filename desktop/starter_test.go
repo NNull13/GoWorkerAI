@@ -27,7 +27,7 @@ const logic = require(process.argv[1]);
 const [root, check, ...members] = process.argv.slice(2);
 process.stdout.write(JSON.stringify(logic.starterManifest({
   root, name: "app", check: logic.checkArgv(check, null),
-  members: members.map((member) => { const [role, provider] = member.split("="); return { role, provider }; }),
+  members: members.map((member) => { const [role, providers, share] = member.split("="); const [provider, ...partners] = providers.split("+"); return { role, provider, partners, share }; }),
 })));`
 	tests := []struct {
 		name, check string
@@ -36,6 +36,8 @@ process.stdout.write(JSON.stringify(logic.starterManifest({
 		{"recommended team", "go test ./...", []string{"coordinator=claude", "implementer=codex", "designer=codex", "reviewer=claude"}},
 		{"without a check", "", []string{"coordinator=claude", "implementer=claude", "designer=claude", "reviewer=claude"}},
 		{"several of a role", "npm test", []string{"coordinator=codex", "implementer=codex", "implementer=claude", "implementer=antigravity", "reviewer=codex", "reviewer=claude"}},
+		{"sharing by turns", "go test ./...", []string{"coordinator=codex+claude=rotate", "implementer=codex+claude+antigravity=rotate", "reviewer=claude"}},
+		{"sharing by priority", "go test ./...", []string{"coordinator=claude", "implementer=codex+claude=fallback", "reviewer=claude+codex=fallback"}},
 		{"antigravity with a simulated coordinator", "make test && make lint", []string{"coordinator=fake", "implementer=antigravity", "reviewer=antigravity"}},
 		{"without a reviewer", "go test ./...", []string{"coordinator=claude", "implementer=claude"}},
 		{"simulated with a check", "go test ./...", []string{"coordinator=fake", "implementer=fake", "designer=fake", "reviewer=fake"}},

@@ -32,6 +32,13 @@ function setTeamFeedback(text, tone = "green") {
   node.className = `action-feedback team-feedback tone-${tone}`;
 }
 
+// memberProvidersText names what runs a member, and how several share the work.
+function memberProvidersText(member) {
+  const names = GoWorkerLogic.memberProviders(member).map(({ adapter }) => providerName(adapter));
+  if (names.length === 1) return names[0];
+  return member.adapter_strategy === "rotate" ? t("team.provider.in_turns", { names: joinNames(names) }) : names.join(" → ");
+}
+
 function providerName(adapter) {
   const key = GoWorkerLogic.providerLabelKey(adapter);
   return key === "team.provider.unknown" && adapter ? adapter : t(key);
@@ -59,6 +66,8 @@ function mergedTeamMembers() {
         profile: entry?.profile ?? prev.profile ?? name,
         adapter: prof.adapter ?? prev.adapter ?? "",
         model: prof.model ?? prev.model ?? "",
+        alternates: prof.alternates ?? prev.alternates ?? [],
+        adapter_strategy: prof.adapter_strategy ?? prev.adapter_strategy ?? "",
         access: prof.access || prev.access || "read_only",
         network: prof.network !== undefined ? Boolean(prof.network) : Boolean(prev.network),
       });
@@ -204,7 +213,7 @@ function renderTeam() {
 
     const facts = element("dl", "member-facts");
     const providerRow = element("div", "member-fact");
-    providerRow.append(element("dt", "", t("team.field.provider")), element("dd", "", providerName(member.adapter)));
+    providerRow.append(element("dt", "", t("team.field.provider")), element("dd", "", memberProvidersText(member)));
     const permRow = element("div", "member-fact");
     permRow.append(
       element("dt", "", t("team.card.permissions")),
@@ -246,7 +255,7 @@ function parseCommaList(raw) {
 function syncRadioCardClasses() {
   const form = $("team-drawer-form");
   for (const card of form.querySelectorAll(".provider-card, .permission-card")) {
-    const input = card.querySelector('input[type="radio"]');
+    const input = card.querySelector("input");
     card.classList.toggle("is-selected", Boolean(input?.checked));
   }
   syncUsefulFields();
@@ -257,7 +266,7 @@ function syncUsefulFields() {
   const { tools, mcp, skills } = availableConfigItems();
   for (const [id, useful] of [
     ["member-tools", tools.length > 0], ["member-mcp", mcp.length > 0], ["member-skills", skills.length > 0],
-    ["member-max-turns", selectedRadioValue("adapter") === "claude"], ["member-isolation", $("member-isolation").value !== "none"],
+    ["member-max-turns", chosenProviders().every(({ adapter }) => adapter === "claude")], ["member-isolation", $("member-isolation").value !== "none"],
   ]) {
     const control = $(id);
     control.closest(".form-field").hidden = !useful && (id === "member-isolation" || !control.value.trim());
@@ -282,6 +291,68 @@ function selectedRadioValue(groupName) {
   return checked ? checked.value : "";
 }
 
+// chosenProviders lists what can run the member that the form edits, in order.
+function chosenProviders() {
+  return teamDrawerState?.providers ?? [];
+}
+
+// toggleProvider adds a provider at the end of the order, or takes it out. The
+// simulated agent does no work, so it shares it with nobody. One always stays.
+function toggleProvider(adapter, chosen) {
+  const before = chosenProviders();
+  // The model of a provider moves between its own field and its place in the order.
+  if (before.length === 1) before[0].model = $("member-model").value.trim();
+  const others = before.filter((provider) => provider.adapter !== adapter);
+  if (!chosen) teamDrawerState.providers = others.length ? others : before;
+  else {
+    const partners = others.filter((provider) => adapter !== "fake" && provider.adapter !== "fake");
+    teamDrawerState.providers = [...partners, { adapter, model: "" }];
+  }
+  if (chosenProviders().length === 1) $("member-model").value = chosenProviders()[0].model;
+  renderProviders();
+}
+
+// renderProviders draws the choice of providers: the cards, and with several how
+// they share the work, their order and the model of each one.
+function renderProviders() {
+  const providers = chosenProviders();
+  const several = providers.length > 1;
+  for (const box of $("member-provider-group").querySelectorAll('input[name="adapter"]')) {
+    box.checked = providers.some(({ adapter }) => adapter === box.value);
+  }
+  $("member-strategy-group").hidden = !several;
+  $("member-model").closest(".form-field").hidden = several;
+  $("member-provider-order").replaceChildren(...(several ? providers.map(providerOrderRow) : []));
+  syncRadioCardClasses();
+}
+
+function providerOrderRow(provider, index) {
+  const name = providerName(provider.adapter);
+  const row = element("li", "provider-order-row");
+  const position = element("span", "provider-order-number", String(index + 1));
+  const model = element("input", "provider-order-model");
+  model.type = "text";
+  model.autocomplete = "off";
+  model.spellcheck = false;
+  model.value = provider.model;
+  model.placeholder = t("team.field.model_default");
+  model.setAttribute("aria-label", t("team.field.model_of", { name }));
+  model.oninput = () => { provider.model = model.value.trim(); };
+  const up = element("button", "icon-button", "↑");
+  up.type = "button";
+  up.disabled = index === 0;
+  up.title = t("team.strategy.up", { name });
+  up.setAttribute("aria-label", up.title);
+  up.onclick = () => {
+    const providers = chosenProviders();
+    [providers[index - 1], providers[index]] = [providers[index], providers[index - 1]];
+    renderProviders();
+    $("member-provider-order").children[index - 1].querySelector("input").focus();
+  };
+  row.append(position, element("strong", "", name), model, up);
+  return row;
+}
+
 function ensureAdapterOption(adapter) {
   const grid = $("member-provider-group").querySelector(".provider-grid");
   for (const extra of grid.querySelectorAll(".provider-card-custom")) {
@@ -289,13 +360,13 @@ function ensureAdapterOption(adapter) {
   }
   if (adapter && !knownAdapters.includes(adapter)) {
     const card = element("label", "provider-card provider-card-custom");
-    const radio = element("input");
-    radio.type = "radio";
-    radio.name = "adapter";
-    radio.value = adapter;
-    radio.addEventListener("change", syncRadioCardClasses);
+    const box = element("input");
+    box.type = "checkbox";
+    box.name = "adapter";
+    box.value = adapter;
+    box.addEventListener("change", () => toggleProvider(adapter, box.checked));
     card.append(
-      radio,
+      box,
       element("span", "provider-card-title mono", adapter),
       element("small", "provider-card-desc", t("team.provider.unknown")),
     );
@@ -438,9 +509,9 @@ function populateDrawerFromConfig(memberName) {
   $("member-role").value = isNew ? "" : (memberCfg?.role ?? "");
   $("member-description").value = isNew ? "" : (memberCfg?.description ?? "");
 
-  const adapter = isNew ? "codex" : (profileCfg.adapter || "codex");
-  ensureAdapterOption(adapter);
-  setRadioValue("adapter", adapter, "codex");
+  teamDrawerState.providers = GoWorkerLogic.memberProviders(isNew || !profileCfg.adapter ? { ...profileCfg, adapter: "codex" } : profileCfg);
+  ensureAdapterOption(profileCfg.adapter);
+  setRadioValue("adapter-strategy", profileCfg.adapter_strategy, "fallback");
 
   const access = isNew ? "read_only" : (profileCfg.access || "read_only");
   setRadioValue("access", access, "read_only");
@@ -450,6 +521,7 @@ function populateDrawerFromConfig(memberName) {
   $("member-advanced").open = false;
   $("member-model").disabled = !isNew && Array.isArray(profileCfg.models);
   $("member-model").value = isNew ? "" : (profileCfg.model ?? "");
+  renderProviders();
   // The daemon writes an hour as 1h0m0s.
   $("member-timeout").value = isNew ? "" : (profileCfg.timeout ?? "").replace(/m0s$/, "m").replace(/h0m$/, "h");
   populateIsolationOptions(isNew ? "none" : (profileCfg.isolation || "none"));
@@ -467,8 +539,8 @@ function populateDrawerFromConfig(memberName) {
 
 // memberDraft is what the form says. When it differs from the first one, there is work to lose.
 function memberDraft() {
-  return JSON.stringify([...$("team-drawer-form").querySelectorAll("input, select, textarea")]
-    .map((field) => (["checkbox", "radio"].includes(field.type) ? field.checked : field.value)));
+  return JSON.stringify([chosenProviders(), ...[...$("team-drawer-form").querySelectorAll("input, select, textarea")]
+    .map((field) => (["checkbox", "radio"].includes(field.type) ? field.checked : field.value))]);
 }
 
 function isMemberChanged() {
@@ -549,6 +621,7 @@ async function submitTeamDrawer(event) {
   const mcpList = parseCommaList($("member-mcp").value);
   const skillsList = parseCommaList($("member-skills").value);
 
+  const [first, ...alternates] = chosenProviders();
   let nextConfig;
   try {
     nextConfig = GoWorkerLogic.applyMemberEdit(currentConfig, {
@@ -557,11 +630,13 @@ async function submitTeamDrawer(event) {
       name: memberName,
       role: $("member-role").value.trim(),
       description: $("member-description").value.trim(),
-      adapter: selectedRadioValue("adapter") || "codex",
+      adapter: first.adapter,
+      alternates,
+      adapter_strategy: selectedRadioValue("adapter-strategy"),
       access: selectedRadioValue("access") || "read_only",
       network: $("member-network").checked,
       instructions: $("member-instructions").value,
-      model: $("member-model").value.trim(),
+      model: alternates.length ? first.model : $("member-model").value.trim(),
       timeout: $("member-timeout").value.trim(),
       isolation: $("member-isolation").value,
       max_turns: $("member-max-turns").value.trim(),
@@ -694,6 +769,9 @@ function initTeamView() {
 
   for (const radio of $("team-drawer-form").querySelectorAll('input[type="radio"]')) {
     radio.addEventListener("change", syncRadioCardClasses);
+  }
+  for (const box of $("member-provider-group").querySelectorAll('input[name="adapter"]')) {
+    box.addEventListener("change", () => toggleProvider(box.value, box.checked));
   }
   $("member-tools").addEventListener("input", () => syncChipStates($("member-tools-chips"), $("member-tools"), false));
   $("member-mcp").addEventListener("input", () => syncChipStates($("member-mcp-chips"), $("member-mcp"), true));

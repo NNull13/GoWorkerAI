@@ -7,18 +7,21 @@ import (
 )
 
 type teamMemberView struct {
-	Name        string           `json:"name"`
-	Role        string           `json:"role"`
-	Description string           `json:"description"`
-	Profile     string           `json:"profile"`
-	Adapter     string           `json:"adapter"`
-	Model       string           `json:"model"`
-	Access      string           `json:"access"`
-	Network     bool             `json:"network"`
-	Tools       []string         `json:"tools"`
-	MCP         []string         `json:"mcp"`
-	Skills      []string         `json:"skills"`
-	Usage7d     client.TeamUsage `json:"usage_7d"`
+	Name        string `json:"name"`
+	Role        string `json:"role"`
+	Description string `json:"description"`
+	Profile     string `json:"profile"`
+	Adapter     string `json:"adapter"`
+	Model       string `json:"model"`
+	// Alternates and AdapterStrategy say which other providers share the work.
+	Alternates      []client.TeamAlternate `json:"alternates,omitempty"`
+	AdapterStrategy string                 `json:"adapter_strategy,omitempty"`
+	Access          string                 `json:"access"`
+	Network         bool                   `json:"network"`
+	Tools           []string               `json:"tools"`
+	MCP             []string               `json:"mcp"`
+	Skills          []string               `json:"skills"`
+	Usage7d         client.TeamUsage       `json:"usage_7d"`
 	// MaxParallel, Running and Queued are the member's role-step load, so a
 	// card can say what the member works on and what waits for it.
 	MaxParallel int      `json:"max_parallel"`
@@ -54,21 +57,23 @@ func viewTeam(resp client.TeamResponse) teamView {
 			queued = []string{}
 		}
 		members = append(members, teamMemberView{
-			Name:        m.Name,
-			Role:        m.Role,
-			Description: m.Description,
-			Profile:     m.Profile,
-			Adapter:     m.Adapter,
-			Model:       m.Model,
-			Access:      m.Access,
-			Network:     m.Network,
-			Tools:       tools,
-			MCP:         mcp,
-			Skills:      skills,
-			Usage7d:     m.Usage7d,
-			MaxParallel: m.MaxParallel,
-			Running:     running,
-			Queued:      queued,
+			Name:            m.Name,
+			Role:            m.Role,
+			Description:     m.Description,
+			Profile:         m.Profile,
+			Adapter:         m.Adapter,
+			Model:           m.Model,
+			Alternates:      m.Alternates,
+			AdapterStrategy: m.AdapterStrategy,
+			Access:          m.Access,
+			Network:         m.Network,
+			Tools:           tools,
+			MCP:             mcp,
+			Skills:          skills,
+			Usage7d:         m.Usage7d,
+			MaxParallel:     m.MaxParallel,
+			Running:         running,
+			Queued:          queued,
 		})
 	}
 	return teamView{Members: members}

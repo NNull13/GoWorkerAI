@@ -131,10 +131,20 @@ function onboardingMemberRow(member, team, choices) {
   const tool = element("select");
   tool.id = `onboarding-member-${member.index}`;
   tool.setAttribute("aria-label", t("onboarding.tool_label", { role: name }));
-  tool.append(...GoWorkerLogic.starterProviders(choices, member.role).map((id) => option(id, providerName(id))));
-  tool.value = member.provider;
+  const providers = GoWorkerLogic.starterProviders(choices, member.role);
+  tool.append(...providers.map((id) => option(id, providerName(id))));
+  // With two or more, they can also share the work, the current one first.
+  const first = member.provider === "fake" ? providers[0] : member.provider;
+  const sharing = [first, ...providers.filter((id) => ![first, "fake"].includes(id))];
+  if (sharing.length > 1) {
+    const names = sharing.map(providerName);
+    tool.append(option(`${first}/rotate`, t("team.provider.in_turns", { names: joinNames(names) })),
+      option(`${first}/fallback`, t("onboarding.by_priority", { names: names.join(" → ") })));
+  }
+  tool.value = member.share ? `${member.provider}/${member.share}` : member.provider;
   tool.addEventListener("change", () => {
-    changeOnboardingTeam((members) => members.with(member.index, { role: member.role, provider: tool.value }));
+    const [provider, share] = tool.value.split("/");
+    changeOnboardingTeam((members) => members.with(member.index, { role: member.role, provider, share }));
     $(tool.id).focus();
   });
   const words = element("div", "onboarding-member-words");
@@ -206,7 +216,7 @@ function renderOnboardingTeam() {
 // renderOnboardingMap shows the way of every change, with who does each step once the person chose.
 function renderOnboardingMap() {
   const team = onboardingStep === 2 && !onboardingProvidersLoading ? onboardingTeam() : null;
-  const tools = (role) => [...new Set((team ?? []).filter((member) => member.role === role).map(({ provider }) => providerName(provider)))].join(", ");
+  const tools = (role) => [...new Set((team ?? []).filter((member) => member.role === role).flatMap(({ provider, partners = [] }) => [provider, ...partners].map(providerName)))].join(", ");
   const command = $("onboarding-check").value.trim();
   const steps = [
     { id: "implementer", type: "agent", name: t("onboarding.role.implementer"), by: tools("implementer") },

@@ -329,7 +329,7 @@
             </button>
           </div>
 
-          <dialog id="team-drawer" class="team-drawer" aria-labelledby="team-drawer-title">
+          <dialog id="team-drawer" class="team-drawer member-dialog" aria-labelledby="team-drawer-title">
             <div class="drawer-header">
               <div>
                 <p id="team-drawer-kicker" class="task-kicker" hidden></p>
@@ -368,29 +368,51 @@
 
                 <fieldset id="member-provider-group" class="drawer-fieldset">
                   <legend data-i18n="team.field.provider">Provider</legend>
+                  <small class="fieldset-hint" data-i18n="team.field.provider_hint">Choose one, or several to share the work.</small>
                   <div class="provider-grid">
                     <label class="provider-card">
-                      <input type="radio" name="adapter" value="codex">
+                      <input type="checkbox" name="adapter" value="codex">
                       <span class="provider-card-title" data-i18n="team.provider.codex">Codex</span>
                       <small class="provider-card-desc" data-i18n="team.provider.codex_desc">OpenAI coding CLI</small>
                     </label>
                     <label class="provider-card">
-                      <input type="radio" name="adapter" value="claude">
+                      <input type="checkbox" name="adapter" value="claude">
                       <span class="provider-card-title" data-i18n="team.provider.claude">Claude Code</span>
                       <small class="provider-card-desc" data-i18n="team.provider.claude_desc">Anthropic coding CLI</small>
                     </label>
                     <label class="provider-card">
-                      <input type="radio" name="adapter" value="antigravity">
+                      <input type="checkbox" name="adapter" value="antigravity">
                       <span class="provider-card-title" data-i18n="team.provider.antigravity">Antigravity</span>
                       <small class="provider-card-desc" data-i18n="team.provider.antigravity_desc">Sandboxed macOS CLI</small>
                     </label>
                     <label class="provider-card">
-                      <input type="radio" name="adapter" value="fake">
+                      <input type="checkbox" name="adapter" value="fake">
                       <span class="provider-card-title" data-i18n="team.provider.fake">Simulated</span>
                       <small class="provider-card-desc" data-i18n="team.provider.fake_desc">Local test run, zero tokens</small>
                     </label>
                   </div>
                   <p id="error-member-adapter" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <fieldset id="member-strategy-group" class="drawer-fieldset" hidden>
+                  <legend data-i18n="team.field.strategy">How they share the work</legend>
+                  <div class="permission-stack strategy-stack">
+                    <label class="permission-card">
+                      <input type="radio" name="adapter-strategy" value="fallback">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.strategy.fallback">By priority</span>
+                        <small class="permission-card-desc" data-i18n="team.strategy.fallback_desc">Uses the first one until its quota runs out, and then goes on with the next one, even in the middle of a task.</small>
+                      </span>
+                    </label>
+                    <label class="permission-card">
+                      <input type="radio" name="adapter-strategy" value="rotate">
+                      <span class="permission-card-copy">
+                        <span class="permission-card-title" data-i18n="team.strategy.rotate">In turns</span>
+                        <small class="permission-card-desc" data-i18n="team.strategy.rotate_desc">One task for each, at the same time. A task stays with the same one from start to end.</small>
+                      </span>
+                    </label>
+                  </div>
+                  <ol id="member-provider-order" class="provider-order"></ol>
                 </fieldset>
 
                 <fieldset id="member-access-group" class="drawer-fieldset">

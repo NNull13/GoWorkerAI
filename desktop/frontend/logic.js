@@ -907,6 +907,38 @@
     return { tools, mcp };
   }
 
+  // memberProviders lists what can run a member, in order: the adapter of its
+  // profile, and then the others that share the work with it.
+  function memberProviders(profile) {
+    return [{ adapter: profile?.adapter ?? "", model: profile?.model ?? profile?.models?.[0] ?? "" },
+      ...(profile?.alternates ?? []).map(({ adapter, model }) => ({ adapter, model: model ?? "" }))];
+  }
+
+  // applyMemberProviders writes who runs the profile and how they share the work.
+  // Providers that take turns work at the same time, so the member gets a place
+  // for each one, and the hub and the projects room for them.
+  function applyMemberProviders(config, member, profile, { adapter, alternates, adapter_strategy: strategy }) {
+    const places = () => (profile.adapter_strategy === "rotate" ? memberProviders(profile).length : 1);
+    const before = places();
+    profile.adapter = String(adapter ?? profile.adapter ?? "");
+    if (alternates.length === 0) {
+      delete profile.alternates;
+      delete profile.adapter_strategy;
+    } else {
+      delete profile.models;
+      delete profile.model_strategy;
+      profile.alternates = alternates.map((other) => ({ adapter: other.adapter, ...(other.model ? { model: other.model } : {}) }));
+      if (strategy === "rotate") profile.adapter_strategy = strategy;
+      else delete profile.adapter_strategy;
+    }
+    const now = places();
+    if (now === before || (member.max_parallel ?? 1) !== before) return;
+    member.max_parallel = now;
+    if (now < before) return;
+    config.max_slots = (config.max_slots ?? 1) + now - before;
+    for (const project of Object.values(config.projects ?? {})) project.max_parallel = (project.max_parallel ?? 1) + now - before;
+  }
+
   function memberFieldForPath(path, memberName, profileId, regularToolsCount = 0) {
     if (!path || typeof path !== "string") return null;
     if (memberName) {
@@ -918,7 +950,7 @@
     if (profileId) {
       const profPrefix = `profiles.${profileId}`;
       if (path === profPrefix) return "name";
-      if (path === `${profPrefix}.adapter`) return "adapter";
+      if (path === `${profPrefix}.adapter` || path.startsWith(`${profPrefix}.alternates`) || path === `${profPrefix}.adapter_strategy`) return "adapter";
       if (path === `${profPrefix}.access`) return "access";
       if (path === `${profPrefix}.network`) return "network";
       if (path === `${profPrefix}.instructions` || path === `${profPrefix}.instructions_file`) return "instructions";
@@ -1006,7 +1038,9 @@
       && !Array.isArray(next.profiles[targetProfileId]);
     const profile = hasProfile ? next.profiles[targetProfileId] : {};
 
-    if (edit.adapter !== undefined) {
+    if (edit.alternates !== undefined) {
+      applyMemberProviders(next, member, profile, edit);
+    } else if (edit.adapter !== undefined) {
       profile.adapter = String(edit.adapter);
     }
     if (edit.access !== undefined) {
@@ -2073,10 +2107,11 @@
 
   // proposeTeam gives every member a provider: the one the person chose while it
   // is still usable, else a proposal. It puts the reviewer on a second provider
-  // when there is one, and the coordinator with the reviewer.
+  // when there is one, and the coordinator with the reviewer. A member that
+  // shares its work has every other provider that can do its role as a partner.
   function proposeTeam(choices, members = recommendedTeam()) {
     const usable = usableProviders(choices);
-    const team = members.map(({ role, provider }) => ({ role, provider: starterProviders(choices, role).includes(provider) ? provider : "" }));
+    const team = members.map(({ role, provider, share }) => ({ role, share, provider: starterProviders(choices, role).includes(provider) ? provider : "" }));
     const fill = (role, propose) => team.filter((member) => member.role === role)
       .forEach((member, n) => { member.provider ||= propose(n); });
     const first = (role) => team.find((member) => member.role === role)?.provider;
@@ -2085,7 +2120,11 @@
     fill("reviewer", () => usable.find((id) => id !== first("implementer")) ?? usable[0] ?? SIMULATED_PROVIDER);
     const coordinating = coordinatorProviders(choices);
     fill("coordinator", () => [first("reviewer"), coordinating[0]].find((id) => id === SIMULATED_PROVIDER || coordinating.includes(id)) ?? SIMULATED_PROVIDER);
-    return team;
+    return team.map(({ role, provider, share }) => {
+      const partners = share && provider !== SIMULATED_PROVIDER
+        ? starterProviders(choices, role).filter((id) => ![provider, SIMULATED_PROVIDER].includes(id)) : [];
+      return { role, provider, ...(partners.length > 0 && { share, partners }) };
+    });
   }
 
   // checkArgv turns the test command field into an argv, or null when it is
@@ -2099,9 +2138,9 @@
     return plain ? command.split(/ +/) : ["sh", "-c", command];
   }
 
-  function starterProfile(adapter, access) {
-    if (![...AGENT_PROVIDERS, SIMULATED_PROVIDER].includes(adapter)) {
-      throw new Error(`unsupported adapter "${adapter}"`);
+  function starterProfile({ provider: adapter, partners = [], share }, access) {
+    for (const id of [adapter, ...partners]) {
+      if (![...AGENT_PROVIDERS, SIMULATED_PROVIDER].includes(id)) throw new Error(`unsupported adapter "${id}"`);
     }
     const simulated = adapter === SIMULATED_PROVIDER;
     return {
@@ -2111,7 +2150,9 @@
       timeout: simulated ? "5m" : "20m",
       access,
       // Antigravity cannot turn its web search off, so it refuses network false.
-      network: adapter === "antigravity",
+      network: [adapter, ...partners].includes("antigravity"),
+      ...(partners.length > 0 && { alternates: partners.map((id) => ({ adapter: id })) }),
+      ...(partners.length > 0 && share === "rotate" && { adapter_strategy: share }),
     };
   }
 
@@ -2213,20 +2254,24 @@
     if (of("coordinator")[0].provider === "antigravity") {
       throw new Error("antigravity cannot coordinate");
     }
-    // One place per member, so none stays idle.
-    const project = { root, max_parallel: members.length };
+    // One place per member, and per provider that takes turns, so none stays idle.
+    const placesOf = ({ share, partners = [] }) => (share === "rotate" ? 1 + partners.length : 1);
+    const places = members.reduce((sum, member) => sum + placesOf(member), 0);
+    const project = { root, max_parallel: places };
     if (setup) project.setup = { argv: setup, timeout: "10m" };
     if (check) project.check = { argv: check, timeout: "10m" };
 
     const profiles = {};
     const team = {};
     const counts = {};
-    for (const { role, provider } of members) {
+    for (const member of members) {
+      const { role } = member;
       counts[role] = (counts[role] ?? 0) + 1;
       const id = counts[role] === 1 ? role : `${role}-${counts[role]}`;
-      profiles[id] = starterProfile(provider, role === "implementer" || role === "designer" ? "edit_and_run" : "read_only");
+      profiles[id] = starterProfile(member, role === "implementer" || role === "designer" ? "edit_and_run" : "read_only");
       if (role === "coordinator") profiles[id].tools = ["task.submit"];
       team[id] = { profile: id, role: STARTER_ROLES[role].name, description: STARTER_ROLES[role].description };
+      if (placesOf(member) > 1) team[id].max_parallel = placesOf(member);
     }
 
     const maker = (id, role, prompt) => ({
@@ -2251,7 +2296,7 @@
       workflows["big-goal"] = bigGoalWorkflow(name, Object.hasOwn(workflows, "design"));
     }
     return {
-      apiVersion: "goworker/v1", max_slots: members.length,
+      apiVersion: "goworker/v1", max_slots: places,
       projects: { [name]: project }, tools, profiles, team, workflows, approvals: { timeout: "24h" },
     };
   }
@@ -2998,13 +3043,14 @@
   // A provider that no member and no profile uses (such as the fake test adapter) is left out;
   // while neither the roster nor the profiles are known, nothing can be called unused.
   function providerGauges({ report, members, profiles, nowMs }) {
-    const used = new Set([...(members ?? []).map((member) => member.adapter), ...Object.values(profiles ?? {}).map((profile) => profile?.adapter)]);
+    const adapters = (runner) => memberProviders(runner).map(({ adapter }) => adapter);
+    const used = new Set([...(members ?? []), ...Object.values(profiles ?? {})].flatMap(adapters));
     const known = Array.isArray(members) || Boolean(profiles);
     return (report?.providers ?? []).filter((provider) => !known || used.has(provider.id)).map((provider) => {
       const exhausted = provider.quota?.state === "exhausted";
       const renews = provider.quota?.renews_at ?? null;
       const state = gaugeState(provider, exhausted);
-      const users = (members ?? []).filter((member) => member.adapter === provider.id).map((member) => member.name);
+      const users = (members ?? []).filter((member) => adapters(member).includes(provider.id)).map((member) => member.name);
       return {
         id: provider.id,
         installed: provider.installed !== false,
@@ -3617,6 +3663,7 @@
     permissionLabelKey,
     providerLabelKey,
     splitProfileGrants,
+    memberProviders,
     memberFieldForPath,
     applyMemberEdit,
     toYAML,

@@ -372,6 +372,30 @@ assert.deepEqual(editedMultiModel.profiles.dev.models, ["sonnet", "opus"]);
 assert.equal(editedMultiModel.profiles.dev.model_strategy, "rotate");
 assert.equal("model" in editedMultiModel.profiles.dev, false);
 
+// Several providers: in turns they work at the same time, so there is room for each one.
+const share = (config, adapters, strategy) => {
+  const [adapter, ...alternates] = adapters;
+  return logic.applyMemberEdit(config, { originalName: "ada", name: "ada", ...adapter, alternates, adapter_strategy: strategy });
+};
+const [codex, claude] = [{ adapter: "codex", model: "" }, { adapter: "claude", model: "sonnet" }];
+const inTurns = share(multiModelConfig, [codex, claude], "rotate");
+assert.deepEqual(logic.memberProviders(inTurns.profiles.dev), [codex, claude]);
+assert.equal(inTurns.profiles.dev.adapter_strategy, "rotate");
+assert.equal("models" in inTurns.profiles.dev || "model_strategy" in inTurns.profiles.dev, false);
+assert.equal(inTurns.team.ada.max_parallel, 2);
+assert.ok(inTurns.max_slots >= 2 && Object.values(inTurns.projects ?? {}).every((project) => project.max_parallel >= 2));
+const byPriority = share(inTurns, [claude, codex], "fallback");
+assert.deepEqual(byPriority.profiles.dev.alternates, [{ adapter: "codex" }]);
+assert.equal(byPriority.profiles.dev.model, "sonnet");
+assert.equal("adapter_strategy" in byPriority.profiles.dev, false);
+assert.equal(byPriority.team.ada.max_parallel, 1);
+const onlyOne = share(inTurns, [claude], "rotate");
+assert.equal("alternates" in onlyOne.profiles.dev || "adapter_strategy" in onlyOne.profiles.dev, false);
+const manual = JSON.parse(JSON.stringify(multiModelConfig));
+manual.team.ada.max_parallel = 5;
+assert.equal(share(manual, [codex, claude], "rotate").team.ada.max_parallel, 5, "a number that the person chose stays");
+assert.equal(logic.memberFieldForPath("profiles.dev.alternates[0].model", "ada", "dev"), "adapter");
+
 // applyMemberEdit: add new member (including when team section was absent)
 const withoutTeam = {
   apiVersion: "goworker/v1",

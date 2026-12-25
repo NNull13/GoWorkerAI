@@ -97,6 +97,15 @@ function actorText(actor) {
   return GoWorkerLogic.autonomyText(GoWorkerLogic.who(actor), t);
 }
 
+// modelEventText names what was chosen to run a step, or what took over when its
+// quota ran out.
+function modelEventText({ kind, data }) {
+  const named = (provider, model) => [provider && providerName(provider), model].filter(Boolean).join(" · ");
+  if (kind === "model_selected") return named(data?.provider, data?.model);
+  if (kind === "model_fallback") return `${named(data?.from_provider, data?.from)} → ${named(data?.to_provider, data?.to)}`;
+  return undefined;
+}
+
 function appendAuditEvent(list, event) {
   const tone = statusTones[event.kind] ?? (event.kind === "step_completed" ? "green" : "neutral");
   const row = element("li", `event tone-${tone}`);
@@ -105,7 +114,7 @@ function appendAuditEvent(list, event) {
   const time = timestamp(event.at, formatTime);
   header.append(element("strong", "", title), time);
   row.append(header);
-  const subject = event.data?.step ?? event.data?.approval_id ?? (event.data?.reason && reasonText(event.data.reason));
+  const subject = modelEventText(event) ?? event.data?.step ?? event.data?.approval_id ?? (event.data?.reason && reasonText(event.data.reason));
   if (subject) row.append(element("code", "event-subject", subject));
   if (event.data?.actor) row.append(element("p", "event-index", t("events.by", { who: actorText(event.data.actor) })));
   if ((event.kind === "approval_auto" || event.kind === "approval_forced") && event.data?.facts?.length) {

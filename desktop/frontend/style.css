@@ -341,7 +341,7 @@ button.member-activity:focus-visible { outline: 2px solid var(--green); outline-
   transition: border-color .12s ease, background-color .12s ease;
 }
 .provider-card:hover, .permission-card:hover { border-color: var(--line-strong); }
-.provider-card input[type="radio"], .permission-card input[type="radio"] {
+.provider-card input, .permission-card input[type="radio"] {
   position: absolute;
   opacity: 0;
   width: 1px;
@@ -363,6 +363,13 @@ button.member-activity:focus-visible { outline: 2px solid var(--green); outline-
 .permission-card.is-selected .permission-card-title { color: var(--green); }
 .provider-card-desc, .permission-card-desc { color: var(--muted); font-size: var(--t-xs); line-height: 1.35; }
 .permission-stack { display: grid; gap: 7px; }
+.strategy-stack { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.provider-order { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.provider-order-row { display: grid; grid-template-columns: auto minmax(100px, 1fr) minmax(0, 1.4fr) auto; align-items: center; gap: var(--s-3); padding: 6px 8px 6px 12px; border: 1px solid var(--line-soft); border-radius: var(--r-s); background: var(--inset); font-size: var(--t-s); }
+.provider-order-number { color: var(--green); font-variant-numeric: tabular-nums; font-weight: 650; }
+.provider-order-row .icon-button:disabled { visibility: hidden; }
+.provider-order-model { width: 100%; height: 30px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background: var(--field); color: var(--text); font: inherit; }
+@media (max-width: 560px) { .provider-order-row { grid-template-columns: auto minmax(0, 1fr) auto; } .provider-order-model { grid-column: 2 / -1; grid-row: 2; } }
 .permission-card-copy { display: grid; gap: 2px; }
 .toggle-row {
   display: flex;
@@ -1719,3 +1726,7 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .board-problems .lane-track.is-still > .is-current { background: var(--red); }
 .lane-track.is-still > .is-current::after { content: none; }
 .board-card .lane-track { margin-top: 0; }
+
+/* The form of a member opens in the middle, like the choice of a template. */
+.member-dialog { width: min(720px, calc(100% - 2rem)); height: auto; max-height: calc(100dvh - 4rem); margin: auto; border: 1px solid var(--line); border-radius: var(--r-l, 12px); box-shadow: 0 22px 56px rgba(0, 0, 0, .68); overflow: hidden; }
+.member-dialog .provider-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
