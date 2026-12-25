@@ -27,7 +27,7 @@ func (b *configBackend) PublishConfig(_ context.Context, r client.PublishConfigR
 
 func TestConfigRoutes(t *testing.T) {
 	b := &configBackend{}
-	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	h := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	cases := []struct {
 		method, body string
 		status       int
@@ -69,7 +69,7 @@ func (b *olderBackend) OlderTasks(_ context.Context, before string) (taskPage, e
 
 func TestOlderTasksRoute(t *testing.T) {
 	b := &olderBackend{page: taskPage{Tasks: []task{{ID: "t_1", Seq: 1, Status: "succeeded"}}, Next: "t_1"}}
-	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	h := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks?before=t_5", http.NoBody))
 	if w.Code != http.StatusOK || b.before != "t_5" || !strings.Contains(w.Body.String(), `"next":"t_1"`) {

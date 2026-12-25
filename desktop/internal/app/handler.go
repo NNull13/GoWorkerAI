@@ -163,6 +163,13 @@ type backend interface {
 	CreateWebhookKey(ctx context.Context, id string) (client.WebhookKey, error)
 	TryTrigger(ctx context.Context, req client.TryTriggerRequest) (client.TriggerTrial, error)
 	TryTool(ctx context.Context, req client.TryToolRequest) (client.ToolTrial, error)
+	Functions(ctx context.Context) (client.FunctionList, error)
+	SaveFunction(ctx context.Context, name string, draft client.FunctionDraft) (client.Function, error)
+	DiscardFunction(ctx context.Context, name string) error
+	CheckFunction(ctx context.Context, name string) (client.FunctionCheck, error)
+	TryFunction(ctx context.Context, name string, input json.RawMessage) (client.FunctionOutcome, error)
+	PublishFunction(ctx context.Context, name string, confirm bool) (client.Revision, error)
+	InstallLanguage(ctx context.Context, name string) error
 	SetSecret(ctx context.Context, name, value string) error
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
@@ -171,12 +178,22 @@ type backend interface {
 	Inbox(context.Context) (client.Inbox, error)
 }
 
+// Native is what only the system can do for the window. A nil function is not available.
+type Native struct {
+	CopyText func(string) bool
+	// ChooseFolders shows the folder dialog. It returns no path when the person cancels.
+	ChooseFolders func() ([]string, error)
+	// ChooseFile asks where to save a file with a suggested name. It returns "" when the person cancels.
+	ChooseFile func(name string) (string, error)
+}
+
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
-func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bool, chooseFolders func() ([]string, error)) http.Handler {
+func NewAssetHandler(assets http.Handler, data backend, native Native) http.Handler {
 	mux := http.NewServeMux()
-	handleProjects(mux, chooseFolders)
+	handleProjects(mux, native.ChooseFolders)
+	handleFiles(mux, native.ChooseFile)
 	handleConfig(mux, data)
-	handleTaskViews(mux, data, copyText)
+	handleTaskViews(mux, data, native.CopyText)
 	handleApprovals(mux, data)
 	handleReports(mux, data)
 	handleTriggers(mux, data)
@@ -383,6 +400,46 @@ func handleTools(mux *http.ServeMux, data backend) {
 		}
 		trial, err := data.TryTool(r.Context(), req)
 		writeResult(w, trial, err)
+	})
+	mux.HandleFunc("GET /functions", func(w http.ResponseWriter, r *http.Request) {
+		list, err := data.Functions(r.Context())
+		writeResult(w, list, err)
+	})
+	mux.HandleFunc("POST /functions/{name}", func(w http.ResponseWriter, r *http.Request) {
+		var draft client.FunctionDraft
+		if !decodeJSON(w, r, &draft, client.MaxFunctionBytes) {
+			return
+		}
+		f, err := data.SaveFunction(r.Context(), r.PathValue("name"), draft)
+		writeResult(w, f, err)
+	})
+	mux.HandleFunc("POST /functions/{name}/discard", func(w http.ResponseWriter, r *http.Request) {
+		err := data.DiscardFunction(r.Context(), r.PathValue("name"))
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("POST /functions/{name}/check", func(w http.ResponseWriter, r *http.Request) {
+		check, err := data.CheckFunction(r.Context(), r.PathValue("name"))
+		writeResult(w, check, err)
+	})
+	mux.HandleFunc("POST /functions/{name}/try", func(w http.ResponseWriter, r *http.Request) {
+		var req client.TryFunctionRequest
+		if !decodeJSON(w, r, &req, client.MaxFunctionBytes) {
+			return
+		}
+		outcome, err := data.TryFunction(r.Context(), r.PathValue("name"), req.Input)
+		writeResult(w, outcome, err)
+	})
+	mux.HandleFunc("POST /functions/{name}/publish", func(w http.ResponseWriter, r *http.Request) {
+		var req client.PublishFunctionRequest
+		if !decodeJSON(w, r, &req, client.MaxFunctionBytes) {
+			return
+		}
+		revision, err := data.PublishFunction(r.Context(), r.PathValue("name"), req.Confirm)
+		writeResult(w, revision, err)
+	})
+	mux.HandleFunc("POST /languages/{name}/install", func(w http.ResponseWriter, r *http.Request) {
+		err := data.InstallLanguage(r.Context(), r.PathValue("name"))
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
 	mux.HandleFunc("POST /secrets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var req client.SecretRequest

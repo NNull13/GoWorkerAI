@@ -1,13 +1,16 @@
 package manifest
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/functions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -42,6 +45,16 @@ type Tool struct {
 	// MaxChildren limits the tasks one parent may launch with task.submit.
 	// It defaults to 3.
 	MaxChildren *int `json:"max_children,omitempty"`
+	// Language, Source and Examples are the function of a tool made of code, and
+	// Description says what it is for. The code says its inputs, its outputs and
+	// the keys that it needs.
+	Language    string              `json:"language,omitempty"`
+	Source      string              `json:"source,omitempty"`
+	Description string              `json:"description,omitempty"`
+	Examples    []functions.Example `json:"examples,omitempty"`
+	// Outside says that the code sends, publishes, pays or deletes something. It
+	// is required when the code can reach the network.
+	Outside *bool `json:"outside,omitempty"`
 }
 
 // Bounds for the task.submit hub tool.
@@ -102,7 +115,10 @@ func (t Tool) domain() (workflows.Tool, error) {
 			}
 		}
 	}
-	if t.Kind == "script" {
+	if t.Kind == "code" {
+		t.describe(&d)
+	}
+	if t.Kind == "script" || t.Kind == "code" {
 		var err error
 		d.Timeout, err = parseDuration("tools.timeout", t.Timeout, 30*time.Second)
 		if err != nil {
@@ -155,6 +171,9 @@ func (c configDTO) validateTools(errs *Errors, publishing bool) {
 			c.validateSubmitTool(errs, p, t)
 		}
 		t.validateKind(errs, p)
+		if t.Kind != "code" && (t.Language != "" || t.Source != "" || t.Description != "" || t.Examples != nil || t.Outside != nil) {
+			errs.add(CodeUnsupported, p, "language, source, description, examples and outside are only supported on tools of kind code")
+		}
 		t.validateEnv(errs, p, publishing)
 	}
 }
@@ -184,6 +203,8 @@ func (t Tool) validateKind(errs *Errors, p string) {
 		}
 	case "mail":
 		t.validateMail(errs, p)
+	case "code":
+		t.validateCode(errs, p)
 	default:
 		errs.add(CodeInvalidValue, joinPath(p, "kind"), "unknown tool kind")
 	}
@@ -360,4 +381,104 @@ func validateSchema(errs *Errors, path string, schema map[string]any) {
 			errs.add(CodeUnsupported, p, "unsupported schema keyword")
 		}
 	}
+}
+
+const maxToolDescription = 500
+
+// CodeTool writes a function as a tool of the configuration.
+func CodeTool(name, description string, f functions.Function) Tool {
+	t := Tool{Name: name, Kind: "code", Language: f.Language, Source: f.Source, Description: description, Examples: f.Examples}
+	if f.Outside {
+		t.Outside = new(true)
+	} else if d, _ := functions.Describe(f.Language, f.Source); d.Network {
+		t.Outside = new(false)
+	}
+	return t
+}
+
+// describe fills in what the code says about itself.
+func (t Tool) describe(d *workflows.Tool) {
+	description, _ := functions.Describe(t.Language, t.Source)
+	d.Language, d.Source, d.Description, d.Examples = t.Language, t.Source, t.Description, slices.Clone(t.Examples)
+	d.Outside = t.Outside != nil && *t.Outside
+	d.InputSchema, d.Outputs = description.Schema(), description.Outputs
+	d.Inputs = description.Inputs
+	d.Env = nil
+	for _, key := range description.Keys {
+		if d.Env == nil {
+			d.Env = make(map[string]string)
+		}
+		d.Env[key] = secretPrefix + functions.SecretOf(key)
+	}
+}
+
+func (t Tool) validateCode(errs *Errors, p string) {
+	if strings.Contains(t.Name, ".") || strings.Contains(t.Name, "-") {
+		errs.add(CodeInvalidValue, joinPath(p, "name"), "the name of a tool made of code has only lowercase letters, digits and _")
+	}
+	if t.Argv != nil || t.InputSchema != nil || t.Env != nil || t.Effect != nil || t.Command != "" || t.Args != nil || t.Mode != "" || t.Expose != nil {
+		errs.add(CodeUnsupported, p, "a tool made of code has only name, kind, language, source, description, examples, outside and timeout")
+	}
+	if text := strings.TrimSpace(t.Description); text == "" || len(t.Description) > maxToolDescription {
+		errs.add(CodeRequired, joinPath(p, "description"), "say what the tool is for, in %d bytes at most", maxToolDescription)
+	}
+	if t.Timeout != "" {
+		checkDuration(errs, joinPath(p, "timeout"), t.Timeout, 10*time.Minute)
+	}
+	d, problems := functions.Describe(t.Language, t.Source)
+	for _, problem := range problems {
+		if problem.Line > 0 {
+			errs.add(CodeInvalidValue, joinPath(p, "source"), "line %d: %s", problem.Line, problem.Message)
+		} else {
+			errs.add(CodeInvalidValue, joinPath(p, "source"), "%s", problem.Message)
+		}
+	}
+	if len(problems) > 0 {
+		return
+	}
+	if d.Network && t.Outside == nil {
+		errs.add(CodeRequired, joinPath(p, "outside"), "the code can reach the network: say with true or false whether it sends, publishes, pays or deletes something")
+	}
+	if len(t.Examples) == 0 || len(t.Examples) > functions.MaxExamples {
+		errs.add(CodeRequired, joinPath(p, "examples"), "give between 1 and %d examples", functions.MaxExamples)
+	}
+	for i, example := range t.Examples {
+		if err := example.Validate(d); err != nil {
+			errs.add(CodeInvalidValue, indexPath(joinPath(p, "examples"), i), "%v", err)
+		}
+	}
+}
+
+// WithTool returns a published configuration with a tool added, or in the place
+// of the one with its name. The rest stays as it is.
+func WithTool(data []byte, tool Tool) ([]byte, error) {
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(data, &config); err != nil {
+		return nil, err
+	}
+	var list []json.RawMessage
+	if raw := config["tools"]; raw != nil {
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, err
+		}
+	}
+	encoded, err := json.Marshal(tool)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(list, func(raw json.RawMessage) bool {
+		var other struct {
+			Name string `json:"name"`
+		}
+		return json.Unmarshal(raw, &other) == nil && other.Name == tool.Name
+	})
+	if i < 0 {
+		list = append(list, encoded)
+	} else {
+		list[i] = encoded
+	}
+	if config["tools"], err = json.Marshal(list); err != nil {
+		return nil, err
+	}
+	return json.Marshal(config)
 }

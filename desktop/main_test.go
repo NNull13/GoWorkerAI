@@ -1629,11 +1629,11 @@ func TestNavigationAndDrawers(t *testing.T) {
 		t.Error("the decision panel must come before the task body")
 	}
 	main := readFrontend(t, "app/main.js")
-	if !strings.Contains(main, `["cockpit", "work", "team", "workflows"]`) {
-		t.Error("main.js does not define the four tabs")
+	if !strings.Contains(main, `["cockpit", "work", "team", "workflows", "tools"]`) {
+		t.Error("main.js does not define the five tabs")
 	}
 	c := catalogs(t)
-	for _, key := range []string{"tabs.cockpit", "tabs.work", "tabs.team", "tabs.workflows"} {
+	for _, key := range []string{"tabs.cockpit", "tabs.work", "tabs.team", "tabs.workflows", "tabs.tools"} {
 		if c["en"][key] == "" || c["es"][key] == "" {
 			t.Errorf("catalog lacks %q", key)
 		}

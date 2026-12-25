@@ -1,6 +1,6 @@
 "use strict";
 
-const tabNames = ["cockpit", "work", "team", "workflows"];
+const tabNames = ["cockpit", "work", "team", "workflows", "tools"];
 
 // setTab opens a tab at its start: Work opens the board, and openTask a task over it.
 function setTab(next) {
@@ -9,8 +9,10 @@ function setTab(next) {
     $("tab-" + name).setAttribute("aria-selected", String(activeTab === name));
     $("panel-" + name).hidden = activeTab !== name;
   }
+  $("tab-" + activeTab).scrollIntoView?.({ inline: "nearest", block: "nearest" });
   if (activeTab === "team") void loadTeam();
   if (activeTab === "workflows") void loadWorkflows();
+  if (activeTab === "tools") void loadTools();
   if (activeTab === "cockpit") renderCockpit();
   selectedTaskId = null;
   taskTrail = [];
@@ -62,6 +64,7 @@ for (const kind of ["pointerleave", "focusout"]) $("path-panel").addEventListene
 initTranscript();
 initOnboardingView();
 initTeamView();
+initTools();
 initWorkflowsView();
 initTriggerForm();
 initWebhookSettings();
@@ -124,6 +127,7 @@ onLanguageChange(() => {
   refreshOnboardingLanguage();
   refreshTeamLanguage();
   refreshWorkflowsLanguage();
+  refreshToolsLanguage();
   if (currentSnapshot) renderSnapshot(currentSnapshot);
 });
 

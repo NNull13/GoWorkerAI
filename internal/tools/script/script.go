@@ -28,7 +28,7 @@ func (r Runner) Run(ctx context.Context, _ string, def workflows.Tool, _ string,
 	if len(withheld) > 0 {
 		log.Printf("script %s: withheld reserved environment %s", def.Name, strings.Join(withheld, ", "))
 	}
-	var out bounded
+	out := process.Bounded{Limit: tools.MaxOutput}
 	outcome, err := process.Run(ctx, process.Spec{Argv: def.Argv, StdinReader: strings.NewReader(string(input)), Env: env, Stdout: &out})
 	if err != nil {
 		return nil, false, errors.New("script failed to start")
@@ -42,28 +42,8 @@ func (r Runner) Run(ctx context.Context, _ string, def workflows.Tool, _ string,
 	if outcome.ExitCode() != 0 {
 		return nil, false, errors.New("script exited unsuccessfully")
 	}
-	return out.data, out.truncated, nil
+	return out.Bytes(), out.Truncated(), nil
 }
 
 // Close implements tools.Runner; scripts have no persistent resources.
 func (Runner) Close(string) {}
-
-type bounded struct {
-	data      []byte
-	truncated bool
-}
-
-func (b *bounded) Write(p []byte) (int, error) {
-	n := len(p)
-	remaining := tools.MaxOutput - len(b.data)
-	if remaining < n {
-		b.truncated = true
-	}
-	if remaining > 0 {
-		if remaining > n {
-			remaining = n
-		}
-		b.data = append(b.data, p[:remaining]...)
-	}
-	return n, nil
-}

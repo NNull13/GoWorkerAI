@@ -27,7 +27,7 @@ func Of(cat workflows.Catalog, project, workflow string) (string, bool) {
 	// narrowing them never invalidates admitted tasks; see RailsWidened.
 	fields := []any{projectAuthority(p), struct {
 		Digest string `json:"tools_digest"`
-	}{workflows.ToolsDigest(cat.Tools)}}
+	}{workflows.ToolsDigest(grantedTools(cat, workflowProfiles(cat, w)))}}
 	if w.StartsFrom != "" {
 		fields = append(fields, "starts_from", w.StartsFrom)
 	}
@@ -99,6 +99,21 @@ func stepDigest(cat workflows.Catalog, project, workflow, id string, members []s
 	p.BaseBranch = ""
 	data, _ := json.Marshal(append([]any{projectAuthority(p), grantedTools(cat, profiles)}, authority...))
 	return string(data), true
+}
+
+// workflowProfiles names every profile that a step of a workflow can run as.
+func workflowProfiles(cat workflows.Catalog, w workflows.Workflow) []string {
+	var profiles []string
+	for _, step := range w.Steps {
+		if step.Role == "" {
+			profiles = append(profiles, step.Profile)
+			continue
+		}
+		for _, name := range roleMembers(cat, step.Role) {
+			profiles = append(profiles, cat.Team[name].Profile)
+		}
+	}
+	return profiles
 }
 
 // grantedTools returns the tool definitions that any of profiles is granted,

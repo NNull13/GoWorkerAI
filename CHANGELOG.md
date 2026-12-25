@@ -4,6 +4,9 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- New tab **Tools**, the one place to give your team something new to use. **Write a tool with code**, in Go or Python, without leaving the window: start from an example (calculate, ask an API, WhatsApp, Telegram, Slack) or open a file, see the errors on their lines, say what goes in and what must come out, and turn it on. It is on only when it compiles and its examples pass, and the examples of a tool that acts outside never do it for real. Its keys are kept apart from the code. In the terminal it is `goworker tools`.
+- The connections (mail, GitHub, MCP servers and the others) moved from **Team** to **Tools**. A member has one row with all of them, and says which ones act outside without asking you.
+- Claude Code agents that run commands can no longer read the kept keys of the tools.
 - The graph of a workflow now goes from top to bottom, so its steps are in sight without moving to the side. The paths of a decision go side by side, and the lines that go back to an earlier step are beside the steps. The ↺ of a step is always in sight: click it to choose the step to go back to, or drag it there.
 - **+ New workflow** offers six templates instead of eight. **Code review only** and **Review contracts** are gone; the workflows that you made from them stay as they are.
 - The search is in the middle of the top bar, and the state of the connection is beside the name of the program.

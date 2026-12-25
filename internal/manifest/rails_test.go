@@ -228,7 +228,7 @@ func TestRailsCeilingsAtPublish(t *testing.T) {
 			c.Tools = []Tool{{Name: "run", Kind: "script", Argv: []string{"/bin/echo"}, InputSchema: map[string]any{"type": "object"}, Effect: new(true)}}
 			editProfile(c, "dev", func(p *Profile) { p.Tools = []string{"run"} })
 			c.Rails = &Rails{Ceilings: &RailsCeilings{Effects: workflows.RailDeny}}
-		}, "workflows.fix.steps[0]", `effect tool "run"`},
+		}, "workflows.fix.steps[0]", `granted "run", which acts outside`},
 		{"integrate into protected", func(c *configDTO) {
 			c.Rails = &Rails{Git: &RailsGit{Integrate: &RailsIntegrate{Into: []string{"master"}}}}
 		}, "workflows.fix.rails", `protected branch "master"`},

@@ -178,6 +178,13 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `GET /triggers` | `{triggers}`, the active ones with their state and recent audit events. See [Triggers](#triggers). | `operate` |
 | `POST /triggers/{id}/start` | Start a task of a trigger now with `{item?}`, an item that `POST /triggers/try` lists. See [Triggers](#triggers). Body limit 4 KiB. | Required |
 | `POST /tools/try` | Connect an MCP server or a mail tool with `{tool, secrets?}`, and list what it offers. `tool` is a definition that need not be published, and its `command` may be a name on the daemon's `PATH`. Returns `{command?, tools: [{name, description?, read_only?}]}`. It can take 90 seconds. `secrets` are not kept. Body limit 128 KiB. | Required |
+| `GET /functions` | The [tools made of code](CONFIGURATION.md#tools-made-of-code): `{functions, languages}`. A function has its `source`, `examples`, whether it is `published` and has a `draft`, what was read in its code (`inputs`, `outputs`, `keys`, `network`, `rehearsable`), and its `problems`. | `operate` |
+| `POST /functions/{name}` | Keep a draft with `{description, language, source, outside, examples, unread?}`. Returns the function. Body limit 1 MiB. | Required |
+| `POST /functions/{name}/check` | Compile the draft and run its examples. Returns `{function, passed, problems, examples}`. | Required |
+| `POST /functions/{name}/try` | Run the draft once for real with `{input}`. Returns `{output?, error?, log?}`. Body limit 1 MiB. | Required |
+| `POST /functions/{name}/publish` | Check the draft and put it in the configuration. `{confirm}` accepts a change of authority, as in `POST /config`. | Required |
+| `POST /functions/{name}/discard` | Delete the draft, and the keys that no other tool uses. | Required |
+| `POST /languages/{name}/install` | Download a language for the daemon alone. Only `go` can be downloaded. | Required |
 | `GET /secrets` | List the names of the [secrets of tools](CONFIGURATION.md#secrets-of-tools) that have a value: `{names}`. | `operate` |
 | `POST /secrets/{name}` | Keep a secret with `{value}`, one line of at most 8 KiB. No answer returns it. Body limit 16 KiB. | Required |
 | `POST /triggers/try` | Show what a trigger would do with `{id?, trigger?, workflow?, password?}`, without starting anything. See [Triggers](#triggers). Body limit 512 KiB. | Required |

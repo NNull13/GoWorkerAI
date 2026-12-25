@@ -83,8 +83,8 @@ func (s *server) operatorRoutes() []operatorRoute {
 			value, err := s.reader.Active(r.Context())
 			respond(w, wireRevision(value), err)
 		}},
-		{"POST /config", person, s.handlePublish},
-		{"POST /decisions/try", operate, handleTryDecision}, // reads and changes nothing
+		{"POST /config", person, patiently(s.handlePublish)}, // compiles the new tools
+		{"POST /decisions/try", operate, handleTryDecision},  // reads and changes nothing
 		{"GET /events", operate, s.handleEvents},
 		{"GET /hub", operate, s.handleHub},
 		{"GET /inbox", operate, s.handleInbox},
@@ -134,7 +134,14 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /start-approval", person, s.handleStartApproval},
 		{"GET /triggers", operate, s.handleTriggers},
 		{"POST /triggers/try", person, s.handleTriggerTry},
-		{"POST /tools/try", person, s.handleToolTry},
+		{"POST /tools/try", person, patiently(s.handleToolTry)},
+		{"GET /functions", operate, s.handleFunctions},
+		{"POST /functions/{name}", person, s.handleSaveFunction},
+		{"POST /functions/{name}/discard", person, s.handleDiscardFunction},
+		{"POST /functions/{name}/check", person, patiently(s.handleCheckFunction)},
+		{"POST /functions/{name}/try", person, patiently(s.handleTryFunction)},
+		{"POST /functions/{name}/publish", person, patiently(s.handlePublishFunction)},
+		{"POST /languages/{name}/install", person, patiently(s.handleInstallLanguage)},
 		{"GET /secrets", operate, s.handleSecrets},
 		{"POST /secrets/{name}", person, s.handleSetSecret},
 		{"POST /triggers/{id}/fire", operate, s.handleTriggerFire},

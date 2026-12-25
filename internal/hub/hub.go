@@ -30,6 +30,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/signals"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/slots"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/toolbox"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/triggering"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
@@ -59,6 +60,8 @@ type Deps struct {
 	OpenMail       mail.Opener // Opens the folder of mail triggers.
 	// ProbeTool connects a tool that need not be published.
 	ProbeTool access.ToolProbe
+	// Workshop runs the tools made of code.
+	Workshop tools.Workshop
 	// Uncertain says that a process of the previous daemon may still run, so
 	// the tasks it left wait for a person instead of going on.
 	Uncertain bool
@@ -83,6 +86,7 @@ type Hub struct {
 	*providers.Monitor
 	*reading.Reader
 	*sessions.Sessions
+	*toolbox.Toolbox
 	*triggering.Poller
 
 	db        storage.Store
@@ -125,6 +129,7 @@ func New(deps Deps) *Hub {
 	h.Switch = &autonomy.Switch{Store: db, Notify: h.notify}
 	h.History = &evidence.History{Store: db}
 	h.Access = &access.Access{Store: db, Files: h.files, Now: now, PolicyLock: h.policy, ProbeTool: deps.ProbeTool}
+	h.Toolbox = &toolbox.Toolbox{Files: h.files, Catalogs: h.Catalogs, Workshop: deps.Workshop}
 	h.Budgets = &budget.Budgets{Store: db, Now: now, Catalogs: h.Catalogs}
 	h.Monitor = &providers.Monitor{Store: db, Now: now, Probes: deps.ProviderProbes, ProbeContext: deps.ProbeContext, Catalogs: h.Catalogs}
 	h.Intake = &intake.Intake{Store: db, Workspaces: ws, Notify: h.notify, Catalogs: h.Catalogs, Switch: h.Switch, AdmissionLock: &h.Admission}

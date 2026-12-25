@@ -164,7 +164,6 @@ function refreshTeamActivity() {
 
 function renderTeam() {
   renderTeamWork();
-  renderConnections();
   const grid = $("team-grid");
   const addCard = $("team-add-card");
   const empty = $("team-empty");
@@ -446,7 +445,7 @@ function renderChipBar(containerId, inputId, items, isMcp) {
 
 function refreshDrawerChips() {
   const available = availableConfigItems();
-  renderMemberConnections();
+  renderMemberTools();
   renderChipBar("member-tools-chips", "member-tools", available.tools, false);
   renderChipBar("member-mcp-chips", "member-mcp", available.mcp, true);
   renderChipBar("member-skills-chips", "member-skills", available.skills, false);

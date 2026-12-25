@@ -37,10 +37,7 @@ type ToolInfo struct {
 
 // TryTool connects a tool and publishes nothing.
 func (c *Client) TryTool(ctx context.Context, req TryToolRequest) (ToolTrial, error) {
-	patient, slow := *c, *c.http
-	slow.Timeout = tryToolTimeout
-	patient.http = &slow
-	return call[ToolTrial](ctx, &patient, http.MethodPost, "/tools/try", req, MaxTryToolBytes)
+	return call[ToolTrial](ctx, c.patient(tryToolTimeout), http.MethodPost, "/tools/try", req, MaxTryToolBytes)
 }
 
 // SecretList names the secrets that have a value.

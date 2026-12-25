@@ -82,6 +82,16 @@ A [tool](CONFIGURATION.md#tools) can sign in with a key that the configuration n
 - For a brokered server and for mail, the daemon uses the key and the agent never gets it. A `direct` server gets its environment from the agent CLI. What can read files as you can read it; see [Residual risk](#residual-risk).
 - A tool with `effect: false` acts without asking you. What an agent reads, such as an issue or a web page, can try to make it misuse a tool. Expose only the tools that the team needs, use keys with few permissions, and keep the recipients of a mail tool short.
 
+## Tools made of code
+
+A [tool made of code](CONFIGURATION.md#tools-made-of-code) runs on this computer, with your permissions.
+
+- It is not in a jail. The code can read your files and reach the internet, so read what you did not write. Code that comes from a file does not run, not even its examples, until you say that you have read it.
+- Agents can use a tool, and cannot write or change one: that needs the operator token.
+- It gets the inputs, the keys that it names, and a short list of environment variables. The daemon hides the values of the keys from what the tool prints and answers.
+- The examples of a tool that acts outside are a rehearsal: the requests of the usual HTTP client get the answer that you wrote. The rehearsal protects from a mistake, not from code that wants to harm.
+- A tool with `outside: true` acts without asking you when a member has it. The window says so where you give it.
+
 ## Mail passwords
 
 A [mail trigger](CONFIGURATION.md#triggers) signs in with an app password that you give once.
@@ -113,8 +123,8 @@ The operator token stops a process from performing operator actions just because
 - Withholding `GOWORKER_STATE_DIR` does not hide the default location. When the daemon uses the default state directory, an agent with a shell and `isolation: none` can run the ordinary CLI, such as `goworker approve`, and the CLI loads the token from that directory on its own, exactly as it does for the operator. The same holds for the confirmation of a protected branch: the daemon checks that the request names the branch, not that a person typed it.
 - The same process can read any file in `STATE_DIR/tokens` and act under that name. The audit names the token that was used, not who used it: `operator` means someone who could read `operator.token`, not proof of a person.
 - What keeps `operator.token` from an agent is its provider's own limits.
-  - **Claude Code.** Its file tools stay in the workspace. For `edit_and_run` the daemon tells its command sandbox to refuse reads of `operator.token`, `tokens`, `mail`, `webhooks`, `deliveries`, the database and its backups, and the artifacts and workspaces of other tasks.
-  - **Codex.** GoWorkerAI uses no such setting. Its commands can read any file you can, the token, the mail passwords, the webhook keys and the database included.
+  - **Claude Code.** Its file tools stay in the workspace. For `edit_and_run` the daemon tells its command sandbox to refuse reads of `operator.token`, `tokens`, `secrets`, `tools`, `mail`, `webhooks`, `deliveries`, the database and its backups, and the artifacts and workspaces of other tasks.
+  - **Codex.** GoWorkerAI uses no such setting. Its commands can read any file you can, the token, the keys of the tools, the mail passwords, the webhook keys and the database included.
   - **Antigravity.** It runs only on macOS. Its sandbox hides your home directory except for its workspace and sign-in, so keep the state directory inside your home.
   - Keep secrets out of task inputs.
 - A scoped token still spends your quota: it can submit work and fire triggers up to the [rails](CONFIGURATION.md#admission-rails) and budgets you set, and automatic approval and delivery treat that work like any other.

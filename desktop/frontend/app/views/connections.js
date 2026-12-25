@@ -55,60 +55,50 @@ function connectionMembers(name) {
     .map(([member]) => member).sort((a, b) => a.localeCompare(b));
 }
 
-// renderConnections lists them below the team.
-function renderConnections() {
-  const items = connections();
-  $("connections-section").hidden = !currentConfig;
-  $("connections-empty").hidden = items.length > 0;
-  $("connections-list").replaceChildren(...items.map((tool) => {
-    const item = element("li", "workflow-start");
-    const head = element("span", "workflow-start-name");
-    head.append(connectionIcon(tool), element("strong", "", tool.name));
-    const members = connectionMembers(tool.name);
-    const state = element("span", "workflow-start-state", [connectionText(tool), members.length ? t("connections.used_by", { members: members.join(", ") }) : t("connections.unused")].join(" · "));
-    const actions = element("span", "workflow-start-actions");
-    const edit = element("button", "action-button", t("connections.edit"));
-    edit.type = "button";
-    edit.setAttribute("aria-label", t("connections.edit_named", { name: tool.name }));
-    edit.onclick = () => openConnection(tool, edit);
-    actions.append(edit);
-    item.append(head, state, actions);
-    return item;
-  }));
+// memberTools are the ones that a person gives with a press: the connections, and the functions that are on.
+function memberTools() {
+  return (currentConfig?.tools ?? []).filter((tool) => ["mail", "mcp", "code"].includes(tool.kind)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// renderMemberConnections offers them in the form of a member. A press gives or takes one.
-function renderMemberConnections() {
-  const cards = connections().map((tool) => {
+function grantField(tool) {
+  return $(tool.kind === "mcp" ? "member-mcp" : "member-tools");
+}
+
+// renderMemberTools offers them in the form of a member. A press gives or takes one.
+function renderMemberTools() {
+  const outside = [];
+  const cards = memberTools().map((tool) => {
     const button = element("button", "connection-chip");
     button.type = "button";
-    const field = $(tool.kind === "mail" ? "member-tools" : "member-mcp");
-    const given = parseCommaList(field.value).some((grant) => GoWorkerLogic.isGrantOf(grant, tool.name));
+    const given = parseCommaList(grantField(tool).value).some((grant) => GoWorkerLogic.isGrantOf(grant, tool.name));
+    const acts = tool.outside || tool.kind === "mail";
+    if (given && acts) outside.push(tool.name);
     button.setAttribute("aria-pressed", String(given));
-    button.append(connectionIcon(tool), element("span", "", tool.name));
+    button.append(tool.kind === "code" ? icon("code") : connectionIcon(tool), element("span", "", tool.name));
+    if (acts) button.append(element("small", "tool-outside", t("tools.outside")));
     button.onclick = () => {
-      grantConnection(tool, !given);
+      grantTool(tool, !given);
       $("member-connections").querySelectorAll("button")[cards.indexOf(button)]?.focus();
     };
     return button;
   });
   $("member-connections").replaceChildren(...cards);
+  $("member-outside").textContent = outside.length ? t("tools.member.outside", { tools: outside.join(", ") }) : "";
 }
 
-function grantConnection(tool, given) {
-  const field = $(tool.kind === "mail" ? "member-tools" : "member-mcp");
+function grantTool(tool, given) {
+  const field = grantField(tool);
   const others = parseCommaList(field.value).filter((grant) => !GoWorkerLogic.isGrantOf(grant, tool.name));
   field.value = (given ? [...others, tool.name] : others).join(", ");
   refreshDrawerChips();
 }
 
-// openConnection opens the form with a connection, or empty to choose one.
-function openConnection(tool, opener) {
+// openConnection opens the form with a connection, or for a new one of a kind.
+function openConnection(tool, opener, kind = "mail") {
   connectionForm = { tool, opener, kind: "", found: null, command: "", turn: 0 };
   $("connection-title").textContent = tool ? t("connections.title_edit", { name: tool.name }) : t("connections.title_new");
-  $("connection-kinds").hidden = Boolean(tool);
   $("connection-remove").hidden = !tool;
-  chooseConnection(tool ? connectionKindOf(tool) : "mail");
+  chooseConnection(tool ? connectionKindOf(tool) : kind);
   $("connection-dialog").showModal();
 }
 
@@ -122,7 +112,6 @@ function chooseConnection(kind) {
   const preset = connectionKinds[kind];
   Object.assign(connectionForm, { kind, found: null, command: "" });
   connectionForm.turn++;
-  for (const button of $("connection-kinds").children) button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
   $("connection-note").textContent = t(`connections.note.${kind}`);
   $("connection-name").value = tool?.name ?? GoWorkerLogic.freeId(kind === "url" || kind === "command" ? "tools" : kind, new Set((currentConfig.tools ?? []).map(({ name }) => name)));
   $("connection-name").disabled = Boolean(tool);
@@ -296,12 +285,8 @@ async function publishConnection(name, definition, message) {
       const isNew = !connectionForm.tool;
       await adoptConfig(response, config);
       $("connection-dialog").close();
-      renderConnections();
-      // The form of a member that asked for the connection gets it.
-      if ($("team-drawer").open) {
-        if (definition && isNew) grantConnection(definition, true);
-        else refreshDrawerChips();
-      }
+      renderTools();
+      if (definition && isNew) giveTool(definition);
       setFeedback(message, "green");
     },
     onError: (error) => { $("connection-error").textContent = errorText(error); },
@@ -321,9 +306,6 @@ function removeConnection() {
 
 function initConnections() {
   for (const [name, example] of Object.entries(connectionExamples)) $(`connection-${name}`).placeholder = example;
-  $("connections-add").addEventListener("click", () => openConnection(null, $("connections-add")));
-  $("member-connect").addEventListener("click", () => openConnection(null, $("member-connect")));
-  for (const button of $("connection-kinds").children) button.addEventListener("click", () => chooseConnection(button.dataset.kind));
   $("connection-try").addEventListener("click", () => void tryConnection());
   $("connection-form").addEventListener("submit", saveConnection);
   $("connection-remove").addEventListener("click", removeConnection);

@@ -676,12 +676,26 @@ func TestWebhooksAuthorityChanges(t *testing.T) {
 }
 
 func TestToolChangesAuthority(t *testing.T) {
-	c := workflows.Catalog{Projects: map[string]workflows.Project{"p": {}}, Workflows: map[string]workflows.Workflow{"w": {Projects: []string{"p"}}}, Tools: []workflows.Tool{{Name: "a", Kind: "script"}}}
-	a, _ := Of(c, "p", "w")
-	c.Tools[0].Name = "b"
-	b, _ := Of(c, "p", "w")
-	if a == b {
-		t.Fatal("tool change did not change authority")
+	c := workflows.Catalog{
+		Projects: map[string]workflows.Project{"p": {}},
+		Profiles: map[string]workflows.Profile{"dev": {Tools: []string{"a"}}},
+		Workflows: map[string]workflows.Workflow{
+			"w": {Projects: []string{"p"}, Steps: []workflows.Step{{ID: "s", Kind: workflows.StepAgent, Profile: "dev"}}},
+			"x": {Projects: []string{"p"}},
+		},
+		Tools: []workflows.Tool{{Name: "a", Kind: "script"}},
+	}
+	of := func(workflow string) string {
+		digest, _ := Of(c, "p", workflow)
+		return digest
+	}
+	with, without := of("w"), of("x")
+	c.Tools[0].Argv = []string{"/bin/x"}
+	if of("w") == with {
+		t.Error("a change of a tool did not change the workflow that uses it")
+	}
+	if of("x") != without {
+		t.Error("a change of a tool changed a workflow that does not use it")
 	}
 }
 

@@ -28,6 +28,14 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	if err := triggering.CheckSchedules(next, h.now()); err != nil {
 		return tasks.Revision{}, &fault.Error{Kind: fault.ConfigInvalid, Err: err}
 	}
+	// This runs code, so it goes before the lock that others wait for.
+	current, err := h.ActiveCatalog(ctx)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return tasks.Revision{}, err
+	}
+	if err := h.VerifyFunctions(ctx, current, next); err != nil {
+		return tasks.Revision{}, err
+	}
 	h.policy.Lock()
 	defer h.policy.Unlock()
 	var prior workflows.Catalog
@@ -78,11 +86,54 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	}
 	if err == nil {
 		h.PruneMailPasswords(next)
-		h.PruneSecrets(next)
+		h.KeepFunctions(prior, next)
+		h.PruneSecrets(next, h.DraftSecrets()...)
 		h.PruneWebhookKeys(next)
 		h.notify.Signal()
 	}
 	return revision, err
+}
+
+// PublishFunction turns a draft on: it goes into the configuration, for the team
+// and the workflows that a person gives it to.
+func (h *Hub) PublishFunction(ctx context.Context, name string, confirm bool) (tasks.Revision, error) {
+	e, err := h.Function(ctx, name)
+	if err != nil {
+		return tasks.Revision{}, err
+	}
+	active, err := h.db.Active(ctx)
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		return tasks.Revision{}, &fault.Error{Kind: fault.NoActiveConfig, Err: errors.New("set up a team first: a tool is part of its configuration")}
+	case err != nil:
+		return tasks.Revision{}, err
+	case !e.Drafted:
+		return active, nil
+	case e.Unread:
+		return tasks.Revision{}, &fault.Error{Kind: fault.InputInvalid, Err: fmt.Errorf("read the code of %s and say so before it is on: it came from a file", name)}
+	}
+	data, err := manifest.WithTool(active.Data, manifest.CodeTool(name, e.Description, e.Function))
+	if err != nil {
+		return tasks.Revision{}, err
+	}
+	revision, err := h.Publish(ctx, data, active.ID, confirm)
+	if err != nil {
+		return tasks.Revision{}, err
+	}
+	return revision, h.DiscardFunction(ctx, name)
+}
+
+// DiscardFunction deletes the draft of a function, and the keys that nothing else uses.
+func (h *Hub) DiscardFunction(ctx context.Context, name string) error {
+	if err := h.Toolbox.DiscardFunction(ctx, name); err != nil {
+		return err
+	}
+	cat, err := h.ActiveCatalog(ctx)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	h.PruneSecrets(cat, h.DraftSecrets()...)
+	return nil
 }
 
 // StoppedTasks lists the unfinished tasks that next would hold for a repin:

@@ -84,12 +84,15 @@ func (h *Access) SecretNames() ([]string, error) {
 	return names, nil
 }
 
-// PruneSecrets deletes the secrets that no tool names anymore.
-func (h *Access) PruneSecrets(cat workflows.Catalog) {
+// PruneSecrets deletes the secrets that no tool names anymore, except keep.
+func (h *Access) PruneSecrets(cat workflows.Catalog, keep ...string) {
 	if h.Files.Root == "" {
 		return
 	}
 	used := make(map[string]bool)
+	for _, name := range keep {
+		used["secret:"+name] = true
+	}
 	for _, tool := range cat.Tools {
 		used[tool.Credential] = true
 		for _, ref := range tool.Env {

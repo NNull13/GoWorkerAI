@@ -84,6 +84,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return TeamCommand(ctx, c, args[1:], os.Stdout)
 	case "triggers":
 		return triggersCommand(ctx, c, args[1:])
+	case "tools":
+		return functionsCommand(ctx, c, args[1:])
 	case "secrets":
 		return secretsCommand(ctx, c, args[1:])
 	case "storage":

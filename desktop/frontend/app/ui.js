@@ -289,11 +289,15 @@ function setFeedback(text, tone = "info") {
     node.hidden = true;
     node.textContent = "";
     node.className = "action-feedback";
+    node.hidePopover?.();
     return;
   }
   node.hidden = false;
   node.textContent = text;
   node.className = `action-feedback tone-${tone}`;
+  // Shown again, it goes above the dialog that is open.
+  node.hidePopover?.();
+  node.showPopover?.();
 }
 
 // renderAuthorityChanges fills a <ul> with plain-language authority changes
@@ -313,4 +317,20 @@ function acceptanceList(text) {
   const list = element("ul", "acceptance-list");
   list.append(...text.split("\n").map((line) => line.replace(/^\s*[-*•]\s*/, "").trim()).filter(Boolean).map((line) => element("li", "", line)));
   return list;
+}
+
+// build makes an element with its attributes, handlers and children. It leaves out what is empty or false.
+function build(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value === undefined || value === false) continue;
+    if (name.startsWith("on") || ["value", "checked", "open", "hidden", "className", "htmlFor"].includes(name)) node[name] = value;
+    else node.setAttribute(name, value === true ? "" : value);
+  }
+  node.append(...children.flat(Infinity).filter((child) => child !== undefined && child !== null && child !== false));
+  return node;
+}
+
+function buildButton(className, text, onclick, attributes = {}) {
+  return build("button", { type: "button", className, onclick, ...attributes }, text);
 }

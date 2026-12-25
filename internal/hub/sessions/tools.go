@@ -94,7 +94,7 @@ func (h *Sessions) AgentTools(session AgentSession, query string) ([]AgentTool, 
 // toolDescription says what a tool does when its name and schema do not.
 func toolDescription(def workflows.Tool) string {
 	if def.Kind != "mail" {
-		return ""
+		return def.Description
 	}
 	return "Sends a plain text mail from " + def.Address + ". It may only go to: " + strings.Join(def.Recipients, ", ")
 }

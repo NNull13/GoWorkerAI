@@ -35,6 +35,7 @@ const MaxCreateTokenBytes = 4 << 10
 const MaxDecideApprovalBytes = 32 << 10
 const MaxDeliverTaskBytes = 4 << 10
 const MaxEventWait = 60 * time.Second
+const MaxFunctionBytes = 1 << 20
 const MaxHandleTaskBytes = 4 << 10
 const MaxHandledNoteBytes = 500
 const MaxLogTail = 64 << 10
@@ -181,6 +182,85 @@ type EventsPage.Next int64 json:"next"
 type FireTriggerRequest struct
 type FireTriggerRequest.Data json.RawMessage json:"data,omitempty"
 type FireTriggerRequest.RequestID string json:"request_id"
+type Function struct
+type Function.Draft bool json:"draft"
+type Function.FunctionDraft embedded json:""
+type Function.Inputs []FunctionField json:"inputs"
+type Function.Keys []FunctionKey json:"keys"
+type Function.Name string json:"name"
+type Function.Network bool json:"network"
+type Function.Outputs []FunctionField json:"outputs"
+type Function.Problems []FunctionProblem json:"problems"
+type Function.Published bool json:"published"
+type Function.Rehearsable bool json:"rehearsable"
+type FunctionAnswer struct
+type FunctionAnswer.Body string json:"body"
+type FunctionAnswer.Status int json:"status"
+type FunctionCheck struct
+type FunctionCheck.Examples []FunctionResult json:"examples"
+type FunctionCheck.Function Function json:"function"
+type FunctionCheck.Passed bool json:"passed"
+type FunctionCheck.Problems []FunctionProblem json:"problems"
+type FunctionDraft struct
+type FunctionDraft.Description string json:"description"
+type FunctionDraft.Examples []FunctionExample json:"examples"
+type FunctionDraft.Language string json:"language"
+type FunctionDraft.Outside bool json:"outside"
+type FunctionDraft.Source string json:"source"
+type FunctionDraft.Unread bool json:"unread,omitempty"
+type FunctionExample struct
+type FunctionExample.Answer *FunctionAnswer json:"answer,omitempty"
+type FunctionExample.Error string json:"error,omitempty"
+type FunctionExample.Fails bool json:"fails,omitempty"
+type FunctionExample.Input map[string]json.RawMessage json:"input"
+type FunctionExample.Output map[string]FunctionExpect json:"output,omitempty"
+type FunctionExpect struct
+type FunctionExpect.Is string json:"is"
+type FunctionExpect.Value json.RawMessage json:"value,omitempty"
+type FunctionField struct
+type FunctionField.Description string json:"description,omitempty"
+type FunctionField.Name string json:"name"
+type FunctionField.Optional bool json:"optional,omitempty"
+type FunctionField.Type string json:"type"
+type FunctionKey struct
+type FunctionKey.Name string json:"name"
+type FunctionKey.Secret string json:"secret"
+type FunctionKey.Set bool json:"set"
+type FunctionLanguage struct
+type FunctionLanguage.Download int64 json:"download,omitempty"
+type FunctionLanguage.Installed bool json:"installed"
+type FunctionLanguage.Installing bool json:"installing,omitempty"
+type FunctionLanguage.Name string json:"name"
+type FunctionLanguage.Version string json:"version,omitempty"
+type FunctionList struct
+type FunctionList.Functions []Function json:"functions"
+type FunctionList.Languages []FunctionLanguage json:"languages"
+type FunctionMismatch struct
+type FunctionMismatch.Field string json:"field,omitempty"
+type FunctionMismatch.Got string json:"got"
+type FunctionOutcome struct
+type FunctionOutcome.Error string json:"error,omitempty"
+type FunctionOutcome.Late bool json:"late,omitempty"
+type FunctionOutcome.Log string json:"log,omitempty"
+type FunctionOutcome.Output map[string]json.RawMessage json:"output,omitempty"
+type FunctionOutcome.Sent []FunctionSent json:"sent,omitempty"
+type FunctionProblem struct
+type FunctionProblem.Code string json:"code"
+type FunctionProblem.Column int json:"column,omitempty"
+type FunctionProblem.Line int json:"line,omitempty"
+type FunctionProblem.Message string json:"message"
+type FunctionResult struct
+type FunctionResult.Field string json:"field,omitempty"
+type FunctionResult.Invalid string json:"invalid,omitempty"
+type FunctionResult.Outcome FunctionOutcome json:"outcome"
+type FunctionResult.Passed bool json:"passed"
+type FunctionResult.Reason string json:"reason,omitempty"
+type FunctionResult.Skipped bool json:"skipped,omitempty"
+type FunctionResult.Wrong []FunctionMismatch json:"wrong,omitempty"
+type FunctionSent struct
+type FunctionSent.Body string json:"body,omitempty"
+type FunctionSent.Method string json:"method"
+type FunctionSent.URL string json:"url"
 type HandleTaskRequest struct
 type HandleTaskRequest.Note string json:"note"
 type HeldProject struct
@@ -309,6 +389,8 @@ type PublishConfigRequest struct
 type PublishConfigRequest.Config json.RawMessage json:"config"
 type PublishConfigRequest.Confirm bool json:"confirm"
 type PublishConfigRequest.Expected string json:"expected"
+type PublishFunctionRequest struct
+type PublishFunctionRequest.Confirm bool json:"confirm,omitempty"
 type Recovery struct
 type Recovery.Actions []string json:"actions"
 type Recovery.ChangesError string json:"changes_error,omitempty"
@@ -615,6 +697,8 @@ type TriggerTrialItem.Title string json:"title,omitempty"
 type TryDecisionRequest struct
 type TryDecisionRequest.Decision json.RawMessage json:"decision"
 type TryDecisionRequest.Values map[string]json.RawMessage json:"values,omitempty"
+type TryFunctionRequest struct
+type TryFunctionRequest.Input json.RawMessage json:"input"
 type TryToolRequest struct
 type TryToolRequest.Secrets map[string]string json:"secrets,omitempty"
 type TryToolRequest.Tool json.RawMessage json:"tool"

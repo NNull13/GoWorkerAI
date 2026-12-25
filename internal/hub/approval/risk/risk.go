@@ -175,7 +175,7 @@ func Confined(cfg workflows.Catalog, steps []workflows.Step, inputs json.RawMess
 	}
 	effects := map[string]bool{}
 	for _, tool := range cfg.Tools {
-		effects[tool.Name] = tool.Effect
+		effects[tool.Name] = tool.Acts()
 	}
 	var touches []string
 	for _, step := range steps {

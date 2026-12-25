@@ -42,7 +42,7 @@ func TestTaskReportRoute(t *testing.T) {
 		t.Fatalf("missing report error = %#v", err)
 	}
 
-	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	h := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/tasks/t_0001/report", http.NoBody))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"truncated":true`) || !strings.Contains(w.Body.String(), `"member":"ada"`) {

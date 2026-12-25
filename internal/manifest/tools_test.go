@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/functions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -284,5 +285,85 @@ func TestTaskSubmitToolDigest(t *testing.T) {
 			t.Fatalf("digest of %s is not distinct", tool)
 		}
 		digests[digest] = true
+	}
+}
+
+const sendSource = `package tool
+
+import (
+	"net/http"
+	"os"
+)
+
+type Input struct {
+	To string ` + "`json:\"to\"`" + ` // Who gets it
+}
+
+type Output struct {
+	ID string ` + "`json:\"id\"`" + `
+}
+
+func Run(in Input) (Output, error) {
+	_, err := http.Get("https://example.com?key=" + os.Getenv("SEND_TOKEN"))
+	return Output{}, err
+}
+`
+
+func codeManifest(t *testing.T, change func(*Tool)) []byte {
+	t.Helper()
+	tool := CodeTool("send", "Sends it", functions.Function{Language: functions.Go, Source: sendSource, Outside: true, Examples: []functions.Example{{
+		Input: map[string]json.RawMessage{"to": json.RawMessage(`"ana"`)}, Output: map[string]functions.Expect{"id": {Is: functions.Any}},
+	}}})
+	change(&tool)
+	data, err := json.Marshal(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(`{"apiVersion":"goworker/v1","projects":{"app":{"root":"/work/app"}},"tools":[` + string(data) + `],
+		"profiles":{"dev":{"adapter":"fake","tools":["send"]}},"workflows":{"fix":{"projects":["app"],"steps":[{"id":"a","type":"agent","profile":"dev"}]}}}`)
+}
+
+func TestCodeTool(t *testing.T) {
+	cat, err := Parse(codeManifest(t, func(*Tool) {}), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := cat.Tools[0]
+	if !tool.Outside || !tool.Acts() || tool.Description != "Sends it" || tool.Timeout == 0 {
+		t.Errorf("tool = %+v", tool)
+	}
+	if want := map[string]string{"SEND_TOKEN": "secret:send_token"}; !reflect.DeepEqual(tool.Env, want) {
+		t.Errorf("env = %v", tool.Env)
+	}
+	if len(tool.Inputs) != 1 || len(tool.Outputs) != 1 || !reflect.DeepEqual(tool.InputSchema["required"], []any{"to"}) {
+		t.Errorf("fields = %+v, %+v, %v", tool.Inputs, tool.Outputs, tool.InputSchema)
+	}
+}
+
+func TestCodeToolRefuses(t *testing.T) {
+	for name, tt := range map[string]struct {
+		change func(*Tool)
+		want   string
+	}{
+		"code that does not parse": {func(c *Tool) { c.Source = "package tool\nfunc {" }, "tools[0].source: line 2"},
+		"no examples":              {func(c *Tool) { c.Examples = nil }, "examples"},
+		"an example of another":    {func(c *Tool) { c.Examples[0].Input = map[string]json.RawMessage{"x": json.RawMessage("1")} }, `no input "x"`},
+		"no description":           {func(c *Tool) { c.Description = " " }, "what the tool is for"},
+		"network without a word":   {func(c *Tool) { c.Outside = nil }, "outside"},
+		"fields of another kind":   {func(c *Tool) { c.Env = map[string]string{"A": "secret:a"} }, "has only"},
+		"code in another kind":     {func(c *Tool) { c.Kind, c.Argv, c.Effect = "script", []string{"/bin/x"}, new(false) }, "only supported on tools of kind code"},
+		"a name with a dash":       {func(c *Tool) { c.Name = "send-it" }, "letters, digits and _"},
+	} {
+		if _, err := Parse(codeManifest(t, tt.change), testAdapters); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", name, err, tt.want)
+		}
+	}
+}
+
+// A tool that acts outside is refused where the rails forbid it.
+func TestCodeToolUnderARail(t *testing.T) {
+	data := strings.Replace(string(codeManifest(t, func(*Tool) {})), `"tools":[`, `"rails":{"ceilings":{"effects":"deny"}},"tools":[`, 1)
+	if _, _, err := ParseSnapshot([]byte(data), testAdapters); err == nil || !strings.Contains(err.Error(), "acts outside") {
+		t.Errorf("error = %v", err)
 	}
 }

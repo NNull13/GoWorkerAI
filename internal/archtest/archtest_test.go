@@ -51,6 +51,7 @@ func classify(path string) packageRole {
 		{"internal/triggers", domain},
 		{"internal/rules", domain},
 		{"internal/skills", domain},
+		{"internal/functions", domain},
 		{"internal/agents", capability},
 		{"internal/tools", capability},
 		{"internal/workspaces", capability},
@@ -103,7 +104,7 @@ var performsIO = map[string]bool{
 }
 
 func permitsImport(from, to packageRole, source, target string, standard bool) bool {
-	if source == modulePrefix+"internal/workflows" && (target == modulePrefix+"internal/skills" || below(target, "internal/triggers")) {
+	if source == modulePrefix+"internal/workflows" && (target == modulePrefix+"internal/skills" || target == modulePrefix+"internal/functions" || below(target, "internal/triggers")) {
 		return true
 	}
 	// The parts of a domain package use it and each other.

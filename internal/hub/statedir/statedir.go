@@ -23,6 +23,7 @@ const (
 	mail       = "mail"
 	webhooks   = "webhooks"
 	secrets    = "secrets"
+	tools      = "tools"
 	buildCache = "build-cache"
 )
 
@@ -70,6 +71,9 @@ func (d Dir) MailPasswords() string { return filepath.Join(d.Root, mail) }
 
 // Secrets holds what the tools of the agents sign in with.
 func (d Dir) Secrets() string { return filepath.Join(d.Root, secrets) }
+
+// Tools holds what the daemon builds from the tools made of code, and their drafts.
+func (d Dir) Tools() string { return filepath.Join(d.Root, tools) }
 
 // WebhookKeys holds the key of each webhook trigger.
 func (d Dir) WebhookKeys() string { return filepath.Join(d.Root, webhooks) }
@@ -146,8 +150,8 @@ func (d Dir) Absolute(rel string) (string, error) {
 }
 
 // Private returns the parts of the state directory that the agents of a
-// task must not read: the operator's credentials, the database, and the
-// artifacts and workspaces of every task except its own.
+// task must not read: the operator's credentials, the keys and the code of the
+// tools, the database, and the artifacts and workspaces of every task except its own.
 func (d Dir) Private(taskID string) (deny, allow []string, err error) {
 	// A sandbox compares real paths.
 	state, err := filepath.EvalSymlinks(d.Root)
@@ -167,7 +171,8 @@ func (d Dir) Private(taskID string) (deny, allow []string, err error) {
 			deny = append(deny, filepath.Join(state, name))
 		}
 	}
-	deny = append(deny, client.OperatorTokenPath(state), filepath.Join(state, tokens), filepath.Join(state, mail), filepath.Join(state, webhooks), filepath.Join(state, deliveries))
+	deny = append(deny, client.OperatorTokenPath(state), filepath.Join(state, tokens), filepath.Join(state, mail), filepath.Join(state, webhooks), filepath.Join(state, deliveries),
+		filepath.Join(state, secrets), filepath.Join(state, tools))
 	for _, name := range []string{artifacts, workspaces} {
 		deny = append(deny, filepath.Join(state, name))
 		allow = append(allow, filepath.Join(state, name, taskID))

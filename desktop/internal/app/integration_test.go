@@ -107,10 +107,10 @@ func TestDesktopFakeFlowAgainstDaemon(t *testing.T) {
 	}()
 	defer func() { stopFeed(); <-done }()
 	var copied string
-	handler := NewAssetHandler(http.NotFoundHandler(), backend, func(command string) bool {
+	handler := NewAssetHandler(http.NotFoundHandler(), backend, Native{CopyText: func(command string) bool {
 		copied = command
 		return true
-	}, nil)
+	}})
 	call := func(method, path, body string, response any) {
 		t.Helper()
 		request := httptest.NewRequestWithContext(ctx, method, path, bytes.NewBufferString(body))

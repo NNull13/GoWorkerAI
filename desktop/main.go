@@ -40,17 +40,22 @@ func main() {
 	system := newSystemNotifier()
 	notes := data.Notifications(system)
 	var desktopApp *application.App
-	copyText := func(value string) bool {
-		return application.InvokeSyncWithResult(func() bool { return desktopApp.Clipboard.SetText(value) })
-	}
-	chooseFolders := func() ([]string, error) {
-		return desktopApp.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true).PromptForMultipleSelection()
+	native := app.Native{
+		CopyText: func(value string) bool {
+			return application.InvokeSyncWithResult(func() bool { return desktopApp.Clipboard.SetText(value) })
+		},
+		ChooseFolders: func() ([]string, error) {
+			return desktopApp.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true).PromptForMultipleSelection()
+		},
+		ChooseFile: func(name string) (string, error) {
+			return desktopApp.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).PromptForSingleSelection()
+		},
 	}
 	desktopApp = application.New(application.Options{
 		Name:     "GoWorkerAI",
 		Services: system.services(),
 		Assets: application.AssetOptions{
-			Handler:        notes.Wrap(app.NewAssetHandler(application.AssetFileServerFS(assets), data, copyText, chooseFolders)),
+			Handler:        notes.Wrap(app.NewAssetHandler(application.AssetFileServerFS(assets), data, native)),
 			DisableLogging: true,
 		},
 		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},

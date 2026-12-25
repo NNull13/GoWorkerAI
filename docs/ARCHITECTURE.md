@@ -25,12 +25,14 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/hub/{coordination,sessions}` | When a coordinator wakes and what it reads, and the tool sessions of the agents at work. |
 | `internal/hub/triggering` | Polls the triggers, starts their tasks, and tries them out. |
 | `internal/hub/{providers,signals,reading}` | Use limits of the providers, who to wake when something changes, and what people read: logs, differences, usage and `reading/report`, the audit report of a task. |
+| `internal/hub/toolbox` | The tools that a person writes: their drafts, their check, and what each one needs before it is on. |
 | `internal/hub/{fault,statedir}` | The errors that a caller can tell apart, and the files of the state directory, read and written without following planted links. |
 | `internal/hub/hubtest` | Starts hubs for the tests, with agents and workspaces that answer what a test tells them. |
 | `internal/webhook` | The port that other programs send their requests to: who can reach it, how they prove the key, and its certificate. It follows the published configuration. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
 | `internal/workflows` | Workflow catalog, input validation, prompt composition, rails, decisions and the ways through a workflow. `workflows/authority` says what a configuration may do. |
 | `internal/rules` | Exact numbers, and rules that compare a text, a number, or a yes or no, for the conditions of triggers and the decisions of workflows. A filter reads a missing value as an empty one; a strict reading answers that it cannot tell. |
+| `internal/functions` | What a tool made of code says about itself: its inputs, outputs, keys and problems, and how its examples compare. It reads the code and never runs it. |
 | `internal/triggers` | What every trigger source shares: the items it gives, their conditions, and the templates that turn an item into inputs. |
 | `internal/triggers/{schedule,git,github,mail,webhook,finished,fire}` | One package for each kind of source: cron slots, commits on a branch, GitHub labels and pull requests, mail, requests of other programs, finished tasks, and starts by hand. They reach GitHub and mail servers through the ports `github.API` and `mail.Opener`. |
 | `internal/triggers/github/gh`, `internal/triggers/mail/imap` | The readers behind those ports: the logged-in `gh` command line, and an IMAP client that only reads. |
@@ -38,7 +40,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
 | `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, the `Registry` that maps agent names to constructors, and the private installation of skills. It imports no implementation. |
 | `internal/agents/{fake,command,codex,claude,antigravity}` | One agent per CLI. `fake` is scriptable and needs no credentials. `command` runs the configured checks. `codex`, `claude` and `antigravity` run the provider CLIs. Each speaks the normalized event contract. `internal/agents/internal/agenttest` holds their shared test helpers. |
-| `internal/tools` | The tool broker, which checks grants and runs tools, and its input validation. `tools/hub`, `tools/mcp` and `tools/script` run the three kinds of tool. |
+| `internal/tools` | The tool broker, which checks grants and runs tools, and its input validation. `tools/hub`, `tools/mcp`, `tools/mail`, `tools/script` and `tools/code` run the kinds of tool. `tools/code` also compiles and rehearses the ones that a person writes, behind the port `tools.Workshop`. |
 | `internal/workspaces` | The `Workspace` port: isolated task files and diff evidence. |
 | `internal/workspaces/git` | One Git repository per task, base commit, diff evidence, and delivery behind `workspaces.Workspace`. |
 | `internal/storage` | The `Store` and `Reader` ports, task `Request`, and store sentinel errors. |

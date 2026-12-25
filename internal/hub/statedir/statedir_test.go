@@ -3,6 +3,7 @@ package statedir
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 )
@@ -70,7 +71,7 @@ func TestPrivateLeavesTheTaskItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []string
-	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "operator.token", "tokens", "mail", "webhooks", "deliveries", "artifacts", "workspaces"} {
+	for _, name := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite.v10.bak", "operator.token", "tokens", "mail", "webhooks", "deliveries", "secrets", "tools", "artifacts", "workspaces"} {
 		want = append(want, filepath.Join(state, name))
 	}
 	if !slices.Equal(deny, want) {
@@ -78,6 +79,33 @@ func TestPrivateLeavesTheTaskItsOwn(t *testing.T) {
 	}
 	if own := []string{filepath.Join(state, "artifacts", "t_0001"), filepath.Join(state, "workspaces", "t_0001")}; !slices.Equal(allow, own) {
 		t.Errorf("allow = %q, want %q", allow, own)
+	}
+}
+
+// Every part of the state directory that this package names is either kept from
+// the agents or on the list of what they may read.
+func TestPrivateKnowsEveryPart(t *testing.T) {
+	d := New(t.TempDir(), "")
+	deny, _, err := d.Private("t_0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(d.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile("statedir.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := regexp.MustCompile(`(?m)^\t\w+ += "([a-z-]+)"$`).FindAllStringSubmatch(string(source), -1)
+	if len(parts) < 9 {
+		t.Fatalf("found only the parts %q", parts)
+	}
+	for _, part := range parts {
+		if name := part[1]; name != buildCache && !slices.Contains(deny, filepath.Join(root, name)) {
+			t.Errorf("agents can read %s", name)
+		}
 	}
 }
 

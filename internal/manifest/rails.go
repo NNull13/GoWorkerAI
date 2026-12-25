@@ -427,7 +427,7 @@ func checkUsablePaths(errs *Errors, at string, patterns []string) {
 func (c configDTO) validateRailsCeilings(errs *Errors) {
 	effects := make(map[string]bool)
 	for _, t := range c.Tools {
-		if d, err := t.domain(); err == nil && d.Effect {
+		if d, err := t.domain(); err == nil && d.Acts() {
 			effects[t.Name] = true
 		}
 	}
@@ -476,7 +476,7 @@ func (c configDTO) validateRailsCeilings(errs *Errors) {
 						for _, grant := range profile.Tools {
 							name, _, _ := strings.Cut(grant, ".")
 							if effects[grant] || effects[name] {
-								errs.add(CodeRailCeiling, spath, "on project %q, %s is granted effect tool %q, which the rails forbid", project, who, grant)
+								errs.add(CodeRailCeiling, spath, "on project %q, %s is granted %q, which acts outside: the rails forbid it", project, who, grant)
 							}
 						}
 					}

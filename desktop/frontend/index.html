@@ -14,6 +14,8 @@
     <script defer src="./app/flow_graph.js"></script>
     <script defer src="./app/member_picker.js"></script>
     <script defer src="./app/api.js"></script>
+    <script defer src="./app/code_editor.js"></script>
+    <script defer src="./app/tool_templates.js"></script>
     <script defer src="./app/views/hub.js"></script>
     <script defer src="./app/views/relay.js"></script>
     <script defer src="./app/views/decisions_log.js"></script>
@@ -27,6 +29,8 @@
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/member_role.js"></script>
     <script defer src="./app/views/connections.js"></script>
+    <script defer src="./app/views/tools.js"></script>
+    <script defer src="./app/views/tool_editor.js"></script>
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/team_work.js"></script>
     <script defer src="./app/views/decisions.js"></script>
@@ -86,7 +90,7 @@
           <ul id="recovery-list" class="recovery-list"></ul>
         </section>
 
-        <p id="action-feedback" class="action-feedback" role="status" aria-live="polite" hidden></p>
+        <p id="action-feedback" class="action-feedback" popover="manual" role="status" aria-live="polite" hidden></p>
 
         <section id="onboarding-card" class="panel onboarding-card" aria-labelledby="onboarding-title" hidden>
           <div class="onboarding-header">
@@ -147,6 +151,7 @@
           <button type="button" id="tab-work" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-work"><span data-i18n="tabs.work">Tasks</span><span id="tab-work-count" class="tab-count numeric" aria-hidden="true" hidden></span><span id="tab-work-words" class="sr-only"></span></button>
           <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
           <button type="button" id="tab-workflows" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-workflows" data-i18n="tabs.workflows">Workflows</button>
+          <button type="button" id="tab-tools" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-tools" data-i18n="tabs.tools">Tools</button>
         </nav>
         <div id="panel-cockpit" role="tabpanel" aria-labelledby="tab-cockpit">
         <section id="cockpit" class="cockpit" aria-labelledby="cockpit-heading" hidden>
@@ -347,55 +352,7 @@
               <span class="add-card-subtitle" data-i18n="team.add.subtitle">Add a teammate with a role, provider, and clear permissions.</span>
             </button>
           </div>
-
-          <section id="connections-section" class="triggers-section" aria-labelledby="connections-heading" hidden>
-            <div class="queue-heading">
-              <div>
-                <h2 id="connections-heading" data-i18n="connections.heading">Connections</h2>
-                <p class="team-subtitle" data-i18n="connections.subtitle">What your team can use outside the project: send mail, or the tools of another service.</p>
-              </div>
-              <button type="button" id="connections-add" class="action-button" data-i18n="connections.add">+ Connection</button>
-            </div>
-            <p id="connections-empty" class="empty queue-empty" data-i18n="connections.empty">No connections yet. Add one, and choose who can use it.</p>
-            <ul id="connections-list" class="triggers-list"></ul>
-          </section>
           </div>
-
-          <dialog id="connection-dialog" class="form-dialog" aria-labelledby="connection-title">
-            <div class="dialog-heading"><h2 id="connection-title"></h2><button type="button" id="connection-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
-            <form id="connection-form" novalidate>
-              <div id="connection-kinds" class="choice-grid" role="group" data-i18n-aria-label="connections.kind">
-                <button type="button" data-kind="mail" data-i18n="connections.kind.mail">Send mail</button>
-                <button type="button" data-kind="github" data-i18n="connections.kind.github">GitHub</button>
-                <button type="button" data-kind="linear" data-i18n="connections.kind.linear">Linear</button>
-                <button type="button" data-kind="notion" data-i18n="connections.kind.notion">Notion</button>
-                <button type="button" data-kind="browser" data-i18n="connections.kind.browser">Web browser</button>
-                <button type="button" data-kind="docs" data-i18n="connections.kind.docs">Library docs</button>
-                <button type="button" data-kind="url" data-i18n="connections.kind.url">MCP by address</button>
-                <button type="button" data-kind="command" data-i18n="connections.kind.command">MCP by command</button>
-              </div>
-              <p id="connection-note" class="cockpit-note" aria-live="polite"></p>
-              <label class="form-field"><span data-i18n="connections.field.name">Name</span><input id="connection-name" type="text" maxlength="64" autocomplete="off" spellcheck="false"></label>
-              <label class="form-field"><span data-i18n="connections.field.address">Send from</span><input id="connection-address" type="email" autocomplete="off" spellcheck="false"></label>
-              <label class="form-field"><span data-i18n="connections.field.url">Address of the server</span><input id="connection-url" type="url" autocomplete="off" spellcheck="false"></label>
-              <label class="form-field"><span data-i18n="connections.field.command">Command</span><input id="connection-command" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
-              <label class="form-field"><span data-i18n="connections.field.variable">Variable that gets the key</span><input id="connection-variable" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
-              <label class="form-field"><span id="connection-key-label"></span><input id="connection-key" type="password" autocomplete="off"><small class="field-hint" data-i18n="connections.key_hint">The daemon keeps it apart from the configuration. Nobody can read it here again.</small></label>
-              <label class="form-field"><span data-i18n="connections.field.recipients">Who it may write to</span><input id="connection-recipients" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.recipients_hint">Addresses, or @company.com for everyone there. A mail to anyone else is refused.</small></label>
-              <label class="form-field"><span data-i18n="connections.field.server">Mail server</span><input id="connection-server" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.server_hint">Empty for Gmail, iCloud, Yahoo and Fastmail.</small></label>
-              <div id="connection-found" hidden>
-                <div class="connection-found-head"><strong id="connection-found-title" role="status"></strong><button type="button" id="connection-all" data-i18n="connections.all">All or none</button></div>
-                <div id="connection-tools" class="connection-tools"></div>
-              </div>
-              <p id="connection-error" class="field-error" role="alert"></p>
-              <div class="submit-actions">
-                <button type="submit" id="connection-save" class="action-button action-primary" data-i18n="connections.save">Save</button>
-                <button type="button" id="connection-try" class="action-button" data-i18n="connections.try">Test it</button>
-                <button type="button" id="connection-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
-                <button type="button" id="connection-remove" class="action-button action-danger" data-i18n="connections.remove" hidden>Remove</button>
-              </div>
-            </form>
-          </dialog>
 
           <dialog id="team-drawer" class="team-drawer member-dialog" aria-labelledby="team-drawer-title">
             <div class="drawer-header">
@@ -534,12 +491,13 @@
                 </fieldset>
 
                 <fieldset class="drawer-fieldset">
-                  <legend data-i18n="connections.heading">Connections</legend>
-                  <small class="fieldset-hint" data-i18n="connections.member_hint">What this member can use outside the project. Press one to give it or take it.</small>
+                  <legend data-i18n="team.field.tools">Tools</legend>
+                  <small class="fieldset-hint" data-i18n="tools.member.hint">What this member can use besides its own tools. Press one to give it or take it.</small>
                   <div class="connection-chips">
                     <span id="member-connections" class="connection-chips"></span>
-                    <button type="button" id="member-connect" class="connection-chip is-add" data-i18n="connections.add">+ Connection</button>
+                    <button type="button" id="member-new-tool" class="connection-chip is-add" data-i18n="tools.add">+ New tool</button>
                   </div>
+                  <p id="member-outside" class="tool-outside" role="status"></p>
                 </fieldset>
 
                 <div class="form-field">
@@ -833,6 +791,23 @@
               </div>
             </div>
           </dialog>
+        </section>
+        <section id="panel-tools" class="panel tools-panel" role="tabpanel" aria-labelledby="tab-tools" hidden>
+          <div class="queue-heading team-heading">
+            <div>
+              <h2 data-i18n="tools.heading">Tools</h2>
+              <p class="team-subtitle" data-i18n="tools.subtitle">What your team can use besides its own tools. Create it here, then choose it in Team.</p>
+            </div>
+            <button type="button" id="tools-add" class="action-button action-primary" data-i18n="tools.add" hidden>+ New tool</button>
+          </div>
+          <p id="tools-error" class="submit-feedback tone-red" role="alert" hidden></p>
+          <div id="tools-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
+          <div id="tools-empty" class="tools-empty" hidden>
+            <strong data-i18n="tools.empty.title">Give your team something new to use</strong>
+            <p data-i18n="tools.empty.text">Connect a service, or write a few lines of Go or Python. It stays on this computer.</p>
+            <button type="button" id="tools-empty-add" class="action-button action-primary" data-i18n="tools.add">+ New tool</button>
+          </div>
+          <ul id="tools-list" class="tool-list"></ul>
         </section>
         <dialog id="trigger-dialog" class="form-dialog" aria-labelledby="trigger-title">
           <div class="dialog-heading"><h2 id="trigger-title"></h2><button type="button" id="trigger-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
@@ -1183,6 +1158,102 @@
               <button type="button" id="handle-cancel" class="action-button" data-i18n="handle.cancel">Cancel</button>
             </div>
           </form>
+        </dialog>
+
+        <dialog id="connection-dialog" class="form-dialog" aria-labelledby="connection-title">
+          <div class="dialog-heading"><h2 id="connection-title"></h2><button type="button" id="connection-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="connection-form" novalidate>
+            <p id="connection-note" class="cockpit-note" aria-live="polite"></p>
+            <label class="form-field"><span data-i18n="connections.field.name">Name</span><input id="connection-name" type="text" maxlength="64" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.address">Send from</span><input id="connection-address" type="email" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.url">Address of the server</span><input id="connection-url" type="url" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.command">Command</span><input id="connection-command" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span data-i18n="connections.field.variable">Variable that gets the key</span><input id="connection-variable" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+            <label class="form-field"><span id="connection-key-label"></span><input id="connection-key" type="password" autocomplete="off"><small class="field-hint" data-i18n="connections.key_hint">The daemon keeps it apart from the configuration. Nobody can read it here again.</small></label>
+            <label class="form-field"><span data-i18n="connections.field.recipients">Who it may write to</span><input id="connection-recipients" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.recipients_hint">Addresses, or @company.com for everyone there. A mail to anyone else is refused.</small></label>
+            <label class="form-field"><span data-i18n="connections.field.server">Mail server</span><input id="connection-server" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.server_hint">Empty for Gmail, iCloud, Yahoo and Fastmail.</small></label>
+            <div id="connection-found" hidden>
+              <div class="connection-found-head"><strong id="connection-found-title" role="status"></strong><button type="button" id="connection-all" data-i18n="connections.all">All or none</button></div>
+              <div id="connection-tools" class="connection-tools"></div>
+            </div>
+            <p id="connection-error" class="field-error" role="alert"></p>
+            <div class="submit-actions">
+              <button type="submit" id="connection-save" class="action-button action-primary" data-i18n="connections.save">Save</button>
+              <button type="button" id="connection-try" class="action-button" data-i18n="connections.try">Test it</button>
+              <button type="button" id="connection-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+              <button type="button" id="connection-remove" class="action-button action-danger" data-i18n="connections.remove" hidden>Remove</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog id="new-tool-dialog" class="form-dialog new-tool-dialog" aria-labelledby="new-tool-title">
+          <div class="dialog-heading"><h2 id="new-tool-title" data-i18n="tools.new.title">New tool</h2><button type="button" id="new-tool-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <div>
+            <h3 data-i18n="tools.new.code">Write it with code</h3>
+            <div id="new-tool-code" class="pick-grid">
+              <button type="button" class="pick" data-start="blank"><strong data-i18n="tools.start.blank">Blank</strong><small data-i18n="tools.start.blank.note">Something goes in, something comes out</small></button>
+              <button type="button" class="pick" data-start="calculate"><strong data-i18n="tools.start.calculate">Calculate</strong><small data-i18n="tools.start.calculate.note">Amounts, dates, rules of yours</small></button>
+              <button type="button" class="pick" data-start="ask"><strong data-i18n="tools.start.ask">Ask an API</strong><small data-i18n="tools.start.ask.note">Reads data from an address</small></button>
+              <button type="button" class="pick" data-start="whatsapp"><strong data-i18n="tools.start.whatsapp">Send a WhatsApp</strong><small data-i18n="tools.start.whatsapp.note">Needs a WhatsApp Business account</small></button>
+              <button type="button" class="pick" data-start="telegram"><strong data-i18n="tools.start.telegram">Send a Telegram</strong><small data-i18n="tools.start.telegram.note">Needs a bot of yours</small></button>
+              <button type="button" class="pick" data-start="slack"><strong data-i18n="tools.start.slack">Post to Slack</strong><small data-i18n="tools.start.slack.note">Needs the address of a webhook</small></button>
+            </div>
+            <label id="new-tool-drop" class="file-drop"><span data-i18n="tools.new.file">Or open a file with your code (.go, .py)</span><input id="new-tool-file" type="file" accept=".go,.py" class="sr-only"></label>
+          </div>
+          <div>
+            <h3 data-i18n="tools.new.service">Connect a service</h3>
+            <p id="new-tool-no-team" class="tool-hint" data-i18n="tools.new.no_team">Set up your team first: a connection belongs to its configuration.</p>
+            <div id="new-tool-services" class="pick-grid">
+              <button type="button" class="pick" data-kind="mail"><strong data-i18n="connections.kind.mail">Send mail</strong></button>
+              <button type="button" class="pick" data-kind="github"><strong data-i18n="connections.kind.github">GitHub</strong></button>
+              <button type="button" class="pick" data-kind="linear"><strong data-i18n="connections.kind.linear">Linear</strong></button>
+              <button type="button" class="pick" data-kind="notion"><strong data-i18n="connections.kind.notion">Notion</strong></button>
+              <button type="button" class="pick" data-kind="browser"><strong data-i18n="connections.kind.browser">Web browser</strong></button>
+              <button type="button" class="pick" data-kind="docs"><strong data-i18n="connections.kind.docs">Library docs</strong></button>
+              <button type="button" class="pick" data-kind="url"><strong data-i18n="connections.kind.url">MCP by address</strong></button>
+              <button type="button" class="pick" data-kind="command"><strong data-i18n="connections.kind.command">MCP by command</strong></button>
+            </div>
+          </div>
+          <p id="new-tool-error" class="field-error" role="alert"></p>
+        </dialog>
+
+        <dialog id="tool-dialog" class="tool-dialog" aria-labelledby="tool-title">
+          <header class="tool-head">
+            <h2 id="tool-title" class="sr-only" data-i18n="tools.code.title">Code of the tool</h2>
+            <input id="tool-name" type="text" maxlength="48" autocomplete="off" spellcheck="false" data-i18n-aria-label="connections.field.name">
+            <span id="tool-states" class="tool-states"></span>
+            <small id="tool-draft-note" class="tool-hint" data-i18n="tools.draft_note">Agents cannot use it yet</small>
+            <div id="tool-steps" class="tool-steps"></div>
+            <button type="button" id="tool-on" class="action-button action-primary"></button>
+            <details id="tool-menu" class="card-menu">
+              <summary class="icon-button" data-i18n-aria-label="tools.more">⋯</summary>
+              <div class="card-menu-items">
+                <button type="button" id="tool-export" class="card-menu-item" data-i18n="tools.menu.file">Save as a file…</button>
+                <button type="button" id="tool-discard" class="card-menu-item" data-i18n="leave.discard">Discard changes</button>
+                <button type="button" id="tool-turn-off" class="card-menu-item" data-i18n="tools.menu.off">Turn off</button>
+                <button type="button" id="tool-delete" class="card-menu-item is-danger" data-i18n="tools.menu.delete">Delete…</button>
+              </div>
+            </details>
+            <button type="button" id="tool-close" class="icon-close" data-i18n-aria-label="new.close">×</button>
+          </header>
+          <div id="tool-notes"></div>
+          <div id="tool-views" class="segmented tool-views" role="group" data-i18n-aria-label="tools.code.title">
+            <button type="button" data-view="code" data-i18n="tools.step.code">Code</button>
+            <button type="button" data-view="panel" data-i18n="tools.panel">Examples and keys</button>
+          </div>
+          <div id="tool-body" class="tool-body">
+            <div class="tool-side-code">
+              <div class="tool-file">
+                <code id="tool-file-name"></code>
+                <div id="tool-language" class="segmented" role="group" data-i18n-aria-label="tools.language"></div>
+                <label id="tool-replace" class="text-button"><span data-i18n="tools.replace">Open a file…</span><input id="tool-replace-file" type="file" accept=".go,.py" class="sr-only"></label>
+              </div>
+              <div id="tool-code" class="tool-code"></div>
+              <div id="tool-problems" class="tool-problems" role="status" hidden></div>
+              <div class="tool-foot"><span id="tool-saved"></span><span><span id="tool-line"></span> · <span id="tool-code-help" data-i18n="tools.code.leave">Esc, then Tab leaves the code</span></span></div>
+            </div>
+            <div id="tool-panel" class="tool-panel"></div>
+          </div>
         </dialog>
 
         <dialog id="flow-dialog" class="usage-dialog" aria-labelledby="flow-dialog-title">

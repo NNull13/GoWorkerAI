@@ -1658,14 +1658,15 @@ async function confirmWorkflowAuthorityPublish() {
   confirmBtn.disabled = true;
   cancelBtn.disabled = true;
   try {
-    const response = await request("./config", post(JSON.stringify({
+    // A tool made of code publishes itself, with run.
+    const response = pending.run ? await pending.run() : await request("./config", post(JSON.stringify({
       expected: pending.expected,
       config: pending.config,
       confirm: true,
     })));
     pendingWorkflowAuthority = null;
     $("workflow-authority-dialog").close();
-    await pending.onConfirmed(response);
+    await pending.onConfirmed?.(response);
   } catch (error) {
     const handler = pending.onError;
     pendingWorkflowAuthority = null;

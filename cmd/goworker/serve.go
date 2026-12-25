@@ -59,6 +59,7 @@ type serveDeps struct {
 	GitHubAPI github.API
 	OpenMail  mail.Opener
 	ProbeTool access.ToolProbe
+	Workshop  tools.Workshop
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
 	Specs manifest.Adapters
@@ -115,7 +116,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	}
 	app = hub.New(hub.Deps{
 		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
-		GitHubAPI: deps.GitHubAPI, OpenMail: deps.OpenMail, ProbeTool: deps.ProbeTool,
+		GitHubAPI: deps.GitHubAPI, OpenMail: deps.OpenMail, ProbeTool: deps.ProbeTool, Workshop: deps.Workshop,
 		Uncertain: leftErr != nil,
 	})
 	webhooks := webhook.NewServer(app, filepath.Join(dir, "webhooks"))

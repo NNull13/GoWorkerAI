@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/functions"
 )
 
 // Tool describes a tool made available by the operator's catalog.
@@ -42,7 +44,21 @@ type Tool struct {
 	// MaxChildren limits the tasks one parent may launch with task.submit.
 	// Zero means DefaultMaxChildren.
 	MaxChildren int `json:"max_children,omitempty"`
+	// Language, Source and Examples are the function of a tool made of code, and
+	// Description is what it is for.
+	Language    string              `json:"language,omitempty"`
+	Source      string              `json:"source,omitempty"`
+	Description string              `json:"-"`
+	Examples    []functions.Example `json:"-"`
+	// Inputs and Outputs are the fields that it takes and returns.
+	Inputs  []functions.Field `json:"-"`
+	Outputs []functions.Field `json:"-"`
+	// Outside says that it sends, publishes, pays or deletes something.
+	Outside bool `json:"outside,omitempty"`
 }
+
+// Acts reports whether the tool can send, publish, pay or delete something.
+func (t Tool) Acts() bool { return t.Effect || t.Outside || t.Kind == "mail" }
 
 // TaskSubmitTool names the hub tool that lets a granted agent queue tasks.
 const TaskSubmitTool = "task.submit"

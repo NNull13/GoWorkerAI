@@ -4,6 +4,7 @@ package process
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -263,3 +264,26 @@ func (l *Lines) end() {
 	}
 	l.line, l.long = l.line[:0], false
 }
+
+// Bounded keeps the start of an output, up to Limit bytes, or 64 KiB without one.
+type Bounded struct {
+	Limit     int
+	data      []byte
+	truncated bool
+}
+
+// Write never fails, so that a process that prints too much goes on.
+func (b *Bounded) Write(p []byte) (int, error) {
+	room := cmp.Or(b.Limit, 64<<10) - len(b.data)
+	b.truncated = b.truncated || room < len(p)
+	b.data = append(b.data, p[:max(0, min(room, len(p)))]...)
+	return len(p), nil
+}
+
+// Bytes returns what was kept.
+func (b *Bounded) Bytes() []byte { return b.data }
+
+func (b *Bounded) String() string { return string(b.data) }
+
+// Truncated reports whether something was left out.
+func (b *Bounded) Truncated() bool { return b.truncated }

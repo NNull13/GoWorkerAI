@@ -329,7 +329,7 @@ func TestCancelAndResume(t *testing.T) {
 
 func TestDeliverRoute(t *testing.T) {
 	b, rec := newStubBackend(t)
-	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	for _, tt := range []struct {
 		id, body string
 		status   int
@@ -352,7 +352,7 @@ func TestDeliverRoute(t *testing.T) {
 
 func TestChoosePathRoute(t *testing.T) {
 	b, rec := newStubBackend(t)
-	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	for _, tt := range []struct {
 		name, id, body string
 		status         int
@@ -378,7 +378,7 @@ func TestChoosePathRoute(t *testing.T) {
 
 func TestStartApprovalRoutes(t *testing.T) {
 	b, rec := newStubBackend(t)
-	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	for _, tt := range []struct {
 		name, path, body string
 		status           int
@@ -404,7 +404,7 @@ func TestStartApprovalRoutes(t *testing.T) {
 
 func TestTryDecisionRoute(t *testing.T) {
 	b, rec := newStubBackend(t)
-	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	// The number keeps the digits that the person wrote.
 	const exact = `{"decision":{"type":"decision"},"values":{"input.amount":1000.50}}`
 	for _, tt := range []struct {
@@ -432,7 +432,7 @@ func TestTryDecisionRoute(t *testing.T) {
 
 func TestHandleAndAutonomyRoutes(t *testing.T) {
 	b, rec := newStubBackend(t)
-	h := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	h := NewAssetHandler(http.NotFoundHandler(), b, Native{})
 	for _, tt := range []struct {
 		name, path, body string
 		status           int
@@ -525,7 +525,7 @@ func TestSnapshotHonorsCancellation(t *testing.T) {
 
 func newTestHandler(t *testing.T, data backend) http.Handler {
 	t.Helper()
-	return NewAssetHandler(application.AssetFileServerFS(os.DirFS("../../frontend")), data, nil, nil)
+	return NewAssetHandler(application.AssetFileServerFS(os.DirFS("../../frontend")), data, Native{})
 }
 
 func TestConfigBackend(t *testing.T) {

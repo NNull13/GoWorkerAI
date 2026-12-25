@@ -267,7 +267,7 @@ func yamlScalar(n *yaml.Node, path string) (any, *Error) {
 // the exact JSON names of struct fields, and every value has the expected
 // kind. Null stands for the zero value and is accepted anywhere.
 func checkShape(v any, t reflect.Type, path string, errs *Errors) {
-	if v == nil {
+	if v == nil || t == reflect.TypeFor[json.RawMessage]() {
 		return
 	}
 	switch t.Kind() {

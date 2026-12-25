@@ -76,7 +76,7 @@ func TestInspectProject(t *testing.T) {
 		{name: "relative path", path: "relative/path", wantCode: "PROJECT_PATH_RELATIVE"},
 		{name: "empty path", path: "", wantCode: "PROJECT_PATH_RELATIVE"},
 	}
-	h := NewAssetHandler(http.NotFoundHandler(), nil, nil, nil)
+	h := NewAssetHandler(http.NotFoundHandler(), nil, Native{})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -118,7 +118,7 @@ func TestChooseProjectFolder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			status, got := postProject(t, NewAssetHandler(http.NotFoundHandler(), nil, nil, tt.choose), "/project/choose", "")
+			status, got := postProject(t, NewAssetHandler(http.NotFoundHandler(), nil, Native{ChooseFolders: tt.choose}), "/project/choose", "")
 			if status != tt.wantStatus || !strings.Contains(got, tt.want) {
 				t.Fatalf("choose = %d %s, want %d %s", status, got, tt.wantStatus, tt.want)
 			}

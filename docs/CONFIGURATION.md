@@ -241,7 +241,7 @@ The answer comes once the task is stored:
 
 ### Tools
 
-The manifest records tool definitions and profile grants. Granted hub, script, and brokered MCP tools are exposed through `goworker agent` and its MCP shim. Supported provider CLIs receive the configuration for granted direct MCP servers. Changes to definitions or grants change workflow authority. A running task stops for a repin before a step whose profile is granted a changed tool.
+The manifest records tool definitions and profile grants. Granted hub, script, code, mail, and brokered MCP tools are exposed through `goworker agent` and its MCP shim. Supported provider CLIs receive the configuration for granted direct MCP servers. Changes to definitions or grants change workflow authority. A running task stops for a repin before a step whose profile is granted a changed tool.
 
 ```yaml
 tools:
@@ -297,7 +297,69 @@ The agent gives `to`, `subject` and `body`. A mail to anyone outside `recipients
 
 `goworker secrets set NAME` asks for a value and keeps it in the state directory, and `goworker secrets list` names the ones that have a value. The configuration only has the reference. Set it before you publish or right after. A publication deletes the secrets that no tool names. See [Security](SECURITY.md#secrets-of-tools).
 
-In the window, **Team** → **Connections** does all of this, and lists the tools of a server so that you choose which ones to expose.
+In the window, **Tools** → **+ New tool** does all of this, and lists the tools of a server so that you choose which ones to expose.
+
+#### Tools made of code
+
+A tool of kind `code` is a function that you write in Go or Python. Something goes in, something comes out:
+
+```go
+package tool
+
+import "math"
+
+type Input struct {
+	Net     float64 `json:"net"`      // Amount before tax
+	TaxRate float64 `json:"tax_rate"` // Percent, like 21
+}
+
+type Output struct {
+	Total float64 `json:"total"` // Amount to pay
+}
+
+// Run does the work. Return an error to say what went wrong.
+func Run(in Input) (Output, error) {
+	return Output{Total: math.Round(in.Net*(100+in.TaxRate)) / 100}, nil
+}
+```
+
+In Python, `Input` and `Output` are dataclasses, and the function is `def run(data: Input) -> Output:`. GoWorkerAI reads the rest from the code: a field is a text, a number, or yes or no, with its comment as the description that the agent reads. A field with `omitempty`, or with a default in Python, is optional. The code can use the standard library of its language and nothing else.
+
+Write it in the tab **Tools**, which checks it as you go, or in a file:
+
+| Command | What it does |
+| --- | --- |
+| `goworker tools list` | The tools, their state, and the languages of this computer. |
+| `goworker tools save NAME FILE` | Keep a draft. The file is JSON with `description`, `language`, `source`, `outside` and `examples`; `goworker tools show NAME` prints one. |
+| `goworker tools check NAME` | Compile it and run its examples. |
+| `goworker tools try NAME FILE` | Run it once for real, with the inputs of the file. |
+| `goworker tools on NAME` | Check it and publish it. |
+| `goworker tools discard NAME` | Delete the draft, or the changes that are not on. |
+| `goworker tools install go` | Download Go for GoWorkerAI alone, when the computer has none. |
+
+**A tool needs at least one example before it is on**, and all of them must pass. An example says what goes in, and what must come out, or that it must fail:
+
+```yaml
+tools:
+  - name: add_tax
+    kind: code
+    language: go
+    source: |
+      package tool
+      …
+    description: Adds the tax to an amount.
+    examples:
+      - input: {net: 100, tax_rate: 21}
+        output: {total: {is: exactly, value: 121}}
+```
+
+`is` is `exactly`, `contains` for a text, or `any`. With `fails: true` the example must fail, with an error that contains `error`.
+
+**`outside: true`** says that the tool sends, publishes, pays or deletes something. It must be there, `true` or `false`, when the code can reach the network or run programs. The examples of such a tool never do it for real: GoWorkerAI answers each request with the `answer` of the example, `{status, body}`, and shows what would have been sent. A step of a task uses it at most 10 times.
+
+**Keys.** The code asks for a key as an environment variable, `os.Getenv("WHATSAPP_TOKEN")`, and GoWorkerAI keeps its value as the [secret](#secrets-of-tools) `whatsapp_token`. It is not in the code or in the configuration.
+
+Go 1.22 or later, or Python 3.8 or later, must be on the computer of the daemon. A draft lives in the state directory; a tool that is on is part of the configuration, so the tasks that already run keep the version that they started with. Taking a tool out of the configuration keeps its code as a draft, with its keys; `discard` deletes both. See [Security](SECURITY.md#tools-made-of-code) for what the code can reach.
 
 Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
 

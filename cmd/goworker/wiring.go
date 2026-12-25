@@ -13,12 +13,15 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/access"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/statedir"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools/code"
 	hubtool "github.com/NNull13/GoWorkerAI/v2/internal/tools/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mail"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mcp"
@@ -32,6 +35,8 @@ import (
 // daemonDeps is the composition root: it picks the adapters the daemon runs on.
 func daemonDeps(stateDir string) serveDeps {
 	registry := newRegistry()
+	files := statedir.New(stateDir, "")
+	workshop := code.New(files.Tools(), (&access.Access{Files: files}).Secret)
 	return serveDeps{
 		Dir:            stateDir,
 		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": codex.Connection, "claude": claude.Connection, "antigravity": antigravity.Connection},
@@ -42,6 +47,7 @@ func daemonDeps(stateDir string) serveDeps {
 					"hub":    hubtool.Runner{Tasks: hubTasks{getHub: getHub, taskID: task.ID, attemptID: task.AttemptID}},
 					"mcp":    &mcp.Runner{Secrets: secrets},
 					"mail":   &mail.Runner{Secrets: secrets},
+					"code":   &code.Runner{Workshop: workshop},
 					"script": script.Runner{Secrets: secrets},
 				}, a)
 			}
@@ -57,6 +63,7 @@ func daemonDeps(stateDir string) serveDeps {
 		GitHubAPI: gh.Read,
 		OpenMail:  imap.Opener(nil),
 		ProbeTool: probeTool,
+		Workshop:  workshop,
 		NewAgent:  registry.New,
 		Specs:     manifestAdapters(),
 	}

@@ -51,6 +51,7 @@ When something goes wrong
 
 Automation and other programs
   secrets          List or set the keys that the tools of agents use
+  tools            Write, check and turn on tools made of code
   triggers         List, try, start, pause, resume or fire automatic triggers
   token            Create, list or revoke tokens for other programs
   mcp              Offer goworker to another program over MCP

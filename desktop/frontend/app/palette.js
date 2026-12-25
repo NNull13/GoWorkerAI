@@ -13,6 +13,7 @@ function paletteCommands() {
     command("palette.do", "start", t("palette.new_task"), "", () => $("new-task-button").click()),
     command("palette.do", "decision", t("palette.new_flow"), "", () => { setTab("workflows"); $("workflow-new-button").click(); }),
     command("palette.do", "agent", t("palette.new_member"), "", () => { setTab("team"); $("team-add-card").click(); }),
+    command("palette.do", "code", t("tools.new.title"), "", () => { setTab("tools"); openNewTool($("tools-add")); }),
     ...tabNames.map((name) => command("palette.go", "go", $("tab-" + name).textContent.trim(), "", () => { setTab(name); $("tab-" + name).focus(); })),
     command("palette.go", "go", t("settings.title"), "", openSettings),
     command("palette.go", "go", t("shortcuts.title"), "?", openShortcuts),

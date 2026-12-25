@@ -30,6 +30,8 @@ const (
 	MaxStartTriggerBytes = 4 << 10
 	// MaxTryToolBytes limits a request body with the definition of a tool.
 	MaxTryToolBytes = 128 << 10
+	// MaxFunctionBytes limits a request body with a tool made of code.
+	MaxFunctionBytes = 1 << 20
 	// MaxSecretBytes limits a request body with the value of a secret.
 	MaxSecretBytes = 16 << 10
 	// MaxTryTriggerBytes limits a request body with the definition of a trigger.
