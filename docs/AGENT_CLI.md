@@ -59,7 +59,7 @@ A `-` argument reads standard input. JSON input is limited to 64 KiB.
 Only the `codex` and `claude` adapters add settings for the agent command. Other adapters get the environment and the `PATH` only. The adapters act when the two variables are present.
 
 - **Codex:** configures `mcp_servers.goworker` to run `goworker agent mcp` with the two variables.
-- **Claude:** adds `Bash` to `--tools`, appends `Bash(goworker agent:*)` to `--allowedTools` and removes `Bash` from `--disallowedTools`. It keeps `--permission-mode dontAsk`. On `read_only` and `edit` profiles, no other Bash command is allowed.
+- **Claude:** adds `Bash` to `--tools`, appends `Bash(goworker agent:*)` to `--allowedTools` and removes `Bash` from `--disallowedTools`. It keeps `--permission-mode dontAsk`. On `read_only` and `edit` profiles, no other Bash command is allowed. On `edit_and_run` it adds `goworker agent mcp` as the MCP server `goworker` instead, because the command sandbox of Claude Code blocks the socket of the daemon.
 
 ## Isolation
 

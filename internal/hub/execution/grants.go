@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"slices"
@@ -20,10 +21,42 @@ func (s *StepRun) grantedTools(profile workflows.Profile) string {
 			names = append(names, tool.Name)
 		}
 	}
+	var tools []string
+	for _, tool := range s.Cfg.Tools {
+		if tool.Kind == "code" && slices.Contains(profile.Tools, tool.Name) {
+			tools = append(tools, "\n- "+tool.Name+": "+strings.Join(strings.Fields(tool.Description), " "))
+		}
+	}
+	words := ""
+	if len(tools) > 0 {
+		words = "\nYou were given these tools:" + strings.Join(tools, "")
+	}
 	if len(names) == 0 {
+		return words
+	}
+	return words + "\nBesides those, you were given these connections: " + strings.Join(names, ", ") + ". Describe their tools before you use them."
+}
+
+// launchedWorkflows names the workflows that the step may launch and what each
+// one asks for, so that the agent does not have to guess.
+func (s *StepRun) launchedWorkflows() string {
+	grant, ok := s.Cfg.SubmitGrant(s.Step.Profile)
+	if !ok {
 		return ""
 	}
-	return "\nBesides those, you were given these connections: " + strings.Join(names, ", ") + ". Describe their tools before you use them."
+	launch := make([]string, 0, len(grant.Workflows))
+	for _, id := range grant.Workflows {
+		var inputs []string
+		for _, input := range s.Cfg.Workflows[id].Inputs {
+			word := input.Name + " (" + string(input.Type)
+			if input.Required {
+				word += ", required"
+			}
+			inputs = append(inputs, word+")")
+		}
+		launch = append(launch, "\n- "+id+": "+cmp.Or(strings.Join(inputs, ", "), "none"))
+	}
+	return "\nWith task.submit you can launch these workflows, with these inputs:" + strings.Join(launch, "")
 }
 
 // reachedProjects names the other projects where the step may launch tasks. Its

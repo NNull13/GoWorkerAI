@@ -172,7 +172,7 @@ func TestStatusOnlyShortcutKeepsHandoffLimitsAndStrictParsing(t *testing.T) {
 			"duplicate": {duplicate, "handoff invalid"},
 		} {
 			t.Run(fmt.Sprintf("%s/budget %d", name, budget), func(t *testing.T) {
-				c := hubtest.StartContinueHub(t, hubtest.ContinueConfig(budget, ""), hubtest.Sequence(hubtest.Reply(tt.report, "s", 1)))
+				c := hubtest.StartContinueHub(t, hubtest.ContinueConfig(budget, ""), hubtest.Sequence(hubtest.Reply(tt.report, "s", 1), hubtest.Reply(tt.report, "other", 1)))
 				task := c.SubmitTask(t, "repo")
 				failed := hubtest.WaitForStatus(t, c.Db, task.ID, tasks.Failed)
 				if !strings.HasPrefix(failed.Reason, tt.reason) {
@@ -385,16 +385,33 @@ func TestInvalidReportsNeverContinue(t *testing.T) {
 		"unknown status":                   "```json\n{\"status\":\"later\",\"summary\":\"x\"}\n```",
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := hubtest.StartContinueHub(t, hubtest.ContinueConfig(2, ""), hubtest.Sequence(hubtest.Reply(report, "s", 1)))
+			c := hubtest.StartContinueHub(t, hubtest.ContinueConfig(2, ""), hubtest.Sequence(hubtest.Reply(report, "s", 1), hubtest.Reply(report, "other", 1)))
 			task := c.SubmitTask(t, "repo")
 			failed := hubtest.WaitForStatus(t, c.Db, task.ID, tasks.Failed)
 			if !strings.HasPrefix(failed.Reason, "handoff invalid") {
 				t.Fatalf("reason = %q", failed.Reason)
 			}
-			if len(c.Agent.Steps()) != 1 || len(c.Continued(t, task.ID)) != 0 || c.Tokens(t, task.ID) != 1 {
+			// The agent is asked for its answer once more, and no more than once.
+			if len(c.Agent.Steps()) != 2 || len(c.Continued(t, task.ID)) != 0 || c.Tokens(t, task.ID) != 2 {
 				t.Fatalf("invocations = %d, continued = %d, tokens = %d", len(c.Agent.Steps()), len(c.Continued(t, task.ID)), c.Tokens(t, task.ID))
 			}
 		})
+	}
+}
+
+func TestMalformedAnswerIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	report := "The work is done.\n```json\n{\"status\":\"done\",\"summary\":\"ok}\n```"
+	c := hubtest.StartContinueHub(t, hubtest.ContinueConfig(2, ""), hubtest.Sequence(hubtest.Reply(report, "s", 1), hubtest.Reply(hubtest.DoneReport, "other", 1)))
+	task := c.SubmitTask(t, "repo")
+	hubtest.WaitForStatus(t, c.Db, task.ID, tasks.AwaitingApproval)
+	steps := c.Agent.Steps()
+	if len(steps) != 2 || c.Tokens(t, task.ID) != 2 {
+		t.Fatalf("invocations = %d, tokens = %d", len(steps), c.Tokens(t, task.ID))
+	}
+	again := steps[1]
+	if !strings.Contains(again.Prompt, "The work is done.") || !strings.Contains(again.Prompt, "handoff invalid") || again.Session != "" || again.PersistSession || len(again.Env) != 0 {
+		t.Fatalf("second step = %+v", again)
 	}
 }
 
@@ -782,7 +799,7 @@ type handoffAgent struct {
 func (a handoffAgent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
 	a.prompts <- step.Prompt
 	message := "review done"
-	if strings.Contains(step.Prompt, "Implement.") {
+	if strings.Contains(step.Prompt, "Implement.") || strings.HasPrefix(step.Prompt, "You ended this step") {
 		message = a.report
 	}
 	return fake.New(fake.Config{Message: message}).Run(ctx, step, sink)
@@ -836,10 +853,10 @@ func TestBadHandoffFailsTheTask(t *testing.T) {
 			if failed.Step != 0 || !strings.HasPrefix(failed.Reason, tt.reason) {
 				t.Fatalf("task = %+v, want reason %q", failed, tt.reason)
 			}
-			select {
-			case p := <-asked:
-				t.Fatalf("review step ran after a failed handoff: %s", p)
-			default:
+			for len(asked) > 0 {
+				if p := <-asked; !strings.HasPrefix(p, "You ended this step") {
+					t.Fatalf("review step ran after a failed handoff: %s", p)
+				}
 			}
 		})
 	}

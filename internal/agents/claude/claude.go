@@ -86,6 +86,10 @@ func checkExecutable(exe string) error {
 // Run executes one Claude turn under the step's access and network policy.
 func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Event)) (res agents.Result, err error) {
 	res.ExitCode = -1
+	step, err = withHubServer(step)
+	if err != nil {
+		return res, err
+	}
 	argv, err := a.argv(step)
 	if err == nil {
 		err = process.CheckDir(step.Workspace)
@@ -193,6 +197,10 @@ func writeMCPConfig(step agents.Step) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(filepath.Dir(step.LogPath), "mcp.json")
+	// A daemon that was killed leaves the file of its run behind.
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("claude: replace MCP config: %w", err)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", fmt.Errorf("claude: create MCP config: %w", err)
@@ -267,13 +275,45 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	return argv, nil
 }
 
+// hasHub reports whether the step can reach the tools of GoWorkerAI.
+func hasHub(s agents.Step) bool {
+	return hubEnv(s)[0] != "" && hubEnv(s)[1] != ""
+}
+
+// hubEnv returns the entries that lead to the socket and the agent token.
+func hubEnv(s agents.Step) [2]string {
+	var found [2]string
+	for i, name := range []string{"GOWORKER_SOCKET=", "GOWORKER_AGENT_TOKEN_FILE="} {
+		if at := slices.IndexFunc(s.Env, func(entry string) bool { return strings.HasPrefix(entry, name) }); at >= 0 {
+			found[i] = s.Env[at]
+		}
+	}
+	return found
+}
+
+// withHubServer offers the tools of GoWorkerAI as an MCP server to a step whose
+// commands run in the sandbox. The sandbox blocks every Unix socket, so the
+// goworker agent command does not reach the daemon there, and on Linux it cannot
+// open one socket without opening them all. Claude Code runs MCP servers itself,
+// outside the sandbox.
+func withHubServer(s agents.Step) (agents.Step, error) {
+	if s.Access != workflows.AccessEditAndRun || !hasHub(s) {
+		return s, nil
+	}
+	if len(s.PathPrepend) == 0 || !filepath.IsAbs(s.PathPrepend[0]) {
+		return s, errors.New("claude: agent command directory must be absolute")
+	}
+	env := hubEnv(s)
+	s.MCPServers = append(slices.Clone(s.MCPServers), agents.MCPServer{
+		Name: "goworker", Command: filepath.Join(s.PathPrepend[0], "goworker"), Args: []string{"agent", "mcp"}, Env: env[:],
+	})
+	return s, nil
+}
+
 // extendTools adds to the tool flags of the policy what the step brings: the
 // goworker agent command, skills and direct MCP servers.
 func extendTools(flags []string, s agents.Step) {
-	hasVar := func(name string) bool {
-		return slices.ContainsFunc(s.Env, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
-	}
-	hub := hasVar("GOWORKER_SOCKET") && hasVar("GOWORKER_AGENT_TOKEN_FILE")
+	hub := hasHub(s) && s.Access != workflows.AccessEditAndRun
 	for i := range len(flags) - 1 {
 		value := &flags[i+1]
 		switch flags[i] {

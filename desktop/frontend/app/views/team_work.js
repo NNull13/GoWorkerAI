@@ -89,7 +89,7 @@ function workHeadline(sum) {
 
 // workAverage is what a task takes and costs, of what is known.
 function workAverage(sum) {
-  if (sum.kind === "review" && sum.decided) return t("work.disagreed", { part: formatNumber(sum.disagreed), total: formatNumber(sum.decided) });
+  if (sum.kind === "review" && sum.decided) return sum.disagreed === 0 ? tn("work.agreed", { count: sum.decided }) : t("work.disagreed", { part: formatNumber(sum.disagreed), total: formatNumber(sum.decided) });
   const time = workTime(sum.durationMs);
   return sum.cost === null ? t("work.average", { time }) : t("work.average_cost", { time, cost: GoWorkerLogic.formatCost(sum.cost, formatDecimal) });
 }

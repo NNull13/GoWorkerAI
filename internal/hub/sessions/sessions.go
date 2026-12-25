@@ -239,9 +239,7 @@ func (h *Sessions) activeSessionCatalog(session AgentSession) (workflows.Catalog
 
 // Preamble is prepended to agent step prompts in the instructions section.
 func Preamble() string {
-	return "GoWorkerAI hub tools are available via `goworker agent`.\n" +
-		"Run `goworker agent help` to see your profile, granted tools, and commands.\n" +
-		"Use `goworker agent tools` and `goworker agent describe <tool>` to inspect tools.\n" +
-		"Use `goworker agent call <tool> --json <json>` to invoke a granted tool.\n" +
-		"Use `goworker agent note <text>` to record a note on this task."
+	return "GoWorkerAI gives you some tools. Use them only when the work needs them.\n" +
+		"If your session has the `goworker` MCP server, call them there. Otherwise use the command: `goworker agent describe <tool>` shows the inputs of a tool, " +
+		"`goworker agent call <tool> --json <json>` calls it, and `goworker agent help` lists the rest, such as `goworker agent note <text>`, which records a note on this task."
 }

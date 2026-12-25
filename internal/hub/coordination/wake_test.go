@@ -366,7 +366,7 @@ func TestCoordinatorWakesAtOnceOnAChildFailure(t *testing.T) {
 	want := `{"wake":1,"max_wakes":12,"children":[` +
 		`{"id":"` + failing.ID + `","workflow":"child","status":"failed","board_id":"FAIL"},` +
 		`{"id":"` + open.ID + `","workflow":"child","status":"awaiting_approval","board_id":"B","verdict":"approve"}],` +
-		`"events":[{"child":"` + open.ID + `","kind":"approval_requested","status":"awaiting_approval","workflow":"child","board_id":"B","verdict":"approve","tokens":797},` +
+		`"events":[{"child":"` + open.ID + `","kind":"approval_requested","status":"awaiting_approval","workflow":"child","board_id":"B","verdict":"approve","tokens":838},` +
 		`{"child":"` + failing.ID + `","kind":"child_failed","status":"failed","workflow":"child","board_id":"FAIL","reason":"step review: review crashed"}],` +
 		`"notes":"watching"}`
 	if digest != want {

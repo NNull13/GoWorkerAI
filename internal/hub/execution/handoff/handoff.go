@@ -31,6 +31,13 @@ func (r *Recorder) Run(ctx context.Context, step agents.Step, sink func(agents.E
 	})
 }
 
+// InvalidError says why the answer of an agent does not fit its step.
+type InvalidError struct{ problem string }
+
+func (e *InvalidError) Error() string { return "handoff invalid: " + e.problem }
+
+func invalid(problem string) error { return &InvalidError{problem: problem} }
+
 // candidateOf returns the report's handoff text: the last fenced json
 // block or, without one, the whole report if it is a JSON object. The byte
 // limit applies before anything parses the text.
@@ -39,7 +46,7 @@ func candidateOf(report string, out workflows.Output) (string, error) {
 	if !ok {
 		trimmed := strings.TrimSpace(report)
 		if !strings.HasPrefix(trimmed, "{") {
-			return "", errors.New("handoff invalid: the report has no final json block and is not a JSON object")
+			return "", invalid("the report has no final json block and is not a JSON object")
 		}
 		candidate = trimmed
 	}
@@ -97,7 +104,7 @@ func BareIncomplete(report string, out workflows.Output) (bool, error) {
 // Extract returns the validated, canonical handoff of an agent's final report.
 // The handoff is the last fenced json block of the report or, without one, the
 // whole report if it is a JSON object. An oversized or invalid handoff is an
-// error; it is never truncated or repaired.
+// error; it is never truncated or changed.
 //
 // Profiles that may continue set completion. Then exactly {"status":"incomplete"} reports unfinished work and
 // returns no handoff, and so does a handoff that is valid under the step's
@@ -115,9 +122,9 @@ func Extract(report string, out workflows.Output, completion bool) (handoff json
 	if err != nil {
 		var problems workflows.InputErrors
 		if errors.As(err, &problems) && len(problems) > 0 {
-			return nil, false, fmt.Errorf("handoff invalid: %s: %s", problems[0].Path, problems[0].Message)
+			return nil, false, invalid(problems[0].Path + ": " + problems[0].Message)
 		}
-		return nil, false, fmt.Errorf("handoff invalid: %w", err)
+		return nil, false, invalid(err.Error())
 	}
 	if completion {
 		var fields map[string]json.RawMessage
@@ -127,7 +134,7 @@ func Extract(report string, out workflows.Output, completion bool) (handoff json
 			return nil, true, nil
 		case `"done"`:
 		default:
-			return nil, false, errors.New(`handoff invalid: handoff.status: must be "done" with a complete handoff`)
+			return nil, false, invalid(`handoff.status: must be "done" with a complete handoff`)
 		}
 	}
 	return canonical, false, nil

@@ -96,6 +96,7 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 		return workflows.StepEvidence{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
 	var data workflows.StepEvidence
+	asked := false
 	for continuation := 0; ; continuation++ {
 		done, err := s.invoke(ctx, agent, call, continuation)
 		if err != nil {
@@ -106,6 +107,21 @@ func (s *StepRun) runAgent(ctx context.Context) (workflows.StepEvidence, error) 
 			break
 		}
 		answer, incomplete, err := s.readHandoff(ctx, done, profile)
+		if invalid := (*handoff.InvalidError)(nil); errors.As(err, &invalid) && !asked {
+			// Only the answer is wrong, such as a missing quote: the work stays.
+			asked = true
+			again := call
+			again.Prompt = workflows.AnswerAgain(done.report, invalid.Error(), *step.Output, s.continues())
+			again.Session, again.PersistSession, again.Skills, again.MCPServers = "", false, nil, nil
+			again.Env, again.PathPrepend = nil, nil
+			again.LogPath = statedir.FreshLog(logs, step.ID)
+			worked := done.session
+			if done, err = s.invoke(ctx, agent, again, continuation); err != nil {
+				return workflows.StepEvidence{}, err
+			}
+			done.session = worked // the one that knows the work
+			answer, incomplete, err = s.readHandoff(ctx, done, profile)
+		}
 		if err != nil {
 			return workflows.StepEvidence{}, err
 		}
@@ -198,7 +214,7 @@ func (s *StepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 		if instructions != "" {
 			instructions = "\n\n" + instructions
 		}
-		instructions = sessions.Preamble() + s.grantedTools(profile) + s.reachedProjects() + instructions
+		instructions = sessions.Preamble() + s.grantedTools(profile) + s.launchedWorkflows() + s.reachedProjects() + instructions
 	}
 	call.Prompt = s.prompt(instructions, profile.Access)
 	return call, nil

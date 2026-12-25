@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -694,5 +695,58 @@ func TestTextResetTimes(t *testing.T) {
 	}
 	if q := resultQuotaAt("I fixed the limit check.", false, "", now); q != nil {
 		t.Fatalf("plain result classified as quota: %+v", q)
+	}
+}
+
+// The command sandbox blocks the socket of the daemon, so an agent that runs
+// commands gets the tools from an MCP server.
+func TestAgentToolsReachASandboxedStep(t *testing.T) {
+	t.Parallel()
+	step := agents.Step{
+		Prompt: "x", Access: "edit_and_run", PathPrepend: []string{"/opt/bin"},
+		Env: []string{"GOWORKER_SOCKET=/tmp/socket", "GOWORKER_AGENT_TOKEN_FILE=/tmp/token"},
+	}
+	got, err := withHubServer(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []agents.MCPServer{{Name: "goworker", Command: "/opt/bin/goworker", Args: []string{"agent", "mcp"}, Env: step.Env}}
+	if !reflect.DeepEqual(got.MCPServers, want) {
+		t.Fatalf("servers = %+v", got.MCPServers)
+	}
+	argv, err := script(t, "exit 0").argv(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "mcp__goworker__*") || strings.Contains(joined, "Bash(goworker agent:*)") {
+		t.Fatalf("argv = %s", joined)
+	}
+
+	step.PathPrepend = nil
+	if _, err := withHubServer(step); err == nil {
+		t.Fatal("a step without the directory of the command was accepted")
+	}
+	step.Access = "read_only"
+	if got, err := withHubServer(step); err != nil || len(got.MCPServers) != 0 {
+		t.Fatalf("read_only: %+v, %v", got.MCPServers, err)
+	}
+}
+
+func TestMCPConfigReplacesTheOneOfAKilledRun(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "write.log")
+	step := agents.Step{LogPath: log, MCPServers: []agents.MCPServer{{Name: "old", Command: "/bin/echo"}}}
+	if _, err := writeMCPConfig(step); err != nil {
+		t.Fatal(err)
+	}
+	step.MCPServers[0].Name = "new"
+	path, err := writeMCPConfig(step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), `"new"`) || strings.Contains(string(data), `"old"`) {
+		t.Fatalf("config = %s, %v", data, err)
 	}
 }
