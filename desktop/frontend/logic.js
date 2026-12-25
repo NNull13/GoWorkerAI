@@ -2103,6 +2103,31 @@
     reviewer: { name: "Reviewer", max: 2, description: "Reads the change and reports problems." },
   };
 
+  // isGrantOf says whether a grant of a profile gives a tool, all of it or a part.
+  function isGrantOf(grant, name) {
+    return grant === name || grant.startsWith(`${name}.`);
+  }
+
+  // withTool returns the configuration with a tool added or changed. Without a definition it takes the
+  // tool out, and out of the profiles that had it.
+  function withTool(config, name, definition) {
+    const next = deepClone(config);
+    const others = next.tools ?? [];
+    if (definition) {
+      next.tools = others.some((tool) => tool.name === name) ? others.map((tool) => (tool.name === name ? definition : tool)) : [...others, definition];
+    } else {
+      next.tools = others.filter((tool) => tool.name !== name);
+      if (!next.tools.length) delete next.tools;
+    }
+    for (const profile of Object.values(next.profiles ?? {})) {
+      if (!profile.tools) continue;
+      profile.tools = profile.tools.filter((grant) => !isGrantOf(grant, name) || (definition
+        && (grant === name || grant === `${name}.*` || definition.expose?.includes(grant.slice(name.length + 1)))));
+      if (!profile.tools.length) delete profile.tools;
+    }
+    return next;
+  }
+
   const STANDARD_ROLES = Object.keys(STARTER_ROLES);
 
   // standardRole returns the key of a usual role by its name in the configuration, or "".
@@ -3828,6 +3853,8 @@
     workflowTemplate,
     inputKindFromSchema,
     applyWorkflowEdit,
+    isGrantOf,
+    withTool,
     STANDARD_ROLES,
     standardRole,
     roleName,

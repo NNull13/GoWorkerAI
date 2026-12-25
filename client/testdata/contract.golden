@@ -43,10 +43,12 @@ const MaxPublishConfigBytes = 2 << 20
 const MaxReportBytes = MaxResponseBytes / 2
 const MaxReportExcerptBytes = 2 << 10
 const MaxResponseBytes = 8 << 20
+const MaxSecretBytes = 16 << 10
 const MaxStartTriggerBytes = 4 << 10
 const MaxSubmitTaskBytes = 128 << 10
 const MaxTriggerPasswordBytes = 4 << 10
 const MaxTryDecisionBytes = 128 << 10
+const MaxTryToolBytes = 128 << 10
 const MaxTryTriggerBytes = 512 << 10
 const OperatorTokenFileEnv = "GOWORKER_OPERATOR_TOKEN_FILE"
 const PauseBudget = "budget"
@@ -376,6 +378,10 @@ type ResumeResult.Resumed bool json:"resumed"
 type Revision struct
 type Revision.Data []byte json:"data"
 type Revision.ID string json:"id"
+type SecretList struct
+type SecretList.Names []string json:"names"
+type SecretRequest struct
+type SecretRequest.Value string json:"value"
 type StartTriggerRequest struct
 type StartTriggerRequest.Item string json:"item,omitempty"
 type StorageStats struct
@@ -525,6 +531,13 @@ type Token.Scope string json:"scope"
 type Token.State string json:"state"
 type TokenList struct
 type TokenList.Tokens []Token json:"tokens"
+type ToolInfo struct
+type ToolInfo.Description string json:"description,omitempty"
+type ToolInfo.Name string json:"name"
+type ToolInfo.ReadOnly bool json:"read_only,omitempty"
+type ToolTrial struct
+type ToolTrial.Command string json:"command,omitempty"
+type ToolTrial.Tools []ToolInfo json:"tools"
 type TransportError struct
 type TransportError.Err error json:""
 type Trigger struct
@@ -562,6 +575,9 @@ type TriggerTrialItem.Title string json:"title,omitempty"
 type TryDecisionRequest struct
 type TryDecisionRequest.Decision json.RawMessage json:"decision"
 type TryDecisionRequest.Values map[string]json.RawMessage json:"values,omitempty"
+type TryToolRequest struct
+type TryToolRequest.Secrets map[string]string json:"secrets,omitempty"
+type TryToolRequest.Tool json.RawMessage json:"tool"
 type TryTriggerRequest struct
 type TryTriggerRequest.ID string json:"id,omitempty"
 type TryTriggerRequest.Password string json:"password,omitempty"

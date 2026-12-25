@@ -270,9 +270,34 @@ profiles:
 
 Names contain lowercase letters, digits, `_`, `.` or `-`, up to 64 characters, and are unique. Hub names are `task.submit`, `task.status`, and `task.note`. `task.status` and `task.note` run when granted. `task.submit` is refused, even when granted, unless its definition lists `workflows` (see [Launching tasks from an agent](#launching-tasks-from-an-agent)).
 
-Scripts require an absolute executable, an object input schema, and an explicit `effect`. The timeout defaults to 30 seconds, is at least 1 second, and cannot exceed 10 minutes. Schemas support `type` (object, string, number, integer, boolean, array), `properties`, `required`, `additionalProperties: false`, `enum`, `items`, and `maxLength`. Other keywords are rejected. Environment values must be `env:VAR` references. Publishing refuses `GOWORKER_STATE_DIR` and `GOWORKER_OPERATOR_TOKEN_FILE` both as a name and as a source. A revision published before that rule stays loadable, and the tool runs without those entries.
+Scripts require an absolute executable, an object input schema, and an explicit `effect`. The timeout defaults to 30 seconds, is at least 1 second, and cannot exceed 10 minutes. Schemas support `type` (object, string, number, integer, boolean, array), `properties`, `required`, `additionalProperties: false`, `enum`, `items`, and `maxLength`. Other keywords are rejected. Environment values must be `env:VAR` references, or `secret:NAME` for a [secret](#secrets-of-tools) that the daemon keeps. Publishing refuses `GOWORKER_STATE_DIR` and `GOWORKER_OPERATOR_TOKEN_FILE` both as a name and as a source. A revision published before that rule stays loadable, and the tool runs without those entries.
 
-MCP servers require an absolute command, protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. A brokered server must reply with newline-delimited JSON-RPC messages of at most 4 MiB each. A longer message fails the call and stops the server, and the next call starts it again.
+MCP servers require an absolute `command` or a `url`, a protocol version, `brokered` or `direct` mode, nonempty `expose`, and an explicit `effect`. A brokered server must reply with newline-delimited JSON-RPC messages of at most 4 MiB each. A longer message fails the call and stops the server, and the next call starts it again.
+
+A server with a `url` is remote and speaks streamable HTTP. The address must use `https`, or `http` on this computer, and the server must be `brokered`. `credential`, a `secret:NAME` or `env:VAR` reference, is sent as a bearer token. Redirects are not followed. Servers that only accept a sign-in with the browser (OAuth) are not supported.
+
+`effect: false` lets the agents call the tool without asking anyone. A tool with `effect: true` is refused.
+
+A tool of kind `mail` sends plain text mails:
+
+```yaml
+tools:
+  - name: mail
+    kind: mail
+    address: team@example.com
+    server: smtp.example.com:465
+    credential: secret:mail
+    recipients: [me@example.com, "@example.org"]
+    effect: false
+```
+
+The agent gives `to`, `subject` and `body`. A mail to anyone outside `recipients`, which lists 1 to 50 addresses or `@domain` for all of one, is refused, and a step sends at most 10. The connection is encrypted from the start at port 465, and with STARTTLS at any other. The daemon sends it, so the profile needs no `network`.
+
+#### Secrets of tools
+
+`goworker secrets set NAME` asks for a value and keeps it in the state directory, and `goworker secrets list` names the ones that have a value. The configuration only has the reference. Set it before you publish or right after. A publication deletes the secrets that no tool names. See [Security](SECURITY.md#secrets-of-tools).
+
+In the window, **Team** → **Connections** does all of this, and lists the tools of a server so that you choose which ones to expose.
 
 Grants name a definition, an exposed MCP tool, or all exposed tools with `.*`. Unknown grants are rejected.
 

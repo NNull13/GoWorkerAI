@@ -158,6 +158,7 @@ function refreshTeamActivity() {
 }
 
 function renderTeam() {
+  renderConnections();
   const grid = $("team-grid");
   const addCard = $("team-add-card");
   const empty = $("team-empty");
@@ -443,6 +444,7 @@ function renderChipBar(containerId, inputId, items, isMcp) {
 
 function refreshDrawerChips() {
   const available = availableConfigItems();
+  renderMemberConnections();
   renderChipBar("member-tools-chips", "member-tools", available.tools, false);
   renderChipBar("member-mcp-chips", "member-mcp", available.mcp, true);
   renderChipBar("member-skills-chips", "member-skills", available.skills, false);
@@ -771,6 +773,7 @@ function refreshTeamLanguage() {
 function initTeamView() {
   $("team-add-card").addEventListener("click", () => openTeamDrawer(null, $("team-add-card")));
   initMemberRole();
+  initConnections();
   guardDrawer($("team-drawer"), isMemberChanged, [$("team-drawer-close"), $("team-drawer-cancel")]);
   $("team-drawer-form").addEventListener("submit", submitTeamDrawer);
   $("team-drawer-reload").addEventListener("click", reloadConflictedConfig);

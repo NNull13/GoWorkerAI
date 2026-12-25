@@ -49,6 +49,7 @@ When something goes wrong
   storage          Show the disk use, or delete old run data
 
 Automation and other programs
+  secrets          List or set the keys that the tools of agents use
   triggers         List, try, start, pause, resume or fire automatic triggers
   token            Create, list or revoke tokens for other programs
   mcp              Offer goworker to another program over MCP

@@ -23,6 +23,7 @@
     <script defer src="./app/views/board.js"></script>
     <script defer src="./app/views/submit.js"></script>
     <script defer src="./app/views/member_role.js"></script>
+    <script defer src="./app/views/connections.js"></script>
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/decisions.js"></script>
     <script defer src="./app/views/decision_editor.js"></script>
@@ -332,6 +333,54 @@
             </button>
           </div>
 
+          <section id="connections-section" class="triggers-section" aria-labelledby="connections-heading" hidden>
+            <div class="queue-heading">
+              <div>
+                <h2 id="connections-heading" data-i18n="connections.heading">Connections</h2>
+                <p class="team-subtitle" data-i18n="connections.subtitle">What your team can use outside the project: send mail, or the tools of another service.</p>
+              </div>
+              <button type="button" id="connections-add" class="action-button" data-i18n="connections.add">+ Connection</button>
+            </div>
+            <p id="connections-empty" class="empty queue-empty" data-i18n="connections.empty">No connections yet. Add one, and choose who can use it.</p>
+            <ul id="connections-list" class="triggers-list"></ul>
+          </section>
+
+          <dialog id="connection-dialog" class="form-dialog" aria-labelledby="connection-title">
+            <div class="dialog-heading"><h2 id="connection-title"></h2><button type="button" id="connection-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+            <form id="connection-form" novalidate>
+              <div id="connection-kinds" class="choice-grid" role="group" data-i18n-aria-label="connections.kind">
+                <button type="button" data-kind="mail" data-i18n="connections.kind.mail">Send mail</button>
+                <button type="button" data-kind="github" data-i18n="connections.kind.github">GitHub</button>
+                <button type="button" data-kind="linear" data-i18n="connections.kind.linear">Linear</button>
+                <button type="button" data-kind="notion" data-i18n="connections.kind.notion">Notion</button>
+                <button type="button" data-kind="browser" data-i18n="connections.kind.browser">Web browser</button>
+                <button type="button" data-kind="docs" data-i18n="connections.kind.docs">Library docs</button>
+                <button type="button" data-kind="url" data-i18n="connections.kind.url">MCP by address</button>
+                <button type="button" data-kind="command" data-i18n="connections.kind.command">MCP by command</button>
+              </div>
+              <p id="connection-note" class="cockpit-note" aria-live="polite"></p>
+              <label class="form-field"><span data-i18n="connections.field.name">Name</span><input id="connection-name" type="text" maxlength="64" autocomplete="off" spellcheck="false"></label>
+              <label class="form-field"><span data-i18n="connections.field.address">Send from</span><input id="connection-address" type="email" autocomplete="off" spellcheck="false"></label>
+              <label class="form-field"><span data-i18n="connections.field.url">Address of the server</span><input id="connection-url" type="url" autocomplete="off" spellcheck="false"></label>
+              <label class="form-field"><span data-i18n="connections.field.command">Command</span><input id="connection-command" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="form-field"><span data-i18n="connections.field.variable">Variable that gets the key</span><input id="connection-variable" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+              <label class="form-field"><span id="connection-key-label"></span><input id="connection-key" type="password" autocomplete="off"><small class="field-hint" data-i18n="connections.key_hint">The daemon keeps it apart from the configuration. Nobody can read it here again.</small></label>
+              <label class="form-field"><span data-i18n="connections.field.recipients">Who it may write to</span><input id="connection-recipients" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.recipients_hint">Addresses, or @company.com for everyone there. A mail to anyone else is refused.</small></label>
+              <label class="form-field"><span data-i18n="connections.field.server">Mail server</span><input id="connection-server" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="connections.server_hint">Empty for Gmail, iCloud, Yahoo and Fastmail.</small></label>
+              <div id="connection-found" hidden>
+                <div class="connection-found-head"><strong id="connection-found-title" role="status"></strong><button type="button" id="connection-all" data-i18n="connections.all">All or none</button></div>
+                <div id="connection-tools" class="connection-tools"></div>
+              </div>
+              <p id="connection-error" class="field-error" role="alert"></p>
+              <div class="submit-actions">
+                <button type="submit" id="connection-save" class="action-button action-primary" data-i18n="connections.save">Save</button>
+                <button type="button" id="connection-try" class="action-button" data-i18n="connections.try">Test it</button>
+                <button type="button" id="connection-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+                <button type="button" id="connection-remove" class="action-button action-danger" data-i18n="connections.remove" hidden>Remove</button>
+              </div>
+            </form>
+          </dialog>
+
           <dialog id="team-drawer" class="team-drawer member-dialog" aria-labelledby="team-drawer-title">
             <div class="drawer-header">
               <div>
@@ -466,6 +515,15 @@
                     <input id="member-network" type="checkbox" class="toggle-input">
                   </label>
                   <p id="error-member-network" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
+                <fieldset class="drawer-fieldset">
+                  <legend data-i18n="connections.heading">Connections</legend>
+                  <small class="fieldset-hint" data-i18n="connections.member_hint">What this member can use outside the project. Press one to give it or take it.</small>
+                  <div class="connection-chips">
+                    <span id="member-connections" class="connection-chips"></span>
+                    <button type="button" id="member-connect" class="connection-chip is-add" data-i18n="connections.add">+ Connection</button>
+                  </div>
                 </fieldset>
 
                 <div class="form-field">

@@ -103,14 +103,14 @@ func TestAgentToolsFilterAndDescribe(t *testing.T) {
 	if err != nil || len(directQuery) != 0 {
 		t.Fatalf("direct query = %+v, %v", directQuery, err)
 	}
-	desc, err := h.AgentDescribeTool(sess, "allowed")
+	desc, err := h.AgentDescribeTool(t.Context(), sess, "allowed")
 	if err != nil || desc.InputSchema["type"] != "object" {
 		t.Fatalf("describe = %+v, %v", desc, err)
 	}
-	if _, err := h.AgentDescribeTool(sess, "secret"); !errors.Is(err, tools.ErrNotGranted) {
+	if _, err := h.AgentDescribeTool(t.Context(), sess, "secret"); !errors.Is(err, tools.ErrNotGranted) {
 		t.Fatalf("secret describe err = %v", err)
 	}
-	if _, err := h.AgentDescribeTool(sess, "direct.read"); !errors.Is(err, tools.ErrNotGranted) {
+	if _, err := h.AgentDescribeTool(t.Context(), sess, "direct.read"); !errors.Is(err, tools.ErrNotGranted) {
 		t.Fatalf("direct describe err = %v", err)
 	}
 	help, err := h.AgentHelp(sess)

@@ -3,6 +3,7 @@ package agentmcp
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -130,10 +131,11 @@ func handleAgentMCP(ctx context.Context, ac *Client, req mcpRequest) mcpResponse
 			schema := item.InputSchema
 			if schema == nil {
 				var desc struct {
+					Description string         `json:"description,omitempty"`
 					InputSchema map[string]any `json:"input_schema,omitempty"`
 				}
 				if err := ac.do(ctx, http.MethodGet, "/agent/v1/tools/"+url.PathEscape(item.Name), nil, &desc); err == nil {
-					schema = desc.InputSchema
+					schema, item.Description = desc.InputSchema, cmp.Or(item.Description, desc.Description)
 				}
 			}
 			if schema == nil {

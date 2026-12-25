@@ -22,6 +22,7 @@ const (
 	tokens     = "tokens"
 	mail       = "mail"
 	webhooks   = "webhooks"
+	secrets    = "secrets"
 	buildCache = "build-cache"
 )
 
@@ -62,6 +63,9 @@ func (d Dir) Tokens() string { return filepath.Join(d.Root, tokens) }
 
 // MailPasswords holds the password of each mailbox.
 func (d Dir) MailPasswords() string { return filepath.Join(d.Root, mail) }
+
+// Secrets holds what the tools of the agents sign in with.
+func (d Dir) Secrets() string { return filepath.Join(d.Root, secrets) }
 
 // WebhookKeys holds the key of each webhook trigger.
 func (d Dir) WebhookKeys() string { return filepath.Join(d.Root, webhooks) }

@@ -34,7 +34,7 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 	case len(args) == 2 && args[0] == "resume":
 		return answer(ctx)(c.ResumeTrigger(ctx, args[1]))
 	case len(args) == 2 && args[0] == "password":
-		password, err := readPassword()
+		password, err := readPassword("Password of the mailbox")
 		if err != nil {
 			return usage(err.Error())
 		}

@@ -55,6 +55,7 @@ type serveDeps struct {
 	// GitHubAPI and OpenMail read what the github and mail triggers watch.
 	GitHubAPI triggers.GitHubAPI
 	OpenMail  triggers.MailOpener
+	ProbeTool hub.ToolProbe
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
 	Specs manifest.Adapters
@@ -111,7 +112,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	}
 	app = hub.New(hub.Deps{
 		ProviderProbes: deps.ProviderProbes, ProbeContext: probeContext, BrokerFactory: newBroker, NewBroker: deps.NewBroker, StateDir: dir, Store: db, Workspace: deps.Workspace, NewAgent: deps.NewAgent, Specs: deps.Specs,
-		GitHubAPI: deps.GitHubAPI, OpenMail: deps.OpenMail,
+		GitHubAPI: deps.GitHubAPI, OpenMail: deps.OpenMail, ProbeTool: deps.ProbeTool,
 		Uncertain: leftErr != nil,
 	})
 	webhooks := webhook.NewServer(app, filepath.Join(dir, "webhooks"))

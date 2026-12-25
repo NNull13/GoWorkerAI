@@ -278,14 +278,14 @@ func TestResolveEnvWithholdsReservedNames(t *testing.T) {
 		"FILE":      "env:" + OperatorTokenFileKey,
 
 		OperatorTokenFileKey: "env:GOWORKER_TEST_SOURCE",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(env, ",") != "A=value,B=value" || strings.Join(withheld, ",") != "FILE,"+OperatorTokenFileKey+","+StateDirKey+",TOKEN" {
 		t.Fatalf("env = %q, withheld = %q", env, withheld)
 	}
-	if env, withheld, err := ResolveEnv(nil); err != nil || env != nil || withheld != nil {
+	if env, withheld, err := ResolveEnv(nil, nil); err != nil || env != nil || withheld != nil {
 		t.Fatalf("empty mapping: %q %q %v", env, withheld, err)
 	}
 
@@ -294,7 +294,7 @@ func TestResolveEnvWithholdsReservedNames(t *testing.T) {
 	if err := os.Unsetenv(missing); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ResolveEnv(map[string]string{"X": "env:" + missing}); err == nil || !strings.Contains(err.Error(), missing) {
+	if _, _, err := ResolveEnv(map[string]string{"X": "env:" + missing}, nil); err == nil || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("missing source: %v", err)
 	}
 }

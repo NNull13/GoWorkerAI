@@ -58,6 +58,9 @@ var parityRoutes = map[string][]string{
 	"POST /triggers/{id}/pause":          {"PauseTrigger"},
 	"POST /triggers/{id}/resume":         {"ResumeTrigger"},
 	"GET /whoami":                        {"WhoAmI"},
+	"POST /tools/try":                    {"TryTool"},
+	"GET /secrets":                       {"Secrets"},
+	"POST /secrets/{name}":               {"SetSecret"},
 	"GET /tokens":                        {"ListTokens"},
 	"POST /tokens":                       {"CreateToken"},
 	"POST /tokens/{name}/revoke":         {"RevokeToken"},
@@ -76,6 +79,7 @@ var paritySurfaces = map[string]string{
 var parityGaps = map[string]map[string]string{
 	"cli": {
 		"GET /providers":      "goworker doctor probes the provider CLIs itself, without a daemon.",
+		"POST /tools/try":     "Not offered yet: goworker config validate checks a definition, and the window connects it.",
 		"POST /decisions/try": "goworker config try reads a decision from a file, without a daemon.",
 	},
 	"mcp": {
@@ -105,11 +109,15 @@ var parityGaps = map[string]map[string]string{
 		"POST /triggers/{id}/pause":          "The API requires a person.",
 		"POST /triggers/{id}/resume":         "The API requires a person.",
 		"GET /whoami":                        "Not offered yet: a coordinator cannot see its own scope.",
+		"POST /tools/try":                    humanOnly,
+		"GET /secrets":                       "Secrets are managed by a person.",
+		"POST /secrets/{name}":               humanOnly,
 		"GET /tokens":                        "Tokens are managed by a person.",
 		"POST /tokens":                       humanOnly,
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
+		"GET /secrets":               "The configuration that the window shows names the key of each connection.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",

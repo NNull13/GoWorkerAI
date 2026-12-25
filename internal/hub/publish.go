@@ -77,6 +77,7 @@ func (h *Hub) Publish(ctx context.Context, data []byte, expect string, confirm b
 	}
 	if err == nil {
 		h.pruneMailPasswords(next)
+		h.pruneSecrets(next)
 		h.pruneWebhookKeys(next)
 		h.notify.signal()
 	}

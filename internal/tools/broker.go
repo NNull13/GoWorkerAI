@@ -63,6 +63,19 @@ type Runner interface {
 	Close(string)
 }
 
+// Info is what a tool says of itself.
+type Info struct {
+	Name, Description string
+	InputSchema       map[string]any
+	// ReadOnly is a hint of the tool: it says that it changes nothing.
+	ReadOnly bool
+}
+
+// Describer is a Runner whose tools describe themselves.
+type Describer interface {
+	Describe(context.Context, string, workflows.Tool) ([]Info, error)
+}
+
 // Broker enforces policy before invoking registered runners.
 type Broker struct {
 	catalog []workflows.Tool
@@ -155,6 +168,16 @@ func (b *Broker) Call(ctx context.Context, req Request) (result Result, err erro
 	}
 	status = "ok"
 	return result, nil
+}
+
+// Describe returns what a server says of its tools, or nothing for a definition
+// that has its description in the catalog.
+func (b *Broker) Describe(ctx context.Context, taskID string, def workflows.Tool) ([]Info, error) {
+	describer, ok := b.runners[def.Kind].(Describer)
+	if !ok || def.Mode == "direct" {
+		return nil, nil
+	}
+	return describer.Describe(ctx, taskID, def)
 }
 
 // Close releases resources for an ended task.

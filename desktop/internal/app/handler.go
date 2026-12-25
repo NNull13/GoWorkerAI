@@ -156,6 +156,8 @@ type backend interface {
 	Webhooks(ctx context.Context) (client.Webhooks, error)
 	CreateWebhookKey(ctx context.Context, id string) (client.WebhookKey, error)
 	TryTrigger(ctx context.Context, req client.TryTriggerRequest) (client.TriggerTrial, error)
+	TryTool(ctx context.Context, req client.TryToolRequest) (client.ToolTrial, error)
+	SetSecret(ctx context.Context, name, value string) error
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
 	TaskWork(context.Context, string) (workView, error)
@@ -172,6 +174,7 @@ func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bo
 	handleApprovals(mux, data)
 	handleReports(mux, data)
 	handleTriggers(mux, data)
+	handleTools(mux, data)
 	handleTaskActions(mux, data)
 	handleHub(mux, data)
 	mux.Handle("/", assets)
@@ -344,6 +347,26 @@ func handleReports(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("GET /team", func(w http.ResponseWriter, r *http.Request) {
 		view, err := data.Team(r.Context())
 		writeResult(w, view, err)
+	})
+}
+
+// handleTools registers the routes that connect what the team uses outside the project.
+func handleTools(mux *http.ServeMux, data backend) {
+	mux.HandleFunc("POST /tools/try", func(w http.ResponseWriter, r *http.Request) {
+		var req client.TryToolRequest
+		if !decodeJSON(w, r, &req, client.MaxTryToolBytes) {
+			return
+		}
+		trial, err := data.TryTool(r.Context(), req)
+		writeResult(w, trial, err)
+	})
+	mux.HandleFunc("POST /secrets/{name}", func(w http.ResponseWriter, r *http.Request) {
+		var req client.SecretRequest
+		if !decodeJSON(w, r, &req, client.MaxSecretBytes) {
+			return
+		}
+		err := data.SetSecret(r.Context(), r.PathValue("name"), req.Value)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
 }
 

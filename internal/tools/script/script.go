@@ -14,11 +14,14 @@ import (
 )
 
 // Runner runs scripts using process supervision.
-type Runner struct{}
+type Runner struct {
+	// Secrets returns the value of a secret that the hub keeps.
+	Secrets process.Secrets
+}
 
 // Run resolves secrets only at process start and captures bounded stdout.
-func (Runner) Run(ctx context.Context, _ string, def workflows.Tool, _ string, input json.RawMessage) ([]byte, bool, error) {
-	env, withheld, err := process.ResolveEnv(def.Env)
+func (r Runner) Run(ctx context.Context, _ string, def workflows.Tool, _ string, input json.RawMessage) ([]byte, bool, error) {
+	env, withheld, err := process.ResolveEnv(def.Env, r.Secrets)
 	if err != nil {
 		return nil, false, err
 	}

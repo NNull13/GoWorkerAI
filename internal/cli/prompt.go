@@ -30,9 +30,9 @@ func stdinIsTerminal() bool {
 
 // readPassword reads one line of stdin. On a terminal it asks for it and hides
 // what the person types.
-func readPassword() (string, error) {
+func readPassword(label string) (string, error) {
 	if promptIsTTY() {
-		fmt.Fprint(promptOut, "Password of the mailbox: ")
+		fmt.Fprint(promptOut, label+": ")
 		if err := terminalEcho("-echo"); err != nil {
 			return "", fmt.Errorf("hide the password: %w", err)
 		}
@@ -41,12 +41,12 @@ func readPassword() (string, error) {
 			fmt.Fprintln(promptOut)
 		}()
 	}
-	line, err := bufio.NewReader(io.LimitReader(promptIn, 1<<10)).ReadString('\n')
+	line, err := bufio.NewReader(io.LimitReader(promptIn, 16<<10)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
 	if line = strings.TrimSpace(line); line == "" {
-		return "", errors.New("write the password on stdin")
+		return "", errors.New("write it on stdin")
 	}
 	return line, nil
 }

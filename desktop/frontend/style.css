@@ -1727,6 +1727,23 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 
 /* The form of a member opens in the middle, like the choice of a template. */
 .member-dialog { width: min(720px, calc(100% - 2rem)); height: auto; max-height: calc(100dvh - 4rem); margin: auto; border: 1px solid var(--line); border-radius: var(--r-l, 12px); box-shadow: 0 22px 56px rgba(0, 0, 0, .68); overflow: hidden; }
+.connection-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+span.connection-chips { display: contents; }
+.connection-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: transparent; color: var(--text); font: inherit; font-size: var(--t-s); cursor: pointer; }
+.connection-chip:hover { background: var(--hover); }
+.connection-chip .icon { width: 14px; height: 14px; }
+.connection-chip[aria-pressed="true"] { border-color: var(--green); background: var(--green-bg); color: var(--green); }
+.connection-chip.is-add { border-style: dashed; color: var(--muted); }
+#connection-form > * + * { margin-top: 14px; }
+.connection-found-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-3); margin-bottom: var(--s-2); }
+.connection-found-head button { flex: none; padding: 2px 6px; border: 0; background: none; color: var(--green); font: inherit; font-size: var(--t-s); cursor: pointer; }
+.connection-tools { display: grid; max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-m); }
+.connection-tools:empty { display: none; }
+.connection-tool { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-3); align-items: start; padding: var(--s-2) var(--s-3); cursor: pointer; }
+.connection-tool + .connection-tool { border-top: 1px solid var(--line); }
+.connection-tool-words { display: grid; gap: 2px; font-size: var(--t-s); overflow-wrap: anywhere; }
+.connection-tool-words small { color: var(--muted); }
+.connection-tool-words .connection-changes { margin-left: var(--s-2); color: var(--amber); }
 .role-workflow { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-s); cursor: pointer; }
 #member-role-note { margin: 0; }
 #member-roles + .form-field { margin-top: var(--s-2); }

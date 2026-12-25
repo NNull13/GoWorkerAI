@@ -196,10 +196,25 @@ func (s *stepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 		if instructions != "" {
 			instructions = "\n\n" + instructions
 		}
-		instructions = agentPreamble() + instructions
+		instructions = agentPreamble() + s.grantedTools(profile) + instructions
 	}
 	call.Prompt = s.prompt(instructions, profile.Access)
 	return call, nil
+}
+
+// grantedTools names the connections of the profile, so that an agent knows of
+// them without asking.
+func (s *stepRun) grantedTools(profile workflows.Profile) string {
+	var names []string
+	for _, tool := range s.cfg.Tools {
+		if (tool.Kind == "mail" || tool.Kind == "mcp" && tool.Mode != "direct") && workflows.GrantsServer(profile.Tools, tool.Name, tool.Expose) {
+			names = append(names, tool.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "\nBesides those, you were given these connections: " + strings.Join(names, ", ") + ". Describe their tools before you use them."
 }
 
 // mcpServers returns the direct MCP servers that the profile was granted.
@@ -209,7 +224,7 @@ func (s *stepRun) mcpServers(profile workflows.Profile) ([]agents.MCPServer, err
 		if tool.Kind != "mcp" || tool.Mode != "direct" || !workflows.GrantsServer(profile.Tools, tool.Name, tool.Expose) {
 			continue
 		}
-		env, withheld, err := process.ResolveEnv(tool.Env)
+		env, withheld, err := process.ResolveEnv(tool.Env, s.hub.Secret)
 		if err != nil {
 			return nil, fmt.Errorf("direct MCP server %s: %w", tool.Name, err)
 		}

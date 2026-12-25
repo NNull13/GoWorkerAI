@@ -74,6 +74,14 @@ What is not isolated:
 - **Programs that you configured.** Git filters from your own or the project's configuration, such as Git LFS, run on the workspace files with your permissions, as the project check does. If such a command names a script by a path relative to the checkout, it runs the version in the workspace, which an agent may have changed.
 - **Workspaces from earlier versions.** A task that started before an upgrade from linked worktrees finishes in its worktree, which shares your repository until the task ends.
 
+## Secrets of tools
+
+A [tool](CONFIGURATION.md#tools) can sign in with a key that the configuration names as `secret:NAME`.
+
+- The daemon keeps it in `STATE_DIR/secrets`, in a file with mode 0600 that is not encrypted. It is not in the configuration, the database, the logs, or any answer of the API, which only lists names. It is deleted when no tool names it.
+- For a brokered server and for mail, the daemon uses the key and the agent never gets it. A `direct` server gets its environment from the agent CLI. What can read files as you can read it; see [Residual risk](#residual-risk).
+- A tool with `effect: false` acts without asking you. What an agent reads, such as an issue or a web page, can try to make it misuse a tool. Expose only the tools that the team needs, use keys with few permissions, and keep the recipients of a mail tool short.
+
 ## Mail passwords
 
 A [mail trigger](CONFIGURATION.md#triggers) signs in with an app password that you give once.

@@ -136,7 +136,7 @@ func TestCallRejectsOversizedResponse(t *testing.T) {
 	outR, outW := io.Pipe()
 	defer func() { _ = outW.Close() }()
 	go func() { _, _ = outW.Write([]byte(strings.Repeat("x", maxResponseLine+64<<10))) }()
-	s := &server{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
+	s := &stdio{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	var result json.RawMessage
@@ -171,7 +171,7 @@ func TestCallSkipsOtherMessages(t *testing.T) {
 				_, _ = bufio.NewReader(inR).ReadString('\n')
 				_, _ = outW.Write([]byte(strings.Join(tt.lines, "\n") + "\n"))
 			}()
-			s := &server{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
+			s := &stdio{cancel: func() {}, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var result struct{ OK bool }

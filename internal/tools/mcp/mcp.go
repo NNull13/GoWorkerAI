@@ -1,39 +1,49 @@
-// Package mcp runs brokered MCP servers over newline-delimited JSON-RPC.
+// Package mcp runs brokered MCP servers: programs of this computer over standard
+// input and output, and remote ones over HTTP.
 package mcp
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
+// callTimeout bounds a call that brings no deadline.
+const callTimeout = 30 * time.Second
+
 // Runner maintains a server per task and catalog entry.
 type Runner struct {
+	// Secrets returns the value of a secret that the hub keeps.
+	Secrets process.Secrets
+
 	mu      sync.Mutex
 	servers map[string]*server
 }
 
+// connection is how messages reach a server.
+type connection interface {
+	call(ctx context.Context, method string, params, result any) error
+	notify(ctx context.Context, method string) error
+	// stop ends the connection, and wait returns once nothing of it is left.
+	stop()
+	wait()
+}
+
 type server struct {
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	in     *io.PipeWriter
-	out    *bufio.Reader
-	reader *io.PipeReader
-	done   chan struct{}
-	id     int
+	connection
+	mu    sync.Mutex
+	tools []tools.Info
 	// stopped is set when a failed call drops the server, so a call that waited
 	// for s.mu starts a fresh one. Close leaves it unset: the task has ended.
 	stopped atomic.Bool
@@ -41,9 +51,32 @@ type server struct {
 
 // Run starts the server lazily and calls one exposed tool.
 func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool string, input json.RawMessage) ([]byte, bool, error) {
+	if !slices.Contains(def.Expose, tool) {
+		return nil, false, errors.New("tool is not exposed")
+	}
+	var result json.RawMessage
+	err := r.use(ctx, task, def, func(ctx context.Context, s *server) error {
+		return s.call(ctx, "tools/call", map[string]any{"name": tool, "arguments": input}, &result)
+	})
+	return result, false, err
+}
+
+// Describe returns what the server says of its exposed tools.
+func (r *Runner) Describe(ctx context.Context, task string, def workflows.Tool) ([]tools.Info, error) {
+	var infos []tools.Info
+	err := r.use(ctx, task, def, func(_ context.Context, s *server) error {
+		infos = slices.DeleteFunc(slices.Clone(s.tools), func(info tools.Info) bool { return !slices.Contains(def.Expose, info.Name) })
+		return nil
+	})
+	return infos, err
+}
+
+// use runs do with the server of a task, which it starts the first time. A
+// server that fails is dropped, and the next call starts it again.
+func (r *Runner) use(ctx context.Context, task string, def workflows.Tool, do func(context.Context, *server) error) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 	}
 	r.mu.Lock()
@@ -53,162 +86,111 @@ func (r *Runner) Run(ctx context.Context, task string, def workflows.Tool, tool 
 	key := task + "\x00" + def.Name
 	s := r.servers[key]
 	if s == nil {
-		env, withheld, err := process.ResolveEnv(def.Env)
+		conn, err := connect(def, r.Secrets)
 		if err != nil {
 			r.mu.Unlock()
-			return nil, false, err
+			return err
 		}
-		if len(withheld) > 0 {
-			log.Printf("MCP server %s: withheld reserved environment %s", def.Name, strings.Join(withheld, ", "))
-		}
-		inR, inW := io.Pipe()
-		outR, outW := io.Pipe()
-		procCtx, cancel := context.WithCancel(context.Background())
-		s = &server{cancel: cancel, in: inW, reader: outR, out: bufio.NewReader(outR), done: make(chan struct{})}
+		s = &server{connection: conn}
 		r.servers[key] = s
-		go func() {
-			defer close(s.done)
-			defer func() {
-				_ = inR.Close()
-				_ = outW.Close()
-			}()
-			_, _ = process.Run(procCtx, process.Spec{Argv: append([]string{def.Command}, def.Args...), Env: env, StdinReader: inR, Stdout: outW})
-		}()
 		s.mu.Lock()
 		r.mu.Unlock()
-		err = s.start(ctx, def)
-		if err != nil {
+		if err = s.start(ctx, def); err != nil {
 			s.mu.Unlock()
 			r.remove(key, s)
-			return nil, false, err
+			return err
 		}
 	} else {
 		r.mu.Unlock()
 		s.mu.Lock()
 		if s.stopped.Load() {
 			s.mu.Unlock()
-			return r.Run(ctx, task, def, tool, input)
+			return r.use(ctx, task, def, do)
 		}
 	}
 	defer s.mu.Unlock()
-	if !slices.Contains(def.Expose, tool) {
-		return nil, false, errors.New("tool is not exposed")
-	}
-	var result json.RawMessage
-	if err := s.call(ctx, "tools/call", map[string]any{"name": tool, "arguments": input}, &result); err != nil {
+	if err := do(ctx, s); err != nil {
 		r.remove(key, s)
-		return nil, false, err
+		return err
 	}
-	return result, false, nil
+	return nil
 }
+
+// Probe connects to a server that need not be published, and lists its tools.
+func Probe(ctx context.Context, def workflows.Tool, secrets process.Secrets) ([]tools.Info, error) {
+	conn, err := connect(def, secrets)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{connection: conn}
+	defer s.wait()
+	defer s.stop()
+	def.Expose = nil
+	if err := s.start(ctx, def); err != nil {
+		return nil, err
+	}
+	return s.tools, nil
+}
+
+func connect(def workflows.Tool, secrets process.Secrets) (connection, error) {
+	if def.URL != "" {
+		credential, err := process.ResolveRef(def.Credential, secrets)
+		if err != nil {
+			return nil, err
+		}
+		return newRemote(def.URL, credential), nil
+	}
+	env, withheld, err := process.ResolveEnv(def.Env, secrets)
+	if err != nil {
+		return nil, err
+	}
+	if len(withheld) > 0 {
+		log.Printf("MCP server %s: withheld reserved environment %s", def.Name, strings.Join(withheld, ", "))
+	}
+	return startStdio(append([]string{def.Command}, def.Args...), env), nil
+}
+
+// maxPages bounds the pages of a list of tools.
+const maxPages = 20
 
 func (s *server) start(ctx context.Context, def workflows.Tool) error {
 	var init json.RawMessage
 	if err := s.call(ctx, "initialize", map[string]any{"protocolVersion": def.ProtocolVersion, "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "goworker", "version": "1"}}, &init); err != nil {
 		return err
 	}
-	if err := s.send(ctx, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
+	if err := s.notify(ctx, "notifications/initialized"); err != nil {
 		return err
 	}
-	var list struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-	}
-	if err := s.call(ctx, "tools/list", map[string]any{}, &list); err != nil {
-		return err
+	params := map[string]any{}
+	for range maxPages {
+		var list struct {
+			Tools []struct {
+				Name        string         `json:"name"`
+				Description string         `json:"description"`
+				InputSchema map[string]any `json:"inputSchema"`
+				Annotations struct {
+					ReadOnly bool `json:"readOnlyHint"`
+				} `json:"annotations"`
+			} `json:"tools"`
+			Next string `json:"nextCursor"`
+		}
+		if err := s.call(ctx, "tools/list", params, &list); err != nil {
+			return err
+		}
+		for _, t := range list.Tools {
+			s.tools = append(s.tools, tools.Info{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, ReadOnly: t.Annotations.ReadOnly})
+		}
+		if list.Next == "" {
+			break
+		}
+		params["cursor"] = list.Next
 	}
 	for _, name := range def.Expose {
-		found := false
-		for _, t := range list.Tools {
-			if t.Name == name {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(s.tools, func(info tools.Info) bool { return info.Name == name }) {
 			return fmt.Errorf("exposed tool %s is missing", name)
 		}
 	}
 	return nil
-}
-
-func (s *server) send(ctx context.Context, v any) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	b = append(b, '\n')
-	done := make(chan error, 1)
-	go func() { _, err := s.in.Write(b); done <- err }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		s.cancel()
-		_ = s.in.Close()
-		_ = s.reader.Close()
-		return ctx.Err()
-	}
-}
-
-func (s *server) call(ctx context.Context, method string, params any, result any) error {
-	s.id++
-	id := s.id
-	if err := s.send(ctx, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
-		return err
-	}
-	type response struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      json.RawMessage `json:"id"`
-		Method  string          `json:"method"`
-		Result  json.RawMessage `json:"result"`
-		Error   json.RawMessage `json:"error"`
-	}
-	ch := make(chan struct {
-		value response
-		err   error
-	}, 1)
-	go func() {
-		for {
-			line, err := readLine(s.out)
-			if err != nil {
-				ch <- struct {
-					value response
-					err   error
-				}{err: err}
-				return
-			}
-			// Log lines, notifications and server requests share the stream
-			// with responses; only a message with our id and no method answers.
-			var v response
-			if json.Unmarshal(line, &v) != nil || v.Method != "" {
-				continue
-			}
-			if string(v.ID) == strconv.Itoa(id) {
-				ch <- struct {
-					value response
-					err   error
-				}{value: v}
-				return
-			}
-		}
-	}()
-	select {
-	case v := <-ch:
-		if v.err != nil {
-			return v.err
-		}
-		if v.value.JSONRPC != "2.0" || (len(v.value.Error) > 0 && string(v.value.Error) != "null") || len(v.value.Result) == 0 {
-			return errors.New("MCP request failed")
-		}
-		return json.Unmarshal(v.value.Result, result)
-	case <-ctx.Done():
-		s.cancel()
-		_ = s.in.Close()
-		_ = s.reader.Close()
-		return ctx.Err()
-	}
 }
 
 func (r *Runner) remove(key string, s *server) {
@@ -218,9 +200,7 @@ func (r *Runner) remove(key string, s *server) {
 	}
 	r.mu.Unlock()
 	s.stopped.Store(true)
-	s.cancel()
-	_ = s.in.Close()
-	_ = s.reader.Close()
+	s.stop()
 }
 
 // Close stops all server processes belonging to a task.
@@ -235,33 +215,7 @@ func (r *Runner) Close(task string) {
 	}
 	r.mu.Unlock()
 	for _, s := range all {
-		s.cancel()
-		_ = s.in.Close()
-		_ = s.reader.Close()
-		<-s.done
-	}
-}
-
-// maxResponseLine bounds one JSON-RPC message from a brokered server, so a
-// server that never sends a newline cannot grow daemon memory without limit.
-const maxResponseLine = 4 << 20
-
-// errResponseTooLarge reports a server message longer than maxResponseLine.
-var errResponseTooLarge = errors.New("MCP response exceeds 4 MiB")
-
-// readLine reads one newline-terminated message of at most maxResponseLine
-// bytes, newline included.
-func readLine(r *bufio.Reader) ([]byte, error) {
-	var line []byte
-	for {
-		part, err := r.ReadSlice('\n')
-		if len(line)+len(part) > maxResponseLine {
-			return nil, errResponseTooLarge
-		}
-		line = append(line, part...)
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return line, err
+		s.stop()
+		s.wait()
 	}
 }

@@ -14,10 +14,12 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 	hubtool "github.com/NNull13/GoWorkerAI/v2/internal/tools/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mail"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mcp"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/script"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/gh"
@@ -34,10 +36,12 @@ func daemonDeps(stateDir string) serveDeps {
 		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": codex.Connection, "claude": claude.Connection, "antigravity": antigravity.Connection},
 		NewBrokerForHub: func(getHub func() *hub.Hub) hub.BrokerFactory {
 			return func(c workflows.Catalog, a tools.Auditor, task tasks.Task) *tools.Broker {
+				secrets := func(name string) (string, error) { return getHub().Secret(name) }
 				return tools.New(c, map[string]tools.Runner{
 					"hub":    hubtool.Runner{Tasks: hubTasks{getHub: getHub, taskID: task.ID, attemptID: task.AttemptID}},
-					"mcp":    &mcp.Runner{},
-					"script": script.Runner{},
+					"mcp":    &mcp.Runner{Secrets: secrets},
+					"mail":   &mail.Runner{Secrets: secrets},
+					"script": script.Runner{Secrets: secrets},
 				}, a)
 			}
 		},
@@ -51,9 +55,18 @@ func daemonDeps(stateDir string) serveDeps {
 		Workspace: gitworkspace.New(),
 		GitHubAPI: gh.Read,
 		OpenMail:  imap.Opener(nil),
+		ProbeTool: probeTool,
 		NewAgent:  registry.New,
 		Specs:     manifestAdapters(),
 	}
+}
+
+// probeTool connects a tool that need not be published and lists what it offers.
+func probeTool(ctx context.Context, def workflows.Tool, secrets process.Secrets) ([]tools.Info, error) {
+	if def.Kind == "mail" {
+		return nil, (&mail.Runner{Secrets: secrets}).Check(ctx, def)
+	}
+	return mcp.Probe(ctx, def, secrets)
 }
 
 // newRegistry lists every agent the program can run. It is the only agent

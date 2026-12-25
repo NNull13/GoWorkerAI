@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -26,6 +25,14 @@ type Tool struct {
 	ProtocolVersion string            `json:"protocol_version,omitempty"`
 	Mode            string            `json:"mode,omitempty"`
 	Expose          []string          `json:"expose,omitempty"`
+	// URL is the address of a remote MCP server, instead of Command.
+	URL string `json:"url,omitempty"`
+	// Credential signs in to URL or to Server: "secret:NAME" or "env:VAR".
+	Credential string `json:"credential,omitempty"`
+	// Address, Server and Recipients belong to a mail tool.
+	Address    string   `json:"address,omitempty"`
+	Server     string   `json:"server,omitempty"`
+	Recipients []string `json:"recipients,omitempty"`
 	// Workflows lists the workflows a granted agent may launch with the
 	// task.submit hub tool. Each must end with an approval step.
 	Workflows []string `json:"workflows,omitempty"`
@@ -60,7 +67,12 @@ func submitSchema(ids []string) map[string]any {
 }
 
 func (t Tool) domain() (workflows.Tool, error) {
-	d := workflows.Tool{Name: t.Name, Kind: t.Kind, Argv: slices.Clone(t.Argv), InputSchema: maps.Clone(t.InputSchema), Env: maps.Clone(t.Env), Command: t.Command, Args: slices.Clone(t.Args), ProtocolVersion: t.ProtocolVersion, Mode: t.Mode, Expose: slices.Clone(t.Expose)}
+	d := workflows.Tool{Name: t.Name, Kind: t.Kind, Argv: slices.Clone(t.Argv), InputSchema: maps.Clone(t.InputSchema), Env: maps.Clone(t.Env), Command: t.Command, Args: slices.Clone(t.Args), ProtocolVersion: t.ProtocolVersion, Mode: t.Mode, Expose: slices.Clone(t.Expose),
+		URL: t.URL, Credential: t.Credential, Address: t.Address, Server: t.Server, Recipients: slices.Clone(t.Recipients)}
+	if t.Kind == "mail" {
+		d.InputSchema = mailSchema()
+		d.Timeout = 30 * time.Second
+	}
 	if t.Effect != nil {
 		d.Effect = *t.Effect
 	}
@@ -139,7 +151,9 @@ func (t Tool) validateKind(errs *Errors, p string) {
 	case "script":
 		t.validateScript(errs, p)
 	case "mcp":
-		if !filepath.IsAbs(t.Command) {
+		if t.URL != "" {
+			t.validateRemote(errs, p)
+		} else if !filepath.IsAbs(t.Command) {
 			errs.add(CodeInvalidValue, joinPath(p, "command"), "command must be an absolute path")
 		}
 		if t.ProtocolVersion == "" {
@@ -151,10 +165,13 @@ func (t Tool) validateKind(errs *Errors, p string) {
 		if len(t.Expose) == 0 {
 			errs.add(CodeRequired, joinPath(p, "expose"), "expose must not be empty")
 		}
+	case "mail":
+		t.validateMail(errs, p)
 	default:
 		errs.add(CodeInvalidValue, joinPath(p, "kind"), "unknown tool kind")
 	}
-	if (t.Kind == "script" || t.Kind == "mcp") && t.Effect == nil {
+	t.validateConnection(errs, p)
+	if (t.Kind == "script" || t.Kind == "mcp" || t.Kind == "mail") && t.Effect == nil {
 		errs.add(CodeRequired, joinPath(p, "effect"), "effect is required")
 	}
 }
@@ -178,8 +195,8 @@ func (t Tool) validateScript(errs *Errors, p string) {
 
 func (t Tool) validateEnv(errs *Errors, p string, publishing bool) {
 	for k, v := range t.Env {
-		if !envName.MatchString(k) || !strings.HasPrefix(v, "env:") || !envName.MatchString(strings.TrimPrefix(v, "env:")) {
-			errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "expected an env:VAR reference")
+		if !envName.MatchString(k) || !isReference(v) {
+			errs.add(CodeInvalidValue, joinPath(joinPath(p, "env"), k), "expected an env:VAR or secret:NAME reference")
 			continue
 		}
 		for _, reserved := range reservedEnv {

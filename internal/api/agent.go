@@ -93,7 +93,7 @@ func (s *server) handleAgentTools(w http.ResponseWriter, r *http.Request, sessio
 }
 
 func (s *server) handleAgentDescribeTool(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
-	tool, err := s.hub.AgentDescribeTool(session, r.PathValue("name"))
+	tool, err := s.hub.AgentDescribeTool(r.Context(), session, r.PathValue("name"))
 	if errors.Is(err, tools.ErrNotGranted) {
 		problem(w, http.StatusNotFound, "TOOL_NOT_FOUND", errors.New("tool not found"))
 		return

@@ -75,13 +75,36 @@ const OperatorTokenFileKey = "GOWORKER_OPERATOR_TOKEN_FILE"
 
 func reservedKey(name string) bool { return name == StateDirKey || name == OperatorTokenFileKey }
 
-// ResolveEnv resolves a tool environment mapping, NAME to "env:SOURCE", from
+// Secrets returns the value of a secret that the hub keeps, by its name.
+type Secrets func(name string) (string, error)
+
+// ResolveRef returns the value of "secret:NAME" or "env:SOURCE", and nothing for
+// an empty reference.
+func ResolveRef(ref string, secrets Secrets) (string, error) {
+	if ref == "" {
+		return "", nil
+	}
+	if name, ok := strings.CutPrefix(ref, "secret:"); ok {
+		if secrets == nil {
+			return "", fmt.Errorf("secret %s is not available", name)
+		}
+		return secrets(name)
+	}
+	source := strings.TrimPrefix(ref, "env:")
+	value, ok := os.LookupEnv(source)
+	if !ok || reservedKey(source) {
+		return "", fmt.Errorf("environment variable %s is not set", source)
+	}
+	return value, nil
+}
+
+// ResolveEnv resolves a tool environment mapping, NAME to "env:SOURCE" or "secret:NAME", from
 // the parent environment and returns NAME=value entries sorted by name.
 // Entries whose name or source is StateDirKey or OperatorTokenFileKey are
 // withheld and their names returned in withheld: manifests published before the
 // restriction may still name them, and the restriction holds at run time whatever a stored revision
 // says. A source that is not set is an error.
-func ResolveEnv(refs map[string]string) (env, withheld []string, err error) {
+func ResolveEnv(refs map[string]string, secrets Secrets) (env, withheld []string, err error) {
 	names := make([]string, 0, len(refs))
 	for name := range refs {
 		names = append(names, name)
@@ -93,9 +116,9 @@ func ResolveEnv(refs map[string]string) (env, withheld []string, err error) {
 			withheld = append(withheld, name)
 			continue
 		}
-		value, ok := os.LookupEnv(source)
-		if !ok {
-			return nil, nil, fmt.Errorf("environment variable %s is not set", source)
+		value, err := ResolveRef(refs[name], secrets)
+		if err != nil {
+			return nil, nil, err
 		}
 		env = append(env, name+"="+value)
 	}

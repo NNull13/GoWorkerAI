@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,23 +293,54 @@ func (h *Hub) AgentTools(session AgentSession, query string) ([]AgentTool, error
 		if needle != "" && !strings.Contains(strings.ToLower(def.Name), needle) {
 			continue
 		}
-		out = append(out, AgentTool{Name: def.Name, InputSchema: def.InputSchema})
+		out = append(out, AgentTool{Name: def.Name, Description: toolDescription(def), InputSchema: def.InputSchema})
 	}
 	return out, nil
 }
 
+// toolDescription says what a tool does when its name and schema do not.
+func toolDescription(def workflows.Tool) string {
+	if def.Kind != "mail" {
+		return ""
+	}
+	return "Sends a plain text mail from " + def.Address + ". It may only go to: " + strings.Join(def.Recipients, ", ")
+}
+
 // AgentDescribeTool returns metadata and input schema for a single granted tool.
-func (h *Hub) AgentDescribeTool(session AgentSession, name string) (AgentTool, error) {
+// The server of an MCP tool describes it.
+func (h *Hub) AgentDescribeTool(ctx context.Context, session AgentSession, name string) (AgentTool, error) {
 	granted, err := h.AgentTools(session, "")
 	if err != nil {
 		return AgentTool{}, err
 	}
-	for _, t := range granted {
-		if t.Name == name {
-			return t, nil
+	i := slices.IndexFunc(granted, func(t AgentTool) bool { return t.Name == name })
+	if i < 0 {
+		return AgentTool{}, tools.ErrNotGranted
+	}
+	ctx, active, release, err := h.agentOperation(ctx, session)
+	if err != nil {
+		return AgentTool{}, err
+	}
+	defer release()
+	for _, def := range active.catalog.Tools {
+		tool, ok := strings.CutPrefix(name, def.Name+".")
+		if !ok || def.Kind != "mcp" || !slices.Contains(def.Expose, tool) || active.broker == nil {
+			continue
+		}
+		infos, err := active.broker.Describe(ctx, session.TaskID, def)
+		if err != nil {
+			// The agent can still call it, and the call says what fails.
+			log.Printf("describe the tools of %s: %v", def.Name, err)
+			break
+		}
+		for _, info := range infos {
+			if info.Name == tool {
+				granted[i].Description = info.Description
+				granted[i].InputSchema = info.InputSchema
+			}
 		}
 	}
-	return AgentTool{}, tools.ErrNotGranted
+	return granted[i], nil
 }
 
 func mcpToolGranted(grants []string, serverName, fullName string) bool {

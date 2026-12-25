@@ -24,6 +24,15 @@ type Tool struct {
 	ProtocolVersion string            `json:"protocol_version,omitempty"`
 	Mode            string            `json:"mode,omitempty"`
 	Expose          []string          `json:"expose,omitempty"`
+	// URL is the address of a remote MCP server, instead of Command.
+	URL string `json:"url,omitempty"`
+	// Credential references what signs in: "secret:NAME" or "env:VAR".
+	Credential string `json:"credential,omitempty"`
+	// Address sends the mails of a mail tool through Server, only to Recipients:
+	// addresses, or "@domain" for all of one.
+	Address    string   `json:"address,omitempty"`
+	Server     string   `json:"server,omitempty"`
+	Recipients []string `json:"recipients,omitempty"`
 	// Workflows lists the workflows the task.submit hub tool may launch.
 	// Without it task.submit is refused.
 	Workflows []string `json:"workflows,omitempty"`

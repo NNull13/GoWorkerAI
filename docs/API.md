@@ -176,6 +176,9 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /tokens/{name}/revoke` | Revoke a scoped token and delete its file. Answers `{"accepted":true}`, also when repeated. An unknown name returns `NOT_FOUND`. | Required |
 | `GET /triggers` | `{triggers}`, the active ones with their state and recent audit events. See [Triggers](#triggers). | `operate` |
 | `POST /triggers/{id}/start` | Start a task of a trigger now with `{item?}`, an item that `POST /triggers/try` lists. See [Triggers](#triggers). Body limit 4 KiB. | Required |
+| `POST /tools/try` | Connect an MCP server or a mail tool with `{tool, secrets?}`, and list what it offers. `tool` is a definition that need not be published, and its `command` may be a name on the daemon's `PATH`. Returns `{command?, tools: [{name, description?, read_only?}]}`. It can take 90 seconds. `secrets` are not kept. Body limit 128 KiB. | Required |
+| `GET /secrets` | List the names of the [secrets of tools](CONFIGURATION.md#secrets-of-tools) that have a value: `{names}`. | `operate` |
+| `POST /secrets/{name}` | Keep a secret with `{value}`, one line of at most 8 KiB. No answer returns it. Body limit 16 KiB. | Required |
 | `POST /triggers/try` | Show what a trigger would do with `{id?, trigger?, workflow?, password?}`, without starting anything. See [Triggers](#triggers). Body limit 512 KiB. | Required |
 | `POST /triggers/{id}/fire` | Admit a manual event with `{request_id, data?}`. See [Triggers](#triggers). Body limit 128 KiB. | `operate` |
 | `POST /triggers/{id}/password` | Sign in to the mailbox of a `mail` trigger with `{password}` and keep the password if the server accepts it. See [Triggers](#triggers). Body limit 4 KiB. | Required |
