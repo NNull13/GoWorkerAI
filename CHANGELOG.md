@@ -5,6 +5,7 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - What **needs you** is one number, in the tab Tasks, the Cockpit, the board, and on the member whose work waits. The board has four columns, a failed delivery is under **Needs you**, and a task that you rejected is finished.
+- **Automatic decisions** has one row for each task, with what was decided, a short reason, and an icon in place of the grey dot. Equal decisions in a row are one, as **Sent back 4 times**. Click a row for each reason, and a count to see only that type.
 - The Cockpit shows **who worked on what**: one row for each task, with a block for each turn of an agent, how long it took, and whether it was sent back, failed, or was approved. Pick an agent to see only its work. It takes the place of the time axis and of **Agents at work**. The cards of the board show the same turns.
 - After a usage limit or a login, the agent that goes on is told that part of the work is already there, as after a power cut. Before, it got the first request again as if nothing had been done.
 - A usage limit in a step after an approval no longer fails the task with `approved workspace or authority changed` when the tokens return. It goes on from what the step had done.

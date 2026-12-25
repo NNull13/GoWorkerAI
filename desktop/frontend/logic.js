@@ -2685,6 +2685,55 @@
     return { tone: "neutral", params: {}, ...AUTONOMY_KINDS[event.kind](data), seq: event.seq, at: event.at, taskId: event.task_id ?? data.task_id ?? null };
   }
 
+  // ruleWords names the rules that a change broke, once each.
+  function ruleWords(facts) {
+    const rules = (facts ?? []).map(factEntry).filter(({ params }) => params?.rule?.key).map(({ params }) => params.rule.key);
+    return rules.length ? [...new Set(rules)].map((key) => ({ key: "decisions.why.rule", params: { rule: { key } } })) : [{ key: "decisions.why.rules" }];
+  }
+
+  const byTrigger = (d) => ({ key: "decisions.why.trigger", params: { name: d.trigger_id ?? "—" } });
+
+  // What the system decided without the person, by kind of event: the type of the decision and its short reasons.
+  // What the person did, and what is only a turn of a coordinator, is not listed: null.
+  const DECISIONS = {
+    approval_auto: (d) => d.outcome === "request_changes" ? ["back", ruleWords(d.facts)]
+      : ["approved", [{ key: d.judge?.verdict === "approve" ? "decisions.why.reviewer_approved" : "decisions.why.low_risk" }]],
+    review_revise: () => ["back", [{ key: "decisions.why.reviewer" }]],
+    trigger_admitted: (d) => ["started", [byTrigger(d)]],
+    trigger_skipped: (d) => ["not_started", [byTrigger(d), ...(Object.hasOwn(SKIP_REASONS, d.reason) ? [{ key: SKIP_REASONS[d.reason] }] : textFacts(d.reason))]],
+    trigger_error: (d) => ["trigger_failed", [byTrigger(d), ...textFacts(d.reason)]],
+    rail_blocked_admission: (d) => ["not_started", ruleWords(d.facts?.length ? d.facts : d.reason === "paths_deny" ? ["block paths.deny"] : [])],
+    budget_exhausted: (d) => ["held", AUTONOMY_KINDS.budget_exhausted(d).facts.filter(({ key }) => key !== "autonomy.level_of.all")],
+    coordinator_budget_spent: (d) => ["held", [{ key: "decisions.why.wakes", params: { limit: d.max_wakes ?? "—" } }]],
+    autonomy_paused: (d) => !d.by || d.by === "operator" ? null : ["held", [{ key: "autonomy.log.paused", params: { who: who(d.by) } }, ...textFacts(d.why)]],
+  };
+
+  // groupDecisions gives one row to equal decisions in a row about one task, newest first. A decision
+  // about another task does not end the row; another type on the same task does.
+  function groupDecisions(events, tasks) {
+    const titles = new Map((tasks ?? []).map((task) => [task.id, taskTitle(task)]));
+    const groups = [];
+    const latest = new Map();
+    for (const event of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
+      const [type, why] = (Object.hasOwn(DECISIONS, event.kind) ? DECISIONS[event.kind](event.data ?? {}) : null) ?? [];
+      if (!type) continue;
+      const entry = autonomyEntry(event);
+      const subject = entry.taskId ?? `${event.kind}:${event.data?.trigger_id ?? ""}`;
+      let group = latest.get(subject);
+      if (group?.type !== type) {
+        group = { key: String(event.seq), type, taskId: titles.has(entry.taskId) ? entry.taskId : null, title: titles.get(entry.taskId) ?? event.data?.title ?? "", why: [], entries: [] };
+        groups.push(group);
+        latest.set(subject, group);
+      }
+      group.entries.unshift(entry);
+      group.at = event.at;
+      group.seq = event.seq;
+      const known = new Set(group.why.map((item) => JSON.stringify(item)));
+      group.why.push(...why.filter((item) => !known.has(JSON.stringify(item))));
+    }
+    return groups.sort((a, b) => b.seq - a.seq);
+  }
+
   // intake says what started work inside the window: you, each trigger, each coordinator
   // (by parent task), each external agent (by token) and other agents, with the latest few tasks of each.
   function intake({ tasks, eventsByTask, nowMs, windowMs, latest = 3 }) {
@@ -3828,6 +3877,7 @@
     riskEntries,
     isAutonomyEvent,
     autonomyEntry,
+    groupDecisions,
     intake,
     authorityChangeItems,
     taskTitle,

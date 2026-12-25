@@ -1830,3 +1830,27 @@ span.connection-chips { display: contents; }
 .metric-waits { color: var(--amber); }
 .member-waits { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--amber-line); border-radius: var(--r-s); background: var(--amber-bg); color: var(--amber); font-size: var(--t-s); font-weight: 620; text-align: left; cursor: pointer; }
 .member-waits:hover { border-color: var(--amber); }
+
+/* Automatic decisions: the shape of the disc is the decision. */
+.decision + .decision { border-top: 1px solid var(--line-soft); }
+.decision-disc { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line-strong); border-color: color-mix(in srgb, var(--tone) 45%, transparent); border-radius: 50%; color: var(--tone); }
+.decision-disc .icon { width: 14px; height: 14px; }
+.decision-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 14px; gap: 0 12px; align-items: center; width: 100%; min-height: 60px; padding: 8px; border: 0; border-radius: var(--r-s); background: none; color: var(--text); text-align: left; cursor: pointer; }
+.decision-row:hover { background: var(--raised); }
+.decision-row > .icon { width: 13px; height: 13px; color: var(--muted); transition: transform var(--d-1); }
+.decision-row[aria-expanded="true"] > .icon { transform: rotate(90deg); }
+.decision-row time { color: var(--muted); font-size: var(--t-xs); white-space: nowrap; }
+.decision-text, .decision-line, .decision-why { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.decision-line { color: var(--soft); font-size: var(--t-m); }
+.decision-line strong { color: var(--text); font-weight: 640; }
+.decision-why { color: var(--muted); font-size: var(--t-xs); }
+.decision-detail { padding: 0 8px 14px 48px; }
+.decision-detail ol { margin: 0; padding: 0; list-style: none; }
+.decision-detail li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; font-size: var(--t-s); }
+.decision-detail li + li { border-top: 1px solid var(--line-soft); }
+.decision-detail time { color: var(--muted); font-size: var(--t-xs); }
+.decision-detail p { grid-column: 1 / -1; max-width: 72ch; margin: 0; color: var(--soft); overflow-wrap: anywhere; }
+.decision-type { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px 4px 10px; border: 1px solid var(--line); border-radius: var(--r-full); background: none; color: var(--soft); font-size: var(--t-s); cursor: pointer; }
+.decision-type:hover { background: var(--raised); }
+.decision-type[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
+.decision-type .icon { width: 14px; height: 14px; color: var(--tone); }

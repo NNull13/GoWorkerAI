@@ -1188,7 +1188,7 @@ func TestHomeFailureCopyAndCatalogUsage(t *testing.T) {
 
 	appJS := readFrontendApp(t)
 	sources := readFrontend(t, "index.html") + "\n" + readFrontend(t, "logic.js") + "\n" + appJS
-	dyn := regexp.MustCompile("\\b(?:t|has|say)\\(\\s*`([^`$]+)\\$\\{")
+	dyn := regexp.MustCompile("\\b(?:tn?|has|say)\\(\\s*`([^`$]+)\\$\\{")
 	var prefixes []string
 	for _, m := range dyn.FindAllStringSubmatch(sources, -1) {
 		prefixes = append(prefixes, m[1])

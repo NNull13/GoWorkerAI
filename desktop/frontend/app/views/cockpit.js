@@ -344,45 +344,6 @@ function renderIntake(intake) {
   patchChildren($("cockpit-intake"), rows);
 }
 
-const autonomyLogLimit = 5;
-let autonomyLogOpen = false;
-
-function renderAutonomyLog(tasks) {
-  const rows = [];
-  $("cockpit-log-empty").hidden = autonomyEvents.length > 0;
-  const known = new Set(tasks.map((task) => task.id));
-  const events = [...autonomyEvents].reverse();
-  for (const event of autonomyLogOpen ? events : events.slice(0, autonomyLogLimit)) {
-    const entry = GoWorkerLogic.autonomyEntry(event);
-    const item = element("li", "cockpit-log-row");
-    item.dataset.key = event.seq;
-    const opens = known.has(entry.taskId);
-    const row = element(opens ? "button" : "div", "row-button");
-    if (opens) {
-      row.type = "button";
-      row.title = t("cockpit.alert.open_aria", { id: entry.taskId });
-      row.onclick = () => openTask(entry.taskId);
-    }
-    const head = element("span", `row-head tone-${entry.tone}`);
-    const dot = element("span", "dot");
-    dot.setAttribute("aria-hidden", "true");
-    head.append(dot, element("strong", "", GoWorkerLogic.autonomyText(entry, t)), timestamp(entry.at));
-    const facts = entry.facts.map((fact) => GoWorkerLogic.autonomyText(fact, t, formatDate));
-    row.append(head, element("small", "cockpit-note", [opens ? entry.taskId : "", ...facts].filter(Boolean).join(" · ")));
-    item.append(row);
-    rows.push(item);
-  }
-  patchChildren($("cockpit-log"), rows);
-  const more = $("cockpit-log-more");
-  more.hidden = events.length <= autonomyLogLimit;
-  more.setAttribute("aria-expanded", String(autonomyLogOpen));
-  more.textContent = autonomyLogOpen ? t("cockpit.log.less") : tn("cockpit.log.more", { count: events.length - autonomyLogLimit });
-  more.onclick = () => {
-    autonomyLogOpen = !autonomyLogOpen;
-    renderAutonomyLog(currentSnapshot?.tasks ?? []);
-  };
-}
-
 // The header chip is separate from Pause all: dispatch can run while nothing may start on its own.
 function renderAutonomyChip(pause) {
   const chip = $("autonomy-chip");
@@ -466,7 +427,7 @@ function renderCockpit() {
   const kpis = GoWorkerLogic.cockpitKpis({ tasks, approvals, members: currentMembers, workflows, usage: currentUsage, eventsByTask: taskEvents, nowMs: now });
   renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes, autonomy }), kpis.approvals.oldestMs);
   renderIntake(GoWorkerLogic.intake({ tasks, eventsByTask: taskEvents, nowMs: now, windowMs: cockpitWindowHours * 3600000 }));
-  renderAutonomyLog(tasks);
+  renderDecisions(tasks);
   const waits = needs();
   renderKpis(kpis, { tasks: waits?.ids.size ?? 0, members: waitingMembers().size });
   renderProviders(gauges);

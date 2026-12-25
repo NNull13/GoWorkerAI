@@ -16,6 +16,7 @@
     <script defer src="./app/api.js"></script>
     <script defer src="./app/views/hub.js"></script>
     <script defer src="./app/views/relay.js"></script>
+    <script defer src="./app/views/decisions_log.js"></script>
     <script defer src="./app/views/cockpit.js"></script>
     <script defer src="./app/views/recovery.js"></script>
     <script defer src="./app/views/approval.js"></script>
@@ -203,8 +204,12 @@
                 <button type="button" id="cockpit-relays-more" class="text-button" aria-controls="cockpit-relays" hidden></button>
               </section>
               <section class="panel cockpit-card" aria-labelledby="cockpit-log-heading">
-                <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Automatic decisions</h3>
-                <p id="cockpit-log-empty" class="empty" data-i18n="cockpit.log.empty" hidden>No automatic decisions yet.</p>
+                <div class="cockpit-card-head">
+                  <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Automatic decisions</h3>
+                  <span class="cockpit-note" data-i18n="decisions.subtitle">What was decided without you</span>
+                </div>
+                <div id="cockpit-log-types" class="agent-chips" role="group" data-i18n-aria-label="decisions.filter" hidden></div>
+                <p id="cockpit-log-empty" class="empty" data-i18n="cockpit.log.empty" hidden>Nothing was decided without you yet.</p>
                 <ol id="cockpit-log" class="row-list"></ol>
                 <button type="button" id="cockpit-log-more" class="text-button" aria-controls="cockpit-log" hidden></button>
               </section>
