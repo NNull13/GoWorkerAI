@@ -202,6 +202,11 @@ function openDecisionMode(mode, focus = true) {
   else confirm.focus();
 }
 
+function approvalTitle(approval) {
+  const task = currentSnapshot?.tasks.find((item) => item.id === approval.task_id);
+  return task ? GoWorkerLogic.taskTitle(task) : approval.id;
+}
+
 async function submitDecision(approval) {
   const config = decisionModes[decisionMode];
   const text = $("decision-text");
@@ -221,9 +226,9 @@ async function submitDecision(approval) {
   }
   const base = `./approvals/${encodeURIComponent(approval.id)}`;
   const [url, body, done] = {
-    approve: [base, { approve: true, hash: approval.hash, reason: value }, t("approvals.approved", { id: approval.id })],
-    reject: [base, { approve: false, hash: approval.hash, reason: value }, t("approvals.rejected", { id: approval.id })],
-    changes: [`${base}/request-changes`, { hash: approval.hash, feedback: value }, t("approvals.changes_sent", { id: approval.id })],
+    approve: [base, { approve: true, hash: approval.hash, reason: value }, t("approvals.approved", { id: approvalTitle(approval) })],
+    reject: [base, { approve: false, hash: approval.hash, reason: value }, t("approvals.rejected", { id: approvalTitle(approval) })],
+    changes: [`${base}/request-changes`, { hash: approval.hash, feedback: value }, t("approvals.changes_sent", { id: approvalTitle(approval) })],
   }[decisionMode];
   confirm.disabled = true;
   try {

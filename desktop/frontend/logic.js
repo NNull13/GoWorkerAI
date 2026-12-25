@@ -1178,8 +1178,7 @@
   // idFromText turns the name that a person gives to something into an ID, "" when the text has no
   // letter or digit that an ID can hold. It leaves room for the number of freeId.
   function idFromText(text) {
-    return String(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
+    return plainText(text).replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
   }
 
   // ---- Decisions in the flow editor ----------------------------------------------
@@ -3261,7 +3260,122 @@
     return Object.fromEntries(notifySwitches.map((kind) => [kind, saved?.[kind] !== false]));
   }
 
+  // ---- Map of a flow -----------------------------------------------------------
+  // flowTree reads the steps of a workflow as a tree: those of the configuration, those of the
+  // editor (paths with their own steps) or the flat list of the snapshot (steps that say what they are in).
+  function flowTree(steps) {
+    const list = Array.isArray(steps) ? steps : [];
+    const node = (step, stepsOf) => ({
+      id: step.id, key: step.uid ?? step.id, type: step.type ?? "agent", check: step.check === true, step,
+      ...((step.paths || step.type === "decision") && { paths: [
+        ...(step.paths ?? []), ...(step.uid || (step.paths ?? []).some((path) => path.name === elsePath) ? [] : [{ ...step.else, name: elsePath }]),
+      ].map((path) => ({ key: path.uid ?? path.name, name: path.name, path, finish: path.finish === true || path.then === "finish", steps: stepsOf(path) })) }),
+    });
+    const nested = (some) => (some ?? []).map((step) => node(step, (path) => nested(path.steps)));
+    if (!list.some((step) => step.in?.length)) return nested(list);
+    const inside = (place) => list
+      .filter((step) => (step.in ?? []).length === place.length && place.every((at, i) => step.in[i].decision === at.decision && step.in[i].path === at.path))
+      .map((step) => node(step, (path) => inside([...place, { decision: step.id, path: path.name }])));
+    return inside([]);
+  }
+
+  // flowLayout places the map: nodes, names of the paths, and the lines between them, in pixels.
+  // named leaves room for a name under the steps: "all" of them, or those of the "trunk" only.
+  // text(path) gives the name of a path. states maps the ID of a step to its state in a task, and
+  // taken a decision to its path; without them the map only shows the workflow.
+  function flowLayout(steps, { named = "", text = (path) => path.name, states = null, taken = {} } = {}) {
+    const R = 14, FAN = named ? 24 : 18, CAP = 12, space = 10;
+    const col = (deep) => named === "all" || (named && !deep) ? 104 : R * 2;
+    const under = (deep) => named === "all" || (named && !deep) ? 36 : 0;
+    const gapOf = (deep) => col(deep) > R * 2 ? 12 : 16;
+    const out = { nodes: [], labels: [], edges: [], caps: [] };
+    const pill = (path) => Math.min(Math.max(Math.round(text(path.path).length * 7.4) + 24, 48), 156);
+    const sizeSeq = (seq, deep) => seq.reduce((all, item, i) => {
+      const own = size(item, deep);
+      return { w: all.w + own.w + (i ? gapOf(deep) : 0), up: Math.max(all.up, own.up), down: Math.max(all.down, own.down) };
+    }, { w: 0, up: R, down: R });
+    const size = (item, deep) => {
+      if (!item.paths) return { w: col(deep), up: R, down: R + under(deep) };
+      const lanes = item.paths.map((path) => {
+        const inner = sizeSeq(path.steps, true);
+        return { ...inner, w: FAN + pill(path) + (path.steps.length ? gapOf(true) + inner.w : 0) + FAN };
+      });
+      const tall = lanes.reduce((sum, lane) => sum + lane.up + lane.down, 0) + space * (lanes.length - 1);
+      return { w: col(deep) + Math.max(...lanes.map((lane) => lane.w)), up: Math.max(tall / 2, R), down: Math.max(tall / 2, R + under(deep)), lanes, tall };
+    };
+    const line = (x1, y1, x2, y2) => {
+      if (y1 === y2) return `M${x1} ${y1}H${x2}`;
+      const mid = (x1 + x2) / 2;
+      return `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`;
+    };
+    const stateOf = (item) => (states ? states[item.id] ?? "pending" : "");
+    const into = { done: "done", current: "active", waiting: "done", failed: "failed", pending: "pending", skipped: "skipped", "": "" };
+    // draw returns where the line goes on, or null when no path goes on.
+    const draw = (seq, x, y, from, off, deep) => {
+      let at = from;
+      for (const [i, item] of seq.entries()) {
+        const own = size(item, deep);
+        const cx = x + col(deep) / 2;
+        const state = off ? "skipped" : stateOf(item);
+        if (at !== null) out.edges.push({ d: line(at, y, cx - R, y), state: into[state] });
+        out.nodes.push({ id: item.id, key: item.key, type: item.type, check: item.check, step: item.step, x: cx, y, state, deep });
+        at = cx + R;
+        if (item.paths) {
+          let top = y - own.tall / 2;
+          const right = x + own.w;
+          let goes = false;
+          const chosen = taken[item.id];
+          for (const [n, path] of item.paths.entries()) {
+            const lane = own.lanes[n];
+            const ly = top + lane.up;
+            top += lane.up + lane.down + space;
+            const other = off || (chosen !== undefined && chosen !== path.name);
+            const mark = !states ? "" : other ? "skipped" : chosen === path.name ? "done" : "pending";
+            const w = pill(path);
+            const start = x + col(deep) + FAN;
+            out.edges.push({ d: line(at, y, start, ly), state: mark });
+            out.labels.push({ key: path.key, path: path.path, decision: item.id, x: start, y: ly, w, state: mark, last: path.name === elsePath });
+            const end = path.steps.length ? draw(path.steps, start + w + gapOf(true), ly, start + w, other, true) : start + w;
+            if (path.finish) {
+              out.edges.push({ d: line(end, ly, end + CAP, ly), state: mark });
+              out.caps.push({ x: end + CAP, y: ly, state: mark, kind: "end" });
+            } else if (end !== null) {
+              goes = true;
+              const next = seq[i + 1];
+              const after = !states || mark !== "done" ? mark : next && ["pending", undefined].includes(states[next.id]) ? "pending" : "done";
+              out.edges.push({ d: `${line(end, ly, right - FAN, ly)}${line(right - FAN, ly, right, y).replace(/^M[^CH]+/, "")}`, state: after });
+            }
+          }
+          at = goes ? right : null;
+        }
+        x += own.w + gapOf(deep);
+      }
+      return at;
+    };
+    const tree = flowTree(steps);
+    if (!tree.length) return { ...out, width: 0, height: 0 };
+    const all = sizeSeq(tree, false);
+    const pad = 4, y = all.up + pad;
+    const end = draw(tree, CAP + pad, y, pad + 3, false, false);
+    out.caps.unshift({ x: pad + 3, y, state: states ? "done" : "", kind: "start" });
+    if (end !== null) {
+      const state = !states ? "" : Object.values(states).every((one) => ["done", "skipped"].includes(one)) ? "done" : "pending";
+      out.edges.push({ d: line(end, y, end + CAP, y), state });
+      out.caps.push({ x: end + CAP, y, state, kind: "end" });
+    }
+    const right = Math.max(...out.nodes.map((n) => n.x + R), ...out.caps.map((cap) => cap.x + 5), ...out.labels.map((l) => l.x + l.w));
+    return { ...out, width: Math.ceil(right + pad), height: Math.ceil(all.up + all.down + pad * 2) };
+  }
+
+  // plainText is text to compare: small letters without accents.
+  function plainText(text) {
+    return String(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  }
+
   const api = {
+    plainText,
+    flowTree,
+    flowLayout,
     groupAlerts,
     pendingApprovals,
     alertActions,

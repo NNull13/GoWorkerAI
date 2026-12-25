@@ -10,6 +10,7 @@
     <script defer src="./i18n.js"></script>
     <script defer src="./app/state.js"></script>
     <script defer src="./app/ui.js"></script>
+    <script defer src="./app/flow_map.js"></script>
     <script defer src="./app/api.js"></script>
     <script defer src="./app/views/hub.js"></script>
     <script defer src="./app/views/cockpit.js"></script>
@@ -29,6 +30,7 @@
     <script defer src="./app/views/webhooks.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/views/notifications.js"></script>
+    <script defer src="./app/palette.js"></script>
     <script defer src="./app/main.js"></script>
   </head>
   <body>
@@ -37,6 +39,7 @@
       <div class="masthead-tools">
         <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Autonomy paused</span></span>
         <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span></span>
+        <button type="button" id="palette-button" class="palette-button" data-i18n-aria-label="palette.open" aria-keyshortcuts="Meta+K Control+K"><span class="palette-word" data-i18n="palette.open">Search or do</span><kbd id="palette-key"></kbd></button>
         <button type="button" id="hub-toggle-button" class="action-button action-danger" aria-pressed="false">
           <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
         </button>
@@ -246,7 +249,8 @@
                 </div>
               </div>
               <section id="task-summary" class="summary-card"></section>
-              <ol id="task-steps" class="step-progress"></ol>
+              <div id="task-map" class="task-map"></div>
+              <ol id="task-steps" class="step-progress sr-only"></ol>
               <ul id="task-decisions" class="task-decisions" data-i18n-aria-label="paths.heading" hidden></ul>
               <dl id="task-meta" class="task-meta"></dl>
               <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
@@ -545,66 +549,32 @@
               <button type="button" id="template-fix-issue" class="template-card" data-template="fix-issue">
                 <span class="template-card-title" data-i18n="workflows.template.fix_title">Fix a problem</span>
                 <span class="template-card-desc" data-i18n="workflows.template.fix_desc">An agent implements the fix, runs project checks, and waits for your review.</span>
-                <span class="template-card-flow">
-                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-check"><span class="mini-step-glyph" aria-hidden="true">✓</span><span data-i18n="workflows.step.kind.check">Check</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
-                </span>
+                <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-write-tests" class="template-card" data-template="write-tests">
                 <span class="template-card-title" data-i18n="workflows.template.tests_title">Write tests</span>
                 <span class="template-card-desc" data-i18n="workflows.template.tests_desc">An agent adds tests without touching production code, runs checks, and asks for your review.</span>
-                <span class="template-card-flow">
-                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-check"><span class="mini-step-glyph" aria-hidden="true">✓</span><span data-i18n="workflows.step.kind.check">Check</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
-                </span>
+                <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-review-only" class="template-card" data-template="review-only">
                 <span class="template-card-title" data-i18n="workflows.template.review_title">Code review only</span>
                 <span class="template-card-desc" data-i18n="workflows.template.review_desc">A read-only teammate inspects the code and sends findings to your review.</span>
-                <span class="template-card-flow">
-                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
-                </span>
+                <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-invoice" class="template-card" data-template="invoice">
                 <span class="template-card-title" data-i18n="workflows.template.invoice_title">Check invoices</span>
                 <span class="template-card-desc" data-i18n="workflows.template.invoice_desc">An agent reads the invoice. Large ones get a second check before your review.</span>
-                <span class="template-card-flow">
-                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-decision"><span class="mini-step-glyph" aria-hidden="true">◇</span><span data-i18n="workflows.step.kind.decision">Decision</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
-                </span>
+                <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-mail" class="template-card" data-template="mail">
                 <span class="template-card-title" data-i18n="workflows.template.mail_title">Answer support mail</span>
                 <span class="template-card-desc" data-i18n="workflows.template.mail_desc">Sorts each mail and drafts the answer for you to send. Automatic replies end there.</span>
-                <span class="template-card-flow">
-                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-decision"><span class="mini-step-glyph" aria-hidden="true">◇</span><span data-i18n="workflows.step.kind.decision">Decision</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
-                </span>
+                <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-contract" class="template-card" data-template="contract">
                 <span class="template-card-title" data-i18n="workflows.template.contract_title">Review contracts</span>
                 <span class="template-card-desc" data-i18n="workflows.template.contract_desc">Large contracts get a list of risks, and the rest a short summary.</span>
-                <span class="template-card-flow">
-                  <span class="mini-step mini-step-agent"><span class="mini-step-glyph" aria-hidden="true">◈</span><span data-i18n="workflows.step.kind.agent">Agent</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-decision"><span class="mini-step-glyph" aria-hidden="true">◇</span><span data-i18n="workflows.step.kind.decision">Decision</span></span>
-                  <span class="mini-step-arrow" aria-hidden="true">→</span>
-                  <span class="mini-step mini-step-approval"><span class="mini-step-glyph" aria-hidden="true">◎</span><span data-i18n="workflows.step.kind.approval">Your review</span></span>
-                </span>
+                <span class="template-card-flow"></span>
               </button>
               <button type="button" id="template-blank" class="template-card" data-template="blank">
                 <span class="template-card-title" data-i18n="workflows.template.blank_title">Blank</span>
@@ -636,26 +606,6 @@
                   <p id="error-workflow-name" class="field-error" role="alert" hidden></p>
                 </div>
 
-                <fieldset id="workflow-projects-group" class="drawer-fieldset">
-                  <legend data-i18n="workflows.field.projects">Projects</legend>
-                  <small class="fieldset-hint" data-i18n="workflows.field.projects_hint">Choose which projects can run this workflow.</small>
-                  <div id="workflow-projects-list" class="check-pill-list"></div>
-                  <p id="error-workflow-projects" class="field-error" role="alert" hidden></p>
-                </fieldset>
-
-                <section id="workflow-inputs-section" class="builder-section" aria-labelledby="workflow-inputs-heading">
-                  <div class="subsection-bar">
-                    <div>
-                      <h3 id="workflow-inputs-heading" class="subsection-title" data-i18n="workflows.inputs.heading">Inputs</h3>
-                      <small class="subsection-hint" data-i18n="workflows.inputs.hint">Questions asked when starting a task with this workflow.</small>
-                    </div>
-                    <button type="button" id="workflow-add-input" class="action-button" data-i18n="workflows.inputs.add">+ Add input</button>
-                  </div>
-                  <p id="workflow-inputs-empty" class="chip-empty" data-i18n="workflows.inputs.empty">No inputs — tasks start without extra fields.</p>
-                  <div id="workflow-inputs-list" class="inputs-builder-list"></div>
-                  <p id="error-workflow-inputs" class="field-error" role="alert" hidden></p>
-                </section>
-
                 <section id="workflow-steps-section" class="builder-section" aria-labelledby="workflow-steps-heading">
                   <div class="subsection-bar">
                     <div>
@@ -664,7 +614,34 @@
                     </div>
                   </div>
                   <p id="workflow-steps-empty" class="chip-empty" data-i18n="workflows.steps.empty" hidden>Add at least one step below.</p>
-                  <div id="workflow-steps-list" class="steps-builder-list"></div>
+                  <div id="workflow-map" class="editor-map"></div>
+                  <div class="flow-lines">
+                    <div id="workflow-start" class="step-builder-card" data-uid="start">
+                      <div class="step-card-header"><button type="button" id="workflow-start-toggle" class="step-open" aria-controls="workflow-start-body"><span id="workflow-start-icon" class="flow-disc" aria-hidden="true"></span><span class="step-words"><span class="step-title" data-i18n="flow.start">Start</span><span id="workflow-start-what" class="step-what"></span></span></button></div>
+                      <div id="workflow-start-body" class="step-card-body" hidden>
+                        <fieldset id="workflow-projects-group" class="drawer-fieldset">
+                          <legend data-i18n="workflows.field.projects">Projects</legend>
+                          <small class="fieldset-hint" data-i18n="workflows.field.projects_hint">Choose which projects can run this workflow.</small>
+                          <div id="workflow-projects-list" class="check-pill-list"></div>
+                          <p id="error-workflow-projects" class="field-error" role="alert" hidden></p>
+                        </fieldset>
+
+                        <section id="workflow-inputs-section" class="builder-section" aria-labelledby="workflow-inputs-heading">
+                          <div class="subsection-bar">
+                            <div>
+                              <h3 id="workflow-inputs-heading" class="subsection-title" data-i18n="workflows.inputs.heading">Inputs</h3>
+                              <small class="subsection-hint" data-i18n="workflows.inputs.hint">Questions asked when starting a task with this workflow.</small>
+                            </div>
+                            <button type="button" id="workflow-add-input" class="action-button" data-i18n="workflows.inputs.add">+ Add input</button>
+                          </div>
+                          <p id="workflow-inputs-empty" class="chip-empty" data-i18n="workflows.inputs.empty">No inputs — tasks start without extra fields.</p>
+                          <div id="workflow-inputs-list" class="inputs-builder-list"></div>
+                          <p id="error-workflow-inputs" class="field-error" role="alert" hidden></p>
+                        </section>
+                      </div>
+                    </div>
+                    <div id="workflow-steps-list" class="steps-builder-list"></div>
+                  </div>
                   <p id="flow-announcement" class="sr-only" aria-live="polite"></p>
                   <p id="error-workflow-steps" class="field-error" role="alert" hidden></p>
                   <div id="workflow-add-step-bar" class="add-step-bar">
@@ -683,12 +660,6 @@
                 </div>
               </div>
             </form>
-          </dialog>
-
-          <dialog id="flow-dialog" class="usage-dialog" aria-labelledby="flow-dialog-title">
-            <div class="dialog-heading"><h2 id="flow-dialog-title"></h2></div>
-            <div id="flow-dialog-body" class="usage-body"></div>
-            <div id="flow-dialog-actions" class="mission-confirm-actions"></div>
           </dialog>
 
           <dialog id="workflow-yaml-dialog" class="yaml-dialog" aria-labelledby="workflow-yaml-title">
@@ -1009,6 +980,12 @@
           </form>
         </dialog>
 
+        <dialog id="flow-dialog" class="usage-dialog" aria-labelledby="flow-dialog-title">
+          <div class="dialog-heading"><h2 id="flow-dialog-title"></h2></div>
+          <div id="flow-dialog-body" class="usage-body"></div>
+          <div id="flow-dialog-actions" class="mission-confirm-actions"></div>
+        </dialog>
+
         <dialog id="workflow-authority-dialog" class="authority-dialog" aria-labelledby="workflow-authority-title">
           <div class="dialog-heading">
             <h2 id="workflow-authority-title" data-i18n="team.authority.title">Confirm new permissions</h2>
@@ -1022,5 +999,12 @@
         </dialog>
       </div>
     </main>
+    <dialog id="palette" class="palette" data-i18n-aria-label="palette.open">
+      <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" data-i18n-placeholder="palette.placeholder" data-i18n-aria-label="palette.open">
+      <div>
+        <ul id="palette-list" role="listbox" data-i18n-aria-label="palette.open"></ul>
+        <p id="palette-empty" data-i18n="palette.empty" hidden>Nothing matches.</p>
+      </div>
+    </dialog>
   </body>
 </html>

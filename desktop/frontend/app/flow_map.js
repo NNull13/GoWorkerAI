@@ -1,0 +1,96 @@
+"use strict";
+
+// The map of a flow: one line with a stop for each step, that opens at a decision and closes below it.
+// The shape says what a step is. The colour says its kind on a workflow, and its state on a task.
+
+const svgNS = "http://www.w3.org/2000/svg";
+const iconPaths = {
+  agent: "M8 1.5v2M3.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11V5a1.5 1.5 0 0 1 1.5-1.5zM5.7 7v1.6M10.3 7v1.6",
+  check: "M6 1.8h4M6.8 1.8v4.4L3 12.4a1.2 1.2 0 0 0 1 1.8h8a1.2 1.2 0 0 0 1-1.8L9.2 6.2V1.8M5 9.8h6",
+  decision: "M2 8h3.5M5.5 8c3 0 2.5-4.5 5.5-4.5h2.5M5.5 8c3 0 2.5 4.5 5.5 4.5h2.5M11.5 1.5l2 2-2 2M11.5 10.5l2 2-2 2",
+  approval: "M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z",
+  search: "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.4 10.4l3.1 3.1",
+  go: "M3 8h9.5M9 4.5 12.5 8 9 11.5",
+  start: "M5 3.2v9.6l7.5-4.8z",
+  done: "M3 8.5l3.2 3.2L13 4.8",
+  failed: "M4 4l8 8M12 4l-8 8",
+};
+
+function svgNode(tag, attributes) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+function icon(name) {
+  const svg = svgNode("svg", { viewBox: "0 0 16 16", class: "icon", "aria-hidden": "true" });
+  svg.append(svgNode("path", { d: iconPaths[name] ?? iconPaths.agent }));
+  return svg;
+}
+
+function place(node, left, top, width) {
+  node.style.left = `${left}px`;
+  node.style.top = `${top}px`;
+  if (width) node.style.width = `${width}px`;
+  return node;
+}
+
+// flowMap draws the map. label is its sentence for a screen reader. name(step) gives the two lines under a
+// step, which named "trunk" keeps for the steps outside every path. onPick(key) makes every stop and
+// path a button; picked is the key of the one in use.
+function flowMap(steps, { label, name = null, named = "all", pathText, states = null, taken = {}, onPick = null, picked = "" }) {
+  const map = GoWorkerLogic.flowLayout(steps, { named: name ? named : "", text: pathText, states, taken });
+  const root = element("div", `flow-map${states ? " is-live" : ""}${picked ? " has-picked" : ""}`);
+  if (label) {
+    root.setAttribute("role", onPick ? "group" : "img");
+    root.setAttribute("aria-label", label);
+  } else {
+    root.setAttribute("aria-hidden", "true");
+  }
+  if (!map.nodes.length) return root;
+  const canvas = element("div", "flow-map-canvas");
+  canvas.style.width = `${map.width}px`;
+  canvas.style.height = `${map.height}px`;
+  const svg = svgNode("svg", { viewBox: `0 0 ${map.width} ${map.height}`, width: map.width, height: map.height, class: "flow-map-lines", "aria-hidden": "true" });
+  // What a task did goes over what it did not.
+  const order = ["skipped", "pending", "", "done", "failed", "active"];
+  for (const { d, state } of map.edges.toSorted((a, b) => order.indexOf(a.state) - order.indexOf(b.state))) svg.append(svgNode("path", { d, class: `flow-edge${state ? ` is-${state}` : ""}` }));
+  for (const { x, y, state, kind } of map.caps) svg.append(svgNode("circle", { cx: x, cy: y, r: kind === "start" ? 3 : 3.5, class: `flow-cap flow-cap-${kind}${state ? ` is-${state}` : ""}` }));
+  canvas.append(svg);
+  const stop = (key, className) => {
+    const node = element(onPick ? "button" : "span", className + (key === picked ? " is-picked" : ""));
+    if (onPick) {
+      node.type = "button";
+      // The list below the map has the same steps in reading order, so the keyboard goes there at once.
+      node.tabIndex = -1;
+      node.dataset.stop = key;
+      node.onclick = () => onPick(key);
+      if (key === picked) node.setAttribute("aria-current", "step");
+    }
+    return node;
+  };
+  for (const { key, path, x, y, w, state, last } of map.labels) {
+    const tag = stop(key, `flow-tag${last ? " is-else" : ""}${state ? ` is-${state}` : ""}`);
+    tag.textContent = pathText(path);
+    tag.title = pathText(path);
+    canvas.append(place(tag, x, y - 12, w));
+  }
+  for (const { key, type, step, x, y, state, deep } of map.nodes) {
+    const node = stop(key, `flow-stop flow-${type}${state ? ` is-${state}` : ""}`);
+    const disc = element("span", "flow-disc");
+    disc.append(icon(state === "done" || state === "failed" ? state : type));
+    node.append(disc);
+    const [first, second] = name?.(step) ?? [stepKindLabel(type)];
+    if (name && (named === "all" || !deep)) {
+      node.append(element("span", "flow-name", first), element("span", "flow-who", second ?? ""));
+      place(node, x - 52, y - 14, 104);
+    } else {
+      node.title = [first, second].filter(Boolean).join(" · ");
+      if (onPick) node.setAttribute("aria-label", node.title);
+      place(node, x - 14, y - 14, 28);
+    }
+    canvas.append(node);
+  }
+  root.append(canvas);
+  return root;
+}

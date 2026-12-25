@@ -45,6 +45,7 @@ initTeamView();
 initWorkflowsView();
 initTriggerForm();
 initWebhookSettings();
+initPalette();
 initNotificationSettings();
 for (const [idx, name] of tabNames.entries()) {
   const tabBtn = $("tab-" + name);
@@ -88,8 +89,8 @@ for (const id of ["settings-drawer", "usage-dialog"]) {
 // Language changes redraw everything from the cached snapshot and events without a reload.
 onLanguageChange(() => {
   shownApprovalKey = null;
-  shownFailureKey = "";
-  shownWorkKey = "";
+  shownFailureKey = null;
+  shownWorkKey = null;
   shownStepsKey = "";
   shownTaskId = null;
   catalogKey = "";

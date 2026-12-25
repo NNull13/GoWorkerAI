@@ -460,6 +460,17 @@ function populateDrawerFromConfig(memberName) {
   $("member-mcp").value = split.mcp.join(", ");
   $("member-skills").value = isNew ? "" : (profileCfg.skills ?? []).join(", ");
   refreshDrawerChips();
+  teamDrawerState.saved = memberDraft();
+}
+
+// memberDraft is what the form says. When it differs from the first one, there is work to lose.
+function memberDraft() {
+  return JSON.stringify([...$("team-drawer-form").querySelectorAll("input, select, textarea")]
+    .map((field) => (["checkbox", "radio"].includes(field.type) ? field.checked : field.value)));
+}
+
+function isMemberChanged() {
+  return Boolean(teamDrawerState) && memberDraft() !== teamDrawerState.saved;
 }
 
 function openTeamDrawer(memberName, triggerEl) {
@@ -673,8 +684,7 @@ function refreshTeamLanguage() {
 
 function initTeamView() {
   $("team-add-card").addEventListener("click", () => openTeamDrawer(null, $("team-add-card")));
-  $("team-drawer-close").addEventListener("click", () => $("team-drawer").close());
-  $("team-drawer-cancel").addEventListener("click", () => $("team-drawer").close());
+  guardDrawer($("team-drawer"), isMemberChanged, [$("team-drawer-close"), $("team-drawer-cancel")]);
   $("team-drawer-form").addEventListener("submit", submitTeamDrawer);
   $("team-drawer-reload").addEventListener("click", reloadConflictedConfig);
   $("team-authority-cancel").addEventListener("click", () => $("team-authority-dialog").close());

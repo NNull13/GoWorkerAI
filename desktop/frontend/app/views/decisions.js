@@ -62,6 +62,11 @@ function renderTaskPaths(task) {
   const taken = GoWorkerLogic.takenPaths({ decisions, events: taskEvents.get(task.id) });
   const owners = GoWorkerLogic.stepOwners({ task: { ...task, steps: taskSteps.get(task.id) ?? task.steps }, members: currentMembers, steps });
   const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status, owners, taken);
+  const states = Object.fromEntries(progress.map((entry) => [entry.id, entry.state === "current" && ["awaiting_approval", "paused"].includes(task.status) ? "waiting" : entry.state]));
+  patchChildren($("task-map"), [flowMap(steps, {
+    label: t("flow.map.label"), pathText: pathName, states, taken,
+    name: (step) => [step.type === "agent" ? step.id : step.type === "decision" ? decisionName(step.id) : t(`task.kind.${step.type}`), owners[step.id] ?? ""],
+  })]);
   const list = $("task-steps");
   list.replaceChildren();
   for (const [index, step] of progress.filter((entry) => entry.state !== "skipped").entries()) {

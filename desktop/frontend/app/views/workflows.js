@@ -111,14 +111,6 @@ function stepKindLabel(type) {
   return type || "step";
 }
 
-function stepKindGlyph(type) {
-  if (type === "agent") return "◈";
-  if (type === "check") return "✓";
-  if (type === "approval") return "◎";
-  if (type === "decision") return "◇";
-  return "•";
-}
-
 // memberSelectValue is the option of the step's selector that is selected;
 // a step with neither role nor profile selects the placeholder (value "").
 function memberSelectValue(step) {
@@ -183,23 +175,6 @@ function buildMemberField(step) {
   });
   field.append(crossHint, problem);
   return field;
-}
-
-function buildMiniStepPill(step, displayMap) {
-  const type = editorStepTypes.includes(step?.type) ? step.type : "agent";
-  const pill = element("span", `mini-step mini-step-${type}`);
-  const glyph = element("span", "mini-step-glyph", stepKindGlyph(type));
-  glyph.setAttribute("aria-hidden", "true");
-  let text = stepKindLabel(type);
-  if (type === "agent" && (step?.profile || step?.role)) {
-    const shortName = step.profile ? (displayMap.get(step.profile)?.shortLabel ?? step.profile) : step.role;
-    text = `${text} · ${shortName}`;
-  } else if (type === "decision") {
-    // The last path, for every other case, is always there.
-    text = tn("flow.paths_count", { count: (step.paths?.length ?? 0) + 1 });
-  }
-  pill.append(glyph, element("span", "mini-step-text", text));
-  return pill;
 }
 
 function renderWorkflows() {
@@ -271,20 +246,7 @@ function renderWorkflows() {
     card.append(metaRow);
     card.append(workflowTriggersNode(name));
 
-    if (steps.length > 0) {
-      const flow = element("ol", "workflow-mini-steps");
-      steps.forEach((step, idx) => {
-        const li = element("li", "workflow-mini-item");
-        li.append(buildMiniStepPill(step, displayMap));
-        if (idx < steps.length - 1) {
-          const arrow = element("span", "mini-step-arrow", "→");
-          arrow.setAttribute("aria-hidden", "true");
-          li.append(arrow);
-        }
-        flow.append(li);
-      });
-      card.append(flow);
-    }
+    if (steps.length > 0) card.append(flowMap(steps, { label: flowSentence(steps, displayMap), pathText: pathName }));
 
     const actions = element("div", "workflow-card-actions");
     const editBtn = element("button", "action-button workflow-edit-button", t("workflows.card.edit"));
@@ -299,12 +261,25 @@ function renderWorkflows() {
   }
 }
 
+// flowSentence says a flow in words, for a screen reader.
+function flowSentence(steps, displayMap) {
+  return steps.map((step) => {
+    if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
+    if (step.type !== "agent") return stepKindLabel(step.type);
+    return [stepKindLabel("agent"), step.role || displayMap.get(step.profile)?.shortLabel || step.profile].filter(Boolean).join(" ");
+  }).join(", ");
+}
+
 function openTemplatePicker(triggerEl) {
   if (!currentConfig) return;
   setWorkflowsFeedback("");
   workflowTemplateTrigger = triggerEl || null;
   choosingTemplate = false;
   const dialog = $("workflow-template-dialog");
+  for (const card of dialog.querySelectorAll("[data-template]")) {
+    const { steps } = GoWorkerLogic.workflowTemplate(card.dataset.template, currentConfig, t);
+    card.querySelector(".template-card-flow")?.replaceChildren(flowMap(steps, { label: "", pathText: pathName }));
+  }
   if (!dialog.open) dialog.showModal();
   $("template-fix-issue")?.focus();
 }
@@ -381,6 +356,7 @@ function buildInitialEditorState(workflowName, templateKind, triggerEl) {
     name: isNew ? (source.name ?? "") : workflowName,
     projects: Array.isArray(source.projects) ? [...source.projects] : [],
     inputs: inputNames.map((inName) => schemaToEditorField(inName, inputsMap[inName], isNew)),
+    open: "",
     steps: (Array.isArray(source.steps) ? source.steps : []).map(stepToEditorStep),
     triggerEl: triggerEl || null,
   };
@@ -679,25 +655,108 @@ function renderEditorSteps() {
     ...steps.map((step, index) => stepCard(step, steps, index, [])),
     reviewWarning((gap) => !gap.path && gap.steps === workflowEditorState.steps),
   );
+  renderStart();
+  renderEditorMap();
+}
+
+// renderStart says where the flow runs and what it asks for. Like a step, it opens to be edited.
+function renderStart() {
+  const { projects, inputs, open } = workflowEditorState;
+  const asks = inputs.map((field) => field.name.trim()).filter(Boolean).map(inputLabelText);
+  const card = $("workflow-start");
+  const opened = open === "start";
+  card.className = `step-builder-card step-kind-start${opened ? " is-open is-picked" : ""}`;
+  $("workflow-start-body").hidden = !opened;
+  const toggle = $("workflow-start-toggle");
+  toggle.setAttribute("aria-expanded", String(opened));
+  toggle.onclick = () => openStep("start");
+  $("workflow-start-what").textContent = [
+    asks.length ? t("flow.start.asks", { inputs: joinNames(asks) }) : t("flow.start.asks_nothing"),
+    projects.length ? t("flow.start.in", { projects: joinNames(projects) }) : t("workflows.field.projects_required"),
+  ].join(" · ");
+}
+
+// renderEditorMap draws the flow above its steps. A stop opens its step.
+function renderEditorMap() {
+  const { steps, open } = workflowEditorState;
+  const displayMap = profileDisplayMap(currentConfig);
+  const owner = new Map(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => (step.paths ?? []).map((path) => [path, step])));
+  const scrolled = $("workflow-map").firstChild?.scrollLeft ?? 0;
+  $("workflow-map").replaceChildren(flowMap(steps, {
+    label: t("flow.map.label"),
+    picked: open,
+    named: "trunk",
+    pathText: (path) => pathTitle(owner.get(path), path),
+    name: (step) => step.type === "agent" ? [step.id, stepWho(step, displayMap)]
+      : [step.paths ? step.name || stepKindLabel("decision") : stepKindLabel(step.type), ""],
+    onPick: openStep,
+  }));
+  if (scrolled) $("workflow-map").firstChild.scrollLeft = scrolled;
+}
+
+function stepWho(step, displayMap) {
+  return step.role || displayMap.get(step.profile)?.shortLabel || step.profile || t("workflows.step.member_choose");
+}
+
+// openStep opens one step, or the path of a decision, and closes the rest. The one that is open closes.
+function openStep(uid) {
+  for (const { step } of GoWorkerLogic.placedSteps(workflowEditorState.steps)) {
+    const path = step.paths?.find((item) => item.uid === uid);
+    if (path) path.folded = false;
+  }
+  workflowEditorState.open = workflowEditorState.open === uid ? "" : uid;
+  renderEditorSteps();
+  const card = document.querySelector(`#workflow-steps-section [data-uid="${uid}"]`);
+  card?.querySelector(".step-open, .path-toggle")?.focus({ preventScroll: true });
+  if (!workflowEditorState.open || !card) return;
+  // The map stays on top, as high as its paths need.
+  card.style.scrollMarginTop = `${$("workflow-map").offsetHeight + 8}px`;
+  card.scrollIntoView({ block: "start", behavior: calmMotion() ? "auto" : "smooth" });
+}
+
+// isStepOpen says that a step, or something inside it, is the one being edited.
+function isStepOpen(step) {
+  const { open } = workflowEditorState;
+  return step.uid === open || (step.paths ?? []).some((path) => path.uid === open || path.steps.some(isStepOpen));
+}
+
+// stepSentence says a closed step in three parts: its name, what it does, and who does it.
+function stepSentence(step) {
+  if (step.type === "agent") {
+    return [GoWorkerLogic.inputLabel(step.id), GoWorkerLogic.firstLine(step.prompt.trim()) || t("flow.step.no_prompt"), stepWho(step, profileDisplayMap(currentConfig))];
+  }
+  if (step.type === "check") return [stepKindLabel("check"), t("workflows.step.check_note")];
+  if (step.type === "approval") {
+    return [stepKindLabel("approval"), step.of.length ? t("flow.step.reviews", { steps: joinNames(step.of) }) : t("workflows.step.of_required")];
+  }
+  return [step.name || stepKindLabel("decision"), t("flow.step.paths", { paths: joinNames(step.paths.map((path) => pathTitle(step, path))) })];
+}
+
+// stepToggle is the line of a step, closed or open. It opens the step.
+function stepToggle(step, opened) {
+  const [title, what, who] = stepSentence(step);
+  const toggle = flowButton("step-open", "", () => openStep(step.uid));
+  toggle.setAttribute("aria-expanded", String(opened));
+  const disc = element("span", `flow-disc flow-${step.type}`);
+  disc.append(icon(step.type));
+  const words = element("span", "step-words");
+  words.append(element("span", "step-title", title), element("span", "step-what", what));
+  toggle.append(disc, words);
+  if (who) toggle.append(element("span", "step-who", who));
+  return toggle;
 }
 
 // stepCard draws the step at a position of a list: that of the workflow, or that of a path, which is
 // the last one of branches.
 function stepCard(stepObj, list, index, branches) {
   const stepNum = allStepIds().indexOf(stepObj.id) + 1;
-  const card = element("article", `step-builder-card step-kind-${stepObj.type}`);
+  const opened = isStepOpen(stepObj);
+  const card = element("article", `step-builder-card step-kind-${stepObj.type}${opened ? " is-open" : ""}${stepObj.uid === workflowEditorState.open ? " is-picked" : ""}`);
   card.dataset.uid = stepObj.uid;
 
   const header = element("div", "step-card-header");
   const identity = element("div", "step-card-identity");
-  const indexBadge = element("span", "step-number-badge numeric", String(stepNum));
-  const kindPill = element("span", `mini-step mini-step-${stepObj.type}`);
-  const glyph = element("span", "mini-step-glyph", stepKindGlyph(stepObj.type));
-  glyph.setAttribute("aria-hidden", "true");
-  kindPill.append(glyph, element("span", "", stepKindLabel(stepObj.type)));
-  identity.append(indexBadge, kindPill);
-  // The name of a decision is a field of its card.
-  if (!stepObj.paths) identity.append(element("code", "step-id-chip", stepObj.id));
+  identity.append(stepToggle(stepObj, opened));
 
   const moveButton = (className, text, name, delta) => {
     const button = flowButton(`action-button step-move-btn ${className}`, text, () => {
@@ -736,6 +795,7 @@ function stepCard(stepObj, list, index, branches) {
   cardErr.setAttribute("role", "alert");
   cardErr.hidden = true;
   body.append(cardErr);
+  body.hidden = !opened;
   card.append(header, body);
   return card;
 }
@@ -943,6 +1003,16 @@ function renderWorkflowDrawerFromState() {
   renderEditorSteps();
 }
 
+// draftText is what the editor would publish. When it differs from the first one, there is work to lose.
+function draftText() {
+  return JSON.stringify(editorStateToEditPayload(workflowEditorState, true));
+}
+
+// isWorkflowChanged says that the editor has work that nobody published.
+function isWorkflowChanged() {
+  return Boolean(workflowEditorState) && draftText() !== workflowEditorState.saved;
+}
+
 function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   if (!currentConfig) return;
   setWorkflowsFeedback("");
@@ -952,6 +1022,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   renderWorkflowDrawerFromState();
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
+  workflowEditorState.saved = draftText();
   if (workflowEditorState.isNew) {
     $("workflow-name").focus();
   } else {
@@ -995,6 +1066,7 @@ function addStep(type, list) {
   step.id = GoWorkerLogic.nextStepId(type, allStepIds());
   if (type === "decision") Object.assign(step, { name: "", paths: newDecisionPaths(), unknown: "", trying: newTry() });
   list.push(step);
+  workflowEditorState.open = step.uid;
   if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.type === "agent").map(({ id }) => id);
   renderEditorSteps();
   focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".decision-name", ".step-remove-btn");
@@ -1126,8 +1198,16 @@ async function copyYamlToClipboard() {
   status.textContent = copied ? t("workflows.yaml.copied") : t("workflows.yaml.copy_failed");
 }
 
+// showInStart opens the first card when it holds the node, because a closed card hides its errors.
+function showInStart(node) {
+  if (workflowEditorState.open === "start" || !node?.closest?.("#workflow-start-body")) return;
+  workflowEditorState.open = "start";
+  renderEditorSteps();
+}
+
 function showTopSectionError(errId, message, focusEl) {
   const el = $(errId);
+  showInStart(el);
   if (el) {
     el.hidden = false;
     el.textContent = message;
@@ -1140,6 +1220,7 @@ function showTopSectionError(errId, message, focusEl) {
 
 function showInputRowError(rowEl, field, message, openAdvanced = false) {
   if (!rowEl) return false;
+  showInStart(rowEl);
   if (openAdvanced) {
     const adv = rowEl.querySelector("details.input-advanced");
     if (adv && !adv.hidden) adv.open = true;
@@ -1165,15 +1246,16 @@ function showInputRowError(rowEl, field, message, openAdvanced = false) {
 }
 
 // unfoldPaths opens the paths around a step, so that what is wrong in it can be seen.
-function unfoldPaths(branches) {
+function unfoldPaths(branches, uid = "") {
   const folded = branches.filter(({ path }) => path.folded);
-  if (folded.length === 0) return;
+  if (folded.length === 0 && (!uid || workflowEditorState.open === uid)) return;
+  if (uid) workflowEditorState.open = uid;
   for (const { path } of folded) path.folded = false;
   renderEditorSteps();
 }
 
 function showStepCardError({ step, branches }, field, message, openAdvanced = false) {
-  unfoldPaths(branches);
+  unfoldPaths(branches, step.uid);
   const card = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"]`);
   if (!card) return false;
   if (step.paths) {
@@ -1211,7 +1293,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
 }
 
 function showOutputRowError({ step, branches }, index, field, message) {
-  unfoldPaths(branches);
+  unfoldPaths(branches, step.uid);
   step.advancedOpen = true;
   const card = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"]`);
   const adv = card?.querySelector("details.step-advanced");
@@ -1221,7 +1303,7 @@ function showOutputRowError({ step, branches }, index, field, message) {
 
 // showPathError shows what is wrong in a path next to it, with the focus on the rule or on what fixes it.
 function showPathError({ step, branches }, path, message, selector) {
-  unfoldPaths([...branches, { step, path }]);
+  unfoldPaths([...branches, { step, path }], step.uid);
   const card = $("workflow-steps-list").querySelector(`[data-uid="${path.uid}"]`);
   showTopSectionError(`path-error-${path.uid}`, message, card.querySelector(selector) ?? card.querySelector(".path-toggle"));
 }
@@ -1354,7 +1436,7 @@ function validateReviews() {
   const [gap] = reviewGaps();
   if (!gap) return true;
   const { steps } = workflowEditorState;
-  unfoldPaths(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => (step.paths ?? []).map((path) => ({ step, path }))));
+  unfoldPaths(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => (step.paths ?? []).map((path) => ({ step, path }))), gap.path?.uid);
   $("workflow-steps-list").querySelector(".review-warning:not([hidden]) .review-fix").focus();
   return false;
 }
@@ -1600,6 +1682,7 @@ function refreshWorkflowsLanguage() {
 }
 
 function initWorkflowsView() {
+  $("workflow-start-icon").append(icon("start"));
   $("workflow-new-button").addEventListener("click", () => openTemplatePicker($("workflow-new-button")));
   $("workflow-add-card").addEventListener("click", () => openTemplatePicker($("workflow-add-card")));
   $("workflows-go-home").addEventListener("click", () => {
@@ -1654,8 +1737,7 @@ function initWorkflowsView() {
     }
   });
 
-  $("workflow-drawer-close").addEventListener("click", () => $("workflow-drawer").close());
-  $("workflow-drawer-cancel").addEventListener("click", () => $("workflow-drawer").close());
+  guardDrawer($("workflow-drawer"), isWorkflowChanged, [$("workflow-drawer-close"), $("workflow-drawer-cancel")]);
   $("workflow-drawer-reload").addEventListener("click", reloadConflictedWorkflowConfig);
   $("workflow-drawer-form").addEventListener("submit", submitWorkflowDrawer);
 

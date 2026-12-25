@@ -44,7 +44,7 @@ const view = vm.createContext({
   element: node,
   $: () => fake,
 });
-for (const name of ["decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
 Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {} });
@@ -60,7 +60,7 @@ process.stdout.write(JSON.stringify({
   options: view.roleOptionsList(config, state.steps[0].role),
   published: view.published,
   refused,
-  pills: state.steps.map((s) => view.buildMiniStepPill(s, new Map()).children[1].text),
+  who: state.steps.map((s) => (s.type === "agent" ? view.stepWho(s, view.profileDisplayMap(config)) : "")),
   selects: state.steps.map((s) => view.memberSelectValue(s)),
 }));`
 
@@ -72,7 +72,7 @@ type editorResult struct {
 
 	Published bool     `json:"published"`
 	Refused   []string `json:"refused"`
-	Pills     []string `json:"pills"`
+	Who       []string `json:"who"`
 	Selects   []string `json:"selects"`
 }
 
@@ -127,7 +127,7 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 		wantInvalid                 string
 		wantRoles                   []map[string]any
 		wantRefused                 string
-		wantPills                   []string
+		wantWho                     []string
 		wantSelects                 []string
 	}{
 		{name: "implement saved without changes", workflow: "implement", validate: true},
@@ -190,17 +190,17 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 			wantRefused: "workflows.step.member_required",
 		},
 		{
-			name: "pill shows the role name", workflow: "implement",
-			wantPills: []string{"workflows.step.kind.agent · Implementer", "workflows.step.kind.agent · Reviewer", "workflows.step.kind.approval"}, wantSelects: []string{"role:Implementer", "role:Reviewer", ""},
+			name: "a closed step says its role", workflow: "implement",
+			wantWho: []string{"Implementer", "Reviewer", ""}, wantSelects: []string{"role:Implementer", "role:Reviewer", ""},
 		},
 		{
-			name: "pill shows the profile of a member", workflow: "implement", edit: `state.steps[0].role = ""; state.steps[0].profile = "implementer";`,
+			name: "a closed step says its member", workflow: "implement", edit: `state.steps[0].role = ""; state.steps[0].profile = "implementer";`,
 			want: func(t *testing.T, wf map[string]any) {
 				s := step(t, wf, "implement")
 				delete(s, "role")
 				s["profile"] = "implementer"
 			},
-			wantPills: []string{"workflows.step.kind.agent · implementer", "workflows.step.kind.agent · Reviewer", "workflows.step.kind.approval"}, wantSelects: []string{"profile:implementer", "role:Reviewer", ""},
+			wantWho: []string{"implementer", "Reviewer", ""}, wantSelects: []string{"profile:implementer", "role:Reviewer", ""},
 		},
 		{
 			name: "unrelated edit keeps rework, revise, judge and output", workflow: "implement", edit: `state.steps[1].prompt = "Look again.";`,
@@ -229,8 +229,8 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 			if tt.wantRoles != nil && !reflect.DeepEqual(got.Options, tt.wantRoles) {
 				t.Errorf("role options = %v, want %v", got.Options, tt.wantRoles)
 			}
-			if tt.wantPills != nil && !reflect.DeepEqual(got.Pills, tt.wantPills) {
-				t.Errorf("pills = %v, want %v", got.Pills, tt.wantPills)
+			if tt.wantWho != nil && !reflect.DeepEqual(got.Who, tt.wantWho) {
+				t.Errorf("who does each step = %v, want %v", got.Who, tt.wantWho)
 			}
 			if tt.wantSelects != nil && !reflect.DeepEqual(got.Selects, tt.wantSelects) {
 				t.Errorf("selector values = %v, want %v", got.Selects, tt.wantSelects)

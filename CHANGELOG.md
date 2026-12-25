@@ -4,6 +4,12 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The window draws each workflow as a map: its steps in a line that opens at a decision and closes below it. You see it in the cards of **Flows**, in the templates, in the editor and in a task, where the map is live: it shows what is done, what runs, which path the task took and where it failed.
+- The editor of a workflow shows one line for each step and opens one step at a time. The map stays on top; click a step or a path in it to go there.
+- **Search or do** (Cmd+K or Ctrl+K) goes to any task, workflow or page and starts the usual actions from the keyboard.
+- The window has a new look: clearer buttons, fields and focus, one main action per place, and messages that show over the page without moving it. The Cockpit shows how far each agent at work is.
+- The editors of **Flows** and **Team** ask before they close with changes that you did not save. Escape lost them.
+- After a change of language, a running task no longer shows the result of another one.
 - The window opens faster on a long history: it reads the events in larger pages and asks for the state once at the end, not after every page. A page of `GET /events` now says `more` when later events already wait.
 - The system notice of a trigger that stopped working shows again when a trigger that you changed in the configuration stops too. It showed only the first time.
 - **Flows** has three more templates, for work that is not code: **Check invoices**, **Answer support mail** and **Review contracts**. Each one reads a text, takes a path by the amount or the kind, and leaves a draft for your review: it sends nothing and changes no file. When the amount or the kind is not clear, the task asks you. `examples/check-invoice.yaml` is the first one as a file.

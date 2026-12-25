@@ -393,7 +393,7 @@ assert.deepEqual([test.value, test.disabled], ["equals", true]);
 next.inputs.shift();
 context.refreshDecisions();
 assert.deepEqual([field.value, test.hidden, holder.hidden], ["", true, true]);
-`, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // The warning of a path without a review has one button, which puts the review where it works.
@@ -429,7 +429,7 @@ assert.equal(byClass("review-warning").every(({ hidden }) => hidden), true);
 state.steps[0].paths[0].steps[0].profile = "dev";
 context.refreshDecisions();
 assert.equal(byClass("review-warning").filter(({ hidden }) => !hidden).length, 1);
-`, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 func TestStepsMoveBetweenPaths(t *testing.T) {
@@ -554,7 +554,7 @@ for (const [name, index, want] of [
   assert.equal(page.dialog.open, undefined);
   assert.equal(page.all((node) => node.textContent === "Delete path", page.card(page.route.uid)).length, 0);
 }
-`, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // A person asks a question, folds a path and closes a menu without losing what they wrote.
@@ -639,8 +639,8 @@ const cards = [];
 Object.assign(home.$("workflows-grid"), { querySelectorAll: () => [], insertBefore: (node) => cards.push(node) });
 Object.assign(home.context, { workflowsConfigLoaded: true, workflowTriggersNode: () => home.context.document.createElement("div") });
 home.context.renderWorkflows();
-const words = home.all((node) => ["badge tone-neutral", "mini-step-text"].includes(node.className), cards[0]).map((node) => node.textContent);
-assert.deepEqual([words[0], words.at(-1)], ["10 steps", "2 paths"]);
+const words = home.all((node) => /^(badge tone-neutral|flow-tag)/.test(node.className), cards[0]).map((node) => node.textContent);
+assert.deepEqual(words, ["10 steps", "A", "Otherwise"], "the card counts every step and draws both paths");
 
 // Escape closes a menu and not the editor.
 const [menu] = byClass("card-menu", card(path.uid));
@@ -654,7 +654,7 @@ menu.open = true;
 assert.equal(key("a"), false);
 assert.equal(key("Escape"), true);
 assert.equal(menu.open, false);
-`, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // Trying a decision sends its rules with the values as a person wrote them, and lights the path up.
@@ -742,7 +742,7 @@ const run = async () => {
   assert.deepEqual(sent, ["rule"]);
   assert.equal(route.trying.values[amount.uid], "many");
 })().catch((error) => { console.error(error); process.exit(1); });
-`, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // An error that the daemon finds shows next to what it names, inside the paths that hold it.
@@ -777,5 +777,5 @@ context.handleWorkflowSaveError(new RequestError({ code: "CONFIG_INVALID", path:
 assert.deepEqual(shown, []);
 assert.match($("workflow-drawer-error").textContent, /wrong/);
 assert.equal(state.steps.length, 1);
-`, "logic.js", "i18n.js", "app/ui.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }

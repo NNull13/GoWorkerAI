@@ -238,6 +238,16 @@ function renderProviders(gauges) {
   $("cockpit-providers-checked").textContent = currentProviders?.checked_at ? t("cockpit.providers.checked", { time: formatTime(currentProviders.checked_at) }) : "";
 }
 
+// laneTrack draws the steps of a task as short lines: done, the one at work, and the ones to come.
+function laneTrack({ stepNumber, stepTotal, finishing }) {
+  const track = element("span", "lane-track");
+  track.setAttribute("aria-hidden", "true");
+  for (let n = 1; n <= (stepTotal ?? 0); n++) {
+    track.append(element("span", finishing || n < stepNumber ? "is-done" : n === stepNumber ? "is-current" : ""));
+  }
+  return track;
+}
+
 function renderLanes(lanes) {
   const rows = [];
   $("cockpit-lanes-card").hidden = lanes.length === 0;
@@ -256,11 +266,12 @@ function renderLanes(lanes) {
     const usage = usageByTask[lane.taskId];
     if (usage) parts.push(t("cockpit.lanes.tokens", { tokens: formatUsageTokens(usage) }));
     const head = element("span", "row-head tone-blue");
-    const dot = element("span", "dot");
-    dot.setAttribute("aria-hidden", "true");
-    head.append(dot, element("strong", "", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
+    const avatar = element("span", "member-avatar lane-avatar", (lane.member ?? lane.profile ?? "?").slice(0, 2).toUpperCase());
+    avatar.setAttribute("aria-hidden", "true");
+    button.append(avatar);
+    head.append(element("strong", "", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
     if (lane.overBudget) head.append(element("span", "cockpit-over", t("cockpit.lanes.over")));
-    button.append(head, element("span", "cockpit-lane-title", lane.title), element("small", "cockpit-note", parts.join(" · ")));
+    button.append(head, element("span", "cockpit-lane-title", lane.title), element("small", "cockpit-note", parts.join(" · ")), laneTrack(lane));
     item.append(button);
     rows.push(item);
   }

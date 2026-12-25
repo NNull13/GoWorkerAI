@@ -941,8 +941,8 @@ function askAboutSteps({ title, steps, opener, remove }) {
   });
 }
 
-// openFlowDialog asks something about the steps. An action gets the chosen place, if there are any.
-function openFlowDialog({ title, text, places, actions, opener }) {
+// openFlowDialog asks before a change. An action gets the chosen place, if there are any. stay names the button that changes nothing.
+function openFlowDialog({ title, text, places, actions, stay = t("flow.cancel"), opener }) {
   const dialog = $("flow-dialog");
   $("flow-dialog-title").textContent = title;
   const body = [];
@@ -960,7 +960,7 @@ function openFlowDialog({ title, text, places, actions, opener }) {
       dialog.close();
       run(places?.[chosen]);
     })),
-    flowButton("action-button", t("flow.cancel"), () => dialog.close()),
+    flowButton("action-button", stay, () => dialog.close()),
   );
   dialog.onclose = () => {
     if (!acted) opener?.focus();

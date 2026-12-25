@@ -17,6 +17,7 @@ function makeWindow() {
       this.tag = tag;
       this.children = [];
       this.dataset = {};
+      this.style = {};
       this.listeners = {};
       this.attributes = {};
       this.value = "";
@@ -43,8 +44,8 @@ function makeWindow() {
   const $ = (id) => registry[id] ??= new FakeNode(id);
   const calls = [];
   const context = vm.createContext({
-    document: { createElement: (tag) => new FakeNode(tag), querySelectorAll: () => [] },
-    $, calls, focused, FakeNode,
+    document: { createElement: (tag) => new FakeNode(tag), createElementNS: (_, tag) => new FakeNode(tag), querySelectorAll: () => [] },
+    $, calls, focused, FakeNode, setTimeout: () => 0, clearTimeout: () => {},
     t: (key, params) => key + (params ? JSON.stringify(params) : ""),
     tn: (key) => key,
     has: () => false,
@@ -638,4 +639,94 @@ const save = () => run("saveWebhookSettings({preventDefault() {}})");
   assert.equal($("webhooks-save").disabled, false);
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "app/views/webhooks.js")
+}
+
+// Leaving a drawer with changes asks first, by its buttons and by Escape. Without changes it just closes.
+func TestDrawerAsksBeforeLosingWork(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const cases = [
+  ["a button, nothing changed", false, "click", {}, 1, 0],
+  ["a button, with changes", true, "click", {}, 0, 1],
+  ["Escape, nothing changed", false, "keydown", {key: "Escape"}, 1, 0],
+  ["Escape, with changes", true, "keydown", {key: "Escape"}, 0, 1],
+  ["the browser asks to close, with changes", true, "cancel", {}, 0, 1],
+  ["another key", true, "keydown", {key: "a"}, 0, 0],
+  ["Escape that closed a menu", true, "keydown", {key: "Escape", defaultPrevented: true}, 0, 0],
+  ["Escape while writing with an input method", true, "keydown", {key: "Escape", isComposing: true}, 0, 0],
+];
+for (const [name, changed, type, event, wantClosed, wantAsked] of cases) {
+  const { context, $, focused } = makeWindow();
+  load(context, process.argv[1]);
+  const asked = [];
+  let closed = 0, prevented = false;
+  context.openFlowDialog = (question) => {
+    asked.push(question);
+    $("flow-dialog-actions").lastChild = new context.FakeNode("stay");
+  };
+  $("drawer").close = () => { closed += 1; };
+  vm.runInContext("(changed) => guardDrawer($('drawer'), () => changed, [$('close')])", context)(changed);
+  $(type === "click" ? "close" : "drawer").dispatchEvent({ type, preventDefault: () => { prevented = true; }, ...event });
+  assert.deepEqual([closed, asked.length], [wantClosed, wantAsked], name);
+  assert.equal(prevented, wantClosed + wantAsked > 0, name + ": the browser does not close it by itself");
+  if (!asked.length) continue;
+  assert.equal(focused.at(-1).tag, "stay", name + ": Enter keeps the work");
+  asked[0].actions[0][2]();
+  assert.equal(closed, 1, name + ": discarding closes it");
+}
+`, "app/ui.js")
+}
+
+// A change of language forgets what was drawn, so a running task never keeps the result of another.
+func TestLanguageChangeForgetsTheWorkOfAnotherTask(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+context.request = () => new Promise(() => {});
+context.document.getElementById = $;
+load(context, process.argv[1], process.argv[2], process.argv[3]);
+const run = (code) => vm.runInContext(code, context);
+run('renderTaskWork({id: "t_1", status: "succeeded"}, null)');
+$("work-section").hidden = false;
+$("task-work").children = ["the result of t_1"];
+const reset = fs.readFileSync(process.argv[4], "utf8").match(/^  shown\w+Key = .*;$/gm);
+assert.ok(reset.length >= 3);
+run(reset.join("\n"));
+run('renderTaskWork({id: "t_2", status: "running"}, null)');
+assert.deepEqual([$("work-section").hidden, $("task-work").children.length], [true, 0]);
+`, "app/state.js", "app/ui.js", "app/views/approval.js", "app/main.js")
+}
+
+// The palette finds by any words, in any order, without accents. What waits for the person comes first.
+func TestPaletteFindsAndRuns(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+const did = [];
+context.GoWorkerLogic = require(process.argv[1]);
+context.label = (status) => status;
+context.taskTitle = (task) => task.title;
+context.openTask = (id) => did.push(id);
+context.openWorkflowEditor = (name) => did.push("edit " + name);
+context.openSettings = () => did.push("settings");
+context.setTab = (name) => did.push("tab " + name);
+context.document.getElementById = $;
+load(context, process.argv[2], process.argv[3]);
+const run = (code) => vm.runInContext(code, context);
+run('var tabNames = ["cockpit"]; currentConfig = {workflows: {"revisión-legal": {}}}; currentSnapshot = {tasks: [{id: "t_1", title: "Exportar a CSV", status: "running"}, {id: "t_2", title: "Revisión del año", status: "awaiting_approval"}]};');
+$("palette-list").querySelectorAll = () => [];
+for (const id of Array.from({ length: 12 }, (_, i) => "palette-row-" + i)) $(id).scrollIntoView = () => {};
+context.element = (tag, className, text = "") => Object.assign(new context.FakeNode(tag), { className, textContent: text, scrollIntoView() {} });
+context.icon = () => new context.FakeNode("svg");
+const find = (words) => { $("palette-input").value = words; return run("renderPalette()"); };
+assert.equal(find("")[0].name, "Revisión del año", "what waits comes first");
+const names = (words) => [...find(words).map(({ name }) => name)];
+assert.deepEqual(names("REVISION"), ["Revisión del año", "revisión-legal"]);
+assert.deepEqual(names("ano revision"), ["Revisión del año"], "in any order, without accents");
+assert.deepEqual(names("csv"), ["Exportar a CSV"]);
+assert.deepEqual([names("zzz").length, $("palette-empty").hidden], [0, false]);
+run("runPalette(paletteCommands()[0])");
+run('runPalette(paletteCommands().find(({ group }) => group === "palette.flows"))');
+assert.deepEqual(did, ["t_2", "tab workflows", "edit revisión-legal"]);
+`, "logic.js", "app/state.js", "app/palette.js")
 }

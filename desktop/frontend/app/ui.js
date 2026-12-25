@@ -142,6 +142,36 @@ function appendField(list, key, value, className) {
   list.append(row);
 }
 
+// guardDrawer closes a drawer with its buttons and with Escape, and asks first when there is work to lose.
+// Escape is taken at the key: a browser may let a page refuse the closing only once.
+function guardDrawer(drawer, changed, closers) {
+  const leave = (event) => {
+    event.preventDefault();
+    if (!changed()) {
+      drawer.close();
+      return;
+    }
+    openFlowDialog({
+      title: t("leave.title"),
+      text: t("leave.text"),
+      actions: [["action-danger", t("leave.discard"), () => drawer.close()]],
+      stay: t("leave.stay"),
+      opener: document.activeElement,
+    });
+    $("flow-dialog-actions").lastChild.focus();
+  };
+  for (const closer of closers) closer.addEventListener("click", leave);
+  drawer.addEventListener("cancel", leave);
+  drawer.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) leave(event);
+  });
+}
+
+// calmMotion says that the person asked their computer for less movement.
+function calmMotion() {
+  return matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function taskTitle(task) {
   return GoWorkerLogic.taskTitle(task);
 }
@@ -174,8 +204,13 @@ function errorText(error, fallbackKey = "errors.backend_unreachable") {
   return error instanceof RequestError ? formatAPIError(error.payload, error.status) : t(fallbackKey);
 }
 
+let feedbackTimer = null;
+
+// setFeedback says what just happened, over the page. An error stays until the next action.
 function setFeedback(text, tone = "info") {
   const node = $("action-feedback");
+  clearTimeout(feedbackTimer);
+  if (text && tone !== "red") feedbackTimer = setTimeout(() => setFeedback(""), 6000);
   if (!text) {
     node.hidden = true;
     node.textContent = "";
