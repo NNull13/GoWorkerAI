@@ -1170,14 +1170,15 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .cockpit-column { display: grid; gap: 16px; align-content: start; min-width: 0; }
 
 .cockpit-alerts { padding: 16px; }
-.cockpit-alerts:not(.has-alerts) { padding: 0; border: 0; background: none; }
+.cockpit-alerts:not(.has-alerts) { padding: 0; border: 0; background: none; box-shadow: none; }
 .cockpit-alerts:not(.has-alerts) .cockpit-card-head { display: none; }
 .cockpit-alerts.has-alerts { border-left: 3px solid var(--amber); }
 /* Before the first task every figure is a zero: the first steps say more. */
 .cockpit.is-new :is(.cockpit-kpis, .cockpit-column:first-child, .cockpit-card:has(#cockpit-intake)) { display: none; }
 .cockpit.is-new .cockpit-grid { grid-template-columns: minmax(0, 1fr); }
-.cockpit-clear { color: var(--green); }
-.cockpit-clear::before { content: "✓" / ""; margin-right: 8px; }
+.cockpit-clear { display: flex; align-items: center; gap: var(--s-2); margin: 0; color: var(--soft); font-size: var(--t-s); }
+.cockpit-clear[hidden] { display: none; }
+.cockpit-clear::before { content: "✓" / ""; display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--green-line); border-radius: 50%; color: var(--green); font-size: 11px; }
 .cockpit-alert-list { margin: 0; padding: 0; list-style: none; }
 .cockpit-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; color: var(--tone); }
 .cockpit-alert + .cockpit-alert { border-top: 1px solid var(--line-soft); }
