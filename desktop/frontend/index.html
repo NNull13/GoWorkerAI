@@ -31,6 +31,7 @@
     <script defer src="./app/views/connections.js"></script>
     <script defer src="./app/views/tools.js"></script>
     <script defer src="./app/views/tool_editor.js"></script>
+    <script defer src="./app/views/skills.js"></script>
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/team_work.js"></script>
     <script defer src="./app/views/decisions.js"></script>
@@ -501,6 +502,16 @@
                   <p id="member-outside" class="tool-outside" role="status"></p>
                 </fieldset>
 
+                <fieldset class="drawer-fieldset">
+                  <legend data-i18n="team.field.skills">Skills</legend>
+                  <small class="fieldset-hint" data-i18n="skills.hint">Guides that this member reads when they help with its work.</small>
+                  <ul id="member-skills-list" class="skill-list"></ul>
+                  <button type="button" id="member-new-skill" class="connection-chip is-add" data-i18n="skills.add">+ New skill</button>
+                  <input id="member-skills" type="hidden">
+                  <p id="member-skills-note" class="tool-outside" role="status"></p>
+                  <p id="error-member-skills" class="field-error" role="alert" hidden></p>
+                </fieldset>
+
                 <div class="form-field">
                   <label for="member-instructions"><span data-i18n="team.field.instructions">Instructions</span></label>
                   <textarea id="member-instructions" rows="4" data-i18n-placeholder="team.field.instructions_placeholder"></textarea>
@@ -556,14 +567,6 @@
                       <div id="member-mcp-chips" class="chip-bar"></div>
                       <small class="field-hint" data-i18n="team.field.mcp_hint">External tool servers it may use. Press a name to allow the whole server, or write server.tool to allow one tool.</small>
                       <p id="error-member-mcp" class="field-error" role="alert" hidden></p>
-                    </div>
-
-                    <div class="form-field">
-                      <label for="member-skills"><span data-i18n="team.field.skills">Skills</span></label>
-                      <input id="member-skills" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.skills_placeholder">
-                      <div id="member-skills-chips" class="chip-bar"></div>
-                      <small class="field-hint" data-i18n="team.field.skills_hint">Guides this member receives in each step. Press a name to add or remove it.</small>
-                      <p id="error-member-skills" class="field-error" role="alert" hidden></p>
                     </div>
                   </div>
                 </details>
@@ -1184,6 +1187,28 @@
               <button type="button" id="connection-try" class="action-button" data-i18n="connections.try">Test it</button>
               <button type="button" id="connection-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
               <button type="button" id="connection-remove" class="action-button action-danger" data-i18n="connections.remove" hidden>Remove</button>
+            </div>
+          </form>
+        </dialog>
+
+        <dialog id="skill-dialog" class="form-dialog" aria-labelledby="skill-title">
+          <div class="dialog-heading"><h2 id="skill-title"></h2><button type="button" id="skill-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="skill-form" novalidate>
+            <div id="skill-open" class="file-drop">
+              <span data-i18n="skills.drop">Drop here a .md file, or a folder with a SKILL.md</span>
+              <label class="text-button"><span data-i18n="skills.file">Choose files</span><input id="skill-file" type="file" accept=".md,.markdown" multiple class="sr-only"></label>
+              <label class="text-button"><span data-i18n="skills.folder">Choose a folder</span><input id="skill-folder" type="file" webkitdirectory class="sr-only"></label>
+            </div>
+            <label class="form-field"><span data-i18n="connections.field.name">Name</span><input id="skill-name" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-i18n-placeholder="skills.name_example"></label>
+            <label class="form-field"><span data-i18n="skills.when">When to use it</span><textarea id="skill-description" rows="2" data-i18n-placeholder="skills.when_example"></textarea><small class="field-hint" data-i18n="skills.when_hint">The member reads this line to decide whether to open the guide.</small></label>
+            <label class="form-field"><span data-i18n="skills.body">What to do</span><textarea id="skill-body" class="mono" rows="10" spellcheck="false" data-i18n-placeholder="skills.body_example"></textarea></label>
+            <p id="skill-files" class="tool-hint"></p>
+            <p id="skill-users" class="tool-hint"></p>
+            <p id="skill-error" class="field-error" role="alert"></p>
+            <div class="submit-actions">
+              <button type="submit" id="skill-save" class="action-button action-primary" data-i18n="connections.save">Save</button>
+              <button type="button" id="skill-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+              <button type="button" id="skill-remove" class="action-button action-danger" data-i18n="connections.remove" hidden>Remove</button>
             </div>
           </form>
         </dialog>

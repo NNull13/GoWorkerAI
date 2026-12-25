@@ -16,7 +16,7 @@ const drawerFieldMap = {
   max_turns: { errorId: "error-member-max-turns", controlId: "member-max-turns", advanced: true },
   tools: { errorId: "error-member-tools", controlId: "member-tools", advanced: true },
   mcp: { errorId: "error-member-mcp", controlId: "member-mcp", advanced: true },
-  skills: { errorId: "error-member-skills", controlId: "member-skills", advanced: true },
+  skills: { errorId: "error-member-skills", controlId: "member-new-skill", advanced: false },
 };
 
 function setTeamFeedback(text, tone = "green") {
@@ -265,9 +265,9 @@ function syncRadioCardClasses() {
 
 // A field that can change nothing for this member stays out, unless it already has a value.
 function syncUsefulFields() {
-  const { tools, mcp, skills } = availableConfigItems();
+  const { tools, mcp } = availableConfigItems();
   for (const [id, useful] of [
-    ["member-tools", tools.length > 0], ["member-mcp", mcp.length > 0], ["member-skills", skills.length > 0],
+    ["member-tools", tools.length > 0], ["member-mcp", mcp.length > 0],
     ["member-max-turns", chosenProviders().every(({ adapter }) => adapter === "claude")], ["member-isolation", $("member-isolation").value !== "none"],
   ]) {
     const control = $(id);
@@ -397,10 +397,9 @@ function availableConfigItems() {
     if (item.kind === "mcp") mcp.push(item.name);
     else tools.push(item.name);
   }
-  const skills = Object.keys(currentConfig?.skills ?? {}).sort((a, b) => a.localeCompare(b));
   tools.sort((a, b) => a.localeCompare(b));
   mcp.sort((a, b) => a.localeCompare(b));
-  return { tools, mcp, skills };
+  return { tools, mcp };
 }
 
 function isChipSelected(item, currentList, isMcp) {
@@ -448,7 +447,7 @@ function refreshDrawerChips() {
   renderMemberTools();
   renderChipBar("member-tools-chips", "member-tools", available.tools, false);
   renderChipBar("member-mcp-chips", "member-mcp", available.mcp, true);
-  renderChipBar("member-skills-chips", "member-skills", available.skills, false);
+  renderMemberSkills();
   syncUsefulFields();
 }
 
@@ -789,7 +788,7 @@ function initTeamView() {
   }
   $("member-tools").addEventListener("input", () => syncChipStates($("member-tools-chips"), $("member-tools"), false));
   $("member-mcp").addEventListener("input", () => syncChipStates($("member-mcp-chips"), $("member-mcp"), true));
-  $("member-skills").addEventListener("input", () => syncChipStates($("member-skills-chips"), $("member-skills"), false));
+  initSkills();
 
   $("team-authority-dialog").addEventListener("close", () => {
     pendingAuthorityPublish = null;

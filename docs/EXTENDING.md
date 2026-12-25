@@ -6,7 +6,7 @@ What you can add, from the easiest to the one that needs the most code. The firs
 | --- | --- | --- |
 | A step that calculates, asks an API or sends something | A [tool with code](CONFIGURATION.md#tools-made-of-code), in Go or Python, and a [step that uses it](CONFIGURATION.md#tool-steps) | **Tools**, then **+ Tool** in the workflow |
 | A service that agents use while they work | An [MCP server](CONFIGURATION.md#tools), by its address or its command | **Tools** |
-| Know-how for an agent | A [skill](CONFIGURATION.md#skills), a folder with a `SKILL.md` | The configuration |
+| Know-how for an agent | A [skill](CONFIGURATION.md#skills), a guide in Markdown | **Team**, in the form of a member |
 | A program of yours that starts work or follows it | A [webhook](CONFIGURATION.md#webhooks), or the [API](API.md) with the Go package `client` | Outside |
 | Another agent, trigger, or kind of step or tool for everyone | A package of this repository | Below |
 

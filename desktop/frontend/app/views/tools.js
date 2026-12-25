@@ -132,7 +132,7 @@ function takeFiles(node, take) {
   node.addEventListener("drop", (event) => {
     event.preventDefault();
     node.classList.remove("is-over");
-    if (event.dataTransfer.files[0]) void take(event.dataTransfer.files[0]);
+    if (event.dataTransfer.files[0]) void take(event.dataTransfer.files[0], event.dataTransfer);
   });
 }
 

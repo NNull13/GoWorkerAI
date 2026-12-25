@@ -2100,6 +2100,92 @@
     return next;
   }
 
+  // ---- Skills ------------------------------------------------------------------------
+
+  function skillName(name) {
+    return /^[a-z0-9][a-z0-9-]{0,63}$/.test(name);
+  }
+
+  // slugOf makes a name for a skill out of any text.
+  function slugOf(text) {
+    return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-$/, "");
+  }
+
+  function fromBase64(text) {
+    return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  }
+
+  function toBase64(bytes) {
+    let text = "";
+    for (const byte of bytes) text += String.fromCharCode(byte);
+    return btoa(text);
+  }
+
+  // frontText reads a text of the front matter: plain, in quotes, or in the lines below it.
+  function frontText(first, below) {
+    const text = [/^[|>][+-]?$/.test(first) ? "" : first, ...below.map((line) => line.trim())].filter(Boolean).join(" ");
+    if (/^".*"$/.test(text)) {
+      try {
+        return JSON.parse(text);
+      } catch {
+        return text.slice(1, -1);
+      }
+    }
+    return /^'.*'$/.test(text) ? text.slice(1, -1).replaceAll("''", "'") : text;
+  }
+
+  // readSkill takes a skill apart: what the form shows, the rest of its front matter, and its other files.
+  // A file without front matter takes its description from its first line.
+  function readSkill(files, fallback) {
+    const own = files.find(({ path }) => path === "SKILL.md");
+    const text = new TextDecoder().decode(own?.data ?? new Uint8Array()).replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+    const front = /^---\n([\s\S]*?\n)?---(?:\n|$)/.exec(text);
+    const body = front ? text.slice(front[0].length).replace(/^\n+/, "") : text;
+    const fields = {};
+    let extra = "";
+    for (const [block, key, first, below] of (front?.[1] ?? "").matchAll(/^([\w-]+):[ \t]*(.*)\n((?:(?:[ \t]+.*)?\n)*)/gm)) {
+      if (["name", "description"].includes(key)) fields[key] = frontText(first.trim(), below.split("\n"));
+      else extra += block;
+    }
+    const line = body.split("\n").map((one) => one.replace(/^#+\s*/, "").trim()).find(Boolean) ?? "";
+    return {
+      name: fields.name ?? slugOf(fallback), description: fields.description ?? (front ? "" : line.slice(0, 300)), body, extra,
+      files: files.filter((file) => file !== own),
+    };
+  }
+
+  // skillsIn finds the skills among some files: each folder with a SKILL.md, and each .md that is not in one.
+  function skillsIn(files) {
+    const folders = files.filter(({ path }) => /(^|\/)SKILL\.md$/.test(path)).map(({ path }) => path.slice(0, -"SKILL.md".length));
+    // A skill inside another one is one of its files.
+    const roots = folders.filter((folder) => !folders.some((other) => other !== folder && folder.startsWith(other)));
+    const inside = roots.map((root) => readSkill(files.filter(({ path }) => path.startsWith(root)).map((file) => ({ ...file, path: file.path.slice(root.length) })), root.split("/").at(-2) ?? ""));
+    const loose = files.filter(({ path }) => /\.(md|markdown)$/i.test(path) && !roots.some((root) => path.startsWith(root)));
+    return [...inside, ...loose.map(({ path, data }) => readSkill([{ path: "SKILL.md", data }], path.split("/").at(-1).replace(/\.\w+$/, "")))];
+  }
+
+  // skillFiles writes a skill as the files that the agents read.
+  function skillFiles({ name, description, extra, body, files }) {
+    const text = `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n${extra}---\n${body.trimEnd()}\n`;
+    return [{ path: "SKILL.md", data: new TextEncoder().encode(text) }, ...files];
+  }
+
+  // withSkill puts a skill in the configuration, in place of the previous one, or takes it out. The
+  // members that had it follow.
+  function withSkill(config, previous, skill) {
+    const next = deepClone(config);
+    next.skills = { ...next.skills };
+    if (previous) delete next.skills[previous];
+    if (skill) next.skills[skill.name] = { description: skill.description, files: skillFiles(skill).map(({ path, data }) => ({ path, data: toBase64(data) })) };
+    if (!Object.keys(next.skills).length) delete next.skills;
+    for (const profile of Object.values(next.profiles ?? {})) {
+      if (!previous || !profile.skills?.includes(previous)) continue;
+      profile.skills = profile.skills.flatMap((name) => (name !== previous ? [name] : skill ? [skill.name] : []));
+      if (!profile.skills.length) delete profile.skills;
+    }
+    return next;
+  }
+
   const STANDARD_ROLES = Object.keys(STARTER_ROLES);
 
   // standardRole returns the key of a usual role by its name in the configuration, or "".
@@ -4230,6 +4316,13 @@
     inboxAlertKind,
     waitingByMember,
     taskRuns,
+    fromBase64,
+    readSkill,
+    skillFiles,
+    skillName,
+    skillsIn,
+    slugOf,
+    withSkill,
     foldRuns,
     taskOutcome,
     whoWorked,

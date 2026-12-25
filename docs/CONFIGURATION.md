@@ -418,7 +418,9 @@ workflows:
 
 ### Skills
 
-Skills are folders relative to the manifest directory. Each folder needs a
+A skill is a guide in Markdown that an agent reads when it helps with its work, with other files if it needs them. In the window, open a member in **Team**: under **Skills** you write one, or open a `.md` file or a folder, and choose which ones the member has. The same skill can serve several members.
+
+In a manifest, skills are folders relative to its directory. Each folder needs a
 `SKILL.md` with YAML front matter containing a `name` matching the manifest
 key and a nonempty `description` of at most 1024 characters. Names use
 lowercase letters, digits and hyphens, begin with a letter or digit, and have
