@@ -590,7 +590,7 @@ func TestCLIContractSmoke(t *testing.T) {
 	}
 	requireCLIFailure(t, 4, "another configuration is published now: look at goworker config show", append(state, "config", "apply", manifestPath, "--expect", "none")...)
 
-	for _, args := range [][]string{append(state, "doctor"), append(offline, "doctor", manifestPath)} {
+	for _, args := range [][]string{append(state, "doctor"), append(state, "doctor", "--json"), append(offline, "doctor", manifestPath)} {
 		profile := cliJSON[map[string]string](t, args...)
 		flags, hasFlags := profile["flags"]
 		if profile["profile"] != "fake" || profile["adapter"] != "fake" || profile["version"] != "built-in" ||

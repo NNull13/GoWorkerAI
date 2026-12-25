@@ -15,7 +15,7 @@ func recoverCommand(ctx context.Context, c *client.Client, args []string) error 
 		if err != nil {
 			return err
 		}
-		return printJSON(result)
+		return answer(ctx)(result, nil)
 	}
 	switch args[0] {
 	case "discard", "keep", "retry":
@@ -26,5 +26,5 @@ func recoverCommand(ctx context.Context, c *client.Client, args []string) error 
 	if err != nil {
 		return err
 	}
-	return printJSON(result)
+	return answer(ctx)(result, nil)
 }

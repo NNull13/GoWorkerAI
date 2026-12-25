@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -27,6 +26,7 @@ type Deps struct {
 // Run dispatches one operator CLI command. globals holds the global flags the
 // user passed, rendered for shell reuse, so printed hints reach the same daemon.
 func Run(ctx context.Context, deps Deps, c *client.Client, args []string, globals string) error {
+	ctx, args = withOutput(ctx, args, globals)
 	return withUsage(args[0], dispatch(ctx, deps, c, args, globals))
 }
 
@@ -90,7 +90,7 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		if len(args) != 1 {
 			return usage(Usage("whoami"))
 		}
-		return printResult(c.WhoAmI(ctx))
+		return answer(ctx)(c.WhoAmI(ctx))
 	case "watch":
 		if len(args) != 2 {
 			return usage(Usage("watch"))
@@ -133,7 +133,12 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 		var approval client.Approval
 		approval, err = resolveApproval(ctx, c, args[2])
 		if err == nil && approval.State == client.ApprovalPending {
-			PrintDecisionHints(os.Stderr, approval, globals)
+			// The commands follow the text that a person reads first.
+			if outputOf(ctx).text {
+				defer PrintDecisionHints(os.Stderr, approval, globals)
+			} else {
+				PrintDecisionHints(os.Stderr, approval, globals)
+			}
 		}
 		response = approval
 	default:
@@ -142,14 +147,5 @@ func control(ctx context.Context, adapters manifest.Adapters, c *client.Client, 
 	if err != nil {
 		return err
 	}
-	return printJSON(response)
-}
-
-func printJSON(value any) error { return json.NewEncoder(os.Stdout).Encode(value) }
-
-func printResult[T any](value T, err error) error {
-	if err != nil {
-		return err
-	}
-	return printJSON(value)
+	return answer(ctx)(response, nil)
 }

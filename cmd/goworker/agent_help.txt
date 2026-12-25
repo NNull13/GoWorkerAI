@@ -20,7 +20,7 @@ DAEMON
   NAME and sets GOWORKER_OPERATOR_TOKEN_FILE to the path it prints. Check yours with:
     goworker whoami
 
-LOOP
+LOOP (answers are JSON in a pipe; on a terminal add --json at the end of a command)
   1. Publish the manifest once (goworker init writes a first one):
        goworker config apply goworker.yaml
   2. Submit. The same --key returns the same task:

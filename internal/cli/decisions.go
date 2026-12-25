@@ -28,12 +28,12 @@ func choosePath(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(task)
+	return answer(ctx)(task, nil)
 }
 
 // tryDecision prints the path that a decision of the catalog gives for some
 // values, with the evaluator that tasks use.
-func tryDecision(catalog workflows.Catalog, args []string) error {
+func tryDecision(ctx context.Context, catalog workflows.Catalog, args []string) error {
 	if len(args) < 2 {
 		return usage(Usage("config"))
 	}
@@ -66,7 +66,7 @@ func tryDecision(catalog workflows.Catalog, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(ruling)
+	return answer(ctx)(ruling, nil)
 }
 
 // printQuestion prints what is missing for a decision and the paths to choose

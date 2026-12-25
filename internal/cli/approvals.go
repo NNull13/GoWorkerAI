@@ -50,7 +50,7 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(response)
+	return answer(ctx)(response, nil)
 }
 
 // requestChanges asks for the reviewed agent step to run again with feedback.
@@ -92,7 +92,7 @@ func requestChanges(ctx context.Context, c *client.Client, args []string) error 
 	if err != nil {
 		return err
 	}
-	return printJSON(response)
+	return answer(ctx)(response, nil)
 }
 
 // ReadFeedback reads reviewer feedback from a file path or stdin ("-").

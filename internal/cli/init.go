@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"text/template"
 
 	"github.com/NNull13/GoWorkerAI/v2/client/repository"
@@ -339,10 +340,11 @@ func InitCommand(ctx context.Context, args []string) error {
 	if stdoutIsTerminal() {
 		fmt.Fprintf(os.Stderr, "next: run goworker serve in another terminal, then goworker config apply %s\n", ShellQuote(path))
 	}
-	return printJSON(map[string]any{
-		"manifest": path, "project": repository.ProjectID(root), "root": root,
+	project := repository.ProjectID(root)
+	return say(ctx, map[string]any{
+		"manifest": path, "project": project, "root": root,
 		"workflows": selected.workflows,
-	})
+	}, fmt.Sprintf("Wrote %s\n  project: %s\n  workflows: %s\n", cell(path), cell(project), cell(strings.Join(selected.workflows, ", "))))
 }
 
 // stdoutIsTerminal reports whether stdout is a terminal. It is a variable so

@@ -60,4 +60,7 @@ About
   version          Show the version, commit and platform
   help             Show this text, or the guide for agents with --agent
 
+On a terminal the answers are text. Add --json at the end of a command, or pipe
+it, to get JSON.
+
 Run goworker COMMAND --help for its arguments.

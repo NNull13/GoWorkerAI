@@ -21,7 +21,7 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 		if err != nil {
 			return err
 		}
-		return printJSON(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)})
+		return answer(ctx)(map[string]any{"revision": rev.ID, "config": json.RawMessage(rev.Data)}, nil)
 	}
 	if len(args) < 2 || (args[0] != "apply" && args[0] != "validate" && args[0] != "try") {
 		return usage(Usage("config"))
@@ -36,15 +36,15 @@ func ConfigCommand(ctx context.Context, adapters manifest.Adapters, c *client.Cl
 	}
 	switch args[0] {
 	case "try":
-		return tryDecision(catalog, args[2:])
+		return tryDecision(ctx, catalog, args[2:])
 	case "validate":
-		return validateConfig(catalog, args[2:])
+		return validateConfig(ctx, catalog, args[2:])
 	default:
 		return applyConfig(ctx, c, payload, manifest.Warnings(catalog), args[2:])
 	}
 }
 
-func validateConfig(catalog workflows.Catalog, args []string) error {
+func validateConfig(ctx context.Context, catalog workflows.Catalog, args []string) error {
 	withRails := len(args) == 1 && args[0] == "--json"
 	if len(args) != 0 && !withRails {
 		return usage(Usage("config"))
@@ -57,8 +57,9 @@ func validateConfig(catalog workflows.Catalog, args []string) error {
 	}
 	if withRails {
 		result["rails"] = effectiveRails(catalog)
+		return printJSON(result)
 	}
-	return printJSON(result)
+	return say(ctx, result, "The configuration is valid.\n")
 }
 
 func applyConfig(ctx context.Context, c *client.Client, payload []byte, warnings, args []string) error {
@@ -88,7 +89,7 @@ func applyConfig(ctx context.Context, c *client.Client, payload []byte, warnings
 	if len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
-	return printJSON(result)
+	return say(ctx, result, "Published the configuration "+rev.ID+".\n")
 }
 
 // effectiveRails maps each workflow to the effective rails on each of its

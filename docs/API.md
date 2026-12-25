@@ -19,7 +19,7 @@ Go programs can use the [typed socket client](../client/README.md). The CLI uses
 
 ## Stability
 
-Within v2, endpoints, fields, error codes, and CLI exit codes are only added, never removed, renamed, or given another meaning. The same holds for the JSON that the CLI prints. Ignore the fields, event kinds, and values that you do not know: new ones can appear in any release. Tables and other text for people can change at any time. So can the text of `message` and of free-text reasons.
+Within v2, endpoints, fields, error codes, and CLI exit codes are only added, never removed, renamed, or given another meaning. The same holds for the JSON that the CLI prints into a pipe, into a file, or with `--json`. Ignore the fields, event kinds, and values that you do not know: new ones can appear in any release. Tables and other text for people can change at any time. So can the text of `message` and of free-text reasons.
 
 ## Errors
 

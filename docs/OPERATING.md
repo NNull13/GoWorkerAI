@@ -17,13 +17,15 @@ How to follow a task from submission to delivery in the terminal. If you have no
 
 The workflow and its inputs, here `implement` and `task`, are those of the [starter team](../README.md#ready-made-teams). The rest of this page explains each step. `goworker help --agent` prints a condensed copy for an agent, and `goworker mcp` sends the same text to its clients.
 
+On a terminal the commands answer with text and name the command to run next. Into a pipe or a file, or with `--json` at the end, they print JSON, one value per line. A program should always add `--json`. `diff`, `logs`, `version` and `token create` print the same everywhere.
+
 ## The loop
 
 1. **Publish the configuration** once, and after each change: `goworker config apply goworker.yaml`. `goworker init` writes the first one. See [Configuration](CONFIGURATION.md).
 2. **Submit.** `goworker submit WORKFLOW --project ID --input FILE` queues a task and prints it. The input is JSON of at most 64 KiB, and `--input -` reads it from stdin. Without `--input` it is `{}`. With `--key KEY`, repeating the command returns the same task. `--base TASK` starts from the work of [another task](CONFIGURATION.md#building-on-another-task).
 3. **Follow.**
-   - `goworker watch TASK` shows events until the task ends. `goworker status TASK` shows it once.
-   - `goworker wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]` blocks until the tasks end. With `--until attention` it also ends when one needs a person: an approval, or a pause with no `resume_at`. A pause that ends by itself is not attention. It prints one JSON line per task, with `next_actions`.
+   - `goworker watch TASK` shows events until the task ends. On a terminal it leaves out what tools answered; `--json` shows every event. `goworker status TASK` shows it once.
+   - `goworker wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]` blocks until the tasks end. With `--until attention` it also ends when one needs a person: an approval, or a pause with no `resume_at`. A pause that ends by itself is not attention. It prints each task, and in JSON one line per task, with `next_actions`.
    - `goworker logs TASK` lists the logs of its steps. `goworker logs TASK --step ID [--round N] [--repair N] [--tail BYTES]` prints the end of one, at most 64 KiB.
 4. **See what needs you.** `goworker inbox` lists it in order, with the exact commands that resolve each item. After that it lists the finished work that is ready to deliver. `goworker next` prints only the first thing to do.
 5. **Decide**, after `goworker approvals show TASK` and `goworker diff TASK`:

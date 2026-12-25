@@ -439,7 +439,7 @@ Antigravity requires macOS and `agy`. Its mapping is:
 
 The macOS sandbox restricts writes to the workspace (except in `read_only`), a per-attempt temporary directory, and shared `~/.gemini/antigravity-cli` state. It permits reading the user's keychain files and `~/.gemini` for sign-in, and `~/.local` for the executable. Other paths outside the home directory remain readable. MCP tools and workflows are denied in CLI settings, so the user's own MCP servers are unreachable. Profiles for this adapter must set `network: true`: its web search tool runs through the model API and no CLI setting removes it, so `network: false` cannot be enforced and is rejected. A workspace under the system temporary directory is rejected. The per-attempt directory is created beside the log, under home and outside the workspace.
 
-`goworker doctor` prints each profile's `access`, `network`, and the `flags` that enforce them.
+`goworker doctor` prints each profile's `access` and `network`, and with `--json` the `flags` that enforce them.
 
 ### Team
 
@@ -978,7 +978,7 @@ Reported usage counts cache reads and cache writes as input tokens, and includes
 
 ## Example: Codex profile
 
-Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline.
+Replace the executable and repository paths for your installation. Use `goworker doctor FILE` to check the configured executable offline. Without a file, `doctor` reads the published configuration, or `goworker.yaml` of the current folder while there is none.
 
 By default the adapter runs `codex -a never -c approval_policy="never" --disable memories --disable external_agent_memory_import exec --json --ephemeral --sandbox MODE [--model M] -` in the step workspace with the prompt on standard input. `MODE` is `read-only` or `workspace-write`, chosen by `access` and `network` as shown above; with `edit_and_run` and `network: true` the adapter adds `-c sandbox_workspace_write.network_access=true`. Codex rejects approval requests under `exec`, so a command that needs approval fails inside the run instead of waiting for a person. Codex may still print a warning about this on stderr.
 
@@ -1108,7 +1108,7 @@ Deciding stays with a person. The server never exposes approve, reject, deliver,
 
 ## Approval commands
 
-`goworker approvals show ID` takes an approval ID, or a task ID for its pending approval, and prints the approval JSON on stdout. For a pending approval it also prints lines on stderr with the exact commands: `goworker approve ID --hash FULLHASH` and `goworker reject ID --reason "..."`. Scripts that parse stdout are not affected. `goworker reject` fetches the hash itself. While the approval has revisions left, it also prints `revisions: N of M requested` and the `goworker request-changes ID --hash FULLHASH --feedback "..."` command. `goworker request-changes ID --hash HASH` takes the feedback from `--feedback TEXT` or `--feedback-file FILE` (`-` for stdin), exactly one of them. `approve`, `reject` and `request-changes` also accept a task ID in place of the approval ID and use the pending approval's current hash. `--hash` may be a prefix of at least 12 characters; any other mismatch exits with code 4. `approve TASK` without `--hash` asks y/N on a terminal and requires `--hash` otherwise. `--feedback -` reads the feedback from stdin.
+`goworker approvals show ID` takes an approval ID, or a task ID for its pending approval, and prints the approval on stdout: as text on a terminal, else as JSON. For a pending approval it also prints lines on stderr with the exact commands: `goworker approve ID --hash FULLHASH` and `goworker reject ID --reason "..."`. Scripts that parse stdout are not affected. `goworker reject` fetches the hash itself. While the approval has revisions left, it also prints `revisions: N of M requested` and the `goworker request-changes ID --hash FULLHASH --feedback "..."` command. `goworker request-changes ID --hash HASH` takes the feedback from `--feedback TEXT` or `--feedback-file FILE` (`-` for stdin), exactly one of them. `approve`, `reject` and `request-changes` also accept a task ID in place of the approval ID and use the pending approval's current hash. `--hash` may be a prefix of at least 12 characters; any other mismatch exits with code 4. `approve TASK` without `--hash` asks y/N on a terminal and requires `--hash` otherwise. `--feedback -` reads the feedback from stdin.
 
 ## Submitting
 
@@ -1130,7 +1130,7 @@ goworker submit investigate --project backend --input request.json --key investi
 goworker watch t_0001
 ```
 
-`goworker resubmit TASK [--cancel]` submits the source task's workflow, project, and inputs under the currently published revision. The source must be succeeded, failed, cancelled, interrupted, or paused. A paused source requires `--cancel` and is cancelled before submission. Publish the desired configuration first. The command prints the same task JSON as `submit`.
+`goworker resubmit TASK [--cancel]` submits the source task's workflow, project, and inputs under the currently published revision. The source must be succeeded, failed, cancelled, interrupted, or paused. A paused source requires `--cancel` and is cancelled before submission. Publish the desired configuration first. The command prints the new task as `submit` does.
 
 Resubmit does not reuse the original idempotency key or supply a new one, so each invocation creates a new task rather than deduplicating against the source. The normal `submit --key` deduplication behavior remains unchanged. If submission fails after cancellation, the source remains cancelled.
 

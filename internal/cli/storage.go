@@ -22,7 +22,7 @@ func storageCommand(ctx context.Context, c *client.Client, args []string) error 
 		if err != nil {
 			return err
 		}
-		return printJSON(stats)
+		return answer(ctx)(stats, nil)
 	case "prune":
 		return storagePrune(ctx, c, args[1:])
 	default:
@@ -53,5 +53,5 @@ func storagePrune(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(result)
+	return answer(ctx)(result, nil)
 }

@@ -14,31 +14,31 @@ import (
 func triggersCommand(ctx context.Context, c *client.Client, args []string) error {
 	switch {
 	case len(args) == 0 || len(args) == 1 && args[0] == "list":
-		return printResult(c.ListTriggers(ctx))
+		return answer(ctx)(c.ListTriggers(ctx))
 	case len(args) <= 2 && len(args) > 0 && args[0] == "log":
 		return triggerLog(ctx, c, args[1:])
 	case len(args) == 2 && args[0] == "try":
-		return printResult(c.TryTrigger(ctx, client.TryTriggerRequest{ID: args[1]}))
+		return answer(ctx)(c.TryTrigger(ctx, client.TryTriggerRequest{ID: args[1]}))
 	case len(args) == 1 && args[0] == "webhooks":
-		return printResult(c.Webhooks(ctx))
+		return answer(ctx)(c.Webhooks(ctx))
 	case len(args) == 2 && args[0] == "key":
-		return printResult(c.CreateWebhookKey(ctx, args[1]))
+		return answer(ctx)(c.CreateWebhookKey(ctx, args[1]))
 	case (len(args) == 2 || len(args) == 3) && args[0] == "start":
 		var req client.StartTriggerRequest
 		if len(args) == 3 {
 			req.Item = args[2]
 		}
-		return printResult(c.StartTrigger(ctx, args[1], req))
+		return answer(ctx)(c.StartTrigger(ctx, args[1], req))
 	case len(args) == 2 && args[0] == "pause":
-		return printResult(c.PauseTrigger(ctx, args[1]))
+		return answer(ctx)(c.PauseTrigger(ctx, args[1]))
 	case len(args) == 2 && args[0] == "resume":
-		return printResult(c.ResumeTrigger(ctx, args[1]))
+		return answer(ctx)(c.ResumeTrigger(ctx, args[1]))
 	case len(args) == 2 && args[0] == "password":
 		password, err := readPassword()
 		if err != nil {
 			return usage(err.Error())
 		}
-		return printResult(c.SetTriggerPassword(ctx, args[1], password))
+		return answer(ctx)(c.SetTriggerPassword(ctx, args[1], password))
 	case len(args) >= 2 && (args[0] == "run" || args[0] == "fire"):
 		flags := flag.NewFlagSet("triggers "+args[0], flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
@@ -55,7 +55,7 @@ func triggersCommand(ctx context.Context, c *client.Client, args []string) error
 			}
 			req.Data = raw
 		}
-		return printResult(c.FireTrigger(ctx, args[1], req))
+		return answer(ctx)(c.FireTrigger(ctx, args[1], req))
 	default:
 		return usage(Usage("triggers"))
 	}
@@ -79,5 +79,5 @@ func triggerLog(ctx context.Context, c *client.Client, args []string) error {
 		events = append(events, t.Events...)
 	}
 	slices.SortFunc(events, func(a, b client.Event) int { return cmp.Compare(b.Seq, a.Seq) })
-	return printJSON(client.EventList{Events: events})
+	return answer(ctx)(client.EventList{Events: events}, nil)
 }

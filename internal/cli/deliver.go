@@ -45,10 +45,10 @@ func deliverTask(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	if req.DryRun && result.State == client.IntegrationPending {
+	if req.DryRun && !outputOf(ctx).text && result.State == client.IntegrationPending {
 		fmt.Fprintf(os.Stderr, "merges cleanly into %s; nothing was changed and the project check did not run\n", result.Into)
 	}
-	return printJSON(result)
+	return answer(ctx)(result, nil)
 }
 
 // deliverProtected repeats a delivery that was refused because its target is

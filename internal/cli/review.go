@@ -127,12 +127,17 @@ func statusTask(ctx context.Context, c *client.Client, id string, printHints fun
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "reviews unavailable: %v\n", err)
 	}
+	status := taskStatus{Task: task, Reviews: stepReviews(evidenceOf(events.Events)), Gate: gateDecisions(events.Events)}
+	if outputOf(ctx).text {
+		err = answer(ctx)(status, nil)
+	}
 	printHints(task)
-	reviews := stepReviews(evidenceOf(events.Events))
-	printReviews(os.Stderr, reviews)
-	decisions := gateDecisions(events.Events)
-	printGateDecisions(os.Stderr, decisions)
-	return printJSON(taskStatus{Task: task, Reviews: reviews, Gate: decisions})
+	printReviews(os.Stderr, status.Reviews)
+	printGateDecisions(os.Stderr, status.Gate)
+	if outputOf(ctx).text {
+		return err
+	}
+	return answer(ctx)(status, nil)
 }
 
 // diffCommand prints the latest diff a step of a task stored.

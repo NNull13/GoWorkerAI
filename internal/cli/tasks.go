@@ -41,7 +41,7 @@ func submit(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(task)
+	return answer(ctx)(task, nil)
 }
 
 func resubmit(ctx context.Context, c *client.Client, args []string) error {
@@ -87,7 +87,7 @@ func resubmit(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(task)
+	return answer(ctx)(task, nil)
 }
 
 func readInput(path string) ([]byte, error) {
@@ -209,5 +209,5 @@ func handleTask(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(response)
+	return answer(ctx)(response, nil)
 }

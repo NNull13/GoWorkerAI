@@ -41,7 +41,7 @@ func waitCommand(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	for _, wait := range waits {
-		if err := printJSON(wait); err != nil {
+		if err := answer(ctx)(wait, nil); err != nil {
 			return err
 		}
 	}

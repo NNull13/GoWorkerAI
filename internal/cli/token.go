@@ -16,9 +16,9 @@ import (
 func tokenCommand(ctx context.Context, c *client.Client, args []string) error {
 	switch {
 	case len(args) == 1 && args[0] == "list":
-		return printResult(c.ListTokens(ctx))
+		return answer(ctx)(c.ListTokens(ctx))
 	case len(args) == 2 && args[0] == "revoke":
-		return printResult(c.RevokeToken(ctx, args[1]))
+		return answer(ctx)(c.RevokeToken(ctx, args[1]))
 	case len(args) < 2 || args[0] != "create" || strings.HasPrefix(args[1], "-"):
 		return usage(Usage("token"))
 	}

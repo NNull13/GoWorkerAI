@@ -21,5 +21,5 @@ func usageReport(ctx context.Context, c *client.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	return printJSON(report)
+	return answer(ctx)(report, nil)
 }

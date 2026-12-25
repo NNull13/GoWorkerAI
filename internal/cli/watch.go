@@ -19,7 +19,7 @@ func watch(ctx context.Context, adapters manifest.Adapters, c *client.Client, id
 			return err
 		}
 		for _, event := range page.Events {
-			if err := printJSON(event); err != nil {
+			if err := say(ctx, event, eventLine(event, time.TimeOnly)); err != nil {
 				return err
 			}
 			switch client.TaskStatus(event.Kind) {
