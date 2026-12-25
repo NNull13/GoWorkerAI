@@ -153,7 +153,9 @@ async function loadTeam() {
 async function loadWorkflows() {
   const errNode = $("workflows-error");
   try {
-    const configData = await request("./config");
+    // Without the functions, a step can still use a mail.
+    const [configData, list] = await Promise.all([request("./config"), request("./functions").catch(() => toolbox)]);
+    toolbox = list;
     currentConfigRevision = configData?.revision ?? "";
     currentConfig = configData?.config ?? null;
     workflowsConfigLoaded = true;

@@ -808,6 +808,7 @@ async function closeTool() {
   toolEditor = null;
   toolCode = null;
   renderTools();
+  refreshToolSteps();
 }
 
 function refreshToolsLanguage() {

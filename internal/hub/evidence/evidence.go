@@ -30,6 +30,8 @@ type Results struct {
 	// Cut is what to tell the agent about the run of the latest step that did not
 	// finish. It is empty when there is none.
 	Cut string
+	// Started is the step whose tool was about to act outside and did not say how it ended.
+	Started string
 }
 
 // LastStep returns the last step before position index that the task ran, or "".

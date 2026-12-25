@@ -44,7 +44,7 @@ const view = vm.createContext({
   element: node, structuredClone,
   $: () => fake,
 });
-for (const name of ["../flow_map", "../flow_graph", "../member_picker", "member_role", "decisions", "decision_editor", "triggers", "trigger_drafts", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "../flow_graph", "../member_picker", "member_role", "decisions", "decision_editor", "triggers", "trigger_drafts", "tool_step", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
 Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {}, offerUndo(text, undo) { view.undo = undo; } });

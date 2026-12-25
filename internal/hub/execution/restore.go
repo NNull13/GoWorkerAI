@@ -12,7 +12,7 @@ import (
 func (h *Runner) restore(ctx context.Context, id string, workflow workflows.Workflow) (*pastRun, error) {
 	kinds := append([]tasks.EventKind{tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted,
 		tasks.ApprovalApproved, tasks.ApprovalSuperseded, tasks.ApprovalChangesRequested, tasks.ReviewRevise, tasks.EventKind(tasks.Paused), tasks.EventKind(tasks.Ready), tasks.TaskRepinned,
-		tasks.StepDecided, tasks.StepSkipped}, evidence.RoundKinds...)
+		tasks.StepDecided, tasks.StepSkipped, tasks.ToolStarted}, evidence.RoundKinds...)
 	events, err := h.Store.Events(ctx, id, kinds...)
 	if err != nil {
 		return nil, err

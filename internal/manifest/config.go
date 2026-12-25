@@ -32,6 +32,7 @@ const (
 	StepCheck    = "check"
 	StepApproval = "approval"
 	StepDecision = "decision"
+	StepTool     = "tool"
 )
 
 // Input types.
@@ -296,12 +297,25 @@ type Step struct {
 	// Rework sends an earlier agent step back for another round when this
 	// agent step's handoff field holds a value.
 	Rework *StepRework `json:"rework,omitempty" yaml:"rework,omitempty"`
+	// Tool is the tool that a tool step uses once, and With what each of its
+	// inputs receives. OnFailure is stop, the default, or continue.
+	Tool      string               `json:"tool,omitempty" yaml:"tool,omitempty"`
+	With      map[string]StepValue `json:"with,omitempty" yaml:"with,omitempty"`
+	OnFailure string               `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
 	// Paths are the ways out of a decision step, and Else the last one.
 	Paths []StepPath `json:"paths,omitempty" yaml:"paths,omitempty"`
 	Else  *StepElse  `json:"else,omitempty" yaml:"else,omitempty"`
 	// Unknown says what a decision does when a missing value leaves the choice
 	// open: wait for a person, the default, or take the path with that name.
 	Unknown string `json:"unknown,omitempty" yaml:"unknown,omitempty"`
+}
+
+// StepValue is what an input of a tool receives: from names an input of the task
+// (input.NAME), a field of an earlier step (STEP.FIELD), its whole answer (STEP),
+// task.id or task.project; value is always the same.
+type StepValue struct {
+	From  string          `json:"from,omitempty" yaml:"from,omitempty"`
+	Value json.RawMessage `json:"value,omitempty" yaml:"value,omitempty"`
 }
 
 // StepContext declares the source of a reading list and the evidence mode.

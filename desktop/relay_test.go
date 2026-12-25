@@ -47,6 +47,17 @@ assert.equal(short(run("cancelled", 0, story(ada, ["cancelled", 0]))), "ada:stop
 assert.equal(short(run("queued", 0, [])), "ada:todo:1:0 rex:todo:1:0 you:todo:1:0");
 assert.deepEqual(logic.taskRuns({task: {id: "t", workflow: "gone", status: "queued", step: 0}, workflows, nowMs: base}), []);
 
+// A tool has its turn, with what it handed over or why it failed.
+const tool = {id: "tell", type: "tool", tool: "chat"};
+const use = (on_failure, status, step, ...events) => logic.taskRuns({task: {id: "t", workflow: "x", status, step}, events: story(...events), workflows: {x: {steps: [{...tool, on_failure}, {id: "ok", type: "approval"}]}}, members, nowMs: base + 60000});
+const told = use("continue", "awaiting_approval", 1, ["step_completed", 0, {output: '{"ok":true}'}], ["awaiting_approval", 1]);
+assert.deepEqual([short(told), told[0].text], ["chat:done:1:0 you:need:1:0", '{"ok":true}']);
+const untold = use("continue", "awaiting_approval", 1, ["step_completed", 0, {output: '{"ok":false,"error":"No signal. Try later."}'}], ["awaiting_approval", 1]);
+assert.deepEqual([untold[0].state, untold[0].reason], ["failed", "No signal."]);
+assert.equal(short(use("stop", "succeeded", 1, ["step_completed", 0, {output: '{"ok":false}'}])), "chat:done:1:0");
+assert.equal(use("stop", "failed", 0, ["running", 0], ["failed", 0, {reason: "tool_failed: no key"}])[0].reason, "tool_failed: no key");
+assert.equal(short(use("stop", "running", 0, ["running", 0])), "chat:live:1:0 you:todo:1:0");
+
 const folded = logic.foldRuns([1, 1, 2, 3, 3].map((round) => ({round})));
 assert.deepEqual([folded.hidden, folded.runs.length], [1, 3]);
 

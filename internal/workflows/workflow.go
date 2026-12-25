@@ -42,6 +42,7 @@ const (
 	StepCheck    StepKind = "check"
 	StepApproval StepKind = "approval"
 	StepDecision StepKind = "decision"
+	StepTool     StepKind = "tool"
 )
 
 // InputType is the primitive type of a task input field.
@@ -194,7 +195,8 @@ func (o Output) Limit() int {
 }
 
 // Step is one stage of a workflow. Agent steps use Profile or Role, Prompt, From,
-// Context, Output and MaxFixAttempts. Approval steps use Of. Decision steps use
+// Context, Output and MaxFixAttempts. Tool steps use Tool, With, GoOn and Output.
+// Approval steps use Of. Decision steps use
 // Decision.
 type Step struct {
 	// In is the path of a decision that holds the step. It is zero for a step
@@ -202,6 +204,11 @@ type Step struct {
 	In Branch
 	// Decision holds the paths of a decision step and is nil for any other.
 	Decision *Decision
+	// Tool is the tool that a tool step uses once, With what each of its inputs
+	// receives, and GoOn lets the task follow when it fails.
+	Tool string
+	With map[string]Value
+	GoOn bool
 	// CompletionStatus enables the completion protocol for an agent step
 	// whose profile permits continuation.
 	CompletionStatus bool

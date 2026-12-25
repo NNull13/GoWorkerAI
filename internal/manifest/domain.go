@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,11 @@ func (c configDTO) Catalog() (workflows.Catalog, error) {
 		w := c.Workflows[id].domain(id, cat.Profiles)
 		if w.Rails, err = c.Workflows[id].Rails.catalog(joinPath(joinPath("workflows", id), "rails")); err != nil {
 			return workflows.Catalog{}, err
+		}
+		for i, step := range w.Steps {
+			if tool, ok := cat.ToolByName(step.Tool); ok && step.Tool != "" {
+				w.Steps[i].Output = workflows.ToolOutput(tool, step.GoOn)
+			}
 		}
 		cat.Workflows[id] = w
 	}
@@ -293,6 +299,15 @@ func (s Step) domain(profile workflows.Profile) workflows.Step {
 	}
 	if s.Rework != nil {
 		step.Rework = s.Rework.normalized().domain()
+	}
+	if s.Type == StepTool {
+		step.Tool, step.GoOn = s.Tool, s.OnFailure == onFailureContinue
+		for name, value := range s.With {
+			if step.With == nil {
+				step.With = make(map[string]workflows.Value, len(s.With))
+			}
+			step.With[name] = workflows.Value{From: value.From, Fixed: slices.Clone(value.Value)}
+		}
 	}
 	if s.Type == StepDecision {
 		step.Decision = s.decision()

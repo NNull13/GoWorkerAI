@@ -34,7 +34,8 @@ function toolItems() {
 
 // toolUses says who uses a tool, as [kind, name] pairs.
 function toolUses(name) {
-  return connectionMembers(name).map((member) => ["member", member]);
+  const flows = Object.entries(currentConfig?.workflows ?? {}).filter(([, { steps }]) => GoWorkerLogic.placedSteps(steps ?? []).some(({ step }) => step.tool === name));
+  return [...connectionMembers(name).map((member) => ["member", member]), ...flows.map(([flow]) => ["workflow", flow])];
 }
 
 function toolIcon({ icon: name, tool }) {
@@ -67,10 +68,14 @@ function renderTools() {
   patchChildren($("tools-list"), items.map(toolRow));
 }
 
-// openNewTool asks what to create. wanted gets the tool that comes out of it.
-function openNewTool(opener, wanted = null) {
+// openNewTool asks what to create. wanted gets the tool that comes out of it. A step has no use for
+// the services that only agents understand.
+function openNewTool(opener, wanted = null, forStep = false) {
   toolWanted = wanted;
-  for (const button of $("new-tool-services").children) button.disabled = !currentConfig;
+  for (const button of $("new-tool-services").children) {
+    button.disabled = !currentConfig;
+    button.hidden = forStep && button.dataset.kind !== "mail";
+  }
   $("new-tool-no-team").hidden = Boolean(currentConfig);
   $("new-tool-error").textContent = "";
   const dialog = $("new-tool-dialog");

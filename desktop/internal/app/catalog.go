@@ -51,6 +51,9 @@ type formStep struct {
 	Timeout string `json:"timeout,omitempty"`
 	// Role names the team role of a role step, so the desktop can find the coordinator flow.
 	Role string `json:"role,omitempty"`
+	// Tool and OnFailure let the story of a task show the turn of a tool step.
+	Tool      string `json:"tool,omitempty"`
+	OnFailure string `json:"on_failure,omitempty"`
 	// In is the paths that hold the step, from the outermost one.
 	In []formBranch `json:"in,omitempty"`
 	// Paths are the ways out of a decision step.

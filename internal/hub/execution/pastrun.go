@@ -26,6 +26,10 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 	switch event.Kind {
 	case tasks.CoordinatorWoken, tasks.EventKind(tasks.Waiting):
 		p.evidence.Round.Observe(event)
+	case tasks.ToolStarted:
+		if event.Step < len(p.workflow.Steps) {
+			p.evidence.Started = p.workflow.Steps[event.Step].ID
+		}
 	case tasks.StepSkipped:
 		// Neither a skipped step nor a decision changes the workspace, so an
 		// approval before it still holds.
@@ -39,7 +43,11 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 			return err
 		}
 		p.evidence.Add(step)
-		p.approved = nil
+		p.evidence.Started = ""
+		if _, i, ok := p.workflow.Step(step.Step); !ok || p.workflow.Steps[i].Kind != workflows.StepTool {
+			// A tool works outside the workspace.
+			p.approved = nil
+		}
 		if event.Kind == tasks.StepCompleted && p.revision != nil && p.revision.Step == step.Step {
 			p.revision = nil
 		}

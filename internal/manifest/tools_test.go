@@ -367,3 +367,58 @@ func TestCodeToolUnderARail(t *testing.T) {
 		t.Errorf("error = %v", err)
 	}
 }
+
+func toolStepManifest(t *testing.T, steps string) []byte {
+	t.Helper()
+	return []byte(strings.Replace(string(codeManifest(t, func(*Tool) {})), `"projects":["app"],"steps":[{"id":"a","type":"agent","profile":"dev"}]`,
+		`"projects":["app"],"inputs":{"who":{"type":"string","max_bytes":100},"many":{"type":"integer"}},"steps":[`+steps+`]`, 1))
+}
+
+func TestToolStep(t *testing.T) {
+	cat, err := Parse(toolStepManifest(t, `
+		{"id":"tell","type":"tool","tool":"send","with":{"to":{"from":"input.many"}},"on_failure":"continue"},
+		{"id":"way","type":"decision","paths":[{"name":"bad","rules":[{"field":"tell.ok","is":"equals","value":"false"}],"then":"finish"}],"else":{"then":"continue"}},
+		{"id":"a","type":"agent","profile":"dev","from":["tell"]}`), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := cat.Workflows["fix"].Steps[0]
+	if step.Kind != workflows.StepTool || step.Tool != "send" || !step.GoOn || step.With["to"].From != "input.many" {
+		t.Errorf("step = %+v", step)
+	}
+	if step.Output == nil || len(step.Output.Fields) != 3 || step.Output.Fields[2].Name != "id" {
+		t.Errorf("output = %+v", step.Output)
+	}
+}
+
+func TestToolStepRefuses(t *testing.T) {
+	agent := `{"id":"a","type":"agent","profile":"dev"},`
+	for name, tt := range map[string]struct{ steps, want string }{
+		"no tool":         {`{"id":"s","type":"tool"}`, "name the tool"},
+		"unknown tool":    {`{"id":"s","type":"tool","tool":"other"}`, `no tool "other"`},
+		"nothing to give": {`{"id":"s","type":"tool","tool":"send"}`, `say what "to" receives`},
+		"unknown name":    {`{"id":"s","type":"tool","tool":"send","with":{"to":{"from":"task.id"},"cc":{"from":"task.id"}}}`, `does not take "cc"`},
+		"both":            {`{"id":"s","type":"tool","tool":"send","with":{"to":{"from":"task.id","value":"a"}}}`, "either from or value"},
+		"another type":    {`{"id":"s","type":"tool","tool":"send","with":{"to":{"value":3}}}`, "of type string"},
+		"unknown input":   {`{"id":"s","type":"tool","tool":"send","with":{"to":{"from":"input.other"}}}`, `no input "other"`},
+		"later step":      {`{"id":"s","type":"tool","tool":"send","with":{"to":{"from":"a"}}},` + strings.TrimSuffix(agent, ","), "not declared before"},
+		"no such field":   {agent + `{"id":"s","type":"tool","tool":"send","with":{"to":{"from":"a.name"}}}`, `step "a" has no output`},
+		"prompt":          {`{"id":"s","type":"tool","tool":"send","prompt":"x","with":{"to":{"from":"task.id"}}}`, "prompt is not allowed in tool steps"},
+		"in an agent":     {`{"id":"a","type":"agent","profile":"dev","tool":"send"}`, "tool is not allowed in agent steps"},
+		"after a failure": {`{"id":"s","type":"tool","tool":"send","on_failure":"later","with":{"to":{"from":"task.id"}}}`, "want \"stop\" or \"continue\""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse(toolStepManifest(t, tt.steps), testAdapters); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	data := strings.Replace(string(toolStepManifest(t, `{"id":"s","type":"tool","tool":"send","with":{"to":{"from":"task.id"}}}`)), `"tools":["send"]`, `"tools":[]`, 1)
+	if _, err := Parse([]byte(data), testAdapters); err != nil {
+		t.Errorf("a step needs no grant: %v", err)
+	}
+	data = strings.Replace(data, `"tools":[`, `"rails":{"ceilings":{"effects":"deny"}},"tools":[`, 1)
+	if _, _, err := ParseSnapshot([]byte(data), testAdapters); err == nil || !strings.Contains(err.Error(), "acts outside: the rails forbid it") {
+		t.Errorf("rails error = %v", err)
+	}
+}

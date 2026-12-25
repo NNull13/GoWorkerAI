@@ -36,6 +36,18 @@ type attemptBroker struct {
 	broker    *tools.Broker
 }
 
+// UseTool uses a tool for a step of the workflow itself, which needs no agent
+// and no grant: the configuration names the tool in the step.
+func (h *Sessions) UseTool(ctx context.Context, task tasks.Task, tool string, input json.RawMessage) (tools.Result, error) {
+	h.mu.Lock()
+	active := h.brokers[task.AttemptID]
+	h.mu.Unlock()
+	if active == nil || active.broker == nil {
+		return tools.Result{}, errors.New("task has no active broker")
+	}
+	return active.broker.Call(ctx, tools.Request{TaskID: task.ID, Grants: []string{tool}, Tool: tool, Input: input})
+}
+
 // CallTool invokes a tool with the exact live profile's pinned grants.
 func (h *Sessions) CallTool(ctx context.Context, session AgentSession, tool string, input json.RawMessage) (tools.Result, error) {
 	ctx, active, release, err := h.agentOperation(ctx, session)

@@ -80,7 +80,7 @@ A folder is a module with one responsibility, and it holds few files. When it gr
 
 ## Extension boundaries
 
-Apply these rules when extending the runtime.
+Apply these rules when extending the runtime. [Extending](EXTENDING.md) says what can be added and where each part goes.
 
 - Agent adapters launch configured local CLIs, stream normalized events, and report bounded results. Keep provider flags and output parsing in the adapter. Keep workflow decisions in the runtime.
 - Add an adapter as described in [How to add an agent](#how-to-add-an-agent). Its registry entry holds the manifest spec, the constructor and an optional `Version` for `doctor`. The spec says whether manifests may name the adapter. `command` stays internal.

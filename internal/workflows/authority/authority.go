@@ -27,7 +27,7 @@ func Of(cat workflows.Catalog, project, workflow string) (string, bool) {
 	// narrowing them never invalidates admitted tasks; see RailsWidened.
 	fields := []any{projectAuthority(p), struct {
 		Digest string `json:"tools_digest"`
-	}{workflows.ToolsDigest(grantedTools(cat, workflowProfiles(cat, w)))}}
+	}{workflows.ToolsDigest(grantedTools(cat, workflowProfiles(cat, w), stepTools(w.Steps...)))}}
 	if w.StartsFrom != "" {
 		fields = append(fields, "starts_from", w.StartsFrom)
 	}
@@ -97,7 +97,7 @@ func stepDigest(cat workflows.Catalog, project, workflow, id string, members []s
 	}
 	// The workspace already exists when a step runs.
 	p.BaseBranch = ""
-	data, _ := json.Marshal(append([]any{projectAuthority(p), grantedTools(cat, profiles)}, authority...))
+	data, _ := json.Marshal(append([]any{projectAuthority(p), grantedTools(cat, profiles, stepTools(step))}, authority...))
 	return string(data), true
 }
 
@@ -116,12 +116,23 @@ func workflowProfiles(cat workflows.Catalog, w workflows.Workflow) []string {
 	return profiles
 }
 
-// grantedTools returns the tool definitions that any of profiles is granted,
-// in catalog order. A grant names a tool or one tool an MCP server exposes.
-func grantedTools(cat workflows.Catalog, profiles []string) []workflows.Tool {
+// stepTools names the tools that the steps use on their own.
+func stepTools(steps ...workflows.Step) []string {
+	var names []string
+	for _, step := range steps {
+		if step.Tool != "" {
+			names = append(names, step.Tool)
+		}
+	}
+	return names
+}
+
+// grantedTools returns the tool definitions that any of profiles is granted or
+// that is in own, in catalog order. A grant names a tool or one tool an MCP server exposes.
+func grantedTools(cat workflows.Catalog, profiles, own []string) []workflows.Tool {
 	var granted []workflows.Tool
 	for _, tool := range cat.Tools {
-		if slices.ContainsFunc(profiles, func(name string) bool {
+		if slices.Contains(own, tool.Name) || slices.ContainsFunc(profiles, func(name string) bool {
 			return slices.ContainsFunc(cat.Profiles[name].Tools, func(grant string) bool {
 				return grant == tool.Name || strings.HasPrefix(grant, tool.Name+".")
 			})
@@ -145,6 +156,14 @@ func stepAuthority(cat workflows.Catalog, step workflows.Step, members []string)
 	}
 	if step.Decision != nil {
 		fields = append(fields, step.Decision.Canonical())
+	}
+	if step.Tool != "" {
+		// JSON tags define the canonical bytes of a tool step; changing them changes the workflow authority hash.
+		fields = append(fields, struct {
+			Tool string                     `json:"tool"`
+			With map[string]workflows.Value `json:"with,omitempty"`
+			GoOn bool                       `json:"go_on,omitempty"`
+		}{step.Tool, step.With, step.GoOn})
 	}
 	if step.MaxFixAttempts != 0 {
 		fields = append(fields, struct {

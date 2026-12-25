@@ -329,7 +329,7 @@ function pathCard(decision, path, branches) {
   steps.append(...path.steps.map((step, index) => stepCard(step, path.steps, index, inside)));
   const add = element("details", "path-add-step");
   const bar = element("div", "add-step-bar");
-  const kinds = ["agent", "check", "approval", ...(inside.length < GoWorkerLogic.maxDecisionDepth ? ["decision"] : [])];
+  const kinds = ["agent", "check", "tool", "approval", ...(inside.length < GoWorkerLogic.maxDecisionDepth ? ["decision"] : [])];
   bar.append(...kinds.map((kind) => flowButton("action-button add-step-btn", t(`workflows.steps.add_${kind}`), () => addStep(kind, path.steps))));
   add.append(element("summary", "", t("flow.path.add_step")), bar);
 

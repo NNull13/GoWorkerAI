@@ -111,6 +111,6 @@ To use it:
 | [Examples](examples/README.md) | Complete manifests to copy |
 | [Security](docs/SECURITY.md) | What agents can reach, and the remaining risk |
 
-To build on it or change it: [API](docs/API.md), [Agent CLI](docs/AGENT_CLI.md), [Architecture](docs/ARCHITECTURE.md), [State](docs/STATE.md), [Evaluation](docs/EVALS.md), [Contributing](docs/CONTRIBUTING.md) and the [Changelog](CHANGELOG.md).
+To build on it or change it: [Extending](docs/EXTENDING.md), [API](docs/API.md), [Agent CLI](docs/AGENT_CLI.md), [Architecture](docs/ARCHITECTURE.md), [State](docs/STATE.md), [Evaluation](docs/EVALS.md), [Contributing](docs/CONTRIBUTING.md) and the [Changelog](CHANGELOG.md).
 
 [MIT license](LICENCE).

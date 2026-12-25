@@ -45,6 +45,8 @@ func (s *StepRun) Run(ctx context.Context) (workflows.StepEvidence, error) {
 		return s.runAgent(ctx)
 	case workflows.StepCheck:
 		return s.runCheck(ctx)
+	case workflows.StepTool:
+		return s.runTool(ctx)
 	default:
 		return workflows.StepEvidence{}, fmt.Errorf("unsupported step type %q", s.Step.Kind)
 	}

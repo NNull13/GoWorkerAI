@@ -644,6 +644,7 @@ Step types:
 | --- | --- | --- |
 | `agent` | `id`, exactly one of `profile` or `role`, optional `prompt` (at most 16 KiB), `from`, `context`, `output`, `check`, `cross_provider`, `max_fix_attempts`, `wake`, `rework`, `fresh_session`, and `allow_empty` | Runs the profile's adapter, or the profile of a team member with the role, in the task workspace. The prompt includes the named earlier steps' evidence. When `from` is omitted, it includes the most recent available evidence and, when that is a check, also the evidence of the agent step it verified. |
 | `check` | `id` | Runs the `check.argv` of the project chosen at submit, in the task workspace. |
+| `tool` | `id`, `tool`, optional `with` and `on_failure` | Uses one tool of the team once, without an agent. See [Tool steps](#tool-steps). |
 | `approval` | `id`, `of`, optional `max_revisions`, `revise`, `policy`, `judge` | Creates a checkpoint approval for earlier agent or check steps with recorded evidence. The last named step's snapshot must still match the workspace. The [risk gate](#risk-based-approval) decides whether it waits for a person. |
 | `decision` | `id`, `paths`, optional `else` and `unknown` | Chooses one of several paths with rules, without an agent. See [Decisions](#decisions). |
 
@@ -899,9 +900,47 @@ The rounds used are counted for the task and step, across attempts, pauses, rest
 
 Inputs are data. They are serialized as JSON values and never interpolated into commands, flags, paths, or environment variables. Input values do not change the profile, workspace, executable, tools, or approval rules.
 
+### Tool steps
+
+A `tool` step uses one [tool](#tools) once, without an agent and without tokens. The tool is one [made of code](#tools-made-of-code) or a `mail`; the other kinds are for agents.
+
+```yaml
+steps:
+  - id: write
+    type: agent
+    profile: support
+    prompt: Write the answer to the customer.
+  - {id: review, type: approval, of: [write]}
+  - id: tell
+    type: tool
+    tool: send_whatsapp
+    with:
+      phone: {from: input.phone}
+      message: {from: write}
+    on_failure: continue
+```
+
+`with` says what each input of the tool receives:
+
+| Value | Meaning |
+| --- | --- |
+| `from: input.NAME` | An input of the task. |
+| `from: STEP.FIELD` | A field that an earlier agent or tool step hands over. |
+| `from: STEP` | The whole answer of an earlier agent step. |
+| `from: task.id` or `from: task.project` | The number or the project of the task. |
+| `value: …` | Always the same value. |
+
+An input that is not in `with` takes the task input of the same name. The types must agree, and the step that is read must always run before this one. The inputs of a `mail` are `to`, `subject` and `body`, with several addresses separated by commas.
+
+What the tool returns is the [handoff](#typed-handoffs) of the step: later agents read it in `from`, and a [decision](#decisions) reads it as `tell.message_id`.
+
+`on_failure` is `stop`, the default, which ends the task with `tool_failed`, or `continue`. With `continue` the step also hands over `ok` and `error`, so that a decision can look at `tell.ok`.
+
+A tool that acts outside is never repeated by itself. If the daemon stops while one runs, or it takes too long, nobody knows whether it did its work: the task ends as `interrupted`, and you decide. The step does not ask you first, so put an approval before it when you want to see what goes out. A workflow whose rails say `effects: deny` cannot have one.
+
 ### Typed handoffs
 
-An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on other steps. Its fields and limit are part of the workflow authority.
+An agent step can declare `output:` to hand later steps validated data instead of free text. `output.fields` is a list of fields with `name`, `type`, `required`, `max_bytes` (strings), and `enum`, following the rules of [input definitions](#input-definitions). `output.max_bytes` bounds the whole handoff: default 16384, at most 65536. `output` is an error on other steps; a [tool step](#tool-steps) hands over what its tool returns. Its fields and limit are part of the workflow authority.
 
 The step prompt ends with a generated line naming the fields. When the step succeeds, the daemon takes the last fenced block tagged `json` in the agent's final report, or the whole report if it is a JSON object. It must hold only declared fields that pass validation. The canonical JSON is stored as the step's `output` evidence. If the handoff is over the limit, the step fails with `handoff exceeds N bytes`. If it is invalid, the step fails with `handoff invalid: <first problem>`. A handoff is never truncated or repaired.
 

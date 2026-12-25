@@ -273,6 +273,9 @@ const (
 	CheckQueued EventKind = "check_queued"
 	// CheckPassed records a check step that succeeded, after any repairs.
 	CheckPassed EventKind = "check_passed"
+	// ToolStarted records that a step is about to use a tool that acts outside. Without
+	// the end of the step after it, nobody knows whether the tool acted.
+	ToolStarted EventKind = "tool_started"
 	// FixAttemptStarted records a retry of the preceding step without advancing the cursor.
 	FixAttemptStarted EventKind = "fix_attempt_started"
 	// FixAttemptCompleted records a finished retry without advancing the step cursor.

@@ -316,7 +316,7 @@ func validateRule(errs *Errors, path string, w Workflow, decision string, rule r
 		case i >= first[decision]:
 			errs.add(CodeForwardRef, fieldPath, "step %q is not declared before this decision", step)
 			return
-		case w.Steps[i].Type != StepAgent || w.Steps[i].Output == nil:
+		case w.Steps[i].Output == nil:
 			errs.add(CodeInvalidValue, fieldPath, "step %q has no output", step)
 			return
 		case !order.sure(step, decision):

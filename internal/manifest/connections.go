@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/NNull13/GoWorkerAI/v2/internal/functions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -66,6 +67,9 @@ func ParseTool(data []byte, command func(string) (string, error)) (workflows.Too
 }
 
 // mailSchema is the input schema of a mail tool.
+// mailFields are what a step of a workflow gives to a mail.
+var mailFields = []functions.Field{{Name: "to", Type: functions.Text}, {Name: "subject", Type: functions.Text}, {Name: "body", Type: functions.Text}}
+
 func mailSchema() map[string]any {
 	return map[string]any{
 		"type": "object",

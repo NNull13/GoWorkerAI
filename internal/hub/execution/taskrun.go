@@ -330,7 +330,7 @@ func (r *TaskRun) runStep(ctx context.Context, step workflows.Step, index, fixAt
 }
 
 // latestSteps names the evidence that the step at position index reads when it
-// declares none: the latest one, and for a check also the step it verified.
+// declares none: the latest one, and for a check or a tool also the step before.
 func (r *TaskRun) latestSteps(index int) []string {
 	var from []string
 	for _, prior := range slices.Backward(r.workflow.Steps[:index]) {
@@ -338,7 +338,7 @@ func (r *TaskRun) latestSteps(index int) []string {
 			continue
 		}
 		from = slices.Insert(from, 0, prior.ID)
-		if prior.Kind != workflows.StepCheck {
+		if prior.Kind != workflows.StepCheck && prior.Kind != workflows.StepTool {
 			break
 		}
 	}

@@ -454,6 +454,9 @@ func (c configDTO) validateRailsCeilings(errs *Errors) {
 					workflows.StricterPolicy(r.Approval.Policy, s.Policy) != s.Policy {
 					errs.add(CodeRailCeiling, joinPath(spath, "policy"), "on project %q, policy %q inside a path is looser than %q, the one of the workflow", project, s.Policy, r.Approval.Policy)
 				}
+				if s.Type == StepTool && r.Ceilings.Effects == workflows.RailDeny && effects[s.Tool] {
+					errs.add(CodeRailCeiling, spath, "on project %q, the step uses %q, which acts outside: the rails forbid it", project, s.Tool)
+				}
 				if s.Type != StepAgent {
 					continue
 				}

@@ -43,7 +43,7 @@ function storyRound(task, runs, round, numbered) {
   for (const [index, run] of runs.entries()) {
     if (run.round !== round) continue;
     const block = runBlock(run);
-    if (run.kind !== "member" || run.state === "todo") {
+    if (!(run.kind === "member" || run.text) || run.state === "todo") {
       block.append(element("span", "sr-only", t(`relay.state.${run.state}`)));
       line.append(block);
       continue;
@@ -74,6 +74,10 @@ function storyRound(task, runs, round, numbered) {
 // storyActivity shows the words of a turn, and folds what its tools did.
 function storyActivity(task, run) {
   const box = element("div", "story-activity");
+  if (run.kind === "tool") {
+    box.append(element("p", "", t("story.handed")), element("pre", "", JSON.stringify(JSON.parse(run.text), null, 2)));
+    return box;
+  }
   const inside = (taskEvents.get(task.id) ?? []).filter((event) => {
     const at = Date.parse(event.at);
     return transcriptKinds.has(event.kind) && event.kind !== "agent_usage" && at >= run.start && (!run.end || at <= run.end);

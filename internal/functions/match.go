@@ -60,7 +60,7 @@ func (e Example) Validate(d Description) error {
 		if i < 0 {
 			return wrongField(UnknownField, name, "the code has no input %q", name)
 		}
-		if !holds(d.Inputs[i].Type, value) {
+		if !Holds(d.Inputs[i].Type, value) {
 			return wrongField(WrongType, name, "the input %q is not %s", name, d.Inputs[i].Type)
 		}
 	}
@@ -82,7 +82,7 @@ func (e Example) Validate(d Description) error {
 			return wrongField(WrongType, name, "the output %q must be compared with exactly, contains or any", name)
 		case expect.Is == Contains && d.Outputs[i].Type != Text:
 			return wrongField(WrongType, name, "the output %q is not text, so it cannot contain something", name)
-		case !holds(d.Outputs[i].Type, expect.Value):
+		case !Holds(d.Outputs[i].Type, expect.Value):
 			return wrongField(WrongType, name, "the output %q is not %s", name, d.Outputs[i].Type)
 		}
 	}
@@ -132,8 +132,8 @@ func (e Expect) met(got json.RawMessage) bool {
 	return json.Unmarshal(got, &a) == nil && json.Unmarshal(e.Value, &b) == nil && a == b
 }
 
-// holds reports whether a JSON value is of the type of a field.
-func holds(kind string, value json.RawMessage) bool {
+// Holds reports whether a JSON value is of the type of a field.
+func Holds(kind string, value json.RawMessage) bool {
 	value = bytes.TrimSpace(value)
 	if len(value) == 0 {
 		return false

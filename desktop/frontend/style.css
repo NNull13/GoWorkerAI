@@ -1031,6 +1031,7 @@ button.card-trigger:hover { border-color: var(--line-strong); color: var(--text)
 }
 .step-kind-agent { border-left-color: var(--green-line); }
 .step-kind-check { border-left-color: var(--line-strong); }
+.step-kind-tool { border-left-color: var(--blue-line); }
 .step-kind-approval { border-left-color: var(--amber-line); }
 .step-kind-decision { border-left-color: var(--violet-line); }
 .step-card-header {
@@ -1409,6 +1410,7 @@ kbd {
 .flow-agent { --kind: var(--green); --kind-bg: var(--green-bg); --kind-line: var(--green-line); }
 .flow-check { --kind: var(--blue); --kind-bg: var(--blue-bg); --kind-line: var(--blue-line); }
 .flow-decision { --kind: var(--violet); --kind-bg: var(--violet-bg); --kind-line: var(--violet-line); }
+.flow-tool { --kind: var(--blue); --kind-bg: var(--blue-bg); --kind-line: var(--blue-line); }
 .flow-approval { --kind: var(--amber); --kind-bg: var(--amber-bg); --kind-line: var(--amber-line); }
 .flow-name, .flow-who { overflow: hidden; max-width: 100px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .flow-name { margin-top: 3px; font-weight: 600; }
@@ -2179,3 +2181,9 @@ i.work-other { background: var(--line-strong); }
   .code-line::before { width: 32px; }
 }
 @media (max-width: 560px) { .view-tabs { overflow-x: auto; scrollbar-width: none; } .view-tab { flex: none; padding-inline: 10px; } }
+
+/* The step that uses a tool */
+.tool-step-pick { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s-2) var(--s-4); }
+.tool-step-pick > .form-field { flex: 1 1 220px; }
+.tool-step-value { display: grid; gap: 6px; min-width: 0; }
+.tool-step-fields { font: 500 var(--t-s) var(--mono); overflow-wrap: anywhere; }

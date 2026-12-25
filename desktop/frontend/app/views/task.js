@@ -719,6 +719,7 @@ function taskStepLabel(step) {
     return t("paths.step", { decision: decisionName(step.id), path: step.path ? pathName(step.path) : t("paths.undecided") });
   }
   if (step.auto) return `${t("task.kind.approval_auto")} (${t("task.approval_auto")})`;
+  if (step.type === "tool") return step.id;
   if (step.type !== "agent") return t(`task.kind.${step.type}`);
   const name = step.check ? t("task.kind.agent_check", { id: step.id }) : step.id;
   return step.member ? `${name} (${step.member})` : name;

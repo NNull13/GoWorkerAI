@@ -91,6 +91,7 @@ A [tool made of code](CONFIGURATION.md#tools-made-of-code) runs on this computer
 - It gets the inputs, the keys that it names, and a short list of environment variables. The daemon hides the values of the keys from what the tool prints and answers.
 - The examples of a tool that acts outside are a rehearsal: the requests of the usual HTTP client get the answer that you wrote. The rehearsal protects from a mistake, not from code that wants to harm.
 - A tool with `outside: true` acts without asking you when a member has it. The window says so where you give it.
+- The same goes for a [step that uses it](CONFIGURATION.md#tool-steps): put your review before it to see what goes out. What it receives can come from an agent, or from whoever wrote the issue or the mail that started the task.
 
 ## Mail passwords
 

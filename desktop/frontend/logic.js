@@ -1218,7 +1218,7 @@
   }
 
   function nextStepId(kind, existingSteps = []) {
-    const base = { agent: "agent", check: "check", approval: "review", decision: "decision" }[kind] ?? "step";
+    const base = { agent: "agent", check: "check", approval: "review", decision: "decision", tool: "tool" }[kind] ?? "step";
     const used = new Set();
     if (existingSteps instanceof Set) {
       for (const item of existingSteps) used.add(String(item));
@@ -1726,7 +1726,7 @@
   const stepKnownKeys = new Set([
     "id", "originalId", "type", "profile", "role", "member", "prompt", "from", "of", "paths", "else", "unknown",
     "output", "max_fix_attempts", "maxFixAttempts",
-    "max_revisions", "maxRevisions", "fresh_session", "freshSession",
+    "max_revisions", "maxRevisions", "fresh_session", "freshSession", "tool", "with", "on_failure",
   ]);
 
   // manifestSteps lists the steps of a workflow in the configuration with those inside its decisions.
@@ -1858,6 +1858,10 @@
         if (parsedRev !== undefined) {
           step.max_revisions = parsedRev;
         }
+      } else if (type === "tool") {
+        step.tool = item.tool;
+        if (Object.keys(item.with ?? {}).length > 0) step.with = deepClone(item.with);
+        if (item.on_failure === "continue") step.on_failure = item.on_failure;
       } else if (type === "decision") {
         const { paths = [], else: last, unknown } = item.paths ? item : prev ?? {};
         if (unknown && unknown !== "wait") step.unknown = unknown;
@@ -1996,6 +2000,9 @@
       }
       if (sub === "profile") {
         return { section: "step", stepIndex, field: "profile", advanced: false };
+      }
+      if (["tool", "with", "on_failure"].includes(sub.split(".")[0])) {
+        return { section: "step", stepIndex, field: "tool", advanced: false };
       }
       if (sub === "prompt") {
         return { section: "step", stepIndex, field: "prompt", advanced: false };
@@ -2992,7 +2999,7 @@
   }
 
   // taskRuns tells the story of a task as turns, in order: who had it, how long, and how the turn ended.
-  // who is a member, or "you" or "rules", which kind tells apart. state is one of
+  // who is a member, a tool, or "you" or "rules", which kind tells apart. state is one of
   // done, back, failed, ok, stopped, live, held, need, and todo for the steps that are still to come.
   function taskRuns({ task, events, workflows, members, nowMs }) {
     const workflow = workflows?.[task?.workflow]?.steps;
@@ -3028,7 +3035,8 @@
     for (const event of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
       const time = eventTime(event);
       const data = event.data ?? {};
-      const gate = runs.findLast((run) => run.kind !== "member");
+      const gate = runs.findLast((run) => ["you", "rules"].includes(run.kind));
+      const tool = steps[event.step]?.type === "tool" ? steps[event.step].tool : "";
       switch (event.kind) {
         case "member_assigned":
           if (open?.kind === "member" && open.step === event.step) {
@@ -3065,6 +3073,12 @@
         }
         case "step_completed": case "fix_attempt_completed":
           if (open?.kind === "member" && open.step === event.step) close(time, "done");
+          if (tool) {
+            // A tool step that goes on after a failure says so in what it hands over.
+            const { ok, error } = parsedObject(data.output);
+            start({ who: tool, kind: "tool", step: event.step, reason: firstSentence(error), text: data.output ?? "" }, time);
+            close(time, ok === false && steps[event.step].on_failure === "continue" ? "failed" : "done");
+          }
           break;
         case "review_revise":
           back(lastOf(event.step), data.findings);
@@ -3097,9 +3111,10 @@
           }
           break;
         case "failed": case "interrupted": {
+          if (tool && !open) start({ who: tool, kind: "tool", step: event.step }, time);
           const run = open ?? runs.at(-1);
           close(time, "failed");
-          if (run?.kind === "member") {
+          if (["member", "tool"].includes(run?.kind)) {
             run.state = "failed";
             run.reason = firstSentence(data.reason);
           }
@@ -3128,8 +3143,12 @@
     for (const [i, step] of (Array.isArray(workflow) ? workflow : []).entries()) {
       const index = at;
       at += step.type === "agent" && step.check === true ? 2 : 1;
-      if (index < next || !["agent", "approval"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
+      if (index < next || !["agent", "approval", "tool"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
       const you = step.type === "approval";
+      if (step.type === "tool") {
+        runs.push({ who: step.tool, kind: "tool", step: index, round, ms: 0, fixes: 0, reason: "", state: task.status === "running" && index === task.step ? "live" : "todo", start: null, end: null });
+        continue;
+      }
       runs.push({
         who: you ? "you" : stepMember(steps[index], members), kind: you ? "you" : "member",
         step: index, round, ms: 0, fixes: 0, reason: "", state: "todo", start: null, end: null,
@@ -3143,6 +3162,15 @@
     const role = String(step.role ?? "").toLowerCase();
     const fits = (members ?? []).filter((member) => step.profile ? member.profile === step.profile : role && String(member.role ?? "").toLowerCase() === role);
     return fits.length === 1 ? fits[0].name : step.role || step.profile || step.id;
+  }
+
+  // parsedObject reads a JSON object, or an empty one from anything else.
+  function parsedObject(text) {
+    try {
+      return Object(JSON.parse(text || "{}"));
+    } catch {
+      return {};
+    }
   }
 
   function firstSentence(text, max = 160) {

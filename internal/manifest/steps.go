@@ -58,6 +58,10 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 	w.Steps = make([]Step, len(flat))
 	for i, s := range flat {
 		w.Steps[i] = s.Step
+		if s.Type == StepTool {
+			// From here on, what it hands over reads like the answer of an agent.
+			w.Steps[i].Output = c.toolOutput(s.Step)
+		}
 		if _, ok := first[s.ID]; !ok && s.ID != "" {
 			first[s.ID] = i
 		}
@@ -148,11 +152,13 @@ func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, 
 		forbid(errs, path, "from", s.Type, len(s.From) > 0)
 		forbid(errs, path, "of", s.Type, len(s.Of) > 0)
 		validateDecision(errs, w, at, first, order)
+	case StepTool:
+		c.validateToolStep(errs, path, w, pos, s, first, order)
 	case "":
 		errs.add(CodeRequired, joinPath(path, "type"), "step type is required")
 	default:
-		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q, %q or %q",
-			s.Type, StepAgent, StepCheck, StepApproval, StepDecision)
+		errs.add(CodeInvalidValue, joinPath(path, "type"), "unknown step type %q, want %q, %q, %q, %q or %q",
+			s.Type, StepAgent, StepCheck, StepTool, StepApproval, StepDecision)
 	}
 }
 
@@ -170,6 +176,11 @@ func (s Step) validateKeys(errs *Errors, path string) {
 		forbid(errs, path, "cross_provider", s.Type, s.CrossProvider != nil)
 	}
 
+	if s.Type != StepTool {
+		forbid(errs, path, "tool", s.Type, s.Tool != "")
+		forbid(errs, path, "with", s.Type, len(s.With) > 0)
+		forbid(errs, path, "on_failure", s.Type, s.OnFailure != "")
+	}
 	if s.Type != StepDecision {
 		forbid(errs, path, "paths", s.Type, len(s.Paths) > 0)
 		forbid(errs, path, "else", s.Type, s.Else != nil)

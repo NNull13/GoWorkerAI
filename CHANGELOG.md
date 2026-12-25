@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A workflow can **use a tool as a step**, without an agent: **+ Tool** in the editor. Choose one of your tools with code or a mail, or write a new one, and say what each input receives: the data of the task, the answer of an earlier step, or a fixed value. What it returns can be read by the next steps and by a decision. If it fails, the task stops, or goes on and a decision looks at it. One that acts outside is never repeated by itself, and the editor offers to add your review before it. In a manifest it is a step of type `tool`.
+- [Extending GoWorkerAI](docs/EXTENDING.md) says in one page what you can add without changing the program, and where the rest goes.
 - New tab **Tools**, the one place to give your team something new to use. **Write a tool with code**, in Go or Python, without leaving the window: start from an example (calculate, ask an API, WhatsApp, Telegram, Slack) or open a file, see the errors on their lines, say what goes in and what must come out, and turn it on. It is on only when it compiles and its examples pass, and the examples of a tool that acts outside never do it for real. Its keys are kept apart from the code. In the terminal it is `goworker tools`.
 - The connections (mail, GitHub, MCP servers and the others) moved from **Team** to **Tools**. A member has one row with all of them, and says which ones act outside without asking you.
 - Claude Code agents that run commands can no longer read the kept keys of the tools.

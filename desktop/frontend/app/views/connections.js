@@ -295,6 +295,11 @@ async function publishConnection(name, definition, message) {
 
 function removeConnection() {
   const { tool } = connectionForm;
+  const flows = toolUses(tool.name).filter(([kind]) => kind === "workflow");
+  if (flows.length) {
+    $("connection-error").textContent = t("tools.in_use.text", { places: joinNames(flows.map(([, flow]) => flow)) });
+    return;
+  }
   openFlowDialog({
     title: t("connections.remove_title", { name: tool.name }),
     text: t("connections.remove_text"),

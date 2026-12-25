@@ -159,8 +159,8 @@ func (b *Broker) Call(ctx context.Context, req Request) (result Result, err erro
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		if def.Kind == "hub" || def.Kind == "code" {
-			// The errors of the daemon and those of the code of a person name no
+		if def.Kind == "hub" || def.Kind == "code" || def.Kind == "mail" {
+			// The errors of the daemon, of a mail and of the code of a person name no
 			// secrets, and tell the agent what to correct.
 			return result, fmt.Errorf("tool execution failed: %w", err)
 		}

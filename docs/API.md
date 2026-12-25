@@ -369,6 +369,8 @@ The result stays `unknown` when retries are disabled (`max_fix_attempts: 0`) or 
 
 The risk gate records `approval_auto` with `data` fields `approval_id`, `policy`, `outcome` (`approve` or `request_changes`), `facts` (strings such as `block secrets: private key in a.go`), and `judge` (`verdict`, `needs_human`, `risk_reasons`), at most 4 KiB. `approval_id` and `judge` can be absent. A person approving a blocked change records `approval_forced` with `approval_id`, `policy`, `outcome`, `facts`, and `reason`. See [risk-based approval](CONFIGURATION.md#risk-based-approval).
 
+A tool step whose tool acts outside records `tool_started` with `data` fields `step` (step ID) and `tool` just before it acts. A task that stops between that event and the end of the step becomes `interrupted`.
+
 A step with `rework` that sends the work back records `review_revise` with `data` fields `step` and `target` (step IDs), `round` (one-based), `max_rounds`, `verdict`, and `findings` (at most 600 bytes). Its event `step` is the reviewing step's index. See [review rounds](CONFIGURATION.md#review-rounds).
 
 A continued agent step records `step_continued` with `data` fields `step` (step ID), `profile`, `provider`, `ordinal` (one-based count of continuations of that step), `fix_attempt` (0 outside a check fix), and `previous_log` (state-relative path of the invocation that ended unfinished). Its event `step` is the workflow step index. The event carries no session ID or prompt, and `goworker watch` prints it like any other event. A task whose step stays incomplete after the profile's `max_continues` fails with the reason `incomplete`; one whose provider session is missing or changed fails with `continuation_session_unavailable`.
@@ -445,7 +447,7 @@ Empty strings are omitted. Agent payloads are limited to 4 KiB, with `truncated:
 
 The daemon reads only the task's own artifacts directory and the `.fix-<n>` directories in it, and only regular files whose names it recognizes. It matches `step` against that listing and never builds a path from the request, and it skips and refuses symbolic links.
 
-Text is returned as stored. The log of an agent step is the raw output of its provider, one JSON event per line, and the API does not turn it into readable text. A check or lint log is the plain output of the command.
+Text is returned as stored. The log of an agent step is the raw output of its provider, one JSON event per line, and the API does not turn it into readable text. A check or lint log is the plain output of the command. The log of a tool step, kind `tool`, has what the tool received, printed and returned, without its keys.
 
 ### Stored diffs
 

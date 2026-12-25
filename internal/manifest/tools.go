@@ -96,7 +96,7 @@ func (t Tool) domain() (workflows.Tool, error) {
 	d := workflows.Tool{Name: t.Name, Kind: t.Kind, Argv: slices.Clone(t.Argv), InputSchema: maps.Clone(t.InputSchema), Env: maps.Clone(t.Env), Command: t.Command, Args: slices.Clone(t.Args), ProtocolVersion: t.ProtocolVersion, Mode: t.Mode, Expose: slices.Clone(t.Expose),
 		URL: t.URL, Credential: t.Credential, Address: t.Address, Server: t.Server, Recipients: slices.Clone(t.Recipients)}
 	if t.Kind == "mail" {
-		d.InputSchema = mailSchema()
+		d.InputSchema, d.Inputs = mailSchema(), slices.Clone(mailFields)
 		d.Timeout = 30 * time.Second
 	}
 	if t.Effect != nil {
@@ -481,4 +481,133 @@ func WithTool(data []byte, tool Tool) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(config)
+}
+
+// Ways to go on when the tool of a step fails.
+const (
+	onFailureStop     = "stop"
+	onFailureContinue = "continue"
+)
+
+// stepTool returns the tool of a step, or that the step cannot use it.
+func (c configDTO) stepTool(s Step) (workflows.Tool, bool) {
+	i := slices.IndexFunc(c.Tools, func(t Tool) bool { return t.Name == s.Tool })
+	if i < 0 || (c.Tools[i].Kind != "code" && c.Tools[i].Kind != "mail") {
+		return workflows.Tool{}, false
+	}
+	tool, err := c.Tools[i].domain()
+	return tool, err == nil
+}
+
+// toolOutput declares what a tool step hands over, or nil.
+func (c configDTO) toolOutput(s Step) *Output {
+	tool, ok := c.stepTool(s)
+	if !ok {
+		return nil
+	}
+	out := workflows.ToolOutput(tool, s.OnFailure == onFailureContinue)
+	fields := make([]OutputField, 0, len(out.Fields))
+	for _, f := range out.Fields {
+		fields = append(fields, OutputField{Name: f.Name, Type: string(f.Type), Required: f.Required, MaxBytes: f.MaxBytes})
+	}
+	return &Output{Fields: fields, MaxBytes: out.MaxBytes}
+}
+
+// validateToolStep checks that the tool exists and that each of its inputs
+// receives something of its type that the task has by then.
+func (c configDTO) validateToolStep(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
+	forbid(errs, path, "profile", s.Type, s.Profile != "")
+	forbid(errs, path, "prompt", s.Type, s.Prompt != "")
+	forbid(errs, path, "from", s.Type, len(s.From) > 0)
+	forbid(errs, path, "of", s.Type, len(s.Of) > 0)
+	if s.OnFailure != "" && s.OnFailure != onFailureStop && s.OnFailure != onFailureContinue {
+		errs.add(CodeInvalidValue, joinPath(path, "on_failure"), "on_failure is %q, want %q or %q", s.OnFailure, onFailureStop, onFailureContinue)
+	}
+	toolPath := joinPath(path, "tool")
+	if s.Tool == "" {
+		errs.add(CodeRequired, toolPath, "name the tool that the step uses")
+		return
+	}
+	tool, ok := c.stepTool(s)
+	if !ok {
+		errs.add(CodeInvalidValue, toolPath, "there is no tool %q made of code or that sends mail", s.Tool)
+		return
+	}
+	if s.OnFailure == onFailureContinue && slices.ContainsFunc(tool.Outputs, func(f functions.Field) bool {
+		return f.Name == workflows.FieldOK || f.Name == workflows.FieldError
+	}) {
+		errs.add(CodeConflict, joinPath(path, "on_failure"), "with %q the step says itself whether it worked, in %q and %q: the tool cannot return fields with those names", onFailureContinue, workflows.FieldOK, workflows.FieldError)
+	}
+	withPath := joinPath(path, "with")
+	for _, name := range sortedKeys(s.With) {
+		if !slices.ContainsFunc(tool.Inputs, func(f functions.Field) bool { return f.Name == name }) {
+			errs.add(CodeInvalidValue, joinPath(withPath, name), "the tool %q does not take %q", s.Tool, name)
+		}
+	}
+	for _, field := range tool.Inputs {
+		at := joinPath(withPath, field.Name)
+		value, named := s.With[field.Name]
+		switch {
+		case named && (value.From == "") == (value.Value == nil):
+			errs.add(CodeInvalidValue, at, "say either from or value")
+		case named && value.Value != nil:
+			if !functions.Holds(field.Type, value.Value) {
+				errs.add(CodeInvalidValue, at, "the value must be of type %s", field.Type)
+			}
+		case !named && !hasKey(w.Inputs, field.Name):
+			if !field.Optional {
+				errs.add(CodeRequired, at, "say what %q receives: the task has no input with that name", field.Name)
+			}
+		default:
+			from := value.From
+			if !named {
+				from = workflows.InputField + field.Name
+			}
+			kind, problem := sourceKind(w, pos, s.ID, from, first, order)
+			if problem != "" {
+				errs.add(CodeInvalidValue, at, "%s", problem)
+			} else if field.Type != functions.Text && field.Type != kind && (field.Type != functions.Decimal || kind != functions.Integer) {
+				errs.add(CodeInvalidValue, at, "%q takes %s, and %s is %s", field.Name, field.Type, from, kind)
+			}
+		}
+	}
+}
+
+// sourceKind returns the type of what a step can receive, or why it cannot.
+func sourceKind(w Workflow, pos int, step, from string, first map[string]int, order ways) (kind, problem string) {
+	if from == workflows.TaskID || from == workflows.TaskProject {
+		return functions.Text, ""
+	}
+	if name, ok := strings.CutPrefix(from, workflows.InputField); ok {
+		if in, declared := w.Inputs[name]; declared {
+			return in.Type, ""
+		}
+		return "", fmt.Sprintf("the workflow has no input %q", name)
+	}
+	source, name := from, ""
+	at, known := first[source]
+	if !known {
+		source, name, _ = workflows.CutStepField(from)
+		at, known = first[source]
+	}
+	switch {
+	case !known:
+		return "", fmt.Sprintf("%q is not input.NAME, STEP, STEP.FIELD, %s or %s", from, workflows.TaskID, workflows.TaskProject)
+	case at >= pos:
+		return "", fmt.Sprintf("step %q is not declared before this step", source)
+	case !order.sure(source, step):
+		return "", fmt.Sprintf("step %q does not always run before this step, so its answer may not exist", source)
+	case name == "" && w.Steps[at].Type != StepAgent && w.Steps[at].Type != StepTool:
+		return "", fmt.Sprintf("step %q gives no answer", source)
+	case name == "":
+		return functions.Text, ""
+	case w.Steps[at].Output == nil:
+		return "", fmt.Sprintf("step %q has no output", source)
+	}
+	for _, field := range w.Steps[at].Output.Fields {
+		if field.Name == name {
+			return field.Type, ""
+		}
+	}
+	return "", fmt.Sprintf("the output of step %q has no field %q", source, name)
 }

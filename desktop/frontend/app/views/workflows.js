@@ -3,7 +3,7 @@
 let workflowUidCounter = 1;
 let choosingTemplate = false;
 
-const editorStepTypes = ["agent", "check", "approval", "decision"];
+const editorStepTypes = ["agent", "check", "tool", "approval", "decision"];
 // A workflow with more steps than these opens with its paths folded.
 const longWorkflow = 8;
 
@@ -102,6 +102,7 @@ function stepKindLabel(type) {
   if (type === "check") return t("workflows.step.kind.check");
   if (type === "approval") return t("workflows.step.kind.approval");
   if (type === "decision") return t("workflows.step.kind.decision");
+  if (type === "tool") return t("workflows.step.kind.tool");
   return type || "step";
 }
 
@@ -236,6 +237,7 @@ function renderWorkflows() {
 function flowSentence(steps, displayMap) {
   return steps.map((step) => {
     if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
+    if (step.type === "tool") return step.tool || stepKindLabel("tool");
     if (step.type !== "agent") return stepKindLabel(step.type);
     return [stepKindLabel("agent"), (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile].filter(Boolean).join(" ");
   }).join(", ");
@@ -313,6 +315,7 @@ function stepToEditorStep(step) {
     } : null,
     revise: step?.revise ?? "",
     ...(type === "decision" && decisionToEditor(step)),
+    ...(type === "tool" && toolToEditor(step)),
   };
 }
 
@@ -342,6 +345,7 @@ function buildInitialEditorState(workflowName, templateKind, triggerEl) {
   state.startsFrom = state.inputs.find(({ name }) => name === source.starts_from)?.uid ?? "";
   state.triggers = isNew ? [] : draftTriggers(workflowName, state.inputs);
   linkRules(state);
+  linkTools(state);
   const placed = GoWorkerLogic.placedSteps(state.steps);
   if (placed.length > longWorkflow) {
     for (const path of placed.flatMap(({ step }) => step.paths ?? [])) path.folded = path.steps.length > 0;
@@ -610,7 +614,7 @@ function renderStepRefsCheckboxes(candidates, selectedIds, onToggle) {
       labelEl.classList.toggle("is-checked", box.checked);
       onToggle(item.id, box.checked);
     });
-    labelEl.append(box, element("span", "", item.type === "agent" ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
+    labelEl.append(box, element("span", "", ["agent", "tool"].includes(item.type) ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
     labelEl.title = item.id;
     wrap.append(labelEl);
   }
@@ -700,6 +704,7 @@ function stepSentence(step) {
     return [GoWorkerLogic.inputLabel(step.id), GoWorkerLogic.firstLine(step.prompt.trim()) || t("flow.step.no_prompt"), stepWho(step, profileDisplayMap(currentConfig))];
   }
   if (step.type === "check") return [stepKindLabel("check"), t("workflows.step.check_note")];
+  if (step.type === "tool") return [step.tool || stepKindLabel("tool"), toolOfStep(step)?.text || t(step.tool ? "tool_step.gone" : "tool_step.required", { name: step.tool })];
   if (step.type === "approval") {
     return [stepKindLabel("approval"), step.of.length ? t("flow.step.reviews", { steps: joinNames(step.of) }) : t("workflows.step.of_required")];
   }
@@ -749,6 +754,7 @@ function stepCard(stepObj, list, index, branches) {
   const body = element("div", "step-card-body");
   if (stepObj.type === "agent") body.append(...agentStepFields(stepObj));
   else if (stepObj.type === "check") body.append(element("p", "step-check-note", t("workflows.step.check_note")));
+  else if (stepObj.type === "tool") body.append(...toolStepFields(stepObj));
   else if (stepObj.type === "approval") body.append(...approvalStepFields(stepObj));
   else body.append(...decisionBody(stepObj, branches));
   const cardErr = element("p", "field-error dynamic-field-error step-error-card");
@@ -951,7 +957,7 @@ function moreOptions(stepObj) {
 
 function approvalStepFields(stepObj) {
   const candidates = earlierSteps(stepObj).filter(
-    (e) => e.type === "agent" || e.type === "check" || stepObj.of.includes(e.id),
+    (e) => ["agent", "check", "tool"].includes(e.type) || stepObj.of.includes(e.id),
   );
   const checks = renderStepRefsCheckboxes(candidates, stepObj.of, (refId, checked) => {
     const set = new Set(stepObj.of);
@@ -1088,9 +1094,10 @@ function addStep(type, list, index = list.length) {
   if (type === "decision") Object.assign(step, { name: "", paths: newDecisionPaths(), unknown: "", trying: newTry() });
   list.splice(index, 0, step);
   workflowEditorState.open = step.uid;
+  if (type === "tool") Object.assign(step, { tool: "", with: {}, goOn: false });
   if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.type === "agent").map(({ id }) => id);
   renderEditorSteps();
-  focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".decision-name", ".step-remove-btn");
+  focusFlow(step.uid, ".step-profile-select", ".step-of-group input", ".tool-step-choice", ".decision-name", ".step-remove-btn");
 }
 
 function editorStateToEditPayload(state, forPreview = false) {
@@ -1115,6 +1122,7 @@ function editorStateToEditPayload(state, forPreview = false) {
 
   const stepPayload = (s) => {
     if (s.type === "decision") return decisionPayload(s, stepPayload);
+    if (s.type === "tool") return toolStepPayload(s);
     if (s.type === "check") {
       return { id: s.id, originalId: s.originalId, type: "check" };
     }
@@ -1303,6 +1311,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
   const controlMap = {
     profile: ".member-picker",
     prompt: ".step-prompt-textarea",
+    tool: ".tool-step-choice",
     of: ".step-of-group input",
     from: ".step-from-group input",
     output: ".step-output-group .field-name-input, .step-add-output-btn",
@@ -1458,6 +1467,9 @@ function validateWorkflowFormBeforePublish() {
         showStepCardError(place, "of", t("workflows.step.of_sure"));
         return false;
       }
+    } else if (step.type === "tool" && toolStepProblem(step)) {
+      showStepCardError(place, "tool", toolStepProblem(step));
+      return false;
     } else if (step.type === "decision" && !validateDecision(place)) {
       return false;
     }
