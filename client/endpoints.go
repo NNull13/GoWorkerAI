@@ -161,6 +161,23 @@ func (c *Client) ChoosePath(ctx context.Context, id string, req ChoosePathReques
 	return call[Task](ctx, c, http.MethodPost, path+"/path", req, MaxChoosePathBytes)
 }
 
+// DecideStart approves or rejects the start of a task paused for
+// [PauseStartApproval]. Only a person may decide.
+func (c *Client) DecideStart(ctx context.Context, id string, req StartDecisionRequest) (Task, error) {
+	path, err := resourcePath("tasks", id)
+	if err != nil {
+		return Task{}, err
+	}
+	return call[Task](ctx, c, http.MethodPost, path+"/start", req, MaxStartDecisionBytes)
+}
+
+// SetStartApproval turns the start approval on or off. While it is on, the new
+// tasks of agents, triggers and tokens wait until a person approves their
+// start. Tasks that already wait go on waiting when it is turned off.
+func (c *Client) SetStartApproval(ctx context.Context, on bool) (StartApproval, error) {
+	return call[StartApproval](ctx, c, http.MethodPost, "/start-approval", StartApproval{On: on}, MaxStartDecisionBytes)
+}
+
 // TryDecision returns the path that a decision step gives for some values, with
 // the rules it read. It runs no agent and stores nothing. The path is empty when
 // a person would have to choose.

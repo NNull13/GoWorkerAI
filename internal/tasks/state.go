@@ -50,6 +50,10 @@ const (
 	// that a missing value leaves open. It can take days, so meanwhile the task
 	// holds no reservation of its project.
 	PauseDecisionNeeded = "decision_needed"
+	// PauseStartApproval waits for a person to approve the start of a task that
+	// an agent, a trigger or a token created. Nothing of it ran yet, so it holds
+	// no reservation of its project.
+	PauseStartApproval = "start_approval"
 )
 
 // ReadyPathChosen is the reason of a ready task whose path a person chose. It
@@ -68,6 +72,10 @@ const (
 // ReadyDaemonStopped is the reason of the ready event of a task whose step was
 // cut because the daemon stopped: the step runs again on the work it had done.
 const ReadyDaemonStopped = "daemon_stopped"
+
+// QueuedStartApproved is the reason of the queued event of a task whose start a
+// person approved.
+const QueuedStartApproved = "start_approved"
 
 // Task is a workflow submission pinned to a configuration revision.
 // Seq orders admissions. Deduplicated indicates an idempotent submission
@@ -169,6 +177,9 @@ type Event struct {
 	At   time.Time
 }
 
+// WaitsToStart reports whether a person must approve the task before it starts.
+func (t Task) WaitsToStart() bool { return t.Status == Paused && t.Reason == PauseStartApproval }
+
 // Terminal reports whether the task has left the queue with a final outcome.
 func (s Status) Terminal() bool {
 	switch s {
@@ -191,7 +202,9 @@ func CanTransition(from, to Status) bool {
 		// news; Interrupted follows a failed delivery of its workspace.
 		return to == Ready || to == Cancelled || to == Failed || to == Succeeded || to == Interrupted
 	case Paused:
-		return to == Ready || to == Cancelled || to == Failed
+		// Queued and TaskRejected answer a task that waits for a person to
+		// approve its start.
+		return to == Ready || to == Cancelled || to == Failed || to == Queued || to == TaskRejected
 	case Cancelling:
 		return to == Cancelled || to == Interrupted
 	case AwaitingApproval:
@@ -314,13 +327,17 @@ const (
 	// AutonomyPaused and AutonomyResumed record the autonomy kill switch.
 	AutonomyPaused  EventKind = "autonomy_paused"
 	AutonomyResumed EventKind = "autonomy_resumed"
-	TriggerFired    EventKind = "trigger_fired"
-	TriggerSkipped  EventKind = "trigger_skipped"
-	TriggerAdmitted EventKind = "trigger_admitted"
-	TriggerError    EventKind = "trigger_error"
-	TriggerPaused   EventKind = "trigger_paused"
-	TriggerResumed  EventKind = "trigger_resumed"
-	ConfigPublished EventKind = "config_published"
+	// StartApprovalOn and StartApprovalOff record the switch that holds the new
+	// tasks of agents, triggers and tokens until a person approves their start.
+	StartApprovalOn  EventKind = "start_approval_on"
+	StartApprovalOff EventKind = "start_approval_off"
+	TriggerFired     EventKind = "trigger_fired"
+	TriggerSkipped   EventKind = "trigger_skipped"
+	TriggerAdmitted  EventKind = "trigger_admitted"
+	TriggerError     EventKind = "trigger_error"
+	TriggerPaused    EventKind = "trigger_paused"
+	TriggerResumed   EventKind = "trigger_resumed"
+	ConfigPublished  EventKind = "config_published"
 	// TokenCreated and TokenRevoked record the scoped operator tokens by name.
 	TokenCreated EventKind = "token_created"
 	TokenRevoked EventKind = "token_revoked"

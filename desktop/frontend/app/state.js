@@ -13,6 +13,7 @@ const statusTones = {
   paused_login_required: "amber",
   paused_config_changed: "amber",
   paused_decision_needed: "amber",
+  paused_start_approval: "amber",
   paused_budget: "amber",
   waiting: "blue",
   ready: "blue",
@@ -40,7 +41,7 @@ const stateKinds = new Set([
   "failed", "cancelled", "interrupted", "handled", "step_completed", "step_decided", "approval_approved", "approval_rejected",
   "approval_expired", "approval_cancelled", "approval_superseded", "approval_changes_requested",
   "config_published", "hub_paused", "hub_resumed", "budget_exhausted", "rail_blocked_admission",
-  "autonomy_paused", "autonomy_resumed", "delivery_started", "delivered", "delivery_failed",
+  "autonomy_paused", "autonomy_resumed", "start_approval_on", "start_approval_off", "delivery_started", "delivered", "delivery_failed",
   "trigger_error", "trigger_paused", "trigger_resumed",
 ]);
 

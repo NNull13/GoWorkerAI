@@ -38,7 +38,7 @@ A `-` argument reads standard input. JSON input is limited to 64 KiB.
 - `help` prints the member profile, the granted tools that the broker can call, and the commands.
 - `tools` and `describe` show the broker-callable tools granted to the caller's profile. The provider CLI finds `direct` MCP servers itself.
 - `call` runs a tool through the broker under the grants of the caller's task and profile. A tool that is not granted, or that has an effect, is denied. A denied call exits 6 and is audited as `broker_call` with the result `denied`.
-- `task submit` queues a child task, in the same project unless `--project` names another one, with `source: agent/<task_id>`. The reply includes `parent_id`, the calling task.
+- `task submit` queues a child task, in the same project unless `--project` names another one, with `source: agent/<task_id>`. The reply includes `parent_id`, the calling task. `waits_for: start_approval`, here and in `task status`, says that a person still has to [approve its start](CONFIGURATION.md#start-approval).
 - `task status` shows the agent's own task or a child it launched. Any other task gives 404.
 - `note` appends an `agent_note` event to the agent's task. A note is at most 4 KiB and cannot be empty.
 - `mcp` serves JSON-RPC 2.0 MCP over stdio, one message per line. It answers `initialize`, `tools/list` and `tools/call`, and uses `/agent/v1/`. `tools/list` shows the same tools as `tools`, without `direct` MCP servers.

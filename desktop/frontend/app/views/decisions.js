@@ -121,12 +121,17 @@ function openQuestion(id) {
 // renderPathPanel asks for the path of a task that waits for one.
 function renderPathPanel(task) {
   const panel = $("path-panel");
-  const waits = GoWorkerLogic.taskStatus(task) === "paused_decision_needed";
+  const starts = GoWorkerLogic.taskStatus(task) === "paused_start_approval";
+  const waits = starts || GoWorkerLogic.taskStatus(task) === "paused_decision_needed";
   // An answer takes the question away, so the focus goes where opening a task leaves it.
   if (!waits && panel.contains(document.activeElement)) $("task-back").focus({ preventScroll: true });
   panel.hidden = !waits;
   if (!waits) {
     panel.replaceChildren();
+    return;
+  }
+  if (starts) {
+    patchChildren(panel, startQuestion(task));
     return;
   }
   const { question } = taskPaths.get(task.id) ?? {};

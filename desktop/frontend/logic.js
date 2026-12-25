@@ -669,7 +669,7 @@
 
   // taskStatus is the status to show. A paused task that waits for the
   // operator (a login, a repin, or the path of a decision) shows that instead of a usage limit.
-  const operatorPauses = new Set(["login_required", "config_changed", "decision_needed"]);
+  const operatorPauses = new Set(["login_required", "config_changed", "decision_needed", "start_approval"]);
   function waitsForOperator(task) {
     return task?.status === "paused" && operatorPauses.has(task.reason);
   }
@@ -684,6 +684,7 @@
       case "paused_config_changed":
       case "paused_login_required":
       case "paused_decision_needed":
+      case "paused_start_approval":
         return { kind: taskStatus(task), tone: "amber" };
       case "paused_budget":
       case "paused": {
@@ -3463,6 +3464,9 @@
       } else if (verb === "choose") {
         // The task asks with one button for each path.
         if (!actions.some((action) => action.kind === "path")) actions.push({ kind: "path", labelKey: "paths.choose", verb, command });
+      } else if (item.reason === "start_approval" && ["approve", "reject"].includes(verb)) {
+        // The task asks with its own buttons.
+        if (!actions.some((action) => action.kind === "start")) actions.push({ kind: "start", labelKey: "start.review", verb, command });
       } else if (verb === "handle") {
         actions.push({ kind: "handle", labelKey: "task.handle", verb, command });
       } else if (item.kind === "autonomy_paused" && words.length === 3 && verb === "autonomy" && words[2] === "resume") {

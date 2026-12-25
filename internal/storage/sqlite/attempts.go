@@ -93,10 +93,10 @@ func (s *Store) Claim(ctx context.Context, retiring ...string) (tasks.Task, erro
 }
 
 // holdsProject selects the tasks that hold a reservation of their project. One
-// that waits for a person to choose a path holds none, nor does it get one back
+// that waits for a person to choose a path or approve its start holds none, nor does it get one back
 // until it is claimed again.
 const holdsProject = `status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused')
-	AND reason NOT IN ('` + tasks.PauseDecisionNeeded + `', '` + tasks.ReadyPathChosen + `')`
+	AND reason NOT IN ('` + tasks.PauseDecisionNeeded + `', '` + tasks.PauseStartApproval + `', '` + tasks.ReadyPathChosen + `')`
 
 func ownedTask(ctx context.Context, tx *sql.Tx, taskNum, attemptNum int64) (tasks.Task, error) {
 	task, err := getTask(ctx, tx, taskNum)

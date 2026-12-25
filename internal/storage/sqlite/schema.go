@@ -93,6 +93,76 @@ CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_
 CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id);`,
 	// 13: a task can say what must be true for its work to be accepted.
 	"ALTER TABLE tasks ADD COLUMN acceptance TEXT NOT NULL DEFAULT '' CHECK (octet_length(acceptance) <= 8000)",
+	// 14: a person can approve the start of the tasks that others create.
+	`CREATE TABLE hub_state_new (
+	id                 INTEGER PRIMARY KEY CHECK (id = 1),
+	active_revision_id TEXT    REFERENCES revisions(id),
+	paused             INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+	max_slots          INTEGER NOT NULL DEFAULT 1 CHECK (max_slots BETWEEN 1 AND 64),
+	autonomy_paused    INTEGER NOT NULL DEFAULT 0 CHECK (autonomy_paused IN (0, 1)),
+	autonomy_by        TEXT    NOT NULL DEFAULT '',
+	autonomy_why       TEXT    NOT NULL DEFAULT '',
+	updated_at         INTEGER NOT NULL,
+	start_approval     INTEGER NOT NULL DEFAULT 0 CHECK (start_approval IN (0, 1))
+) STRICT;
+INSERT INTO hub_state_new (id, active_revision_id, paused, max_slots, autonomy_paused, autonomy_by, autonomy_why, updated_at)
+	SELECT id, active_revision_id, paused, max_slots, autonomy_paused, autonomy_by, autonomy_why, updated_at FROM hub_state;
+DROP TABLE hub_state;
+ALTER TABLE hub_state_new RENAME TO hub_state;
+CREATE TABLE tasks_new (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	revision_id      TEXT    NOT NULL REFERENCES revisions(id),
+	workflow         TEXT    NOT NULL CHECK (workflow <> ''),
+	project          TEXT    NOT NULL CHECK (project <> ''),
+	inputs           TEXT    NOT NULL CHECK (json_valid(inputs) AND json_type(inputs) = 'object' AND octet_length(inputs) <= 131072),
+	request_key      TEXT    UNIQUE CHECK (request_key IS NULL OR (request_key <> '' AND octet_length(request_key) <= 128)),
+	signature        TEXT    NOT NULL CHECK (length(signature) = 64),
+	source           TEXT    NOT NULL DEFAULT 'operator' CHECK (source <> ''),
+	parent_task_id   INTEGER REFERENCES tasks(id),
+	parent_mailbox   INTEGER NOT NULL DEFAULT 0 CHECK (parent_mailbox IN (0, 1) AND (parent_mailbox = 0 OR parent_task_id IS NOT NULL)),
+	status           TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'cancelling', 'awaiting_approval', 'ready', 'paused', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted', 'rejected')),
+	step             INTEGER NOT NULL DEFAULT 0 CHECK (step >= 0),
+	reason           TEXT    NOT NULL DEFAULT '',
+	resume_at        INTEGER,
+	provider_session TEXT,
+	revise_session   TEXT,
+	delivered_branch TEXT,
+	delivered_commit TEXT,
+	created_at       INTEGER NOT NULL,
+	finished_at      INTEGER,
+	reconciled_at    INTEGER,
+	handled_at       INTEGER,
+	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
+	base_task_id     INTEGER REFERENCES tasks(id),
+	acceptance       TEXT    NOT NULL DEFAULT '' CHECK (octet_length(acceptance) <= 8000),
+	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed', 'decision_needed', 'start_approval')),
+	-- Only a provider limit, a retry window or a spent budget resumes on a timer.
+	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window', 'budget'))),
+	CHECK (provider_session IS NULL OR status IN ('paused', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK (revise_session IS NULL OR status IN ('paused', 'waiting', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),
+	CHECK ((delivered_branch IS NULL) = (delivered_commit IS NULL)),
+	CHECK (delivered_branch IS NULL OR status IN ('succeeded', 'interrupted')),
+	CHECK ((finished_at IS NOT NULL) = (status IN ('succeeded', 'failed', 'cancelled', 'interrupted', 'rejected'))),
+	CHECK (reconciled_at IS NULL OR status = 'interrupted'),
+	CHECK ((handled_at IS NULL) = (handled_note IS NULL)),
+	CHECK (handled_at IS NULL OR status IN ('failed', 'cancelled', 'interrupted'))
+) STRICT;
+INSERT INTO tasks_new (id, revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, parent_mailbox, status, step, reason, resume_at, provider_session, revise_session, delivered_branch, delivered_commit, created_at, finished_at, reconciled_at, handled_at, handled_note, base_task_id, acceptance)
+	SELECT id, revision_id, workflow, project, inputs, request_key, signature, source, parent_task_id, parent_mailbox, status, step, reason, resume_at, provider_session, revise_session, delivered_branch, delivered_commit, created_at, finished_at, reconciled_at, handled_at, handled_note, base_task_id, acceptance FROM tasks;
+-- An ID is never used again, also after the task with the highest one is gone.
+DELETE FROM sqlite_sequence WHERE name = 'tasks_new';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'tasks_new', seq FROM sqlite_sequence WHERE name = 'tasks';
+DROP TABLE tasks;
+ALTER TABLE tasks_new RENAME TO tasks;
+CREATE INDEX tasks_open_by_project ON tasks (project)
+	WHERE status IN ('running', 'cancelling', 'awaiting_approval', 'ready', 'paused');
+CREATE INDEX tasks_waiting      ON tasks (id) WHERE status = 'waiting';
+CREATE INDEX tasks_dispatch     ON tasks (status, id);
+CREATE INDEX tasks_due_paused   ON tasks (resume_at, id) WHERE status = 'paused' AND resume_at IS NOT NULL;
+CREATE INDEX tasks_unreconciled ON tasks (id) WHERE status = 'interrupted' AND reconciled_at IS NULL;
+CREATE INDEX tasks_trigger_source ON tasks (source, created_at);
+CREATE INDEX tasks_parent       ON tasks (parent_task_id, id) WHERE parent_task_id IS NOT NULL;
+CREATE INDEX tasks_workflow_project ON tasks (workflow, project, id);`,
 }
 
 const schema = `
@@ -110,7 +180,8 @@ CREATE TABLE hub_state (
 	autonomy_paused    INTEGER NOT NULL DEFAULT 0 CHECK (autonomy_paused IN (0, 1)),
 	autonomy_by        TEXT    NOT NULL DEFAULT '',
 	autonomy_why       TEXT    NOT NULL DEFAULT '',
-	updated_at         INTEGER NOT NULL
+	updated_at         INTEGER NOT NULL,
+	start_approval     INTEGER NOT NULL DEFAULT 0 CHECK (start_approval IN (0, 1))
 ) STRICT;
 
 -- Scoped operator tokens. The secret itself is only in the token's file.
@@ -162,7 +233,7 @@ CREATE TABLE tasks (
 	handled_note     TEXT    CHECK (handled_note IS NULL OR (handled_note <> '' AND octet_length(handled_note) <= 500)),
 	base_task_id     INTEGER REFERENCES tasks(id),
 	acceptance       TEXT    NOT NULL DEFAULT '' CHECK (octet_length(acceptance) <= 8000),
-	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed', 'decision_needed')),
+	CHECK (status <> 'paused' OR reason IN ('provider_limit', 'retry_window', 'budget', 'login_required', 'config_changed', 'decision_needed', 'start_approval')),
 	-- Only a provider limit, a retry window or a spent budget resumes on a timer.
 	CHECK ((resume_at IS NOT NULL) = (status = 'paused' AND reason IN ('provider_limit', 'retry_window', 'budget'))),
 	CHECK (provider_session IS NULL OR status IN ('paused', 'queued', 'ready', 'awaiting_approval', 'running', 'cancelling')),

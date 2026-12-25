@@ -46,6 +46,7 @@ When something goes wrong
   pause            Stop starting new work; running tasks finish
   resume           Start new work again after a pause
   autonomy         Pause or resume all the work nobody watches
+  start-approval   Approve the tasks of agents and triggers before they start
   storage          Show the disk use, or delete old run data
 
 Automation and other programs

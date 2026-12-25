@@ -147,6 +147,16 @@ func stubMux(rec *recorder) *http.ServeMux {
 		rec.add(r, r.URL.RawQuery)
 		reply(w, 200, client.AutonomyResult{Paused: true})
 	}))
+	mux.HandleFunc("POST /start-approval", wrap(func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, 200, client.StartApproval{On: true})
+	}))
+	mux.HandleFunc("POST /tasks/{id}/start", wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "t_conflict" {
+			reply(w, 409, client.ErrorResponse{Code: "CONFLICT", Message: "it does not wait"})
+			return
+		}
+		reply(w, 200, client.Task{ID: r.PathValue("id")})
+	}))
 	mux.HandleFunc("POST /autonomy/resume", wrap(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, 200, client.AutonomyResult{})
 	}))
@@ -362,6 +372,32 @@ func TestChoosePathRoute(t *testing.T) {
 		})
 	}
 	if body := rec.body["POST /tasks/t_1/path"]; body != `{"decision":"route","path":"big"}` {
+		t.Errorf("forwarded body = %s", body)
+	}
+}
+
+func TestStartApprovalRoutes(t *testing.T) {
+	b, rec := newStubBackend(t)
+	handler := NewAssetHandler(http.NotFoundHandler(), b, nil, nil)
+	for _, tt := range []struct {
+		name, path, body string
+		status           int
+		want             string
+	}{
+		{"turned on", "/start-approval", `{"on":true}`, http.StatusOK, `"on":true`},
+		{"unknown switch", "/start-approval", `{"off":true}`, http.StatusBadRequest, "INVALID_REQUEST"},
+		{"rejected", "/tasks/t_1/start", `{"decision":"reject","reason":"too big"}`, http.StatusOK, `"accepted":true`},
+		{"answered before", "/tasks/t_conflict/start", `{"decision":"approve"}`, http.StatusConflict, "CONFLICT"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(tt.body)))
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), tt.want) {
+				t.Errorf("answer = %d %s, want %d %s", w.Code, w.Body, tt.status, tt.want)
+			}
+		})
+	}
+	if body := rec.body["POST /tasks/t_1/start"]; body != `{"decision":"reject","reason":"too big"}` {
 		t.Errorf("forwarded body = %s", body)
 	}
 }

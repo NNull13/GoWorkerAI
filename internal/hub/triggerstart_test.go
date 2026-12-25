@@ -161,7 +161,11 @@ func TestStartByHandRespectsPausesAndLimits(t *testing.T) {
 	do(h.PauseAutonomy(t.Context(), ""))
 	refused(storage.ErrAutonomyPaused)
 	do(h.ResumeAutonomy(t.Context()))
+	do(h.SetStartApproval(t.Context(), true))
 	wantStart(t, h, "", "t_0001", false)
+	if task, err := db.Get(t.Context(), "t_0001"); err != nil || task.Status != tasks.Queued {
+		t.Fatalf("what a person starts = %s, %v; want queued", task.Status, err)
+	}
 	now = now.Add(time.Minute)
 	refused(storage.ErrTriggerLimit)
 

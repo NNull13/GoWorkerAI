@@ -84,6 +84,9 @@ const (
 	// PauseDecisionNeeded waits until a person chooses the path of a decision
 	// that a missing value leaves open: see Task.Question.
 	PauseDecisionNeeded = "decision_needed"
+	// PauseStartApproval waits until a person approves the start of the task,
+	// with [Client.DecideStart].
+	PauseStartApproval = "start_approval"
 )
 
 // Task is a queued or executed workflow submission.
@@ -194,6 +197,23 @@ type ChoosePathRequest struct {
 	Decision string `json:"decision"`
 	Path     string `json:"path"`
 }
+
+// StartDecisionRequest approves or rejects the start of a task paused for
+// [PauseStartApproval]. Decision is [DecisionApprove] or [DecisionReject]. Reason,
+// at most 2000 bytes, tells the coordinator of the task why it was rejected.
+type StartDecisionRequest struct {
+	Decision Decision `json:"decision"`
+	Reason   string   `json:"reason,omitempty"`
+}
+
+// StartApproval turns the start approval on or off.
+type StartApproval struct {
+	On bool `json:"on"`
+}
+
+// MaxStartDecisionBytes bounds the request bodies of [Client.DecideStart] and
+// [Client.SetStartApproval].
+const MaxStartDecisionBytes = 16 << 10
 
 // TryDecisionRequest asks which path a decision step gives for some values.
 type TryDecisionRequest struct {
@@ -346,6 +366,9 @@ type HubStatus struct {
 	Revision    *string  `json:"revision"`
 	// AutonomyPaused is set while the autonomy kill switch is on.
 	AutonomyPaused *Autonomy `json:"autonomy_paused,omitempty"`
+	// StartApproval is true while the new tasks of agents, triggers and tokens
+	// wait until a person approves their start.
+	StartApproval bool `json:"start_approval,omitempty"`
 	// Held lists the projects whose queued tasks wait for their interrupted
 	// tasks to be reconciled. Other projects go on unless Paused is set.
 	Held []HeldProject `json:"held"`

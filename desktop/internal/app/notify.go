@@ -292,6 +292,7 @@ var noticeText = map[string]map[string]string{
 		"pause.config_changed":  "its permissions changed, so continue or cancel it",
 		"pause.budget":          "a daily budget is spent and it resumes on its own",
 		"pause.decision_needed": "a value is missing, so choose the path to follow",
+		"pause.start_approval":  "approve it so that it starts",
 		"pause.other":           "paused",
 	},
 	"es": {
@@ -312,6 +313,7 @@ var noticeText = map[string]map[string]string{
 		"pause.config_changed":  "cambiaron sus permisos, así que continúala o cancélala",
 		"pause.budget":          "se agotó un presupuesto diario y se reanuda sola",
 		"pause.decision_needed": "falta un dato, así que elige el camino que debe seguir",
+		"pause.start_approval":  "apruébala para que empiece",
 		"pause.other":           "en pausa",
 	},
 }

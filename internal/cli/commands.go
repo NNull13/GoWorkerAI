@@ -56,6 +56,8 @@ func dispatch(ctx context.Context, deps Deps, c *client.Client, args []string, g
 		return control(ctx, deps.Adapters, c, args, globals)
 	case "autonomy":
 		return autonomyCommand(ctx, c, args[1:])
+	case "start-approval":
+		return startApproval(ctx, c, args[1:])
 	case "diff":
 		return diffCommand(ctx, c, args[1:])
 	case "choose":

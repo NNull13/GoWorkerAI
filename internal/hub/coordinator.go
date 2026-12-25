@@ -167,8 +167,10 @@ type digestChild struct {
 	ID       string `json:"id"`
 	Workflow string `json:"workflow"`
 	// Project is empty for a child in the coordinator's own project.
-	Project  string `json:"project,omitempty"`
-	Status   string `json:"status"`
+	Project string `json:"project,omitempty"`
+	Status  string `json:"status"`
+	// Waits says that a person has not approved the start of the child yet.
+	Waits    string `json:"waits_for,omitempty"`
 	BoardID  string `json:"board_id,omitempty"`
 	Verdict  string `json:"verdict,omitempty"`
 	Decision string `json:"decision,omitempty"`
@@ -211,6 +213,9 @@ func (h *Hub) renderDigest(ctx context.Context, task tasks.Task, wake workflows.
 		}
 		row := latest[id]
 		row.ID, row.Workflow, row.Status = child.ID, child.Workflow, string(child.Status)
+		if child.WaitsToStart() {
+			row.Waits = child.Reason
+		}
 		if child.Project != task.Project {
 			row.Project = child.Project
 		}

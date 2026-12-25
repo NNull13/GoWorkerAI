@@ -33,6 +33,9 @@ func (o output) viewHub(b *strings.Builder, hub client.HubStatus) {
 		active = cell(strings.Join(hub.ActiveTasks, ", "))
 	}
 	fmt.Fprintf(b, "Running: %s (%d of %d places)\nQueued: %d\n", active, len(hub.ActiveTasks), hub.MaxSlots, hub.Queued)
+	if hub.StartApproval {
+		b.WriteString("Start approval: on, new tasks of agents and triggers wait for you\n")
+	}
 	if hub.AutonomyPaused != nil {
 		fmt.Fprintf(b, "Autonomy: paused%s\n", because(hub.AutonomyPaused.By, hub.AutonomyPaused.Why))
 	}

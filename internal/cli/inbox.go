@@ -86,6 +86,8 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 			line += "  a step's permissions changed; repin to continue with the current configuration"
 		case item.Reason == client.PauseDecisionNeeded:
 			line += "  a value is missing; choose a path"
+		case item.Reason == client.PauseStartApproval:
+			line += "  approve it so that it starts"
 		case item.Reason == client.PauseLoginRequired:
 			line += "  log in to the provider, then resume"
 		case item.ResumeAt != nil:

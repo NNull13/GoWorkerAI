@@ -44,6 +44,7 @@ const MaxReportBytes = MaxResponseBytes / 2
 const MaxReportExcerptBytes = 2 << 10
 const MaxResponseBytes = 8 << 20
 const MaxSecretBytes = 16 << 10
+const MaxStartDecisionBytes = 16 << 10
 const MaxStartTriggerBytes = 4 << 10
 const MaxSubmitTaskBytes = 128 << 10
 const MaxTriggerPasswordBytes = 4 << 10
@@ -57,6 +58,7 @@ const PauseDecisionNeeded = "decision_needed"
 const PauseLoginRequired = "login_required"
 const PauseProviderLimit = "provider_limit"
 const PauseRetryWindow = "retry_window"
+const PauseStartApproval = "start_approval"
 const ScopeAll = "all"
 const ScopeOperate = "operate"
 const StateDirEnv = "GOWORKER_STATE_DIR"
@@ -195,6 +197,7 @@ type HubStatus.PausedBy string json:"paused_by,omitempty"
 type HubStatus.PausedWhy string json:"paused_why,omitempty"
 type HubStatus.Queued int json:"queued"
 type HubStatus.Revision *string json:"revision"
+type HubStatus.StartApproval bool json:"start_approval,omitempty"
 type Identity struct
 type Identity.Actor Actor json:"actor"
 type Identity.ExpiresAt *time.Time json:"expires_at,omitempty"
@@ -409,6 +412,11 @@ type SecretList struct
 type SecretList.Names []string json:"names"
 type SecretRequest struct
 type SecretRequest.Value string json:"value"
+type StartApproval struct
+type StartApproval.On bool json:"on"
+type StartDecisionRequest struct
+type StartDecisionRequest.Decision Decision json:"decision"
+type StartDecisionRequest.Reason string json:"reason,omitempty"
 type StartTriggerRequest struct
 type StartTriggerRequest.Item string json:"item,omitempty"
 type StorageStats struct

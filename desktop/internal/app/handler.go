@@ -135,6 +135,9 @@ type backend interface {
 	RepinTask(context.Context, string) error
 	// ChoosePath takes a path at the decision that a task waits on.
 	ChoosePath(ctx context.Context, id string, req client.ChoosePathRequest) error
+	// DecideStart approves or rejects the start of a task that waits for it.
+	DecideStart(ctx context.Context, id string, req client.StartDecisionRequest) error
+	SetStartApproval(ctx context.Context, on bool) error
 	// TryDecision gives the path that a decision takes for some values, without a task.
 	TryDecision(ctx context.Context, req client.TryDecisionRequest) (client.TaskDecision, error)
 	DeliverTask(ctx context.Context, id string, req client.DeliverTaskRequest) (client.Integration, error)
@@ -466,6 +469,14 @@ func handleTaskActions(mux *http.ServeMux, data backend) {
 		err := data.ChoosePath(r.Context(), r.PathValue("id"), req)
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
 	})
+	mux.HandleFunc("POST /tasks/{id}/start", func(w http.ResponseWriter, r *http.Request) {
+		var req client.StartDecisionRequest
+		if !decodeJSON(w, r, &req, client.MaxStartDecisionBytes) {
+			return
+		}
+		err := data.DecideStart(r.Context(), r.PathValue("id"), req)
+		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
 	mux.HandleFunc("POST /decisions/try", func(w http.ResponseWriter, r *http.Request) {
 		var req client.TryDecisionRequest
 		if !decodeJSON(w, r, &req, client.MaxTryDecisionBytes) {
@@ -498,6 +509,13 @@ func handleTaskActions(mux *http.ServeMux, data backend) {
 
 // handleHub registers the routes that pause and resume work.
 func handleHub(mux *http.ServeMux, data backend) {
+	mux.HandleFunc("POST /start-approval", func(w http.ResponseWriter, r *http.Request) {
+		var req client.StartApproval
+		if !decodeJSON(w, r, &req, client.MaxStartDecisionBytes) {
+			return
+		}
+		writeResult(w, req, data.SetStartApproval(r.Context(), req.On))
+	})
 	mux.HandleFunc("POST /autonomy/pause", func(w http.ResponseWriter, r *http.Request) {
 		err := data.PauseAutonomy(r.Context(), r.URL.Query().Get("reason"))
 		writeResult(w, map[string]bool{"paused": err == nil}, err)

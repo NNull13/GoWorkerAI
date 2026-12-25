@@ -340,7 +340,7 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if task.Status != tasks.Paused || task.Reason == tasks.PauseConfigChanged || task.Reason == tasks.PauseDecisionNeeded {
+		if task.Status != tasks.Paused || slices.Contains([]string{tasks.PauseConfigChanged, tasks.PauseDecisionNeeded, tasks.PauseStartApproval}, task.Reason) {
 			return storage.Describe(storage.ErrConflict, "task %s is %s (%s), not paused for a limit or login", id, task.Status, task.Reason)
 		}
 		readyReason := tasks.ReadyQuotaElapsed

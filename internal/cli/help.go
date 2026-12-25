@@ -28,6 +28,7 @@ var commandUsage = map[string]string{
 	"status":          usagePrefix + "status [TASK]",
 	"diff":            usagePrefix + "diff TASK",
 	"autonomy":        usagePrefix + "autonomy pause [--reason REASON] | resume",
+	"start-approval":  usagePrefix + "start-approval on | off",
 	"inbox":           usagePrefix + "inbox [--json]",
 	"next":            usagePrefix + "next [--json]",
 	"watch":           usagePrefix + "watch TASK",

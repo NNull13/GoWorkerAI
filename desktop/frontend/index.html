@@ -30,6 +30,7 @@
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/team_work.js"></script>
     <script defer src="./app/views/decisions.js"></script>
+    <script defer src="./app/views/start_approval.js"></script>
     <script defer src="./app/views/decision_editor.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
@@ -216,7 +217,11 @@
         <div id="panel-work" role="tabpanel" aria-labelledby="tab-work" hidden>
           <div id="work-overview">
             <p id="queue-stuck" class="queue-stuck" hidden></p>
-            <select id="filter-project" class="board-filter" data-i18n-aria-label="filters.project" hidden></select>
+            <div class="board-tools">
+              <label class="start-switch" for="start-approval"><input id="start-approval" type="checkbox" class="toggle-input" data-needs-daemon aria-describedby="start-approval-hint"><span><strong data-i18n="start.switch">Approve tasks before they start</strong><small id="start-approval-hint"></small></span></label>
+              <select id="filter-project" class="board-filter" data-i18n-aria-label="filters.project" hidden></select>
+            </div>
+            <section id="start-waiting" class="start-waiting" aria-labelledby="start-waiting-title" hidden></section>
             <div class="empty-state" id="board-empty" hidden><p data-i18n="queue.empty"></p><button type="button" id="board-new-task" data-needs-daemon class="action-button action-primary" data-i18n="new.title"></button></div>
             <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
           </div>

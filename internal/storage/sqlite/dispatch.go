@@ -123,12 +123,12 @@ func (s *Store) HubStatus(ctx context.Context) (storage.HubStatus, error) {
 		max_slots,
 		(SELECT COUNT(*) FROM tasks WHERE status = 'queued'), active_revision_id,
 		CASE WHEN paused THEN COALESCE((SELECT data FROM events WHERE kind = 'hub_paused' ORDER BY seq DESC LIMIT 1), '{}') ELSE '{}' END,
-		autonomy_paused, autonomy_by, autonomy_why,
+		autonomy_paused, autonomy_by, autonomy_why, start_approval,
 		(SELECT COALESCE(json_group_array(json_object('project', project, 'id', id)), '[]') FROM (
 			SELECT project, id FROM tasks INDEXED BY tasks_unreconciled
 			WHERE status = 'interrupted' AND reconciled_at IS NULL ORDER BY project, id))
 		FROM hub_state`).Scan(&status.Paused, &holders, &status.MaxSlots, &status.Queued, &status.Revision, &pause,
-		&autonomy, &by, &reason, &held)
+		&autonomy, &by, &reason, &status.StartApproval, &held)
 	if err != nil {
 		return status, err
 	}

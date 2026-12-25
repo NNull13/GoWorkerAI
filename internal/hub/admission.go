@@ -102,6 +102,8 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 	if err := h.admitRails(ctx, cfg, req); err != nil {
 		return tasks.Task{}, false, err
 	}
+	// What a person asks for starts at once; an empty source is the operator.
+	req.HoldStart = req.Source != "" && (req.Trigger == nil || req.Trigger.Reason != startedByHand)
 	var value tasks.Task
 	if req.ParentTaskID != "" {
 		value, err = h.admitAgent(ctx, active.ID, req)

@@ -1270,7 +1270,23 @@ button.row-button:hover strong { text-decoration: underline; text-underline-offs
 .board-needs .board-cards { grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); }
 .board-none { margin-top: 12px; color: var(--muted); font-size: var(--t-xs); }
 .board-older { width: 100%; margin-top: 8px; }
-.board-filter { min-width: 180px; height: 34px; margin-bottom: 12px; padding: 0 28px 0 10px; border: 1px solid var(--line); border-radius: 6px; background-color: var(--inset); color: inherit; font: inherit; }
+.board-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 14px; }
+.start-switch { display: flex; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
+.start-switch .toggle-input { flex: none; }
+.start-switch strong { display: block; font-size: var(--t-s); font-weight: 600; }
+.start-switch small { color: var(--muted); font-size: var(--t-xs); }
+.start-waiting { margin-bottom: 16px; padding: 14px 16px 6px; border: 1px solid var(--amber-line); border-radius: var(--r-m); background: var(--amber-bg); }
+.start-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.start-head h3 { margin: 0; font-size: var(--t-m); }
+.start-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.start-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.start-text { flex: 1 1 260px; min-width: 0; }
+.start-title { display: block; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.start-text small { color: var(--muted); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.start-actions, .start-reject { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.start-reject { flex: 1 1 100%; }
+.start-reject input { flex: 1 1 260px; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--inset); color: inherit; font: inherit; }
+.board-filter { min-width: 180px; height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line); border-radius: 6px; background-color: var(--inset); color: inherit; font: inherit; }
 .back-button { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 0 12px -8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
 .back-button:hover { color: var(--text); background: var(--hover); }
 @media (max-width: 700px) {

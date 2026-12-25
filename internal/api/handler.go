@@ -108,6 +108,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 			respond(w, wireTask(value), err)
 		}},
 		{"POST /tasks/{id}/path", person, s.handleChoosePath},
+		{"POST /tasks/{id}/start", person, s.handleDecideStart},
 		{"GET /tasks/{id}/recovery", operate, s.handleRecovery},
 		{"POST /tasks/{id}/recovery/{action}", person, s.handleRecoverAction},
 		{"GET /approvals", operate, func(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +130,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /resume", person, s.handleResume},
 		{"POST /autonomy/pause", person, s.handleAutonomyPause},
 		{"POST /autonomy/resume", person, s.handleAutonomyResume},
+		{"POST /start-approval", person, s.handleStartApproval},
 		{"GET /triggers", operate, s.handleTriggers},
 		{"POST /triggers/try", person, s.handleTriggerTry},
 		{"POST /tools/try", person, s.handleToolTry},
@@ -206,6 +208,28 @@ func (s *server) handleChoosePath(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := s.hub.ChoosePath(r.Context(), r.PathValue("id"), req.Decision, req.Path)
 	respond(w, wireTask(value), err)
+}
+
+func (s *server) handleDecideStart(w http.ResponseWriter, r *http.Request) {
+	var req client.StartDecisionRequest
+	if !decode(w, r, &req, client.MaxStartDecisionBytes) {
+		return
+	}
+	decision, err := decisionOf(client.DecisionRequest{Decision: req.Decision})
+	if err != nil {
+		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
+		return
+	}
+	value, err := s.hub.DecideStart(r.Context(), r.PathValue("id"), decision, req.Reason)
+	respond(w, wireTask(value), err)
+}
+
+func (s *server) handleStartApproval(w http.ResponseWriter, r *http.Request) {
+	var req client.StartApproval
+	if !decode(w, r, &req, client.MaxStartDecisionBytes) {
+		return
+	}
+	respond(w, req, s.hub.SetStartApproval(r.Context(), req.On))
 }
 
 func handleTryDecision(w http.ResponseWriter, r *http.Request) {

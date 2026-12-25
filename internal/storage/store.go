@@ -195,6 +195,11 @@ type Pauses interface {
 	// with PauseDecision, moves its cursor past the decision and readies it. It
 	// returns ErrConflict unless the task waits at the step of the event.
 	ChoosePath(ctx context.Context, id string, event tasks.Event) error
+	// ApproveStart queues a task that waits for the approval of its start.
+	// It returns ErrConflict for any other task.
+	ApproveStart(ctx context.Context, id string) error
+	// RejectStart ends such a task as rejected, with the reason of the person.
+	RejectStart(ctx context.Context, id, reason string) error
 	// ActiveProviderQuotas projects active pauses by provider.
 	ActiveProviderQuotas(ctx context.Context, now time.Time) ([]ProviderQuota, error)
 	// DuePaused returns paused tasks whose resume time is at or before now.
@@ -272,6 +277,10 @@ type Dispatch interface {
 	// an autonomy_paused or autonomy_resumed event. Repeating the current
 	// setting records nothing and keeps the original reason.
 	SetAutonomy(ctx context.Context, paused bool, who Autonomy) error
+	// SetStartApproval turns the start approval on or off and records a
+	// start_approval_on or start_approval_off event when it changes. Tasks that
+	// already wait go on waiting.
+	SetStartApproval(ctx context.Context, on bool) error
 }
 
 // Tokens keeps the scoped operator tokens.

@@ -20,6 +20,7 @@ func wireHub(value storage.HubStatus) client.HubStatus {
 	if a := value.AutonomyPaused; a != nil {
 		status.AutonomyPaused = &client.Autonomy{By: a.By, Why: a.Why}
 	}
+	status.StartApproval = value.StartApproval
 	status.Held = wireHeld(value.Held)
 	return status
 }

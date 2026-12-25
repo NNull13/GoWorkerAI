@@ -8,6 +8,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
 )
 
@@ -43,6 +44,8 @@ type agentTaskResponse struct {
 	Status   string `json:"status"`
 	Step     int    `json:"step"`
 	Source   string `json:"source,omitempty"`
+	// WaitsFor is start_approval while a person has not let the task start.
+	WaitsFor string `json:"waits_for,omitempty"`
 	ParentID string `json:"parent_id,omitempty"`
 	// Deduplicated reports that an identical earlier call already queued the task.
 	Deduplicated bool `json:"deduplicated,omitempty"`
@@ -144,6 +147,7 @@ func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, s
 		Source:       "agent/" + session.TaskID,
 		ParentID:     task.ParentID,
 		Deduplicated: task.Deduplicated,
+		WaitsFor:     waitsFor(task),
 	})
 }
 
@@ -164,7 +168,16 @@ func (s *server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request, s
 		Status:   string(task.Status),
 		Step:     task.Step,
 		Source:   source,
+		WaitsFor: waitsFor(task),
 	})
+}
+
+// waitsFor tells an agent why a task that it launched has not started.
+func waitsFor(task tasks.Task) string {
+	if task.WaitsToStart() {
+		return task.Reason
+	}
+	return ""
 }
 
 func (s *server) handleAgentNote(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {

@@ -23,6 +23,9 @@ type Request struct {
 	// Mailbox posts the child's transitions to its parent even while the
 	// parent is not waiting. It is set for children launched by a wake step.
 	Mailbox bool
+	// HoldStart makes the task wait for a person while the start approval is on.
+	// It is set for every task that no person asked for.
+	HoldStart bool
 }
 
 // Gate describes an approval a task pauses on.
@@ -81,6 +84,9 @@ type HubStatus struct {
 	Revision    *string
 	// AutonomyPaused is set while the autonomy kill switch is on.
 	AutonomyPaused *Autonomy
+	// StartApproval is set while the new tasks that no person asked for wait
+	// until one approves their start.
+	StartApproval bool
 	// Held lists, by project name, the projects whose queued tasks wait for
 	// a person to reconcile their interrupted tasks. It is never nil.
 	Held []HeldProject

@@ -15,6 +15,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
+const needsHash = "approve needs --hash when input is not a terminal"
+
 func decide(ctx context.Context, c *client.Client, args []string) error {
 	if len(args) < 2 {
 		return usage(Usage(args[0]))
@@ -28,12 +30,20 @@ func decide(ctx context.Context, c *client.Client, args []string) error {
 		return usage(Usage(args[0]))
 	}
 	askUser := approve && *hash == ""
-	if askUser && !promptIsTTY() {
-		return usage("approve needs --hash when input is not a terminal")
+	blind := askUser && !promptIsTTY()
+	// Only the start of a task is approved without a hash.
+	if blind && !strings.HasPrefix(args[1], "t_") {
+		return usage(needsHash)
 	}
 	approval, err := resolveApproval(ctx, c, args[1])
 	if err != nil {
+		if done, startErr := decideStart(ctx, c, args[1], approve, *reason); done {
+			return startErr
+		}
 		return err
+	}
+	if blind {
+		return usage(needsHash)
 	}
 	if askUser {
 		if !confirmApproval(approval) {

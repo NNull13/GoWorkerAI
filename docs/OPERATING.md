@@ -45,6 +45,7 @@ On a terminal the commands answer with text and name the command to run next. In
 | `login_required` | An agent CLI is signed out. | Sign in, then `goworker resume`. |
 | `config_changed` | A published configuration changed the authority of the next step. | `goworker repin TASK` to go on under the new one, or `goworker cancel TASK`. |
 | `decision_needed` | A decision of the workflow lacks a value, so the rules cannot tell which path to take. The task holds no place of its project meanwhile. | `goworker inbox` shows what is missing and the paths. `goworker choose TASK PATH` takes one, or `goworker cancel TASK`. |
+| `start_approval` | The [start approval](CONFIGURATION.md#start-approval) is on, and an agent, a trigger or a token created the task. | `goworker approve TASK`, or `goworker reject TASK --reason "..."`. |
 | `budget` | A daily budget is spent. | Wait for the next day, or `goworker cancel TASK`. |
 
 ## When something goes wrong

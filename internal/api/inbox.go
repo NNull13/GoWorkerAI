@@ -264,6 +264,8 @@ func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 			}
 		}
 		return append(actions, "goworker cancel "+task.ID)
+	case tasks.PauseStartApproval:
+		return []string{"goworker approve " + task.ID, `goworker reject ` + task.ID + ` --reason "..."`}
 	case tasks.PauseLoginRequired:
 		return []string{"goworker resume"}
 	case tasks.PauseBudget:

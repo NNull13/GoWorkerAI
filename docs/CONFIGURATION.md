@@ -1038,6 +1038,15 @@ A submission is refused with `RAIL_BLOCKED` when an agent step that can edit dec
 
 Submissions, approvals, and other actions by a person still work, including resubmit and recover, and tasks that are queued or running continue. Use `goworker pause` to stop dispatch too. `GET /hub` reports `autonomy_paused`, and the inbox lists it first.
 
+#### Start approval
+
+`goworker start-approval on` makes every new task that no person asked for wait before it starts, and `goworker start-approval off` lets them start by themselves again. In the window it is the switch at the top of **Tasks**. It is off by default, survives a restart, and only a person can change it. While it is on:
+
+- A task that an agent, a trigger, or a scoped token creates is `paused` with the reason `start_approval`. It holds no place of its project, so the rest of the work goes on.
+- A task that you create, resubmit, or start by hand from a trigger is queued at once.
+- `goworker approve TASK` queues it, and `goworker reject TASK --reason TEXT` ends it as `rejected`. A coordinator reads the reason, so it can launch a better one. Until you answer, it sees `waits_for: start_approval` on that task and keeps waiting.
+
+Turning it off starts none of the tasks that already wait: each one still needs your answer.
 
 ## Example: simulated agent
 

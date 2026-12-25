@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- You can **approve tasks before they start**. Turn it on at the top of **Tasks**, or with `goworker start-approval on`. From then on, the tasks that agents and triggers create wait in one list, where you approve them one by one or all at once, or reject one and say why, so the coordinator can propose a better one. The tasks that you create start right away.
 - One team can work on **several projects**. Choose more than one folder in the first run, or add and remove projects later in **Settings**. A goal can be split between them: the coordinator launches each task in the project where it belongs. In a manifest it is `projects` in the tool `task.submit`. See [Configuration](docs/CONFIGURATION.md#one-team-for-several-projects).
 - A workflow with a check can run on a project without a check command. That project leaves the check out, a person decides on its tasks, and `goworker config validate` warns about it. Before, the manifest was refused.
 - **Settings** has the commands of the project: the one that installs its dependencies and the one that runs its tests, with a second command and a time limit under **More options**. Before, only the manifest could change them after the first run. When you add tests, the workflows that make changes can start to run them, and when you take them out, they stop. A script of the project, such as `./check.sh`, works as you type it.

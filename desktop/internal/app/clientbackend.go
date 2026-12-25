@@ -207,6 +207,18 @@ func (b *ClientBackend) ChoosePath(ctx context.Context, id string, req client.Ch
 	return b.mapError(err)
 }
 
+// DecideStart approves or rejects the start of a task that waits for it.
+func (b *ClientBackend) DecideStart(ctx context.Context, id string, req client.StartDecisionRequest) error {
+	_, err := b.api.DecideStart(ctx, id, req)
+	return b.mapError(err)
+}
+
+// SetStartApproval turns the approval of the new tasks before they start on or off.
+func (b *ClientBackend) SetStartApproval(ctx context.Context, on bool) error {
+	_, err := b.api.SetStartApproval(ctx, on)
+	return b.mapError(err)
+}
+
 // TryDecision gives the path that a decision takes for some values, without a task.
 func (b *ClientBackend) TryDecision(ctx context.Context, req client.TryDecisionRequest) (client.TaskDecision, error) {
 	value, err := b.api.TryDecision(ctx, req)

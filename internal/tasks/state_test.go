@@ -30,6 +30,8 @@ func TestStatusTransitions(t *testing.T) {
 		{tasks.Paused, tasks.Ready}:                  true,
 		{tasks.Paused, tasks.Cancelled}:              true,
 		{tasks.Paused, tasks.Failed}:                 true,
+		{tasks.Paused, tasks.Queued}:                 true,
+		{tasks.Paused, tasks.TaskRejected}:           true,
 		{tasks.Cancelling, tasks.Cancelled}:          true,
 		{tasks.Cancelling, tasks.Interrupted}:        true,
 		{tasks.Running, tasks.Waiting}:               true,

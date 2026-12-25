@@ -177,13 +177,14 @@ function renderBoard() {
   $("queue-stuck").hidden = !stuck;
   $("queue-stuck").textContent = stuck ? tn("queue.stuck", { count: stuck.queued, project: stuck.project }) : "";
   $("board-empty").hidden = tasks.length > 0;
+  renderStartApproval(GoWorkerLogic.filterTasks(tasks, filterProject));
   const board = $("work-board");
   board.hidden = tasks.length === 0;
   const focused = board.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   const families = GoWorkerLogic.taskFamilies(tasks);
   const waits = needs();
   const items = new Map((waits?.items ?? []).map((item) => [item.task_id, item]));
-  const columns = GoWorkerLogic.boardColumns(GoWorkerLogic.filterTasks(tasks, filterProject), waits?.ids);
+  const columns = GoWorkerLogic.boardColumns(GoWorkerLogic.filterTasks(tasks, filterProject).filter((task) => !waitsToStart(task)), waits?.ids);
   // The order of the list in the Cockpit: what blocks first, what is only ready last.
   const rank = new Map([...items.keys()].map((id, index) => [id, index]));
   columns.needs.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || 0);

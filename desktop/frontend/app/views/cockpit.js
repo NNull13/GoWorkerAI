@@ -132,6 +132,7 @@ const groupedAlertKeys = {
   config_changed: "cockpit.alert.group.config_changed",
   login_required: "cockpit.alert.group.login_required",
   decision_needed: "cockpit.alert.group.decision_needed",
+  start_approval: "cockpit.alert.group.start_approval",
   coordinator: "cockpit.alert.group.coordinator",
   rail_blocked: "cockpit.alert.group.rail_blocked",
   needs_human: "cockpit.alert.group.needs_human",
@@ -194,6 +195,7 @@ function mainAlertAction(alert) {
   if (alert.grouped) return { label: "cockpit.alert.review", run: () => setTab(alert.kind === "trigger" ? "workflows" : "work") };
   const kinds = (alert.actions ?? []).map(({ kind }) => kind);
   if (kinds.includes("decide")) return { label: "cockpit.alert.review", run: () => openTask(alert.taskId) };
+  if (kinds.includes("start")) return { label: "start.review", run: () => openTask(alert.taskId) };
   if (kinds.includes("path")) return { label: "paths.choose", run: () => openQuestion(alert.taskId) };
   if (alert.kind === "ready") return { label: "cockpit.alert.see_work", run: () => openTask(alert.taskId) };
   if (alert.kind === "delivery") return { label: "cockpit.alert.open", run: () => openTask(alert.taskId) };

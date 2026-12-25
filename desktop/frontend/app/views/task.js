@@ -142,7 +142,8 @@ function updateSummaryTimes(events) {
   const task = currentSnapshot?.tasks.find(({ id }) => id === shownTaskId);
   if (!node) return;
   const created = events.find((event) => event.kind === "queued");
-  if (!task || !created) {
+  // A task that waits to start has not taken any time yet.
+  if (!task || !created || waitsToStart(task)) {
     node.textContent = "";
     return;
   }
@@ -233,7 +234,7 @@ function renderStopBanner(task) {
   node.replaceChildren();
   const banner = GoWorkerLogic.taskStopBanner(task, Date.now());
   // The panels above show a pending approval and the question of a decision, so they need no banner.
-  if (!banner || ["awaiting_approval", "paused_decision_needed"].includes(banner.kind)) {
+  if (!banner || ["awaiting_approval", "paused_decision_needed", "paused_start_approval"].includes(banner.kind)) {
     stopQuotaCountdown();
     node.hidden = true;
     node.className = "task-stop-banner";

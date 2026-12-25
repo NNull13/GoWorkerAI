@@ -1030,6 +1030,7 @@ func TestTaskTimeEndsWithTheTask(t *testing.T) {
 const { context, $ } = makeWindow();
 context.spanText = (ms) => ms / 1000 + "s";
 context.cancellableStatuses = new Set(["running"]);
+context.waitsToStart = () => false;
 context.GoWorkerLogic = { stepPosition: () => ({}), takenPaths: () => ({}) };
 vm.runInContext('var shownTaskId = "t_1", currentSnapshot = {tasks: [{id: "t_1", status: "succeeded"}]};', context);
 const source = fs.readFileSync(process.argv[1], "utf8");
