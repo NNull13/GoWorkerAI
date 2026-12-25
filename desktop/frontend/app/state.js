@@ -17,6 +17,7 @@ const statusTones = {
   waiting: "blue",
   ready: "blue",
   succeeded: "green",
+  ready_to_deliver: "green",
   approved: "green",
   failed: "red",
   rejected: "red",

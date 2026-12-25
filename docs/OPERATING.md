@@ -25,7 +25,7 @@ The workflow and its inputs, here `implement` and `task`, are those of the [star
    - `goworker watch TASK` shows events until the task ends. `goworker status TASK` shows it once.
    - `goworker wait TASK... [--until attention|terminal] [--any|--all] [--timeout DURATION]` blocks until the tasks end. With `--until attention` it also ends when one needs a person: an approval, or a pause with no `resume_at`. A pause that ends by itself is not attention. It prints one JSON line per task, with `next_actions`.
    - `goworker logs TASK` lists the logs of its steps. `goworker logs TASK --step ID [--round N] [--repair N] [--tail BYTES]` prints the end of one, at most 64 KiB.
-4. **See what needs you.** `goworker inbox` lists it in order, with the exact commands that resolve each item. `goworker next` prints only the first.
+4. **See what needs you.** `goworker inbox` lists it in order, with the exact commands that resolve each item. After that it lists the finished work that is ready to deliver. `goworker next` prints only the first thing to do.
 5. **Decide**, after `goworker approvals show TASK` and `goworker diff TASK`:
    - `goworker approve TASK` accepts the work. Without a terminal it needs `--hash HASH`, the full hash or at least 12 characters of it. When the rails block the change, it also needs `--reason TEXT`.
    - `goworker request-changes TASK --feedback "..."` sends it back to the agent that did it, up to `max_revisions` times (default 2). The feedback is at most 8 KiB.

@@ -67,6 +67,9 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 		inbox.Items[0].Reason == "" || !slices.Equal(inbox.Items[0].Conflicts, []string{"a.go"}) || !slices.Equal(inbox.Items[0].NextActions, want) {
 		t.Fatalf("inbox = %+v", inbox)
 	}
+	if len(inbox.Ready) != 0 {
+		t.Errorf("ready = %+v, want none while the delivery is a failure", inbox.Ready)
+	}
 	var detail client.Task
 	get("/tasks/"+task.ID, &detail)
 	if detail.Integration == nil || detail.Integration.State != client.IntegrationFailed || detail.Integration.At == nil {
@@ -117,5 +120,13 @@ func TestFailedDeliveryNeedsAPerson(t *testing.T) {
 	}
 	if got := listed(); got == nil || got.State != client.IntegrationDelivered || got.Into != "develop" || got.Commit != "abc" {
 		t.Errorf("listed integration = %+v", got)
+	}
+
+	finished := finish(tasks.Succeeded, tasks.Delivery{Branch: "goworker/y", Commit: strings.Repeat("b", 40)})
+	inbox = client.Inbox{}
+	get("/inbox", &inbox)
+	if len(inbox.Items) != 0 || len(inbox.Ready) != 1 || inbox.Ready[0].Kind != client.InboxReady || inbox.Ready[0].TaskID != finished.ID ||
+		inbox.Ready[0].NextActions[0] != "goworker deliver "+finished.ID {
+		t.Errorf("inbox with finished work = %+v", inbox)
 	}
 }

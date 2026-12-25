@@ -223,7 +223,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 
 ### Inbox
 
-`GET /inbox` returns `{"items":[...]}`. It lists what needs the operator, in this order:
+`GET /inbox` returns `{"items":[...]}`, and `ready` when finished work waits for a delivery. `items` lists what needs the operator, in this order:
 
 1. A paused autonomy, as an item of kind `autonomy_paused`. It has no task, the pause reason as `reason`, and the action `goworker autonomy resume`.
 2. Pending approvals, kind `approval`.
@@ -233,7 +233,9 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 6. `paused` tasks, kind `paused`: those without `resume_at` first, then by `resume_at`. A task paused on a spent budget has kind `budget`, with `resume_at` and no `reason`.
 7. Coordinators that used every wake, kind `coordinator`.
 
-Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_actions`, the exact `goworker` commands that resolve it. It also has `summary` and `reason` when they are not empty. The other fields depend on the kind:
+`ready` lists the succeeded tasks whose work is still only on its own branch, newest first, with kind `ready`. Nothing stops while they wait. It leaves out the work that a later task [built on](CONFIGURATION.md#building-on-another-task), which arrives with that task, and the work whose branch you deleted or merged with Git. An item leaves the list when it is delivered, or with `goworker handle TASK --note "..."`.
+
+Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_actions`, the exact `goworker` commands that resolve it. It also has `reason` and `summary` when they are not empty. `summary` is the input of that name or, without it, the first line of the task's main text. The other fields depend on the kind:
 
 - A `failure` item that holds its project names it in `holds`. Its actions are `goworker recover show`, `retry`, `keep`, and `discard`.
 - Any other `failure` item has the actions `goworker handle TASK --note "..."` and `goworker resubmit TASK`, and for an interrupted task `goworker recover show TASK`.
@@ -243,6 +245,7 @@ Each item has `kind`, `task_id`, `workflow`, `project`, `status`, and `next_acti
 - A `paused` item has the pause reason as `reason`. A usage limit also adds `resume_at`. The actions are `goworker repin TASK` and `goworker cancel TASK` for `config_changed`, `goworker resume` for `login_required`, and `goworker resubmit TASK --cancel` for a usage limit. For `decision_needed` the item adds `step`, `step_id`, and the `question` of the [decision](#decisions), and the actions are one `goworker choose TASK PATH` for each path and `goworker cancel TASK`.
 - A `budget` item has the action `goworker cancel TASK`, because the task resumes by itself.
 - A `coordinator` item has the actions `goworker status TASK` and `goworker cancel TASK --tree`.
+- A `ready` item has the default target of the delivery in `into`, when there is one. Its actions are `goworker deliver TASK`, `goworker diff TASK`, and `goworker handle TASK --note "..."`.
 
 ### Recovery
 
@@ -299,7 +302,7 @@ A task paused with `decision_needed` also has a `question`: `step`, `missing`, `
 
 ### Handle
 
-`POST /tasks/{id}/handle` takes `{"note":"..."}` and answers `{"accepted":true}`. The note is nonblank and at most 500 bytes, else `NOTE_INVALID`. It records a `handled` event whose `data` holds `note`. For a succeeded task whose last delivery failed, it only takes the failure out of the inbox. A task in any other status fails with `409 CONFLICT`. Handling a handled task again replaces the note and records another event. Handling changes no task status and does not release a dispatch pause.
+`POST /tasks/{id}/handle` takes `{"note":"..."}` and answers `{"accepted":true}`. The note is nonblank and at most 500 bytes, else `NOTE_INVALID`. It records a `handled` event whose `data` holds `note`. For a succeeded task whose work was not delivered, it only takes the task out of the inbox, and you can still deliver it. A task in any other status fails with `409 CONFLICT`. Handling a handled task again replaces the note and records another event. Handling changes no task status and does not release a dispatch pause.
 
 ### Deliver
 

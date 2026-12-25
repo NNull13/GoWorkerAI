@@ -104,7 +104,7 @@ func (h *Hub) autonomyPaused(ctx context.Context) bool {
 }
 
 // Handle marks a failed, interrupted, or cancelled task handled, or
-// dismisses the failed delivery of a succeeded one. It fails with NoteInvalid
+// says that the undelivered work of a succeeded one can stay where it is. It fails with NoteInvalid
 // unless note holds 1 to tasks.MaxHandledNoteBytes bytes.
 func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 	if len(note) > tasks.MaxHandledNoteBytes {
@@ -114,11 +114,11 @@ func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 	if note == "" {
 		return &Error{Kind: NoteInvalid, Err: errors.New("give a note to mark a task handled")}
 	}
-	deliveries, err := h.db.Deliveries(ctx)
+	leaves, err := h.leavesWork(ctx, taskID)
 	if err != nil {
 		return err
 	}
-	if deliveries[taskID].Kind == tasks.DeliveryFailed {
+	if leaves {
 		data, err := json.Marshal(map[string]string{"note": note})
 		if err != nil {
 			return err
@@ -126,6 +126,18 @@ func (h *Hub) Handle(ctx context.Context, taskID, note string) error {
 		return h.db.RecordTaskEvent(ctx, taskID, tasks.Event{Kind: tasks.TaskHandled, Data: data})
 	}
 	return h.db.Handle(ctx, taskID, note)
+}
+
+// leavesWork reports whether a task succeeded with work that no delivery took
+// or is taking into a branch.
+func (h *Hub) leavesWork(ctx context.Context, id string) (bool, error) {
+	task, err := h.db.Get(ctx, id)
+	if err != nil || task.Status != tasks.Succeeded || task.Delivery == nil {
+		return false, err
+	}
+	last, err := h.db.Deliveries(ctx)
+	kind := last[id].Kind
+	return kind != tasks.DeliveryStarted && kind != tasks.Delivered, err
 }
 
 // Repin moves a task held for a repin to the active revision and queues it

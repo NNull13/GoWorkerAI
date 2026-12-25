@@ -196,7 +196,7 @@ func (h *Hub) reconcileWorkspace(ctx context.Context, id, root, path, action str
 	}
 	h.gitMu.Lock()
 	defer h.gitMu.Unlock()
-	branch, commit, err := ws.RecoverCommit(ctx, root, path, artifacts, "goworker/"+id+"-recovered")
+	branch, commit, err := ws.RecoverCommit(ctx, root, path, artifacts, deliveryBranchPrefix+"/"+id+"-recovered")
 	if err != nil {
 		return err
 	}

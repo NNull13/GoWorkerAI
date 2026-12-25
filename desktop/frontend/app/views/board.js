@@ -108,13 +108,14 @@ function boardCard(name, task, family, ageMs) {
   card.dataset.task = task.id;
   const top = element("span", "board-card-top");
   top.append(element("code", "", task.id));
-  if (task.status !== boardUsualStatus[name]) top.append(badge(GoWorkerLogic.taskStatus(task), GoWorkerLogic.isClosed(task)));
+  const ready = name === "waiting" && task.status === "succeeded";
+  if (task.status !== boardUsualStatus[name]) top.append(badge(ready ? "ready_to_deliver" : GoWorkerLogic.taskStatus(task), GoWorkerLogic.isClosed(task)));
   const project = ageMs === undefined ? task.project
     : t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ageMs, formatNumber, formatDecimal) });
   card.append(top, element("strong", "board-card-title", taskTitle(task)), element("span", "board-card-note", project));
   const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step, GoWorkerLogic.takenPaths({ events: taskEvents.get(task.id) }));
   const waitsToStart = task.status === "queued" && task.step === 0;
-  if (position.total && position.n !== null && name !== "done" && !waitsToStart) {
+  if (position.total && position.n !== null && name !== "done" && !ready && !waitsToStart) {
     card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })),
       laneTrack({ stepNumber: position.n, stepTotal: position.total, finishing: position.past, still: task.status !== "running" }));
   }
@@ -164,7 +165,7 @@ function renderBoard() {
   const families = GoWorkerLogic.taskFamilies(tasks);
   const waiting = GoWorkerLogic.pendingApprovals({ tasks, approvals: currentSnapshot.approvals, eventsByTask: taskEvents, nowMs: Date.now() });
   const ages = new Map(waiting.filter((row) => row.ageMs !== null).map((row) => [row.task.id, row.ageMs]));
-  const columns = GoWorkerLogic.boardColumns(GoWorkerLogic.filterTasks(tasks, filterProject));
+  const columns = GoWorkerLogic.boardColumns(GoWorkerLogic.filterTasks(tasks, filterProject), GoWorkerLogic.readyIds(currentInbox));
   // The approval that has waited longest comes first.
   const rank = new Map(waiting.map((row, index) => [row.task.id, index]));
   columns.waiting.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || 0);

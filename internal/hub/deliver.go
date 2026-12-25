@@ -36,11 +36,15 @@ const deliveryAttempts = 3
 // that the daemon stopped. A check that kills the daemon would repeat forever.
 const deliveryResumes = 3
 
+// deliveryBranchPrefix is the folder of the branches that hold the work of tasks.
+const deliveryBranchPrefix = "goworker"
+
 // integrator is the workspace support for delivering work into a branch. None
 // of its methods pushes, resets or stashes anything.
 type integrator interface {
 	BranchTip(ctx context.Context, project, branch string) (string, error)
 	Contains(ctx context.Context, project, branch, commit string) (bool, error)
+	Undelivered(ctx context.Context, project, prefix, branch string) ([]string, error)
 	Merge(ctx context.Context, project, branch, commit, message string, squash bool) (tip, merged string, err error)
 	CheckTarget(ctx context.Context, project, branch, commit string) (string, error)
 	Checkout(ctx context.Context, project, path, commit, branch string) error
@@ -672,6 +676,80 @@ func (h *Hub) Integration(ctx context.Context, task tasks.Task) (*client.Integra
 	// A failed delivery can be repeated, under the rails of today.
 	markProtected(value, rails, pinned.Projects[task.Project])
 	return value, nil
+}
+
+// ReadyWork is finished work that waits on its own branch.
+type ReadyWork struct {
+	Task tasks.Task
+	// Into is the branch that a delivery uses by default, empty if there is none.
+	Into string
+}
+
+// ReadyToDeliver picks from list, newest first, the succeeded tasks whose work a
+// person can still deliver. last holds the last delivery event of each task. It
+// leaves out the work that a later task built on, which comes with that task,
+// and the work whose branch a person deleted or merged with git.
+func (h *Hub) ReadyToDeliver(ctx context.Context, list []tasks.Task, last map[string]tasks.Event) []ReadyWork {
+	base := make(map[string]string, len(list))
+	carried := map[string]bool{}
+	for _, task := range list {
+		base[task.ID] = task.BaseTaskID
+		if task.Status != tasks.Succeeded || task.Delivery == nil {
+			continue
+		}
+		for id := task.BaseTaskID; id != "" && !carried[id]; id = base[id] {
+			carried[id] = true
+		}
+	}
+	var ready []ReadyWork
+	waits := map[target]func(branch string) bool{}
+	for _, task := range slices.Backward(list) {
+		_, touched := last[task.ID]
+		if task.Status != tasks.Succeeded || task.Delivery == nil || touched || carried[task.ID] {
+			continue
+		}
+		work, root := h.readyWork(ctx, task)
+		to := target{root: root, branch: work.Into}
+		if waits[to] == nil {
+			waits[to] = h.undelivered(ctx, to)
+		}
+		if waits[to](task.Delivery.Branch) {
+			ready = append(ready, work)
+		}
+	}
+	return ready
+}
+
+// target is a branch of a project that work can go into.
+type target struct{ root, branch string }
+
+// undelivered asks git once which task branches are not in a target. Without
+// an answer it says that every branch waits, so no work gets lost from sight.
+func (h *Hub) undelivered(ctx context.Context, to target) func(branch string) bool {
+	all := func(string) bool { return true }
+	git, ok := h.ws.(integrator)
+	if !ok || to.root == "" {
+		return all
+	}
+	open, err := git.Undelivered(ctx, to.root, deliveryBranchPrefix, to.branch)
+	if err != nil {
+		return all
+	}
+	return func(branch string) bool { return slices.Contains(open, branch) }
+}
+
+// readyWork finds the default target of a task and the root of its project.
+// Both are empty when its configuration cannot be read.
+func (h *Hub) readyWork(ctx context.Context, task tasks.Task) (work ReadyWork, root string) {
+	work.Task = task
+	pinned, rails, err := h.taskRails(ctx, task)
+	if err != nil {
+		return work, ""
+	}
+	if into, err := h.defaultTarget(ctx, task.ID, rails); err == nil {
+		work.Into = into
+	}
+	return work, pinned.Projects[task.Project].Root
 }
 
 // recoverDeliveries settles the deliveries that a stopped daemon left

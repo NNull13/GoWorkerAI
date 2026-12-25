@@ -884,7 +884,7 @@ These limits always hold:
 - If the target is checked out in any worktree, it is updated with a fast-forward. A tracked file with uncommitted changes makes the delivery fail with its path, and so does a new file of yours with the name of one that the work brings. Other new files stay as they are. Nothing is stashed, reset, or overwritten.
 - Deliveries into one repository run one at a time.
 
-When a delivery fails, for example on a conflict or a failed check, the target and the task branch stay as they were and the task stays `succeeded`. The failure is recorded as `delivery_failed` with its reason and conflicting files, and the inbox lists it with the command to try again. `goworker handle TASK --note "..."` dismisses it. Repeating a finished delivery returns the recorded result. Work that the target already contains counts as delivered.
+When a delivery fails, for example on a conflict or a failed check, the target and the task branch stay as they were and the task stays `succeeded`. The failure is recorded as `delivery_failed` with its reason and conflicting files, and the inbox lists it with the command to try again. `goworker handle TASK --note "..."` dismisses it. Finished work that nobody delivered is in the inbox too, under `ready`. Repeating a finished delivery returns the recorded result. Work that the target already contains counts as delivered.
 
 `--dry-run` only says whether the work merges and the target can move. It does not run the check, records nothing, and needs no confirmation. Deliveries need Git 2.38 or later.
 

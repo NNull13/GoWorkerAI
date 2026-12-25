@@ -88,14 +88,15 @@
   // Cockpit counts: queued and ready wait to start; running, cancelling and paused
   // by quota are in progress, and so is a coordinator waiting for its subtasks; an
   // approval waits for you, and so does a coordinator that spent its wakes; done
-  // holds successes and handled tasks; anything else that ended needs a look.
-  function boardColumns(tasks) {
+  // holds successes and handled tasks; anything else that ended needs a look. ready holds
+  // the IDs of the finished tasks whose work waits for you to deliver it.
+  function boardColumns(tasks, ready = new Set()) {
     const columns = { queued: [], working: [], waiting: [], done: [], problems: [] };
     for (const task of tasks ?? []) {
       const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
       const column = ["queued", "ready"].includes(task.status) ? "queued"
         : ["running", "cancelling", "paused", "waiting"].includes(task.status) && !budgetSpent && !waitsForOperator(task) ? "working"
-        : task.status === "awaiting_approval" || budgetSpent || waitsForOperator(task) ? "waiting"
+        : task.status === "awaiting_approval" || budgetSpent || waitsForOperator(task) || ready.has(task.id) ? "waiting"
         : task.status === "succeeded" || isClosed(task) ? "done" : "problems";
       columns[column].push(task);
     }
@@ -2981,8 +2982,13 @@
     return actions;
   }
 
+  // readyIds is the set of the finished tasks whose work waits for a delivery.
+  function readyIds(inbox) {
+    return new Set((inbox?.ready ?? []).map((item) => item.task_id));
+  }
+
   // canHandle is true for a task that ended without success, or whose delivery failed, and that
-  // nobody has marked handled yet. The daemon refuses any other.
+  // nobody has marked handled yet.
   function canHandle(task) {
     if (!task) return false;
     return (["failed", "interrupted", "cancelled"].includes(task.status) && !isClosed(task)) || task.integration?.state === "failed";
@@ -3089,6 +3095,11 @@
     }
     for (const lane of lanes ?? []) {
       if (lane.overBudget) alerts.push({ kind: "stuck", tone: "amber", taskId: lane.taskId, params: { id: lane.taskId, title: lane.title, step: lane.stepId ?? "" }, elapsedMs: lane.elapsedMs, budgetMs: lane.budgetMs });
+    }
+    // Finished work stops nothing while it waits, so it comes last.
+    for (const item of inbox?.ready ?? []) {
+      const title = byId.has(item.task_id) ? taskTitle(byId.get(item.task_id)) : item.summary || item.workflow;
+      alerts.push({ kind: "ready", tone: "green", taskId: item.task_id, params: { id: item.task_id, title }, reason: "", facts: [], actions: [] });
     }
     return alerts;
   }
@@ -3443,6 +3454,7 @@
     providerGauges,
     cockpitAlerts,
     canHandle,
+    readyIds,
     canRetry,
     loginCommand,
     boundedText,

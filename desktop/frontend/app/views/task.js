@@ -397,21 +397,26 @@ async function retryTask(taskId, button) {
 
 const MAX_HANDLED_NOTE_BYTES = 500;
 
+// The words of the note dialog: for a failure that is dealt with, and for work that stays on its branch.
+const handleWords = { title: "handle.title", hint: "handle.note_hint", confirm: "handle.confirm", done: "handle.done" };
+const leaveWords = { title: "deliver.leave.title", hint: "deliver.leave.note_hint", confirm: "deliver.leave.open", done: "deliver.leave.done" };
+
 // openHandleDialog asks for the note that marks a task handled. The cockpit alert and the task
 // detail both open it. Focus goes back to the button that opened it, found again by its key when
 // the cockpit has redrawn the alert meanwhile.
-function openHandleDialog(taskId, opener) {
+function openHandleDialog(taskId, opener, words = handleWords) {
   const dialog = $("handle-dialog");
   const note = $("handle-note");
   const confirm = $("handle-confirm");
   const error = $("handle-error");
   const key = opener.dataset.handleKey;
-  $("handle-title").textContent = t("handle.title", { id: taskId });
+  $("handle-title").textContent = t(words.title, { id: taskId });
+  confirm.textContent = t(words.confirm);
   note.value = "";
   error.hidden = true;
   const check = () => {
     const text = GoWorkerLogic.boundedText(note.value, MAX_HANDLED_NOTE_BYTES);
-    $("handle-note-hint").textContent = text.over ? t("form.too_long", { bytes: text.bytes, max: text.max }) : t("handle.note_hint");
+    $("handle-note-hint").textContent = text.over ? t("form.too_long", { bytes: text.bytes, max: text.max }) : t(words.hint);
     note.setAttribute("aria-invalid", String(text.over));
     confirm.dataset.invalid = String(!text.value || text.over);
     confirm.disabled = confirm.dataset.invalid === "true" || !daemonLive();
@@ -435,7 +440,7 @@ function openHandleDialog(taskId, opener) {
       return;
     }
     dialog.close();
-    setFeedback(t("handle.done", { id: taskId }), "green");
+    setFeedback(t(words.done, { id: taskId }), "green");
     await refreshState();
   };
   dialog.showModal();
@@ -465,9 +470,15 @@ function renderDelivery(task) {
   state.textContent = view?.textKey ? t(view.textKey, view.params) : "";
   const open = $("deliver-button");
   open.hidden = !view?.into;
+  $("leave-button").hidden = true;
   if (!view?.into) return;
   const into = view.into;
   open.textContent = t("deliver.button", { branch: into });
+  const leave = $("leave-button");
+  leave.hidden = !GoWorkerLogic.readyIds(currentInbox).has(task.id);
+  leave.disabled = !daemonLive();
+  leave.dataset.handleKey = `leave-${task.id}`;
+  leave.onclick = () => openHandleDialog(task.id, leave, leaveWords);
   $("deliver-confirm-title").textContent = t("deliver.confirm_title", { branch: into });
   const typed = $("deliver-branch-name");
   const yes = $("deliver-confirm-yes");

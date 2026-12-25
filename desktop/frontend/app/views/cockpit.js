@@ -25,6 +25,7 @@ async function loadInbox() {
   try {
     currentInbox = await request("./inbox");
     cockpitSoon();
+    renderBoard();
   } catch {
     // Keep the last inbox; the connection banner already reports an unreachable daemon.
   }
@@ -108,6 +109,7 @@ const groupedAlertKeys = {
   needs_human: "cockpit.alert.group.needs_human",
   budget: "cockpit.alert.group.budget",
   delivery: "cockpit.alert.group.delivery",
+  ready: "cockpit.alert.group.ready",
   trigger: "cockpit.alert.group.trigger",
   other: "cockpit.alert.group.other",
 };
@@ -165,6 +167,7 @@ function mainAlertAction(alert) {
   const kinds = (alert.actions ?? []).map(({ kind }) => kind);
   if (kinds.includes("decide")) return { label: "cockpit.alert.review", run: () => openTask(alert.taskId) };
   if (kinds.includes("path")) return { label: "paths.choose", run: () => openQuestion(alert.taskId) };
+  if (alert.kind === "ready") return { label: "cockpit.alert.see_work", run: () => openTask(alert.taskId) };
   if (alert.kind === "failed") return { label: "cockpit.alert.see_failure", run: () => openTask(alert.taskId) };
   return null;
 }
@@ -174,6 +177,8 @@ function renderAlerts(alerts, oldestApprovalMs) {
   $("cockpit-alerts-oldest").textContent = oldestApprovalMs === null ? "" : t("cockpit.kpi.approvals_oldest", { age: spanText(oldestApprovalMs) });
   $("cockpit-alerts-clear").hidden = alerts.length > 0;
   $("cockpit-alerts").classList.toggle("has-alerts", alerts.length > 0);
+  // Work that only waits to be delivered is good news.
+  $("cockpit-alerts").classList.toggle("is-good", alerts.length > 0 && alerts.every(({ kind }) => kind === "ready"));
   // More than three of one kind collapse into one line that leads to the Work tab.
   for (const alert of GoWorkerLogic.groupAlerts(alerts, 3)) {
     const item = element("li", `cockpit-alert tone-${alert.tone}`);

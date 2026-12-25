@@ -1992,6 +1992,8 @@ assert.deepEqual(ids(logic.boardColumns(pauses).waiting), ["p2", "p3"], "a repin
 const closed = ["failed", "interrupted", "cancelled"].map((status, seq) => ({id: status, seq, status, handled: true}));
 assert.deepEqual(ids(logic.boardColumns([...closed, {id: "again", seq: 9, status: "failed", superseded: true}]).done), ["again", "cancelled", "interrupted", "failed"]);
 assert.deepEqual(ids(logic.boardColumns([{id: "u", status: "unknown"}, {id: "r", status: "rejected"}]).problems), ["u", "r"], "a status it does not know is never hidden");
+const finished = logic.boardColumns(tasks, logic.readyIds({ready: [{task_id: "s1"}]}));
+assert.deepEqual([ids(finished.waiting), ids(finished.done)], [["a", "s1"], ["s2", "h"]], "finished work waits for its delivery");
 assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waiting: [], done: [], problems: []});
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
@@ -2223,6 +2225,12 @@ assert.equal(alert.kind, "delivery");
 assert.equal(alert.tone, "red");
 assert.equal(alert.reason, "check failed");
 assert.deepEqual(alert.actions.map((a) => [a.kind, a.verb]), [["copy", "deliver"]]);
+// Finished work comes after everything that stops something.
+const inbox = {items: [{kind: "failure", task_id: "t_2", status: "failed"}], ready: [{kind: "ready", task_id: "t_3", summary: "Dark theme", into: "main"}]};
+const listed = logic.cockpitAlerts({inbox, gauges: [{id: "codex", exhausted: true}]});
+assert.deepEqual(listed.map((a) => a.kind), ["failed", "provider", "ready"]);
+assert.deepEqual([listed[2].tone, listed[2].params.title], ["green", "Dark theme"]);
+assert.deepEqual([[...logic.readyIds(inbox)], logic.readyIds(null).size], [["t_3"], 0]);
 `
 	cmd := exec.CommandContext(t.Context(), node, "-e", scriptBody, "./"+filepath.Join("frontend", "logic.js"))
 	if out, err := cmd.CombinedOutput(); err != nil {

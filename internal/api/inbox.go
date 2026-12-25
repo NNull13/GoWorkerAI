@@ -60,7 +60,27 @@ func (s *server) inbox(ctx context.Context) (client.Inbox, error) {
 	if err != nil {
 		return client.Inbox{}, err
 	}
-	return client.Inbox{Items: append(items, stopped...)}, nil
+	ready, err := s.readyItems(ctx, list)
+	if err != nil {
+		return client.Inbox{}, err
+	}
+	return client.Inbox{Items: append(items, stopped...), Ready: ready}, nil
+}
+
+// readyItems lists the finished work that waits for a person to deliver it.
+func (s *server) readyItems(ctx context.Context, list []tasks.Task) ([]client.InboxItem, error) {
+	last, err := s.reader.Deliveries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var items []client.InboxItem
+	for _, work := range s.hub.ReadyToDeliver(ctx, list, last) {
+		item := inboxItem(client.InboxReady, work.Task)
+		item.Into = work.Into
+		item.NextActions = []string{"goworker deliver " + work.Task.ID, "goworker diff " + work.Task.ID, `goworker handle ` + work.Task.ID + ` --note "..."`}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 // approvalItems lists the approvals that wait for a decision.
@@ -196,15 +216,25 @@ func (s *server) pausedItem(ctx context.Context, task tasks.Task) (client.InboxI
 }
 
 func inboxItem(kind string, task tasks.Task) client.InboxItem {
-	var in struct {
-		Summary string `json:"summary"`
-	}
-	_ = json.Unmarshal(task.Inputs, &in)
 	wire := wireTask(task)
 	return client.InboxItem{
 		Kind: kind, TaskID: task.ID, Workflow: task.Workflow, Project: task.Project,
-		Summary: in.Summary, Status: wire.Status, Reason: task.Reason, ResumeAt: wire.ResumeAt,
+		Summary: taskSummary(task.Inputs), Status: wire.Status, Reason: task.Reason, ResumeAt: wire.ResumeAt,
 	}
+}
+
+// taskSummary is the summary input of a task or, without one, the first line of
+// its main text.
+func taskSummary(raw json.RawMessage) string {
+	var inputs map[string]any
+	if json.Unmarshal(raw, &inputs) != nil {
+		return ""
+	}
+	if text, ok := inputs["summary"].(string); ok && strings.TrimSpace(text) != "" {
+		return text
+	}
+	_, line := tasks.MainText(inputs)
+	return clipText(line)
 }
 
 func approvalActions(taskID string, approval tasks.Approval, risk *client.ApprovalRisk) []string {

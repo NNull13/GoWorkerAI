@@ -56,6 +56,28 @@ func (w *Workspace) Contains(ctx context.Context, project, branch, commit string
 	return isAncestor(ctx, project, commit, tip)
 }
 
+// Undelivered returns the local branches under prefix whose tip is not in the
+// history of branch. Without that branch it returns all of them.
+func (*Workspace) Undelivered(ctx context.Context, project, prefix, branch string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	args := []string{"for-each-ref", "--format=%(refname)"}
+	if branch != "" {
+		if _, err := run(ctx, project, nil, "rev-parse", "--verify", "--quiet", branchRef(branch)+"^{commit}"); err == nil {
+			args = append(args, "--no-merged="+branchRef(branch))
+		}
+	}
+	out, err := run(ctx, project, nil, append(args, branchRef(prefix))...)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for line := range strings.Lines(string(out)) {
+		names = append(names, strings.TrimPrefix(strings.TrimSpace(line), branchRef("")))
+	}
+	return names, nil
+}
+
 func isAncestor(ctx context.Context, project, commit, tip string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()

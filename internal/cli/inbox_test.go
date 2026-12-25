@@ -220,6 +220,49 @@ func TestEmptyInbox(t *testing.T) {
 	}
 }
 
+// Finished work comes after what stops something, and next shows one thing only.
+func TestInboxListsFinishedWork(t *testing.T) {
+	ready := []client.InboxItem{
+		{Kind: client.InboxReady, TaskID: "t_0004", Workflow: "demo", Summary: "dark theme", Into: "main", NextActions: []string{"goworker deliver t_0004"}},
+		{Kind: client.InboxReady, TaskID: "t_0003", Workflow: "demo", NextActions: []string{"goworker deliver t_0003"}},
+	}
+	failure := client.InboxItem{Kind: client.InboxFailure, TaskID: "t_0002", Workflow: "demo", NextActions: []string{"goworker resubmit t_0002"}}
+	first := "Finished work, ready to deliver:\nready  t_0004  demo  into main  dark theme\n  goworker deliver t_0004\n"
+	second := "ready  t_0003  demo\n  goworker deliver t_0003\n"
+	quiet, _ := startDecisionDaemon(t, client.Inbox{Items: []client.InboxItem{}, Ready: ready})
+	busy, _ := startDecisionDaemon(t, client.Inbox{Items: []client.InboxItem{failure}, Ready: ready})
+	for _, tt := range []struct {
+		name string
+		c    *client.Client
+		args string
+		want string
+	}{
+		{"inbox", quiet, "inbox", "Nothing needs you.\n" + first + second},
+		{"next", quiet, "next", "Nothing needs you.\n" + first},
+		{"inbox after a failure", busy, "inbox", "failure  t_0002  demo\n  goworker resubmit t_0002\n" + first + second},
+		{"next with a failure", busy, "next", "failure  t_0002  demo\n  goworker resubmit t_0002\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out := captureStdout(t, func() {
+				if err := Run(t.Context(), Deps{}, tt.c, strings.Fields(tt.args), ""); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if out != tt.want {
+				t.Errorf("%s = %q, want %q", tt.args, out, tt.want)
+			}
+		})
+	}
+	out := captureStdout(t, func() {
+		if err := Run(t.Context(), Deps{}, quiet, []string{"next", "--json"}, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, `"task_id":"t_0004"`) {
+		t.Errorf("next --json = %q", out)
+	}
+}
+
 func TestPausedInboxItemSaysWhatResumesIt(t *testing.T) {
 	resumeAt := time.Date(2026, 12, 22, 10, 0, 0, 0, time.Local)
 	for _, tt := range []struct {

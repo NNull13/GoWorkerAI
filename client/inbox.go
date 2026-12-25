@@ -28,12 +28,15 @@ const (
 	// InboxAutonomyPaused says that the autonomy kill switch is on; it names
 	// no task and its Reason is the one given with the pause.
 	InboxAutonomyPaused = "autonomy_paused"
+	// InboxReady is finished work that waits on its own branch. It is only in
+	// the Ready list of an [Inbox], because nothing stops while it waits.
+	InboxReady = "ready"
 )
 
 // InboxItem is one thing that needs the operator, with the commands that resolve it.
 type InboxItem struct {
 	Kind string `json:"kind"` // InboxAutonomyPaused, InboxApproval, InboxFailure, InboxDelivery, InboxTrigger, InboxPaused,
-	// InboxBudget, or InboxCoordinator.
+	// InboxBudget, InboxCoordinator, or InboxReady.
 	TaskID string `json:"task_id"`
 	// TriggerID names the trigger of an InboxTrigger item.
 	TriggerID string     `json:"trigger_id,omitempty"`
@@ -57,6 +60,8 @@ type InboxItem struct {
 	Risk *ApprovalRisk `json:"risk,omitempty"`
 	// Conflicts lists the files a failed delivery conflicts in.
 	Conflicts []string `json:"conflicts,omitempty"`
+	// Into is the branch that InboxReady work goes into by default, if there is one.
+	Into string `json:"into,omitempty"`
 	// Question is the decision that a task paused for PauseDecisionNeeded waits
 	// on, with the paths to choose from.
 	Question *TaskDecision `json:"question,omitempty"`
@@ -74,6 +79,8 @@ type InboxItem struct {
 // failures, failed deliveries, triggers that stopped working, paused tasks, then coordinators out of wakes.
 type Inbox struct {
 	Items []InboxItem `json:"items"`
+	// Ready lists the finished work that nobody delivered yet, newest first.
+	Ready []InboxItem `json:"ready,omitempty"`
 }
 
 // Inbox returns what needs the operator, ordered by need.

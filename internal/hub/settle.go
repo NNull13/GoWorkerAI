@@ -124,7 +124,7 @@ func (h *Hub) deliver(task tasks.Task, project, workspace string) (tasks.Deliver
 	if err := h.checkCancellation(ctx, task.ID); err != nil {
 		return tasks.Delivery{}, err
 	}
-	branch, commit, err := h.ws.Deliver(ctx, project, workspace, artifacts, base, "goworker/"+task.ID, deliverySubject(task))
+	branch, commit, err := h.ws.Deliver(ctx, project, workspace, artifacts, base, deliveryBranchPrefix+"/"+task.ID, deliverySubject(task))
 	if err != nil {
 		return tasks.Delivery{}, err
 	}

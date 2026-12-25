@@ -21,19 +21,21 @@ import (
 )
 
 // deliverFixture is a project with branches main and develop, develop checked
-// out, whose tasks write "work" into the file named by their summary.
+// out, whose tasks write work into the file shared.
 type deliverFixture struct {
 	*Hub
 	root string
 	// check is the project check of a delivery; it returns the exit status.
 	check func(workspace string) int
+	// work is what a task writes.
+	work string
 	// noCheck publishes the project without a check.
 	noCheck bool
 }
 
 func newDeliverFixture(t *testing.T, project, rails string) *deliverFixture {
 	t.Helper()
-	f := &deliverFixture{root: t.TempDir(), check: func(string) int { return 0 }}
+	f := &deliverFixture{root: t.TempDir(), work: "work", check: func(string) int { return 0 }}
 	recoveryGit(t, f.root, "init", "-q", "-b", "main")
 	recoveryGit(t, f.root, "config", "user.name", "Deliver Test")
 	recoveryGit(t, f.root, "config", "user.email", "deliver@example.test")
@@ -44,7 +46,7 @@ func newDeliverFixture(t *testing.T, project, rails string) *deliverFixture {
 			return funcAgent(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
 				switch {
 				case name != checkAdapter:
-					return agents.Result{}, os.WriteFile(filepath.Join(step.Workspace, "shared"), []byte("work"), 0o600)
+					return agents.Result{}, os.WriteFile(filepath.Join(step.Workspace, "shared"), []byte(f.work), 0o600)
 				case strings.Contains(step.Workspace, "deliveries"):
 					return agents.Result{ExitCode: f.check(step.Workspace)}, nil
 				default:
@@ -653,9 +655,6 @@ func TestHandleDismissesAFailedDelivery(t *testing.T) {
 	f := newDeliverFixture(t, "", "")
 	startHub(t, f.Hub)
 	task := f.succeed(t)
-	if err := f.Handle(t.Context(), task.ID, "not failed"); !errors.Is(err, storage.ErrConflict) {
-		t.Fatalf("Handle before a failure = %v", err)
-	}
 	f.check = func(string) int { return 1 }
 	for _, want := range []tasks.EventKind{tasks.DeliveryFailed, tasks.TaskHandled} {
 		if want == tasks.DeliveryFailed {
@@ -674,6 +673,94 @@ func TestHandleDismissesAFailedDelivery(t *testing.T) {
 	if got, err := f.Deliver(t.Context(), task.ID, client.DeliverTaskRequest{}); err != nil || got.State != client.IntegrationDelivered {
 		t.Fatalf("Deliver after a failure = %+v, %v", got, err)
 	}
+	if err := f.Handle(t.Context(), task.ID, "too late"); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("Handle after the delivery = %v", err)
+	}
+}
+
+func TestReadyToDeliver(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		after func(t *testing.T, f *deliverFixture, task tasks.Task)
+		ready bool
+	}{
+		{"nothing happened", func(*testing.T, *deliverFixture, tasks.Task) {}, true},
+		{"other commits in the branch", func(t *testing.T, f *deliverFixture, _ tasks.Task) { f.commit(t, "other", "x") }, true},
+		{"delivered", func(t *testing.T, f *deliverFixture, task tasks.Task) {
+			if _, err := f.Deliver(t.Context(), task.ID, client.DeliverTaskRequest{}); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"failed to deliver", func(t *testing.T, f *deliverFixture, task tasks.Task) {
+			f.check = func(string) int { return 1 }
+			if _, err := f.Deliver(t.Context(), task.ID, client.DeliverTaskRequest{}); err == nil {
+				t.Fatal("Deliver passed a failing check")
+			}
+		}, false},
+		{"merged with git", func(t *testing.T, f *deliverFixture, task tasks.Task) {
+			recoveryGit(t, f.root, "merge", "-q", task.Delivery.Branch)
+		}, false},
+		{"branch deleted", func(t *testing.T, f *deliverFixture, task tasks.Task) {
+			recoveryGit(t, f.root, "branch", "-D", task.Delivery.Branch)
+		}, false},
+		{"left where it is", func(t *testing.T, f *deliverFixture, task tasks.Task) {
+			if err := f.Handle(t.Context(), task.ID, "only an experiment"); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"project folder gone", func(t *testing.T, f *deliverFixture, _ tasks.Task) {
+			if err := os.Rename(f.root, f.root+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDeliverFixture(t, "", "")
+			startHub(t, f.Hub)
+			task := f.succeed(t)
+			tt.after(t, f, task)
+			ready := f.ready(t)
+			if got := len(ready) == 1 && ready[0].Task.ID == task.ID && ready[0].Into == "develop"; got != tt.ready || !got && len(ready) > 0 {
+				t.Errorf("ready = %+v, want listed %t", ready, tt.ready)
+			}
+		})
+	}
+}
+
+// Work that a later task built on arrives with that task.
+func TestReadyToDeliverListsTheLastTaskOfAChain(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "", "")
+	startHub(t, f.Hub)
+	alone, first := f.succeed(t), f.succeed(t)
+	f.work = "more work"
+	last, _, err := f.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo", BaseTaskID: first.ID, Inputs: json.RawMessage(`{"summary":"Go on"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, f.db, last.ID, tasks.Succeeded)
+	got := make([]string, 0, 2)
+	for _, work := range f.ready(t) {
+		got = append(got, work.Task.ID)
+	}
+	if want := []string{last.ID, alone.ID}; !slices.Equal(got, want) {
+		t.Errorf("ready = %v, want %v", got, want)
+	}
+}
+
+func (f *deliverFixture) ready(t *testing.T) []ReadyWork {
+	t.Helper()
+	list, err := f.db.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := f.db.Deliveries(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.ReadyToDeliver(t.Context(), list, last)
 }
 
 func TestStoppingTheHubEndsADelivery(t *testing.T) {

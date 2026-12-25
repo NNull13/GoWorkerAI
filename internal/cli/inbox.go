@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
@@ -24,26 +25,39 @@ func inboxCommand(ctx context.Context, c *client.Client, args []string, globals 
 	if err != nil {
 		return err
 	}
-	items := inbox.Items
 	if args[0] == "next" {
-		items = items[:min(len(items), 1)]
+		inbox = firstMatter(inbox)
 		if *asJSON {
-			if len(items) == 0 {
-				return printJSON(nil)
+			if items := slices.Concat(inbox.Items, inbox.Ready); len(items) > 0 {
+				return printJSON(items[0])
 			}
-			return printJSON(items[0])
+			return printJSON(nil)
 		}
 	} else if *asJSON {
 		return printJSON(inbox)
 	}
-	if len(items) == 0 {
+	if len(inbox.Items) == 0 {
 		fmt.Println("Nothing needs you.")
-		return nil
 	}
-	for _, item := range items {
+	for _, item := range inbox.Items {
+		printInboxItem(os.Stdout, item, globals)
+	}
+	if len(inbox.Ready) > 0 {
+		fmt.Println("Finished work, ready to deliver:")
+	}
+	for _, item := range inbox.Ready {
 		printInboxItem(os.Stdout, item, globals)
 	}
 	return nil
+}
+
+// firstMatter keeps only the first thing to do. Finished work stops nothing, so
+// it comes after everything that does.
+func firstMatter(inbox client.Inbox) client.Inbox {
+	if len(inbox.Items) > 0 {
+		return client.Inbox{Items: inbox.Items[:1]}
+	}
+	return client.Inbox{Ready: inbox.Ready[:min(len(inbox.Ready), 1)]}
 }
 
 func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
@@ -53,6 +67,10 @@ func printInboxItem(w io.Writer, item client.InboxItem, globals string) {
 		line = item.Kind
 	case client.InboxTrigger:
 		line = fmt.Sprintf("%s  %s  %s", item.Kind, item.TriggerID, item.Workflow)
+	case client.InboxReady:
+		if item.Into != "" {
+			line += "  into " + cell(item.Into)
+		}
 	case client.InboxBudget:
 		if item.ResumeAt != nil {
 			line += "  resumes " + item.ResumeAt.Local().Format("2006-01-02 15:04")
