@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,7 +30,7 @@ func TestPoliciesAndArgv(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if args[0] != "/usr/bin/sandbox-exec" || args[1] != "-p" || args[2] != profile(p.Access, "/home/test/.local/bin/agy", "/home/test") || strings.Contains(strings.Join(args, " "), "secret") {
+			if args[0] != "/usr/bin/sandbox-exec" || args[1] != "-p" || args[2] != profile(p.Access, "/home/test/.local/bin/agy", "/home/test", false) || strings.Contains(strings.Join(args, " "), "secret") {
 				t.Fatal(args)
 			}
 			if !strings.Contains(strings.Join(flags, " "), "call_mcp_tool") {
@@ -74,6 +76,38 @@ func TestPoliciesAndArgv(t *testing.T) {
 	}
 	if !inside("/tmp/a", "/tmp") || inside("/tmp-other/a", "/tmp") {
 		t.Fatal("path containment")
+	}
+}
+
+// The commands of a step write the build cache that it gives them, and nothing
+// beside it.
+func TestBuildCacheIsWritable(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("needs the macOS sandbox")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]string{}
+	for _, name := range []string{"workspace", "tmp", "cache", "other"} {
+		dirs[name] = filepath.Join(home, name)
+		if err := os.Mkdir(dirs[name], 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step := agents.Step{Prompt: "p", Model: "m", Access: workflows.AccessEditAndRun, Network: true, BuildCache: dirs["cache"]}
+	args, err := argv(step, dirs["workspace"], home, dirs["tmp"], "/bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandbox := args[:slices.Index(args, "/bin/sh")]
+	for name, want := range map[string]bool{"cache": true, "other": false} {
+		command := slices.Concat(sandbox, []string{"/bin/sh", "-c", `echo x > "$0/f" && cat "$0/f"`, dirs[name]})
+		out, err := exec.Command(command[0], command[1:]...).CombinedOutput()
+		if (err == nil) != want {
+			t.Errorf("write and read %s: %v, want it to work = %t\n%s", name, err, want, out)
+		}
 	}
 }
 

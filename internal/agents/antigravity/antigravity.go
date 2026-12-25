@@ -92,13 +92,17 @@ func inside(path, root string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func profile(access, executable, home string) string {
+func profile(access, executable, home string, cache bool) string {
 	write, extra, pty := "", "", ""
 	if access != workflows.AccessReadOnly && access != "" {
 		write = "  (subpath (param \"WORKSPACE\"))\n"
 	}
 	if !inside(executable, filepath.Join(home, ".local")) {
 		extra = fmt.Sprintf("\n  (subpath %q)", filepath.Dir(executable))
+	}
+	if cache {
+		write += "  (subpath (param \"CACHE\"))\n"
+		extra += "\n  (subpath (param \"CACHE\"))"
 	}
 	if access == workflows.AccessEditAndRun {
 		pty = "(allow pseudo-tty)\n(allow file-write* file-read* file-ioctl (literal \"/dev/ptmx\") (regex #\"^/dev/ttys[0-9]+$\"))\n"
@@ -137,7 +141,11 @@ func argv(s agents.Step, workspace, home, tmp, exe string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"/usr/bin/sandbox-exec", "-p", profile(s.Access, exe, home), "-D", "WORKSPACE=" + workspace, "-D", "HOME=" + home, "-D", "TMP=" + tmp, exe, "--output-format", "stream-json", "--input-format", "stream-json", "--no-server", "--disable-slash-commands", "--model", s.Model}
+	args := []string{"/usr/bin/sandbox-exec", "-p", profile(s.Access, exe, home, s.BuildCache != ""), "-D", "WORKSPACE=" + workspace, "-D", "HOME=" + home, "-D", "TMP=" + tmp}
+	if s.BuildCache != "" {
+		args = append(args, "-D", "CACHE="+s.BuildCache)
+	}
+	args = append(args, exe, "--output-format", "stream-json", "--input-format", "stream-json", "--no-server", "--disable-slash-commands", "--model", s.Model)
 	return append(args, flags...), nil
 }
 
@@ -201,7 +209,7 @@ func (a *Agent) Run(ctx context.Context, s agents.Step, sink func(agents.Event))
 	if err != nil {
 		return res, err
 	}
-	return runTurns(ctx, s, process.Spec{Argv: command, Dir: ws, TempDir: tmp}, log, sink)
+	return runTurns(ctx, s, process.Spec{Argv: command, Dir: ws, TempDir: tmp, GoCache: s.BuildCache}, log, sink)
 }
 
 func runTurns(ctx context.Context, s agents.Step, spec process.Spec, log *process.Log, sink func(agents.Event)) (agents.Result, error) {

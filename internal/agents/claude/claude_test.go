@@ -96,6 +96,8 @@ func TestArgv(t *testing.T) {
 			"--allowedTools Read,Grep,Glob,Edit,Write,Bash,WebFetch,WebSearch --disallowedTools NotebookEdit " + sandbox + `,"network":{"allowedDomains":["*"]}}}` + tail},
 		{"edit_and_run with private paths", agents.Step{Prompt: "p", Access: "edit_and_run", DenyRead: []string{"/s/operator.token", "/s/a b"}, AllowRead: []string{"/s/a b/t_1"}},
 			sandbox + `,"filesystem":{"denyRead":["/s/operator.token","/s/a b"],"allowRead":["/s/a b/t_1"]}}}` + tail},
+		{"edit_and_run with a build cache", agents.Step{Prompt: "p", Access: "edit_and_run", BuildCache: "/s/build cache"},
+			sandbox + `,"filesystem":{"allowWrite":["/s/build cache"]}}}` + tail},
 		{"unknown access", agents.Step{Prompt: "p", Access: "workspace"}, ""},
 		{"bypass name", agents.Step{Prompt: "p", Access: "bypassPermissions"}, ""},
 	}
@@ -246,12 +248,12 @@ func TestCancelAndTimeout(t *testing.T) {
 func TestEnvAllowlist(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-secret")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
-	a := script(t, `cat >/dev/null; printf '{"type":"result","subtype":"success","result":"key=[%s] tok=[%s]"}\n' "$ANTHROPIC_API_KEY" "$CLAUDE_CODE_OAUTH_TOKEN"`)
-	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p"}, nil)
+	a := script(t, `cat >/dev/null; printf '{"type":"result","subtype":"success","result":"key=[%s] tok=[%s] cache=[%s]"}\n' "$ANTHROPIC_API_KEY" "$CLAUDE_CODE_OAUTH_TOKEN" "$GOCACHE"`)
+	res, err := a.Run(context.Background(), agents.Step{Workspace: t.TempDir(), Prompt: "p", BuildCache: "/s/cache"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, res.Message, "key=[] tok=[]")
+	mustContain(t, res.Message, "key=[] tok=[] cache=[/s/cache]")
 }
 
 func TestVersion(t *testing.T) {

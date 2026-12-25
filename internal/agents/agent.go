@@ -78,6 +78,7 @@ type Step struct {
 	Network        bool              // whether the agent's own tools and commands may use the network
 	DenyRead       []string          // absolute paths the agent's commands must not read, where its sandbox can enforce it
 	AllowRead      []string          // paths below DenyRead that they may read
+	BuildCache     string            // absolute directory that commands may write as their Go build cache; empty keeps the user's, which a sandbox blocks
 	LogPath        string            // optional raw log, created exclusively with mode 0600 and capped
 	Timeout        time.Duration     // zero means the adapter default (30 minutes)
 	MaxTurns       int               // zero means no explicit turn limit

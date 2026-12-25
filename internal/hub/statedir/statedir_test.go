@@ -80,3 +80,24 @@ func TestPrivateLeavesTheTaskItsOwn(t *testing.T) {
 		t.Errorf("allow = %q, want %q", allow, own)
 	}
 }
+
+func TestBuildCacheIsPerProjectAndReal(t *testing.T) {
+	state := t.TempDir()
+	link := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	state, err := filepath.EvalSymlinks(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		dir, err := New(link, "").BuildCache("api")
+		if want := filepath.Join(state, "build-cache", "api"); err != nil || dir != want {
+			t.Fatalf("BuildCache = %q, %v; want %q", dir, err, want)
+		}
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+			t.Fatalf("cache directory: %v, %v", info, err)
+		}
+	}
+}

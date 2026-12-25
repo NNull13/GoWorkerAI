@@ -145,6 +145,11 @@ func (s *stepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 	if call.DenyRead, call.AllowRead, err = s.hub.files.Private(s.task.ID); err != nil {
 		return agents.Step{}, fmt.Errorf("step %s: %w", step.ID, err)
 	}
+	if profile.Access == workflows.AccessEditAndRun {
+		if call.BuildCache, err = s.hub.files.BuildCache(s.task.Project); err != nil {
+			return agents.Step{}, fmt.Errorf("step %s: %w", step.ID, err)
+		}
+	}
 	if call.MCPServers, err = s.mcpServers(profile); err != nil {
 		return agents.Step{}, err
 	}

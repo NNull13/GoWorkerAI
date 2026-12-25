@@ -247,21 +247,24 @@ func TestPolicyArgv(t *testing.T) {
 		access  string
 		network bool
 		want    string // argv fragment; empty means rejected
+		cache   string
 	}{
-		{"default", "", false, base + "exec --json --ephemeral --sandbox read-only -"},
-		{"read_only", "read_only", false, base + "exec --json --ephemeral --sandbox read-only -"},
-		{"read_only with network", "read_only", true, ""},
-		{"edit", "edit", false, ""},
-		{"edit with network", "edit", true, ""},
-		{"edit_and_run", "edit_and_run", false, base + "exec --json --ephemeral --sandbox workspace-write -"},
+		{"default", "", false, base + "exec --json --ephemeral --sandbox read-only -", ""},
+		{"read_only", "read_only", false, base + "exec --json --ephemeral --sandbox read-only -", ""},
+		{"read_only with network", "read_only", true, "", ""},
+		{"edit", "edit", false, "", ""},
+		{"edit with network", "edit", true, "", ""},
+		{"edit_and_run", "edit_and_run", false, base + "exec --json --ephemeral --sandbox workspace-write -", ""},
 		{"edit_and_run with network", "edit_and_run", true,
-			base + "-c sandbox_workspace_write.network_access=true exec --json --ephemeral --sandbox workspace-write -"},
-		{"unknown", "full", false, ""},
-		{"old shell name", "workspace", false, ""},
+			base + "-c sandbox_workspace_write.network_access=true exec --json --ephemeral --sandbox workspace-write -", ""},
+		{"edit_and_run with a build cache", "edit_and_run", false,
+			base + `-c sandbox_workspace_write.writable_roots=["/s/build cache"] exec --json --ephemeral --sandbox workspace-write -`, "/s/build cache"},
+		{"unknown", "full", false, "", ""},
+		{"old shell name", "workspace", false, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			step := agents.Step{Workspace: t.TempDir(), Prompt: "p", Access: tt.access, Network: tt.network}
+			step := agents.Step{Workspace: t.TempDir(), Prompt: "p", Access: tt.access, Network: tt.network, BuildCache: tt.cache}
 			res, err := agent(t, "codex-args").Run(context.Background(), step, nil)
 			if tt.want == "" {
 				if err == nil || !strings.Contains(err.Error(), "unsupported access") || res.ExitCode != -1 {

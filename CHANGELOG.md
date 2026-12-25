@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Agents that run commands can compile Go at the first try. Their sandbox blocked the Go build cache, so each Claude and Antigravity agent lost a call to find out. Each project now has a cache for its agents, apart from the one that checks use.
 - `goworker wait TASK --until attention` also ends when a task that a coordinator launched needs you, and names it. For a big goal it waited in silence while an approval was pending. The same holds for `task_wait` in MCP.
 - A reviewer now knows what you asked for when you requested changes, so it does not ask you again about a point that you decided.
 - The reason why a reviewer wants you to decide shows whole. It was cut at 200 characters, in the middle of a word.

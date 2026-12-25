@@ -439,11 +439,25 @@ func TestPathPrepend(t *testing.T) {
 	}
 }
 
-func TestTempDirOverride(t *testing.T) {
+func TestDirectoryOverrides(t *testing.T) {
 	t.Setenv("TMPDIR", "/parent-tmp")
-	var out strings.Builder
-	o, err := Run(context.Background(), Spec{Argv: []string{"/bin/sh", "-c", "printf %s \"$TMPDIR\""}, TempDir: "/child-tmp", Stdout: &out})
-	if err != nil || o.ExitCode() != 0 || out.String() != "/child-tmp" {
-		t.Fatalf("output %q, exit %d, error %v", out.String(), o.ExitCode(), err)
+	t.Setenv("GOCACHE", "/parent-cache")
+	for _, tt := range []struct {
+		name string
+		spec Spec
+		want string
+	}{
+		{"none", Spec{}, "/parent-tmp /parent-cache"},
+		{"temporary directory", Spec{TempDir: "/child-tmp"}, "/child-tmp /parent-cache"},
+		{"Go cache", Spec{GoCache: "/child cache"}, "/parent-tmp /child cache"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			tt.spec.Argv, tt.spec.Stdout = []string{"/bin/sh", "-c", `printf %s "$TMPDIR $GOCACHE"`}, &out
+			o, err := Run(t.Context(), tt.spec)
+			if err != nil || o.Err() != nil || out.String() != tt.want {
+				t.Fatalf("%q, %v, %v; want %q", out.String(), err, o.Err(), tt.want)
+			}
+		})
 	}
 }

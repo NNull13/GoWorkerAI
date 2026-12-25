@@ -64,6 +64,8 @@ What is isolated:
 - **Your branches, tags, stash, configuration, index, and checkout.** Nothing an agent does with Git in its workspace reaches them: a commit, a new or deleted branch, `git gc`, or `git config` stays there. The workspace has no remote.
 - **What you review and what is delivered.** The daemon computes the diff and the delivered commit from the files in the workspace, against the starting commit it recorded, through your project's repository. It never opens the workspace's `.git`, so refs, configuration, hooks, attributes, excludes, alternates, or replace refs that an agent puts there have no effect, and no command named there runs. It does not enter repositories nested in the workspace either: they count as the commit they have checked out. The agent's own commits do not arrive.
 
+Commands of an `edit_and_run` agent can also write `STATE_DIR/build-cache/PROJECT`, the Go build cache that the agents of a project share. The checks of the daemon use yours, never that one, so an agent cannot change their result through it.
+
 What is not isolated:
 
 - **Your files, from an agent without a command sandbox.** The workspace is a directory, not a jail. An agent that can run commands outside its provider's sandbox can reach any path you can, including your project and its `.git`. The [access table](CONFIGURATION.md#access-and-network) says what confines each provider.

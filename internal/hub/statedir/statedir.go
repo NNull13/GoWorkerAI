@@ -22,6 +22,7 @@ const (
 	tokens     = "tokens"
 	mail       = "mail"
 	webhooks   = "webhooks"
+	buildCache = "build-cache"
 )
 
 // PartialWork names the artifact that holds the work of a failed task, which can
@@ -64,6 +65,21 @@ func (d Dir) MailPasswords() string { return filepath.Join(d.Root, mail) }
 
 // WebhookKeys holds the key of each webhook trigger.
 func (d Dir) WebhookKeys() string { return filepath.Join(d.Root, webhooks) }
+
+// BuildCache makes the directory where the agents of a project keep what their
+// commands compile, and returns its real path, which is what a sandbox compares.
+// Agents write it, so the checks of the daemon must never read it.
+func (d Dir) BuildCache(projectID string) (string, error) {
+	dir := filepath.Join(d.Root, buildCache, projectID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(dir)
+}
 
 // Relative converts an absolute path inside the state directory into a
 // slash-separated path relative to the state directory. Paths outside the state

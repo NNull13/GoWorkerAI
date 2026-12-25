@@ -132,6 +132,7 @@ type Spec struct {
 	Env            []string
 	PathPrepend    []string      // directories placed first in the child PATH
 	TempDir        string        // overrides the inherited TMPDIR when non-empty
+	GoCache        string        // overrides the inherited GOCACHE when non-empty
 	Stdout, Stderr io.Writer     // optional sinks; must tolerate use until Run returns or longer
 	Timeout        time.Duration // zero means none; the context cause names the timeout
 	TermGrace      time.Duration // zero means DefaultTermGrace
@@ -260,9 +261,11 @@ func Run(ctx context.Context, s Spec) (o Outcome, err error) {
 			}
 		}
 	}
-	if s.TempDir != "" {
-		cmd.Env = slices.DeleteFunc(cmd.Env, func(v string) bool { return strings.HasPrefix(v, "TMPDIR=") })
-		cmd.Env = append(cmd.Env, "TMPDIR="+s.TempDir)
+	for _, override := range []struct{ key, value string }{{"TMPDIR=", s.TempDir}, {"GOCACHE=", s.GoCache}} {
+		if override.value != "" {
+			cmd.Env = slices.DeleteFunc(cmd.Env, func(v string) bool { return strings.HasPrefix(v, override.key) })
+			cmd.Env = append(cmd.Env, override.key+override.value)
+		}
 	}
 	cmd.Stdout, cmd.Stderr = s.Stdout, s.Stderr
 	if s.Stdin != "" {

@@ -128,7 +128,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 	o, err := process.Run(ctx, process.Spec{
 		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
 		// Auto memory is shared by every worktree of a repository.
-		Env: append(append([]string(nil), step.Env...), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"), PathPrepend: step.PathPrepend,
+		Env: append(append([]string(nil), step.Env...), "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"), PathPrepend: step.PathPrepend, GoCache: step.BuildCache,
 		Stdout: c.Stdout(), Stderr: c.Stderr(),
 	})
 	if err != nil {
@@ -231,7 +231,7 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	case s.Model != "" && !ValidModel(s.Model):
 		return nil, fmt.Errorf("claude: invalid model %q", s.Model)
 	}
-	flags, err := policyFlags(s.Access, s.Network, s.DenyRead, s.AllowRead)
+	flags, err := policyFlags(s.Access, s.Network, filesystem{DenyRead: s.DenyRead, AllowRead: s.AllowRead, AllowWrite: writable(s.BuildCache)})
 	if err != nil {
 		return nil, err
 	}
@@ -315,11 +315,25 @@ var supportedPolicies = []workflows.Policy{
 // and network pair, or an error if it cannot enforce the pair. No pair
 // reaches bypassPermissions.
 func Flags(access string, network bool) ([]string, error) {
-	return policyFlags(access, network, nil, nil)
+	return policyFlags(access, network, filesystem{})
 }
 
-// policyFlags is Flags with the paths that commands must not read.
-func policyFlags(access string, network bool, denyRead, allowRead []string) ([]string, error) {
+// filesystem is what the commands of a step may reach besides the workspace.
+type filesystem struct {
+	DenyRead   []string `json:"denyRead,omitempty"`
+	AllowRead  []string `json:"allowRead,omitempty"`
+	AllowWrite []string `json:"allowWrite,omitempty"`
+}
+
+func writable(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	return []string{dir}
+}
+
+// policyFlags is Flags with the paths that commands may and must not reach.
+func policyFlags(access string, network bool, files filesystem) ([]string, error) {
 	policy := workflows.Policy{Access: cmp.Or(access, workflows.AccessReadOnly), Network: network}
 	if !slices.Contains(supportedPolicies, policy) {
 		return nil, fmt.Errorf("claude: unsupported access %q with network %t", policy.Access, policy.Network)
@@ -332,7 +346,7 @@ func policyFlags(access string, network bool, denyRead, allowRead []string) ([]s
 		"--disallowedTools", strings.Join(disallowedTools(allowed), ","),
 	}
 	if policy.Access == workflows.AccessEditAndRun {
-		settings, err := sandboxSettings(policy.Network, denyRead, allowRead)
+		settings, err := sandboxSettings(policy.Network, files)
 		if err != nil {
 			return nil, err
 		}
@@ -375,17 +389,13 @@ func disallowedTools(allowed []string) []string {
 }
 
 // sandboxSettings turns on Claude Code's command sandbox: Bash writes only
-// inside the workspace, never runs outside the sandbox, and reaches the
-// network only when allowed. It reads what the user can, except the paths in
-// denyRead that no path in allowRead covers. The run fails if the sandbox
-// cannot start.
-func sandboxSettings(network bool, denyRead, allowRead []string) (string, error) {
+// inside the workspace and AllowWrite, never runs outside the sandbox, and
+// reaches the network only when allowed. It reads what the user can, except the
+// paths in DenyRead that no path in AllowRead covers. The run fails if the
+// sandbox cannot start.
+func sandboxSettings(network bool, files filesystem) (string, error) {
 	type domains struct {
 		AllowedDomains []string `json:"allowedDomains"`
-	}
-	type filesystem struct {
-		DenyRead  []string `json:"denyRead"`
-		AllowRead []string `json:"allowRead,omitempty"`
 	}
 	type sandbox struct {
 		Enabled                  bool        `json:"enabled"`
@@ -399,8 +409,8 @@ func sandboxSettings(network bool, denyRead, allowRead []string) (string, error)
 	if network {
 		s.Network = &domains{AllowedDomains: []string{"*"}}
 	}
-	if len(denyRead) > 0 {
-		s.Filesystem = &filesystem{DenyRead: denyRead, AllowRead: allowRead}
+	if len(files.DenyRead) > 0 || len(files.AllowWrite) > 0 {
+		s.Filesystem = &files
 	}
 	data, err := json.Marshal(map[string]sandbox{"sandbox": s})
 	return string(data), err

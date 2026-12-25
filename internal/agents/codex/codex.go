@@ -94,7 +94,7 @@ func (a *Agent) Run(ctx context.Context, step agents.Step, sink func(agents.Even
 
 	o, err := process.Run(ctx, process.Spec{
 		Argv: argv, Dir: step.Workspace, Stdin: step.Prompt, Timeout: timeout,
-		Env: step.Env, PathPrepend: step.PathPrepend,
+		Env: step.Env, PathPrepend: step.PathPrepend, GoCache: step.BuildCache,
 		Stdout: c.Stdout(), Stderr: c.Stderr(), EnvKeys: envKeys,
 	})
 	if err != nil {
@@ -148,6 +148,10 @@ func (a *Agent) argv(s agents.Step) ([]string, error) {
 	sandbox, config, err := policyFlags(s.Access, s.Network)
 	if err != nil {
 		return nil, err
+	}
+	if s.BuildCache != "" && sandbox == "workspace-write" {
+		roots, _ := json.Marshal([]string{s.BuildCache})
+		config = append(config, "-c", "sandbox_workspace_write.writable_roots="+string(roots))
 	}
 	path, err := lookPath(a.executable)
 	if err != nil {
