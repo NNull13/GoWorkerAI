@@ -399,7 +399,8 @@ function initTriggerForm() {
     $("trigger-password").value = "";
     clearTriggerTrial();
     // Saving draws the cards again, so the button that opened the form may be gone.
-    const add = document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
+    const add = $("workflow-drawer").open ? $("workflow-add-trigger")
+      : document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
     (opener.isConnected ? opener : add)?.focus();
   });
 }

@@ -624,6 +624,17 @@
                     <div id="workflow-start" class="step-builder-card" data-uid="start">
                       <div class="step-card-header"><button type="button" id="workflow-start-toggle" class="step-open" aria-controls="workflow-start-body"><span id="workflow-start-icon" class="flow-disc" aria-hidden="true"></span><span class="step-words"><span class="step-title" data-i18n="flow.start">Start</span><span id="workflow-start-what" class="step-what"></span></span></button></div>
                       <div id="workflow-start-body" class="step-card-body" hidden>
+                        <section id="workflow-triggers-section" class="builder-section" aria-labelledby="workflow-triggers-heading">
+                          <div class="subsection-bar">
+                            <div>
+                              <h3 id="workflow-triggers-heading" class="subsection-title" data-i18n="workflows.triggers.heading">What starts it</h3>
+                              <small id="workflow-triggers-hint" class="subsection-hint"></small>
+                            </div>
+                            <button type="button" id="workflow-add-trigger" class="action-button" data-i18n="triggers.add">+ Trigger</button>
+                          </div>
+                          <ul id="workflow-triggers-list" class="editor-triggers"></ul>
+                        </section>
+
                         <fieldset id="workflow-projects-group" class="drawer-fieldset">
                           <legend data-i18n="workflows.field.projects">Projects</legend>
                           <small class="fieldset-hint" data-i18n="workflows.field.projects_hint">Choose which projects can run this flow.</small>

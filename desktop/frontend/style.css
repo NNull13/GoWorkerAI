@@ -859,6 +859,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .workflow-starts-state { flex: 0 0 auto; color: var(--tone); font-size: var(--t-xs); }
 .workflow-starts-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); margin: var(--s-2) 0; }
 .workflow-starts-heading .action-button { padding: 2px 8px; font-size: var(--t-xs); }
+div.workflow-starts { padding-top: var(--s-1); }
+div.workflow-starts .workflow-starts-heading { justify-content: flex-start; }
+div.workflow-starts .action-button { flex: 0 0 auto; margin-left: auto; }
 .workflow-starts-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .workflow-start { display: grid; gap: 2px 0; font-size: var(--t-s); }
 .workflow-start + .workflow-start { padding-top: 6px; }
@@ -1449,6 +1452,9 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .editor-map .flow-map { max-height: 190px; }
 .steps-builder-list { gap: 0; }
 #workflow-start-body { gap: 18px; }
+#workflow-triggers-section .action-button { flex: 0 0 auto; }
+.editor-triggers { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.editor-triggers li { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border: 1px solid var(--line-soft); border-radius: var(--r-s); }
 #workflow-start-body > .builder-section { padding-top: 0; border-top: 0; }
 .step-builder-card { gap: 0; padding: 0; border: 1px solid transparent; border-radius: var(--r-m); background: none; transition: background-color var(--d-2) var(--ease-out), border-color var(--d-2) var(--ease-out), box-shadow var(--d-2) var(--ease-out); }
 .step-builder-card:hover:not(.is-open) { background: var(--raised); }

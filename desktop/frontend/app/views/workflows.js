@@ -623,9 +623,9 @@ function renderEditorSteps() {
   syncUndo();
 }
 
-// renderStart says where the flow runs and what it asks for. Like a step, it opens to be edited.
+// renderStart says what starts the flow, where it runs and what it asks for. Like a step, it opens to be edited.
 function renderStart() {
-  const { projects, inputs, open } = workflowEditorState;
+  const { projects, inputs, open, isNew, originalName } = workflowEditorState;
   const asks = inputs.map((field) => field.name.trim()).filter(Boolean).map(inputLabelText);
   const card = $("workflow-start");
   const opened = open === "start";
@@ -634,7 +634,9 @@ function renderStart() {
   const toggle = $("workflow-start-toggle");
   toggle.setAttribute("aria-expanded", String(opened));
   toggle.onclick = () => openStep("start");
+  renderEditorTriggers();
   $("workflow-start-what").textContent = [
+    startsText(isNew ? [] : GoWorkerLogic.workflowTriggers(currentTriggers, originalName)),
     asks.length ? t("flow.start.asks", { inputs: joinNames(asks) }) : t("flow.start.asks_nothing"),
     projects.length ? t("flow.start.in", { projects: joinNames(projects) }) : t("workflows.field.projects_required"),
   ].join(" · ");

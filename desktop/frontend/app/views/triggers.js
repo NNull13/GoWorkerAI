@@ -154,35 +154,45 @@ function triggerHistoryNode(trigger) {
 // openStarts are the workflows whose "Starts" block is open.
 const openStarts = new Set();
 
+// startsText names what starts a workflow.
+function startsText(triggers) {
+  if (triggers.length === 0) return t("triggers.manual");
+  return triggers.map((trigger) => triggerText(trigger.id, trigger.source, currentConfig?.triggers?.[trigger.id])).join(" · ");
+}
+
 // startsLine says in one line what starts a workflow, and marks a start that needs a look.
 function startsLine(triggers) {
   const line = element("summary", "workflow-starts-line");
-  const words = element("span", "workflow-starts-words", triggers.length
-    ? triggers.map((trigger) => triggerText(trigger.id, trigger.source, currentConfig?.triggers?.[trigger.id])).join(" · ")
-    : t("triggers.manual"));
-  line.append(element("span", "workflow-starts-label", t("triggers.heading")), words);
+  line.append(element("span", "workflow-starts-label", t("triggers.heading")), element("span", "workflow-starts-words", startsText(triggers)));
   const failing = triggers.some((trigger) => trigger.last_error && !trigger.paused);
   if (failing) line.append(element("span", "workflow-starts-state tone-red", t("triggers.line.failing")));
   else if (triggers.some((trigger) => trigger.paused)) line.append(element("span", "workflow-starts-state tone-amber", t("triggers.state.paused")));
   return line;
 }
 
-// workflowTriggersNode is the "Starts" block of a workflow card: a line that opens.
+// workflowTriggersNode is the "Starts" block of a workflow card. Without triggers it
+// offers the first one in plain sight. With them it is a line that opens.
 function workflowTriggersNode(workflow) {
-  const section = element("details", "workflow-starts");
+  const triggers = GoWorkerLogic.workflowTriggers(currentTriggers, workflow);
+  const section = element(triggers.length ? "details" : "div", "workflow-starts");
   section.dataset.workflow = workflow;
-  section.open = openStarts.has(workflow);
-  section.ontoggle = () => {
-    if (section.open) openStarts.add(workflow);
-    else openStarts.delete(workflow);
-  };
   const add = element("button", "action-button", t("triggers.add"));
   add.type = "button";
   add.setAttribute("aria-label", t("triggers.add_named", { workflow }));
   add.onclick = () => openTriggerDialog(workflow, null, add);
   const heading = element("div", "workflow-starts-heading");
-  heading.append(element("span", "", t("triggers.manual")), add);
-  const triggers = GoWorkerLogic.workflowTriggers(currentTriggers, workflow);
+  const manual = element("span", "", t("triggers.manual"));
+  if (triggers.length === 0) {
+    heading.append(element("span", "workflow-starts-label", t("triggers.heading")), manual, add);
+    section.append(heading);
+    return section;
+  }
+  heading.append(manual, add);
+  section.open = openStarts.has(workflow);
+  section.ontoggle = () => {
+    if (section.open) openStarts.add(workflow);
+    else openStarts.delete(workflow);
+  };
   section.append(startsLine(triggers), heading);
   const list = element("ul", "workflow-starts-list");
   for (const trigger of triggers) {
@@ -260,4 +270,30 @@ function renderWorkflowTriggers() {
     if (focusedLabel) next.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus({ preventScroll: true });
     else if (onLine) next.firstElementChild.focus({ preventScroll: true });
   }
+  if (workflowEditorState) renderStart();
+}
+
+// renderEditorTriggers lists in the editor what starts its workflow. A trigger is
+// published on its own, so it needs a workflow that is published too.
+function renderEditorTriggers() {
+  const { isNew, originalName } = workflowEditorState;
+  const triggers = isNew ? [] : GoWorkerLogic.workflowTriggers(currentTriggers, originalName);
+  const add = $("workflow-add-trigger");
+  add.hidden = isNew;
+  add.onclick = () => openTriggerDialog(originalName, null, add);
+  $("workflow-triggers-hint").textContent = t(isNew ? "workflows.triggers.publish_first" : "workflows.triggers.hint");
+  $("workflow-triggers-list").replaceChildren(...triggers.map(({ id, source }) => {
+    const config = currentConfig?.triggers?.[id];
+    const text = triggerText(id, source, config);
+    const item = element("li", "");
+    item.append(element("span", "", text));
+    if (source !== "fire" && config) {
+      const edit = element("button", "action-button", t("triggers.edit"));
+      edit.type = "button";
+      edit.setAttribute("aria-label", t("triggers.edit_named", { text }));
+      edit.onclick = () => openTriggerDialog(originalName, id, edit);
+      item.append(edit);
+    }
+    return item;
+  }));
 }

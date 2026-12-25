@@ -60,7 +60,7 @@ The rest of this page is the reference.
 
 ### Triggers
 
-The window writes schedules, commits, GitHub labels, mail, the end of other workflows and requests of other programs for you: **Flows**, **Starts**, **+ Add**. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+The window writes schedules, commits, GitHub labels, mail, the end of other workflows and requests of other programs for you: **Flows**, **+ Trigger** on the card of a flow, or **Start** in its editor. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
 
 ```yaml
 triggers:

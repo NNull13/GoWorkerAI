@@ -5,6 +5,7 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - The first run recommends a team that you can change before you start: choose the tool of each member, remove the ones that you do not want and add others. It now has a designer, with a flow of its own.
+- Each flow shows a **+ Trigger** button, on its card and in the **Start** step of its editor. It was behind a line that did not look like a button.
 - The window says "automatic actions" where it said "autonomy", and explains what stops when you pause them.
 - The first run detects the language of your project and fills in the commands that install its dependencies and run its tests. Choose another language or change the commands if you need to. The project takes the name of its folder.
 - A change that is only on protected paths, such as a GitHub workflow, now waits for your decision. It went back to the agent, which removed it, and the task failed with "the agent made no changes". When the rules leave nothing of a change, the failure names the rule.
