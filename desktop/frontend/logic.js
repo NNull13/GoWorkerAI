@@ -2103,6 +2103,76 @@
     reviewer: { name: "Reviewer", max: 2, description: "Reads the change and reports problems." },
   };
 
+  const STANDARD_ROLES = Object.keys(STARTER_ROLES);
+
+  // standardRole returns the key of a usual role by its name in the configuration, or "".
+  function standardRole(name) {
+    const text = String(name ?? "").trim().toLowerCase();
+    return STANDARD_ROLES.find((key) => STARTER_ROLES[key].name.toLowerCase() === text) ?? "";
+  }
+
+  function roleName(role) {
+    return STARTER_ROLES[role].name;
+  }
+
+  // What each role that makes changes does in its workflow.
+  const MAKERS = {
+    implementer: { id: "implement", prompt: "Do the task with the smallest correct change. Say which files you changed." },
+    designer: {
+      id: "design",
+      prompt: "Do the task as the designer of what people see and use. Look at the screens and styles that the project has and keep to them. "
+        + "Care for clear words, contrast, keyboard use and small windows. Say which files you changed and what to look at.",
+    },
+  };
+
+  function makerStep(role, { check, simulated }) {
+    return {
+      ...MAKERS[role], type: "agent", role: STARTER_ROLES[role].name,
+      ...(check && { check: true, max_fix_attempts: 2 }),
+      // The simulated agent edits no files.
+      ...(simulated && { allow_empty: true }),
+    };
+  }
+
+  // roleWorkflow is the workflow that gives work to a role, or null when the team has one already.
+  function roleWorkflow(config, role) {
+    const workflows = config?.workflows ?? {};
+    const name = STARTER_ROLES[role].name;
+    const asked = Object.values(workflows).some(({ steps }) => placedSteps(steps).some(({ step }) => step.role === name));
+    if (asked || !Object.keys(config?.projects ?? {}).length) return null;
+    const projects = Object.keys(config.projects).sort();
+    const members = Object.values(config.team ?? {});
+    const has = (key) => members.some((member) => standardRole(member.role) === key);
+    if (role === "coordinator") {
+      if (!has("implementer") || !Object.hasOwn(workflows, "implement")) return null;
+      return { id: freeId("big-goal", new Set(Object.keys(workflows))), workflow: { ...bigGoalWorkflow("", Object.hasOwn(workflows, "design")), projects } };
+    }
+    if (role === "reviewer") return { id: freeId("review-pr", new Set(Object.keys(workflows))), workflow: pullRequestWorkflow(projects, { role: name }) };
+    const step = makerStep(role, {
+      check: projects.every((id) => config.projects[id].check),
+      simulated: members.some((member) => member.role === name && config.profiles?.[member.profile]?.adapter === SIMULATED_PROVIDER),
+    });
+    return { id: freeId(step.id, new Set(Object.keys(workflows))), workflow: { ...changeWorkflow("", step, has("reviewer")), projects } };
+  }
+
+  // addRoleWorkflow adds the workflow of a role. The coordinator can launch that of a role that makes changes.
+  function addRoleWorkflow(config, role) {
+    const own = roleWorkflow(config, role);
+    if (!own) return config;
+    const next = deepClone(config);
+    next.workflows = { ...next.workflows, [own.id]: own.workflow };
+    const launch = next.tools?.find((tool) => tool.name === "task.submit" && tool.kind === "hub");
+    if (role === "coordinator" && !launch) {
+      next.tools = [...(next.tools ?? []), { name: "task.submit", kind: "hub", workflows: ["implement", "design"].filter((id) => Object.hasOwn(next.workflows, id)), max_children: 3 }];
+    } else if (launch && Object.hasOwn(MAKERS, role) && !launch.workflows?.includes(own.id)) {
+      launch.workflows = [...(launch.workflows ?? []), own.id];
+    }
+    // The coordinator of the first run hears of the designer, unless someone wrote its words.
+    const goal = next.workflows["big-goal"]?.steps?.[0];
+    if (own.id === "design" && goal?.prompt === bigGoalWorkflow("", false).steps[0].prompt) goal.prompt = bigGoalWorkflow("", true).steps[0].prompt;
+    return next;
+  }
+
   // recommendedTeam is what the first run starts from. A member is a role and,
   // once the person chose one, a provider.
   function recommendedTeam() {
@@ -2322,21 +2392,13 @@
       if (placesOf(member) > 1) team[id].max_parallel = placesOf(member);
     }
 
-    const maker = (id, role, prompt) => ({
-      id, type: "agent", role: STARTER_ROLES[role].name, prompt,
-      ...(check && { check: true, max_fix_attempts: 2 }),
-      // The simulated agent edits no files.
-      ...(of(role).some(({ provider }) => provider === SIMULATED_PROVIDER) && { allow_empty: true }),
-    });
+    const maker = (role) => makerStep(role, { check, simulated: of(role).some(({ provider }) => provider === SIMULATED_PROVIDER) });
     const reviewed = of("reviewer").length > 0;
     const workflows = {
-      implement: changeWorkflow(name, maker("implement", "implementer",
-        "Do the task with the smallest correct change. Say which files you changed."), reviewed),
+      implement: changeWorkflow(name, maker("implementer"), reviewed),
     };
     if (of("designer").length > 0) {
-      workflows.design = changeWorkflow(name, maker("design", "designer",
-        "Do the task as the designer of what people see and use. Look at the screens and styles that the project has and keep to them. "
-        + "Care for clear words, contrast, keyboard use and small windows. Say which files you changed and what to look at."), reviewed);
+      workflows.design = changeWorkflow(name, maker("designer"), reviewed);
     }
     const tools = [{ name: "task.submit", kind: "hub", workflows: Object.keys(workflows), max_children: 3 }];
     if (reviewed) workflows["review-pr"] = pullRequestWorkflow([name], { role: STARTER_ROLES.reviewer.name });
@@ -3766,6 +3828,11 @@
     workflowTemplate,
     inputKindFromSchema,
     applyWorkflowEdit,
+    STANDARD_ROLES,
+    standardRole,
+    roleName,
+    roleWorkflow,
+    addRoleWorkflow,
     workflowFieldForPath,
     isValidManifestId,
     providerChoices,

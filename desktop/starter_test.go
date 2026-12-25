@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,6 +61,59 @@ process.stdout.write(JSON.stringify(logic.starterManifest({
 				t.Fatalf("config validate: %v: %s\n%s", err, out, data)
 			}
 		})
+	}
+}
+
+// A role that joins the team later brings the workflow that gives it work.
+func TestRoleWorkflowsPassValidation(t *testing.T) {
+	t.Parallel()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	logic, err := filepath.Abs("frontend/logic.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	const script = `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const members = ["coordinator", "implementer"].map((role) => ({ role, provider: "claude" }));
+let config = logic.starterManifest({ root: process.argv[2], name: "app", check: ["go", "test", "./..."], members });
+assert.equal(logic.roleWorkflow(config, "implementer"), null, "the team has one");
+for (const role of ["designer", "reviewer"]) {
+  config = logic.applyMemberEdit(config, { isNew: true, name: role, role: logic.roleName(role), adapter: "claude", access: role === "designer" ? "edit_and_run" : "read_only" });
+  config = logic.addRoleWorkflow(config, role);
+}
+assert.deepEqual(Object.keys(config.workflows), ["implement", "big-goal", "design", "review-pr"]);
+assert.deepEqual(config.tools[0].workflows, ["implement", "design"], "the coordinator can launch it");
+assert.match(config.workflows["big-goal"].steps[0].prompt, /design for a change/);
+// A team without a coordinator gets the tool too.
+let bare = logic.starterManifest({ root: process.argv[2], name: "app", check: null, members });
+delete bare.team.coordinator; delete bare.profiles.coordinator; delete bare.workflows["big-goal"]; delete bare.tools;
+bare = logic.applyMemberEdit(bare, { isNew: true, name: "boss", role: "Coordinator", adapter: "claude", access: "read_only", tools: ["task.submit"] });
+bare = logic.addRoleWorkflow(bare, "coordinator");
+assert.equal(logic.standardRole(" reviewer "), "reviewer");
+assert.equal(logic.standardRole("Tester"), "");
+process.stdout.write(JSON.stringify([config, bare]));`
+	data, err := exec.CommandContext(t.Context(), node, "-e", script, logic, dir).Output()
+	if err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	var configs []json.RawMessage
+	if err := json.Unmarshal(data, &configs); err != nil {
+		t.Fatal(err)
+	}
+	binary := buildGoworker(t)
+	for i, config := range configs {
+		path := filepath.Join(dir, fmt.Sprintf("team%d.yaml", i))
+		if err := os.WriteFile(path, config, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.CommandContext(t.Context(), binary, "config", "validate", path).CombinedOutput(); err != nil {
+			t.Errorf("config validate: %v: %s\n%s", err, out, config)
+		}
 	}
 }
 

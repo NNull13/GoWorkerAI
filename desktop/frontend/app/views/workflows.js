@@ -237,7 +237,7 @@ function flowSentence(steps, displayMap) {
   return steps.map((step) => {
     if (step.type === "decision") return t("flow.map.decision", { decision: decisionName(step.id), paths: joinNames([...(step.paths ?? []), { ...step.else, name: GoWorkerLogic.elsePath }].map(pathName)) });
     if (step.type !== "agent") return stepKindLabel(step.type);
-    return [stepKindLabel("agent"), step.role || displayMap.get(step.profile)?.shortLabel || step.profile].filter(Boolean).join(" ");
+    return [stepKindLabel("agent"), (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile].filter(Boolean).join(" ");
   }).join(", ");
 }
 
@@ -670,7 +670,7 @@ function renderStart() {
 }
 
 function stepWho(step, displayMap) {
-  return step.role || displayMap.get(step.profile)?.shortLabel || step.profile || t("workflows.step.member_choose");
+  return (step.role && roleLabel(step.role)) || displayMap.get(step.profile)?.shortLabel || step.profile || t("workflows.step.member_choose");
 }
 
 // openStep shows one step, or the path of a decision, in the panel. The one that is there closes.

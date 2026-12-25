@@ -199,7 +199,7 @@ function renderTeam() {
       element("h3", "member-name mono", member.name),
     );
     // A member called like its role says it once.
-    if (member.role?.toLowerCase() !== member.name.toLowerCase()) titles.append(element("p", "member-role", member.role || "—"));
+    if (member.role?.toLowerCase() !== member.name.toLowerCase()) titles.append(element("p", "member-role", member.role ? roleLabel(member.role) : "—"));
     identity.append(avatar, titles);
     top.append(identity);
     card.append(top);
@@ -506,7 +506,6 @@ function populateDrawerFromConfig(memberName) {
   $("member-name-wrap").hidden = !isNew;
   $("member-name").disabled = !isNew;
   $("member-name").value = isNew ? "" : memberName;
-  $("member-role").value = isNew ? "" : (memberCfg?.role ?? "");
   $("member-description").value = isNew ? "" : (memberCfg?.description ?? "");
 
   teamDrawerState.providers = GoWorkerLogic.memberProviders(isNew || !profileCfg.adapter ? { ...profileCfg, adapter: "codex" } : profileCfg);
@@ -534,6 +533,8 @@ function populateDrawerFromConfig(memberName) {
   $("member-mcp").value = split.mcp.join(", ");
   $("member-skills").value = isNew ? "" : (profileCfg.skills ?? []).join(", ");
   refreshDrawerChips();
+  $("member-workflow").checked = true;
+  showMemberRole(isNew, isNew ? "" : (memberCfg?.role ?? ""));
   teamDrawerState.saved = memberDraft();
 }
 
@@ -561,8 +562,11 @@ function openTeamDrawer(memberName, triggerEl) {
   populateDrawerFromConfig(memberName);
   const drawer = $("team-drawer");
   if (!drawer.open) drawer.showModal();
-  const initialFocus = memberName ? $("member-role") : $("member-name");
-  initialFocus.focus();
+  focusMemberRole();
+}
+
+function focusMemberRole() {
+  $("member-roles").querySelector('[aria-pressed="true"]')?.focus();
 }
 
 function handleDrawerSaveError(error, memberName, profileId, regularToolsCount) {
@@ -616,6 +620,10 @@ async function submitTeamDrawer(event) {
     showDrawerFieldError("name", t("team.field.name_required"));
     return;
   }
+  if (isNew && !$("member-role").value.trim()) {
+    showDrawerFieldError("role", t("team.field.role_required"));
+    return;
+  }
 
   const toolsList = parseCommaList($("member-tools").value);
   const mcpList = parseCommaList($("member-mcp").value);
@@ -644,6 +652,7 @@ async function submitTeamDrawer(event) {
       mcp: mcpList,
       skills: skillsList,
     });
+    if (isNew) nextConfig = withMemberWorkflow(nextConfig);
   } catch (err) {
     showDrawerFieldError("name", err.message);
     return;
@@ -724,7 +733,7 @@ async function reloadConflictedConfig() {
     if (!teamDrawerState.isNew) {
       if (Object.prototype.hasOwnProperty.call(currentConfig.team ?? {}, teamDrawerState.memberName)) {
         populateDrawerFromConfig(teamDrawerState.memberName);
-        $("member-role").focus();
+        focusMemberRole();
       } else {
         $("team-drawer").close();
         setTeamFeedback(t("team.reloaded"), "green");
@@ -761,6 +770,7 @@ function refreshTeamLanguage() {
 
 function initTeamView() {
   $("team-add-card").addEventListener("click", () => openTeamDrawer(null, $("team-add-card")));
+  initMemberRole();
   guardDrawer($("team-drawer"), isMemberChanged, [$("team-drawer-close"), $("team-drawer-cancel")]);
   $("team-drawer-form").addEventListener("submit", submitTeamDrawer);
   $("team-drawer-reload").addEventListener("click", reloadConflictedConfig);

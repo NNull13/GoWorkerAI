@@ -44,7 +44,7 @@ const view = vm.createContext({
   element: node, structuredClone,
   $: () => fake,
 });
-for (const name of ["../flow_map", "../flow_graph", "../member_picker", "decisions", "decision_editor", "triggers", "trigger_drafts", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "../flow_graph", "../member_picker", "member_role", "decisions", "decision_editor", "triggers", "trigger_drafts", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
 Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {}, offerUndo(text, undo) { view.undo = undo; } });
@@ -186,7 +186,7 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 		},
 		{
 			name: "a closed step says its role", workflow: "implement",
-			wantWho: []string{"Implementer", "Reviewer", ""}, wantSelects: []string{"role:Implementer", "role:Reviewer", ""},
+			wantWho: []string{"onboarding.role.implementer", "onboarding.role.reviewer", ""}, wantSelects: []string{"role:Implementer", "role:Reviewer", ""},
 		},
 		{
 			name: "a closed step says its member", workflow: "implement", edit: `state.steps[0].role = ""; state.steps[0].profile = "implementer";`,
@@ -195,7 +195,7 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 				delete(s, "role")
 				s["profile"] = "implementer"
 			},
-			wantWho: []string{"implementer", "Reviewer", ""}, wantSelects: []string{"profile:implementer", "role:Reviewer", ""},
+			wantWho: []string{"implementer", "onboarding.role.reviewer", ""}, wantSelects: []string{"profile:implementer", "role:Reviewer", ""},
 		},
 		{
 			name: "unrelated edit keeps rework, revise, judge and output", workflow: "implement", edit: `state.steps[1].prompt = "Look again.";`,

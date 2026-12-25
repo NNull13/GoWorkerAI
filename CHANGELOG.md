@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- Adding a team member starts with its role: coordinator, implementer, designer, reviewer, or a custom one. A standard role fills in the name, the responsibility and the permissions, and can also create the workflow that gives it work.
 - The triggers of a workflow are part of its editor: each one is a card before the start of the graph, there can be several of any kind, and they are published with the steps, also in a new workflow. **Try** works before you publish.
 - The card of a workflow only names what starts it. Below the cards, **Triggers** lists them all, with their state and history.
 - A workflow can start when a pull request to a branch opens. You choose the repository, the branch and whether drafts count. In a manifest it is the source `pull_request`.

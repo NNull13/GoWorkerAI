@@ -8,7 +8,7 @@
 function memberChoices(config, step) {
   const people = teamRoleCounts(config);
   const roles = teamRoles(config, step.role).map((value) => ({
-    value: `role:${value}`, face: "", name: t("picker.any", { role: value }),
+    value: `role:${value}`, face: "", name: t("picker.any", { role: roleLabel(value) }),
     detail: people.has(value) ? tn("picker.people", { count: people.get(value) }) : t("picker.nobody"),
   }));
   const display = profileDisplayMap(config);

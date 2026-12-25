@@ -1727,6 +1727,9 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 
 /* The form of a member opens in the middle, like the choice of a template. */
 .member-dialog { width: min(720px, calc(100% - 2rem)); height: auto; max-height: calc(100dvh - 4rem); margin: auto; border: 1px solid var(--line); border-radius: var(--r-l, 12px); box-shadow: 0 22px 56px rgba(0, 0, 0, .68); overflow: hidden; }
+.role-workflow { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-s); cursor: pointer; }
+#member-role-note { margin: 0; }
+#member-roles + .form-field { margin-top: var(--s-2); }
 .member-dialog .provider-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 
 /* ---- The workflow editor: the graph, and a panel for the step that is chosen ---- */

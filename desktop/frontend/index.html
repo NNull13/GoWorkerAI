@@ -22,6 +22,7 @@
     <script defer src="./app/views/report.js"></script>
     <script defer src="./app/views/board.js"></script>
     <script defer src="./app/views/submit.js"></script>
+    <script defer src="./app/views/member_role.js"></script>
     <script defer src="./app/views/team.js"></script>
     <script defer src="./app/views/decisions.js"></script>
     <script defer src="./app/views/decision_editor.js"></script>
@@ -347,18 +348,32 @@
                 </div>
                 <p id="team-drawer-error" class="drawer-banner tone-red" role="alert" hidden></p>
 
+                <fieldset class="drawer-fieldset">
+                  <legend data-i18n="team.field.role">Role</legend>
+                  <div id="member-roles" class="choice-grid" role="group" data-i18n-aria-label="team.field.role">
+                    <button type="button" data-role="coordinator" data-i18n="onboarding.role.coordinator">Coordinator</button>
+                    <button type="button" data-role="implementer" data-i18n="onboarding.role.implementer">Implementer</button>
+                    <button type="button" data-role="designer" data-i18n="onboarding.role.designer">Designer</button>
+                    <button type="button" data-role="reviewer" data-i18n="onboarding.role.reviewer">Reviewer</button>
+                    <button type="button" data-role="custom" data-i18n="team.field.role_custom">Custom</button>
+                  </div>
+                  <div id="member-role-custom" class="form-field" hidden>
+                    <label for="member-role"><span data-i18n="team.field.role_name">Name of the role</span></label>
+                    <input id="member-role" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="team.field.role_placeholder">
+                    <p id="error-member-role" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <p id="member-role-note" class="cockpit-note" aria-live="polite"></p>
+                  <label id="member-workflow-row" class="role-workflow" hidden>
+                    <input id="member-workflow" type="checkbox" checked>
+                    <span id="member-workflow-text"></span>
+                  </label>
+                </fieldset>
+
                 <div id="member-name-wrap" class="form-field">
                   <label for="member-name"><span data-i18n="team.field.name">Name</span></label>
                   <input id="member-name" type="text" maxlength="32" autocomplete="off" spellcheck="false" data-i18n-placeholder="team.field.name_placeholder">
                   <small class="field-hint" data-i18n="team.field.name_hint">Lowercase letters, numbers, and hyphens (up to 32 characters).</small>
                   <p id="error-member-name" class="field-error" role="alert" hidden></p>
-                </div>
-
-                <div class="form-field">
-                  <label for="member-role"><span data-i18n="team.field.role">Role</span></label>
-                  <input id="member-role" type="text" maxlength="64" autocomplete="off" data-i18n-placeholder="team.field.role_placeholder">
-                  <small class="field-hint" data-i18n="team.field.role_hint">What this member does, such as Reviewer. A workflow step can ask for a role, and any free member with that role takes it.</small>
-                  <p id="error-member-role" class="field-error" role="alert" hidden></p>
                 </div>
 
                 <div class="form-field">
