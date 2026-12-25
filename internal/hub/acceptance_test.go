@@ -10,7 +10,7 @@ import (
 
 func TestSubmitKeepsTheAcceptanceCriteria(t *testing.T) {
 	h, _, parent, _, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`)
-	child, err := h.AgentSubmitTask(t.Context(), bindTestSession(t, h, parent, catalog), "child", "", "  The tests pass\n", childInputs(1))
+	child, err := h.AgentSubmitTask(t.Context(), bindTestSession(t, h, parent, catalog), AgentLaunch{Workflow: "child", Acceptance: "  The tests pass\n", Inputs: childInputs(1)})
 	if err != nil || child.Acceptance != "The tests pass" {
 		t.Fatalf("child = %+v, %v", child, err)
 	}

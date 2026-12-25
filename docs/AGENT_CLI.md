@@ -25,7 +25,7 @@ goworker agent help
 goworker agent tools [query]
 goworker agent describe <tool>
 goworker agent call <tool> --json <json|->
-goworker agent task submit --workflow W --inputs <json|-> [--base TASK] [--acceptance TEXT]
+goworker agent task submit --workflow W --inputs <json|-> [--project P] [--base TASK] [--acceptance TEXT]
 goworker agent task status <id>
 goworker agent note <text|->
 goworker agent mcp
@@ -38,7 +38,7 @@ A `-` argument reads standard input. JSON input is limited to 64 KiB.
 - `help` prints the member profile, the granted tools that the broker can call, and the commands.
 - `tools` and `describe` show the broker-callable tools granted to the caller's profile. The provider CLI finds `direct` MCP servers itself.
 - `call` runs a tool through the broker under the grants of the caller's task and profile. A tool that is not granted, or that has an effect, is denied. A denied call exits 6 and is audited as `broker_call` with the result `denied`.
-- `task submit` queues a child task in the same project with `source: agent/<task_id>`. The reply includes `parent_id`, the calling task.
+- `task submit` queues a child task, in the same project unless `--project` names another one, with `source: agent/<task_id>`. The reply includes `parent_id`, the calling task.
 - `task status` shows the agent's own task or a child it launched. Any other task gives 404.
 - `note` appends an `agent_note` event to the agent's task. A note is at most 4 KiB and cannot be empty.
 - `mcp` serves JSON-RPC 2.0 MCP over stdio, one message per line. It answers `initialize`, `tools/list` and `tools/call`, and uses `/agent/v1/`. `tools/list` shows the same tools as `tools`, without `direct` MCP servers.
@@ -49,7 +49,8 @@ A `-` argument reads standard input. JSON input is limited to 64 KiB.
 - The profile must hold the `task.submit` grant. The workflow must be in the `workflows` list of that tool definition. See [Configuration](CONFIGURATION.md#launching-tasks-from-an-agent). Any other submission fails with `403 TOOL_DENIED` and exit 6.
 - Repeating an identical submission returns the existing child with `deduplicated: true`. It does not queue another.
 - A parent can launch at most `max_children` tasks, 3 by default. The `budgets.children_per_objective` rail can lower the limit. A new child beyond it fails with `409 CONFLICT`.
-- `--base TASK` (`base_task` in JSON) starts the child from the delivered work of a succeeded task of the same mission. That is a task that descends from the same first task. See [Building on another task](CONFIGURATION.md#building-on-another-task).
+- `--project P` (`project` in JSON) runs the child in another project of the team. The `projects` list of the tool definition must have it, else the submission fails with `403 TOOL_DENIED`.
+- `--base TASK` (`base_task` in JSON) starts the child from the delivered work of a succeeded task of the same mission. That is a task that descends from the same first task, in the same project as the child. See [Building on another task](CONFIGURATION.md#building-on-another-task).
 - `--acceptance TEXT` (`acceptance` in JSON) gives the child its [acceptance criteria](CONFIGURATION.md#acceptance-criteria).
 - `call task.submit --json '{"workflow": W, "inputs": {...}}'` follows the same rules and is audited as `broker_call`.
 

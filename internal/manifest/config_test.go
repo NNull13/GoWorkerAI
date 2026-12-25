@@ -157,7 +157,7 @@ func TestValidateRejects(t *testing.T) {
 			editWorkflow(c, func(w *Workflow) { w.Projects = []string{"backend", "backend"} })
 		}, CodeInvalidValue},
 		{"check without command", func(c *configDTO) {
-			editWorkflow(c, func(w *Workflow) { w.Projects = []string{"backend", "docs"} })
+			editWorkflow(c, func(w *Workflow) { w.Projects = []string{"docs"} })
 		}, CodeRequired},
 		{"no steps", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps = nil }) }, CodeRequired},
 		{"unknown profile", func(c *configDTO) { editWorkflow(c, func(w *Workflow) { w.Steps[0].Profile = "ghost" }) }, CodeUnknownProfile},

@@ -320,18 +320,39 @@ profiles:
     tools: [task.submit, task.status, task.note]
 ```
 
-The profile calls `goworker agent task submit --workflow W --inputs <json> [--base TASK] [--acceptance TEXT]` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows, `inputs` is an object checked against that workflow's inputs, and `base_task` and `acceptance` are optional. The child runs in the parent's project with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
+The profile calls `goworker agent task submit --workflow W --inputs <json> [--project P] [--base TASK] [--acceptance TEXT]` or `goworker agent call task.submit --json '{"workflow": W, "inputs": {...}}'`. The tool's input schema is built in: `workflow` must be one of the listed workflows, `inputs` is an object checked against that workflow's inputs, and `base_task` and `acceptance` are optional. The child runs in the parent's project, unless `project` names [another one](#one-team-for-several-projects), with `source: agent` and `parent_id` set to the launching task. Both paths follow the same rule: a profile without the grant, or a workflow that is not listed, fails with `TOOL_DENIED`.
 
 - `workflows` is only valid on `task.submit`. It lists 1 to 16 unique, existing workflows.
 - Every listed workflow must end with an approval step, so each launched task stops for a person before it is delivered.
 - A listed workflow may only reference profiles and role members without the `task.submit` grant, so launched tasks cannot launch tasks themselves.
 - `input_schema` cannot be combined with `workflows`.
+- `projects` lists the other projects where an agent with the grant may launch. It requires `workflows`, and at least one of them must run on each project. Leave it out to keep every child in the project of the task that launches it.
 - To build on the work of an earlier task of the mission, the coordinator passes `base_task` once that task has succeeded. See [Building on another task](#building-on-another-task).
 - `max_children` limits how many tasks one parent may launch, from 1 to 20. It defaults to 3 and requires `workflows`.
 - An identical submission from the same parent (same workflow and inputs) returns the existing child with `deduplicated: true`, before the limit is counted, so a retried call never queues a duplicate.
-- `workflows` and `max_children` are part of the tool definition, so changing them changes workflow authority. Definitions without them hash as before.
+- `workflows`, `projects` and `max_children` are part of the tool definition, so changing them changes workflow authority. Definitions without them hash as before.
 
 Agents can launch and follow tasks and add notes. Approving, rejecting, cancelling, applying configuration, and resuming the hub stay with a person: agent tokens are refused on those operator routes, and those routes also require the operator token, which agents are not given. A process of the same user that can read the state directory can still read that token, so with `isolation: none` keep coordinator profiles at `access: read_only` so they cannot run commands that read it. See [Security](SECURITY.md).
+
+### One team for several projects
+
+A team is not tied to a repository. List every project in the `projects` of a workflow and its members work in all of them, each task in one:
+
+```yaml
+projects:
+  api: {root: /work/api, check: {argv: [go, test, ./...]}}
+  web: {root: /work/web}
+tools:
+  - {name: task.submit, kind: hub, workflows: [implement], projects: [api, web]}
+workflows:
+  goal: {projects: [api, web], steps: [...]}
+  implement: {projects: [api, web], steps: [...]}
+```
+
+- With `projects` in `task.submit`, a coordinator can split a goal between projects. It names one with `project` when it launches a task. Its prompt lists the ones that it can use.
+- An agent only has the files of the project of its task, also a coordinator. It tells each task what the others provide or expect.
+- `base_task` stays inside one project, and each task is delivered in its own.
+- A project without `check.argv` leaves out the check steps of its workflows. Its tasks record `step_skipped` and never `check_passed`, so [by risk](#risk-based-approval) a person decides. `goworker config validate` warns about it. A workflow with a check step needs a check command in at least one of its projects.
 
 ### Skills
 

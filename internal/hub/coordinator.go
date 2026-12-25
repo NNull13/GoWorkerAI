@@ -166,6 +166,8 @@ func (r *coordinatorRound) observe(event tasks.Event) {
 type digestChild struct {
 	ID       string `json:"id"`
 	Workflow string `json:"workflow"`
+	// Project is empty for a child in the coordinator's own project.
+	Project  string `json:"project,omitempty"`
 	Status   string `json:"status"`
 	BoardID  string `json:"board_id,omitempty"`
 	Verdict  string `json:"verdict,omitempty"`
@@ -209,6 +211,9 @@ func (h *Hub) renderDigest(ctx context.Context, task tasks.Task, wake workflows.
 		}
 		row := latest[id]
 		row.ID, row.Workflow, row.Status = child.ID, child.Workflow, string(child.Status)
+		if child.Project != task.Project {
+			row.Project = child.Project
+		}
 		if row.BoardID == "" {
 			var inputs map[string]any
 			_ = json.Unmarshal(child.Inputs, &inputs)

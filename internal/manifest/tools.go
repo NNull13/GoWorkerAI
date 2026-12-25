@@ -36,6 +36,9 @@ type Tool struct {
 	// Workflows lists the workflows a granted agent may launch with the
 	// task.submit hub tool. Each must end with an approval step.
 	Workflows []string `json:"workflows,omitempty"`
+	// Projects lists the projects a granted agent may launch tasks into with
+	// task.submit, besides the one of its own task.
+	Projects []string `json:"projects,omitempty"`
 	// MaxChildren limits the tasks one parent may launch with task.submit.
 	// It defaults to 3.
 	MaxChildren *int `json:"max_children,omitempty"`
@@ -48,21 +51,29 @@ const (
 )
 
 // submitSchema is the input schema of a task.submit definition with workflows.
-func submitSchema(ids []string) map[string]any {
-	enum := make([]any, len(ids))
-	for i, id := range ids {
-		enum[i] = id
+func submitSchema(ids, projects []string) map[string]any {
+	enum := func(names []string) []any {
+		values := make([]any, len(names))
+		for i, name := range names {
+			values[i] = name
+		}
+		return values
+	}
+	properties := map[string]any{
+		"workflow": map[string]any{"type": "string", "enum": enum(ids)},
+		"inputs":   map[string]any{"type": "object"},
+		// The task whose delivered commit the new one starts from.
+		"base_task": map[string]any{"type": "string"},
+		// What must be true for the work of the new task to be accepted.
+		"acceptance": map[string]any{"type": "string"},
+	}
+	if len(projects) > 0 {
+		// Without it the new task runs in the project of the one that launches it.
+		properties["project"] = map[string]any{"type": "string"}
 	}
 	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"workflow": map[string]any{"type": "string", "enum": enum},
-			"inputs":   map[string]any{"type": "object"},
-			// The task whose delivered commit the new one starts from.
-			"base_task": map[string]any{"type": "string"},
-			// What must be true for the work of the new task to be accepted.
-			"acceptance": map[string]any{"type": "string"},
-		},
+		"type":                 "object",
+		"properties":           properties,
 		"required":             []any{"workflow"},
 		"additionalProperties": false,
 	}
@@ -84,7 +95,8 @@ func (t Tool) domain() (workflows.Tool, error) {
 		if len(t.Workflows) > 0 {
 			d.Effect = false
 			d.Workflows = slices.Clone(t.Workflows)
-			d.InputSchema = submitSchema(t.Workflows)
+			d.Projects = slices.Clone(t.Projects)
+			d.InputSchema = submitSchema(t.Workflows, t.Projects)
 			if t.MaxChildren != nil {
 				d.MaxChildren = *t.MaxChildren
 			}
@@ -132,6 +144,9 @@ func (c configDTO) validateTools(errs *Errors, publishing bool) {
 		if t.Kind != "hub" || t.Name != workflows.TaskSubmitTool {
 			if t.Workflows != nil {
 				errs.add(CodeUnsupported, joinPath(p, "workflows"), "workflows is only supported on the task.submit hub tool")
+			}
+			if t.Projects != nil {
+				errs.add(CodeUnsupported, joinPath(p, "projects"), "projects is only supported on the task.submit hub tool")
 			}
 			if t.MaxChildren != nil {
 				errs.add(CodeUnsupported, joinPath(p, "max_children"), "max_children is only supported on the task.submit hub tool")
@@ -217,6 +232,9 @@ func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
 		if t.MaxChildren != nil {
 			errs.add(CodeRequired, joinPath(p, "workflows"), "max_children requires workflows")
 		}
+		if t.Projects != nil {
+			errs.add(CodeRequired, joinPath(p, "workflows"), "projects requires workflows")
+		}
 		return
 	}
 	if t.InputSchema != nil {
@@ -228,6 +246,7 @@ func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
 	if len(t.Workflows) == 0 || len(t.Workflows) > MaxSubmitWorkflows {
 		errs.add(CodeInvalidValue, joinPath(p, "workflows"), "list between 1 and %d workflows", MaxSubmitWorkflows)
 	}
+	c.validateSubmitProjects(errs, joinPath(p, "projects"), t)
 	seen := map[string]bool{}
 	for j, id := range t.Workflows {
 		wp := indexPath(joinPath(p, "workflows"), j)
@@ -256,6 +275,27 @@ func (c configDTO) validateSubmitTool(errs *Errors, p string, t Tool) {
 				break
 			}
 		}
+	}
+}
+
+// validateSubmitProjects checks the other projects that task.submit may launch
+// into. One that no listed workflow runs on could never be used.
+func (c configDTO) validateSubmitProjects(errs *Errors, path string, t Tool) {
+	if t.Projects != nil && len(t.Projects) == 0 {
+		errs.add(CodeInvalidValue, path, "list at least one project, or leave it out")
+	}
+	seen := map[string]bool{}
+	for i, id := range t.Projects {
+		at := indexPath(path, i)
+		switch {
+		case seen[id]:
+			errs.add(CodeInvalidValue, at, "duplicate project %q", id)
+		case !hasKey(c.Projects, id):
+			errs.add(CodeUnknownProject, at, "unknown project %q", id)
+		case !slices.ContainsFunc(t.Workflows, func(w string) bool { return slices.Contains(c.Workflows[w].Projects, id) }):
+			errs.add(CodeInvalidValue, at, "none of the listed workflows runs on project %q", id)
+		}
+		seen[id] = true
 	}
 }
 

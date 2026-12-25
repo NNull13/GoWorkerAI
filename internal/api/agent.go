@@ -18,7 +18,9 @@ const (
 )
 
 type agentSubmitRequest struct {
-	Workflow string          `json:"workflow"`
+	Workflow string `json:"workflow"`
+	// Project is optional: the one of the task that launches by default.
+	Project  string          `json:"project"`
 	Inputs   json.RawMessage `json:"inputs"`
 	BaseTask string          `json:"base_task"`
 	// Acceptance is optional, one criterion per line.
@@ -128,7 +130,7 @@ func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, s
 	if !decode(w, r, &req, maxAgentTaskBytes) {
 		return
 	}
-	task, err := s.hub.AgentSubmitTask(r.Context(), session, req.Workflow, req.BaseTask, req.Acceptance, req.Inputs)
+	task, err := s.hub.AgentSubmitTask(r.Context(), session, hub.AgentLaunch(req))
 	if err != nil {
 		respondAgent(w, nil, err)
 		return

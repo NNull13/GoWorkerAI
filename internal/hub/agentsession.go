@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -251,7 +252,7 @@ func (h *Hub) AgentHelp(session AgentSession) (AgentHelpInfo, error) {
 			"tools [query]",
 			"describe <tool>",
 			"call <tool> --json <json|->",
-			"task submit --workflow W --inputs <json|-> [--base TASK] [--acceptance TEXT]",
+			"task submit --workflow W --inputs <json|-> [--project P] [--base TASK] [--acceptance TEXT]",
 			"task status <id>",
 			"note <text|->",
 			"mcp",
@@ -356,28 +357,43 @@ func (h *Hub) activeSessionCatalog(session AgentSession) (workflows.Catalog, err
 	return workflows.Catalog{}, ErrAgentSession
 }
 
-// AgentSubmitTask queues a child task in the same project with source agent/<task_id>.
+// AgentLaunch is the task that an agent asks for.
+type AgentLaunch struct {
+	Workflow string
+	// Project is empty for the project of the task that launches.
+	Project    string
+	Inputs     json.RawMessage
+	BaseTask   string
+	Acceptance string
+}
+
+// AgentSubmitTask queues a child task with source agent/<task_id>, in the same
+// project or in another one that the grant lists.
 // The calling profile must hold the task.submit grant with workflow listed in
 // its definition; otherwise it fails with tools.ErrNotGranted. An identical
 // call from the same parent returns the existing child, marked Deduplicated,
 // before the child limit of the definition and the rails is counted. A base task must belong to the
 // caller's mission: the tasks that descend from the same first one.
-func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflow, baseTask, acceptance string, inputs json.RawMessage) (tasks.Task, error) {
+func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, launch AgentLaunch) (tasks.Task, error) {
 	ctx, active, release, err := h.agentOperation(ctx, session)
 	if err != nil {
 		return tasks.Task{}, err
 	}
 	defer release()
 	grant, ok := active.catalog.SubmitGrant(session.Profile)
-	if !ok || !slices.Contains(grant.Workflows, workflow) {
-		return tasks.Task{}, fmt.Errorf("%w: %s may not submit workflow %q", tools.ErrNotGranted, workflows.TaskSubmitTool, workflow)
+	if !ok || !slices.Contains(grant.Workflows, launch.Workflow) {
+		return tasks.Task{}, fmt.Errorf("%w: %s may not submit workflow %q", tools.ErrNotGranted, workflows.TaskSubmitTool, launch.Workflow)
+	}
+	project := cmp.Or(launch.Project, session.Project)
+	if !grant.Reaches(session.Project, project) {
+		return tasks.Task{}, fmt.Errorf("%w: %s may not submit to project %q", tools.ErrNotGranted, workflows.TaskSubmitTool, project)
 	}
 	parent, err := h.db.Get(ctx, session.TaskID)
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	if baseTask != "" {
-		if err := h.checkSameMission(ctx, parent, baseTask); err != nil {
+	if launch.BaseTask != "" {
+		if err := h.checkSameMission(ctx, parent, launch.BaseTask); err != nil {
 			return tasks.Task{}, err
 		}
 	}
@@ -387,13 +403,13 @@ func (h *Hub) AgentSubmitTask(ctx context.Context, session AgentSession, workflo
 	}
 	steps := active.catalog.Workflows[parent.Workflow].Steps
 	task, _, err := h.Submit(ctx, storage.Request{
-		Workflow:      workflow,
-		Project:       session.Project,
-		Inputs:        inputs,
+		Workflow:      launch.Workflow,
+		Project:       project,
+		Inputs:        launch.Inputs,
 		Source:        "agent",
 		ParentTaskID:  session.TaskID,
-		BaseTaskID:    baseTask,
-		Acceptance:    acceptance,
+		BaseTaskID:    launch.BaseTask,
+		Acceptance:    launch.Acceptance,
 		FollowUpLimit: rails.Budgets.Children(grant.ChildLimit()),
 		// Only a wake step reads its children's mailbox entries.
 		Mailbox: parent.Step < len(steps) && steps[parent.Step].Wake != nil,

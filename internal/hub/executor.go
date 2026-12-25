@@ -33,7 +33,7 @@ func (h *Hub) run(ctx context.Context, task tasks.Task) {
 	project := cfg.Projects[task.Project]
 	output := &attemptOutput{hub: h, task: task}
 	output.resume = parseSessionRef(task.SessionID)
-	attempt := taskRun{hub: h, task: task, cfg: cfg, project: project, workflow: cfg.Workflows[task.Workflow], output: output,
+	attempt := taskRun{hub: h, task: task, cfg: cfg, project: project, workflow: cfg.TaskWorkflow(task.Project, task.Workflow), output: output,
 		tree: worktree{ws: h.ws, project: project.Root, path: h.files.Workspace(task.ID), artifacts: artifacts}}
 	status, err := attempt.execute(ctx)
 	if status == tasks.Failed && ctx.Err() != nil {

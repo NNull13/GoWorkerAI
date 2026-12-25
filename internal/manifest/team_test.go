@@ -270,6 +270,22 @@ func TestTeamMemberParallelLimit(t *testing.T) {
 	}
 }
 
+func TestUncheckedProjectWarnings(t *testing.T) {
+	c := validConfig()
+	editWorkflow(&c, func(w *Workflow) { w.Projects = append(w.Projects, "docs") })
+	if err := c.Validate(testAdapters); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := c.Catalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"workflow fix checks nothing on project docs, which has no check command"}
+	if got := Warnings(cat); !slices.Equal(got, want) {
+		t.Fatalf("warnings = %q", got)
+	}
+}
+
 func TestMemberSizingWarnings(t *testing.T) {
 	cat, _, err := ParseSnapshot([]byte(teamRoleManifest), testAdapters)
 	if err != nil {

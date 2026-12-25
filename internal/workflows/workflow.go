@@ -214,6 +214,8 @@ type Step struct {
 	Role       string
 	// CrossProvider requires a member on a different adapter from the preceding editor.
 	CrossProvider bool
+	// Omitted leaves the step out of a task. It is only set by Catalog.TaskWorkflow.
+	Omitted bool
 	// Check indicates that the manifest inserted a check step immediately after this agent.
 	Check  bool
 	Prompt string

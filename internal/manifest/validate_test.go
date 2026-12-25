@@ -40,6 +40,9 @@ func TestValidateImplicitCheck(t *testing.T) {
 			w.Steps[0].Profile = "fake"
 		}},
 		{"missing project command", "steps[0].check", CodeRequired, `project "docs" has no check command`, func(w *Workflow) {
+			w.Projects = []string{"docs"}
+		}},
+		{"another project without a command", "", "", "", func(w *Workflow) {
 			w.Projects = append(w.Projects, "docs")
 		}},
 		{"next explicit check", "steps[0].check", CodeConflict, "explicit check", func(w *Workflow) {

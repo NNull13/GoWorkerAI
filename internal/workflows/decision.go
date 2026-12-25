@@ -248,13 +248,16 @@ const (
 	// RouteRuns says that the step is on the way of the task.
 	RouteRuns
 	// RouteSkips says that the task took another path, or one that finishes
-	// before the step.
+	// before the step, or that its project leaves the step out.
 	RouteSkips
 )
 
 // Route returns whether a task that took the given paths runs the step at
 // position i.
 func (w Workflow) Route(i int, taken Taken) Route {
+	if w.Steps[i].Omitted {
+		return RouteSkips
+	}
 	route := RouteRuns
 	for in := w.Steps[i].In; in != (Branch{}); in = w.around(in) {
 		switch taken[in.Decision] {
@@ -291,6 +294,21 @@ func (w Workflow) within(i int, branch Branch) bool {
 		}
 	}
 	return branch == Branch{}
+}
+
+// TaskWorkflow returns a workflow as the tasks of a project run it: a project
+// without a check command leaves out the check steps, so nothing passes a check
+// that did not run.
+func (c Catalog) TaskWorkflow(project, workflow string) Workflow {
+	w := c.Workflows[workflow]
+	if len(c.Projects[project].Check.Argv) > 0 {
+		return w
+	}
+	w.Steps = slices.Clone(w.Steps)
+	for i := range w.Steps {
+		w.Steps[i].Omitted = w.Steps[i].Kind == StepCheck
+	}
+	return w
 }
 
 // Decides reports whether the workflow has a decision.
@@ -402,7 +420,8 @@ func (w Workflow) Covers(covers func(Step) bool) (after []Cover, whole Cover) {
 
 // Continues reports whether next can go on with a task that took the given
 // paths and whose next step is at position done: the steps before it are the
-// same ones in the same places, and the decisions it took are the same.
+// same ones in the same places, with the same ones left out, and the decisions
+// it took are the same.
 func (w Workflow) Continues(next Workflow, taken Taken, done int) bool {
 	done = min(done, len(w.Steps))
 	if len(next.Steps) < done {
@@ -414,7 +433,7 @@ func (w Workflow) Continues(next Workflow, taken Taken, done int) bool {
 			continue
 		}
 		other, at, ok := next.Step(step.ID)
-		if !ok || i < done && at != i || step.In != other.In || !sameDecision(step.Decision, other.Decision) {
+		if !ok || i < done && (at != i || step.Omitted != other.Omitted) || step.In != other.In || !sameDecision(step.Decision, other.Decision) {
 			return false
 		}
 	}

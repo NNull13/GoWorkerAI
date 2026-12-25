@@ -196,7 +196,7 @@ func (s *stepRun) agentCall(profile workflows.Profile) (agents.Step, error) {
 		if instructions != "" {
 			instructions = "\n\n" + instructions
 		}
-		instructions = agentPreamble() + s.grantedTools(profile) + instructions
+		instructions = agentPreamble() + s.grantedTools(profile) + s.reachedProjects() + instructions
 	}
 	call.Prompt = s.prompt(instructions, profile.Access)
 	return call, nil
@@ -215,6 +215,20 @@ func (s *stepRun) grantedTools(profile workflows.Profile) string {
 		return ""
 	}
 	return "\nBesides those, you were given these connections: " + strings.Join(names, ", ") + ". Describe their tools before you use them."
+}
+
+// reachedProjects names the other projects where the step may launch tasks. Its
+// workspace has the files of its own project only.
+func (s *stepRun) reachedProjects() string {
+	grant, ok := s.cfg.SubmitGrant(s.step.Profile)
+	others := slices.DeleteFunc(slices.Clone(grant.Projects), func(id string) bool { return id == s.task.Project })
+	if !ok || len(others) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\nYou work in project %s and see only its files. You can also launch tasks in these projects of the team: %s. "+
+		"Name the one you want as \"project\" next to \"workflow\" in task.submit; without it the task runs in %s. "+
+		"One task works in one project, so split a change that needs several, and tell each task what the others provide or expect. "+
+		"A base_task has to be of the same project.", s.task.Project, strings.Join(others, ", "), s.task.Project)
 }
 
 // mcpServers returns the direct MCP servers that the profile was granted.

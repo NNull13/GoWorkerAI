@@ -55,7 +55,7 @@ var commandUsage = map[string]string{
 	"whoami":          usagePrefix + "whoami",
 	"mcp":             usagePrefix + "[--state-dir DIR] mcp",
 	"eval":            usagePrefix + "eval list [--cases DIR] | run WORKFLOW [--profile P] [--input NAME] [--label NAME] [--cases DIR] [--only CASE,...] [--repeat N] [--timeout DURATION] [--approve] [--out FILE] | report RESULTS... [--out FILE]",
-	"agent":           usagePrefix + "agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--base TASK] [--acceptance TEXT]|task status <id>|note <text|->|mcp|skill|team",
+	"agent":           usagePrefix + "agent help|tools [query]|describe <tool>|call <tool> --json <json|->|task submit --workflow W --inputs <json|-> [--project P] [--base TASK] [--acceptance TEXT]|task status <id>|note <text|->|mcp|skill|team",
 	"version":         usagePrefix + "version",
 	"help":            usagePrefix + "help [--agent]",
 }

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -196,8 +197,9 @@ func readBounded(f *os.File, limit int64, path string) ([]byte, *Error) {
 	return data, nil
 }
 
-// Warnings reports direct servers granted to profiles and dispatch limits
-// that leave team members idle in a validated catalog.
+// Warnings reports direct servers granted to profiles, projects without the
+// check that a workflow has, and dispatch limits that leave team members idle
+// in a validated catalog.
 func Warnings(c workflows.Catalog) []string {
 	var warnings []string
 	for _, id := range sortedKeys(c.Profiles) {
@@ -207,5 +209,20 @@ func Warnings(c workflows.Catalog) []string {
 			}
 		}
 	}
-	return append(warnings, memberSizingWarnings(c)...)
+	return append(append(warnings, uncheckedWarnings(c)...), memberSizingWarnings(c)...)
+}
+
+// uncheckedWarnings names the projects whose tasks leave out the check step
+// that a workflow has.
+func uncheckedWarnings(c workflows.Catalog) []string {
+	var warnings []string
+	for _, name := range sortedKeys(c.Workflows) {
+		for _, id := range sortedKeys(c.Projects) {
+			w := c.Workflows[name]
+			if len(c.Projects[id].Check.Argv) == 0 && w.AllowsProject(id) && slices.ContainsFunc(w.Steps, func(s workflows.Step) bool { return s.Kind == workflows.StepCheck }) {
+				warnings = append(warnings, fmt.Sprintf("workflow %s checks nothing on project %s, which has no check command", name, id))
+			}
+		}
+	}
+	return warnings
 }

@@ -36,6 +36,9 @@ type Tool struct {
 	// Workflows lists the workflows the task.submit hub tool may launch.
 	// Without it task.submit is refused.
 	Workflows []string `json:"workflows,omitempty"`
+	// Projects lists the projects that task.submit may launch into, besides the
+	// one of the task that launches.
+	Projects []string `json:"projects,omitempty"`
 	// MaxChildren limits the tasks one parent may launch with task.submit.
 	// Zero means DefaultMaxChildren.
 	MaxChildren int `json:"max_children,omitempty"`
@@ -54,6 +57,11 @@ func (t Tool) ChildLimit() int {
 		return t.MaxChildren
 	}
 	return DefaultMaxChildren
+}
+
+// Reaches reports whether a task of project own may launch one in project.
+func (t Tool) Reaches(own, project string) bool {
+	return project == own || slices.Contains(t.Projects, project)
 }
 
 // SubmitGrant returns the task.submit definition when profile holds the grant

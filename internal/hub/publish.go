@@ -105,7 +105,7 @@ func (h *Hub) stoppedTasks(ctx context.Context, next workflows.Catalog) ([]strin
 		if err != nil {
 			return nil, err
 		}
-		workflow := pinned.Workflows[task.Workflow]
+		workflow := pinned.TaskWorkflow(task.Project, task.Workflow)
 		taken, err := h.taken(ctx, task.ID, workflow)
 		if err != nil {
 			return nil, err

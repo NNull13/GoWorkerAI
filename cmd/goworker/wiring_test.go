@@ -242,7 +242,7 @@ func TestDaemonBrokerRoutesFollowUpsToOwningAttempt(t *testing.T) {
 	if _, err := app.CallTool(ctx, sessions[0], "task.submit", json.RawMessage(`{"workflow":"demo","inputs":{}}`)); !errors.Is(err, tools.ErrInvalidInput) {
 		t.Fatalf("unlisted broker submit err = %v", err)
 	}
-	second, err := app.AgentSubmitTask(ctx, sessions[1], "child", "", "", json.RawMessage(`{"n":2}`))
+	second, err := app.AgentSubmitTask(ctx, sessions[1], hub.AgentLaunch{Workflow: "child", Inputs: json.RawMessage(`{"n":2}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

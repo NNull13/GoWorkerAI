@@ -688,7 +688,7 @@ func TestParallelWorkersIsolateAttemptsAndDeliverSameRepository(t *testing.T) {
 			t.Fatalf("tool response for %s = %s %v", task.ID, result.Output, err)
 		}
 	}
-	child, err := h.AgentSubmitTask(ctx, sessions[left.ID], "followup", "", "", json.RawMessage(`{}`))
+	child, err := h.AgentSubmitTask(ctx, sessions[left.ID], AgentLaunch{Workflow: "followup", Inputs: json.RawMessage(`{}`)})
 	if err != nil || child.ParentID != left.ID {
 		t.Fatalf("child = %+v, %v", child, err)
 	}

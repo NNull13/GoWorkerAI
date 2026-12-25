@@ -113,7 +113,7 @@ func TestSubmitChecksBaseTask(t *testing.T) {
 func TestAgentBaseTaskStaysInTheMission(t *testing.T) {
 	h, db, parent, other, catalog := submitTestHub(t, `{"name": "task.submit", "kind": "hub", "workflows": ["child"]}`)
 	sess := bindTestSession(t, h, parent, catalog)
-	child, err := h.AgentSubmitTask(t.Context(), sess, "child", "", "", childInputs(1))
+	child, err := h.AgentSubmitTask(t.Context(), sess, AgentLaunch{Workflow: "child", Inputs: childInputs(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestAgentBaseTaskStaysInTheMission(t *testing.T) {
 		{"unknown", "t_0999", "is not part of this mission"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := h.AgentSubmitTask(t.Context(), sess, "child", tt.base, "", childInputs(2)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			if _, err := h.AgentSubmitTask(t.Context(), sess, AgentLaunch{Workflow: "child", BaseTask: tt.base, Inputs: childInputs(2)}); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("AgentSubmitTask error = %v, want %q", err, tt.want)
 			}
 		})

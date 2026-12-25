@@ -121,13 +121,13 @@ func TestDirectMCPWarnings(t *testing.T) {
 // submitManifest builds a manifest where profile lead may launch the
 // workflows listed in tool, a task.submit definition.
 func submitManifest(tool string) []byte {
-	return []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"}},
+	return []byte(`{"apiVersion":"goworker/v1","projects":{"p":{"root":"/tmp/repo"},"web":{"root":"/tmp/web"},"idle":{"root":"/tmp/idle"}},
  "profiles":{"lead":{"adapter":"fake","tools":["task.submit"]},"dev":{"adapter":"fake"}},
  "tools":[` + tool + `],
  "workflows":{
   "plan":{"projects":["p"],"steps":[{"id":"plan","type":"agent","profile":"lead"}]},
   "build":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"},{"id":"ok","type":"approval","of":["work"]}]},
-  "fix":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"},{"id":"ok","type":"approval","of":["work"]}]},
+  "fix":{"projects":["p","web"],"steps":[{"id":"work","type":"agent","profile":"dev"},{"id":"ok","type":"approval","of":["work"]}]},
   "open":{"projects":["p"],"steps":[{"id":"work","type":"agent","profile":"dev"}]},
   "escape":{"projects":["p"],"inputs":{"kind":{"type":"string","max_bytes":20}},"steps":[{"id":"work","type":"agent","profile":"dev"},
    {"id":"route","type":"decision","paths":[{"name":"easy","rules":[{"field":"input.kind","is":"equals","value":"easy"}],"then":"finish"}]},{"id":"ok","type":"approval","of":["work"]}]},
@@ -140,6 +140,13 @@ func TestTaskSubmitToolValidation(t *testing.T) {
 		name, tool, path, code string
 	}{
 		{"valid", `{"name":"task.submit","kind":"hub","workflows":["build","fix"],"max_children":20}`, "", ""},
+		{"other project", `{"name":"task.submit","kind":"hub","workflows":["build","fix"],"projects":["web"]}`, "", ""},
+		{"no projects", `{"name":"task.submit","kind":"hub","workflows":["fix"],"projects":[]}`, "tools[0].projects", CodeInvalidValue},
+		{"duplicate project", `{"name":"task.submit","kind":"hub","workflows":["fix"],"projects":["web","web"]}`, "tools[0].projects[1]", CodeInvalidValue},
+		{"unknown project", `{"name":"task.submit","kind":"hub","workflows":["fix"],"projects":["ghost"]}`, "tools[0].projects[0]", CodeUnknownProject},
+		{"project without a listed workflow", `{"name":"task.submit","kind":"hub","workflows":["fix"],"projects":["idle"]}`, "tools[0].projects[0]", CodeInvalidValue},
+		{"projects without workflows", `{"name":"task.submit","kind":"hub","projects":["web"]}`, "tools[0].workflows", CodeRequired},
+		{"projects on another tool", `{"name":"task.note","kind":"hub","projects":["web"]}`, "tools[0].projects", CodeUnsupported},
 		{"refused without workflows", `{"name":"task.submit","kind":"hub"}`, "", ""},
 		{"empty", `{"name":"task.submit","kind":"hub","workflows":[]}`, "tools[0].workflows", CodeInvalidValue},
 		{"too many", `{"name":"task.submit","kind":"hub","workflows":["build","build","build","build","build","build","build","build","build","build","build","build","build","build","build","build","build"]}`, "tools[0].workflows", CodeInvalidValue},
@@ -223,6 +230,14 @@ func TestTaskSubmitToolDomain(t *testing.T) {
 	}
 	if limit := defaults.Tools[0].ChildLimit(); limit != workflows.DefaultMaxChildren {
 		t.Fatalf("default child limit = %d", limit)
+	}
+
+	wide, err := Parse(submitManifest(`{"name":"task.submit","kind":"hub","workflows":["fix"],"projects":["web"]}`), testAdapters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tool := wide.Tools[0]; !tool.Reaches("p", "web") || !tool.Reaches("p", "p") || tool.Reaches("p", "idle") || tool.InputSchema["properties"].(map[string]any)["project"] == nil {
+		t.Fatalf("tool for several projects = %+v", tool)
 	}
 
 	refused, err := Parse(submitManifest(`{"name":"task.submit","kind":"hub"}`), testAdapters)

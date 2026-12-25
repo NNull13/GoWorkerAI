@@ -64,8 +64,8 @@ func (r *taskRun) reviewed(index int, snapshot string) ([]workflows.StepEvidence
 		_, i, ok := r.workflow.Step(id)
 		return ok && r.workflow.Route(i, r.evidence.taken) == workflows.RouteSkips
 	})
-	if last := lastStep(r.workflow, index, r.evidence); r.workflow.Decides() && last != "" {
-		// The step that ran last depends on the paths taken, so the gate cannot
+	if last := lastStep(r.workflow, index, r.evidence); (r.workflow.Decides() || len(names) < len(step.Of)) && last != "" {
+		// The step that ran last depends on the paths taken and on what the project leaves out, so the gate cannot
 		// always name it, and it can have changed the workspace.
 		names = append(slices.DeleteFunc(names, func(id string) bool { return id == last }), last)
 	}
@@ -170,7 +170,7 @@ func (h *Hub) RequestChanges(ctx context.Context, id, hash, feedback string) (ta
 	if err != nil {
 		return tasks.Approval{}, err
 	}
-	workflow := cfg.Workflows[task.Workflow]
+	workflow := cfg.TaskWorkflow(task.Project, task.Workflow)
 	taken, err := h.taken(ctx, task.ID, workflow)
 	if err != nil {
 		return tasks.Approval{}, err

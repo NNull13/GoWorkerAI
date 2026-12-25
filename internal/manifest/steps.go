@@ -262,9 +262,14 @@ func (c configDTO) validateAgent(errs *Errors, path string, w Workflow, pos int,
 	checkRefs(errs, joinPath(path, "from"), w, s.From, pos, first, order)
 }
 
+// validateCheckProjects wants a check command in some project of the workflow.
+// The tasks of the others leave the check step out, and Warnings names them.
 func (c configDTO) validateCheckProjects(errs *Errors, path string, w Workflow) {
+	if slices.ContainsFunc(w.Projects, func(id string) bool { return len(c.Projects[id].Check.Argv) > 0 }) {
+		return
+	}
 	for _, id := range w.Projects {
-		if p, ok := c.Projects[id]; ok && len(p.Check.Argv) == 0 {
+		if hasKey(c.Projects, id) {
 			errs.add(CodeRequired, path, "project %q has no check command", id)
 		}
 	}

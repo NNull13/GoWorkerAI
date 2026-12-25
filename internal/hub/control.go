@@ -190,8 +190,8 @@ func continues(pinned, next workflows.Catalog, task tasks.Task, taken workflows.
 	if _, ok := workflows.Authority(next, task.Project, task.Workflow); !ok {
 		return fmt.Errorf("workflow %s does not run on project %s", task.Workflow, task.Project)
 	}
-	workflow := next.Workflows[task.Workflow]
-	if !pinned.Workflows[task.Workflow].Continues(workflow, taken, task.Step) {
+	workflow := next.TaskWorkflow(task.Project, task.Workflow)
+	if !pinned.TaskWorkflow(task.Project, task.Workflow).Continues(workflow, taken, task.Step) {
 		return errors.New("the steps it completed changed")
 	}
 	if _, err := workflow.ValidateInputs(task.Inputs); err != nil {
