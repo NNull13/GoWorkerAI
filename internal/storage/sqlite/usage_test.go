@@ -346,6 +346,21 @@ func TestUsageKeepsUnknownDistinctFromZero(t *testing.T) {
 	if later, err := s.UsageSince(ctx, started.Add(time.Second)); err != nil || len(later) != 1 {
 		t.Fatalf("filtered usage = %+v, %v", later, err)
 	}
+
+	// The work of a task appears once it ends, with the events that were asked for.
+	if work, err := s.WorkSince(ctx, time.Time{}, tasks.EventKind(tasks.Queued)); err != nil || len(work) != 0 {
+		t.Fatalf("work of an open task = %+v, %v", work, err)
+	}
+	if err := s.Finish(ctx, task.ID, second.AttemptID, tasks.Failed, "no", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	work, err := s.WorkSince(ctx, time.Time{}, tasks.EventKind(tasks.Queued))
+	if err != nil || len(work) != 1 || work[0].ID != task.ID || work[0].EndedAt.IsZero() || len(work[0].Steps) != 3 || len(work[0].Events) == 0 {
+		t.Fatalf("work = %+v, %v", work, err)
+	}
+	if later, err := s.WorkSince(ctx, work[0].EndedAt.Add(time.Millisecond)); err != nil || len(later) != 0 {
+		t.Fatalf("later work = %+v, %v", later, err)
+	}
 }
 
 func TestStepUsageAtomicWithAdvanceAndFinishAndSplitsByProfile(t *testing.T) {

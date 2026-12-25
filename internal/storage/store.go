@@ -96,6 +96,9 @@ type Reader interface {
 	UsageSince(ctx context.Context, since time.Time) ([]AttemptUsage, error)
 	// TaskSteps returns per-step usage rows for one task in execution order.
 	TaskSteps(ctx context.Context, id string) ([]StepUsage, error)
+	// WorkSince returns the tasks that ended at or after since, oldest first,
+	// each with its events of the given kinds and its usage rows.
+	WorkSince(ctx context.Context, since time.Time, kinds ...tasks.EventKind) ([]TaskWork, error)
 	// Children returns the IDs of the tasks launched by one task, oldest first.
 	Children(ctx context.Context, id string) ([]string, error)
 	// ReportTree returns one task and every task below it, parents before

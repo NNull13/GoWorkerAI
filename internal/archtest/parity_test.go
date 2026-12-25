@@ -41,6 +41,7 @@ var parityRoutes = map[string][]string{
 	"POST /approvals/{id}":               {"Decide"},
 	"GET /usage":                         {"Usage"},
 	"GET /team":                          {"Team"},
+	"GET /team/work":                     {"TeamWork"},
 	"GET /storage":                       {"StorageStats"},
 	"POST /storage/prune":                {"PruneStorage"},
 	"POST /shutdown":                     {"Shutdown"},
@@ -79,6 +80,7 @@ var paritySurfaces = map[string]string{
 var parityGaps = map[string]map[string]string{
 	"cli": {
 		"GET /providers":      "goworker doctor probes the provider CLIs itself, without a daemon.",
+		"GET /team/work":      "The window compares members and models with it; goworker usage shows what they consumed.",
 		"POST /tools/try":     "Not offered yet: goworker config validate checks a definition, and the window connects it.",
 		"POST /decisions/try": "goworker config try reads a decision from a file, without a daemon.",
 	},
@@ -94,6 +96,7 @@ var parityGaps = map[string]map[string]string{
 		"POST /tasks/{id}/path":              humanOnly,
 		"GET /tasks/{id}/recovery":           "Not offered yet: recovering is for a person, but reading what recovery offers is not.",
 		"POST /tasks/{id}/recovery/{action}": humanOnly,
+		"GET /team/work":                     "Not offered yet: how well each member did is for the person who sets up the team.",
 		"GET /storage":                       "Storage is daemon housekeeping for a person.",
 		"POST /storage/prune":                humanOnly,
 		"POST /shutdown":                     humanOnly,

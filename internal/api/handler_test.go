@@ -62,10 +62,12 @@ func TestUsageDaysQuery(t *testing.T) {
 			t.Errorf("usageDays(%q) = %d, %v", tt.query, days, err)
 		}
 	}
-	response := httptest.NewRecorder()
-	NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, operatorRequest(http.MethodGet, "/usage?days=0", nil))
-	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_REQUEST") {
-		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	for _, path := range []string{"/usage?days=0", "/team/work?days=0"} {
+		response := httptest.NewRecorder()
+		NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, operatorRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_REQUEST") {
+			t.Fatalf("%s = %d %s", path, response.Code, response.Body.String())
+		}
 	}
 }
 

@@ -19,6 +19,7 @@ const (
 	defaultQuotaPause = 15 * time.Minute
 
 	defaultUsageDays = 7
+	defaultWorkDays  = 30
 	maxUsageDays     = 90
 )
 

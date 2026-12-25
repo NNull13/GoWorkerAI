@@ -156,6 +156,14 @@ type StepUsage struct {
 	CostMicroUSD *int64
 }
 
+// TaskWork is a task that ended, with what happened in it and what its steps consumed.
+type TaskWork struct {
+	tasks.Task
+	EndedAt time.Time
+	Events  []tasks.Event
+	Steps   []StepUsage
+}
+
 // AttemptUsage is what one attempt consumed per (task, attempt, member, profile, provider).
 // A nil count or cost is unknown, which is not the same as zero.
 type AttemptUsage struct {

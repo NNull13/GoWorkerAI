@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 // nextFinished chooses the first task that ended between two events. A trigger
@@ -63,6 +64,58 @@ func (s *Store) RecentFinished(ctx context.Context, filter storage.FinishedFilte
 	}
 	return s.finishedTasks(ctx, `WHERE t.workflow = ? AND t.project = ? AND t.status IN (SELECT value FROM json_each(?))
 		ORDER BY t.finished_at DESC, t.id DESC LIMIT ?`, filter.Workflow, filter.Project, string(statuses), count)
+}
+
+// endedSince chooses the tasks of WorkSince.
+const endedSince = "(SELECT id FROM tasks WHERE finished_at >= ?)"
+
+// WorkSince returns the tasks that ended at or after since, oldest first, each
+// with its events of the given kinds, which must be milestones, and its usage rows.
+func (s *Store) WorkSince(ctx context.Context, since time.Time, kinds ...tasks.EventKind) ([]storage.TaskWork, error) {
+	from := since.UTC().UnixMilli()
+	ended, err := s.finishedTasks(ctx, "WHERE t.finished_at >= ? ORDER BY t.finished_at, t.id", from)
+	if err != nil {
+		return nil, err
+	}
+	work := make([]storage.TaskWork, len(ended))
+	byID := make(map[string]*storage.TaskWork, len(ended))
+	for i, task := range ended {
+		work[i].Task, work[i].EndedAt = task.Task, task.At
+		byID[task.Task.ID] = &work[i]
+	}
+	names, err := json.Marshal(kinds)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.readDB.QueryContext(ctx, `SELECT task_id, seq, kind, step, data, created_at FROM events
+		WHERE task_id IN `+endedSince+` AND ephemeral = 0 AND kind IN (SELECT value FROM json_each(?))
+		ORDER BY task_id, seq`, from, string(names))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskNum, at int64
+		var data string
+		var event tasks.Event
+		if err := rows.Scan(&taskNum, &event.Seq, &event.Kind, &event.Step, &data, &at); err != nil {
+			return nil, err
+		}
+		event.Data, event.At = json.RawMessage(data), time.UnixMilli(at).UTC()
+		// A task that ended after the first query is not in the list yet.
+		if task := byID[formatID(taskPrefix, taskNum)]; task != nil {
+			task.Events = append(task.Events, event)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	err = eachStepUsage(ctx, s.readDB, func(taskNum int64, u storage.StepUsage) {
+		if task := byID[formatID(taskPrefix, taskNum)]; task != nil {
+			task.Steps = append(task.Steps, u)
+		}
+	}, "WHERE u.task_id IN "+endedSince+" ORDER BY u.task_id, a.attempt_no, u.seq", from)
+	return work, err
 }
 
 func (s *Store) finishedTasks(ctx context.Context, where string, args ...any) ([]storage.FinishedTask, error) {

@@ -512,6 +512,77 @@ type UsageReport struct {
 	Totals   []UsageTotal   `json:"totals"`
 }
 
+// WorkOutcome says whether the work of a member on a task was accepted.
+type WorkOutcome string
+
+const (
+	WorkAccepted    WorkOutcome = "accepted"
+	WorkNotAccepted WorkOutcome = "not_accepted"
+	// WorkNotCounted is a task that ended for a reason that says nothing about
+	// the work: it was cancelled or interrupted, or something else failed.
+	WorkNotCounted WorkOutcome = "not_counted"
+)
+
+// WorkKind is what a member did in a step.
+type WorkKind string
+
+const (
+	WorkMade        WorkKind = "work"
+	WorkReviewed    WorkKind = "review"
+	WorkCoordinated WorkKind = "coordinate"
+)
+
+// WorkRuns counts the runs of an agent with one provider and model. An empty
+// model is the default of the provider.
+type WorkRuns struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	N        int    `json:"n"`
+}
+
+// WorkSentBack counts the rounds that somebody asked for again.
+type WorkSentBack struct {
+	Review int `json:"review"` // by the reviewer
+	Person int `json:"person"` // at an approval
+	Rules  int `json:"rules"`  // by the approval policy
+}
+
+// MemberWork is what one member did in one step of a task that ended.
+type MemberWork struct {
+	TaskID     string       `json:"task_id"`
+	Title      string       `json:"title"`
+	Workflow   string       `json:"workflow"`
+	Status     TaskStatus   `json:"status"`
+	FinishedAt time.Time    `json:"finished_at"`
+	Member     string       `json:"member"`
+	Role       string       `json:"role"`
+	StepID     string       `json:"step_id"`
+	Kind       WorkKind     `json:"kind"`
+	Outcome    WorkOutcome  `json:"outcome"`
+	Runs       []WorkRuns   `json:"runs"`
+	Rounds     int          `json:"rounds"` // times that the member finished the step
+	SentBack   WorkSentBack `json:"sent_back"`
+	// Checked says that a check ran on the work, and CheckFailures how many
+	// failed before the first that passed.
+	Checked       bool `json:"checked"`
+	CheckFailures int  `json:"check_failures"`
+	// ReviewsSentBack counts the reviews of this member that asked for changes.
+	// Of the reviews that approved, PersonDecided counts the ones on which a
+	// person decided, and PersonDisagreed the ones that the person did not approve.
+	ReviewsSentBack int   `json:"reviews_sent_back"`
+	PersonDecided   int   `json:"person_decided"`
+	PersonDisagreed int   `json:"person_disagreed"`
+	DurationMS      int64 `json:"duration_ms"`
+	// CostMicroUSD is null when a run did not report its cost.
+	CostMicroUSD *int64 `json:"cost_micro_usd"`
+}
+
+// TeamWork lists what each member did in the tasks that ended in the last Days days.
+type TeamWork struct {
+	Days int          `json:"days"`
+	Work []MemberWork `json:"work"`
+}
+
 // StorageStats reports artifact disk usage under the daemon's state directory.
 type StorageStats struct {
 	TotalBytes     int64 `json:"total_bytes"`

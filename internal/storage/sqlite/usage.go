@@ -156,33 +156,42 @@ func (s *Store) TaskSteps(ctx context.Context, id string) ([]storage.StepUsage, 
 	return queryTaskSteps(ctx, s.readDB, taskNum)
 }
 
+const stepUsageRows = `SELECT u.task_id, a.attempt_no, u.step, u.step_id, u.member, u.profile, u.provider, u.model,
+	u.started_at, u.duration_ms, u.tokens_in, u.tokens_out, u.cached, u.reasoning, u.cost_micro_usd
+	FROM step_usage u
+	JOIN attempts a ON a.id = u.attempt_id `
+
 func queryTaskSteps(ctx context.Context, q queryer, taskNum int64) ([]storage.StepUsage, error) {
-	rows, err := q.QueryContext(ctx, `SELECT a.attempt_no, u.step, u.step_id, u.member, u.profile, u.provider, u.model,
-		u.started_at, u.duration_ms, u.tokens_in, u.tokens_out, u.cached, u.reasoning, u.cost_micro_usd
-		FROM step_usage u
-		JOIN attempts a ON a.id = u.attempt_id
-		WHERE u.task_id = ?
-		ORDER BY a.attempt_no, u.seq`, taskNum)
+	out := []storage.StepUsage{}
+	err := eachStepUsage(ctx, q, func(_ int64, u storage.StepUsage) { out = append(out, u) },
+		"WHERE u.task_id = ? ORDER BY a.attempt_no, u.seq", taskNum)
 	if err != nil {
 		return nil, err
 	}
+	return out, nil
+}
+
+func eachStepUsage(ctx context.Context, q queryer, add func(int64, storage.StepUsage), where string, args ...any) error {
+	rows, err := q.QueryContext(ctx, stepUsageRows+where, args...)
+	if err != nil {
+		return err
+	}
 	defer rows.Close()
-	out := []storage.StepUsage{}
 	for rows.Next() {
 		var u storage.StepUsage
-		var started, duration int64
+		var taskNum, started, duration int64
 		var in, outTokens, cached, reasoning, cost sql.NullInt64
-		if err := rows.Scan(&u.Attempt, &u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider, &u.Model,
+		if err := rows.Scan(&taskNum, &u.Attempt, &u.Step, &u.StepID, &u.Member, &u.Profile, &u.Provider, &u.Model,
 			&started, &duration, &in, &outTokens, &cached, &reasoning, &cost); err != nil {
-			return nil, err
+			return err
 		}
 		u.StartedAt = time.UnixMilli(started).UTC()
 		u.Duration = time.Duration(duration) * time.Millisecond
 		u.TokensIn, u.TokensOut, u.Cached = nullable(in), nullable(outTokens), nullable(cached)
 		u.Reasoning, u.CostMicroUSD = nullable(reasoning), nullable(cost)
-		out = append(out, u)
+		add(taskNum, u)
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 func nullable(v sql.NullInt64) *int64 {

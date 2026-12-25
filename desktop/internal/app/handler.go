@@ -149,6 +149,7 @@ type backend interface {
 	Recovery(context.Context, string) (client.Recovery, error)
 	Recover(context.Context, string, string) (client.RecoveryResult, error)
 	Usage(context.Context, int) (client.UsageReport, error)
+	TeamWork(context.Context, int) (client.TeamWork, error)
 	Providers(ctx context.Context, refresh bool) (client.ProviderReport, error)
 	Team(context.Context) (teamView, error)
 	Triggers(context.Context) ([]triggerView, error)
@@ -327,20 +328,38 @@ func handleApprovals(mux *http.ServeMux, data backend) {
 	})
 }
 
+// queryDays reads the optional days parameter. Zero means the daemon default.
+func queryDays(r *http.Request) (int, error) {
+	raw := r.URL.Query().Get("days")
+	if raw == "" {
+		return 0, nil
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 0 || days > 90 {
+		return 0, &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "days must be between 0 and 90"}
+	}
+	return days, nil
+}
+
 // handleReports registers the routes about usage, providers and the team.
 func handleReports(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("GET /usage", func(w http.ResponseWriter, r *http.Request) {
-		days := 0
-		if raw := r.URL.Query().Get("days"); raw != "" {
-			parsed, err := strconv.Atoi(raw)
-			if err != nil || parsed < 0 || parsed > 90 {
-				writeResult(w, nil, &apiError{status: http.StatusBadRequest, Code: "INVALID_REQUEST", Message: "days must be between 0 and 90"})
-				return
-			}
-			days = parsed
+		days, err := queryDays(r)
+		if err != nil {
+			writeResult(w, nil, err)
+			return
 		}
 		report, err := data.Usage(r.Context(), days)
 		writeResult(w, report, err)
+	})
+	mux.HandleFunc("GET /team/work", func(w http.ResponseWriter, r *http.Request) {
+		days, err := queryDays(r)
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		work, err := data.TeamWork(r.Context(), days)
+		writeResult(w, work, err)
 	})
 	mux.HandleFunc("GET /providers", func(w http.ResponseWriter, r *http.Request) {
 		report, err := data.Providers(r.Context(), r.URL.Query().Get("refresh") == "1")

@@ -68,6 +68,9 @@ func TestUsageRequestsAndDecodesUnknownAsNull(t *testing.T) {
 	if _, err := c.Usage(t.Context(), 0); err != nil || got != "/usage" {
 		t.Fatalf("default request = %s, %v", got, err)
 	}
+	if work, err := c.TeamWork(t.Context(), 3); err != nil || got != "/team/work?days=3" || work.Days != 3 {
+		t.Fatalf("team work = %+v, %v, request %s", work, err, got)
+	}
 }
 
 func TestRecoveryRequests(t *testing.T) {

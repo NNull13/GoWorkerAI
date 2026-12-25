@@ -153,6 +153,11 @@ func (b *ClientBackend) Usage(ctx context.Context, days int) (client.UsageReport
 	return report, b.mapError(err)
 }
 
+func (b *ClientBackend) TeamWork(ctx context.Context, days int) (client.TeamWork, error) {
+	work, err := b.api.TeamWork(ctx, days)
+	return work, b.mapError(err)
+}
+
 // Providers returns the cached provider checks and active quota pauses; it never forces a probe.
 func (b *ClientBackend) Providers(ctx context.Context, refresh bool) (client.ProviderReport, error) {
 	report, err := b.api.Providers(ctx, refresh)

@@ -266,11 +266,20 @@ func (c *Client) ResumeAutonomy(ctx context.Context) (AutonomyResult, error) {
 // Usage reports what attempts consumed over the last days days. Zero uses the
 // daemon default of 7; the daemon allows at most 90.
 func (c *Client) Usage(ctx context.Context, days int) (UsageReport, error) {
-	path := "/usage"
-	if days != 0 {
-		path += "?" + url.Values{"days": {strconv.Itoa(days)}}.Encode()
+	return call[UsageReport](ctx, c, http.MethodGet, "/usage"+daysQuery(days), nil, 0)
+}
+
+// TeamWork reports what each member did in the tasks that ended in the last
+// days days. Zero uses the daemon default of 30; the daemon allows at most 90.
+func (c *Client) TeamWork(ctx context.Context, days int) (TeamWork, error) {
+	return call[TeamWork](ctx, c, http.MethodGet, "/team/work"+daysQuery(days), nil, 0)
+}
+
+func daysQuery(days int) string {
+	if days == 0 {
+		return ""
 	}
-	return call[UsageReport](ctx, c, http.MethodGet, path, nil, 0)
+	return "?" + url.Values{"days": {strconv.Itoa(days)}}.Encode()
 }
 
 // StorageStats reports artifact disk usage under the daemon's state directory.

@@ -121,6 +121,7 @@ func (s *server) operatorRoutes() []operatorRoute {
 		{"POST /approvals/{id}", operate, s.handleDecide}, // only request_changes; approve and reject are for a person
 		{"GET /usage", operate, s.handleUsage},
 		{"GET /team", operate, s.handleTeam},
+		{"GET /team/work", operate, s.handleTeamWork},
 		{"GET /storage", operate, s.handleStorageStats},
 		{"POST /storage/prune", person, s.handleStoragePrune},
 		{"POST /shutdown", person, s.handleShutdown},
@@ -331,6 +332,16 @@ func (s *server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := s.hub.Usage(r.Context(), days)
 	respond(w, wireUsage(report), err)
+}
+
+func (s *server) handleTeamWork(w http.ResponseWriter, r *http.Request) {
+	days, err := usageDays(r.URL.Query())
+	if err != nil {
+		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
+		return
+	}
+	work, err := s.hub.TeamWork(r.Context(), days)
+	respond(w, work, err)
 }
 
 // usageDays reads the optional days parameter. Zero means the hub default.

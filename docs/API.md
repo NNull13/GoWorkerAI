@@ -207,6 +207,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /approvals/{id}` | Decide with `{decision, hash, reason?, feedback?}`. `decision` is `approve`, `reject`, or `request_changes`. A body without it fails with `INVALID_REQUEST`. Send the full subject hash for every decision, a `reason` when rejecting, and `feedback` when requesting changes. `feedback` is only valid with `request_changes`. Answers `{"accepted":true}`. The body limit is 32 KiB, so feedback with many characters that JSON escapes can be refused before the 8 KiB feedback limit applies. A scoped token can only request changes. | `operate` |
 | `GET /usage` | Per-attempt usage and per-day totals. See [Usage](#usage). | `operate` |
 | `GET /team` | `{members}`, the team roster sorted by name. See [Provider connections](#provider-connections). Each member has `name`, `role`, `description`, `profile`, `adapter`, `model`, `models`, `model_strategy`, `alternates`, `adapter_strategy`, `model_state`, `access`, `network`, `tools`, `mcp` (server names, never env or args), `skills`, `usage_7d`, and its load. `usage_7d` holds the usage of the last 7 days, and a value is `null` when unknown. The load is `max_parallel`, `running` (task IDs holding a place on the member), and `queued` (task IDs waiting, in service order). A task that may run on any member of its role is queued under each of them. | `operate` |
+| `GET /team/work` | What each member did in the tasks that ended lately. See [Work of the team](#work-of-the-team). | `operate` |
 | `GET /providers` | Provider installation, connection, and quota state; `?refresh=1` rechecks connections. See [Provider connections](#provider-connections). | `operate` |
 | `GET /storage` | Artifact disk usage totals (eligible vs. protected). See [Storage retention](#storage-retention). | `operate` |
 | `POST /storage/prune` | Prune eligible artifact files by age and/or byte budget. Body limit 4 KiB. See [Storage retention](#storage-retention). | Required |
@@ -457,6 +458,22 @@ A later round of a step replaces its diff, so the daemon checks the stored conte
 ```
 
 `attempt` is the 1-based position among the task's attempts. Usage rows are aggregated per `(task, attempt, member, profile, provider)`, so an attempt that used two members or profiles yields two rows. `member` is omitted for a step that named a profile directly. A `null` count or cost means the adapter did not report it, which is different from `0`. Totals group rows by UTC start day, profile, and provider and sum only the values that were reported. `unknown_attempts` counts rows with no token usage and `unknown_cost_attempts` counts rows with no cost, so a total of `0` with a nonzero unknown count means no data, not free. Within a single profile and provider, an attempt that ran several agent steps reports the sum of the steps that reported usage. Costs are millionths of a US dollar.
+
+### Work of the team
+
+`GET /team/work?days=N` lists what each member did in the tasks that ended in the last `N` days, oldest first. `days` is optional, defaults to 30, and is capped at 90, with the same errors as `GET /usage`.
+
+```json
+{"days":30,"work":[{"task_id":"t_0009","title":"Add a workflow","workflow":"implement","status":"succeeded","finished_at":"2026-12-25T01:46:00Z",
+ "member":"implementer","role":"Implementer","step_id":"implement","kind":"work","outcome":"accepted",
+ "runs":[{"provider":"claude","model":"sonnet","n":2}],"rounds":2,"sent_back":{"review":1,"person":0,"rules":0},
+ "checked":true,"check_failures":0,"reviews_sent_back":0,"person_decided":0,"person_disagreed":0,
+ "duration_ms":12100,"cost_micro_usd":61000}]}
+```
+
+There is one row per task, member, and step; steps that name a profile directly have no member and no row. `kind` is `work`, `review` for a step that can send work back or that judges an approval, or `coordinate`. `outcome` is `accepted` when the task succeeded, and `not_accepted` when it was rejected or when it failed for the work of that step: its check failed, it changed nothing, or it never finished. Any other end, such as a cancelled task or a failed login, is `not_counted`.
+
+`rounds` counts the times that the member finished the step; repairs after a failed check belong to their round. `sent_back` says who asked for another round: the reviewer, a person at an approval, or the approval policy. `check_failures` counts the checks that failed before the first that passed. For a reviewer, `reviews_sent_back` counts its reviews that asked for changes, `person_decided` the approvals that a person decided after it approved, and `person_disagreed` how many of those were not approved. `duration_ms` sums the runs and leaves out the waits. `cost_micro_usd` is `null` when any run did not report its cost. More than one entry in `runs` means that the task used several models. A task whose pinned configuration can no longer be read is left out.
 
 ### Storage retention
 
