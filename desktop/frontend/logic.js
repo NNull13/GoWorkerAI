@@ -1395,7 +1395,7 @@
     const reader = (key, fields) => ({ id: id(key), type: "agent", profile: catalogReader(catalog), prompt: say(`${key}_prompt`), ...(fields && { output: { fields } }) });
     const summary = { name: id("flowtpl.summary"), type: "string", required: true, max_bytes: 4000 };
     // An amount or a kind that the agent is not sure of stays empty, and then the task asks the person.
-    const byAmount = (limit, paths) => {
+    const byAmount = (limit) => {
       const read = reader(`flowtpl.${kind}.read`, [{ name: id("flowtpl.amount"), type: "decimal" }, summary]);
       return [read, {
         id: id("flowtpl.large"),
@@ -1406,7 +1406,6 @@
           rules: [{ field: `${read.id}.${id("flowtpl.amount")}`, is: "greater_than", value: limit }],
           steps: [reader(`flowtpl.${kind}.check`)],
         }],
-        ...paths,
       }];
     };
     const byKind = () => {
@@ -1427,7 +1426,6 @@
     const steps = {
       invoice: () => byAmount("1000"),
       mail: byKind,
-      contract: () => byAmount("10000", { else: { steps: [reader("flowtpl.contract.short")] } }),
     }[kind]();
     return {
       name: uniqueWorkflowName(id(`flowtpl.${kind}.name`), catalog),
@@ -1493,29 +1491,10 @@
             { id: "review", type: "approval", of: ["write", "test"] },
           ],
         };
-      case "review":
-      case "review-only":
-        return {
-          name: uniqueWorkflowName("review-only", catalog),
-          projects,
-          inputs: {
-            focus: { type: "string", required: true, max_bytes: 4000 },
-          },
-          steps: [
-            {
-              id: "review-code",
-              type: "agent",
-              profile: readOnlyProfile,
-              prompt: "Review the named focus area and report findings. Do not edit files.",
-            },
-            { id: "review", type: "approval", of: ["review-code"] },
-          ],
-        };
       case "review-pr":
         return { name: uniqueWorkflowName("review-pr", catalog), ...pullRequestWorkflow(projects, { profile: readOnlyProfile }) };
       case "invoice":
       case "mail":
-      case "contract":
         return documentTemplate(rawKind, catalog, say);
       case "blank":
         return {
@@ -3814,33 +3793,23 @@
   // named leaves room for a name under the steps: "all" of them, or those of the "trunk" only.
   // text(path) gives the name of a path. states maps the ID of a step to its state in a task, and
   // taken a decision to its path; without them the map only shows the workflow.
-  // card draws each step as a card of that size, for the editor. Then slots are the places of the
-  // lines where a step fits, and loops the lines that go back: loopsOf(step) lists where a step
-  // sends the work back to, each with the id of an earlier step.
-  function flowLayout(steps, { named = "", text = (path) => path.name, states = null, taken = {}, card = null, loopsOf = () => [] } = {}) {
-    const HALF = card ? card.w / 2 : 14, R = card ? card.h / 2 : 14;
-    const FAN = card ? 48 : named ? 24 : 18, CAP = card ? 44 : 12, space = card ? 28 : 10, LOOP = 38;
-    const wide = (deep) => !card && (named === "all" || (named && !deep));
+  function flowLayout(steps, { named = "", text = (path) => path.name, states = null, taken = {} } = {}) {
+    const HALF = 14, R = 14, FAN = named ? 24 : 18, CAP = 12, space = 10;
+    const wide = (deep) => (named === "all" || (named && !deep));
     const col = (deep) => wide(deep) ? 104 : HALF * 2;
     const under = (deep) => wide(deep) ? 36 : 0;
-    const gapOf = (deep) => card ? 64 : wide(deep) ? 12 : 16;
-    const out = { nodes: [], labels: [], edges: [], caps: [], slots: [], loops: [] };
-    // A loop inside one list of steps has its line right below them.
-    const near = (seq) => !card ? [] : seq.flatMap((item, i) => loopsOf(item.step)
-      .filter(({ id }) => seq.slice(0, i).some((other) => other.id === id)).map((loop) => ({ ...loop, from: item.id })));
-    const pill = (path) => Math.min(Math.max(Math.round(text(path.path).length * 7.4) + 24, 48), 156);
-    const sizeSeq = (seq, deep) => {
-      const all = seq.reduce((sum, item, i) => {
-        const own = size(item, deep);
-        return { w: sum.w + own.w + (i ? gapOf(deep) : 0), up: Math.max(sum.up, own.up), down: Math.max(sum.down, own.down) };
-      }, { w: 0, up: R, down: R });
-      return { ...all, steps: all.down, down: all.down + near(seq).length * LOOP };
-    };
+    const gapOf = (deep) => wide(deep) ? 12 : 16;
+    const out = { nodes: [], labels: [], edges: [], caps: [] };
+    const pill = (path) => pillWidth(text(path.path));
+    const sizeSeq = (seq, deep) => seq.reduce((sum, item, i) => {
+      const own = size(item, deep);
+      return { w: sum.w + own.w + (i ? gapOf(deep) : 0), up: Math.max(sum.up, own.up), down: Math.max(sum.down, own.down) };
+    }, { w: 0, up: R, down: R });
     const size = (item, deep) => {
       if (!item.paths) return { w: col(deep), up: R, down: R + under(deep) };
       const lanes = item.paths.map((path) => {
         const inner = sizeSeq(path.steps, true);
-        return { ...inner, w: FAN + pill(path) + (path.steps.length ? gapOf(true) + inner.w : 0) + (card ? CAP : 0) + FAN };
+        return { ...inner, w: FAN + pill(path) + (path.steps.length ? gapOf(true) + inner.w : 0) + FAN };
       });
       const tall = lanes.reduce((sum, lane) => sum + lane.up + lane.down, 0) + space * (lanes.length - 1);
       return { w: col(deep) + Math.max(...lanes.map((lane) => lane.w)), up: Math.max(tall / 2, R), down: Math.max(tall / 2, R + under(deep)), lanes, tall };
@@ -3853,15 +3822,13 @@
     const stateOf = (item) => (states ? states[item.id] ?? "pending" : "");
     const into = { done: "done", current: "active", waiting: "done", failed: "failed", pending: "pending", skipped: "skipped", "": "" };
     // draw returns where the line goes on, or null when no path goes on.
-    const draw = (seq, x, y, from, off, deep, key) => {
+    const draw = (seq, x, y, from, off, deep) => {
       let at = from;
-      for (const [n, loop] of near(seq).entries()) out.loops.push({ ...loop, y: y + sizeSeq(seq, deep).steps + LOOP * (n + 0.6) });
       for (const [i, item] of seq.entries()) {
         const own = size(item, deep);
         const cx = x + col(deep) / 2;
         const state = off ? "skipped" : stateOf(item);
         if (at !== null) out.edges.push({ d: line(at, y, cx - HALF, y), state: into[state] });
-        if (at !== null) out.slots.push({ list: key, index: i, x: (at + cx - HALF) / 2, y });
         out.nodes.push({ id: item.id, key: item.key, type: item.type, check: item.check, step: item.step, x: cx, y, state, deep });
         at = cx + HALF;
         if (item.paths) {
@@ -3879,8 +3846,7 @@
             const start = x + col(deep) + FAN;
             out.edges.push({ d: line(at, y, start, ly), state: mark });
             out.labels.push({ key: path.key, path: path.path, decision: item.id, x: start, y: ly, w, state: mark, last: path.name === elsePath });
-            const end = path.steps.length ? draw(path.steps, start + w + gapOf(true), ly, start + w, other, true, path.key) : start + w;
-            if (end !== null) out.slots.push({ list: path.key, index: path.steps.length, x: end + CAP / 2, y: ly });
+            const end = path.steps.length ? draw(path.steps, start + w + gapOf(true), ly, start + w, other, true) : start + w;
             if (path.finish) {
               out.edges.push({ d: line(end, ly, end + CAP, ly), state: mark });
               out.caps.push({ x: end + CAP, y: ly, state: mark, kind: "end" });
@@ -3898,38 +3864,130 @@
       return at;
     };
     const tree = flowTree(steps);
-    if (!tree.length && !card) return { ...out, width: 0, height: 0 };
+    if (!tree.length) return { ...out, width: 0, height: 0 };
     const all = sizeSeq(tree, false);
     const pad = 4, y = all.up + pad;
-    // On cards, the start of the workflow is one more card.
-    const end = card ? draw(tree, pad + HALF * 2 + gapOf(false), y, pad + HALF * 2, false, false, "") : draw(tree, CAP + pad, y, pad + 3, false, false, "");
-    if (card) out.nodes.unshift({ id: "", key: "start", type: "start", step: null, x: pad + HALF, y, state: "", deep: false });
-    else out.caps.unshift({ x: pad + 3, y, state: states ? "done" : "", kind: "start" });
-    if (end !== null) out.slots.push({ list: "", index: tree.length, x: end + CAP / 2, y });
+    const end = draw(tree, CAP + pad, y, pad + 3, false, false);
+    out.caps.unshift({ x: pad + 3, y, state: states ? "done" : "", kind: "start" });
     if (end !== null) {
       const state = !states ? "" : Object.values(states).every((one) => ["done", "skipped"].includes(one)) ? "done" : "pending";
       out.edges.push({ d: line(end, y, end + CAP, y), state });
       out.caps.push({ x: end + CAP, y, state, kind: "end" });
     }
     const right = Math.max(...out.nodes.map((n) => n.x + HALF), ...out.caps.map((cap) => cap.x + 5), ...out.labels.map((l) => l.x + l.w));
-    let bottom = all.up + all.down + pad;
-    if (card) {
-      // A loop that leaves its list goes below everything.
-      for (const node of out.nodes) {
-        for (const loop of node.step ? loopsOf(node.step) : []) {
-          if (out.loops.some((known) => known.from === node.id && known.id === loop.id) || !out.nodes.some(({ id }) => id === loop.id)) continue;
-          bottom += LOOP;
-          out.loops.push({ ...loop, from: node.id, y: bottom - LOOP * 0.4 });
-        }
-      }
-      out.loops = out.loops.map((loop, n) => {
-        const from = out.nodes.find(({ id }) => id === loop.from), to = out.nodes.find(({ id }) => id === loop.id);
-        const [a, b] = [from.x - 24 - (n % 3) * 16, to.x + 24 + (n % 3) * 16], bend = 12;
-        return { ...loop, key: from.key, x: (a + b) / 2,
-          d: `M${a} ${from.y + R}V${loop.y - bend}Q${a} ${loop.y} ${a - bend} ${loop.y}H${b + bend}Q${b} ${loop.y} ${b} ${loop.y - bend}V${to.y + R + 7}` };
+    return { ...out, width: Math.ceil(right + pad), height: Math.ceil(all.up + all.down + pad * 2) };
+  }
+
+  // pillWidth is the room of the name of a path.
+  function pillWidth(text) {
+    return Math.min(Math.max(Math.round(text.length * 7.4) + 24, 48), 156);
+  }
+
+  // graphLayout places the graph of the editor, from top to bottom and in pixels: each step is a card of
+  // that size, and the paths of a decision go side by side. slots are the places of the lines where a step
+  // fits. loops are the lines that go back, beside the steps: loopsOf(step) lists where a step sends the
+  // work back to, each with the id of an earlier step.
+  function graphLayout(steps, { card, text = (path) => path.name, loopsOf = () => [] }) {
+    const HALF = card.w / 2, R = card.h / 2, GAP = 46, FAN = 40, PILL = 24, TAIL = 34, space = 28, pad = 6, bend = 10;
+    const out = { nodes: [], labels: [], edges: [], caps: [], slots: [], loops: [] };
+    const loopWidth = (loop) => Math.round(loop.text.length * 6.4) + 34;
+    // near lists the loops inside one list of steps, the shortest first: that is the order from the steps out.
+    const near = (seq) => seq.flatMap((item, i) => loopsOf(item.step).flatMap((loop) => {
+      const to = seq.findIndex(({ id }) => id === loop.id);
+      return to >= 0 && to < i ? [{ ...loop, from: item.id, span: i - to }] : [];
+    })).sort((a, b) => a.span - b.span);
+    // A size is what something needs at the left and at the right of its line, and its height.
+    const sizeSeq = (seq) => {
+      const all = seq.reduce((sum, item, i) => {
+        const own = size(item);
+        return { left: Math.max(sum.left, own.left), right: Math.max(sum.right, own.right), h: sum.h + own.h + (i ? GAP : 0) };
+      }, { left: 0, right: 0, h: 0 });
+      return { ...all, steps: all.right, right: all.right + near(seq).reduce((sum, loop) => sum + loopWidth(loop), 0) };
+    };
+    const size = (item) => {
+      if (!item.paths) return { left: HALF, right: HALF, h: card.h };
+      const lanes = item.paths.map((path) => {
+        const inner = sizeSeq(path.steps), w = pillWidth(text(path.path));
+        return { w, left: Math.max(inner.left, w / 2), right: Math.max(inner.right, w / 2), h: PILL + (path.steps.length ? GAP + inner.h : 0) + TAIL };
       });
+      const wide = lanes.reduce((sum, lane) => sum + lane.left + lane.right, 0) + space * (lanes.length - 1);
+      return { left: Math.max(wide / 2, HALF), right: Math.max(wide / 2, HALF), h: card.h + FAN + Math.max(...lanes.map(({ h }) => h)) + FAN, lanes, wide };
+    };
+    const line = (x1, y1, x2, y2) => x1 === x2 ? `M${x1} ${y1}V${y2}` : `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}`;
+    // draw puts a list under y. It returns where the line goes on, or null when no path goes on.
+    const draw = (seq, x, y, from, key) => {
+      let at = from, beside = x + sizeSeq(seq).steps;
+      for (const loop of near(seq)) {
+        out.loops.push({ ...loop, x: beside + loopWidth(loop) / 2, side: 1 });
+        beside += loopWidth(loop);
+      }
+      for (const [i, item] of seq.entries()) {
+        const own = size(item);
+        if (at !== null) {
+          out.edges.push({ d: line(x, at, x, y) });
+          out.slots.push({ list: key, index: i, x, y: (at + y) / 2 });
+        }
+        out.nodes.push({ id: item.id, key: item.key, type: item.type, step: item.step, x, y: y + R });
+        at = y + card.h;
+        if (item.paths) {
+          const top = at + FAN, bottom = y + own.h;
+          let left = x - own.wide / 2, goes = false;
+          for (const [n, path] of item.paths.entries()) {
+            const lane = own.lanes[n], lx = left + lane.left;
+            left += lane.left + lane.right + space;
+            out.edges.push({ d: line(x, at, lx, top) });
+            out.labels.push({ key: path.key, path: path.path, x: lx - lane.w / 2, y: top + PILL / 2, w: lane.w, last: path.name === elsePath });
+            const end = path.steps.length ? draw(path.steps, lx, top + PILL + GAP, top + PILL, path.key) : top + PILL;
+            if (end === null) continue;
+            out.slots.push({ list: path.key, index: path.steps.length, x: lx, y: end + TAIL / 2 });
+            if (path.finish) {
+              out.edges.push({ d: line(lx, end, lx, end + TAIL) });
+              out.caps.push({ x: lx, y: end + TAIL });
+            } else {
+              goes = true;
+              out.edges.push({ d: line(lx, end, lx, bottom - FAN) + line(lx, bottom - FAN, x, bottom).replace(/^M\S+ [\d.-]+/, "") });
+            }
+          }
+          at = goes ? bottom : null;
+        }
+        y += own.h + GAP;
+      }
+      return at;
+    };
+    const tree = flowTree(steps);
+    const all = sizeSeq(tree), x = Math.max(all.left, HALF), first = card.h + GAP;
+    out.nodes.push({ id: "", key: "start", type: "start", step: null, x, y: R });
+    const end = draw(tree, x, first, card.h, "");
+    if (end !== null) {
+      out.slots.push({ list: "", index: tree.length, x, y: end + TAIL / 2 });
+      out.edges.push({ d: line(x, end, x, end + TAIL) });
+      out.caps.push({ x, y: end + TAIL });
     }
-    return { ...out, width: Math.ceil(right + pad), height: Math.ceil(bottom + pad) };
+    // A loop that leaves its list goes outside everything, on the side where it crosses less.
+    const boxes = [...out.nodes.map((node) => ({ x: node.x, y: node.y })), ...out.labels.map((label) => ({ x: label.x + label.w / 2, y: label.y }))];
+    let west = 0, east = Math.max(x + HALF, x + all.right);
+    for (const node of out.nodes.slice()) {
+      for (const loop of node.step ? loopsOf(node.step) : []) {
+        const to = out.nodes.find(({ id }) => id === loop.id);
+        if (!to || out.loops.some((known) => known.from === node.id && known.id === loop.id)) continue;
+        const crossed = (side) => [node, to].reduce((sum, end) => sum + boxes.filter((box) => Math.abs(box.y - end.y) < R && (box.x - end.x) * side > 0).length, 0);
+        const side = crossed(-1) < crossed(1) ? -1 : 1, w = loopWidth(loop);
+        out.loops.push({ ...loop, from: node.id, side, x: side > 0 ? east + w / 2 : west - w / 2 });
+        if (side > 0) east += w; else west -= w;
+      }
+    }
+    const into = new Map();
+    out.loops = out.loops.map((loop) => {
+      const from = out.nodes.find(({ id }) => id === loop.from), to = out.nodes.find(({ id }) => id === loop.id);
+      // The loops that reach one step from the same side go in one under the other.
+      const known = `${to.key} ${loop.side}`, n = into.get(known) ?? 0;
+      into.set(known, n + 1);
+      const y1 = from.y + 12, y2 = to.y - 14 + (n % 4) * 9, edge = HALF * loop.side, turn = bend * loop.side;
+      return { ...loop, key: from.key, y: (y1 + y2) / 2,
+        d: `M${from.x + edge} ${y1}H${loop.x - turn}Q${loop.x} ${y1} ${loop.x} ${y1 - bend}V${y2 + bend}Q${loop.x} ${y2} ${loop.x - turn} ${y2}H${to.x + edge + 7 * loop.side}` };
+    });
+    const height = Math.max(...out.nodes.map((node) => node.y + R), ...out.caps.map((cap) => cap.y + 6));
+    return { ...out, left: pad - west, top: pad, width: Math.ceil(east - west + pad * 2), height: Math.ceil(height + pad * 2) };
   }
 
   // firstSteps are the three things that show a new person the whole turn, and whether they are done.
@@ -4071,6 +4129,7 @@
     splitAnswer,
     flowTree,
     flowLayout,
+    graphLayout,
     groupAlerts,
     pendingApprovals,
     alertActions,

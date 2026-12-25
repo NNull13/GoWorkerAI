@@ -140,24 +140,25 @@ function renderEditorTriggers() {
 
 // ---- In the graph --------------------------------------------------------------------
 
-const triggerCard = { w: 200, h: 44, gap: 12, line: 64 };
+const triggerCard = { w: 200, h: 44, gap: 16, line: 40, more: 130 };
 
-// graphTriggers draws a card for each trigger and one to add more, in a column at the left of the
-// start. The graph makes room for them: left and top are what it needs.
-function graphTriggers(start, height) {
+// graphTriggers draws a card for each trigger and one to add more, in a row above the start. The graph
+// makes room for them: left and top are what it needs before the start, and right is where they end.
+function graphTriggers(start) {
   const { triggers } = workflowEditorState;
-  const { w, h, gap, line } = triggerCard;
-  const tall = (triggers.length + 1) * (h + gap) - gap;
-  const x = start.x - graphCard.w / 2 - line - w;
-  const first = start.y - tall / 2;
+  const { w, h, gap, line, more: small } = triggerCard;
+  const wide = triggers.length * (w + gap) + small;
+  const top = start.y - graphCard.h / 2 - line - h;
   const nodes = [], lines = [];
-  const add = (node, index) => {
-    const y = first + index * (h + gap);
+  let x = start.x - wide / 2;
+  const add = (node, real) => {
+    const own = real ? w : small;
     node.style.height = `${h}px`;
-    nodes.push(place(node, x, y, w));
-    lines.push([y + h / 2, index < triggers.length]);
+    nodes.push(place(node, x, top, own));
+    lines.push([x + own / 2, real]);
+    x += own + gap;
   };
-  for (const [index, draft] of triggers.entries()) {
+  for (const draft of triggers) {
     const text = draftTriggerText(draft);
     const card = flowButton("graph-node graph-trigger", "", () => {
       if (draft.trigger.source === "fire") openStep("start");
@@ -174,14 +175,14 @@ function graphTriggers(start, height) {
       event.preventDefault();
       removeDraftTrigger(draft.uid);
     };
-    add(card, index);
+    add(card, true);
   }
   const more = flowButton("graph-node graph-trigger is-new", t("triggers.add"), () => openDraftTrigger(null, more));
   more.dataset.trigger = "new";
-  add(more, triggers.length);
-  const edge = start.x - graphCard.w / 2;
-  const paths = lines.map(([y, real]) => svgNode("path", {
-    d: `M${x + w} ${y}C${x + w + line / 2} ${y} ${edge - line / 2} ${start.y} ${edge} ${start.y}`, class: `flow-edge${real ? "" : " is-open"}`,
+  add(more, false);
+  const from = top + h, to = start.y - graphCard.h / 2;
+  const paths = lines.map(([at, real]) => svgNode("path", {
+    d: `M${at} ${from}C${at} ${(from + to) / 2} ${start.x} ${(from + to) / 2} ${start.x} ${to}`, class: `flow-edge${real ? "" : " is-open"}`,
   }));
-  return { nodes, paths, left: 4 - x, top: Math.max(0, 4 - first), bottom: Math.max(0, first + tall + 4 - height) };
+  return { nodes, paths, left: 6 + wide / 2 - start.x, top: 6 - top, right: start.x + wide / 2 + 6 };
 }

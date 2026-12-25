@@ -310,8 +310,6 @@ func TestDocumentTemplatesPublishAndDecide(t *testing.T) {
 	}{
 		{"invoice", "en", "check-invoice", "is-it-large", map[string]string{"1000.01": "large-invoice", "1000": "else", "": ""}},
 		{"invoice", "es", "controlar-factura", "es-grande", map[string]string{"6000": "factura-grande", "12.50": "else", "": ""}},
-		{"contract", "en", "review-contract", "is-it-large", map[string]string{"10001": "large-contract", "10000": "else", "": ""}},
-		{"contract", "es", "revisar-contrato", "es-grande", map[string]string{"10001": "contrato-grande", "9999.99": "else", "": ""}},
 		{"mail", "en", "answer-mail", "kind-of-mail", map[string]string{"Automatic reply": "automatic-reply", "Complaint": "complaint", "Question": "question", "": ""}},
 		{"mail", "es", "responder-mail", "tipo-de-mail", map[string]string{"Respuesta automática": "respuesta-automatica", "Reclamo": "reclamo", "Consulta": "consulta", "": ""}},
 	}

@@ -4,6 +4,9 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The graph of a workflow now goes from top to bottom, so its steps are in sight without moving to the side. The paths of a decision go side by side, and the lines that go back to an earlier step are beside the steps. The ↺ of a step is always in sight: click it to choose the step to go back to, or drag it there.
+- **+ New workflow** offers six templates instead of eight. **Code review only** and **Review contracts** are gone; the workflows that you made from them stay as they are.
+- The search is in the middle of the top bar, and the state of the connection is beside the name of the program.
 - You can **approve tasks before they start**. Turn it on at the top of **Tasks**, or with `goworker start-approval on`. From then on, the tasks that agents and triggers create wait in one list, where you approve them one by one or all at once, or reject one and say why, so the coordinator can propose a better one. The tasks that you create start right away.
 - One team can work on **several projects**. Choose more than one folder in the first run, or add and remove projects later in **Settings**. A goal can be split between them: the coordinator launches each task in the project where it belongs. In a manifest it is `projects` in the tool `task.submit`. See [Configuration](docs/CONFIGURATION.md#one-team-for-several-projects).
 - A workflow with a check can run on a project without a check command. That project leaves the check out, a person decides on its tasks, and `goworker config validate` warns about it. Before, the manifest was refused.

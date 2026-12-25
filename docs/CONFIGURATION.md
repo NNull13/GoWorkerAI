@@ -722,7 +722,7 @@ steps:
 
 **Trying it.** `goworker config try FILE WORKFLOW DECISION --values '{"classify.kind": "invoice", "classify.amount": 1850}'` prints the path that a decision gives for some values, the rules it read, and what was missing. It needs no daemon and no agent. A field that you leave out is a missing value.
 
-**Starting from one.** In the window, **Workflows**, **+ New workflow** has three templates with a decision: **Check invoices**, **Answer support mail** and **Review contracts**. [examples/check-invoice.yaml](../examples/check-invoice.yaml) is the first one as a file.
+**Starting from one.** In the window, **Workflows**, **+ New workflow** has two templates with a decision: **Check invoices** and **Answer support mail**. [examples/check-invoice.yaml](../examples/check-invoice.yaml) is the first one as a file.
 
 **Rounds.** A task takes a decision once. When a review or an approval sends the work back, the later rounds keep the path, so they run the same steps. If the rules would now give another path, the event of the decision says so. To take another path, start the task again.
 
@@ -822,7 +822,7 @@ The gate uses the stricter of the policy in the task's pinned configuration and 
 
 When the step completes with `when.field` equal to `when.equals` and rounds remain, the task goes back to `step`. That step runs again with the handoff's `findings` field (or `summary` when `findings` is empty, or else the whole handoff) as reviewer feedback, the same "Reviewer feedback" section that a person's change request adds, and every following step runs again in order, including checks and their repairs. The reviewing step then also receives its own earlier findings, to check those first. When `step` is the `revise` target of the next approval, the round resumes the saved provider session like a change request at that approval. The next approval lists only the last round's attempts. Any other value, or a handoff that leaves the field out, moves on as usual.
 
-In the window, the editor of a workflow is a graph, and a round is a dashed line that goes back. Drag the round arrow of a step to an earlier step to draw it, or choose **Go back to** in the settings of the step. A step without an answer to decide it gets `verdict` and `findings`. The line of an approval is its `revise`, and the one of a check, its repairs.
+In the window, the editor of a workflow is a graph, and a round is a dashed line that goes back. Click the round arrow of a step to choose where it goes back to, or drag it to that step, or choose **Go back to** in the settings of the step. A step without an answer to decide it gets `verdict` and `findings`. The line of an approval is its `revise`, and the one of a check, its repairs.
 
 The rounds used are counted for the task and step, across attempts, pauses, restarts, and change requests at the approval. When they are spent, the task moves on to the next step even if the verdict still asks for changes. An approval then shows that verdict and the findings, so a person sees that the reviewer still asks for changes. `rework` is valid only on an agent step without `wake`. The field is part of the workflow authority.
 

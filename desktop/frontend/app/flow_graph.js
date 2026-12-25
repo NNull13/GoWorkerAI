@@ -1,8 +1,9 @@
 "use strict";
 
-// The graph of the workflow editor. Every step is a card, the lines say what comes next, and a dashed
-// line goes back to the step that a later one repeats. A step is dragged to another line, a new one
-// from the bar above, and a loop from the round handle of a step to an earlier one.
+// The graph of the workflow editor, from top to bottom. Every step is a card, the lines say what comes
+// next, and a dashed line at the side goes back to the step that a later one repeats. A step is dragged
+// to another line, a new one from the bar above, and a loop from the round handle of a step to an
+// earlier one. The handle is also a menu with the steps that it can go back to.
 
 const graphCard = { w: 200, h: 58 };
 const graphZooms = [0.5, 0.65, 0.8, 1, 1.25];
@@ -75,7 +76,7 @@ function freeFieldName(step, base) {
 
 // sendBack makes a step send the work back to an earlier one.
 function sendBack(step, target) {
-  changeGraph(t("flow.loop.added", { step: stepTitle(step), target }), () => {
+  changeGraph(t("flow.loop.added", { step: stepTitle(step), target: stepTitleOf(target) }), () => {
     if (step.type === "approval") step.revise = target;
     else if (step.type === "check") fixerOf(step).max_fix_attempts = "2";
     else step.rework = step.rework ? { ...step.rework, step: target } : newLoop(step, target);
@@ -118,13 +119,14 @@ function renderEditorMap() {
   const { steps, open } = workflowEditorState;
   const placed = GoWorkerLogic.placedSteps(steps);
   const owner = new Map(placed.flatMap(({ step }) => (step.paths ?? []).map((path) => [path, step])));
-  const map = GoWorkerLogic.flowLayout(steps, { card: graphCard, text: (path) => pathTitle(owner.get(path), path), loopsOf: stepLoops });
+  const map = GoWorkerLogic.graphLayout(steps, { card: graphCard, text: (path) => pathTitle(owner.get(path), path), loopsOf: stepLoops });
   const box = $("workflow-map");
   const { stop: focused, trigger: onTrigger } = document.activeElement?.dataset ?? {};
 
   const svg = svgNode("svg", { viewBox: `0 0 ${map.width} ${map.height}`, width: map.width, height: map.height, class: "flow-map-lines", "aria-hidden": "true" });
   svg.append(arrowHead());
-  const starts = graphTriggers(map.nodes[0], map.height);
+  const starts = graphTriggers(map.nodes[0]);
+  const left = Math.max(starts.left, map.left), top = Math.max(starts.top, map.top);
   svg.append(...starts.paths);
   for (const { d } of map.edges) svg.append(svgNode("path", { d, class: "flow-edge" }));
   for (const { d, kind } of map.loops) svg.append(svgNode("path", { d, class: `graph-loop is-${kind}`, "marker-end": "url(#graph-arrow)" }));
@@ -149,11 +151,11 @@ function renderEditorMap() {
   canvas.style.width = `${map.width}px`;
   canvas.style.height = `${map.height}px`;
   canvas.style.transform = `scale(${graphZoom})`;
-  canvas.style.left = `${starts.left * graphZoom}px`;
-  canvas.style.top = `${starts.top * graphZoom}px`;
+  canvas.style.left = `${left * graphZoom}px`;
+  canvas.style.top = `${top * graphZoom}px`;
   canvas.append(svg, ...starts.nodes, ...["start", ...order(steps)].flatMap((key) => parts.get(key) ?? []), ...loops, ...map.slots.map(graphSlot));
   const size = element("div", "graph-size");
-  const width = starts.left + map.width, height = starts.top + map.height + starts.bottom;
+  const width = left + Math.max(map.width - map.left, starts.right), height = top + map.height;
   size.style.width = `${width * graphZoom}px`;
   size.style.height = `${height * graphZoom}px`;
   size.append(canvas);
@@ -191,17 +193,24 @@ function graphNode({ key, type, step, x, y }, open) {
   words.append(element("span", "graph-title", title), element("span", "graph-what", who || what));
   card.append(disc, words);
   card.title = [title, what, who].filter(Boolean).join(" · ");
-  card.setAttribute("aria-keyshortcuts", step ? "Alt+ArrowLeft Alt+ArrowRight Delete" : "");
+  card.setAttribute("aria-keyshortcuts", step ? "Alt+ArrowUp Alt+ArrowDown Delete" : "");
   place(card, x - graphCard.w / 2, y - graphCard.h / 2, graphCard.w);
   card.style.height = `${graphCard.h}px`;
   if (!step) return [card];
   card.onkeydown = (event) => graphKey(event, step);
-  if (loopTargets(step).length === 0) return [card];
-  const handle = element("span", "graph-handle", "↺");
-  handle.dataset.loop = key;
-  handle.title = t("flow.loop.handle");
-  handle.setAttribute("aria-hidden", "true");
-  return [card, place(handle, x, y + graphCard.h / 2)];
+  const targets = loopTargets(step);
+  if (targets.length === 0) return [card];
+  const handle = cardMenu(t("flow.loop.open", { step: title }), targets.toReversed().map((id) => [t("flow.loop.to", { step: stepTitleOf(id) }), () => sendBack(step, id)]));
+  handle.classList.add("graph-handle");
+  const grip = handle.children[0];
+  grip.textContent = "↺";
+  grip.title = t("flow.loop.handle");
+  grip.dataset.loop = key;
+  return [card, place(handle, x + graphCard.w / 2, y + 12)];
+}
+
+function stepTitleOf(id) {
+  return stepTitle(GoWorkerLogic.placedSteps(workflowEditorState.steps).find(({ step }) => step.id === id).step);
 }
 
 // graphKey moves a card along its line, or takes it away.
@@ -377,14 +386,14 @@ function dragLoop(box, step) {
   own.classList.add("is-held");
   for (const [, card] of cards) card.classList.add("is-target");
   const edge = nearEdge(box);
-  const x1 = own.offsetLeft + graphCard.w / 2, y1 = own.offsetTop + graphCard.h;
+  const x1 = own.offsetLeft + graphCard.w, y1 = own.offsetTop + graphCard.h / 2 + 12;
   let chosen = "";
   return {
     move: (x, y) => {
       edge.move(x, y);
       const { left, top } = canvas.getBoundingClientRect();
-      const x2 = (x - left) / graphZoom, y2 = (y - top) / graphZoom, dip = Math.max(y1, y2) + 50;
-      line.setAttribute("d", `M${x1} ${y1}C${x1} ${dip} ${x2} ${dip} ${x2} ${y2 + 4}`);
+      const x2 = (x - left) / graphZoom, y2 = (y - top) / graphZoom, far = Math.max(x1, x2) + 70;
+      line.setAttribute("d", `M${x1} ${y1}C${far} ${y1} ${far} ${y2} ${x2 + 4} ${y2}`);
       chosen = "";
       for (const [id, card] of cards) {
         const area = card.getBoundingClientRect();

@@ -47,11 +47,13 @@
   </head>
   <body>
     <header class="masthead">
-      <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
-      <div class="masthead-tools">
-        <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Automatic actions paused</span></span>
+      <div class="masthead-state">
+        <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
         <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span></span>
-        <button type="button" id="palette-button" class="palette-button" data-i18n-aria-label="palette.open" aria-keyshortcuts="Meta+K Control+K"><span class="palette-word" data-i18n="palette.open">Search or do</span><kbd id="palette-key"></kbd></button>
+        <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Automatic actions paused</span></span>
+      </div>
+      <button type="button" id="palette-button" class="palette-button" data-i18n-aria-label="palette.open" aria-keyshortcuts="Meta+K Control+K"><span class="palette-word" data-i18n="palette.open">Search or do</span><kbd id="palette-key"></kbd></button>
+      <div class="masthead-tools">
         <button type="button" id="hub-toggle-button" class="action-button action-danger" aria-pressed="false">
           <span id="hub-toggle-icon" aria-hidden="true">⏸</span> <span id="hub-toggle-label" data-i18n="hub.pause_all">Pause all</span>
         </button>
@@ -689,11 +691,6 @@
                 <span class="template-card-desc" data-i18n="workflows.template.pull_desc">A teammate reads the changes of a pull request or a branch, and you get what it found.</span>
                 <span class="template-card-flow"></span>
               </button>
-              <button type="button" id="template-review-only" class="template-card" data-template="review-only">
-                <span class="template-card-title" data-i18n="workflows.template.review_title">Code review only</span>
-                <span class="template-card-desc" data-i18n="workflows.template.review_desc">A read-only teammate inspects the code and sends findings to your review.</span>
-                <span class="template-card-flow"></span>
-              </button>
               <button type="button" id="template-invoice" class="template-card" data-template="invoice">
                 <span class="template-card-title" data-i18n="workflows.template.invoice_title">Check invoices</span>
                 <span class="template-card-desc" data-i18n="workflows.template.invoice_desc">An agent reads the invoice. Large ones get a second check before your review.</span>
@@ -704,14 +701,10 @@
                 <span class="template-card-desc" data-i18n="workflows.template.mail_desc">Sorts each mail and drafts the answer for you to send. Automatic replies end there.</span>
                 <span class="template-card-flow"></span>
               </button>
-              <button type="button" id="template-contract" class="template-card" data-template="contract">
-                <span class="template-card-title" data-i18n="workflows.template.contract_title">Review contracts</span>
-                <span class="template-card-desc" data-i18n="workflows.template.contract_desc">Large contracts get a list of risks, and the rest a short summary.</span>
-                <span class="template-card-flow"></span>
-              </button>
               <button type="button" id="template-blank" class="template-card" data-template="blank">
                 <span class="template-card-title" data-i18n="workflows.template.blank_title">Blank</span>
                 <span class="template-card-desc" data-i18n="workflows.template.blank_desc">Start with an empty workflow and add the exact steps you want.</span>
+                <span class="template-card-blank" aria-hidden="true">+</span>
               </button>
             </div>
           </dialog>
@@ -760,7 +753,7 @@
 
                 <section id="workflow-steps-section" class="builder-section" aria-labelledby="workflow-steps-heading">
                   <h3 id="workflow-steps-heading" class="sr-only" data-i18n="workflows.steps.heading">Steps</h3>
-                  <p id="workflow-panel-empty" class="flow-panel-empty" data-i18n="flow.panel.empty">Choose a step to see it and change it. Drag it to another line to move it, or drag its ↺ to an earlier step to repeat from there.</p>
+                  <p id="workflow-panel-empty" class="flow-panel-empty" data-i18n="flow.panel.empty">Choose a step to see it and change it. Drag it to another line to move it. Its ↺ goes back to an earlier step.</p>
                   <div class="flow-lines">
                     <div id="workflow-start" class="step-builder-card" data-uid="start">
                       <div class="step-card-header"><button type="button" id="workflow-start-toggle" class="step-open" aria-controls="workflow-start-body"><span id="workflow-start-icon" class="flow-disc" aria-hidden="true"></span><span class="step-words"><span class="step-title" data-i18n="flow.start">Start</span><span id="workflow-start-what" class="step-what"></span></span></button></div>

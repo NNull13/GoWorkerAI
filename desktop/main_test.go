@@ -547,16 +547,9 @@ for (const [access, want] of [[["read_only", "edit"], "b"], [["edit", "edit_and_
   assert.equal(logic.workflowTemplate("write-tests", team).steps[0].profile, want, String(access));
 }
 
-// review-only prefers a read-only member/profile ("ops" has access: read_only, "dev" has edit_and_run)
-const tplReview = logic.workflowTemplate("review-only", baseConfig);
-assert.equal(tplReview.name, "review-only");
-assert.equal(tplReview.steps[0].profile, "ops");
-assert.deepEqual(tplReview.steps.map((s) => s.type), ["agent", "approval"]);
-assert.deepEqual(tplReview.steps[1].of, ["review-code"]);
-
 // Between two members that only read, it is the one without tools and not a coordinator.
 const readers = { projects: {repo: {}}, profiles: { boss: { access: "read_only", tools: ["task.submit"] }, reader: { access: "read_only" } } };
-assert.equal(logic.workflowTemplate("review-only", readers).steps[0].profile, "reader");
+assert.equal(logic.workflowTemplate("review-pr", readers).steps[0].profile, "reader");
 delete readers.profiles.reader;
 assert.equal(logic.workflowTemplate("invoice", readers).steps[0].profile, "boss");
 
