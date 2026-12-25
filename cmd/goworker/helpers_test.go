@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,7 +42,9 @@ func serveTestDaemon(t *testing.T, adjust func(*serveDeps)) (c *client.Client, s
 	t.Cleanup(c.CloseIdleConnections)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if _, err := os.Stat(client.SocketPath(state)); err == nil {
+		// The socket file exists a moment before the daemon listens on it.
+		if conn, err := net.Dial("unix", client.SocketPath(state)); err == nil {
+			_ = conn.Close()
 			return c, state
 		}
 		if time.Now().After(deadline) {
