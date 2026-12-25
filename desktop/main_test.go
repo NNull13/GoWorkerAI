@@ -2342,8 +2342,8 @@ const cases = [
   ["rail_blocked_admission", {reason: "frozen", detail: "project is frozen", workflow: "fix", project: "repo"},
     ["The rails blocked new work", "fix on repo", "frozen", "project is frozen"],
     ["Las reglas bloquearon un trabajo nuevo", "fix en repo", "frozen", "project is frozen"]],
-  ["autonomy_paused", {by: "operator", why: "release"}, ["Autonomy paused by you", "release"], ["Autonomía pausada por ti", "release"]],
-  ["autonomy_resumed", {}, ["Autonomy resumed by you"], ["Autonomía reanudada por ti"]],
+  ["autonomy_paused", {by: "operator", why: "release"}, ["Automatic actions paused by you", "release"], ["Acciones automáticas pausadas por ti", "release"]],
+  ["autonomy_resumed", {}, ["Automatic actions resumed by you"], ["Acciones automáticas reanudadas por ti"]],
 ];
 for (const [kind, data, en, es] of cases) {
   assert.deepEqual(row("en", kind, data), en, kind);
@@ -2381,7 +2381,7 @@ const reasons = [
   ["policy_always", "any", "La política siempre pide una persona."],
   ["check_not_passed", "any", "Ninguna comprobación pasó sobre el trabajo revisado."],
   ["unconfined", "any", "Nadie lo revisó y el agente trabajó sin aislamiento."],
-  ["autonomy_paused", "any", "La autonomía está en pausa, así que decide una persona."],
+  ["autonomy_paused", "any", "Las aprobaciones automáticas están en pausa, así que decide una persona."],
   ["new_code", "the daemon says so", "the daemon says so"],
   [undefined, "the judge asks for a person", "the judge asks for a person"],
 ];

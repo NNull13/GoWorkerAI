@@ -38,7 +38,7 @@
     <header class="masthead">
       <div class="brand" translate="no"><span class="brand-mark" aria-hidden="true">›_</span><span>GoWorker<span class="brand-accent">AI</span></span></div>
       <div class="masthead-tools">
-        <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Autonomy paused</span></span>
+        <span class="mode" id="autonomy-chip" role="status" tabindex="0" hidden><span class="dot" aria-hidden="true"></span><span data-i18n="autonomy.chip">Automatic actions paused</span></span>
         <span class="mode" id="mode" data-state="connecting"><span class="dot" aria-hidden="true"></span><span id="mode-label" data-i18n="header.connecting">Connecting</span></span>
         <button type="button" id="palette-button" class="palette-button" data-i18n-aria-label="palette.open" aria-keyshortcuts="Meta+K Control+K"><span class="palette-word" data-i18n="palette.open">Search or do</span><kbd id="palette-key"></kbd></button>
         <button type="button" id="hub-toggle-button" class="action-button action-danger" aria-pressed="false">
@@ -925,10 +925,10 @@
               </label>
             </section>
             <section class="settings-group" aria-labelledby="settings-autonomy-heading">
-              <h3 id="settings-autonomy-heading" class="cockpit-label" data-i18n="settings.autonomy">Autonomy</h3>
+              <h3 id="settings-autonomy-heading" class="cockpit-label" data-i18n="settings.autonomy">Automatic actions</h3>
               <p id="settings-autonomy-text"></p>
               <div id="autonomy-reason-field" class="form-field">
-                <label for="autonomy-reason"><span data-i18n="autonomy.pause_reason">Reason (optional)</span></label>
+                <label for="autonomy-reason"><span data-i18n="autonomy.pause_reason">Note: why you pause them (optional)</span></label>
                 <input id="autonomy-reason" type="text" autocomplete="off" aria-describedby="autonomy-reason-hint">
                 <small id="autonomy-reason-hint"></small>
               </div>
