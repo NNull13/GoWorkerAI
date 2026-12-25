@@ -2198,3 +2198,19 @@ i.work-other { background: var(--line-strong); }
 .tool-step-pick > .form-field { flex: 1 1 220px; }
 .tool-step-value { display: grid; gap: 6px; min-width: 0; }
 .tool-step-fields { font: 500 var(--t-s) var(--mono); overflow-wrap: anywhere; }
+
+/* The setup that people share */
+.project-actions:has(> .file-button) { justify-content: flex-start; }
+.file-button { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+.file-button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+#setup-form, #setup-parts, #setup-needs, #setup-needs > :is(section, div) { display: grid; gap: var(--s-3); min-width: 0; }
+#setup-needs > div:empty, #setup-form > div:empty { display: none; }
+#setup-form h3 { margin: 0; font-size: var(--t-s); }
+.setup-items { margin: var(--s-1) 0 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r-m); list-style: none; }
+.setup-items > li + li { border-top: 1px solid var(--line); }
+.setup-items summary { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); align-items: baseline; padding: var(--s-2) var(--s-3); font-size: var(--t-s); cursor: pointer; }
+.setup-items summary::before { color: var(--muted); content: "›"; }
+.setup-items [open] > summary::before { transform: rotate(90deg); }
+.setup-items summary small { color: var(--muted); }
+.setup-items summary .tool-outside { color: var(--amber); }
+.setup-items pre { max-height: 260px; margin: 0; padding: var(--s-3); overflow: auto; border-top: 1px solid var(--line); background: var(--bg); font: var(--t-xs)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

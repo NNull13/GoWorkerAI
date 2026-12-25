@@ -13,6 +13,11 @@ func (b *ClientBackend) TryTool(ctx context.Context, req client.TryToolRequest) 
 	return trial, b.mapError(err)
 }
 
+// Secrets names the keys that the daemon keeps.
+func (b *ClientBackend) Secrets(ctx context.Context) (client.SecretList, error) {
+	return b.api.Secrets(ctx)
+}
+
 // SetSecret keeps the key of a tool in the daemon.
 func (b *ClientBackend) SetSecret(ctx context.Context, name, value string) error {
 	_, err := b.api.SetSecret(ctx, name, value)

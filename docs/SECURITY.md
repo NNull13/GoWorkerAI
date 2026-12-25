@@ -82,6 +82,10 @@ A [tool](CONFIGURATION.md#tools) can sign in with a key that the configuration n
 - For a brokered server and for mail, the daemon uses the key and the agent never gets it. A `direct` server gets its environment from the agent CLI. What can read files as you can read it; see [Residual risk](#residual-risk).
 - A tool with `effect: false` acts without asking you. What an agent reads, such as an issue or a web page, can try to make it misuse a tool. Expose only the tools that the team needs, use keys with few permissions, and keep the recipients of a mail tool short.
 
+## A setup from someone else
+
+A [shared setup](CONFIGURATION.md#sharing-a-setup) brings instructions for your agents, code, and commands of the projects. Read them before you accept, as you would with a program: they run on your computer, with your permissions. The daemon also asks you to confirm the new permissions.
+
 ## Tools made of code
 
 A [tool made of code](CONFIGURATION.md#tools-made-of-code) runs on this computer, with your permissions.

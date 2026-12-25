@@ -65,6 +65,7 @@ initTranscript();
 initOnboardingView();
 initTeamView();
 initTools();
+initSetup();
 initWorkflowsView();
 initTriggerForm();
 initWebhookSettings();

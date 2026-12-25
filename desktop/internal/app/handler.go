@@ -170,6 +170,7 @@ type backend interface {
 	TryFunction(ctx context.Context, name string, input json.RawMessage) (client.FunctionOutcome, error)
 	PublishFunction(ctx context.Context, name string, confirm bool) (client.Revision, error)
 	InstallLanguage(ctx context.Context, name string) error
+	Secrets(ctx context.Context) (client.SecretList, error)
 	SetSecret(ctx context.Context, name, value string) error
 	FireTrigger(ctx context.Context, id string) (task, error)
 	TaskReport(context.Context, string) (client.TaskReport, error)
@@ -440,6 +441,10 @@ func handleTools(mux *http.ServeMux, data backend) {
 	mux.HandleFunc("POST /languages/{name}/install", func(w http.ResponseWriter, r *http.Request) {
 		err := data.InstallLanguage(r.Context(), r.PathValue("name"))
 		writeResult(w, map[string]bool{"accepted": err == nil}, err)
+	})
+	mux.HandleFunc("GET /secrets", func(w http.ResponseWriter, r *http.Request) {
+		list, err := data.Secrets(r.Context())
+		writeResult(w, list, err)
 	})
 	mux.HandleFunc("POST /secrets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var req client.SecretRequest

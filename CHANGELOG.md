@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- **Share your setup** in one file, from **Settings**: the team, the workflows, the tools, the skills and the rules, without keys, accounts or folders. A teammate opens it in **Settings**, or in the first run, looks at what it brings, code included, says where the projects are and which accounts to use, and has the same team. It never takes the place of something with the same name unless you say so, and its triggers only start if you turn them on.
 - Give each member its **skills**, the guides in Markdown that it reads when they help: in the form of a member in **Team**, write one, open `.md` files or a folder with a `SKILL.md`, and choose which ones it has. Before, only a manifest could add them.
 - A workflow can **use a tool as a step**, without an agent: **+ Tool** in the editor. Choose one of your tools with code or a mail, or write a new one, and say what each input receives: the data of the task, the answer of an earlier step, or a fixed value. What it returns can be read by the next steps and by a decision. If it fails, the task stops, or goes on and a decision looks at it. One that acts outside is never repeated by itself, and the editor offers to add your review before it. In a manifest it is a step of type `tool`.
 - [Extending GoWorkerAI](docs/EXTENDING.md) says in one page what you can add without changing the program, and where the rest goes.

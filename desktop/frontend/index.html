@@ -47,6 +47,7 @@
     <script defer src="./app/views/project_picker.js"></script>
     <script defer src="./app/views/project_commands.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
+    <script defer src="./app/views/setup.js"></script>
     <script defer src="./app/views/notifications.js"></script>
     <script defer src="./app/palette.js"></script>
     <script defer src="./app/main.js"></script>
@@ -118,6 +119,7 @@
               <ul id="onboarding-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
               <div class="onboarding-actions">
                 <button type="button" id="onboarding-next" class="action-button action-primary" data-i18n="onboarding.continue">Continue</button>
+                <label class="text-button file-button"><span data-i18n="setup.start">Start from the file of a teammate</span><input id="onboarding-setup" type="file" accept=".json" class="sr-only"></label>
               </div>
             </div>
 
@@ -1124,6 +1126,14 @@
                 <div><button type="submit" id="webhooks-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button></div>
               </form>
             </section>
+            <section class="settings-group" aria-labelledby="settings-setup-heading">
+              <h3 id="settings-setup-heading" class="cockpit-label" data-i18n="setup.heading">Share your setup</h3>
+              <p class="cockpit-note" data-i18n="setup.hint">One file with your team, workflows, tools and skills, so that a teammate starts from it. Without keys, accounts or folders.</p>
+              <div class="project-actions">
+                <button type="button" id="setup-export" class="action-button" data-needs-daemon data-i18n="setup.export">Save to a file…</button>
+                <label class="action-button file-button"><span data-i18n="setup.import">Open a file…</span><input id="setup-file" type="file" accept=".json" class="sr-only"></label>
+              </div>
+            </section>
             <section class="settings-group" aria-labelledby="settings-conn-heading">
               <h3 id="settings-conn-heading" class="cockpit-label" data-i18n="settings.connection">Connection</h3>
               <dl>
@@ -1137,6 +1147,20 @@
               </div>
             </section>
           </div>
+        </dialog>
+
+        <dialog id="setup-dialog" class="form-dialog" aria-labelledby="setup-title">
+          <div class="dialog-heading"><h2 id="setup-title"></h2><button type="button" id="setup-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <form id="setup-form" novalidate>
+            <p id="setup-note" class="tool-hint"></p>
+            <div id="setup-parts"></div>
+            <div id="setup-needs"></div>
+            <p id="setup-error" class="field-error" role="alert"></p>
+            <div class="submit-actions">
+              <button type="submit" id="setup-save" class="action-button action-primary"></button>
+              <button type="button" id="setup-cancel" class="action-button" data-i18n="team.drawer.cancel">Cancel</button>
+            </div>
+          </form>
         </dialog>
 
         <dialog id="shortcuts-dialog" class="usage-dialog" aria-labelledby="shortcuts-title">

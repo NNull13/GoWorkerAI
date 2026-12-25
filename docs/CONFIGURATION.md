@@ -17,6 +17,20 @@ This document defines the operator manifest, the task request, and the publish a
 
 The rest of this page is the reference.
 
+## Sharing a setup
+
+**Settings → Share your setup** saves the whole configuration in one file, for a teammate or for another computer. It has the team, the workflows, the tools that are on, the skills, the rules and the triggers. It does not have keys, mail accounts, project folders, paths of programs, webhooks, or triggers that read a mailbox or take requests.
+
+Who opens it, in **Settings** or in the first run, sees everything it brings before accepting. The window asks for:
+
+- the folder of each project. One without a folder stays out;
+- the mail accounts and the keys that the tools need. They go to the daemon and not to the configuration;
+- a yes to the code and the commands, because they run with the permissions of that person.
+
+On top of an existing team, it adds what is new and keeps what has the same name, unless the person chooses the ones of the file. The rules, limits and triggers that were there do not change. The triggers of the file stay out unless the person turns them on.
+
+Texts, addresses and arguments go as they are, so look at them before you give the file to someone. From the terminal, share a [manifest](#manifest) instead.
+
 ## Three contracts
 
 1. **Manifest** (operator, published with `config apply`). Executables, projects, profiles, workflows, approvals, and triggers. Versioned with `apiVersion: goworker/v1`, independent of the binary version.

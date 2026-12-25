@@ -138,7 +138,6 @@ var parityGaps = map[string]map[string]string{
 		"POST /tokens/{name}/revoke":         humanOnly,
 	},
 	"desktop": {
-		"GET /secrets":               "The configuration that the window shows names the key of each connection.",
 		"POST /shutdown":             "The window leaves the daemon running when it closes; goworker stop ends it.",
 		"GET /storage":               "Storage housekeeping is in the CLI only.",
 		"POST /storage/prune":        "Storage housekeeping is in the CLI only.",
