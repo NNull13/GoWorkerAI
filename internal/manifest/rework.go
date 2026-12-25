@@ -38,7 +38,7 @@ func (r StepRework) normalized() StepRework {
 }
 
 // validateRework checks a normalized rework block on step s at pos.
-func (c configDTO) validateRework(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
+func validateRework(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
 	if s.Type != StepAgent {
 		errs.add(CodeInvalidValue, path, "rework is only valid on an agent step")
 		return
@@ -60,8 +60,6 @@ func (c configDTO) validateRework(errs *Errors, path string, w Workflow, pos int
 		errs.add(CodeInvalidValue, stepPath, "rework must name an agent step")
 	case !order.sure(r.Step, s.ID):
 		errs.add(CodeInvalidValue, stepPath, "step %q does not always run before this step", r.Step)
-	default:
-		c.validateEditAccess(errs, stepPath, w.Steps[i])
 	}
 	if r.MaxRounds != nil && (*r.MaxRounds < 1 || *r.MaxRounds > workflows.MaxReworkRounds) {
 		errs.add(CodeInvalidValue, joinPath(path, "max_rounds"), "max_rounds must be from 1 to %d", workflows.MaxReworkRounds)

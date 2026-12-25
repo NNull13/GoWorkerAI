@@ -81,7 +81,7 @@ func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, 
 	c.validateImplicitCheck(errs, path, w, s, first, nextIsCheck)
 	s.validateRevisions(errs, path)
 	if s.Revise != "" {
-		c.validateRevise(errs, joinPath(path, "revise"), w, pos, s, first, order)
+		validateRevise(errs, joinPath(path, "revise"), w, pos, s, first, order)
 	}
 	s.validatePolicy(errs, joinPath(path, "policy"))
 	if s.Judge != "" {
@@ -102,7 +102,7 @@ func (c configDTO) validateStep(errs *Errors, w Workflow, pos int, at flatStep, 
 	}
 
 	if s.Rework != nil {
-		c.validateRework(errs, joinPath(path, "rework"), w, pos, s, first, order)
+		validateRework(errs, joinPath(path, "rework"), w, pos, s, first, order)
 	}
 
 	if s.Output != nil {
@@ -351,8 +351,8 @@ func validateJudge(errs *Errors, path string, w Workflow, pos int, s Step, first
 	}
 }
 
-// validateRevise checks that revise names an earlier agent step that may edit.
-func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
+// validateRevise checks that revise names an earlier agent step.
+func validateRevise(errs *Errors, path string, w Workflow, pos int, s Step, first map[string]int, order ways) {
 	if s.Type != StepApproval {
 		errs.add(CodeInvalidValue, path, "revise is only valid on an approval step")
 		return
@@ -367,8 +367,6 @@ func (c configDTO) validateRevise(errs *Errors, path string, w Workflow, pos int
 		errs.add(CodeInvalidValue, path, "revise must name an agent step")
 	case !order.sure(s.Revise, s.ID):
 		errs.add(CodeInvalidValue, path, "step %q does not always run before this step", s.Revise)
-	default:
-		c.validateEditAccess(errs, path, w.Steps[i])
 	}
 }
 

@@ -892,13 +892,13 @@ func TestReviseStep(t *testing.T) {
 		{"valid", "implement", "", "", ""},
 		{"unknown", "nope", "steps[3].revise", CodeUnknownStep, "unknown step"},
 		{"check step", "test", "steps[3].revise", CodeInvalidValue, "agent step"},
-		{"read only", "audit", "steps[3].revise", CodeInvalidValue, "access"},
+		{"read only", "audit", "", "", ""},
 		{"itself", "review", "steps[3].revise", CodeForwardRef, "before"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cat, _, err := ParseSnapshot([]byte(strings.Replace(base, "REVISE", tt.revise, 1)), testAdapters)
 			if tt.code == "" {
-				if err != nil || cat.Workflows["fix"].Steps[3].Revise != "implement" {
+				if err != nil || cat.Workflows["fix"].Steps[3].Revise != tt.revise {
 					t.Fatalf("catalog = %+v, %v", cat, err)
 				}
 				return

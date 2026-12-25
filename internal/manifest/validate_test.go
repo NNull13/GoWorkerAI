@@ -134,7 +134,6 @@ func TestValidateRoleSteps(t *testing.T) {
 		{"no earlier editor", `"role":"editor","check":true,"max_fix_attempts":2`, `"profile":"fake-read"`, "workflows.fix.steps[1].cross_provider", CodeInvalidValue, "earlier edit-capable"},
 		{"one editor has no reviewer", `"profile":"fake-read","role":"reviewer"`, `"profile":"codex-read","role":"reviewer"`, "workflows.fix.steps[1].cross_provider", CodeInvalidValue, `no cross-provider reviewer for member "ada"`},
 		{"check requires every member to edit", `"profile":"fake-edit","role":"editor"`, `"profile":"fake-read","role":"editor"`, "workflows.fix.steps[0].check", CodeInvalidValue, `member "grace"`},
-		{"revise requires every member to edit", `"profile":"fake-edit","role":"editor"`, `"profile":"fake-read","role":"editor"`, "workflows.fix.steps[2].revise", CodeInvalidValue, `member "grace"`},
 		{"nested submit grant via role", `"profile":"fake-edit","role":"editor"`, `"profile":"coord","role":"editor"`, "tools[0].workflows[0]", CodeConflict, `profile "coord"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

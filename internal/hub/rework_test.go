@@ -310,3 +310,22 @@ func TestReviewerSeesWhatThePersonAskedFor(t *testing.T) {
 		})
 	}
 }
+
+// A step that edits nothing, such as a draft, is written again until the next one accepts it.
+func TestReadOnlyStepRunsAgain(t *testing.T) {
+	config := strings.Replace(reworkConfig(2), `{"id":"implement","type":"agent","profile":"dev","prompt":"Implement.","check":true}`,
+		`{"id":"implement","type":"agent","profile":"reviewer","prompt":"Write a draft."},{"id":"tests","type":"check"}`, 1)
+	c := startContinueHub(t, config, sequence(
+		reply("A draft.", "", 1), verdict("changes", "Too long."),
+		reply("A short draft.", "", 1), verdict("approve", ""),
+	))
+	task := c.submit(t, "repo")
+	waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval)
+	calls := c.agent.steps()
+	if len(calls) != 4 || !strings.Contains(calls[2].Prompt, "Reviewer feedback (JSON string):\n\"Too long.\"") {
+		t.Fatalf("invocations = %d, want the draft again with the findings", len(calls))
+	}
+	if rounds := reviewRounds(t, c.db, task.ID); len(rounds) != 1 || rounds[0].Target != "implement" {
+		t.Fatalf("rounds = %+v, want one back to the draft", rounds)
+	}
+}

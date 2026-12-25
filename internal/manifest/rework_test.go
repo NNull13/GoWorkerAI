@@ -37,9 +37,6 @@ func TestValidateRework(t *testing.T) {
 		{"itself", at + ".step", CodeForwardRef, "not declared before", func(_ *configDTO, s *Step) { s.Rework.Step = "summarize" }},
 		{"later step", at + ".step", CodeForwardRef, "not declared before", func(_ *configDTO, s *Step) { s.Rework.Step = "review" }},
 		{"check step", at + ".step", CodeInvalidValue, "must name an agent step", func(_ *configDTO, s *Step) { s.Rework.Step = "test" }},
-		{"read-only target", at + ".step", CodeInvalidValue, `access "read_only"`, func(c *configDTO, _ *Step) {
-			editProfile(c, "dev", func(p *Profile) { p.Access = "" })
-		}},
 		{"zero rounds", at + ".max_rounds", CodeInvalidValue, "from 1 to 5", func(_ *configDTO, s *Step) { s.Rework.MaxRounds = new(0) }},
 		{"too many rounds", at + ".max_rounds", CodeInvalidValue, "from 1 to 5", func(_ *configDTO, s *Step) { s.Rework.MaxRounds = new(6) }},
 		{"no condition", at + ".when", CodeRequired, "when.field and when.equals", func(_ *configDTO, s *Step) { s.Rework.When = nil }},
