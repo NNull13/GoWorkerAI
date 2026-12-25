@@ -302,8 +302,8 @@ func (s *stepRun) prompt(instructions, access string) string {
 	switch {
 	case s.stream.modelFallback:
 		return modelFallbackPreamble + prompt
-	case s.stream.cut && workflows.CanEdit(access):
-		return cutPreamble + prompt
+	case workflows.CanEdit(access):
+		return s.stream.cut + prompt
 	default:
 		return prompt
 	}

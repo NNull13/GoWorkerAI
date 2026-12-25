@@ -1317,7 +1317,7 @@ Keep credentials out of manifests and task inputs. The daemon stores normalized 
 
 Codex disables memories and external agent memory import. Claude Code disables auto memory. Codex uses `--ephemeral` and Claude Code uses `--no-session-persistence` by default. [Step continuation](#step-continuation) explains when profiles can opt into provider-managed session persistence.
 
-A task starts a new provider conversation. Within a task, after a usage-limit pause or requested change, the daemon continues a conversation only for the profile that produced it. Set `fresh_session: true` on a workflow or an agent step to turn off continuation for that step. It then relies on workspace files, handoffs, and reviewer feedback.
+A task starts a new provider conversation. Within a task, after a usage-limit pause or requested change, the daemon continues a conversation only for the profile that produced it, and only when the provider kept it: Codex and Claude Code keep none by default. Otherwise a new conversation goes on from the changes in the workspace, and is told that they are there. Set `fresh_session: true` on a workflow or an agent step to turn off continuation for that step. It then relies on workspace files, handoffs, and reviewer feedback.
 
 ### Empty and unfinished edits
 

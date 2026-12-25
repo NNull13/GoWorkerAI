@@ -116,7 +116,7 @@ type stepOutput struct {
 	maxOutputBytes int
 	choice         workflows.Choice // what runs the step, when its profile has several choices
 	modelFallback  bool
-	cut            bool // the daemon stopped during the previous run of the step
+	cut            string // what to tell the agent about a previous run of the step that did not finish
 	bindProfile    func(context.Context) func()
 	resumeRevision string
 	reviseSession  string

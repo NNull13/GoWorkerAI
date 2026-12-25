@@ -319,6 +319,54 @@ func TestFreshSessionQuotaResume(t *testing.T) {
 	}
 }
 
+// A limit can stop a step halfway, also one after an approval. The task goes on by itself on what
+// the step had done, and the agent knows that part of the work is there.
+func TestUsageLimitHalfwayThroughAStepAfterAnApproval(t *testing.T) {
+	clock := &testClock{now: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
+	db := openTestStore(t)
+	ws := &acceptanceWorkspace{diff: []byte("approved")}
+	var mu sync.Mutex
+	var prompts []string
+	h := New(Deps{
+		StateDir: t.TempDir(), Store: db, Workspace: ws, Specs: testAdapters(), Now: clock.Now,
+		NewAgent: func(name string, opts agents.Options) (agents.Agent, error) {
+			if name != agents.Fake {
+				return fakeFactory(name, opts)
+			}
+			return funcAgent(func(_ context.Context, step agents.Step, _ func(agents.Event)) (agents.Result, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				if prompts = append(prompts, step.Prompt); len(prompts) == 2 {
+					ws.mu.Lock()
+					ws.diff = []byte("half of the step after")
+					ws.mu.Unlock()
+					return agents.Result{}, &agents.QuotaError{ResumeAt: clock.Now().Add(time.Hour), Message: "5-hour limit"}
+				}
+				return agents.Result{Message: "done", Output: "done"}, nil
+			}), nil
+		},
+	})
+	startHub(t, h)
+	config := strings.Replace(runConfig, `"of":["implement","verify"]}`, `"of":["implement","verify"]},{"id":"polish","type":"agent","profile":"agent"}`, 1)
+	config = strings.Replace(config, `{"adapter":"fake"}`, `{"adapter":"fake","access":"edit"}`, 1)
+	publishConfig(t, h, config)
+	task := acceptanceSubmit(t, h)
+	waitForStatus(t, db, task.ID, tasks.AwaitingApproval)
+	item := soleApproval(t, db)
+	if _, err := h.Decide(t.Context(), item.ID, item.Hash, tasks.Approve, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, db, task.ID, tasks.Paused)
+	clock.Advance(time.Hour + time.Second)
+	waitForStatus(t, db, task.ID, tasks.Succeeded)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(prompts) != 3 || strings.Contains(prompts[1], continuePartial) || !strings.HasPrefix(prompts[2], modelFallbackPreamble) {
+		t.Errorf("prompts = %q, want only the last one to say that part of the work is there", prompts)
+	}
+}
+
 func assertQuotaProjection(t *testing.T, db storage.Store, now time.Time, reason string, deadline time.Time) {
 	t.Helper()
 	rows, err := db.ActiveProviderQuotas(t.Context(), now)

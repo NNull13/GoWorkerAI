@@ -334,10 +334,10 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 		if task.Status != tasks.Paused || task.Reason == tasks.PauseConfigChanged || task.Reason == tasks.PauseDecisionNeeded {
 			return storage.Describe(storage.ErrConflict, "task %s is %s (%s), not paused for a limit or login", id, task.Status, task.Reason)
 		}
-		readyReason := "quota_elapsed"
+		readyReason := tasks.ReadyQuotaElapsed
 		switch task.Reason {
 		case tasks.PauseLoginRequired:
-			readyReason = "login_resumed"
+			readyReason = tasks.ReadyLoginResumed
 		case tasks.PauseBudget:
 			readyReason = "budget_reset"
 		}

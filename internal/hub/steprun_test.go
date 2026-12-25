@@ -406,7 +406,7 @@ func TestQuotaDuringContinuationRestartsFreshFromTheCursor(t *testing.T) {
 	c.notify.signal()
 	waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval)
 	calls := c.agent.steps()
-	if len(calls) != 3 || calls[2].Prompt != calls[0].Prompt || calls[2].Session != "" || !calls[2].PersistSession {
+	if len(calls) != 3 || calls[2].Prompt != modelFallbackPreamble+calls[0].Prompt || calls[2].Session != "" || !calls[2].PersistSession {
 		t.Fatalf("restart = %+v", calls)
 	}
 	if got := len(c.continued(t, task.ID)); got != 1 {

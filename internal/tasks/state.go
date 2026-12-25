@@ -57,6 +57,14 @@ const (
 // its own while it waited for the person.
 const ReadyPathChosen = "path_chosen"
 
+// Reasons of the ready event of a task that goes on after a pause: the usage
+// limit is over, or the operator logged in. The step runs again on the work it
+// had done.
+const (
+	ReadyQuotaElapsed = "quota_elapsed"
+	ReadyLoginResumed = "login_resumed"
+)
+
 // ReadyDaemonStopped is the reason of the ready event of a task whose step was
 // cut because the daemon stopped: the step runs again on the work it had done.
 const ReadyDaemonStopped = "daemon_stopped"

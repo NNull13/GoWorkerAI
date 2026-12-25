@@ -156,7 +156,7 @@ func (r *taskRun) advance(ctx context.Context, index int) (int, tasks.Status, er
 		if err != nil {
 			return 0, "", err
 		}
-		r.evidence.cut = false
+		r.evidence.cut = ""
 		r.reviseTarget = nextGateRevise(r.workflow, next, r.evidence.taken)
 		return next, "", nil
 	}

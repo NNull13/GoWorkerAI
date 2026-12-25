@@ -46,9 +46,9 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 	case tasks.StepSkipped:
 		// Neither a skipped step nor a decision changes the workspace, so an
 		// approval before it still holds.
-		p.evidence.cut = false
+		p.evidence.cut = ""
 	case tasks.StepDecided:
-		p.evidence.cut = false
+		p.evidence.cut = ""
 		return keepPath(p.evidence.taken, event)
 	case tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted:
 		var step workflows.StepEvidence
@@ -62,10 +62,10 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 		}
 	case tasks.ApprovalApproved:
 		// The stop cut the approval, not the step that follows it.
-		p.evidence.cut = false
+		p.evidence.cut = ""
 		return p.approve(ctx, event)
 	case tasks.ApprovalChangesRequested:
-		p.evidence.cut = false
+		p.evidence.cut = ""
 		return p.requestChanges(ctx, event)
 	case tasks.ReviewRevise:
 		if p.revision = p.evidence.rework(p.workflow, event.Step); p.revision == nil {
@@ -87,10 +87,19 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 		}
 	case tasks.EventKind(tasks.Ready):
 		reason, err := reasonOf(event)
-		if err != nil || reason != tasks.ReadyDaemonStopped {
+		if err != nil {
 			return err
 		}
-		p.evidence.cut = true
+		switch reason {
+		case tasks.ReadyQuotaElapsed:
+			p.evidence.cut = modelFallbackPreamble
+		case tasks.ReadyLoginResumed:
+			p.evidence.cut = loginPreamble
+		case tasks.ReadyDaemonStopped:
+			p.evidence.cut = cutPreamble
+		default:
+			return nil
+		}
 		if event.Step < len(p.workflow.Steps) && p.workflow.Steps[event.Step].Kind == workflows.StepAgent && p.workflow.Route(event.Step, p.evidence.taken) != workflows.RouteSkips {
 			// The approved work was checked before this step, which may have changed it since.
 			p.approved = nil

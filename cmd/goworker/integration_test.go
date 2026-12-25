@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -269,6 +270,54 @@ printf '%s\n' '{"type":"turn.completed"}'
 	d.call(t, http.MethodPost, "/approvals/"+approval.ID,
 		client.DecisionRequest{Decision: client.DecisionApprove, Hash: approval.Hash}, http.StatusOK, nil)
 	d.awaitTask(t, task.ID, client.TaskSucceeded)
+}
+
+// Work goes on by itself when the tokens return, also when the computer was off at that moment.
+func TestDaemonResumesByItselfAfterAUsageLimit(t *testing.T) {
+	d := startDaemonTest(t)
+	dir := t.TempDir()
+	executable, prompts := filepath.Join(dir, "claude"), filepath.Join(dir, "prompts")
+	reset := time.Now().Add(3 * time.Second).Truncate(time.Second)
+	clitest.Write(t, executable, fmt.Sprintf(`{ cat; echo '=== next call'; } >> '%s'
+printf '%%s\n' '{"type":"system","subtype":"init","session_id":"11111111-2222-4333-8444-555555555555"}'
+if [ "$(date +%%s)" -lt %d ]; then
+  echo half > before-the-limit.txt
+  printf '%%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|%d"}'
+  exit 1
+fi
+[ -f before-the-limit.txt ] || exit 1
+printf '%%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+`, prompts, reset.Unix(), reset.Unix()))
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(d.manifest(t, "demo", "Implement the request."), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["executables"] = json.RawMessage(fmt.Sprintf(`{"claude":%q}`, executable))
+	cfg["profiles"] = json.RawMessage(`{"fake":{"adapter":"claude","access":"edit_and_run"}}`)
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.call(t, http.MethodPost, "/config", client.PublishConfigRequest{Expected: "none", Config: data}, http.StatusOK, nil)
+	task := d.submit(t, "usage-limit", "go on alone")
+	paused := d.awaitTask(t, task.ID, client.TaskPaused)
+	if paused.Reason != "provider_limit" || paused.ResumeAt == nil || !paused.ResumeAt.Equal(reset) {
+		t.Fatalf("paused task = %+v, want it to go on at %v", paused, reset)
+	}
+
+	d.stop()
+	time.Sleep(time.Until(reset))
+	d.start(t)
+
+	d.awaitTask(t, task.ID, client.TaskAwaitingApproval)
+	got, err := os.ReadFile(prompts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const told = "Continue the task from the partial changes already in this workspace."
+	if first, second, _ := strings.Cut(string(got), "=== next call"); strings.Contains(first, told) || !strings.Contains(second, told) {
+		t.Fatalf("prompts = %s\nwant only the second one to say that part of the work is there", got)
+	}
 }
 
 func TestDaemonDeliversApprovedEvidence(t *testing.T) {

@@ -7,11 +7,15 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
+// modelFallbackPreamble starts the prompt of a step that stopped at a usage limit, whoever goes on with it.
 // Keep the retry prompt bounded even if the old model emitted a long transcript.
 const modelFallbackPreamble = "A previous invocation stopped at a usage limit. " + continuePartial
 
 // cutPreamble starts the prompt of a step that ran when the daemon stopped.
 const cutPreamble = "A previous run of this step was cut when the computer or the daemon stopped. " + continuePartial
+
+// loginPreamble starts the prompt of a step that stopped because the provider asked for a login.
+const loginPreamble = "A previous run of this step stopped because the provider asked for a login. " + continuePartial
 
 const continuePartial = "Continue the task from the partial changes already in this workspace. Inspect what has been done, preserve useful work, and follow the original instructions below.\n\n"
 

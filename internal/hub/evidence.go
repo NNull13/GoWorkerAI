@@ -18,12 +18,13 @@ type executionEvidence struct {
 	railed []string
 	// round is the coordinator turn rebuilt from its wake and waiting events.
 	round coordinatorRound
-	// cut says that the daemon stopped during the latest step.
-	cut bool
+	// cut is what to tell the agent about the run of the latest step that did not
+	// finish. It is empty when there is none.
+	cut string
 }
 
 func (e *executionEvidence) add(step workflows.StepEvidence) {
-	e.cut = false
+	e.cut = ""
 	e.latest[step.Step] = step
 	e.ordered = append(e.ordered, step)
 }

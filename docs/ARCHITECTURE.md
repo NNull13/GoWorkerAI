@@ -185,7 +185,8 @@ When an agent reports that the provider usage limit is reached, the attempt ends
 
 - The task keeps its workspace and the provider session ID. It releases the slot, and the next queued task runs.
 - On each tick the dispatcher moves due quota-paused tasks to ready. They keep their original FIFO position and project reservation.
-- The retried attempt restarts the interrupted step and passes the stored session ID to the agent.
+- The retried attempt restarts the interrupted step on the changes already in the workspace, and tells an agent that can edit that they are there. It passes the stored session ID to an agent that keeps its conversations.
+- The resume time is stored and compared with the clock every second, so a pause outlives a restart, a sleep or a power cut.
 - Cancel works on a paused task.
 
 A spent daily budget pauses a task with the reason `budget` until the next day. A provider that needs a login pauses it with `login_required`. It waits until you log in and run `goworker resume`.

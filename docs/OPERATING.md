@@ -41,7 +41,7 @@ On a terminal the commands answer with text and name the command to run next. In
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |
-| `provider_limit`, `retry_window` | The provider's quota is spent. | Wait: it goes on at `resume_at`. `goworker resubmit TASK --cancel` starts it afresh. |
+| `provider_limit`, `retry_window` | The provider's quota is spent. | Wait: it goes on by itself at `resume_at`, or when the daemon starts if that time has passed. `goworker resubmit TASK --cancel` starts it afresh. |
 | `login_required` | An agent CLI is signed out. | Sign in, then `goworker resume`. |
 | `config_changed` | A published configuration changed the authority of the next step. | `goworker repin TASK` to go on under the new one, or `goworker cancel TASK`. |
 | `decision_needed` | A decision of the workflow lacks a value, so the rules cannot tell which path to take. The task holds no place of its project meanwhile. | `goworker inbox` shows what is missing and the paths. `goworker choose TASK PATH` takes one, or `goworker cancel TASK`. |
