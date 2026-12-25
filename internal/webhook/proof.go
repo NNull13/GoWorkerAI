@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/triggering"
 )
 
 // maxClockSkew is how far the signed time of a request may be from now.
@@ -68,7 +68,7 @@ func (p proof) matches(key string, body []byte) bool {
 	case proofKey:
 		return subtle.ConstantTimeCompare([]byte(p.secret), []byte(key)) == 1
 	case proofStandard:
-		secret, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(key, hub.WebhookKeyPrefix))
+		secret, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(key, triggering.WebhookKeyPrefix))
 		if err != nil || p.id == "" {
 			return false
 		}

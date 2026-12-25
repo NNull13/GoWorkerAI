@@ -15,6 +15,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/reading"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
@@ -272,7 +273,7 @@ workflows:
 func TestSumTeamUsagePerMember(t *testing.T) {
 	t.Parallel()
 	n := func(v int64) *int64 { return &v }
-	report := hub.UsageReport{Attempts: []storage.AttemptUsage{
+	report := reading.UsageReport{Attempts: []storage.AttemptUsage{
 		{Member: "implementer-claude", Profile: "claude", TokensIn: n(100), TokensOut: n(10)},
 		{Member: "frontend", Profile: "claude", TokensIn: n(5), TokensOut: n(1)},
 		{Member: "implementer-claude", Profile: "claude", TokensIn: n(50)},

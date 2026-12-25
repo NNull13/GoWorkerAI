@@ -367,48 +367,14 @@ func TestDecisionValues(t *testing.T) {
 	}
 }
 
-func decisionCatalog() Catalog {
-	cat := authorityFixture()
+func decisionWorkflow() Workflow {
 	d := invoiceDecision("")
-	cat.Workflows["flow"] = Workflow{Projects: []string{"repo"}, Steps: []Step{
+	return Workflow{Projects: []string{"repo"}, Steps: []Step{
 		{ID: "classify", Kind: StepAgent, Profile: "agent"},
 		{ID: "route", Kind: StepDecision, Decision: &d},
 		{ID: "check-invoice", Kind: StepAgent, Profile: "agent", In: Branch{"route", "big"}},
 		{ID: "review", Kind: StepApproval, Of: []string{"classify"}},
 	}}
-	return cat
-}
-
-func TestRuleEditChangesAuthority(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name string
-		edit func(steps []Step, d *Decision)
-		want bool
-	}{
-		{"nothing", func([]Step, *Decision) {}, false},
-		{"label", func(_ []Step, d *Decision) { d.Paths[0].Label = "Large invoice" }, false},
-		{"spelled default match", func(_ []Step, d *Decision) { d.Paths[0].Rules.Match = rules.MatchAll }, false},
-		{"match", func(_ []Step, d *Decision) { d.Paths[0].Rules.Match = rules.MatchAny }, true},
-		{"value", func(_ []Step, d *Decision) { d.Paths[0].Rules.Rules[1].Value = "5000" }, true},
-		{"comparison", func(_ []Step, d *Decision) { d.Paths[0].Rules.Rules[1].Is = "less_than" }, true},
-		{"finish", func(_ []Step, d *Decision) { d.Paths[1].Finish = false }, true},
-		{"path name", func(_ []Step, d *Decision) { d.Paths[1].Name = "complaint" }, true},
-		{"path order", func(_ []Step, d *Decision) { d.Paths[0], d.Paths[1] = d.Paths[1], d.Paths[0] }, true},
-		{"unknown", func(_ []Step, d *Decision) { d.Unknown = "big" }, true},
-		{"step moved out of the path", func(steps []Step, _ *Decision) { steps[2].In = Branch{} }, true},
-		{"step moved to another path", func(steps []Step, _ *Decision) { steps[2].In.Path = "claim" }, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			next := decisionCatalog()
-			steps := next.Workflows["flow"].Steps
-			tt.edit(steps, steps[1].Decision)
-			if got := len(AuthorityChanges(decisionCatalog(), next)) > 0; got != tt.want {
-				t.Errorf("authority changed = %t, want %t", got, tt.want)
-			}
-		})
-	}
 }
 
 func TestContinues(t *testing.T) {
@@ -434,9 +400,9 @@ func TestContinues(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			next := decisionCatalog().Workflows["flow"]
+			next := decisionWorkflow()
 			tt.edit(&next)
-			if got := decisionCatalog().Workflows["flow"].Continues(next, tt.taken, tt.done); got != tt.want {
+			if got := decisionWorkflow().Continues(next, tt.taken, tt.done); got != tt.want {
 				t.Errorf("continues = %t, want %t", got, tt.want)
 			}
 		})

@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
@@ -75,7 +75,7 @@ func wireTaskPage(page storage.TaskPage, deliveries map[string]tasks.Event) (cli
 		item.Superseded = value.Superseded
 		if event := deliveries[value.ID]; event.Kind == tasks.Delivered {
 			var err error
-			if item.Integration, err = hub.ReadIntegration(event); err != nil {
+			if item.Integration, err = delivery.ReadIntegration(event); err != nil {
 				return client.TaskPage{}, err
 			}
 		}

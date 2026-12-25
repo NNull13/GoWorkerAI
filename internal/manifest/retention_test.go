@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows/authority"
 )
 
 func TestRetentionValidate(t *testing.T) {
@@ -93,11 +94,11 @@ func TestRetentionStaysOutOfAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changes := workflows.AuthorityChanges(base, next); len(changes) != 0 {
+	if changes := authority.Changes(base, next); len(changes) != 0 {
 		t.Fatalf("retention changed authority: %v", changes)
 	}
-	before, _ := workflows.Authority(base, "backend", "fix")
-	after, _ := workflows.Authority(next, "backend", "fix")
+	before, _ := authority.Of(base, "backend", "fix")
+	after, _ := authority.Of(next, "backend", "fix")
 	if before == "" || before != after {
 		t.Fatalf("authority hash changed with retention: %q != %q", before, after)
 	}

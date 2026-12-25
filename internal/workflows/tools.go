@@ -123,3 +123,13 @@ func GrantsServer(grants []string, server string, expose []string) bool {
 		return grant == server || (ok && (tool == "*" || slices.Contains(expose, tool)))
 	})
 }
+
+// TeamMember describes one named member of the operator's team roster.
+// Membership never grants permissions or tools.
+type TeamMember struct {
+	Name        string
+	Profile     string
+	Role        string
+	Description string
+	MaxParallel int
+}

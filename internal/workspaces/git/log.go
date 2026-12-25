@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/git"
 )
 
 // maxNewCommits bounds the commits that NewCommits reads.
@@ -19,7 +19,7 @@ const maxNewCommits = 100
 // no commits when after is empty, and only the last one when the project no
 // longer has after, as after a rewritten history. With files it also returns
 // the paths that each commit changes; those of a merge are the ones it brings.
-func (w *Workspace) NewCommits(ctx context.Context, project, branch, after, until string, files bool) (string, []triggers.Commit, error) {
+func (w *Workspace) NewCommits(ctx context.Context, project, branch, after, until string, files bool) (string, []git.Commit, error) {
 	if until == "" {
 		tip, err := w.BranchTip(ctx, project, branch)
 		if err != nil {
@@ -43,7 +43,7 @@ func (w *Workspace) NewCommits(ctx context.Context, project, branch, after, unti
 }
 
 // RecentCommits returns the last commits of branch as NewCommits does, at most count.
-func (w *Workspace) RecentCommits(ctx context.Context, project, branch string, count int, files bool) ([]triggers.Commit, error) {
+func (w *Workspace) RecentCommits(ctx context.Context, project, branch string, count int, files bool) ([]git.Commit, error) {
 	tip, err := w.BranchTip(ctx, project, branch)
 	if err != nil {
 		return nil, err
@@ -51,7 +51,7 @@ func (w *Workspace) RecentCommits(ctx context.Context, project, branch string, c
 	return readCommits(ctx, project, tip, count, files)
 }
 
-func readCommits(ctx context.Context, project, revs string, limit int, files bool) ([]triggers.Commit, error) {
+func readCommits(ctx context.Context, project, revs string, limit int, files bool) ([]git.Commit, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	const fields = 5
@@ -70,7 +70,7 @@ func readCommits(ctx context.Context, project, revs string, limit int, files boo
 	if len(parts)%fields != 1 {
 		return nil, fmt.Errorf("git log returned %d fields", len(parts))
 	}
-	commits := make([]triggers.Commit, 0, len(parts)/fields)
+	commits := make([]git.Commit, 0, len(parts)/fields)
 	for ; len(parts) > fields; parts = parts[fields:] {
 		// The files of a commit come after its message, in front of the next hash.
 		_, hash := cutLast(parts[0])
@@ -82,7 +82,7 @@ func readCommits(ctx context.Context, project, revs string, limit int, files boo
 		if err != nil {
 			return nil, fmt.Errorf("read the date of a commit: %w", err)
 		}
-		commits = append(commits, triggers.Commit{
+		commits = append(commits, git.Commit{
 			Hash: hash, Author: parts[1], At: at, Title: parts[3], Message: strings.TrimSpace(parts[4]), Files: paths,
 		})
 	}

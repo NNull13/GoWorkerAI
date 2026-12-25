@@ -9,7 +9,8 @@ import (
 	"unicode"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/delivery"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/triggering"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
@@ -148,7 +149,7 @@ func (s *server) failureItems(ctx context.Context, list []tasks.Task, held []sto
 			item.NextActions = failureActions(task)
 			failures = append(failures, item)
 		case deliveries[task.ID].Kind == tasks.DeliveryFailed:
-			failed, err := hub.ReadIntegration(deliveries[task.ID])
+			failed, err := delivery.ReadIntegration(deliveries[task.ID])
 			if err != nil {
 				return nil, err
 			}
@@ -278,7 +279,7 @@ func pauseActions(task tasks.Task, question *client.TaskDecision) []string {
 
 // triggerActions show why a trigger fails, or stop it. Most mailboxes that
 // fail have a password that the provider revoked.
-func triggerActions(trigger hub.TriggerStatus) []string {
+func triggerActions(trigger triggering.TriggerStatus) []string {
 	id := trigger.State.ID
 	actions := []string{"goworker triggers log " + id, "goworker triggers pause " + id}
 	if trigger.Source == triggers.MailSource {

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	hubtestdata "github.com/NNull13/GoWorkerAI/v2/internal/hub/testdata"
+	hubtestdata "github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest/testdata"
 )
 
 var updateReportGolden = flag.Bool("update", false, "rewrite golden files")

@@ -444,11 +444,13 @@ func sameDecision(a, b *Decision) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return sameAuthority([]any{decisionAuthority(*a)}, []any{decisionAuthority(*b)})
+	x, errX := json.Marshal(a.Canonical())
+	y, errY := json.Marshal(b.Canonical())
+	return errX == nil && errY == nil && string(x) == string(y)
 }
 
-// decisionAuthority returns the canonical fields of a decision. Labels stay out.
-func decisionAuthority(d Decision) any {
+// Canonical returns the canonical fields of a decision. Labels stay out.
+func (d Decision) Canonical() any {
 	// JSON tags define the canonical bytes of a decision; changing them changes the workflow authority hash.
 	type path struct {
 		Name   string       `json:"name"`

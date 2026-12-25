@@ -198,25 +198,6 @@ func TestRailsWidenedSkipsNewAuthorityAndCountsDefaults(t *testing.T) {
 	}
 }
 
-func TestRailsStayOutOfAuthority(t *testing.T) {
-	cat := authorityFixture()
-	before, _ := Authority(cat, "repo", "flow")
-	cat.Rails = Rails{Approval: ApprovalRails{Policy: ApprovalNever, Timeout: 5 * time.Hour}, Paths: PathRails{Deny: []string{"x"}}}
-	project := cat.Projects["repo"]
-	project.Rails.Diff.MaxLines = 10
-	cat.Projects["repo"] = project
-	flow := cat.Workflows["flow"]
-	flow.Rails.Budgets.TasksPerDay = 1
-	cat.Workflows["flow"] = flow
-	after, _ := Authority(cat, "repo", "flow")
-	if before != after {
-		t.Fatal("rails changed workflow authority")
-	}
-	if changes := AuthorityChanges(authorityFixture(), cat); len(changes) != 0 {
-		t.Fatalf("AuthorityChanges = %q", changes)
-	}
-}
-
 func TestAccessAbove(t *testing.T) {
 	for _, tt := range []struct {
 		access, ceiling string

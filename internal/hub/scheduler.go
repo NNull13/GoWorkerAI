@@ -17,6 +17,10 @@ import (
 // Ready closes once startup recovery has committed.
 func (h *Hub) Ready() <-chan struct{} { return h.ready }
 
+// Stop ends the deliveries and the event streams that requests opened. Run does it
+// when its context ends.
+func (h *Hub) Stop() { h.stop() }
+
 // Run recovers orphaned attempts and dispatches eligible tasks until ctx ends.
 // Call Run once, after acquiring exclusive ownership of the state directory.
 func (h *Hub) Run(ctx context.Context) error {
@@ -29,11 +33,11 @@ func (h *Hub) Run(ctx context.Context) error {
 		return fmt.Errorf("recover task state: %w", err)
 	}
 	defer context.AfterFunc(ctx, h.stop)()
-	resume := h.recoverDeliveries(ctx)
-	h.clearRetriedWorkspaces(ctx)
+	resume := h.RecoverDeliveries(ctx)
+	h.ClearRetriedWorkspaces(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	var poller sync.WaitGroup
-	poller.Go(func() { h.runTriggers(ctx) })
+	poller.Go(func() { h.RunTriggers(ctx) })
 	poller.Go(func() { h.pruner.Run(ctx) })
 	close(h.ready)
 	h.schedule(ctx, resume)
@@ -61,12 +65,12 @@ func (h *Hub) recoverTasks(ctx context.Context) error {
 func (h *Hub) schedule(parent context.Context, resume []string) {
 	const maxWorkers = 64
 	ctx, cancel := context.WithCancel(parent)
-	tick := time.NewTicker(h.maintenanceEvery)
+	tick := time.NewTicker(h.MaintenanceEvery)
 	defer tick.Stop()
 	var running sync.WaitGroup
-	defer func() { cancel(); running.Wait(); h.background.Wait() }()
+	defer func() { cancel(); running.Wait(); h.Background.Wait() }()
 	for _, id := range resume {
-		h.autoDeliver(ctx, id)
+		h.AutoDeliver(ctx, id)
 	}
 	finished := make(chan tasks.Task, maxWorkers)
 	workers := make(map[string]string)
@@ -79,9 +83,9 @@ func (h *Hub) schedule(parent context.Context, resume []string) {
 		if err := h.db.Expire(ctx, h.now()); err != nil && ctx.Err() == nil {
 			log.Printf("expire approvals: %v", err)
 		}
-		h.resumeQuota(ctx)
-		h.wakeCoordinators(ctx)
-		if err := h.cleanupTerminal(ctx, workers); err != nil && ctx.Err() == nil {
+		h.ResumeQuota(ctx)
+		h.WakeCoordinators(ctx)
+		if err := h.CleanupTerminal(ctx, workers); err != nil && ctx.Err() == nil {
 			log.Printf("cleanup terminal workspaces: %v", err)
 		}
 	}
@@ -93,17 +97,17 @@ func (h *Hub) schedule(parent context.Context, resume []string) {
 		default:
 		}
 		if len(workers) < maxWorkers && ctx.Err() == nil {
-			task, err := h.claim(ctx, slices.Collect(maps.Keys(workers)))
+			task, err := h.Claim(ctx, slices.Collect(maps.Keys(workers)))
 			if err == nil {
 				workerCtx, stop := context.WithCancel(ctx)
 				workers[task.ID] = task.AttemptID
-				h.notify.start(task.ID, task.AttemptID, stop)
+				h.notify.Start(task.ID, task.AttemptID, stop)
 				running.Go(func() {
-					h.run(workerCtx, task)
+					h.Runner.Run(workerCtx, task)
 					stop()
-					h.notify.clear(task.ID, task.AttemptID)
+					h.notify.Clear(task.ID, task.AttemptID)
 					finished <- task
-					h.autoDeliver(ctx, task.ID)
+					h.AutoDeliver(ctx, task.ID)
 				})
 				continue
 			}
@@ -113,7 +117,7 @@ func (h *Hub) schedule(parent context.Context, resume []string) {
 		}
 		select {
 		case <-ctx.Done():
-		case <-h.notify.wake:
+		case <-h.notify.Wake:
 		case <-tick.C:
 			maintain()
 		case task := <-finished:

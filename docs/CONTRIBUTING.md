@@ -26,7 +26,7 @@ The window has its own Go module. Run its checks from `desktop/` when you change
 
 ## Verification
 
-Give each production file one matching unit test file for its unit-level behavior. Put new unit tests for `inputs.go` in `inputs_test.go`. Use a separate integration or acceptance test file for behavior across components. Add a regression test for bug fixes and exercise the failure paths affected by the change, such as cancellation, invalid input, or stale approval.
+Give each production file one matching unit test file for its unit-level behavior. Put new unit tests for `inputs.go` in `inputs_test.go`, and those of the window script `board.js` in `desktop/board_test.go`. Besides them, a folder may have one `integration_test.go` for behavior across components, one `contract_test.go`, and one `helpers_test.go` without tests of its own. `internal/archtest` checks it. Add a regression test for bug fixes and exercise the failure paths affected by the change, such as cancellation, invalid input, or stale approval.
 
 Run these commands from the root module or `desktop/`, as appropriate. Run them in both directories when both modules change.
 

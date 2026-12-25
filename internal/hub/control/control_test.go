@@ -1,0 +1,339 @@
+package control_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/autonomy"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+)
+
+func TestPauseHoldsDispatchUntilResume(t *testing.T) {
+	ctx := t.Context()
+	db := hubtest.OpenStore(t)
+	log := &hubtest.StepLog{}
+	h := hubtest.RevisionHub(t, db, t.TempDir(), log, nil)
+	hubtest.StartHub(t, h)
+	hubtest.PublishConfig(t, h, hubtest.TwoProjectConfig)
+
+	log.Hang.Store(true)
+	running := hubtest.SubmitOn(t, h, "plain", "repo")
+	hubtest.WaitForStatus(t, db, running.ID, tasks.Running)
+
+	if err := h.Pause(ctx, "  lunch break "); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Pause(ctx, "ignored second reason"); err != nil {
+		t.Fatalf("pausing a paused hub = %v", err)
+	}
+	queued := hubtest.SubmitOn(t, h, "plain", "other")
+	time.Sleep(100 * time.Millisecond) // several scheduler passes
+	if got, err := db.Get(ctx, queued.ID); err != nil || got.Status != tasks.Queued {
+		t.Fatalf("task submitted while paused = %+v, %v; want queued", got, err)
+	}
+	if got, err := db.Get(ctx, running.ID); err != nil || got.Status != tasks.Running {
+		t.Fatalf("running task = %+v, %v; the pause must not stop it", got, err)
+	}
+	status, err := h.Status(ctx)
+	if err != nil || !status.Paused || status.PausedBy != "operator" || status.PausedWhy != "lunch break" {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	events, err := db.EventsAfter(ctx, 0, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countKind(events, tasks.HubPaused); n != 1 {
+		t.Fatalf("hub_paused events = %d, want 1", n)
+	}
+
+	log.Hang.Store(false)
+	if err := h.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Cancel(ctx, running.ID); err != nil { // frees the only slot
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, db, queued.ID, tasks.Succeeded)
+	if status, err := h.Status(ctx); err != nil || status.Paused || status.PausedBy != "" || status.PausedWhy != "" {
+		t.Fatalf("status after resume = %+v, %v", status, err)
+	}
+}
+
+func countKind(events []storage.FeedEvent, kind tasks.EventKind) int {
+	n := 0
+	for _, event := range events {
+		if event.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func TestPauseRejectsALongReason(t *testing.T) {
+	h := hub.New(hub.Deps{Store: hubtest.OpenStore(t)})
+	err := h.Pause(t.Context(), strings.Repeat("x", autonomy.MaxPauseReasonBytes+1))
+	var failure *fault.Error
+	if !errors.As(err, &failure) || failure.Kind != fault.InputInvalid {
+		t.Fatalf("Pause = %v, want an invalid input error", err)
+	}
+	if status, err := h.Status(t.Context()); err != nil || status.Paused {
+		t.Fatalf("status = %+v, %v; a rejected pause must not pause", status, err)
+	}
+}
+
+func TestCancelTreeStopsTheMission(t *testing.T) {
+	ctx := t.Context()
+	db := hubtest.OpenStore(t)
+	h := hubtest.RevisionHub(t, db, t.TempDir(), &hubtest.StepLog{}, nil)
+	hubtest.PublishConfig(t, h, hubtest.TwoProjectConfig)
+	if err := h.Pause(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	submitChild := func(parent string) tasks.Task {
+		t.Helper()
+		key := fmt.Sprintf("%s/%d", parent, time.Now().UnixNano())
+		task, _, err := h.Submit(ctx, storage.Request{Workflow: "plain", Project: "repo", Key: key, ParentTaskID: parent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	root := submitChild("")
+	done, live := submitChild(root.ID), submitChild(root.ID)
+	grandchild := submitChild(live.ID)
+	unrelated := submitChild("")
+	if err := h.Cancel(ctx, done.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	cancelled, err := h.CancelTree(ctx, root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{root.ID, live.ID, grandchild.ID}; !slices.Equal(cancelled, want) {
+		t.Fatalf("cancelled = %v, want %v", cancelled, want)
+	}
+	for _, id := range []string{root.ID, done.ID, live.ID, grandchild.ID} {
+		if got, err := db.Get(ctx, id); err != nil || got.Status != tasks.Cancelled {
+			t.Fatalf("task %s = %+v, %v; want cancelled", id, got, err)
+		}
+	}
+	if got, err := db.Get(ctx, unrelated.ID); err != nil || got.Status != tasks.Queued {
+		t.Fatalf("unrelated task = %+v, %v; want queued", got, err)
+	}
+
+	again, err := h.CancelTree(ctx, root.ID)
+	if err != nil || len(again) != 0 {
+		t.Fatalf("second CancelTree = %v, %v; want nothing left to cancel", again, err)
+	}
+	if _, err := h.CancelTree(ctx, "t_999"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("CancelTree of an unknown task = %v", err)
+	}
+}
+
+// repinConfig's demo workflow runs an edit step, an approval and a review by
+// the one member of the reviewer role. The team needs a coordinator, which
+// launches the other workflow.
+const repinConfig = `{
+	"apiVersion":"goworker/v1",
+	"projects":{"repo":{"root":"/repo"}},
+	"tools":[{"name":"task.submit","kind":"hub","workflows":["launch"]}],
+	"profiles":{"coord":{"adapter":"fake","tools":["task.submit"]},"dev":{"adapter":"fake","access":"edit"},"rev":{"adapter":"fake"}},
+	"team":{"pilot":{"profile":"coord","role":"coordinator","description":"Queues work."},"lin":{"profile":"rev","role":"reviewer","description":"Reviews."}},
+	"workflows":{"launch":{"projects":["repo"],"steps":[
+		{"id":"plan","type":"agent","profile":"dev"},
+		{"id":"ok","type":"approval","of":["plan"]}
+	]},"demo":{"projects":["repo"],"steps":[
+		{"id":"implement","type":"agent","profile":"dev"},
+		{"id":"gate","type":"approval","of":["implement"]},
+		{"id":"review","type":"agent","role":"reviewer"}
+	]}},
+	"approvals":{"timeout":"1h"}
+}`
+
+// removalWorkspace counts workspace removals.
+type removalWorkspace struct {
+	*hubtest.AcceptanceWorkspace
+	removed atomic.Int32
+}
+
+func (w *removalWorkspace) Remove(context.Context, string, string) error {
+	w.removed.Add(1)
+	return nil
+}
+
+// startRepinHub publishes repinConfig and runs edit while the first agent
+// invocation of each task runs, so the change lands mid-task. It returns what
+// the unconfirmed publication of edit reported.
+func startRepinHub(t *testing.T, edit string) (*hub.Hub, *removalWorkspace, *atomic.Int32, chan *fault.Error) {
+	t.Helper()
+	db := hubtest.OpenStore(t)
+	ws := &removalWorkspace{AcceptanceWorkspace: &hubtest.AcceptanceWorkspace{Diff: []byte("changed")}}
+	var invocations atomic.Int32
+	reported := make(chan *fault.Error, 1)
+	var h *hub.Hub
+	h = hub.New(hub.Deps{
+		Store: db, Workspace: ws, StateDir: t.TempDir(),
+		Specs: manifest.Adapters{{Name: agents.Fake, MaxTurns: true}},
+		NewAgent: func(string, agents.Options) (agents.Agent, error) {
+			return hubtest.AgentFunc(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
+				if invocations.Add(1) == 1 {
+					active, err := db.Active(ctx)
+					if err != nil {
+						return agents.Result{}, err
+					}
+					_, err = h.Publish(ctx, []byte(edit), active.ID, false)
+					var confirm *fault.Error
+					if errors.As(err, &confirm) && confirm.Kind == fault.AuthorityConfirmation {
+						reported <- confirm
+						_, err = h.Publish(ctx, []byte(edit), active.ID, true)
+					}
+					if err != nil {
+						return agents.Result{}, err
+					}
+				}
+				return fake.New(fake.Config{Message: "done"}).Run(ctx, step, sink)
+			}), nil
+		},
+	})
+	hubtest.StartHub(t, h)
+	if _, err := h.Publish(t.Context(), []byte(repinConfig), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	return h, ws, &invocations, reported
+}
+
+func approveSoleGate(t *testing.T, h *hub.Hub) {
+	t.Helper()
+	gate := hubtest.SoleApproval(t, h.Intake.Store)
+	if _, err := h.Decide(t.Context(), gate.ID, gate.Hash, tasks.Approve, ""); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+}
+
+func TestRunningTaskSurvivesUnrelatedAuthorityChanges(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{"member joins the reviewer role", `"team":{`, `"team":{"sam":{"profile":"dev","role":"reviewer","description":"Reviews too."},`},
+		{"member with another role", `"team":{`, `"team":{"pat":{"profile":"dev","role":"builder","description":"Builds."},`},
+		{"new workflow", `"workflows":{`, `"workflows":{"other":{"projects":["repo"],"steps":[{"id":"build","type":"agent","profile":"dev"}]},`},
+		{"new profile", `"profiles":{`, `"profiles":{"ops":{"adapter":"fake","access":"edit"},`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, _, invocations, reported := startRepinHub(t, strings.Replace(repinConfig, tt.old, tt.new, 1))
+			task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.AwaitingApproval)
+			select {
+			case confirm := <-reported:
+				if len(confirm.Stops) != 0 {
+					t.Fatalf("publication would stop %v", confirm.Stops)
+				}
+			default:
+			}
+			approveSoleGate(t, h)
+			hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.Succeeded)
+			if got := invocations.Load(); got != 2 {
+				t.Fatalf("agent invocations = %d, want 2", got)
+			}
+		})
+	}
+}
+
+func TestChangedStepHoldsTaskUntilRepin(t *testing.T) {
+	changed := strings.Replace(repinConfig, `"rev":{"adapter":"fake"}`, `"rev":{"adapter":"fake","max_turns":5}`, 1)
+	h, ws, invocations, reported := startRepinHub(t, changed)
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.AwaitingApproval)
+	select {
+	case confirm := <-reported:
+		if !slices.Equal(confirm.Stops, []string{task.ID}) || !strings.Contains(confirm.Error(), task.ID) {
+			t.Fatalf("confirmation = %v, stops %v", confirm, confirm.Stops)
+		}
+	case <-time.After(hubtest.Wait):
+		t.Fatal("the publication needed no confirmation")
+	}
+	// The gate itself did not change, so the approval stands.
+	approveSoleGate(t, h)
+
+	held := hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.Paused)
+	if held.Reason != tasks.PauseConfigChanged || held.Step != 2 || !held.ResumeAt.IsZero() {
+		t.Fatalf("held task = %+v", held)
+	}
+	if invocations.Load() != 1 || ws.removed.Load() != 0 {
+		t.Fatalf("invocations = %d, removals = %d", invocations.Load(), ws.removed.Load())
+	}
+	// A held task is never resumed by the quota timer.
+	h.ResumeQuota(t.Context())
+	if got, err := h.Intake.Store.Get(t.Context(), task.ID); err != nil || got.Reason != tasks.PauseConfigChanged {
+		t.Fatalf("after quota tick: %+v, %v", got, err)
+	}
+
+	active, err := h.Intake.Store.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repinned, err := h.Repin(t.Context(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repinned.Revision != active.ID || repinned.Revision == task.Revision {
+		t.Fatalf("repinned revision = %s, want %s", repinned.Revision, active.ID)
+	}
+	hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.Succeeded)
+	if got := invocations.Load(); got != 2 {
+		t.Fatalf("agent invocations = %d, want only the review to run again", got)
+	}
+	if _, err := h.Repin(t.Context(), task.ID); !errors.Is(err, storage.ErrConflict) {
+		t.Fatalf("repin of a finished task = %v", err)
+	}
+}
+
+func TestRepinRefusesARevisionThatChangedCompletedSteps(t *testing.T) {
+	changed := strings.Replace(repinConfig, `"rev":{"adapter":"fake"}`, `"rev":{"adapter":"fake","max_turns":5}`, 1)
+	h, _, _, _ := startRepinHub(t, changed)
+	task, _, err := h.Submit(t.Context(), storage.Request{Workflow: "demo", Project: "repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.AwaitingApproval)
+	approveSoleGate(t, h)
+	hubtest.WaitForStatus(t, h.Intake.Store, task.ID, tasks.Paused)
+	active, err := h.Intake.Store.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := strings.Replace(changed, `{"id":"implement","type":"agent","profile":"dev"},`, `{"id":"draft","type":"agent","profile":"dev"},`, 1)
+	reordered = strings.Replace(reordered, `"of":["implement"]`, `"of":["draft"]`, 1)
+	if _, err := h.Publish(t.Context(), []byte(reordered), active.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Repin(t.Context(), task.ID); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), "steps it completed") {
+		t.Fatalf("repin = %v", err)
+	}
+	if got, err := h.Intake.Store.Get(t.Context(), task.ID); err != nil || got.Reason != tasks.PauseConfigChanged {
+		t.Fatalf("refused repin changed the task: %+v, %v", got, err)
+	}
+}

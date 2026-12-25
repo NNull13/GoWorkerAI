@@ -4,6 +4,11 @@ import (
 	"maps"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/finished"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/git"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/github"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/mail"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/schedule"
 )
 
 // Trigger is an admission rule in the active catalog.
@@ -16,18 +21,18 @@ type Trigger struct {
 	CatchUp  string
 	Inputs   map[string]string
 	Mapping  triggers.Mapping
-	Schedule *triggers.Schedule
-	GitHub   *triggers.GitHub
-	Git      *triggers.Git
-	Mail     *triggers.Mail
+	Schedule *schedule.Schedule
+	GitHub   *github.Issues
+	Git      *git.Source
+	Mail     *mail.Mailbox
 	// PullRequests is the source of a pull_request trigger, and Drafts whether drafts count.
-	PullRequests *triggers.PullRequests
+	PullRequests *github.Pulls
 	Drafts       bool
-	Finished     *triggers.Finished
+	Finished     *finished.Source
 	// Sample is a representative request of a webhook trigger.
 	Sample *triggers.Item
 	// MailConfig is the mailbox of a mail trigger as the manifest writes it.
-	MailConfig triggers.MailConfig
+	MailConfig mail.Config
 	// Repository and Label configure a github trigger, and Repository and Branch
 	// a pull_request one.
 	Repository string
@@ -75,7 +80,7 @@ func (t Trigger) ByRequest() bool {
 	return t.Source == triggers.FireSource || t.Source == triggers.WebhookSource
 }
 
-func (t Trigger) widens(prior Trigger) bool {
+func (t Trigger) Widens(prior Trigger) bool {
 	return prior.Source != t.Source || prior.Project != t.Project || prior.Workflow != t.Workflow ||
 		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch || t.Drafts && !prior.Drafts || prior.After != t.After || prior.Outcome != t.Outcome || !prior.MailConfig.Equal(t.MailConfig) ||
 		prior.Timezone != t.Timezone || !maps.Equal(prior.Inputs, t.Inputs) ||
@@ -92,11 +97,38 @@ func limitRaised(prior, next int) bool {
 
 func catchUpRank(mode string) int {
 	switch mode {
-	case triggers.Once:
+	case schedule.Once:
 		return 1
-	case triggers.All:
+	case schedule.All:
 		return 2
 	default:
 		return 0
 	}
 }
+
+// Who can reach the webhooks of a daemon. Without a reach nothing listens.
+const (
+	// ReachComputer accepts only what runs on the same computer.
+	ReachComputer = "computer"
+	// ReachNetwork accepts also the private network of the computer.
+	ReachNetwork = "network"
+	// ReachOutside accepts what a tunnel of the person brings from a public address.
+	ReachOutside = "outside"
+
+	// DefaultWebhookPort is the port of the webhooks when the manifest names none.
+	DefaultWebhookPort = 8765
+)
+
+// Webhooks says how other programs can reach the webhook triggers.
+type Webhooks struct {
+	Reach string
+	Port  int
+	// PublicURL is the address of the tunnel, for ReachOutside.
+	PublicURL string
+}
+
+// On reports whether the daemon listens for webhooks.
+func (w Webhooks) On() bool { return w.Reach != "" }
+
+// Widens reports whether w opens something that prior did not.
+func (w Webhooks) Widens(prior Webhooks) bool { return w.On() && w != prior }

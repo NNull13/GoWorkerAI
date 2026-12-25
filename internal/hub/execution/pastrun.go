@@ -1,0 +1,152 @@
+package execution
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/execution/prompts"
+	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+)
+
+// pastRun is what the events of a task say about its earlier attempts.
+type pastRun struct {
+	hub      *Runner
+	workflow workflows.Workflow
+	evidence evidence.Results
+	// approved is the approved work that no later step can have changed.
+	approved *tasks.Subject[workflows.StepEvidence]
+	revision *evidence.Revision
+}
+
+// observe applies the next event of the task.
+func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
+	switch event.Kind {
+	case tasks.CoordinatorWoken, tasks.EventKind(tasks.Waiting):
+		p.evidence.Round.Observe(event)
+	case tasks.StepSkipped:
+		// Neither a skipped step nor a decision changes the workspace, so an
+		// approval before it still holds.
+		p.evidence.Cut = ""
+	case tasks.StepDecided:
+		p.evidence.Cut = ""
+		return evidence.KeepPath(p.evidence.Taken, event)
+	case tasks.StepCompleted, tasks.CheckFailed, tasks.FixAttemptCompleted:
+		var step workflows.StepEvidence
+		if err := json.Unmarshal(event.Data, &step); err != nil {
+			return err
+		}
+		p.evidence.Add(step)
+		p.approved = nil
+		if event.Kind == tasks.StepCompleted && p.revision != nil && p.revision.Step == step.Step {
+			p.revision = nil
+		}
+	case tasks.ApprovalApproved:
+		// The stop cut the approval, not the step that follows it.
+		p.evidence.Cut = ""
+		return p.approve(ctx, event)
+	case tasks.ApprovalChangesRequested:
+		p.evidence.Cut = ""
+		return p.requestChanges(ctx, event)
+	case tasks.ReviewRevise:
+		if p.revision = p.evidence.Rework(p.workflow, event.Step); p.revision == nil {
+			return fmt.Errorf("review round at step %d has no step to send back", event.Step)
+		}
+	case tasks.ApprovalSuperseded, tasks.TaskRepinned:
+		// A repin moves the task to the active revision on the operator's
+		// decision, so an approval pinned to the prior revision no longer gates it.
+		p.approved = nil
+	case tasks.EventKind(tasks.Paused):
+		reason, err := reasonOf(event)
+		if err != nil {
+			return err
+		}
+		// A budget pause starts before an invocation, so a named revision
+		// keeps its own checkpoint.
+		if p.revision != nil && reason != tasks.PauseBudget {
+			p.revision.QuotaPaused = true
+		}
+	case tasks.EventKind(tasks.Ready):
+		reason, err := reasonOf(event)
+		if err != nil {
+			return err
+		}
+		switch reason {
+		case tasks.ReadyQuotaElapsed:
+			p.evidence.Cut = prompts.ModelFallbackPreamble
+		case tasks.ReadyLoginResumed:
+			p.evidence.Cut = prompts.LoginPreamble
+		case tasks.ReadyDaemonStopped:
+			p.evidence.Cut = prompts.CutPreamble
+		default:
+			return nil
+		}
+		if event.Step < len(p.workflow.Steps) && p.workflow.Steps[event.Step].Kind == workflows.StepAgent && p.workflow.Route(event.Step, p.evidence.Taken) != workflows.RouteSkips {
+			// The approved work was checked before this step, which may have changed it since.
+			p.approved = nil
+		}
+	}
+	return nil
+}
+
+func (p *pastRun) approve(ctx context.Context, event tasks.Event) error {
+	row, err := p.approval(ctx, event)
+	if err != nil || row.State != tasks.Approved {
+		return err
+	}
+	var subject tasks.Subject[workflows.StepEvidence]
+	if err := json.Unmarshal(row.Subject, &subject); err != nil {
+		return err
+	}
+	p.approved = &subject
+	return nil
+}
+
+func (p *pastRun) requestChanges(ctx context.Context, event tasks.Event) error {
+	row, err := p.approval(ctx, event)
+	if err != nil {
+		return err
+	}
+	index, ok := p.workflow.RevisedStep(event.Step, p.evidence.Taken)
+	if !ok || event.Step >= len(p.workflow.Steps) || row.State != tasks.ChangesRequested {
+		return fmt.Errorf("revision request %s has no agent step to run again", row.ID)
+	}
+	var by struct {
+		Actor tasks.Actor `json:"actor"`
+	}
+	if err := json.Unmarshal(event.Data, &by); err != nil {
+		return err
+	}
+	switch by.Actor.Kind {
+	case tasks.ActorOperator:
+		p.evidence.Asked = append(p.evidence.Asked, row.Feedback)
+	case tasks.ActorAuto:
+		p.evidence.Railed = append(p.evidence.Railed, row.Feedback)
+	}
+	// The next approval shows the revision's attempts, not the history it replaces.
+	p.approved, p.evidence.Ordered = nil, nil
+	p.revision = &evidence.Revision{Step: p.workflow.Steps[index].ID, Feedback: row.Feedback, Named: p.workflow.Steps[event.Step].Revise != ""}
+	return nil
+}
+
+// approval returns the approval that an event names.
+func (p *pastRun) approval(ctx context.Context, event tasks.Event) (tasks.Approval, error) {
+	var data struct {
+		ID string `json:"approval_id"`
+	}
+	if err := json.Unmarshal(event.Data, &data); err != nil {
+		return tasks.Approval{}, err
+	}
+	return p.hub.Store.Approval(ctx, data.ID)
+}
+
+// reasonOf returns the reason that a status event gives.
+func reasonOf(event tasks.Event) (string, error) {
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	err := json.Unmarshal(event.Data, &data)
+	return data.Reason, err
+}

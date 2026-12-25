@@ -13,6 +13,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/cli"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
@@ -22,8 +23,8 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mail"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/mcp"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools/script"
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/gh"
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/imap"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/github/gh"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/mail/imap"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 	gitworkspace "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
@@ -34,7 +35,7 @@ func daemonDeps(stateDir string) serveDeps {
 	return serveDeps{
 		Dir:            stateDir,
 		ProviderProbes: map[string]func(context.Context) agents.Connection{"codex": codex.Connection, "claude": claude.Connection, "antigravity": antigravity.Connection},
-		NewBrokerForHub: func(getHub func() *hub.Hub) hub.BrokerFactory {
+		NewBrokerForHub: func(getHub func() *hub.Hub) sessions.BrokerFactory {
 			return func(c workflows.Catalog, a tools.Auditor, task tasks.Task) *tools.Broker {
 				secrets := func(name string) (string, error) { return getHub().Secret(name) }
 				return tools.New(c, map[string]tools.Runner{
@@ -195,14 +196,14 @@ type hubTasks struct {
 	taskID, attemptID string
 }
 
-func (t hubTasks) session() (*hub.Hub, hub.AgentSession, error) {
+func (t hubTasks) session() (*hub.Hub, sessions.AgentSession, error) {
 	h := t.getHub()
 	if h == nil {
-		return nil, hub.AgentSession{}, errors.New("hub unavailable")
+		return nil, sessions.AgentSession{}, errors.New("hub unavailable")
 	}
 	sess, ok := h.AgentSessionForAttempt(t.taskID, t.attemptID)
 	if !ok {
-		return nil, hub.AgentSession{}, errors.New("no active agent session")
+		return nil, sessions.AgentSession{}, errors.New("no active agent session")
 	}
 	return h, sess, nil
 }
@@ -222,7 +223,7 @@ func (t hubTasks) Submit(ctx context.Context, input json.RawMessage) (json.RawMe
 	if err := json.Unmarshal(input, &req); err != nil {
 		return nil, err
 	}
-	task, err := h.AgentSubmitTask(ctx, sess, hub.AgentLaunch(req))
+	task, err := h.AgentSubmitTask(ctx, sess, sessions.AgentLaunch(req))
 	if err != nil {
 		return nil, err
 	}

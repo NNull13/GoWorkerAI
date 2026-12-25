@@ -5,13 +5,13 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/triggering"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
 
 func (s *server) handleTriggers(w http.ResponseWriter, r *http.Request) {
 	items, err := s.hub.Triggers(r.Context())
-	respond(w, client.TriggerList{Triggers: wireList(items, func(item hub.TriggerStatus) client.Trigger {
+	respond(w, client.TriggerList{Triggers: wireList(items, func(item triggering.TriggerStatus) client.Trigger {
 		state := item.State
 		var next *time.Time
 		if !item.NextAt.IsZero() {
@@ -54,7 +54,7 @@ func (s *server) handleTriggerTry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, err := s.hub.TryTrigger(r.Context(), req.ID, req.Trigger, req.Workflow, req.Password)
-	respond(w, client.TriggerTrial{Items: wireList(items, func(item hub.TriggerTrial) client.TriggerTrialItem {
+	respond(w, client.TriggerTrial{Items: wireList(items, func(item triggering.TriggerTrial) client.TriggerTrialItem {
 		wire := client.TriggerTrialItem{Item: item.Key, Title: item.Title, By: item.By, Starts: item.Skip == "", Reason: item.Skip, Detail: item.Detail, Inputs: item.Inputs, TaskID: item.TaskID}
 		if !item.At.IsZero() {
 			wire.At = new(item.At.UTC())

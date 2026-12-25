@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/reading"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -68,7 +68,7 @@ func wireTaskSteps(steps []storage.StepUsage) []client.TaskStep {
 	return out
 }
 
-func wireUsage(report hub.UsageReport) client.UsageReport {
+func wireUsage(report reading.UsageReport) client.UsageReport {
 	out := client.UsageReport{
 		Days:     report.Days,
 		Attempts: make([]client.UsageAttempt, 0, len(report.Attempts)),

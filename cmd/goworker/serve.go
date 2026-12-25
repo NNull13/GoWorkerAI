@@ -22,11 +22,14 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/api"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/access"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/platform/process"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
-	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/github"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/mail"
 	"github.com/NNull13/GoWorkerAI/v2/internal/webhook"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
@@ -43,7 +46,7 @@ type serveDeps struct {
 	ProviderProbes  map[string]func(context.Context) agents.Connection
 	ProbeContext    context.Context
 	NewBroker       func(workflows.Catalog, tools.Auditor) *tools.Broker
-	NewBrokerForHub func(func() *hub.Hub) hub.BrokerFactory
+	NewBrokerForHub func(func() *hub.Hub) sessions.BrokerFactory
 	// Dir is the private state directory the daemon owns.
 	Dir string
 	// OpenStore opens the durable store at path, inside Dir.
@@ -53,9 +56,9 @@ type serveDeps struct {
 	// NewAgent builds the agent adapter registered under a name.
 	NewAgent agents.Factory
 	// GitHubAPI and OpenMail read what the github and mail triggers watch.
-	GitHubAPI triggers.GitHubAPI
-	OpenMail  triggers.MailOpener
-	ProbeTool hub.ToolProbe
+	GitHubAPI github.API
+	OpenMail  mail.Opener
+	ProbeTool access.ToolProbe
 	// Specs lists the adapters manifests may reference. The CLI validates
 	// manifests with the same list.
 	Specs manifest.Adapters
@@ -102,7 +105,7 @@ func serve(ctx context.Context, deps serveDeps) error {
 	defer listener.Close()
 
 	var app *hub.Hub
-	var newBroker hub.BrokerFactory
+	var newBroker sessions.BrokerFactory
 	if deps.NewBroker == nil && deps.NewBrokerForHub != nil {
 		newBroker = deps.NewBrokerForHub(func() *hub.Hub { return app })
 	}

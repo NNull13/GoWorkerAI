@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows/authority"
 )
 
 func TestCatalogMapsConfig(t *testing.T) {
@@ -259,7 +260,7 @@ func TestLegacyManifestAuthorityDigest(t *testing.T) {
 	}
 	// The approval timeout left this digest when it moved to rails.
 	const want = "fbcf9f5930ca063a38e822f71598263c1522c8e48847bb731b4bfe923c847c19"
-	if got, ok := workflows.Authority(cat, "backend", "fix"); !ok || got != want {
+	if got, ok := authority.Of(cat, "backend", "fix"); !ok || got != want {
 		t.Fatalf("authority = %q, %t, want %q", got, ok, want)
 	}
 }
@@ -308,8 +309,8 @@ func TestLoadExpandsImplicitCheckAndRewritesEachApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	implicitHash, _ := workflows.Authority(cat, "backend", "fix")
-	if explicitHash, ok := workflows.Authority(explicitCatalog, "backend", "fix"); !ok || explicitHash != implicitHash {
+	implicitHash, _ := authority.Of(cat, "backend", "fix")
+	if explicitHash, ok := authority.Of(explicitCatalog, "backend", "fix"); !ok || explicitHash != implicitHash {
 		t.Fatalf("implicit authority %q differs from explicit authority %q", implicitHash, explicitHash)
 	}
 }
@@ -345,7 +346,7 @@ func TestKeepAwakeCanonicalAndAuthority(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if changes := workflows.AuthorityChanges(baseline, cat); len(changes) != 0 {
+			if changes := authority.Changes(baseline, cat); len(changes) != 0 {
 				t.Fatalf("authority changes = %v", changes)
 			}
 		})

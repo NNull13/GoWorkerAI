@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/access"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 )
@@ -72,7 +72,7 @@ func tokenRequired(w http.ResponseWriter) {
 func (s *server) authenticate(w http.ResponseWriter, r *http.Request, headers []string) (caller, bool) {
 	secret, ok := bearerToken(headers)
 	if !ok {
-		problem(w, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID", hub.ErrTokenInvalid)
+		problem(w, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID", access.ErrTokenInvalid)
 		return caller{}, false
 	}
 	if len(s.operatorToken) > 0 && subtle.ConstantTimeCompare([]byte(secret), s.operatorToken) == 1 {
@@ -84,7 +84,7 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request, headers []
 	}
 	token, err := s.hub.AuthenticateToken(r.Context(), secret)
 	switch {
-	case errors.Is(err, hub.ErrTokenInvalid):
+	case errors.Is(err, access.ErrTokenInvalid):
 		problem(w, http.StatusUnauthorized, "OPERATOR_TOKEN_INVALID", err)
 		return caller{}, false
 	case err != nil:

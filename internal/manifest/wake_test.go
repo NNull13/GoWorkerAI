@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows/authority"
 )
 
 func wakeOutput() *Output {
@@ -73,7 +74,7 @@ func TestWakeDefaultsReachTheCatalogAndAuthority(t *testing.T) {
 		!slices.Equal(wake.On, workflows.DefaultWakeOn) {
 		t.Fatalf("wake = %+v", wake)
 	}
-	before, _ := workflows.Authority(cat, "backend", "fix")
+	before, _ := authority.Of(cat, "backend", "fix")
 	editWorkflow(&c, func(w *Workflow) { w.Steps[0].Wake = &StepWake{MaxWakes: new(13), Batch: "30s"} })
 	cat, err = c.normalized().Catalog()
 	if err != nil {
@@ -82,7 +83,7 @@ func TestWakeDefaultsReachTheCatalogAndAuthority(t *testing.T) {
 	if wake := cat.Workflows["fix"].Steps[0].Wake; wake.MaxWakes != 13 || wake.Batch != 30*time.Second {
 		t.Fatalf("wake = %+v", wake)
 	}
-	if after, _ := workflows.Authority(cat, "backend", "fix"); after == before {
+	if after, _ := authority.Of(cat, "backend", "fix"); after == before {
 		t.Fatal("a wake budget change must change workflow authority")
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
@@ -201,46 +202,6 @@ func (s *server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	respond(w, task, nil)
 }
 
-func (s *server) handleChoosePath(w http.ResponseWriter, r *http.Request) {
-	var req client.ChoosePathRequest
-	if !decode(w, r, &req, client.MaxChoosePathBytes) {
-		return
-	}
-	value, err := s.hub.ChoosePath(r.Context(), r.PathValue("id"), req.Decision, req.Path)
-	respond(w, wireTask(value), err)
-}
-
-func (s *server) handleDecideStart(w http.ResponseWriter, r *http.Request) {
-	var req client.StartDecisionRequest
-	if !decode(w, r, &req, client.MaxStartDecisionBytes) {
-		return
-	}
-	decision, err := decisionOf(client.DecisionRequest{Decision: req.Decision})
-	if err != nil {
-		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
-		return
-	}
-	value, err := s.hub.DecideStart(r.Context(), r.PathValue("id"), decision, req.Reason)
-	respond(w, wireTask(value), err)
-}
-
-func (s *server) handleStartApproval(w http.ResponseWriter, r *http.Request) {
-	var req client.StartApproval
-	if !decode(w, r, &req, client.MaxStartDecisionBytes) {
-		return
-	}
-	respond(w, req, s.hub.SetStartApproval(r.Context(), req.On))
-}
-
-func handleTryDecision(w http.ResponseWriter, r *http.Request) {
-	var req client.TryDecisionRequest
-	if !decode(w, r, &req, client.MaxTryDecisionBytes) {
-		return
-	}
-	value, err := hub.TryDecision(req.Decision, req.Values)
-	respond(w, value, err)
-}
-
 func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	var req client.SubmitTaskRequest
 	if !decode(w, r, &req, client.MaxSubmitTaskBytes) {
@@ -253,49 +214,6 @@ func (s *server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	result := wireTask(value)
 	result.Deduplicated = deduplicated
 	respond(w, result, err)
-}
-
-// decisionOf returns the decision that req asks for. A request that names none
-// is an error, never a rejection.
-func decisionOf(req client.DecisionRequest) (tasks.Decision, error) {
-	var decision tasks.Decision
-	switch req.Decision {
-	case client.DecisionApprove:
-		decision = tasks.Approve
-	case client.DecisionReject:
-		decision = tasks.Reject
-	case client.DecisionRequestChanges:
-		decision = tasks.RequestChanges
-	case "":
-		return "", errors.New("decision is required: approve, reject or request_changes")
-	default:
-		return "", fmt.Errorf("unknown decision %q", req.Decision)
-	}
-	if req.Feedback != "" && decision != tasks.RequestChanges {
-		return "", errors.New("feedback is only valid with request_changes")
-	}
-	return decision, nil
-}
-
-func (s *server) handleDecide(w http.ResponseWriter, r *http.Request) {
-	var req client.DecisionRequest
-	if !decode(w, r, &req, client.MaxDecideApprovalBytes) {
-		return
-	}
-	decision, err := decisionOf(req)
-	if err != nil {
-		problem(w, http.StatusBadRequest, "INVALID_REQUEST", err)
-		return
-	}
-	if decision != tasks.RequestChanges && !allow(w, r, client.ScopeAll) {
-		return
-	}
-	if decision == tasks.RequestChanges {
-		_, err = s.hub.RequestChanges(r.Context(), r.PathValue("id"), req.Hash, req.Feedback)
-	} else {
-		_, err = s.hub.Decide(r.Context(), r.PathValue("id"), req.Hash, decision, req.Reason)
-	}
-	respond(w, client.Acceptance{Accepted: err == nil}, err)
 }
 
 func (s *server) handleCancel(w http.ResponseWriter, r *http.Request) {
@@ -389,36 +307,6 @@ func usageDays(query url.Values) (int, error) {
 	return days, nil
 }
 
-func (s *server) handlePause(w http.ResponseWriter, r *http.Request) {
-	err := s.hub.Pause(r.Context(), r.URL.Query().Get("reason"))
-	respond(w, client.PauseResult{Paused: err == nil}, err)
-}
-
-func (s *server) handleResume(w http.ResponseWriter, r *http.Request) {
-	force := r.URL.Query().Get("force")
-	if force != "" && force != "true" {
-		problem(w, http.StatusBadRequest, "INVALID_REQUEST", errors.New("force must be true"))
-		return
-	}
-	err := s.hub.ResumeRecovery(r.Context(), force == "true")
-	result := client.ResumeResult{Resumed: err == nil}
-	if err == nil {
-		var status storage.HubStatus
-		status, err = s.reader.HubStatus(r.Context())
-		result.Held = wireHeld(status.Held)
-	}
-	respond(w, result, err)
-}
-
-func (s *server) handleAutonomyPause(w http.ResponseWriter, r *http.Request) {
-	err := s.hub.PauseAutonomy(r.Context(), r.URL.Query().Get("reason"))
-	respond(w, client.AutonomyResult{Paused: true}, err)
-}
-
-func (s *server) handleAutonomyResume(w http.ResponseWriter, r *http.Request) {
-	respond(w, client.AutonomyResult{}, s.hub.ResumeAutonomy(r.Context()))
-}
-
 func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
@@ -435,7 +323,7 @@ func decode(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 }
 
 func respond(w http.ResponseWriter, value any, err error) {
-	if failure, ok := errors.AsType[*hub.Error](err); ok {
+	if failure, ok := errors.AsType[*fault.Error](err); ok {
 		if status, code := useCaseProblem(failure.Kind); code != "" {
 			problem(w, status, code, err)
 			return
@@ -467,37 +355,37 @@ func respond(w http.ResponseWriter, value any, err error) {
 	}
 }
 
-func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
+func useCaseProblem(kind fault.ErrorKind) (status int, code string) {
 	switch kind {
-	case hub.ExpectRequired:
+	case fault.ExpectRequired:
 		return http.StatusBadRequest, "EXPECT_REQUIRED"
-	case hub.ConfigInvalid:
+	case fault.ConfigInvalid:
 		return http.StatusBadRequest, "CONFIG_INVALID"
-	case hub.RevisionConflict:
+	case fault.RevisionConflict:
 		return http.StatusConflict, "REVISION_CONFLICT"
-	case hub.AuthorityConfirmation:
+	case fault.AuthorityConfirmation:
 		return http.StatusConflict, "AUTHORITY_CONFIRMATION"
-	case hub.InputInvalid:
+	case fault.InputInvalid:
 		return http.StatusBadRequest, "INPUT_INVALID"
-	case hub.IdempotencyConflict:
+	case fault.IdempotencyConflict:
 		return http.StatusConflict, "IDEMPOTENCY_CONFLICT"
-	case hub.NoActiveConfig:
+	case fault.NoActiveConfig:
 		return http.StatusBadRequest, "NO_ACTIVE_CONFIG"
-	case hub.ReasonRequired:
+	case fault.ReasonRequired:
 		return http.StatusBadRequest, "REASON_REQUIRED"
-	case hub.EvidenceChanged:
+	case fault.EvidenceChanged:
 		return http.StatusConflict, "EVIDENCE_CHANGED"
-	case hub.PolicyChanged:
+	case fault.PolicyChanged:
 		return http.StatusConflict, "POLICY_CHANGED"
-	case hub.FeedbackInvalid:
+	case fault.FeedbackInvalid:
 		return http.StatusBadRequest, "FEEDBACK_INVALID"
-	case hub.NoteInvalid:
+	case fault.NoteInvalid:
 		return http.StatusBadRequest, "NOTE_INVALID"
-	case hub.RevisionLimit:
+	case fault.RevisionLimit:
 		return http.StatusConflict, "REVISION_LIMIT"
-	case hub.RailBlocked:
+	case fault.RailBlocked:
 		return http.StatusConflict, "RAIL_BLOCKED"
-	case hub.DeliveryFailed:
+	case fault.DeliveryFailed:
 		return http.StatusConflict, "DELIVERY_FAILED"
 	default:
 		return 0, ""
@@ -506,7 +394,7 @@ func useCaseProblem(kind hub.ErrorKind) (status int, code string) {
 
 func problem(w http.ResponseWriter, status int, code string, err error) {
 	body := client.ErrorResponse{Code: code, Message: err.Error()}
-	var failure *hub.Error
+	var failure *fault.Error
 	if code == "AUTHORITY_CONFIRMATION" && errors.As(err, &failure) {
 		body.Changes, body.Stops = failure.Changes, failure.Stops
 	}

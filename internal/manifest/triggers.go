@@ -10,6 +10,13 @@ import (
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/finished"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/fire"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/git"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/github"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/mail"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/schedule"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/webhook"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -22,7 +29,7 @@ type triggerDTO struct {
 	Drafts     bool                    `json:"drafts,omitempty" yaml:"drafts,omitempty"`
 	After      string                  `json:"after,omitempty" yaml:"after,omitempty"`
 	Outcome    string                  `json:"outcome,omitempty" yaml:"outcome,omitempty"`
-	Mail       *triggers.MailConfig    `json:"mail,omitempty" yaml:"mail,omitempty"`
+	Mail       *mail.Config            `json:"mail,omitempty" yaml:"mail,omitempty"`
 	Cron       string                  `json:"cron,omitempty" yaml:"cron,omitempty"`
 	Timezone   string                  `json:"timezone,omitempty" yaml:"timezone,omitempty"`
 	CatchUp    string                  `json:"catch_up,omitempty" yaml:"catch_up,omitempty"`
@@ -44,11 +51,11 @@ func (t triggerDTO) normalized() triggerDTO {
 			t.Timezone = "UTC"
 		}
 		if t.CatchUp == "" {
-			t.CatchUp = triggers.Skip
+			t.CatchUp = schedule.Skip
 		}
 	}
 	if t.Source == triggers.WorkflowSource && t.Outcome == "" {
-		t.Outcome = triggers.OutcomeSucceeded
+		t.Outcome = finished.Succeeded
 	}
 	t.Target.Inputs = maps.Clone(t.Target.Inputs)
 	t.Sample = maps.Clone(t.Sample)
@@ -223,12 +230,12 @@ func (t triggerDTO) compileSchedule(result *workflows.Trigger) (map[string]any, 
 	if t.Timezone == "" {
 		return nil, errors.New("timezone is required")
 	}
-	schedule, err := triggers.ParseSchedule(t.Cron, t.Timezone, t.CatchUp)
+	slots, err := schedule.Parse(t.Cron, t.Timezone, t.CatchUp)
 	if err != nil {
 		return nil, err
 	}
-	result.Schedule = schedule
-	item, err := schedule.Item(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
+	result.Schedule = slots
+	item, err := slots.Item(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +246,7 @@ func (t triggerDTO) compileGitHub(result *workflows.Trigger) (map[string]any, er
 	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil {
 		return nil, errors.New("cron, timezone, catch_up, and sample are not supported for github triggers")
 	}
-	source, err := triggers.NewGitHub(t.Repository, t.Label)
+	source, err := github.NewIssues(t.Repository, t.Label)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +261,7 @@ func (t triggerDTO) compilePullRequests(result *workflows.Trigger) (map[string]a
 	if !validBranch(t.Branch) {
 		return nil, errors.New("branch must name the branch that the pull requests go into")
 	}
-	source, err := triggers.NewPullRequests(t.Repository, t.Branch, t.Drafts)
+	source, err := github.NewPulls(t.Repository, t.Branch, t.Drafts)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +276,7 @@ func (t triggerDTO) compileGit(result *workflows.Trigger) (map[string]any, error
 	if !validBranch(t.Branch) {
 		return nil, errors.New("branch must name a local branch of the project")
 	}
-	result.Git = triggers.NewGit(t.Project, t.Branch).WithConditions(t.Conditions)
+	result.Git = git.New(t.Project, t.Branch).WithConditions(t.Conditions)
 	return result.Git.Fields(), nil
 }
 
@@ -277,7 +284,7 @@ func (t triggerDTO) compileMail(result *workflows.Trigger) (map[string]any, erro
 	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Repository != "" || t.Label != "" {
 		return nil, errors.New("mail triggers take only a mail section")
 	}
-	source, err := triggers.NewMail(*t.Mail)
+	source, err := mail.New(*t.Mail)
 	if err != nil {
 		return nil, fmt.Errorf("mail: %w", err)
 	}
@@ -292,10 +299,10 @@ func (t triggerDTO) compileFinished(result *workflows.Trigger, after workflows.W
 	if !after.AllowsProject(t.Project) {
 		return nil, errors.New("after must name a workflow that is allowed on the trigger project")
 	}
-	if t.Outcome != triggers.OutcomeSucceeded && t.Outcome != triggers.OutcomeFailed && t.Outcome != triggers.OutcomeAny {
+	if t.Outcome != finished.Succeeded && t.Outcome != finished.Failed && t.Outcome != finished.Any {
 		return nil, errors.New("outcome must be succeeded, failed, or any")
 	}
-	result.Finished = triggers.NewFinished(t.Project, t.After, t.Outcome, sampleInputs(after))
+	result.Finished = finished.New(t.Project, t.After, t.Outcome, sampleInputs(after))
 	return result.Finished.Fields(), nil
 }
 
@@ -306,7 +313,7 @@ func (t triggerDTO) compileWebhook(result *workflows.Trigger) (map[string]any, e
 	if t.Limits.MaxPerHour == 0 && t.Limits.MaxPerDay == 0 {
 		return nil, errors.New("webhook triggers need limits.max_per_hour or limits.max_per_day, so whoever gets the key cannot spend without end")
 	}
-	item, err := triggers.WebhookSample(t.Sample)
+	item, err := webhook.Sample(t.Sample)
 	if err != nil {
 		return nil, fmt.Errorf("sample: %w", err)
 	}
@@ -328,7 +335,7 @@ func (t triggerDTO) compileFire() (map[string]any, error) {
 	if t.Sample == nil {
 		data = nil
 	}
-	sample, err := triggers.FireFields("sample", data)
+	sample, err := fire.Fields("sample", data)
 	if err != nil {
 		return nil, fmt.Errorf("sample: %w", err)
 	}

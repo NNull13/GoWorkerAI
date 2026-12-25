@@ -103,7 +103,7 @@ func TestEventsQueryValidationAndTimeout(t *testing.T) {
 		"limit=0", "limit=broken", "limit=1&limit=2",
 		"task=%ZZ", "task=a&task=b", "task_id=t_0001", "unknown=1",
 	} {
-		handler := NewHandler(nil, nil, testOperatorToken)
+		handler := NewHandler(hub.New(hub.Deps{}), nil, testOperatorToken)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, operatorRequest(http.MethodGet, "/events?"+query, nil))
 		if response.Code != http.StatusBadRequest {

@@ -15,21 +15,25 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `client` | Typed Go client for the Unix control socket and the source of its JSON request and response types. |
 | `client/repository` | Git root, project name, and language detection with its commands for a local repository, shared by `goworker init` and the desktop first run. |
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
-| `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
-| `internal/hub/checks` | Reads what a check printed: the Go tests that failed, whether a change can be the cause, and the lines worth keeping. |
-| `internal/hub/patch` | Reads what a Git patch changes. |
-| `internal/hub/report` | Builds the audit report of a task and of the tasks it launched, within the size a client accepts. |
-| `internal/hub/retention` | Removes the old files and events of finished tasks, by hand and every day. |
-| `internal/hub/risk` | Rates a change against the rails of a project. |
-| `internal/hub/slots` | Limits how many tasks a team member runs and how many commands a project runs at once. |
-| `internal/hub/statedir` | Names the files in the state directory, and reads and writes them without following planted links. |
-| `internal/hub/handoff` | Reads the structured answer at the end of an agent's report. |
+| `internal/hub` | Joins the modules below it: publishes the configuration, dispatches tasks, and starts and stops everything. Each module holds one responsibility and reaches the others only through what it is given. |
+| `internal/hub/{intake,catalogs,budget}` | Admission of tasks with their target and pre-approval, the parsed configuration of each revision, and the budgets of the day. |
+| `internal/hub/execution` | Runs the steps of a task: workspace, agents, checks, decisions, pauses and restores. `members` and `models` choose who runs a step, `prompts` writes what an agent reads, `output` stores what it reports, and `handoff` reads its answer. |
+| `internal/hub/{checks,patch,slots}` | What a check printed, what a Git patch changes, and how many tasks and commands run at once. |
+| `internal/hub/{approval,guard,evidence}` | Approvals with their automatic part in `approval/risk`, whether a task keeps the authority it started with, and what the steps of a task gave so far. |
+| `internal/hub/{delivery,retention}` | Delivery of finished work and the end of a task, and the removal of old files and events. |
+| `internal/hub/{control,autonomy,access}` | Pause, cancel, recovery and keep-awake; the switch of the automatic decisions; and the tokens and secrets. |
+| `internal/hub/{coordination,sessions}` | When a coordinator wakes and what it reads, and the tool sessions of the agents at work. |
+| `internal/hub/triggering` | Polls the triggers, starts their tasks, and tries them out. |
+| `internal/hub/{providers,signals,reading}` | Use limits of the providers, who to wake when something changes, and what people read: logs, differences, usage and `reading/report`, the audit report of a task. |
+| `internal/hub/{fault,statedir}` | The errors that a caller can tell apart, and the files of the state directory, read and written without following planted links. |
+| `internal/hub/hubtest` | Starts hubs for the tests, with agents and workspaces that answer what a test tells them. |
 | `internal/webhook` | The port that other programs send their requests to: who can reach it, how they prove the key, and its certificate. It follows the published configuration. |
 | `internal/manifest` | Strict YAML and JSON loading, validation against caller-supplied adapters, canonical snapshots, and conversion to the workflow catalog. |
-| `internal/workflows` | Workflow catalog, input validation, prompt composition, decisions and the ways through a workflow, and execution authority policy. |
+| `internal/workflows` | Workflow catalog, input validation, prompt composition, rails, decisions and the ways through a workflow. `workflows/authority` says what a configuration may do. |
 | `internal/rules` | Exact numbers, and rules that compare a text, a number, or a yes or no, for the conditions of triggers and the decisions of workflows. A filter reads a missing value as an empty one; a strict reading answers that it cannot tell. |
-| `internal/triggers` | What starts a trigger: cron schedules, commits on a branch, GitHub label events, mail, finished tasks, requests, and input templates. It reaches GitHub and mail servers through the `GitHubAPI` and `MailOpener` ports. |
-| `internal/triggers/{gh,imap}` | The readers behind those ports: the logged-in `gh` command line, and an IMAP client that only reads. |
+| `internal/triggers` | What every trigger source shares: the items it gives, their conditions, and the templates that turn an item into inputs. |
+| `internal/triggers/{schedule,git,github,mail,webhook,finished,fire}` | One package for each kind of source: cron slots, commits on a branch, GitHub labels and pull requests, mail, requests of other programs, finished tasks, and starts by hand. They reach GitHub and mail servers through the ports `github.API` and `mail.Opener`. |
+| `internal/triggers/github/gh`, `internal/triggers/mail/imap` | The readers behind those ports: the logged-in `gh` command line, and an IMAP client that only reads. |
 | `internal/skills` | Skill values and front matter validation. |
 | `internal/tasks` | Task, approval, revision, delivery, and audit event records, with typed states and task transitions. |
 | `internal/agents` | The `Agent` port with its normalized `Event` stream, `Step`, `Result`, and `Usage`, the `ErrUncertain` error, the `Registry` that maps agent names to constructors, and the private installation of skills. It imports no implementation. |
@@ -57,9 +61,9 @@ The daemon recovers orphaned attempts before it serves requests. The dispatcher 
 
 For imports between GoWorkerAI packages, apply these rules to production code.
 
-1. Domain packages may import only the Go standard library, without the packages that reach files, processes, databases or the network. The workflow catalog also uses values from `internal/skills` and `internal/triggers`. The workflow catalog and the triggers share the rules of `internal/rules`. The skills package uses YAML for front matter.
+1. Domain packages may import only the Go standard library, without the packages that reach files, processes, databases or the network. The workflow catalog also uses values from `internal/skills` and `internal/triggers`. The workflow catalog and the triggers share the rules of `internal/rules`. The parts of `internal/workflows` and `internal/triggers` may import their parent and each other. The skills package uses YAML for front matter.
 2. Capability packages (`internal/agents`, `internal/tools`, `internal/workspaces`, and `internal/storage`) may import domain and platform packages.
-3. Implementations below a capability package or `internal/triggers` may import their own parent, domain and platform packages, and the public `client`.
+3. Implementations below a capability package, and the readers of the trigger sources, may import their own parent, domain and platform packages, and the public `client`.
 4. Configuration (`internal/manifest`) may import domain packages and use specification types from capability packages.
 5. Application packages (`internal/hub`, `internal/api`, `internal/cli`, `internal/eval`, `internal/agentmcp`, and `internal/webhook`) may import domain, configuration, capability and platform packages, and the public `client`. `internal/api` and `internal/webhook` may also import the hub and its subpackages. An application package may import its own subpackages, such as `internal/hub/checks`, which may import each other but never it.
 6. Platform packages (`internal/platform/...`) may import only the Go standard library.
@@ -68,7 +72,9 @@ For imports between GoWorkerAI packages, apply these rules to production code.
 
 Shared test helpers under a capability's nested `internal/` directory may import their parent capability, domain packages, and `internal/clitest`, which writes the scripts that stand in for provider CLIs in tests. The desktop module uses the public client and cannot import core `internal/` packages.
 
-`internal/archtest` enforces the package import rules using non-test imports. Classify new packages in the test as the layout changes. Each exception needs a reason. Remove its allowlist entry when the dependency is fixed.
+A folder is a module with one responsibility, and it holds few files. When it grows past 16 source files, split it; three older packages have a higher limit, which can only go down.
+
+`internal/archtest` enforces the package import rules using non-test imports, the size of a folder, and one test file for each source file. Classify new packages in the test as the layout changes. Each exception needs a reason. Remove its allowlist entry when the dependency is fixed.
 
 ## Extension boundaries
 

@@ -20,6 +20,9 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
+// Adapter names the agent that runs a project check command.
+const Adapter = "command"
+
 var (
 	packageName    = regexp.MustCompile(`^[[:alnum:]_][[:alnum:]_./+-]*$`)
 	testFailure    = regexp.MustCompile(`^\s*--- FAIL: (\S+) \(\d+(\.\d+)?s\)$`)

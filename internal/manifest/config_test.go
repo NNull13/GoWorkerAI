@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows/authority"
 )
 
 // validConfig returns a fresh valid config on every call, so tests may
@@ -524,7 +525,7 @@ func continuationManifest(limit string, fields string) string {
 }
 
 func TestContinuationSnapshotAndAuthority(t *testing.T) {
-	var baseline, authority string
+	var baseline, known string
 	for _, tt := range []struct {
 		limit string
 		want  int
@@ -533,25 +534,25 @@ func TestContinuationSnapshotAndAuthority(t *testing.T) {
 		if err != nil || cat.Profiles["senior-dev"].MaxContinues != tt.want {
 			t.Fatalf("limit %q: profile = %+v, err = %v", tt.limit, cat.Profiles["senior-dev"], err)
 		}
-		hash, ok := workflows.Authority(cat, "backend", "fix")
+		hash, ok := authority.Of(cat, "backend", "fix")
 		if !ok {
 			t.Fatal("missing workflow authority")
 		}
 		switch tt.limit {
 		case "":
-			baseline, authority = string(snapshot), hash
+			baseline, known = string(snapshot), hash
 			if strings.Contains(baseline, "max_continues") {
 				t.Fatalf("default limit present in %s", snapshot)
 			}
 		case "0":
-			if string(snapshot) != baseline || hash != authority {
+			if string(snapshot) != baseline || hash != known {
 				t.Fatal("explicit zero changed snapshot or authority")
 			}
 		default:
-			if !strings.Contains(string(snapshot), "max_continues") || hash == authority {
+			if !strings.Contains(string(snapshot), "max_continues") || hash == known {
 				t.Fatalf("limit %s missing from snapshot or authority", tt.limit)
 			}
-			authority = hash
+			known = hash
 		}
 	}
 }
@@ -835,7 +836,7 @@ func TestStepContextSnapshotAndAuthority(t *testing.T) {
 	if steps[2].Context.TouchesInput != "issue" {
 		t.Fatalf("dynamic context = %+v", steps[2].Context)
 	}
-	if changes := workflows.AuthorityChanges(prior, next); len(changes) != 0 {
+	if changes := authority.Changes(prior, next); len(changes) != 0 {
 		t.Fatalf("context changed authority: %v", changes)
 	}
 
@@ -873,7 +874,7 @@ func TestCheckFormatSnapshotAndAuthority(t *testing.T) {
 		next.Projects["backend"].Check.Format != workflows.CheckFormatGoTest {
 		t.Fatalf("check format snapshot = %s, %v", roundTrip, err)
 	}
-	if changes := workflows.AuthorityChanges(prior, next); !slices.Contains(changes, "project/backend") ||
+	if changes := authority.Changes(prior, next); !slices.Contains(changes, "project/backend") ||
 		!slices.Contains(changes, "workflow/fix/backend") {
 		t.Fatalf("check format authority changes = %v", changes)
 	}
@@ -1064,8 +1065,8 @@ func TestModelListKeepsWorkflowAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, ok := workflows.Authority(scalar, "backend", "fix")
-	b, found := workflows.Authority(multi, "backend", "fix")
+	a, ok := authority.Of(scalar, "backend", "fix")
+	b, found := authority.Of(multi, "backend", "fix")
 	if !ok || !found || a != b {
 		t.Fatalf("authority for scalar = %q, list = %q", a, b)
 	}

@@ -23,7 +23,7 @@ func TestProviderQueryValidation(t *testing.T) {
 }
 
 func TestProvidersRouteGuardAndMethod(t *testing.T) {
-	handler := NewHandler(nil, nil, testOperatorToken)
+	handler := NewHandler(hub.New(hub.Deps{}), nil, testOperatorToken)
 	for _, tt := range []struct {
 		method, authorization string
 		want                  int

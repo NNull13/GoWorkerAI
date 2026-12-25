@@ -10,7 +10,8 @@ import (
 	"strings"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/reading"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/slots"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
@@ -173,7 +174,7 @@ func (s *server) teamMember(cfg teamConfigView, name string, mcpServers []string
 	}
 }
 
-func (s *server) handleAgentTeam(w http.ResponseWriter, r *http.Request, _ hub.AgentSession) {
+func (s *server) handleAgentTeam(w http.ResponseWriter, r *http.Request, _ sessions.AgentSession) {
 	cfg, ok, err := s.loadTeamConfig(r.Context())
 	if err != nil {
 		respond(w, nil, err)
@@ -224,7 +225,7 @@ func splitToolsAndMCP(grants, mcpServers []string) (toolNames, mcpNames []string
 // sumTeamUsage totals the report per team member. An attempt that named a
 // profile directly has no member, so it counts for the profile's only member
 // and is left out when several members share the profile.
-func sumTeamUsage(report hub.UsageReport, profileOf map[string]string) map[string]client.TeamUsage {
+func sumTeamUsage(report reading.UsageReport, profileOf map[string]string) map[string]client.TeamUsage {
 	soleMember := map[string]string{}
 	shared := map[string]bool{}
 	for name, profile := range profileOf {

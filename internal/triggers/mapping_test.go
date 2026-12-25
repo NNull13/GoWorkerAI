@@ -3,10 +3,12 @@ package triggers
 import (
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/fire"
 )
 
 func TestRenderTriggerMapping(t *testing.T) {
-	fields, err := FireFields("req", []byte(`{"title":"ééééé","count":9223372036854775807,"yes":true,"amount":1000.50}`))
+	fields, err := fire.Fields("req", []byte(`{"title":"ééééé","count":9223372036854775807,"yes":true,"amount":1000.50}`))
 	if err != nil {
 		t.Fatal(err)
 	}

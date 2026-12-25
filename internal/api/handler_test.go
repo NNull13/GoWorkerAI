@@ -7,18 +7,26 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/client"
+	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
+	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
+	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
+	gitws "github.com/NNull13/GoWorkerAI/v2/internal/workspaces/git"
 )
 
 func TestHandlerRejectsInvalidRequests(t *testing.T) {
-	handler := NewHandler(nil, nil, testOperatorToken)
+	handler := NewHandler(hub.New(hub.Deps{}), nil, testOperatorToken)
 	for _, tt := range []struct {
 		name, path, body, message string
 	}{
@@ -64,7 +72,7 @@ func TestUsageDaysQuery(t *testing.T) {
 	}
 	for _, path := range []string{"/usage?days=0", "/team/work?days=0"} {
 		response := httptest.NewRecorder()
-		NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, operatorRequest(http.MethodGet, path, nil))
+		NewHandler(hub.New(hub.Deps{}), nil, testOperatorToken).ServeHTTP(response, operatorRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_REQUEST") {
 			t.Fatalf("%s = %d %s", path, response.Code, response.Body.String())
 		}
@@ -159,7 +167,7 @@ func TestShutdownRoute(t *testing.T) {
 }
 
 func TestEmptyOperatorTokenRefusesMutations(t *testing.T) {
-	handler := NewHandler(nil, nil, "")
+	handler := NewHandler(hub.New(hub.Deps{}), nil, "")
 	for _, auth := range []string{"", "Bearer ", "Bearer x"} {
 		r := httptest.NewRequest(http.MethodPost, "/resume", http.NoBody)
 		if auth != "" {
@@ -174,7 +182,7 @@ func TestEmptyOperatorTokenRefusesMutations(t *testing.T) {
 }
 
 func TestOperatorRoutesRejectForeignBearer(t *testing.T) {
-	handler := NewHandler(nil, nil, testOperatorToken)
+	handler := NewHandler(hub.New(hub.Deps{}), nil, testOperatorToken)
 	for _, route := range operatorPaths {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			r := httptest.NewRequest(route.method, route.path, http.NoBody)
@@ -264,7 +272,7 @@ func TestDecideRequestResolvesDecision(t *testing.T) {
 
 // A body without a decision must never reject the work.
 func TestDecideEndpointRefusesUnclearBodies(t *testing.T) {
-	handler := NewHandler(nil, nil, testOperatorToken)
+	handler := NewHandler(hub.New(hub.Deps{}), nil, testOperatorToken)
 	for _, body := range []string{
 		`{"hash":"h"}`,
 		`{"approve":true,"hash":"h"}`,
@@ -281,15 +289,15 @@ func TestDecideEndpointRefusesUnclearBodies(t *testing.T) {
 
 func TestRevisionErrorsMapToProblems(t *testing.T) {
 	for _, tt := range []struct {
-		kind   hub.ErrorKind
+		kind   fault.ErrorKind
 		status int
 		code   string
 	}{
-		{hub.FeedbackInvalid, http.StatusBadRequest, "FEEDBACK_INVALID"},
-		{hub.RevisionLimit, http.StatusConflict, "REVISION_LIMIT"},
+		{fault.FeedbackInvalid, http.StatusBadRequest, "FEEDBACK_INVALID"},
+		{fault.RevisionLimit, http.StatusConflict, "REVISION_LIMIT"},
 	} {
 		response := httptest.NewRecorder()
-		respond(response, nil, &hub.Error{Kind: tt.kind, Err: errors.New("detail")})
+		respond(response, nil, &fault.Error{Kind: tt.kind, Err: errors.New("detail")})
 		if response.Code != tt.status || !strings.Contains(response.Body.String(), `"code":"`+tt.code+`"`) {
 			t.Errorf("kind %d: response = %d %s", tt.kind, response.Code, response.Body.String())
 		}
@@ -302,7 +310,7 @@ func TestAuthorityProblemChanges(t *testing.T) {
 		want bool
 	}{{"AUTHORITY_CONFIRMATION", true}, {"OTHER", false}} {
 		w := httptest.NewRecorder()
-		problem(w, 409, tt.code, &hub.Error{Kind: hub.AuthorityConfirmation, Err: errors.New("changed"), Changes: []string{"profile/a", "workflow/b"}, Stops: []string{"t_0001"}})
+		problem(w, 409, tt.code, &fault.Error{Kind: fault.AuthorityConfirmation, Err: errors.New("changed"), Changes: []string{"profile/a", "workflow/b"}, Stops: []string{"t_0001"}})
 		var body map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
@@ -312,5 +320,317 @@ func TestAuthorityProblemChanges(t *testing.T) {
 		if ok != tt.want || listed != tt.want || (ok && (!reflect.DeepEqual(got, []any{"profile/a", "workflow/b"}) || !reflect.DeepEqual(stops, []any{"t_0001"}))) {
 			t.Fatalf("%s: %v", tt.code, body)
 		}
+	}
+}
+
+func TestFailedDeliveryNeedsAPerson(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	config := `{"apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},"profiles":{"agent":{"adapter":"fake"}},
+		"rails":{"git":{"protected_branches":["release"]}},
+		"workflows":{"demo":{"projects":["repo"],"steps":[{"id":"write","type":"agent","profile":"agent"}]}}}`
+	rev, err := db.Publish(ctx, "none", []byte(config), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := func(status tasks.Status, work tasks.Delivery) tasks.Task {
+		if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "repo", Signature: strings.Repeat("0", 64)}); err != nil {
+			t.Fatal(err)
+		}
+		task, err := db.Claim(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Finish(ctx, task.ID, task.AttemptID, status, "", work); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	empty := finish(tasks.Succeeded, tasks.Delivery{})
+	task := finish(tasks.Succeeded, tasks.Delivery{Branch: "goworker/x", Commit: strings.Repeat("a", 40)})
+	failure := `{"into":"it's","method":"squash","keep_branch":true,"reason":"the merge into it's has conflicts","conflicts":["a.go"]}`
+	if err := db.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.DeliveryFailed, Data: json.RawMessage(failure)}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir(), Specs: manifest.Adapters{{Name: agents.Fake}}, Workspace: gitws.New()}), db, testOperatorToken)
+	get := func(path string, into any) {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, operatorRequest(http.MethodGet, path, nil))
+		if err := json.Unmarshal(w.Body.Bytes(), into); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body)
+		}
+	}
+	var inbox client.Inbox
+	get("/inbox", &inbox)
+	want := []string{"goworker deliver " + task.ID + ` --into 'it'\''s' --squash --keep-branch`, "goworker handle " + task.ID + ` --note "..."`}
+	if len(inbox.Items) != 1 || inbox.Items[0].Kind != client.InboxDelivery || inbox.Items[0].TaskID != task.ID ||
+		inbox.Items[0].Reason == "" || !slices.Equal(inbox.Items[0].Conflicts, []string{"a.go"}) || !slices.Equal(inbox.Items[0].NextActions, want) {
+		t.Fatalf("inbox = %+v", inbox)
+	}
+	if len(inbox.Ready) != 0 {
+		t.Errorf("ready = %+v, want none while the delivery is a failure", inbox.Ready)
+	}
+	var detail client.Task
+	get("/tasks/"+task.ID, &detail)
+	if detail.Integration == nil || detail.Integration.State != client.IntegrationFailed || detail.Integration.At == nil {
+		t.Errorf("integration = %+v", detail.Integration)
+	}
+
+	scoped := createToken(t, handler, "bot")
+	for _, tt := range []struct {
+		name, id, body, token string
+		status                int
+		code                  string
+	}{
+		{"no token", task.ID, "{}", "", http.StatusUnauthorized, "OPERATOR_TOKEN"},
+		{"unknown field", task.ID, `{"push":true}`, testOperatorToken, http.StatusBadRequest, "INVALID"},
+		{"unconfirmed protected branch", task.ID, `{"into":"release"}`, testOperatorToken, http.StatusConflict, "RAIL_BLOCKED"},
+		{"wrong confirmation", task.ID, `{"into":"release","confirm_protected":"main"}`, testOperatorToken, http.StatusConflict, "RAIL_BLOCKED"},
+		{"scoped token", task.ID, `{}`, scoped, http.StatusForbidden, "PERSON_REQUIRED"},
+		{"scoped token that confirms the protected branch", task.ID, `{"into":"release","confirm_protected":"release"}`, scoped, http.StatusForbidden, "PERSON_REQUIRED"},
+		{"scoped token with a dry run", task.ID, `{"dry_run":true}`, scoped, http.StatusForbidden, "PERSON_REQUIRED"},
+		{"no work", empty.ID, "{}", testOperatorToken, http.StatusConflict, "CONFLICT"},
+		{"unknown task", "t_9999", "{}", testOperatorToken, http.StatusNotFound, "NOT_FOUND"},
+	} {
+		if w := postJSON(handler, "/tasks/"+tt.id+"/deliver", tt.body, tt.token); w.Code != tt.status || !strings.Contains(w.Body.String(), tt.code) {
+			t.Errorf("%s: %d %s, want %d %s", tt.name, w.Code, w.Body, tt.status, tt.code)
+		}
+	}
+
+	// A list says only where finished deliveries went, so a commit leads to its task.
+	listed := func() *client.Integration {
+		var page client.TaskPage
+		get("/tasks", &page)
+		return page.Tasks[len(page.Tasks)-1].Integration
+	}
+	if got := listed(); got != nil {
+		t.Errorf("listed integration of a failed delivery = %+v", got)
+	}
+
+	if w := postJSON(handler, "/tasks/"+task.ID+"/handle", `{"note":"merged by hand"}`, testOperatorToken); w.Code != http.StatusOK {
+		t.Fatalf("handle = %d %s", w.Code, w.Body)
+	}
+	get("/inbox", &inbox)
+	if len(inbox.Items) != 0 {
+		t.Errorf("inbox after handle = %+v", inbox)
+	}
+
+	if err := db.RecordTaskEvent(ctx, task.ID, tasks.Event{Kind: tasks.Delivered, Data: json.RawMessage(`{"into":"develop","commit":"abc"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(); got == nil || got.State != client.IntegrationDelivered || got.Into != "develop" || got.Commit != "abc" {
+		t.Errorf("listed integration = %+v", got)
+	}
+
+	finished := finish(tasks.Succeeded, tasks.Delivery{Branch: "goworker/y", Commit: strings.Repeat("b", 40)})
+	inbox = client.Inbox{}
+	get("/inbox", &inbox)
+	if len(inbox.Items) != 0 || len(inbox.Ready) != 1 || inbox.Ready[0].Kind != client.InboxReady || inbox.Ready[0].TaskID != finished.ID ||
+		inbox.Ready[0].NextActions[0] != "goworker deliver "+finished.ID {
+		t.Errorf("inbox with finished work = %+v", inbox)
+	}
+}
+
+// postJSON posts body to path with token as the bearer credential; an empty
+// token sends no Authorization header.
+func postJSON(handler http.Handler, path, body, token string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	return w
+}
+
+func TestHandleEndpointMarksFailedTasksHandled(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func() tasks.Task {
+		task, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: strings.Repeat("0", 64)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	failed := submit()
+	claimed, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Finish(ctx, claimed.ID, claimed.AttemptID, tasks.Failed, "boom", tasks.Delivery{}); err != nil {
+		t.Fatal(err)
+	}
+	queued := submit()
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"ok"}`, "token"); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "OPERATOR_TOKEN_INVALID") {
+		t.Fatalf("foreign token: %d %s", w.Code, w.Body.String())
+	}
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"ok"}`, ""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "OPERATOR_TOKEN_REQUIRED") {
+		t.Fatalf("missing token: %d %s", w.Code, w.Body.String())
+	}
+	for name, tt := range map[string]struct {
+		path, body, code string
+		status           int
+	}{
+		"blank note":   {"/tasks/" + failed.ID + "/handle", `{"note":"  "}`, "NOTE_INVALID", http.StatusBadRequest},
+		"missing note": {"/tasks/" + failed.ID + "/handle", `{}`, "NOTE_INVALID", http.StatusBadRequest},
+		"long note":    {"/tasks/" + failed.ID + "/handle", `{"note":"` + strings.Repeat("x", 501) + `"}`, "NOTE_INVALID", http.StatusBadRequest},
+		"unknown":      {"/tasks/" + failed.ID + "/handle", `{"note":"x","extra":1}`, "INVALID_REQUEST", http.StatusBadRequest},
+		"open task":    {"/tasks/" + queued.ID + "/handle", `{"note":"x"}`, "CONFLICT", http.StatusConflict},
+		"missing task": {"/tasks/t_9999/handle", `{"note":"x"}`, "NOT_FOUND", http.StatusNotFound},
+	} {
+		w := postJSON(handler, tt.path, tt.body, testOperatorToken)
+		if w.Code != tt.status || !strings.Contains(w.Body.String(), `"code":"`+tt.code+`"`) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+	}
+	if got, _ := db.Get(ctx, failed.ID); got.Handled() {
+		t.Fatalf("rejected requests handled the task: %+v", got)
+	}
+
+	w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":" fixed by hand "}`, testOperatorToken)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"accepted":true}` {
+		t.Fatalf("handle: %d %s", w.Code, w.Body.String())
+	}
+	list := httptest.NewRecorder()
+	handler.ServeHTTP(list, operatorRequest(http.MethodGet, "/tasks", nil))
+	var page client.TaskPage
+	if err := json.Unmarshal(list.Body.Bytes(), &page); err != nil || len(page.Tasks) != 2 {
+		t.Fatalf("list: %v %s", err, list.Body.String())
+	}
+	got := page.Tasks
+	if !got[0].Handled || got[0].HandledAt == nil || got[0].HandledNote != "fixed by hand" || got[1].Handled {
+		t.Fatalf("handled fields: %+v", got)
+	}
+	events, err := db.Events(ctx, failed.ID, tasks.TaskHandled)
+	if err != nil || len(events) != 1 || string(events[0].Data) != `{"actor":{"kind":"operator"},"note":"fixed by hand"}` {
+		t.Fatalf("events: %+v %v", events, err)
+	}
+	// The length rule counts the submitted bytes, before trimming.
+	edge := strings.Repeat("x", 500)
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+edge+`"}`, testOperatorToken); w.Code != http.StatusOK {
+		t.Fatalf("boundary note: %d %s", w.Code, w.Body.String())
+	}
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+edge+` "}`, testOperatorToken); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NOTE_INVALID") {
+		t.Fatalf("trailing whitespace past 500 bytes: %d %s", w.Code, w.Body.String())
+	}
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+strings.Repeat("é", 250)+`"}`, testOperatorToken); w.Code != http.StatusOK {
+		t.Fatalf("500 multibyte bytes: %d %s", w.Code, w.Body.String())
+	}
+	if w := postJSON(handler, "/tasks/"+failed.ID+"/handle", `{"note":"`+strings.Repeat("é", 251)+`"}`, testOperatorToken); w.Code != http.StatusBadRequest {
+		t.Fatalf("502 multibyte bytes: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRejectedApprovalIsReportedAsRejected(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rev, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Submit(ctx, rev.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: strings.Repeat("0", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := db.Claim(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := strings.Repeat("a", 64)
+	if err := db.PauseApproval(ctx, claimed.ID, claimed.AttemptID, storage.Gate{Hash: hash, Subject: json.RawMessage(`{}`), Expires: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	w := postJSON(handler, "/approvals/ap_0001", `{"decision":"reject","hash":"`+hash+`","reason":"no"}`, testOperatorToken)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reject: %d %s", w.Code, w.Body.String())
+	}
+	r := httptest.NewRecorder()
+	handler.ServeHTTP(r, operatorRequest(http.MethodGet, "/tasks/"+claimed.ID, nil))
+	var task client.Task
+	if err := json.Unmarshal(r.Body.Bytes(), &task); err != nil || task.Status != client.TaskRejected || task.Reason != "no" {
+		t.Fatalf("task: %v %s", err, r.Body.String())
+	}
+	if w := postJSON(handler, "/tasks/"+claimed.ID+"/handle", `{"note":"x"}`, testOperatorToken); w.Code != http.StatusConflict {
+		t.Fatalf("handling a rejected task: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRepinEndpointRefusesTasksNotHeld(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rev, err := db.Publish(t.Context(), "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := db.Submit(t.Context(), rev.ID, storage.Request{Workflow: "demo", Project: "sandbox", Signature: strings.Repeat("0", 64)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(hub.New(hub.Deps{Store: db, StateDir: t.TempDir()}), db, testOperatorToken)
+	for _, tt := range []struct {
+		name, path, token, code string
+		status                  int
+	}{
+		{"missing token", "/tasks/" + queued.ID + "/repin", "", "OPERATOR_TOKEN_REQUIRED", http.StatusUnauthorized},
+		{"foreign token", "/tasks/" + queued.ID + "/repin", "token", "OPERATOR_TOKEN_INVALID", http.StatusUnauthorized},
+		{"queued task", "/tasks/" + queued.ID + "/repin", testOperatorToken, "CONFLICT", http.StatusConflict},
+		{"missing task", "/tasks/t_9999/repin", testOperatorToken, "NOT_FOUND", http.StatusNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := postJSON(handler, tt.path, "", tt.token)
+			if w.Code != tt.status || !strings.Contains(w.Body.String(), `"code":"`+tt.code+`"`) {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestReportRoute(t *testing.T) {
+	ctx := t.Context()
+	db := openFeedStore(t)
+	revision, err := db.Publish(ctx, "none", []byte("{}"), storage.DispatchLimits{MaxSlots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := db.Submit(ctx, revision.ID, storage.Request{Workflow: "demo", Project: "repo",
+		Signature: "0000000000000000000000000000000000000000000000000000000000000000",
+		Inputs:    json.RawMessage(`{"summary":"hello","board_id":"B-1"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(hub.New(hub.Deps{Store: db}), db, testOperatorToken)
+	report := getFeedJSON[client.TaskReport](t, handler, "/tasks/"+task.ID+"/report")
+	if report.Task.ID != task.ID || report.Task.Summary != "hello" || report.Task.BoardID != "B-1" || report.Task.Status != client.TaskQueued ||
+		report.Totals.Tasks != 1 || report.Steps == nil || report.Checks == nil || report.Approvals == nil {
+		t.Fatalf("report = %+v", report)
+	}
+	missing := httptest.NewRecorder()
+	handler.ServeHTTP(missing, operatorRequest(http.MethodGet, "/tasks/t_9999/report", nil))
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing task = %d: %s", missing.Code, missing.Body.String())
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows/authority"
 )
 
 // reworkStep makes steps[2] of the fix workflow a review that sends implement
@@ -87,12 +88,12 @@ func TestReworkDecodesAndReachesTheCatalogAndAuthority(t *testing.T) {
 	if got := cat.Workflows["fix"].Steps[1].Rework; got == nil || *got != want {
 		t.Fatalf("rework = %+v, want %+v", got, want)
 	}
-	before, _ := workflows.Authority(cat, "app", "fix")
+	before, _ := authority.Of(cat, "app", "fix")
 	cat, err = Parse([]byte(manifest(`,"max_rounds":3`)), testAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after, _ := workflows.Authority(cat, "app", "fix"); after == before {
+	if after, _ := authority.Of(cat, "app", "fix"); after == before {
 		t.Fatal("a rework budget change must change workflow authority")
 	}
 	_, err = Parse([]byte(manifest(`,"rounds":3`)), testAdapters)

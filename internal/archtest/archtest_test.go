@@ -58,6 +58,7 @@ func classify(path string) packageRole {
 		{"internal/manifest", config},
 		{"internal/api", app},
 		{"internal/webhook", app},
+		{"internal/hub/hubtest", root},
 		{"internal/hub", app},
 		{"internal/cli", app},
 		{"internal/eval", app},
@@ -78,8 +79,8 @@ func classify(path string) packageRole {
 		if !ok {
 			continue
 		}
-		// The triggers are domain, and what reads their sources is below them.
-		if entry.class == capability || entry.prefix == "internal/triggers" {
+		// The kinds of trigger are domain, except what reads their sources.
+		if entry.class == capability || relative == "internal/triggers/github/gh" || below(path, "internal/triggers/mail/imap") {
 			class := implementation
 			if strings.Contains("/"+child+"/", "/internal/") {
 				class = testHelper
@@ -102,8 +103,14 @@ var performsIO = map[string]bool{
 }
 
 func permitsImport(from, to packageRole, source, target string, standard bool) bool {
-	if source == modulePrefix+"internal/workflows" && (target == modulePrefix+"internal/skills" || target == modulePrefix+"internal/triggers") {
+	if source == modulePrefix+"internal/workflows" && (target == modulePrefix+"internal/skills" || below(target, "internal/triggers")) {
 		return true
+	}
+	// The parts of a domain package use it and each other.
+	for _, parent := range []string{"internal/workflows", "internal/triggers"} {
+		if source != modulePrefix+parent && below(source, parent) && below(target, parent) {
+			return true
+		}
 	}
 	if target == modulePrefix+"internal/rules" && (source == modulePrefix+"internal/workflows" || source == modulePrefix+"internal/triggers") {
 		return true
@@ -144,6 +151,11 @@ func permitsImport(from, to packageRole, source, target string, standard bool) b
 	default:
 		return false
 	}
+}
+
+// below reports whether path is the package at prefix or inside it.
+func below(path, prefix string) bool {
+	return path == modulePrefix+prefix || strings.HasPrefix(path, modulePrefix+prefix+"/")
 }
 
 type importEdge struct {

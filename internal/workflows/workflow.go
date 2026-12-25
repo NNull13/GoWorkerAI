@@ -364,3 +364,17 @@ func (w Workflow) AllowsProject(id string) bool {
 
 // Fresh reports whether the step must start a fresh provider conversation.
 func (w Workflow) Fresh(step Step) bool { return w.FreshSession || step.FreshSession }
+
+// Defaults of the automatic prune, used when the manifest sets no retention.
+const (
+	DefaultRetentionMaxAge         = 720 * time.Hour
+	DefaultRetentionMaxBytes int64 = 5 << 30
+)
+
+// Retention bounds the run data the hub prunes automatically. A zero limit is
+// not applied, so zero for both turns automatic pruning off. It grants nothing,
+// so Authority ignores it.
+type Retention struct {
+	MaxAge   time.Duration
+	MaxBytes int64
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows/authority"
 )
 
 func TestTeamValidAndSharedProfile(t *testing.T) {
@@ -155,18 +156,18 @@ func TestTeamDoesNotChangeAuthorityHashWithoutRoleSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h1, ok := workflows.Authority(before, "app", "wf")
+	h1, ok := authority.Of(before, "app", "wf")
 	if !ok {
 		t.Fatal("missing authority before")
 	}
-	h2, ok := workflows.Authority(after, "app", "wf")
+	h2, ok := authority.Of(after, "app", "wf")
 	if !ok {
 		t.Fatal("missing authority after")
 	}
 	if h1 != h2 {
 		t.Fatalf("authority hash changed after adding team: %s != %s", h1, h2)
 	}
-	if changes := workflows.AuthorityChanges(before, after); len(changes) != 0 {
+	if changes := authority.Changes(before, after); len(changes) != 0 {
 		t.Fatalf("authority changes = %v, want empty", changes)
 	}
 }
@@ -203,7 +204,7 @@ func TestRoleAuthorityWithPublishedSnapshots(t *testing.T) {
 			if tt.changed {
 				want = []string{"workflow/fix/app"}
 			}
-			if got := workflows.AuthorityChanges(prior, next); !slices.Equal(got, want) {
+			if got := authority.Changes(prior, next); !slices.Equal(got, want) {
 				t.Fatalf("authority changes = %v, want %v", got, want)
 			}
 		})

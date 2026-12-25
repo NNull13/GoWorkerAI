@@ -14,8 +14,8 @@ const (
 	MatchAll = rules.MatchAll
 	MatchAny = rules.MatchAny
 
-	// filesField names the files that a commit changes. Only conditions can use it.
-	filesField = "files"
+	// FilesField names the files that a commit changes. Only conditions can use it.
+	FilesField = "files"
 )
 
 // Conditions decide, without an agent, whether an item starts a task. Without
@@ -28,7 +28,7 @@ type Rule = rules.Rule
 
 // conditionFields lists what the rules of each source can read.
 var conditionFields = map[string][]string{
-	GitSource:    {"title", "message", "author", filesField},
+	GitSource:    {"title", "message", "author", FilesField},
 	GitHubSource: {"title", "body", "author"},
 	MailSource:   {"subject", "body", "from"},
 
@@ -73,4 +73,4 @@ func (c Conditions) Met(fields map[string]any) bool { return rules.Set(c).Met(fi
 // Equal reports whether both hold the same rules.
 func (c Conditions) Equal(other Conditions) bool { return rules.Set(c).Equal(rules.Set(other)) }
 
-func (c Conditions) reads(field string) bool { return rules.Set(c).Reads(field) }
+func (c Conditions) Reads(field string) bool { return rules.Set(c).Reads(field) }

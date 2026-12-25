@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workflows/authority"
 )
 
 // specYAML is the example manifest from spec/CONFIG_V2.md.
@@ -447,7 +447,7 @@ func TestSkillsSnapshotAndAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, ok := workflows.Authority(old, "backend", "fix")
+	before, ok := authority.Of(old, "backend", "fix")
 	if !ok {
 		t.Fatal("no authority")
 	}
@@ -468,7 +468,7 @@ func TestSkillsSnapshotAndAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, _ := workflows.Authority(next, "backend", "fix")
+	after, _ := authority.Of(next, "backend", "fix")
 	if before == after {
 		t.Fatal("skill change did not change authority")
 	}

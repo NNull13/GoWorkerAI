@@ -17,6 +17,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/manifest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
@@ -209,7 +210,7 @@ func TestAgentRoutesLiveAndRevoked(t *testing.T) {
 	}
 
 	var childIDs []string
-	for i := range hub.AgentFollowUpLimit {
+	for i := range sessions.AgentFollowUpLimit {
 		w := do(http.MethodPost, "/agent/v1/tasks", fmt.Sprintf(`{"workflow":"child","inputs":{"n":%d}}`, i))
 		if w.Code != http.StatusOK {
 			t.Fatalf("submit follow-up %d = %d %s", i, w.Code, w.Body.String())

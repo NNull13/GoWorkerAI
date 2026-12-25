@@ -310,7 +310,7 @@ func AccessAbove(access, ceiling string) bool {
 // prior, as rails/<workflow>/<project>/<field>. A less strict policy of an
 // approval step, its own or inherited from the rails, is reported as
 // steps.<id>.policy. Workflow and project pairs
-// missing from prior are new authority and are reported by AuthorityChanges.
+// missing from prior are new authority and are reported by authority.Changes.
 // Narrowing reports nothing.
 func RailsWidened(prior, next Catalog) []string {
 	var changes []string

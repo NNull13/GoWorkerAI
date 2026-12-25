@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
 )
 
 func TestTaskDiffRefusesBadQueriesBeforeReading(t *testing.T) {
@@ -17,7 +19,7 @@ func TestTaskDiffRefusesBadQueriesBeforeReading(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			t.Parallel()
 			response := httptest.NewRecorder()
-			NewHandler(nil, nil, testOperatorToken).ServeHTTP(response, operatorRequest(http.MethodGet, target, nil))
+			NewHandler(hub.New(hub.Deps{}), nil, testOperatorToken).ServeHTTP(response, operatorRequest(http.MethodGet, target, nil))
 			if response.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400; body %s", response.Code, response.Body)
 			}

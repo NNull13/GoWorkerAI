@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/sessions"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tools"
@@ -15,7 +15,7 @@ import (
 const (
 	maxAgentCallBytes = 64 << 10
 	maxAgentTaskBytes = 64 << 10
-	maxAgentNoteBytes = (hub.MaxAgentNoteBytes) + 1024
+	maxAgentNoteBytes = (sessions.MaxAgentNoteBytes) + 1024
 )
 
 type agentSubmitRequest struct {
@@ -62,7 +62,7 @@ func (s *server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /agent/v1/team", s.withAgent(s.handleAgentTeam))
 }
 
-func (s *server) withAgent(next func(http.ResponseWriter, *http.Request, hub.AgentSession)) http.HandlerFunc {
+func (s *server) withAgent(next func(http.ResponseWriter, *http.Request, sessions.AgentSession)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := bearerToken(r.Header.Values("Authorization"))
 		if !ok || s.hub == nil {
@@ -89,17 +89,17 @@ func bearerToken(headers []string) (string, bool) {
 	return fields[1], true
 }
 
-func (s *server) handleAgentHelp(w http.ResponseWriter, _ *http.Request, session hub.AgentSession) {
+func (s *server) handleAgentHelp(w http.ResponseWriter, _ *http.Request, session sessions.AgentSession) {
 	info, err := s.hub.AgentHelp(session)
 	respondAgent(w, info, err)
 }
 
-func (s *server) handleAgentTools(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+func (s *server) handleAgentTools(w http.ResponseWriter, r *http.Request, session sessions.AgentSession) {
 	list, err := s.hub.AgentTools(session, r.URL.Query().Get("query"))
 	respondAgent(w, map[string]any{"tools": list}, err)
 }
 
-func (s *server) handleAgentDescribeTool(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+func (s *server) handleAgentDescribeTool(w http.ResponseWriter, r *http.Request, session sessions.AgentSession) {
 	tool, err := s.hub.AgentDescribeTool(r.Context(), session, r.PathValue("name"))
 	if errors.Is(err, tools.ErrNotGranted) {
 		problem(w, http.StatusNotFound, "TOOL_NOT_FOUND", errors.New("tool not found"))
@@ -108,7 +108,7 @@ func (s *server) handleAgentDescribeTool(w http.ResponseWriter, r *http.Request,
 	respondAgent(w, tool, err)
 }
 
-func (s *server) handleAgentCallTool(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+func (s *server) handleAgentCallTool(w http.ResponseWriter, r *http.Request, session sessions.AgentSession) {
 	var raw json.RawMessage
 	if !decode(w, r, &raw, maxAgentCallBytes) {
 		return
@@ -128,12 +128,12 @@ func (s *server) handleAgentCallTool(w http.ResponseWriter, r *http.Request, ses
 	writeJSON(w, http.StatusOK, agentToolCallResponse{Output: out, Truncated: res.Truncated})
 }
 
-func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, session sessions.AgentSession) {
 	var req agentSubmitRequest
 	if !decode(w, r, &req, maxAgentTaskBytes) {
 		return
 	}
-	task, err := s.hub.AgentSubmitTask(r.Context(), session, hub.AgentLaunch(req))
+	task, err := s.hub.AgentSubmitTask(r.Context(), session, sessions.AgentLaunch(req))
 	if err != nil {
 		respondAgent(w, nil, err)
 		return
@@ -151,7 +151,7 @@ func (s *server) handleAgentSubmitTask(w http.ResponseWriter, r *http.Request, s
 	})
 }
 
-func (s *server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+func (s *server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request, session sessions.AgentSession) {
 	task, source, err := s.hub.AgentTaskStatus(r.Context(), session, r.PathValue("id"))
 	if errors.Is(err, storage.ErrNotFound) {
 		problem(w, http.StatusNotFound, "NOT_FOUND", errors.New("task not found"))
@@ -180,7 +180,7 @@ func waitsFor(task tasks.Task) string {
 	return ""
 }
 
-func (s *server) handleAgentNote(w http.ResponseWriter, r *http.Request, session hub.AgentSession) {
+func (s *server) handleAgentNote(w http.ResponseWriter, r *http.Request, session sessions.AgentSession) {
 	var req agentNoteRequest
 	if !decode(w, r, &req, maxAgentNoteBytes) {
 		return
@@ -193,7 +193,7 @@ func (s *server) handleAgentNote(w http.ResponseWriter, r *http.Request, session
 }
 
 func respondAgent(w http.ResponseWriter, value any, err error) {
-	if errors.Is(err, hub.ErrAgentSession) {
+	if errors.Is(err, sessions.ErrAgentSession) {
 		problem(w, http.StatusUnauthorized, "UNAUTHORIZED", err)
 		return
 	}

@@ -14,9 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/fault"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/triggers"
+	"github.com/NNull13/GoWorkerAI/v2/internal/triggers/webhook"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
 )
 
@@ -139,7 +140,7 @@ func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
 		accept(w, false)
 		return
 	}
-	item, err := triggers.WebhookItem(proof.itemKey(r.Header, body), r.Header.Get("Content-Type"), event, body)
+	item, err := webhook.Item(proof.itemKey(r.Header, body), r.Header.Get("Content-Type"), event, body)
 	if err != nil {
 		h.refuse(id, refusedRequest)
 		answer(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
@@ -151,7 +152,7 @@ func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
 // admit answers after the task is in the store.
 func (h *handler) admit(ctx context.Context, w http.ResponseWriter, id string, item triggers.Item) {
 	_, duplicate, err := h.hub.ReceiveWebhook(ctx, id, item)
-	failure, known := errors.AsType[*hub.Error](err)
+	failure, known := errors.AsType[*fault.Error](err)
 	switch {
 	case err == nil:
 		accept(w, duplicate)
@@ -165,9 +166,9 @@ func (h *handler) admit(ctx context.Context, w http.ResponseWriter, id string, i
 		answer(w, http.StatusServiceUnavailable, "PAUSED", "the trigger is paused")
 	case errors.Is(err, storage.ErrNotFound):
 		denied(w)
-	case known && failure.Kind == hub.IdempotencyConflict:
+	case known && failure.Kind == fault.IdempotencyConflict:
 		answer(w, http.StatusConflict, "CONFLICT", "that key already belongs to another request")
-	case known && failure.Kind == hub.InputInvalid:
+	case known && failure.Kind == fault.InputInvalid:
 		h.refuse(id, refusedRequest)
 		answer(w, http.StatusUnprocessableEntity, "INVALID_INPUTS", "the request does not have what the workflow needs")
 	default:

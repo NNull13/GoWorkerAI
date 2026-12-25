@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/triggering"
 )
 
 // The keys and signatures come from other implementations: the example of the
@@ -38,7 +38,7 @@ func TestProofMatchesOnlyItsKeyAndBody(t *testing.T) {
 	t.Parallel()
 	plain := func(value string) http.Header { return http.Header{"Authorization": {value}} }
 	gitHub := func(value string) http.Header { return http.Header{"X-Hub-Signature-256": {value}} }
-	secret, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(standardKey, hub.WebhookKeyPrefix))
+	secret, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(standardKey, triggering.WebhookKeyPrefix))
 	if err != nil {
 		t.Fatal(err)
 	}

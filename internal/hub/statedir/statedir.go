@@ -30,6 +30,10 @@ const (
 // be the only copy of it.
 const PartialWork = "partial-work.diff"
 
+// SetupLog names the log of the setup command. A dot at the start keeps it apart
+// from the steps, whose IDs begin with a letter or a digit.
+const SetupLog = ".setup"
+
 // Dir is a state directory. An empty Root keeps no files.
 type Dir struct {
 	Root string
