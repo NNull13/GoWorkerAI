@@ -1576,6 +1576,7 @@ assert.equal(logic.firstLine("x".repeat(300), 10), "xxxxxxxxx…");
 
 // The window words the reasons it knows and leaves the others as they came.
 for (const [reason, code, params] of [
+  ["no_changes: nothing is left without what the rails block; step fix; see artifacts/t_1/fix.2.log\n- block paths.deny", "rails_left_nothing", {step: "fix", why: ""}],
   ["no_changes: the agent made no changes; step fix; see artifacts/t_1/fix.log", "no_changes", {step: "fix", why: ""}],
   ["incomplete: step fix is still incomplete after 2 continuations; see artifacts/t_1/fix.log", "incomplete", {step: "fix", why: ""}],
   ["check_failed: step test.2 failed with exit status 1; see artifacts/t_1/test.2.log\nFAIL", "check_failed", {step: "test.2", why: ""}],

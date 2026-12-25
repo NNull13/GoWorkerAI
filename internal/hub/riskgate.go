@@ -64,7 +64,7 @@ func (r *taskRun) assessRisk(ctx context.Context, index int, diff []byte, snapsh
 	}
 	in.Confined = risk.Confined(r.cfg, ran, r.task.Inputs, change)
 	_, revisable := r.workflow.RevisedStep(index, r.evidence.taken)
-	in.CanRevise = revisable && revisions < gate.RevisionLimit()
+	in.CanRevise = revisable && revisions < gate.RevisionLimit() && !risk.AllDenied(rails, change)
 	report.RiskDecision = workflows.DecideRisk(in)
 	if report.Outcome != workflows.GateHuman && r.hub.autonomyPaused(ctx) {
 		report.Outcome = workflows.GateHuman

@@ -210,6 +210,15 @@ func (s *stepRun) mcpServers(profile workflows.Profile) ([]agents.MCPServer, err
 	return servers, nil
 }
 
+// withoutLast leaves out the last request when it is the feedback that the step
+// already gets on its own.
+func withoutLast(requests []string, feedback string) []string {
+	if last := len(requests) - 1; last >= 0 && requests[last] == feedback {
+		return requests[:last]
+	}
+	return requests
+}
+
 // prompt returns the prompt of the step's first invocation.
 func (s *stepRun) prompt(instructions, access string) string {
 	step, prior := s.step, s.evidence.latest
@@ -217,12 +226,11 @@ func (s *stepRun) prompt(instructions, access string) string {
 		prior = s.hub.withChangedFiles(step, prior)
 	}
 	prompt := workflows.Prompt(instructions, step, s.task.Inputs, prior, s.cfg.Language)
-	asked := s.evidence.asked
-	if last := len(asked) - 1; last >= 0 && asked[last] == s.feedback {
-		asked = asked[:last]
-	}
-	if len(asked) > 0 {
+	if asked := withoutLast(s.evidence.asked, s.feedback); len(asked) > 0 {
 		prompt = askedPrompt(prompt, asked)
+	}
+	if railed := withoutLast(s.evidence.railed, s.feedback); len(railed) > 0 {
+		prompt = railedPrompt(prompt, railed)
 	}
 	if s.feedback != "" {
 		prompt = revisionPrompt(prompt, s.feedback)
@@ -370,6 +378,9 @@ func (s *stepRun) requireChange(ctx context.Context, data workflows.StepEvidence
 	}
 	if info.Size() == 0 {
 		s.stream.attempt.recordReason(ctx, s.step.ID, s.stream.index, reasonNoChanges)
+		if s.feedback != "" && len(withoutLast(s.evidence.railed, s.feedback)) < len(s.evidence.railed) {
+			return fmt.Errorf("%s: nothing is left without what the rails block; step %s; see %s\n%s", reasonNoChanges, s.step.ID, data.Log, s.feedback)
+		}
 		return fmt.Errorf("%s: the agent made no changes; step %s; see %s", reasonNoChanges, s.step.ID, data.Log)
 	}
 	return nil

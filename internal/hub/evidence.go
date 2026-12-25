@@ -14,6 +14,8 @@ type executionEvidence struct {
 	taken workflows.Taken
 	// asked are the changes that a person requested, oldest first.
 	asked []string
+	// railed is what the rails sent back, oldest first.
+	railed []string
 	// round is the coordinator turn rebuilt from its wake and waiting events.
 	round coordinatorRound
 	// cut says that the daemon stopped during the latest step.

@@ -90,6 +90,15 @@ func Facts(rails workflows.Rails, change patch.Change) []workflows.RiskFact {
 	return facts
 }
 
+// AllDenied reports whether every file of a change is on a denied path, so that
+// nothing of the work is left without them.
+func AllDenied(rails workflows.Rails, change patch.Change) bool {
+	return len(change.Files) > 0 && !slices.ContainsFunc(change.Files, func(f patch.File) bool {
+		_, denied := firstMatch(rails.Paths.Deny, f.Path)
+		return !denied
+	})
+}
+
 func riskRank(level string) int {
 	return slices.Index([]string{workflows.RiskBlock, workflows.RiskRequire, workflows.RiskElevated}, level)
 }

@@ -3178,6 +3178,7 @@
 
   // Failure reasons that the daemon words for its log, as the window says them.
   const FAILURES = [
+    ["rails_left_nothing", /^no_changes: nothing is left without what the rails block; step ([^;\s]+)/],
     ["no_changes", /^no_changes: .*?; step ([^;\s]+)/],
     ["incomplete", /^incomplete: step (\S+) is still incomplete/],
     ["check_out_of_scope", /^check_failed_out_of_scope: step ([^;\s]+)/],

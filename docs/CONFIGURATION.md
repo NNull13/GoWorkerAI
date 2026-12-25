@@ -668,7 +668,7 @@ The gate then decides in this order:
 
 | # | When | Outcome |
 | --- | --- | --- |
-| 1 | A block fact | Never approved automatically. While the approval allows revisions (`max_revisions`), the hub requests changes itself with the blocking facts as feedback. After that the approval waits for a person, marked `rail_blocked` in the inbox, and approving it needs a written reason. |
+| 1 | A block fact | Never approved automatically. While the approval allows revisions (`max_revisions`), the hub requests changes itself with the blocking facts as feedback, and a later review learns what was blocked. After that, or at once when every changed path matches `paths.deny`, the approval waits for a person, marked `rail_blocked` in the inbox, and approving it needs a written reason. |
 | 2 | A require fact | A person decides. |
 | 3 | The judge sets `needs_human: true`, or its `verdict` is not `approve`. Without a `judge`, the same holds for any step in `of` whose handoff says so. | A person decides. Review rounds (`rework`) run before the approval, so a `changes` verdict reaches it only when the rounds are spent. |
 | 4 | `policy: always` | A person decides. |

@@ -257,6 +257,12 @@ func TestRiskGateSendsABlockedChangeBackThenWaitsForAForcedApproval(t *testing.T
 	if len(calls) != 4 || !strings.Contains(calls[2].Prompt, "The hub's rails block this change") || strings.Contains(calls[2].Prompt, "AKIA") {
 		t.Fatalf("invocations = %d, revised prompt = %q", len(calls), calls[min(2, len(calls)-1)].Prompt)
 	}
+	const railed = "What the rules blocked (JSON list, oldest first):\n[\"The hub's rails block this change"
+	for i, call := range calls {
+		if got := strings.Contains(call.Prompt, railed); got != (i == 3) {
+			t.Errorf("invocation %d says what the rules blocked = %t", i, got)
+		}
+	}
 	report := approvalRisk(t, approval)
 	if !report.blocked() || report.Outcome != workflows.GateHuman ||
 		!slices.Equal(report.Why, []string{"block secrets: AWS access key in internal/app/app.go"}) {
@@ -284,6 +290,50 @@ func TestRiskGateSendsABlockedChangeBackThenWaitsForAForcedApproval(t *testing.T
 	if len(forced) != 1 || forced[0].ApprovalID != approval.ID || forced[0].Reason != "test fixture key" || forced[0].Actor.Kind != tasks.ActorOperator ||
 		!slices.Equal(forced[0].Facts, []string{"block secrets: AWS access key in internal/app/app.go"}) {
 		t.Fatalf("approval_forced = %+v", forced)
+	}
+}
+
+// Without the denied paths nothing of the work is left, so the gate does not
+// send it back.
+func TestRiskGateAsksAPersonWhenTheWholeChangeIsDenied(t *testing.T) {
+	workflow := patchOf(".github/workflows/ci.yml", "on: push")
+	for _, tt := range []struct {
+		name, diff    string
+		wantRevisions int
+	}{
+		{"whole change", workflow, 0},
+		{"part of the change", workflow + cleanPatch, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := startContinueHubOn(t, judgeConfig(`,"max_revisions":1`, ""), alternate(judged("approve", false, "")), tt.diff,
+				func(db storage.Store) storage.Store { return db })
+			approval := humanApproval(t, c.db, c.submit(t, "repo").ID, tt.wantRevisions)
+			if report := approvalRisk(t, approval); !report.blocked() || report.Outcome != workflows.GateHuman {
+				t.Fatalf("risk = %+v, want a person to decide on the block", report)
+			}
+		})
+	}
+}
+
+func TestFailureNamesTheRailsThatLeftNothing(t *testing.T) {
+	var c *continueHub
+	ready := make(chan struct{})
+	c = startContinueHubOn(t, judgeConfig("", ""), func(_ string, n int, _ agents.Step) (fake.Config, error) {
+		if n == 2 {
+			<-ready
+			ws := c.ws.(*acceptanceWorkspace)
+			ws.mu.Lock()
+			ws.diff = nil
+			ws.mu.Unlock()
+		}
+		return alternate(judged("approve", false, ""))("", n, agents.Step{})
+	}, patchOf("app.go", `key := "AKIAABCDEFGHIJKLMNOP"`), func(db storage.Store) storage.Store { return db })
+	close(ready)
+	failed := waitForStatus(t, c.db, c.submit(t, "repo").ID, tasks.Failed)
+	for _, want := range []string{"no_changes: nothing is left without what the rails block; step implement;", "AWS access key in app.go"} {
+		if !strings.Contains(failed.Reason, want) {
+			t.Errorf("reason = %q, want %q in it", failed.Reason, want)
+		}
 	}
 }
 

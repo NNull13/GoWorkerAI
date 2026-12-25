@@ -127,8 +127,11 @@ func (p *pastRun) requestChanges(ctx context.Context, event tasks.Event) error {
 	if err := json.Unmarshal(event.Data, &by); err != nil {
 		return err
 	}
-	if by.Actor.Kind == tasks.ActorOperator {
+	switch by.Actor.Kind {
+	case tasks.ActorOperator:
 		p.evidence.asked = append(p.evidence.asked, row.Feedback)
+	case tasks.ActorAuto:
+		p.evidence.railed = append(p.evidence.railed, row.Feedback)
 	}
 	// The next approval shows the revision's attempts, not the history it replaces.
 	p.approved, p.evidence.ordered = nil, nil
