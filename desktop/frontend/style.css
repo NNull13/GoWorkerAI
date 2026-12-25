@@ -1355,6 +1355,7 @@ kbd {
 .settings-group { display: grid; gap: 8px; }
 .settings-form { display: grid; gap: 10px; }
 .settings-form > [hidden] { display: none; }
+.settings-form .drawer-advanced > .form-field { margin-top: 10px; }
 .settings-group .toggle-row { margin: 0; padding: 8px 0; border: 0; border-radius: 0; background: none; }
 .settings-group .toggle-row + .toggle-row { border-top: 1px solid var(--line-soft); }
 .settings-group dl { display: grid; gap: 6px; }

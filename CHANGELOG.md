@@ -4,6 +4,7 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- **Settings** has the commands of the project: the one that installs its dependencies and the one that runs its tests, with a second command and a time limit under **More options**. Before, only the manifest could change them after the first run. When you add tests, the workflows that make changes can start to run them, and when you take them out, they stop. A script of the project, such as `./check.sh`, works as you type it.
 - What **needs you** is one number, in the tab Tasks, the Cockpit, the board, and on the member whose work waits. The board has four columns, a failed delivery is under **Needs you**, and a task that you rejected is finished.
 - **Team** shows how well each member works: how many tasks were accepted at first try, the rounds of its last 20 tasks, the time and the cost of a task, and its history. **Compare** puts two models or two members side by side, for one role in one workflow, and says when there are too few tasks to tell. `GET /team/work` returns the numbers.
 - An open task reads from top to bottom: your decision with three tiles (checks, reviewer, rules), what changed file by file, how it went round by round, and the words of the agent. Click a turn to see what was said and done in it. The full activity, the time and cost, and the request wait folded below.

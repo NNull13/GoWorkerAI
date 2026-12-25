@@ -65,6 +65,7 @@ initTeamView();
 initWorkflowsView();
 initTriggerForm();
 initWebhookSettings();
+initCommandSettings();
 initPalette();
 initNotificationSettings();
 for (const [idx, name] of tabNames.entries()) {

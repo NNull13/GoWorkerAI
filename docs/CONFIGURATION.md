@@ -613,7 +613,7 @@ projects:
 - Use a command that leaves the files that Git holds as they are, such as `npm ci` and not `npm install`. A change that it makes counts as work of the task.
 - An agent without network cannot install a package that it adds. Add it yourself first.
 
-`goworker init` and the window propose the command from the lock file: npm, pnpm, Yarn, Bun or uv. In the window you choose the language, which is detected, and you can change its commands. For a `package.json` with dependencies and no lock file they propose `npm install --no-package-lock`.
+`goworker init` and the window propose the command from the lock file: npm, pnpm, Yarn, Bun or uv. In the window you choose the language, which is detected, and you can change its commands, then or later in **Settings**, **Commands of the project**. For a `package.json` with dependencies and no lock file they propose `npm install --no-package-lock`.
 
 ### Agent step context
 

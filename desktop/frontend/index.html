@@ -37,6 +37,7 @@
     <script defer src="./app/views/trigger_form.js"></script>
     <script defer src="./app/views/trigger_trial.js"></script>
     <script defer src="./app/views/webhooks.js"></script>
+    <script defer src="./app/views/project_commands.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/views/notifications.js"></script>
     <script defer src="./app/palette.js"></script>
@@ -1068,6 +1069,24 @@
                 <button type="button" data-lang="en" translate="no" lang="en" data-i18n-aria-label="lang.use_en" aria-pressed="true">EN</button>
                 <button type="button" data-lang="es" translate="no" lang="es" data-i18n-aria-label="lang.use_es" aria-pressed="false">ES</button>
               </div>
+            </section>
+            <section id="settings-commands" class="settings-group" aria-labelledby="settings-commands-heading" hidden>
+              <h3 id="settings-commands-heading" class="cockpit-label" data-i18n="commands.heading">Commands of the project</h3>
+              <form id="commands-form" class="settings-form" novalidate>
+                <label id="commands-project-row" class="form-field"><span data-i18n="commands.project">Project</span><select id="commands-project"></select></label>
+                <label class="form-field"><span data-i18n="onboarding.setup_label">Command that installs dependencies</span><input id="commands-setup" class="mono" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="commands.setup_hint">Runs once before each task, in its own copy of the project.</small></label>
+                <label class="form-field"><span data-i18n="onboarding.check_label">Command that runs the tests</span><input id="commands-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="commands-tests"></label>
+                <p id="commands-tests" class="cockpit-note" aria-live="polite"></p>
+                <label id="commands-start-row" class="role-workflow" hidden><input id="commands-start" type="checkbox" checked><span id="commands-start-text"></span></label>
+                <details id="commands-advanced" class="drawer-advanced">
+                  <summary data-i18n="commands.advanced">More options</summary>
+                  <label class="form-field"><span data-i18n="commands.lint">Second command, when the tests pass</span><input id="commands-lint" class="mono" type="text" autocomplete="off" spellcheck="false"></label>
+                  <label class="form-field"><span data-i18n="commands.minutes">Longest time for the tests, in minutes</span><input id="commands-minutes" type="number" min="1" max="1440"></label>
+                </details>
+                <p id="commands-state" class="cockpit-note" role="status"></p>
+                <p id="commands-error" class="field-error" role="alert"></p>
+                <div><button type="submit" id="commands-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button></div>
+              </form>
             </section>
             <section class="settings-group" aria-labelledby="settings-notify-heading">
               <h3 id="settings-notify-heading" class="cockpit-label" data-i18n="settings.notifications">Notifications</h3>

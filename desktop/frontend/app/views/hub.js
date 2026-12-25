@@ -129,6 +129,7 @@ function renderHubControls(hub) {
 function openSettings() {
   const dialog = $("settings-drawer");
   if (dialog.open) return;
+  openCommandSettings();
   openWebhookSettings();
   dialog.showModal();
 }

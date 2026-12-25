@@ -2238,14 +2238,86 @@
   }
 
   // checkArgv turns the test command field into an argv, or null when it is
-  // empty. A command that needs a shell runs through sh.
+  // empty. A command that needs a shell runs through sh, and so does a script
+  // of the project, which the daemon does not take as a program.
   function checkArgv(text, detected) {
     const command = String(text ?? "").trim();
     if (!command) return null;
     if (detected && command === detected.join(" ")) return detected;
     const plain = /^[A-Za-z0-9_./:@%+,=-]+( +[A-Za-z0-9_./:@%+,=-]+)*$/.test(command)
-      && !command.split(" ")[0].includes("=");
+      && !command.split(" ")[0].includes("=") && !/^[^/ ]+\//.test(command);
     return plain ? command.split(/ +/) : ["sh", "-c", command];
+  }
+
+  // commandText shows an argv as a person types it, the way checkArgv reads it.
+  function commandText(argv) {
+    if (!argv?.length) return "";
+    if (argv.length === 3 && argv[0] === "sh" && argv[1] === "-c") return argv[2];
+    return argv.map((word) => (/^[A-Za-z0-9_./:@%+,=-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`)).join(" ");
+  }
+
+  // commandMinutes reads a timeout of the configuration, such as 10m0s, in minutes.
+  function commandMinutes(timeout) {
+    const [, hours, minutes, seconds] = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(timeout || "10m") ?? [];
+    return Number(hours ?? 0) * 60 + Number(minutes ?? 0) + Number(seconds ?? 0) / 60;
+  }
+
+  // projectTests tells which workflows of a project run its tests, which of them do it in a step of
+  // its own, and which make changes and could run them.
+  function projectTests(config, id) {
+    const found = { run: [], own: [], could: [] };
+    for (const [name, workflow] of Object.entries(config.workflows ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+      if (!workflow.projects?.includes(id)) continue;
+      const steps = placedSteps(workflow.steps).map(({ step }) => step);
+      if (steps.some((step) => step.type === "check")) found.own.push(name);
+      else if (steps.some((step) => step.check)) found.run.push(name);
+      else if (steps.some((step) => canEdit(config, step)) && workflow.projects.every((other) => other === id || config.projects[other]?.check?.argv?.length)) found.could.push(name);
+    }
+    return found;
+  }
+
+  // canEdit reports whether everyone who can take a step may change files.
+  function canEdit(config, step) {
+    if (step.type !== "agent") return false;
+    const profiles = step.profile ? [step.profile] : Object.values(config.team ?? {}).filter(({ role }) => role === step.role).map(({ profile }) => profile);
+    return profiles.length > 0 && profiles.every((profile) => ["edit", "edit_and_run"].includes(config.profiles?.[profile]?.access));
+  }
+
+  // withProjectCommands returns the configuration with the commands that a person typed for a
+  // project. A command that did not change stays as it was. With start, the workflows that make
+  // changes run the new tests; without tests, the ones that ran them stop.
+  function withProjectCommands(config, id, { setup, check, lint, minutes }, start) {
+    const next = deepClone(config);
+    const project = next.projects[id];
+    const change = (previous, text) => {
+      if (previous && text.trim() === commandText(previous.argv)) return previous;
+      const argv = checkArgv(text);
+      return argv && { timeout: "10m", ...previous, argv };
+    };
+    const place = (owner, key, command) => {
+      if (command) owner[key] = command;
+      else delete owner[key];
+    };
+    const tests = projectTests(config, id);
+    place(project, "setup", change(project.setup, setup));
+    place(project, "check", change(project.check, check));
+    if (project.check) {
+      place(project.check, "lint", change(project.check.lint, lint));
+      if (Number(minutes) !== commandMinutes(project.check.timeout)) project.check.timeout = `${Number(minutes)}m`;
+    }
+    const each = (names, edit) => names.forEach((name) => placedSteps(next.workflows[name].steps).forEach(({ step }) => edit(step)));
+    if (!project.check) {
+      each(tests.run, (step) => {
+        if (!step.check) return;
+        delete step.check;
+        delete step.max_fix_attempts;
+      });
+    } else if (start) {
+      each(tests.could, (step) => {
+        if (canEdit(next, step)) Object.assign(step, { check: true, max_fix_attempts: 2 });
+      });
+    }
+    return next;
   }
 
   function starterProfile({ provider: adapter, partners = [], share }, access) {
@@ -4088,6 +4160,10 @@
     addableRoles,
     canRemoveMember,
     checkArgv,
+    commandText,
+    commandMinutes,
+    projectTests,
+    withProjectCommands,
     starterManifest,
     isLongInput,
     inputRoom,
