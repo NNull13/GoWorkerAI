@@ -1629,7 +1629,7 @@ func TestNavigationAndDrawers(t *testing.T) {
 	if n := strings.Count(html, `data-lang="en"`); n != 1 {
 		t.Errorf("the language switch appears %d times, want once (settings drawer)", n)
 	}
-	if strings.Index(html, `id="decision-panel"`) > strings.Index(html, `id="task-title"`) {
+	if strings.Index(html, `id="decision-panel"`) > strings.Index(html, `class="task-body"`) {
 		t.Error("the decision panel must come before the task body")
 	}
 	main := readFrontend(t, "app/main.js")

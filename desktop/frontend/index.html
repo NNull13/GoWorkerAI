@@ -19,6 +19,7 @@
     <script defer src="./app/views/decisions_log.js"></script>
     <script defer src="./app/views/cockpit.js"></script>
     <script defer src="./app/views/recovery.js"></script>
+    <script defer src="./app/views/task_story.js"></script>
     <script defer src="./app/views/approval.js"></script>
     <script defer src="./app/views/task.js"></script>
     <script defer src="./app/views/report.js"></script>
@@ -241,13 +242,10 @@
         <div id="task-page" hidden>
           <button type="button" id="task-back" class="back-button"><span aria-hidden="true">←</span> <span id="task-back-label" data-i18n="work.back.work">Back to the board</span></button>
           <section class="task-detail panel" id="task-detail" aria-labelledby="task-title">
-            <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
-            <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
-            <section id="path-panel" class="decision-panel" aria-labelledby="path-title" hidden></section>
-            <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
-              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button><details id="task-menu" class="card-menu task-menu" hidden><summary class="icon-button" data-i18n-aria-label="task.menu">⋯</summary><div class="card-menu-items"><button type="button" id="cancel-task-button" class="card-menu-item is-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="cancel-mission-button" class="card-menu-item is-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div></details></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><details id="task-menu" class="card-menu task-menu" hidden><summary class="icon-button" data-i18n-aria-label="task.menu">⋯</summary><div class="card-menu-items"><button type="button" id="cancel-task-button" class="card-menu-item is-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="cancel-mission-button" class="card-menu-item is-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div></details></div>
+              <p id="task-summary-times" class="task-times"></p>
               <div id="mission-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="mission-confirm-title" hidden>
                 <p id="mission-confirm-title" data-i18n="mission.confirm_title">These tasks will be cancelled:</p>
                 <ul id="mission-confirm-list" class="mission-confirm-list"></ul>
@@ -256,20 +254,25 @@
                   <button type="button" id="mission-confirm-no" class="action-button" data-i18n="mission.keep">Keep running</button>
                 </div>
               </div>
-              <section id="task-summary" class="summary-card"></section>
-              <div id="task-map" class="task-map"></div>
-              <ol id="task-steps" class="step-progress sr-only"></ol>
-              <ul id="task-decisions" class="task-decisions" data-i18n-aria-label="paths.heading" hidden></ul>
-              <dl id="task-meta" class="task-meta"></dl>
               <section id="task-children" class="task-children" aria-labelledby="task-children-heading" hidden><h3 id="task-children-heading" data-i18n="task.children.heading">What it launched</h3><p id="task-children-progress" class="task-children-progress"></p><ol id="task-children-list" class="task-children-list"></ol></section>
+            </header>
+            <div class="task-answer">
+            <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden></section>
+            <div id="decision-signals" class="signals" hidden></div>
+            <div id="signal-evidence" class="signal-evidence" hidden></div>
+            <section id="decision-context" class="decision-context" aria-labelledby="decision-title" hidden></section>
+            <section id="path-panel" class="decision-panel" aria-labelledby="path-title" hidden></section>
+            <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
               <p id="task-reason" class="task-reason" hidden></p>
               <div id="failed-step"></div>
+              <div class="answer-actions"><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button></div>
               <div class="task-delivery" id="task-delivery" hidden>
-                <span data-i18n="task.delivered_branch">Task branch</span> <code id="delivery-branch"></code>
-                <button type="button" id="copy-checkout" class="action-button" data-i18n="task.copy_checkout">Copy checkout command</button>
-                <button type="button" id="deliver-button" class="action-button action-primary" hidden></button>
-                <button type="button" id="leave-button" class="action-button" data-needs-daemon hidden data-i18n="deliver.leave.open">Do not deliver</button>
-                <p id="integration-state" role="status" hidden></p>
+                <div class="delivery-words"><strong id="delivery-title"></strong><p id="integration-state" role="status" hidden></p></div>
+                <div class="answer-actions">
+                  <button type="button" id="deliver-button" class="action-button action-primary" hidden></button>
+                  <button type="button" id="leave-button" class="action-button" data-needs-daemon hidden data-i18n="deliver.leave.open">Do not deliver</button>
+                </div>
+                <div class="delivery-branch"><span data-i18n="task.delivered_branch">Task branch</span> <code id="delivery-branch"></code> <button type="button" id="copy-checkout" class="text-button" data-i18n="task.copy_checkout">Copy checkout command</button></div>
               </div>
               <div id="deliver-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="deliver-confirm-title" hidden>
                 <p id="deliver-confirm-title"></p>
@@ -285,25 +288,41 @@
                   <button type="button" id="deliver-confirm-no" class="action-button" data-i18n="deliver.dismiss">Not now</button>
                 </div>
               </div>
-            </header>
+            </div>
             <div class="task-body">
               <section class="approval-section" id="approval-section" aria-labelledby="approval-heading" hidden>
-                <div class="section-heading"><h3 id="approval-heading" data-i18n="approvals.heading">Review</h3><span id="approval-status"></span></div>
+                <div class="section-heading"><h3 id="approval-heading" class="cockpit-label" data-i18n="review.changes">What changed</h3><span id="task-diff-summary" class="cockpit-note"></span><span id="approval-status"></span></div>
                 <div id="approval-detail"></div>
               </section>
               <section class="approval-section" id="work-section" aria-labelledby="work-heading" hidden>
-                <div class="section-heading"><h3 id="work-heading" data-i18n="work.heading">Result</h3></div>
+                <h3 id="work-heading" class="cockpit-label" data-i18n="review.changes">What changed</h3>
                 <div id="task-work"></div>
               </section>
-              <section class="timeline-section" aria-labelledby="timeline-heading">
-                <div class="section-heading"><h3 id="timeline-heading" data-i18n="transcript.heading">Agent activity</h3></div>
+              <section class="approval-section story-section" id="story-section" aria-labelledby="story-heading" hidden>
+                <h3 id="story-heading" class="cockpit-label"></h3>
+                <button type="button" id="story-more" class="text-button" hidden></button>
+                <ol id="task-story" class="story"></ol>
+                <p id="story-live" class="story-live" hidden></p>
+              </section>
+              <section class="approval-section" id="words-section" aria-labelledby="words-heading" hidden>
+                <h3 id="words-heading" class="cockpit-label" data-i18n="review.summary">In the agent's words</h3>
+                <div id="task-words" class="task-words"></div>
+                <button type="button" id="words-all" class="text-button" data-i18n="story.read_all" hidden>Read all</button>
+              </section>
+              <details id="activity-row" class="technical timeline-section"><summary><span data-i18n="transcript.heading">All the activity</span><small id="activity-figure"></small></summary>
                 <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
                 <button type="button" id="transcript-new" class="transcript-new" hidden></button>
                 <p class="empty" id="transcript-empty"></p>
-              </section>
-              <div id="task-cost" class="task-cost" hidden></div>
-              <details id="task-report" class="technical task-report"><summary data-i18n="report.summary">Audit report</summary><div id="task-report-body" class="task-report-body"></div></details>
-              <details id="task-technical" class="technical"><summary data-i18n="task.technical">Technical details</summary><dl id="task-technical-fields"></dl><div id="approval-subject"></div>
+              </details>
+              <details id="cost-row" class="technical" hidden><summary><span data-i18n="story.cost">Time and cost</span><small id="cost-figure" class="numeric"></small></summary><div id="task-cost" class="task-cost"></div></details>
+              <details id="task-technical" class="technical"><summary><span data-i18n="task.technical">Request and technical details</span><small id="technical-figure" class="mono"></small></summary>
+              <section id="task-summary" class="summary-card"></section>
+              <div id="task-map" class="task-map"></div>
+              <ol id="task-steps" class="step-progress sr-only"></ol>
+              <ul id="task-decisions" class="task-decisions" data-i18n-aria-label="paths.heading" hidden></ul>
+              <dl id="task-meta" class="task-meta"></dl>
+              <dl id="task-technical-fields"></dl><div id="approval-subject"></div>
+                <details id="task-report" class="technical task-report"><summary data-i18n="report.summary">Audit report</summary><div id="task-report-body" class="task-report-body"></div></details>
                 <details class="audit">
                   <summary><span data-i18n="events.summary">Event timeline</span> <span id="event-count"></span></summary>
                   <ol class="timeline" id="event-list"></ol>

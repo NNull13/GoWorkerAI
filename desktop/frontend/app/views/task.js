@@ -24,6 +24,9 @@ function appendEvents(events, reset = false) {
   unreadEntries = follow ? 0 : unreadEntries + transcript.childElementCount - before;
   renderUnread();
   updateSummaryTimes(taskEvents.get(shownTaskId) ?? []);
+  $("activity-figure").textContent = tn("story.entries", { count: (taskEvents.get(shownTaskId) ?? []).filter(({ kind }) => transcriptKinds.has(kind)).length });
+  const shown = currentSnapshot?.tasks?.find(({ id }) => id === shownTaskId);
+  if (shown) renderTaskStory(shown);
   if (!reset && shownTaskId && events.some((e) => detailKinds.has(e.kind))) {
     const active = currentSnapshot?.tasks?.find((item) => item.id === shownTaskId);
     if (active && !Array.isArray(active.steps)) {
@@ -288,7 +291,8 @@ function renderStopBanner(task) {
   if (failed) stack.append(element("p", "failure-lines", t("failure.what_failed")), element("pre", "review-output failed-lines", failed));
   // The log shows the reason as the daemon sent it, not the one-line words of the catalog.
   const rawReason = banner.reason || bannerReason;
-  if (rawReason.trim() !== GoWorkerLogic.firstLine(rawReason)) {
+  // A failed step shows its own log below.
+  if (banner.kind !== "failed" && rawReason.trim() !== GoWorkerLogic.firstLine(rawReason)) {
     const more = element("details", "failure-log");
     more.append(element("summary", "", t("failure.show_log")), element("pre", "review-output", rawReason));
     stack.append(more);
@@ -301,11 +305,15 @@ function renderTaskCost(steps) {
   container.replaceChildren();
   const model = GoWorkerLogic.stepCostTable(steps);
   if (!model) {
-    container.hidden = true;
+    $("cost-row").hidden = true;
     return;
   }
-  container.hidden = false;
+  $("cost-row").hidden = false;
   const { columns, rows, total } = model;
+  $("cost-figure").textContent = [
+    columns.duration ? GoWorkerLogic.formatStepDuration(total.duration_ms, formatNumber, formatDecimal) : "",
+    columns.cost ? GoWorkerLogic.formatCost(total.cost_micro_usd, formatDecimal) : "",
+  ].filter(Boolean).join(" · ");
   const table = element("table", "step-cost-table");
   table.append(element("caption", "sr-only", t("task.cost.caption")));
 
@@ -479,6 +487,10 @@ function renderDelivery(task) {
   const state = $("integration-state");
   state.hidden = !view?.textKey;
   state.textContent = view?.textKey ? t(view.textKey, { ...view.params, reason: reasonText(view.params.reason) }) : "";
+  const ready = GoWorkerLogic.readyIds(currentInbox).has(task.id);
+  const failed = task.integration?.state === "failed";
+  $("task-delivery").className = `task-delivery tone-${failed ? "amber" : ready || task.integration?.state === "delivered" ? "green" : "neutral"}`;
+  $("delivery-title").textContent = failed ? t("delivery.failed") : ready ? t("delivery.ready") : t(`outcome.${GoWorkerLogic.taskOutcome(task)}`);
   const open = $("deliver-button");
   open.hidden = !view?.into;
   $("leave-button").hidden = true;
@@ -486,7 +498,7 @@ function renderDelivery(task) {
   const into = view.into;
   open.textContent = t("deliver.button", { branch: into });
   const leave = $("leave-button");
-  leave.hidden = !GoWorkerLogic.readyIds(currentInbox).has(task.id);
+  leave.hidden = !ready;
   leave.disabled = !daemonLive();
   leave.dataset.handleKey = `leave-${task.id}`;
   leave.onclick = () => openHandleDialog(task.id, leave, leaveWords);
@@ -592,7 +604,6 @@ function renderTask(task, approval) {
   }
 
   const summary = $("task-summary");
-  const previousDiffSummary = shownTaskId === task.id ? $("task-diff-summary")?.textContent ?? "" : "";
   summary.replaceChildren();
   const fields = element("dl");
   for (const [name, value] of GoWorkerLogic.sortInputs(Object.entries(task.inputs ?? {}))) {
@@ -619,11 +630,8 @@ function renderTask(task, approval) {
     }
   }
   if (task.acceptance) appendField(fields, t("acceptance.title"), acceptanceList(task.acceptance));
-  const times = element("p", "task-times");
-  times.id = "task-summary-times";
-  summary.append(times, fields, element("p", "", ""));
-  summary.lastChild.id = "task-diff-summary";
-  summary.lastChild.textContent = previousDiffSummary;
+  summary.append(fields);
+  $("technical-figure").textContent = task.workflow;
   const revision = element("code", "", task.revision.slice(0, 12));
   revision.title = task.revision;
   const technical = $("task-technical-fields");
@@ -658,6 +666,7 @@ function renderTask(task, approval) {
     $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
   updateSummaryTimes(taskEvents.get(task.id) ?? []);
+  renderTaskStory(task);
   renderApproval(approval);
   renderTaskWork(task, approval);
 }

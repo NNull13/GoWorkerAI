@@ -31,10 +31,15 @@ function renderApproval(approval) {
   $("approval-subject").replaceChildren();
   $("task-diff-summary").textContent = "";
   $("approval-status").replaceChildren();
+  for (const id of ["decision-signals", "signal-evidence"]) {
+    $(id).replaceChildren();
+    $(id).hidden = true;
+  }
   $("approval-section").hidden = !approval;
   if (!approval) return;
 
-  $("approval-status").append(badge(approval.state));
+  // The decision above already says that it waits.
+  if (approval.state !== "pending") $("approval-status").append(badge(approval.state));
   const subject = approval.subject ?? {};
   const subjectDetails = element("details", "subject-details");
   const subjectFields = element("dl", "subject-fields");
@@ -69,9 +74,6 @@ function buildDecisionPanel(panel, approval) {
   const title = element("h3", "decision-title", t("decision.title"));
   title.id = "decision-title";
   head.append(title);
-  const checks = element("span", "decision-checks", t("decision.checks_loading"));
-  checks.id = "decision-checks";
-  head.append(checks);
   const meta = element("span", "decision-meta");
   meta.append(t("approvals.expires"), " ", timestamp(approval.expires_at));
   if (approval.max_revisions > 0) {
@@ -133,26 +135,14 @@ function buildDecisionPanel(panel, approval) {
     }
   });
   head.append(actions);
-  panel.append(head, form);
+  panel.append(head);
+  const why = approval.risk?.reasons?.length ? GoWorkerLogic.riskEntries(approval.risk)[0] : null;
+  if (approval.risk?.blocked) panel.append(element("p", "decision-why-person", t("decision.risk_blocked")));
+  else if (why) panel.append(element("p", "decision-why-person", GoWorkerLogic.autonomyText(why, t)));
+  panel.append(form);
+  $("decision-signals").replaceChildren(checksSignal(null), reviewerSignal(approval), rulesSignal(approval));
+  $("decision-signals").hidden = false;
   const context = $("decision-context");
-  if (approval.verdict) {
-    // The reviewer's verdict leads, so a request for changes is visible without opening the logs.
-    const review = element("div", "decision-review");
-    review.append(element("p", `decision-verdict tone-${approval.verdict === "approve" ? "green" : "amber"}`, GoWorkerLogic.autonomyText(GoWorkerLogic.verdictFact(approval.verdict), t)));
-    if (approval.findings) review.append(element("p", "decision-findings-label", t("decision.findings")), element("pre", "review-output", approval.findings));
-    context.append(review);
-  }
-  const risk = approval.risk;
-  if (risk?.reasons?.length) {
-    // The gate's reasons say why a person decides instead of the hub.
-    const why = element("div", "decision-review");
-    why.append(element("p", "decision-findings-label", t("decision.risk_reasons")));
-    const list = element("ul", "decision-risk");
-    for (const entry of GoWorkerLogic.riskEntries(risk)) list.append(element("li", "", GoWorkerLogic.autonomyText(entry, t)));
-    why.append(list);
-    if (risk.blocked) why.append(element("p", "decision-verdict tone-red", t("decision.risk_blocked")));
-    context.append(why);
-  }
   const acceptance = currentSnapshot?.tasks.find((task) => task.id === approval.task_id)?.acceptance;
   if (acceptance) {
     // What the person asked for is next to the buttons that accept the work.
@@ -266,11 +256,7 @@ function jumpToNextApproval(decided) {
 }
 
 function setDecisionChecks(checks) {
-  const node = $("decision-checks");
-  if (!node) return;
-  const failed = checks.some((check) => check.status === "failed");
-  node.className = `decision-checks tone-${failed ? "red" : checks.length ? "green" : "neutral"}`;
-  node.textContent = failed ? t("decision.checks_failed") : checks.length ? t("decision.checks_passed") : t("decision.checks_none");
+  document.querySelector('#decision-signals [data-signal="checks"]')?.replaceWith(checksSignal(checks));
 }
 
 function diffLineText(line) {
@@ -278,29 +264,12 @@ function diffLineText(line) {
   return line.change ? `${line.text} · ${t(`review.${line.change}`, { from: line.from })}` : line.text;
 }
 
-function renderDiff(review, files) {
-  const parsed = GoWorkerLogic.parseDiff(files.map((file) => file.patch).join("\n"));
-  const summary = tn("review.files", { count: parsed.files, added: parsed.added, removed: parsed.removed });
-  review.append(element("p", "diff-summary", summary));
-  $("task-diff-summary").textContent = summary;
-  const pre = element("pre", "diff");
-  for (const line of parsed.lines) pre.append(element("span", `diff-line diff-${line.kind}`, diffLineText(line) + "\n"));
-  review.append(pre);
-}
-
-// renderWork shows what a task did: the words of whoever did it, then the change, open unless it is long.
+// renderWork shows what a task did: the change, file by file, and then the words of whoever did it.
 function renderWork(parent, work) {
-  const words = [element("h4", "evidence-heading", t("review.summary")), ...answerNodes(work.summary || t("review.no_summary"))];
-  if (!work.files?.length && !work.diff_unavailable) {
-    parent.append(...words, element("p", "empty", t("review.no_changes")));
-    return;
-  }
-  const changes = element("details");
-  changes.open = (work.files ?? []).reduce((n, file) => n + file.patch.split("\n").length, 0) < 400;
-  changes.append(element("summary", "", t("review.changes")));
-  if (work.files?.length) renderDiff(changes, work.files);
-  else changes.append(element("p", "empty", t("review.diff_unavailable")));
-  parent.append(...words, changes);
+  $("task-diff-summary").textContent = "";
+  if (work.files?.length) renderChanges(parent, work.files);
+  else parent.append(element("p", "empty", t(work.diff_unavailable ? "review.diff_unavailable" : "review.no_changes")));
+  renderWords(work.summary);
 }
 
 // A task that ended shows its work, so that nobody has to deliver a change without seeing it.
@@ -311,6 +280,7 @@ function renderTaskWork(task, approval) {
   if (key === shownWorkKey) return;
   shownWorkKey = key;
   $("work-section").hidden = true;
+  $("words-section").hidden = true;
   $("task-work").replaceChildren();
   if (ended) void loadTaskWork(task, key);
 }
@@ -342,14 +312,9 @@ async function loadApprovalReview(id, review) {
     if (!review.isConnected || activeApproval?.id !== id) return;
     review.replaceChildren();
     setDecisionChecks(detail.checks ?? []);
-    const checks = element("details");
-    checks.append(element("summary", "", t("review.output")));
-    for (const check of detail.checks ?? []) renderCheck(checks, check);
     renderWork(review, detail);
-    // Without checks, the decision box already says so.
-    if (detail.checks?.length) review.append(checks);
     // What the agent handed over is what the person decides on, so it stands with the decision.
-    if (detail.approval.state === "pending") showDecided(review);
+    if (detail.approval.state === "pending") showDecided();
 
     for (const item of detail.approval.subject?.evidence ?? []) {
       const card = element("details", "evidence-card");
@@ -364,33 +329,20 @@ async function loadApprovalReview(id, review) {
       review.append(card);
     }
   } catch (error) {
-    if (activeApproval?.id === id && $("decision-checks")) $("decision-checks").textContent = "";
+    if (activeApproval?.id === id) setDecisionChecks([]);
     review.replaceChildren(element("p", "empty", errorText(error, "errors.review_failed")),
       retryButton(() => loadApprovalReview(id, review)));
   }
 }
 
-// showDecided puts what the person decides on next to the buttons: the values, or the size of the change.
-function showDecided(review) {
-  const values = review.querySelector(".answer-values");
-  const size = review.querySelector(".diff-summary");
-  const context = $("decision-context");
-  const shown = [];
-  if (values) {
-    values.classList.add("decision-values");
-    shown.push(values);
-  }
-  if (size) {
-    const open = element("button", "text-button", `${size.textContent} ↓`);
-    open.type = "button";
-    open.onclick = () => {
-      size.closest("details").open = true;
-      size.scrollIntoView({ block: "center", behavior: calmMotion() ? "auto" : "smooth" });
-    };
-    shown.push(open);
-  }
-  context.prepend(...shown);
-  context.hidden = !context.hasChildNodes();
+// showDecided puts the values that the person decides on next to the buttons.
+function showDecided() {
+  const values = document.querySelector("#task-words .answer-values");
+  if (!values) return;
+  values.classList.add("decision-values");
+  $("decision-context").prepend(values);
+  $("decision-context").hidden = false;
+  $("words-section").hidden = !$("task-words").childElementCount;
 }
 
 // Check status arrives as a stable code ("passed" or "failed").

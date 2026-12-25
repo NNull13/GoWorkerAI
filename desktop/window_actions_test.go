@@ -270,6 +270,7 @@ for (const [name, mode, text, next, wantMode, wantText] of cases) {
   context.GoWorkerLogic = logic;
   context.request = () => new Promise(() => {});
   load(context, process.argv[2], process.argv[3]);
+  Object.assign(context, { checksSignal: () => "", reviewerSignal: () => "", rulesSignal: () => "" });
   vm.runInContext('let activeApproval = null, shownApprovalKey = null, currentSnapshot = {tasks: [{id: "t_1", acceptance: "- It works\\n\\nIt is fast"}]}', context);
   vm.runInContext("renderApproval(" + JSON.stringify(approval) + ")", context);
   const criteria = $("decision-context").children[0].children[1];
@@ -773,6 +774,7 @@ const { context, $ } = makeWindow();
 context.GoWorkerLogic = require(process.argv[1]);
 context.request = () => new Promise(() => {});
 context.document.getElementById = $;
+Object.assign(context, { checksSignal: () => "", reviewerSignal: () => "", rulesSignal: () => "" });
 let now = 1_000_000;
 context.Date = class extends Date { static now() { return now; } };
 load(context, process.argv[2], process.argv[3], process.argv[4]);
