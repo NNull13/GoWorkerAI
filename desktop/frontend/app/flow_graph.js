@@ -120,10 +120,12 @@ function renderEditorMap() {
   const owner = new Map(placed.flatMap(({ step }) => (step.paths ?? []).map((path) => [path, step])));
   const map = GoWorkerLogic.flowLayout(steps, { card: graphCard, text: (path) => pathTitle(owner.get(path), path), loopsOf: stepLoops });
   const box = $("workflow-map");
-  const focused = document.activeElement?.dataset?.stop;
+  const { stop: focused, trigger: onTrigger } = document.activeElement?.dataset ?? {};
 
   const svg = svgNode("svg", { viewBox: `0 0 ${map.width} ${map.height}`, width: map.width, height: map.height, class: "flow-map-lines", "aria-hidden": "true" });
   svg.append(arrowHead());
+  const starts = graphTriggers(map.nodes[0], map.height);
+  svg.append(...starts.paths);
   for (const { d } of map.edges) svg.append(svgNode("path", { d, class: "flow-edge" }));
   for (const { d, kind } of map.loops) svg.append(svgNode("path", { d, class: `graph-loop is-${kind}`, "marker-end": "url(#graph-arrow)" }));
   for (const { x, y } of map.caps) svg.append(svgNode("circle", { cx: x, cy: y, r: 5, class: "flow-cap flow-cap-end" }));
@@ -147,14 +149,18 @@ function renderEditorMap() {
   canvas.style.width = `${map.width}px`;
   canvas.style.height = `${map.height}px`;
   canvas.style.transform = `scale(${graphZoom})`;
-  canvas.append(svg, ...["start", ...order(steps)].flatMap((key) => parts.get(key) ?? []), ...loops, ...map.slots.map(graphSlot));
+  canvas.style.left = `${starts.left * graphZoom}px`;
+  canvas.style.top = `${starts.top * graphZoom}px`;
+  canvas.append(svg, ...starts.nodes, ...["start", ...order(steps)].flatMap((key) => parts.get(key) ?? []), ...loops, ...map.slots.map(graphSlot));
   const size = element("div", "graph-size");
-  size.style.width = `${map.width * graphZoom}px`;
-  size.style.height = `${map.height * graphZoom}px`;
+  const width = starts.left + map.width, height = starts.top + map.height + starts.bottom;
+  size.style.width = `${width * graphZoom}px`;
+  size.style.height = `${height * graphZoom}px`;
   size.append(canvas);
   box.replaceChildren(size);
-  workflowEditorState.mapSize = { width: map.width, height: map.height };
+  workflowEditorState.mapSize = { width, height };
   if (focused) graphCardOf(focused)?.focus({ preventScroll: true });
+  else if (onTrigger) (box.querySelector(`[data-trigger="${onTrigger}"]`) ?? box.querySelector('[data-trigger="new"]')).focus({ preventScroll: true });
   $("workflow-zoom-level").textContent = `${Math.round(graphZoom * 100)}%`;
 }
 
@@ -251,7 +257,7 @@ function graphGrab(target) {
   if (loop) return { what: "loop", step: stepWithUid(loop.dataset.loop) };
   const add = target.closest("[data-add]");
   if (add) return { what: "step", kind: add.dataset.add };
-  if (target.closest(".card-menu, .graph-loop-label")) return null;
+  if (target.closest(".card-menu, .graph-loop-label, .graph-trigger")) return null;
   const stop = target.closest("[data-stop]");
   if (!stop) return $("workflow-map").contains(target) ? { what: "paper" } : null;
   const step = stepWithUid(stop.dataset.stop);

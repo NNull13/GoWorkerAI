@@ -858,25 +858,28 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .workflow-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .workflow-card-projects { overflow: hidden; color: var(--muted); font-size: var(--t-xs); text-overflow: ellipsis; white-space: nowrap; }
 .workflow-card-name { font-size: var(--t-l); font-weight: 680; color: var(--text); overflow-wrap: anywhere; }
-.workflow-starts { margin-top: auto; border-top: 1px solid var(--line-soft); font-size: var(--t-s); }
-.workflow-starts-line { display: flex; align-items: baseline; gap: var(--s-2); padding: var(--s-3) 0 0; border-radius: var(--r-s); list-style: none; }
-.workflow-starts-line::-webkit-details-marker { display: none; }
-.workflow-starts-line::after { content: ""; flex: 0 0 auto; align-self: center; width: 6px; height: 6px; margin: 0 4px 0 auto; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translate(-1px, -1px); transition: transform var(--d-1) var(--ease-out); }
-.workflow-starts[open] > .workflow-starts-line::after { transform: rotate(-135deg) translate(-1px, -1px); }
-.workflow-starts-label { flex: 0 0 auto; color: var(--muted); }
-.workflow-starts-words { min-width: 0; overflow: hidden; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
-.workflow-starts-line:hover .workflow-starts-words { color: var(--text); }
-.workflow-starts[open] .workflow-starts-words { visibility: hidden; }
-.workflow-starts-state { flex: 0 0 auto; color: var(--tone); font-size: var(--t-xs); }
-.workflow-starts-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); margin: var(--s-2) 0; }
-.workflow-starts-heading .action-button { padding: 2px 8px; font-size: var(--t-xs); }
-div.workflow-starts { padding-top: var(--s-1); }
-div.workflow-starts .workflow-starts-heading { justify-content: flex-start; }
-div.workflow-starts .action-button { flex: 0 0 auto; margin-left: auto; }
-.workflow-starts-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.card-triggers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: var(--s-3); border-top: 1px solid var(--line-soft); }
+.card-trigger { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-full); background: var(--raised); color: var(--soft); font: inherit; font-size: var(--t-xs); }
+button.card-trigger { cursor: pointer; }
+button.card-trigger:hover { border-color: var(--line-strong); color: var(--text); }
+.card-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-trigger .icon, .workflow-start-name .icon, .trigger-name .icon { flex: none; width: 14px; height: 14px; }
+.card-trigger.is-manual { padding: 0; border-color: transparent; background: none; color: var(--muted); }
+.card-trigger small { flex: none; }
+.card-trigger.is-paused small { color: var(--amber); }
+.card-trigger.has-error { border-color: var(--red-line, var(--red)); }
+.card-trigger.has-error small { color: var(--red); }
+.triggers-section { margin-top: var(--s-6); }
+.triggers-section > .queue-heading { padding-inline: 0; }
+.triggers-list { display: grid; gap: var(--s-2); margin: var(--s-3) 0 0; padding: 0; list-style: none; }
+.triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--s-4); padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); }
+.triggers-list .workflow-start-actions { grid-area: 1 / 2 / 3 / 3; margin: 0; }
+.triggers-list > .workflow-start > :nth-child(n + 4) { grid-column: 1 / -1; }
+.workflow-start-target { color: var(--muted); }
+.trigger-name { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
+@media (max-width: 760px) { .triggers-list > .workflow-start { grid-template-columns: minmax(0, 1fr); } .triggers-list .workflow-start-actions { grid-area: auto; margin-top: var(--s-2); } }
 .workflow-start { display: grid; gap: 2px 0; font-size: var(--t-s); }
-.workflow-start + .workflow-start { padding-top: 6px; }
-.workflow-start-name { display: inline-flex; gap: 6px; align-items: baseline; color: var(--text); }
+.workflow-start-name { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); align-items: center; color: var(--text); }
 .workflow-start-state { color: var(--muted); font-size: var(--t-xs); overflow-wrap: anywhere; }
 .workflow-start.is-paused .workflow-start-state { color: var(--amber); }
 .workflow-start.has-error .workflow-start-state { color: var(--red); }
@@ -1717,8 +1720,6 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .path-add-step > summary::-webkit-details-marker { display: none; }
 .drawer-state { flex: 1; min-width: 0; margin: 0; color: var(--muted); font-size: var(--t-s); }
 @media (max-width: 640px) { .drawer-state { order: -1; flex-basis: 100%; } .drawer-state:empty { display: none; } }
-/* A card that opens does not stretch its neighbours. */
-.workflows-grid:has(.workflow-starts[open]) { align-items: start; }
 .lane-track.is-still > .is-current { background: var(--amber); }
 .board-problems .lane-track.is-still > .is-current { background: var(--red); }
 .lane-track.is-still > .is-current::after { content: none; }
@@ -1747,6 +1748,11 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .graph-node .flow-disc { flex: none; }
 .graph-node:hover { border-color: var(--kind); box-shadow: var(--shadow-2), var(--edge); }
 .graph-node.is-picked { border-color: var(--kind); box-shadow: 0 0 0 3px color-mix(in srgb, var(--kind) 26%, transparent), var(--shadow-2); }
+.graph-trigger { --kind: var(--blue); gap: 8px; padding: 0 12px 0 8px; border-radius: var(--r-full); cursor: pointer; }
+.graph-trigger-text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: var(--t-xs); line-height: 15px; }
+.graph-trigger.is-new { justify-content: center; border-style: dashed; background: none; box-shadow: none; color: var(--muted); font-size: var(--t-s); }
+.graph-trigger.is-new:hover { color: var(--text); }
+.flow-edge.is-open { stroke-dasharray: 3 5; opacity: .55; }
 .graph-words { display: grid; min-width: 0; line-height: 17px; }
 .graph-title, .graph-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-title { font-size: var(--t-s); font-weight: 650; }

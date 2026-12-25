@@ -28,7 +28,7 @@ func wantStart(t *testing.T, h *Hub, item, id string, repeated bool) {
 // trialKeys returns the key of each item that a trigger can be started with, by title.
 func trialKeys(t *testing.T, h *Hub) map[string]string {
 	t.Helper()
-	trials, err := h.TryTrigger(t.Context(), "intake", nil, "")
+	trials, err := h.TryTrigger(t.Context(), "intake", nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestStartCommitByHand(t *testing.T) {
 	newest := f.commit("release 3")
 	f.nextPoll()
 	wantStart(t, f.Hub, newest, "t_0005", true)
-	trials, err := f.TryTrigger(t.Context(), "intake", nil, "")
+	trials, err := f.TryTrigger(t.Context(), "intake", nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestStartCommitByHand(t *testing.T) {
 	}
 	// Another branch has other items, even when they look the same.
 	failureGit(t, f.repo, "branch", "other")
-	trials, err = f.TryTrigger(t.Context(), "intake", []byte(strings.Replace(commitTrigger, `"branch":"develop"`, `"branch":"other"`, 1)), "")
+	trials, err = f.TryTrigger(t.Context(), "intake", []byte(strings.Replace(commitTrigger, `"branch":"develop"`, `"branch":"other"`, 1)), nil, "")
 	if err != nil || len(trials) == 0 || trials[0].TaskID != "" {
 		t.Fatalf("trials of another branch = %+v, %v, want no task", trials, err)
 	}

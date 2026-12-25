@@ -57,24 +57,40 @@ func (t triggerDTO) normalized() triggerDTO {
 }
 
 // WithTrigger returns a JSON snapshot with a trigger added or replaced. The
-// definition is the JSON of one entry of triggers.
-func WithTrigger(snapshot []byte, id string, definition json.RawMessage) ([]byte, error) {
+// definition is the JSON of one entry of triggers. A workflow, if any, is the
+// JSON of the one that the trigger starts, which is added or replaced too.
+func WithTrigger(snapshot []byte, id string, definition, workflow json.RawMessage) ([]byte, error) {
+	if len(workflow) > 0 {
+		var t triggerDTO
+		if err := json.Unmarshal(definition, &t); err != nil {
+			return nil, newErrors(CodeInvalidValue, "triggers."+id, "the definition is not a trigger")
+		}
+		var err error
+		if snapshot, err = withEntry(snapshot, "workflows", t.Target.Workflow, workflow); err != nil {
+			return nil, err
+		}
+	}
+	return withEntry(snapshot, "triggers", id, definition)
+}
+
+// withEntry returns a snapshot with an entry of a section added or replaced.
+func withEntry(snapshot []byte, section, id string, definition json.RawMessage) ([]byte, error) {
 	var config map[string]json.RawMessage
 	if err := json.Unmarshal(snapshot, &config); err != nil {
 		return nil, fmt.Errorf("read the configuration: %w", err)
 	}
 	all := make(map[string]json.RawMessage)
-	if raw, ok := config["triggers"]; ok {
+	if raw, ok := config[section]; ok {
 		if err := json.Unmarshal(raw, &all); err != nil {
-			return nil, fmt.Errorf("read the triggers: %w", err)
+			return nil, fmt.Errorf("read the %s: %w", section, err)
 		}
 	}
 	all[id] = definition
 	raw, err := json.Marshal(all)
 	if err != nil {
-		return nil, newErrors(CodeInvalidValue, "triggers."+id, "the definition is not valid JSON")
+		return nil, newErrors(CodeInvalidValue, section+"."+id, "the definition is not valid JSON")
 	}
-	config["triggers"] = raw
+	config[section] = raw
 	return json.Marshal(config)
 }
 

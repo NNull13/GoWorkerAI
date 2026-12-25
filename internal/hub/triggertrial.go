@@ -43,11 +43,12 @@ type TriggerTrial struct {
 // TryTrigger shows what a trigger does with the last items of its source, or
 // with the next times of its schedule. It starts no task, calls no agent and
 // keeps nothing. Without a definition it tries the published trigger with the
-// ID. A password is used once, for a mailbox that has none kept yet.
-func (h *Hub) TryTrigger(ctx context.Context, id string, definition json.RawMessage, password string) ([]TriggerTrial, error) {
+// ID. A workflow is the definition of the one that the trigger starts, when it is
+// not published as it is there. A password is used once, for a mailbox that has none kept yet.
+func (h *Hub) TryTrigger(ctx context.Context, id string, definition, workflow json.RawMessage, password string) ([]TriggerTrial, error) {
 	ctx, cancel := context.WithTimeout(ctx, trialTimeout)
 	defer cancel()
-	cat, id, err := h.trialCatalog(ctx, id, definition)
+	cat, id, err := h.trialCatalog(ctx, id, definition, workflow)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +80,7 @@ func (h *Hub) TryTrigger(ctx context.Context, id string, definition json.RawMess
 
 // trialCatalog returns the active configuration with a trigger defined anew,
 // checked as a publication checks it.
-func (h *Hub) trialCatalog(ctx context.Context, id string, definition json.RawMessage) (workflows.Catalog, string, error) {
+func (h *Hub) trialCatalog(ctx context.Context, id string, definition, workflow json.RawMessage) (workflows.Catalog, string, error) {
 	active, err := h.db.Active(ctx)
 	if err != nil {
 		return workflows.Catalog{}, "", err
@@ -91,7 +92,7 @@ func (h *Hub) trialCatalog(ctx context.Context, id string, definition json.RawMe
 	if id == "" {
 		id = trialID
 	}
-	data, err := manifest.WithTrigger(active.Data, id, definition)
+	data, err := manifest.WithTrigger(active.Data, id, definition, workflow)
 	if err != nil {
 		return workflows.Catalog{}, "", &Error{Kind: ConfigInvalid, Err: err}
 	}

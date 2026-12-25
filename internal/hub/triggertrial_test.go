@@ -22,7 +22,7 @@ func try(t *testing.T, h *Hub, id, definition, password string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trials, err := h.TryTrigger(t.Context(), id, json.RawMessage(definition), password)
+	trials, err := h.TryTrigger(t.Context(), id, json.RawMessage(definition), nil, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestTryMailTrigger(t *testing.T) {
 	f.server.Deliver("From: ana@example.com\nSubject: forged\n\nsecret")
 	f.server.Deliver(exampleMail + "Subject: Lunch\n\nToday?")
 	definition := withConditions(mailTrigger, `{"rules":[{"field":"subject","is":"contains","value":"invoice"}]}`)
-	if _, err := f.TryTrigger(t.Context(), "", json.RawMessage(definition), ""); err == nil || !strings.Contains(err.Error(), "has no password yet") {
+	if _, err := f.TryTrigger(t.Context(), "", json.RawMessage(definition), nil, ""); err == nil || !strings.Contains(err.Error(), "has no password yet") {
 		t.Fatalf("without a password: %v", err)
 	}
 	wantLines(t, try(t, f.Hub, "", definition, imaptest.Password),
@@ -126,11 +126,38 @@ func TestTrySaysWhyATaskCannotStart(t *testing.T) {
 			if _, err := h.Publish(t.Context(), []byte(config), "none", true); err != nil {
 				t.Fatal(err)
 			}
-			trials, err := h.TryTrigger(t.Context(), "intake", nil, "")
+			trials, err := h.TryTrigger(t.Context(), "intake", nil, nil, "")
 			if err != nil || len(trials) != upcomingSlots || trials[0].Skip != tt.skip || !strings.Contains(trials[0].Detail, tt.detail) {
 				t.Fatalf("trials = %+v, %v, want %s: %s", trials, err, tt.skip, tt.detail)
 			}
 		})
+	}
+}
+
+// The window tries a trigger of a workflow that nobody published yet.
+func TestTryTriggerOfANewWorkflow(t *testing.T) {
+	f := newCommitFixture(t, commitTrigger)
+	f.commit("Fix login")
+	trigger := strings.Replace(commitTrigger, `"workflow":"demo"`, `"workflow":"fresh"`, 1)
+	if trigger == commitTrigger {
+		t.Fatalf("the fixture changed: %s", commitTrigger)
+	}
+	if _, err := f.TryTrigger(t.Context(), "", json.RawMessage(trigger), nil, ""); err == nil {
+		t.Error("a trigger starts a workflow that is not there")
+	}
+	active, err := f.db.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Workflows map[string]json.RawMessage `json:"workflows"`
+	}
+	if err := json.Unmarshal(active.Data, &config); err != nil {
+		t.Fatal(err)
+	}
+	trials, err := f.TryTrigger(t.Context(), "", json.RawMessage(trigger), config.Workflows["demo"], "")
+	if err != nil || len(trials) == 0 || trials[0].Skip != "" {
+		t.Errorf("trials = %+v, %v", trials, err)
 	}
 }
 
@@ -145,7 +172,7 @@ func TestTryTriggerErrors(t *testing.T) {
 		{"not JSON", "", "{", "not valid JSON"},
 		{"unknown field", "", `{"source":"fire","surprise":1}`, "surprise"},
 	} {
-		_, err := h.TryTrigger(t.Context(), tt.id, json.RawMessage(tt.definition), "")
+		_, err := h.TryTrigger(t.Context(), tt.id, json.RawMessage(tt.definition), nil, "")
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
 		}

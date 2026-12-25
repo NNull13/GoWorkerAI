@@ -30,13 +30,20 @@ const maxRules = 10;
 // triggerForm is the open form: its workflow, the ID of the trigger it edits, and its inputs.
 let triggerForm = null;
 
-function openTriggerDialog(workflow, id, opener) {
-  const trigger = id ? currentConfig.triggers[id] : null;
+function openTriggerDialog(workflow, id, opener, { choose = false, source } = {}) {
   const definition = currentConfig?.workflows?.[workflow];
-  if (!definition) return;
-  triggerForm = { workflow, id, trigger, definition, opener, source: trigger?.source ?? "schedule", fields: [], textField: null,
+  if (definition) showTriggerForm({ workflow, id, trigger: id ? currentConfig.triggers[id] : null, definition, opener, choose, source });
+}
+
+// showTriggerForm shows the form. With a draft, what it says stays in the editor of the workflow.
+function showTriggerForm({ workflow, id, trigger, definition, opener, source, choose = false, draft = null }) {
+  triggerForm = { workflow, id, trigger, definition, opener, draft, source: trigger?.source ?? source ?? "schedule", fields: [], textField: null,
     match: trigger?.conditions?.match ?? "all", rules: (trigger?.conditions?.rules ?? []).map((rule) => ({ ...rule })) };
-  $("trigger-title").textContent = t(id ? "triggers.title_edit" : "triggers.title_new", { workflow });
+  $("trigger-title").textContent = t(trigger ? "triggers.title_edit" : "triggers.title_new", { workflow });
+  $("trigger-save").textContent = saveTriggerWords();
+  $("trigger-workflow-field").hidden = !choose;
+  $("trigger-workflow").replaceChildren(...Object.keys(currentConfig.workflows ?? {}).sort((a, b) => a.localeCompare(b)).map((name) => option(name)));
+  $("trigger-workflow").value = workflow;
 
   const choice = GoWorkerLogic.readCron(trigger?.cron ?? "0 9 * * *");
   $("trigger-weekday").replaceChildren(...[1, 2, 3, 4, 5, 6, 0].map((day) => option(String(day), weekdayName(day))));
@@ -62,12 +69,12 @@ function openTriggerDialog(workflow, id, opener) {
   renderTriggerAfter(trigger?.after);
   $("trigger-outcome").value = trigger?.outcome ?? "succeeded";
   $("trigger-advanced").open = false;
-  $("trigger-remove").hidden = !id;
+  $("trigger-remove").hidden = !trigger;
   disarmTriggerRemoval();
   $("trigger-error").textContent = "";
   renderTriggerInputs();
   setTriggerSource(triggerForm.source);
-  $("trigger-dialog").showModal();
+  if (!$("trigger-dialog").open) $("trigger-dialog").showModal();
   $("trigger-sources").querySelector('[aria-pressed="true"]').focus();
 }
 
@@ -113,7 +120,7 @@ function triggerDefaults(source) {
   const main = texts.find(({ schema }) => schema.required) ?? texts[0];
   if (!main || source === "schedule") return {};
   const defaults = { [main.name]: t(`triggers.default.${source}`) };
-  if (currentConfig?.workflows?.[triggerForm.workflow]?.starts_from === main.name) defaults[main.name] = source === "pull_request" ? "{{.number}}" : "";
+  if (triggerForm.definition.starts_from === main.name) defaults[main.name] = source === "pull_request" ? "{{.number}}" : "";
   if (source !== "webhook" && main.name !== "summary" && texts.some(({ name }) => name === "summary")) defaults.summary = source === "mail" ? "{{.subject}}" : "{{.title}}";
   return defaults;
 }
@@ -131,7 +138,7 @@ function setTriggerSource(source) {
   const limits = [triggerForm.source, source].map((name) => triggerLimits[name] ?? triggerLimits.other);
   for (const name of ["open", "day"]) {
     const control = $(`trigger-max-${name}`);
-    if (!triggerForm.id && String(control.value) === limits[0][name]) control.value = limits[1][name];
+    if (!triggerForm.trigger && String(control.value) === limits[0][name]) control.value = limits[1][name];
   }
   // A limit per hour, which only the configuration file sets, also bounds a webhook.
   $("trigger-max-day").required = source === "webhook" && !triggerForm.trigger?.limits?.max_per_hour;
@@ -279,7 +286,13 @@ async function submitTriggerForm(event) {
   event.preventDefault();
   const trigger = readTrigger();
   if (!trigger) return;
-  const { workflow } = triggerForm;
+  const { workflow, draft } = triggerForm;
+  if (draft) {
+    const password = trigger.source === "mail" ? $("trigger-password").value : "";
+    $("trigger-dialog").close();
+    saveDraftTrigger(draft, trigger, password);
+    return;
+  }
   const id = triggerForm.id ?? GoWorkerLogic.newTriggerID(currentConfig.triggers, workflow, trigger.source);
   await publishTrigger(id, trigger, t("triggers.saved", { workflow, text: triggerText(id, trigger.source, trigger) }));
 }
@@ -287,6 +300,13 @@ async function submitTriggerForm(event) {
 // The first press asks, the second one deletes.
 function removeTrigger() {
   const button = $("trigger-remove");
+  const { draft } = triggerForm;
+  if (draft) {
+    // Undo brings it back, so it needs no question.
+    $("trigger-dialog").close();
+    removeDraftTrigger(draft.uid);
+    return;
+  }
   if (!button.dataset.armed) {
     button.dataset.armed = "true";
     button.classList.add("action-danger");
@@ -295,6 +315,10 @@ function removeTrigger() {
   }
   const { id, trigger } = triggerForm;
   void publishTrigger(id, null, t("triggers.removed", { text: triggerText(id, trigger.source, trigger) }));
+}
+
+function saveTriggerWords() {
+  return t(!triggerForm.draft ? "triggers.save" : triggerForm.trigger ? "flow.trigger.keep" : "flow.trigger.add");
 }
 
 function disarmTriggerRemoval() {
@@ -330,7 +354,7 @@ async function publishTrigger(id, trigger, message) {
     },
   });
   save.disabled = remove.disabled = false;
-  save.textContent = t("triggers.save");
+  if (triggerForm) save.textContent = saveTriggerWords();
 }
 
 // saveTriggerPassword hands over the password that the person wrote, if any. When
@@ -359,7 +383,7 @@ async function saveTriggerPassword(id, trigger) {
     return false;
   } finally {
     save.disabled = false;
-    save.textContent = t("triggers.save");
+    if (triggerForm) save.textContent = saveTriggerWords();
     void loadTriggers();
   }
 }
@@ -381,6 +405,8 @@ function initTriggerForm() {
       renderTriggerRules();
     });
   }
+  $("triggers-add").addEventListener("click", addTrigger);
+  $("trigger-workflow").addEventListener("change", ({ target }) => openTriggerDialog(target.value, null, triggerForm.opener, { choose: true, source: triggerForm.source }));
   $("trigger-add-rule").addEventListener("click", addTriggerRule);
   $("trigger-repeat").addEventListener("change", syncTriggerRepeat);
   $("trigger-sample").addEventListener("input", renderTriggerValues);
@@ -401,13 +427,12 @@ function initTriggerForm() {
   $("trigger-close").addEventListener("click", () => $("trigger-dialog").close());
   $("trigger-cancel").addEventListener("click", () => $("trigger-dialog").close());
   $("trigger-dialog").addEventListener("close", () => {
-    const { workflow, opener } = triggerForm;
+    const { opener } = triggerForm;
     triggerForm = null;
     $("trigger-password").value = "";
     clearTriggerTrial();
     // Saving draws the cards again, so the button that opened the form may be gone.
-    const add = $("workflow-drawer").open ? $("workflow-add-trigger")
-      : document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
-    (opener.isConnected ? opener : add)?.focus();
+    const other = $("workflow-drawer").open ? $("workflow-map").querySelector('[data-trigger="new"]') : $("triggers-add");
+    (opener.isConnected ? opener : other)?.focus();
   });
 }

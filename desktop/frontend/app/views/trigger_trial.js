@@ -19,14 +19,19 @@ function clearTriggerTrial() {
 async function tryTrigger() {
   const trigger = readTrigger();
   if (!trigger) return;
+  if (triggerForm.draft && !workflowEditorState.steps.length) {
+    $("trigger-error").textContent = t("triggers.error.no_steps");
+    return;
+  }
   clearTriggerTrial();
   const turn = trialRequest;
   const button = $("trigger-try");
   button.disabled = true;
   button.textContent = t("triggers.trying");
-  const password = trigger.source === "mail" ? $("trigger-password").value : "";
+  const { draft, definition } = triggerForm;
+  const password = trigger.source === "mail" ? $("trigger-password").value || draft?.password : "";
   try {
-    const trial = await request("./triggers/try", post(JSON.stringify({ id: triggerForm.id ?? undefined, trigger, password: password || undefined })));
+    const trial = await request("./triggers/try", post(JSON.stringify({ id: triggerForm.id ?? undefined, trigger, workflow: draft ? definition : undefined, password: password || undefined })));
     if (turn !== trialRequest) return;
     clearTriggerTrial();
     renderTriggerTrial(trigger.source, trial.items ?? []);

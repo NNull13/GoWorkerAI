@@ -44,7 +44,7 @@ const view = vm.createContext({
   element: node, structuredClone,
   $: () => fake,
 });
-for (const name of ["../flow_map", "../flow_graph", "../member_picker", "decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "../flow_graph", "../member_picker", "decisions", "decision_editor", "triggers", "trigger_drafts", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
 Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {}, offerUndo(text, undo) { view.undo = undo; } });
@@ -391,5 +391,66 @@ Object.assign(state, view.buildInitialEditorState("", %q, null));`, text, tt.kin
 				}
 			}
 		})
+	}
+}
+
+// The triggers of a workflow are published with it: one keeps its inputs when their names change, a
+// new one gets an ID, and one that was removed goes away. Those of other workflows stay as they are.
+func TestEditorPublishesTheTriggers(t *testing.T) {
+	t.Parallel()
+	setup := `
+const start = (workflow, inputs) => ({ source: "git", project: "app", branch: "main", target: { workflow, inputs } });
+config.triggers = { "implement-commits": start("implement", { task: "{{.title}}" }), old: start("implement", { task: "x" }), other: start("review-pr", { pull_request: "{{.branch}}" }) };`
+	edit := `
+const [task] = state.inputs.filter(({ name }) => name === "task");
+view.saveDraftTrigger({}, { source: "git", project: "app", branch: "next", target: { workflow: "implement", inputs: { task: "{{.message}}" } } }, "");
+task.name = "request";
+view.removeDraftTrigger(state.triggers.find(({ id }) => id === "old").uid);
+view.changed = view.withDraftTriggers(view.currentConfig, "implement").triggers;
+view.undo();
+view.back = Object.keys(view.withDraftTriggers(view.currentConfig, "implement").triggers);
+task.name = "";
+view.refused = [];
+process.stdout.write(JSON.stringify({ changed: view.changed, back: view.back }));
+process.exit(0);`
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	dir, err := filepath.Abs("frontend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), node, "-e", editorScript, filepath.Join(dir, "logic.js"), filepath.Join(dir, "app", "views"), t.TempDir(), "implement", setup, edit).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	type target struct {
+		Inputs map[string]string `json:"inputs"`
+	}
+	var got struct {
+		Changed map[string]struct {
+			Branch string `json:"branch"`
+			Target target `json:"target"`
+		} `json:"changed"`
+		Back []string `json:"back"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	inputs := make(map[string]map[string]string)
+	for id, trigger := range got.Changed {
+		inputs[id] = trigger.Target.Inputs
+	}
+	want := map[string]map[string]string{
+		"implement-commits":   {"request": "{{.title}}"},
+		"implement-commits-2": {"request": "{{.message}}"},
+		"other":               {"pull_request": "{{.branch}}"},
+	}
+	if !reflect.DeepEqual(inputs, want) {
+		t.Errorf("triggers = %v, want %v", inputs, want)
+	}
+	if len(got.Back) != 4 {
+		t.Errorf("after undo = %v", got.Back)
 	}
 }

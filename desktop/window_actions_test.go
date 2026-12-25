@@ -355,7 +355,7 @@ context.CSS = {escape: String};
 vm.runInContext('let currentConfig = null;', context);
 load(context, process.argv[1]);
 const text = (name, required) => ({name, schema: {type: "string", required}, control: {tagName: "TEXTAREA", value: ""}});
-context.form = {rules: [], match: "all", fields: [text("issue", true), text("summary", false)], source: "schedule", textField: null};
+context.form = {definition: {}, rules: [], match: "all", fields: [text("issue", true), text("summary", false)], source: "schedule", textField: null};
 $("trigger-sources").children = [];
 $("trigger-match").children = [];
 $("trigger-form").querySelectorAll = () => [];
@@ -378,6 +378,14 @@ run('setTriggerSource("schedule")');
 assert.deepEqual(values(), ["Mine", ""], "a schedule proposes nothing");
 run('setTriggerSource("mail")');
 assert.deepEqual(values(), ["Mine", "{{.subject}}"], "a mail has a subject, not a title");
+
+// A workflow that starts from a pull request gets its number and not a text.
+context.form.definition.starts_from = "issue";
+context.form.fields[0].control.value = "";
+run('setTriggerSource("pull_request")');
+assert.equal(values()[0], "{{.number}}");
+context.form.definition = {};
+context.form.fields[0].control.value = "Mine";
 
 // A webhook proposes a limit per day, asks for it, and says nothing of a title that it may not have.
 const limits = () => [$("trigger-max-open").value, $("trigger-max-day").value, $("trigger-max-day").required];

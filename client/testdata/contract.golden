@@ -566,6 +566,7 @@ type TryTriggerRequest struct
 type TryTriggerRequest.ID string json:"id,omitempty"
 type TryTriggerRequest.Password string json:"password,omitempty"
 type TryTriggerRequest.Trigger json.RawMessage json:"trigger,omitempty"
+type TryTriggerRequest.Workflow json.RawMessage json:"workflow,omitempty"
 type UsageAttempt struct
 type UsageAttempt.Attempt int json:"attempt"
 type UsageAttempt.CostMicroUSD *int64 json:"cost_micro_usd"

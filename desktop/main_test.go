@@ -2208,7 +2208,7 @@ func TestTriggersAreWired(t *testing.T) {
 			t.Errorf("triggers.js lacks %s", want)
 		}
 	}
-	if !strings.Contains(readFrontend(t, "app/views/workflows.js"), "workflowTriggersNode(name)") {
+	if !strings.Contains(readFrontend(t, "app/views/workflows.js"), "cardTriggersNode(name)") {
 		t.Error("workflow cards do not show how they start")
 	}
 	if !strings.Contains(readFrontend(t, "app/views/task.js"), "taskOriginNode(task)") {

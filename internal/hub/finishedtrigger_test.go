@@ -231,7 +231,7 @@ func TestWorkflowTriggerTrialAndStart(t *testing.T) {
 	f.end(f.build("repo", `{"brief":"one\ntwo"}`, ""), "a", tasks.Succeeded, tasks.Delivery{})
 	f.end(f.build("repo", `{}`, ""), "b", tasks.Succeeded, tasks.Delivery{})
 	f.publish(notesAfterBuild)
-	trials, err := f.TryTrigger(t.Context(), "intake", nil, "")
+	trials, err := f.TryTrigger(t.Context(), "intake", nil, nil, "")
 	if err != nil || len(trials) != 2 || trials[0].Title != "build" || trials[1].Title != "one" || trials[1].Key != "t_0001" || trials[1].At.IsZero() {
 		t.Fatalf("trials = %+v, %v", trials, err)
 	}

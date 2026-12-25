@@ -27,6 +27,7 @@
     <script defer src="./app/views/decision_editor.js"></script>
     <script defer src="./app/views/workflows.js"></script>
     <script defer src="./app/views/triggers.js"></script>
+    <script defer src="./app/views/trigger_drafts.js"></script>
     <script defer src="./app/views/trigger_form.js"></script>
     <script defer src="./app/views/trigger_trial.js"></script>
     <script defer src="./app/views/webhooks.js"></script>
@@ -565,6 +566,18 @@
             </button>
           </div>
 
+          <section id="triggers-section" class="triggers-section" aria-labelledby="triggers-heading" hidden>
+            <div class="queue-heading">
+              <div>
+                <h2 id="triggers-heading" data-i18n="triggers.all.heading">Triggers</h2>
+                <p class="team-subtitle" data-i18n="triggers.all.subtitle">What starts your workflows without you. One workflow can have several.</p>
+              </div>
+              <button type="button" id="triggers-add" class="action-button" data-i18n="triggers.add">+ Trigger</button>
+            </div>
+            <p id="triggers-empty" class="chip-empty" data-i18n="triggers.all.empty">None yet. Every workflow starts by hand, with New task.</p>
+            <ul id="triggers-list" class="triggers-list"></ul>
+          </section>
+
           <dialog id="workflow-template-dialog" class="template-dialog" aria-labelledby="workflow-template-title">
             <div class="drawer-header">
               <div>
@@ -669,7 +682,7 @@
                           <div class="subsection-bar">
                             <div>
                               <h3 id="workflow-triggers-heading" class="subsection-title" data-i18n="workflows.triggers.heading">What starts it</h3>
-                              <small id="workflow-triggers-hint" class="subsection-hint"></small>
+                              <small class="subsection-hint" data-i18n="workflows.triggers.hint">You can always start it with New task. Triggers start it for you, and there can be several.</small>
                             </div>
                             <button type="button" id="workflow-add-trigger" class="action-button" data-i18n="triggers.add">+ Trigger</button>
                           </div>
@@ -744,6 +757,7 @@
         <dialog id="trigger-dialog" class="form-dialog" aria-labelledby="trigger-title">
           <div class="dialog-heading"><h2 id="trigger-title"></h2><button type="button" id="trigger-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
           <form id="trigger-form" novalidate>
+            <label id="trigger-workflow-field" class="form-field" hidden><span data-i18n="submit.workflow">Workflow</span><select id="trigger-workflow"></select></label>
             <div id="trigger-sources" class="choice-grid" role="group" data-i18n-aria-label="triggers.source">
               <button type="button" data-source="schedule" data-i18n="triggers.source.schedule">On a schedule</button>
               <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>

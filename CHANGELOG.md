@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- The triggers of a workflow are part of its editor: each one is a card before the start of the graph, there can be several of any kind, and they are published with the steps, also in a new workflow. **Try** works before you publish.
+- The card of a workflow only names what starts it. Below the cards, **Triggers** lists them all, with their state and history.
 - A workflow can start when a pull request to a branch opens. You choose the repository, the branch and whether drafts count. In a manifest it is the source `pull_request`.
 - A workflow can review a pull request or a branch: the task starts with its changes, the reviewer reads them and you get what it found, next to the diff. It is the template **Review a pull request**, comes with the first run and with `goworker init --template starter`, and works with the new trigger. In a manifest it is `starts_from`.
 - The tab **Work** is now **Tasks**, and the window says **workflow** where it said "flow".

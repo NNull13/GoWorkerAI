@@ -76,6 +76,9 @@ type TryTriggerRequest struct {
 	// Trigger is a definition that need not be published, as the configuration
 	// writes it.
 	Trigger json.RawMessage `json:"trigger,omitempty"`
+	// Workflow is the definition of the workflow that Trigger starts, when it is
+	// not published as it is there.
+	Workflow json.RawMessage `json:"workflow,omitempty"`
 	// Password signs in to the mailbox of a mail trigger. It is not kept.
 	Password string `json:"password,omitempty"`
 }
