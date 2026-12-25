@@ -16,7 +16,8 @@ const (
 	// WaitTerminal ends when a task succeeded, failed, was cancelled,
 	// interrupted or rejected.
 	WaitTerminal WaitUntil = "terminal"
-	// WaitAttention also ends when a task waits for a person.
+	// WaitAttention also ends when a task, or one that it launched, waits for a
+	// person.
 	WaitAttention WaitUntil = "attention"
 )
 
@@ -151,19 +152,34 @@ func (c *Client) startWait(ctx context.Context, until WaitUntil, wait *TaskWait)
 }
 
 // followTask long polls the task's feed until it meets until, keeping its last
-// state in wait.
+// state in wait. While the task waits for those that it launched, attention can
+// come from any of them, so it follows the feed of every task.
 func (c *Client) followTask(ctx context.Context, until WaitUntil, wait *TaskWait, after int64) (bool, error) {
 	for {
-		page, err := c.Events(ctx, after, EventsOptions{Task: wait.ID, Wait: 30 * time.Second})
+		opts := EventsOptions{Task: wait.ID, Wait: 30 * time.Second}
+		tree := until == WaitAttention && wait.Status == TaskWaiting
+		if tree {
+			opts.Task, opts.Limit = "", 1000
+		}
+		page, err := c.Events(ctx, after, opts)
 		if err != nil {
 			return false, err
 		}
 		after = page.Next
+		if tree && !slices.ContainsFunc(page.Events, func(event Event) bool { return changesTree(event, wait.ID) }) {
+			continue
+		}
 		met, err := c.readWait(ctx, until, wait)
 		if err != nil || met {
 			return met, err
 		}
 	}
+}
+
+// changesTree reports whether event can end a wait for attention on the task id,
+// which waits for the tasks that it launched.
+func changesTree(event Event, id string) bool {
+	return event.TaskID != nil && *event.TaskID == id || event.Kind == string(TaskAwaitingApproval) || event.Kind == string(TaskPaused)
 }
 
 // readWait reads the task and its inbox item. Only a task that could meet the
@@ -174,7 +190,7 @@ func (c *Client) readWait(ctx context.Context, until WaitUntil, wait *TaskWait) 
 		return false, err
 	}
 	wait.Status, wait.Reason, wait.NextActions = task.Status, task.Reason, nil
-	maybeAttention := until == WaitAttention && (task.Status == TaskAwaitingApproval || task.Status == TaskPaused)
+	maybeAttention := until == WaitAttention && (task.Status == TaskAwaitingApproval || task.Status == TaskPaused || task.Status == TaskWaiting)
 	if !task.Status.Terminal() && !maybeAttention {
 		return false, nil
 	}
@@ -182,10 +198,35 @@ func (c *Client) readWait(ctx context.Context, until WaitUntil, wait *TaskWait) 
 	if err != nil {
 		return false, err
 	}
+	if task.Status == TaskWaiting {
+		return c.childNeedsPerson(ctx, inbox, wait)
+	}
 	i := slices.IndexFunc(inbox.Items, func(item InboxItem) bool { return item.TaskID == wait.ID })
 	met := task.Status.Terminal() || i >= 0 && inbox.Items[i].NeedsPerson()
 	if met && i >= 0 {
 		wait.NextActions = inbox.Items[i].NextActions
 	}
 	return met, nil
+}
+
+// childNeedsPerson looks in the inbox for a task below the waited one that waits
+// for a person, and gives the wait its commands.
+func (c *Client) childNeedsPerson(ctx context.Context, inbox Inbox, wait *TaskWait) (bool, error) {
+	for _, item := range inbox.Items {
+		if !item.NeedsPerson() {
+			continue
+		}
+		for id := item.TaskID; id != ""; {
+			task, err := c.GetTask(ctx, id)
+			if err != nil {
+				return false, err
+			}
+			if task.ParentID == wait.ID {
+				wait.Reason, wait.NextActions = "task "+item.TaskID+" needs a person", item.NextActions
+				return true, nil
+			}
+			id = task.ParentID
+		}
+	}
+	return false, nil
 }

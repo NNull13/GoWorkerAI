@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,7 @@ type waitState struct {
 }
 
 type waitTask struct {
+	parent string
 	states []waitState
 	at     int
 	events int64
@@ -40,8 +43,9 @@ type waitDaemon struct {
 
 func newWaitDaemon(states map[string][]waitState) *waitDaemon {
 	d := &waitDaemon{tasks: map[string]*waitTask{}}
-	for id, list := range states {
-		d.tasks[id] = &waitTask{states: list, events: 1}
+	for name, list := range states {
+		id, parent, _ := strings.Cut(name, " of ")
+		d.tasks[id] = &waitTask{parent: parent, states: list, events: 1}
 	}
 	return d
 }
@@ -94,6 +98,9 @@ func (d *waitDaemon) serve(r *http.Request) (body any, status int, err error) {
 		return d.inbox(), http.StatusOK, nil
 	}
 	id := r.URL.Query().Get("task")
+	if r.URL.Path == "/events" && id == "" {
+		return d.serveAll(r)
+	}
 	if r.URL.Path != "/events" {
 		id = strings.TrimPrefix(r.URL.Path, "/tasks/")
 	}
@@ -103,7 +110,7 @@ func (d *waitDaemon) serve(r *http.Request) (body any, status int, err error) {
 	}
 	state := task.states[task.at]
 	if r.URL.Path != "/events" {
-		return Task{ID: id, Status: state.status, Reason: state.reason}, http.StatusOK, nil
+		return Task{ID: id, ParentID: task.parent, Status: state.status, Reason: state.reason}, http.StatusOK, nil
 	}
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	wait := r.URL.Query().Has("wait")
@@ -122,6 +129,23 @@ func (d *waitDaemon) serve(r *http.Request) (body any, status int, err error) {
 		page.Events = append(page.Events, Event{Seq: seq})
 	}
 	return page, http.StatusOK, nil
+}
+
+// serveAll answers a long poll of the feed of every task: each one moves the
+// first task, by name, that has a state left.
+func (d *waitDaemon) serveAll(r *http.Request) (body any, status int, err error) {
+	for _, id := range slices.Sorted(maps.Keys(d.tasks)) {
+		task := d.tasks[id]
+		if task.at+1 >= len(task.states) {
+			continue
+		}
+		task.at++
+		task.events++
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		kind := string(task.states[task.at].status)
+		return EventsPage{Events: []Event{{Seq: after + 1, TaskID: &id, Kind: kind}}, Next: after + 1}, http.StatusOK, nil
+	}
+	return nil, 0, nil
 }
 
 func (d *waitDaemon) client() *Client {
@@ -175,6 +199,30 @@ func TestWaitTasks(t *testing.T) {
 		{
 			name:   "a quota pause is not attention",
 			states: map[string][]waitState{"a": {running, {status: TaskPaused, reason: PauseProviderLimit, resumeAt: true}, succeeded}},
+			ids:    []string{"a"},
+			opts:   WaitOptions{Until: WaitAttention},
+			want:   []TaskWait{{ID: "a", Status: TaskSucceeded}},
+		},
+		{
+			name: "attention on a task that a waiting one launched",
+			states: map[string][]waitState{
+				"a": {running, {status: TaskWaiting}}, "b of a": {running, running}, "c of b": {running, {status: TaskAwaitingApproval}},
+				"other": {{status: TaskAwaitingApproval}},
+			},
+			ids:  []string{"a"},
+			opts: WaitOptions{Until: WaitAttention},
+			want: []TaskWait{{ID: "a", Status: TaskWaiting, Reason: "task c needs a person", NextActions: []string{"goworker approve c"}}},
+		},
+		{
+			name:   "attention already there on a launched task",
+			states: map[string][]waitState{"a": {{status: TaskWaiting}}, "b of a": {{status: TaskAwaitingApproval}}},
+			ids:    []string{"a"},
+			opts:   WaitOptions{Until: WaitAttention},
+			want:   []TaskWait{{ID: "a", Status: TaskWaiting, Reason: "task b needs a person", NextActions: []string{"goworker approve b"}}},
+		},
+		{
+			name:   "a waiting task goes on alone",
+			states: map[string][]waitState{"a": {{status: TaskWaiting}, running, succeeded}, "b of a": {succeeded}},
 			ids:    []string{"a"},
 			opts:   WaitOptions{Until: WaitAttention},
 			want:   []TaskWait{{ID: "a", Status: TaskSucceeded}},

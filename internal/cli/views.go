@@ -116,7 +116,11 @@ func (o output) viewTask(b *strings.Builder, task taskStatus) {
 		if task.Status == client.TaskPaused {
 			reason = words(reason)
 		}
-		b.WriteString("  why:\n")
+		title := "why"
+		if task.Status == client.TaskSucceeded {
+			title = "note"
+		}
+		b.WriteString("  " + title + ":\n")
 		block(b, "    ", reason)
 	}
 	if len(task.Steps) > 0 {

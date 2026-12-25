@@ -163,7 +163,7 @@ func operatorTools() []operatorTool {
 			"repair": typed("integer", "Repair attempt, 0 for the original run, default the latest."),
 			"tail":   typed("integer", "Bytes from the end, at most 16384."),
 		})}, opTaskLogs},
-		{mcpToolDef{Name: "task_wait", Description: "Wait until tasks end, or with until=attention also until one waits for a person (an approval, or a pause that needs one; a quota pause does not count). Returns each task's id, status, reason and next_actions; on timeout it returns the current states with timed_out true.", InputSchema: objectSchema([]string{"ids"}, map[string]any{
+		{mcpToolDef{Name: "task_wait", Description: "Wait until tasks end, or with until=attention also until one waits for a person (an approval, or a pause that needs one, of the task or of one it launched; a quota pause does not count). Returns each task's id, status, reason and next_actions; on timeout it returns the current states with timed_out true.", InputSchema: objectSchema([]string{"ids"}, map[string]any{
 			"ids":             map[string]any{"type": "array", "items": typed("string", "Task ID."), "description": "Tasks to wait for."},
 			"until":           typed("string", "terminal (default) or attention."),
 			"any":             typed("boolean", "End when one task meets the condition; default is every task."),
