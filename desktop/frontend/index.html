@@ -176,6 +176,13 @@
               <button type="button" id="cockpit-hub-button" class="action-button"></button>
             </div>
           </section>
+          <section id="first-steps" class="panel first-steps" aria-labelledby="first-steps-heading" hidden>
+            <div class="cockpit-card-head">
+              <h3 id="first-steps-heading" class="cockpit-label" data-i18n="first.heading">First steps</h3>
+              <button type="button" id="first-steps-hide" class="text-button" data-i18n="first.hide">Hide</button>
+            </div>
+            <ol id="first-steps-list"></ol>
+          </section>
           <div id="cockpit-alerts" class="panel cockpit-alerts" role="region" aria-labelledby="cockpit-alerts-heading">
             <div class="cockpit-card-head">
               <h3 id="cockpit-alerts-heading" class="cockpit-label" data-i18n="cockpit.alerts.heading">Needs you</h3>
@@ -228,7 +235,7 @@
           <div id="work-overview">
             <p id="queue-stuck" class="queue-stuck" hidden></p>
             <select id="filter-project" class="board-filter" data-i18n-aria-label="filters.project" hidden></select>
-            <p class="empty" id="board-empty" data-i18n="queue.empty" hidden></p>
+            <div class="empty-state" id="board-empty" hidden><p data-i18n="queue.empty"></p><button type="button" id="board-new-task" class="action-button action-primary" data-i18n="new.title"></button></div>
             <section id="work-board" class="work-board" data-i18n-aria-label="work.board.label" hidden></section>
           </div>
         <div id="task-page" hidden>
@@ -290,7 +297,8 @@
               <section class="timeline-section" aria-labelledby="timeline-heading">
                 <div class="section-heading"><h3 id="timeline-heading" data-i18n="transcript.heading">Agent activity</h3></div>
                 <ol class="transcript" id="transcript-list" tabindex="0" data-i18n-aria-label="transcript.heading"></ol>
-                <p class="empty" id="transcript-empty" data-i18n="transcript.empty">No agent output yet.</p>
+                <button type="button" id="transcript-new" class="transcript-new" hidden></button>
+                <p class="empty" id="transcript-empty"></p>
               </section>
               <div id="task-cost" class="task-cost" hidden></div>
               <details id="task-report" class="technical task-report"><summary data-i18n="report.summary">Audit report</summary><div id="task-report-body" class="task-report-body"></div></details>
@@ -316,6 +324,7 @@
           </div>
           <p id="team-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
           <p id="team-error" class="task-reason team-alert" role="alert" hidden></p>
+          <div id="team-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
           <p id="team-no-config" class="empty queue-empty" data-i18n="team.no_config" hidden>Publish a configuration to set up and edit your team.</p>
           <p id="team-empty" class="empty queue-empty" data-i18n="team.empty" hidden>No team members yet. Add your first member below.</p>
           <div id="team-grid" class="team-grid" hidden>
@@ -525,9 +534,10 @@
           </div>
           <p id="workflows-feedback" class="action-feedback team-feedback" role="status" aria-live="polite" hidden></p>
           <p id="workflows-error" class="task-reason team-alert" role="alert" hidden></p>
+          <div id="workflows-loading" class="skeleton" aria-busy="true"><span></span><span></span><span></span></div>
           <div id="workflows-no-config" class="workflows-no-config" hidden>
-            <p class="empty" data-i18n="workflows.no_config">Set up your first project on Home to create and edit workflows.</p>
-            <button type="button" id="workflows-go-home" class="action-button action-primary" data-i18n="workflows.go_home">Go to Home setup</button>
+            <p class="empty" data-i18n="workflows.no_config">Set up your first project to create and edit flows.</p>
+            <button type="button" id="workflows-go-home" class="action-button action-primary" data-i18n="workflows.go_home">Go to setup</button>
           </div>
           <p id="workflows-empty" class="empty queue-empty" data-i18n="workflows.empty" hidden>No workflows yet. Create your first workflow below.</p>
           <div id="workflows-grid" class="workflows-grid" hidden>
@@ -960,6 +970,11 @@
               </div>
             </section>
           </div>
+        </dialog>
+
+        <dialog id="shortcuts-dialog" class="usage-dialog" aria-labelledby="shortcuts-title">
+          <div class="dialog-heading"><h2 id="shortcuts-title" data-i18n="shortcuts.title">Keyboard shortcuts</h2><button type="button" id="shortcuts-close" class="icon-close" data-i18n-aria-label="new.close">×</button></div>
+          <dl id="shortcuts-list" class="shortcuts-list"></dl>
         </dialog>
 
         <dialog id="usage-dialog" class="usage-dialog" aria-labelledby="usage-title">

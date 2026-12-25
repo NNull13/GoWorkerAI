@@ -97,3 +97,6 @@ const maxAutonomyEvents = 100;
 let cockpitLoadedAt = 0;
 let cockpitWindowHours = 6;
 let cockpitTimer = null;
+
+// newTaskOpener gets the focus back when the new task form closes.
+let newTaskOpener = null;

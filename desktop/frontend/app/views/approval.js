@@ -291,21 +291,6 @@ function renderWork(parent, work) {
   parent.append(element("h4", "evidence-heading", t("review.summary")), ...answerNodes(work.summary || t("review.no_summary")), changes);
 }
 
-// answerNodes shows what an agent said: its words, and the values that it handed over as a list.
-function answerNodes(summary) {
-  const { text, values } = GoWorkerLogic.splitAnswer(summary);
-  const nodes = text ? [proseNode(text)] : [];
-  if (values.length) {
-    const list = element("dl", "answer-values");
-    for (const [name, value] of values) {
-      const shown = typeof value === "boolean" ? t(`paths.${value}`) : value;
-      appendField(list, inputLabelText(name), shown);
-    }
-    nodes.push(list);
-  }
-  return nodes;
-}
-
 // A task that ended shows its work, so that nobody has to deliver a change without seeing it.
 // While an approval is open, its review shows the same.
 function renderTaskWork(task, approval) {

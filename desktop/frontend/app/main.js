@@ -24,10 +24,16 @@ function setTab(next) {
 const decisionShortcuts = { a: "approve", c: "changes", r: "reject" };
 
 document.addEventListener("keydown", (event) => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (activeTab !== "work" || selectedTaskId === null || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented || document.querySelector("dialog[open]")) return;
   const tag = event.target?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target?.isContentEditable) return;
+  const anywhere = { "?": openShortcuts, n: () => $("new-task-button").click() }[event.key.toLowerCase()];
+  if (anywhere) {
+    event.preventDefault();
+    anywhere();
+    return;
+  }
+  if (activeTab !== "work" || selectedTaskId === null) return;
   if (event.key === "Escape") {
     event.preventDefault();
     closeTask();
@@ -51,6 +57,7 @@ for (const type of ["pointerdown", "click"]) {
 closeMenuOnEscape($("task-menu"));
 
 initFieldHints();
+initTranscript();
 initOnboardingView();
 initTeamView();
 initWorkflowsView();
@@ -76,9 +83,7 @@ for (const [idx, name] of tabNames.entries()) {
   });
 }
 
-let newTaskOpener = null;
 $("new-task-button").onclick = () => {
-  newTaskOpener = $("new-task-button");
   void openNewTask();
 };
 $("dialog-close").onclick = () => $("new-task-dialog").close();
@@ -87,10 +92,12 @@ $("new-task-dialog").addEventListener("close", () => {
   newTaskOpener = null;
 });
 
+$("board-new-task").onclick = () => $("new-task-button").click();
+$("shortcuts-close").onclick = () => $("shortcuts-dialog").close();
 $("settings-button").onclick = openSettings;
 $("settings-close").onclick = () => $("settings-drawer").close();
 $("usage-close").onclick = () => $("usage-dialog").close();
-for (const id of ["settings-drawer", "usage-dialog"]) {
+for (const id of ["settings-drawer", "usage-dialog", "shortcuts-dialog"]) {
   // A click on the backdrop closes the panel.
   $(id).addEventListener("click", (event) => {
     if (event.target === $(id)) $(id).close();

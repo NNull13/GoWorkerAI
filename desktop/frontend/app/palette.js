@@ -15,6 +15,7 @@ function paletteCommands() {
     command("palette.do", "agent", t("palette.new_member"), "", () => { setTab("team"); $("team-add-card").click(); }),
     ...tabNames.map((name) => command("palette.go", "go", $("tab-" + name).textContent.trim(), "", () => { setTab(name); $("tab-" + name).focus(); })),
     command("palette.go", "go", t("settings.title"), "", openSettings),
+    command("palette.go", "go", t("shortcuts.title"), "?", openShortcuts),
     ...Object.keys(currentConfig?.workflows ?? {}).map((name) => command("palette.flows", "decision", name, t("palette.edit"), () => { setTab("workflows"); openWorkflowEditor(name); })),
     ...tasks.filter((task) => !waiting(task)).map((task) => command("palette.tasks", "check", taskTitle(task), label(GoWorkerLogic.taskStatus(task)), () => openTask(task.id))),
   ];
@@ -74,9 +75,36 @@ function openPalette() {
   $("palette-input").focus();
 }
 
+const isMac = () => /Mac/.test(navigator.platform);
+
+// openShortcuts shows every key that does something, on one sheet.
+function openShortcuts() {
+  const command = isMac() ? "⌘" : "Ctrl";
+  const keys = [
+    ["palette.open", [command, "K"]],
+    ["palette.new_task", ["N"]],
+    ["approvals.approve", ["A"]],
+    ["approvals.request_changes", ["C"]],
+    ["approvals.reject", ["R"]],
+    ["shortcuts.confirm", [command, "↵"]],
+    ["shortcuts.move_step", [isMac() ? "⌥" : "Alt", "↑", "↓"]],
+    ["shortcuts.back", ["Esc"]],
+    ["shortcuts.title", ["?"]],
+  ];
+  const list = $("shortcuts-list");
+  list.replaceChildren(...keys.map(([text, pressed]) => {
+    const row = element("div");
+    const value = element("dd");
+    value.append(...pressed.map((key) => element("kbd", "", key)));
+    row.append(element("dt", "", t(text)), value);
+    return row;
+  }));
+  $("shortcuts-dialog").showModal();
+}
+
 function initPalette() {
   $("palette-button").prepend(icon("search"));
-  $("palette-key").textContent = /Mac/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+  $("palette-key").textContent = isMac() ? "⌘K" : "Ctrl K";
   $("palette-button").onclick = openPalette;
   $("palette-input").addEventListener("input", () => {
     paletteChoice = 0;

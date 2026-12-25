@@ -281,7 +281,8 @@ function setSubmitMode(mode) {
 
 // New task opens in "Ask the team" when the config has a coordinator flow, otherwise in Advanced.
 // A named workflow opens in Advanced with that workflow selected.
-async function openNewTask(workflowId) {
+async function openNewTask(workflowId, opener = $("new-task-button")) {
+  newTaskOpener = opener;
   const dialog = $("new-task-dialog");
   if (!dialog.open) dialog.showModal();
   if (!currentMembers) await loadRoster();

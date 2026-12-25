@@ -159,6 +159,7 @@ function renderTeam() {
     card.remove();
   }
 
+  $("team-loading").hidden = teamConfigLoaded || !$("team-error").hidden;
   if (!teamConfigLoaded) return;
 
   if (currentConfig === null) {

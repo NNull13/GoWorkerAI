@@ -91,6 +91,7 @@ function triggerErrorWords(message) {
 
 // showTrigger opens the form of a trigger from another tab.
 async function showTrigger(workflow, id) {
+  openStarts.add(workflow);
   setTab("workflows");
   await loadWorkflows();
   const add = document.querySelector(`.workflow-starts[data-workflow="${CSS.escape(workflow)}"] .workflow-starts-heading button`);
@@ -150,22 +151,41 @@ function triggerHistoryNode(trigger) {
   return list;
 }
 
-// workflowTriggersNode is the "When it starts" block of a workflow card.
+// openStarts are the workflows whose "Starts" block is open.
+const openStarts = new Set();
+
+// startsLine says in one line what starts a workflow, and marks a start that needs a look.
+function startsLine(triggers) {
+  const line = element("summary", "workflow-starts-line");
+  const words = element("span", "workflow-starts-words", triggers.length
+    ? triggers.map((trigger) => triggerText(trigger.id, trigger.source, currentConfig?.triggers?.[trigger.id])).join(" · ")
+    : t("triggers.manual"));
+  line.append(element("span", "workflow-starts-label", t("triggers.heading")), words);
+  const failing = triggers.some((trigger) => trigger.last_error && !trigger.paused);
+  if (failing) line.append(element("span", "workflow-starts-state tone-red", t("triggers.line.failing")));
+  else if (triggers.some((trigger) => trigger.paused)) line.append(element("span", "workflow-starts-state tone-amber", t("triggers.state.paused")));
+  return line;
+}
+
+// workflowTriggersNode is the "Starts" block of a workflow card: a line that opens.
 function workflowTriggersNode(workflow) {
-  const section = element("section", "workflow-starts");
+  const section = element("details", "workflow-starts");
   section.dataset.workflow = workflow;
+  section.open = openStarts.has(workflow);
+  section.ontoggle = () => {
+    if (section.open) openStarts.add(workflow);
+    else openStarts.delete(workflow);
+  };
   const add = element("button", "action-button", t("triggers.add"));
   add.type = "button";
   add.setAttribute("aria-label", t("triggers.add_named", { workflow }));
   add.onclick = () => openTriggerDialog(workflow, null, add);
   const heading = element("div", "workflow-starts-heading");
-  heading.append(element("h4", "", t("triggers.heading")), add);
-  section.append(heading);
+  heading.append(element("span", "", t("triggers.manual")), add);
+  const triggers = GoWorkerLogic.workflowTriggers(currentTriggers, workflow);
+  section.append(startsLine(triggers), heading);
   const list = element("ul", "workflow-starts-list");
-  const manual = element("li", "workflow-start");
-  manual.append(element("span", "workflow-start-name", t("triggers.manual")));
-  list.append(manual);
-  for (const trigger of GoWorkerLogic.workflowTriggers(currentTriggers, workflow)) {
+  for (const trigger of triggers) {
     const config = currentConfig?.triggers?.[trigger.id];
     const text = triggerText(trigger.id, trigger.source, config);
     const item = element("li", `workflow-start${trigger.paused ? " is-paused" : ""}${trigger.last_error ? " has-error" : ""}`);
@@ -230,12 +250,14 @@ function workflowTriggersNode(workflow) {
   return section;
 }
 
-// renderWorkflowTriggers redraws the "When it starts" blocks without rebuilding the cards.
+// renderWorkflowTriggers redraws the "Starts" blocks without rebuilding the cards.
 function renderWorkflowTriggers() {
   for (const section of document.querySelectorAll(".workflow-starts")) {
+    const onLine = document.activeElement === section.firstElementChild;
     const focusedLabel = section.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
     const next = workflowTriggersNode(section.dataset.workflow);
     section.replaceWith(next);
     if (focusedLabel) next.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus({ preventScroll: true });
+    else if (onLine) next.firstElementChild.focus({ preventScroll: true });
   }
 }

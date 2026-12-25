@@ -65,15 +65,7 @@ function metric({ label: labelKey, value, unit, tone, notes, open, openLabel }) 
 
 function renderKpis({ agents, tasks, tokens }) {
   const some = (key, count) => (count ? tn(key, { count }) : "");
-  const tokenMetric = (key, window) => ({
-    label: key, value: tokens.available ? compactNumber(window.fresh + window.cached + window.out) : "—", unit: "cockpit.kpi.tokens_label",
-    notes: tokens.available
-      ? [t("cockpit.kpi.tokens_new", { count: compactNumber(window.fresh + window.out) }),
-        // Subscriptions report no cost, so it only shows when the daemon knows one.
-        window.costKnown && GoWorkerLogic.formatCost(window.cost, formatDecimal)]
-      : [t("cockpit.kpi.tokens_unavailable")],
-    open: openUsageDialog, openLabel: "cockpit.kpi.tokens_open",
-  });
+  const total = ({ fresh, cached, out }) => compactNumber(fresh + cached + out);
   patchChildren($("cockpit-kpis"), [
     {
       label: "cockpit.kpi.agents", value: formatNumber(agents.counts.working), unit: "cockpit.kpi.agents_working", tone: agents.counts.working ? "blue" : "",
@@ -89,8 +81,15 @@ function renderKpis({ agents, tasks, tokens }) {
       notes: [tn("cockpit.kpi.tasks_queued", { count: tasks.queued }), some("cockpit.kpi.tasks_failures", tasks.failures)],
       open: () => setTab("work"), openLabel: "cockpit.kpi.tasks_open",
     },
-    tokenMetric("cockpit.kpi.tokens_today", tokens.today),
-    tokenMetric("cockpit.kpi.tokens_week", tokens.week),
+    {
+      label: "cockpit.kpi.tokens_today", value: tokens.available ? total(tokens.today) : "—", unit: "cockpit.kpi.tokens_label",
+      notes: tokens.available
+        ? [t("cockpit.kpi.tokens_in_week", { count: total(tokens.week) }),
+          // Subscriptions report no cost, so it only shows when the daemon knows one.
+          tokens.week.costKnown && GoWorkerLogic.formatCost(tokens.week.cost, formatDecimal)]
+        : [t("cockpit.kpi.tokens_unavailable")],
+      open: openUsageDialog, openLabel: "cockpit.kpi.tokens_open",
+    },
   ].map(metric));
 }
 
@@ -217,7 +216,19 @@ function renderAlerts(alerts, oldestApprovalMs) {
 function renderProviders(gauges) {
   const rows = [];
   $("cockpit-providers-card").hidden = gauges.length === 0;
-  for (const gauge of gauges) {
+  // While all of them work, their names are enough.
+  const allReady = gauges.length > 1 && gauges.every(({ state }) => state === "signed_in");
+  if (allReady) {
+    const item = element("li", "cockpit-provider tone-green");
+    item.dataset.key = "ready";
+    const dot = element("span", "dot");
+    dot.setAttribute("aria-hidden", "true");
+    const name = element("span", "cockpit-provider-name");
+    name.append(element("strong", "", gauges.map(({ id }) => providerName(id)).join(", ")));
+    item.append(dot, name, element("span", "cockpit-provider-state", t("cockpit.providers.signed_in")));
+    rows.push(item);
+  }
+  for (const gauge of allReady ? [] : gauges) {
     const item = element("li", `cockpit-provider tone-${gauge.tone}`);
     item.dataset.key = gauge.id;
     const dot = element("span", "dot");
@@ -461,6 +472,52 @@ function cockpitSoon() {
   }, 100);
 }
 
+// hasHistory says whether the work goes back an hour: a shorter time line is one bar at its end.
+function hasHistory(tasks, now) {
+  return tasks.some(({ id }) => {
+    const first = taskEvents.get(id)?.[0];
+    return first && now - Date.parse(first.at) >= 3600000;
+  });
+}
+
+const firstStepsKey = "goworker.first_steps";
+let firstStepsHidden = storedChoice(firstStepsKey) === "hidden";
+
+// renderFirstSteps leads a new person through one whole turn. It goes away by itself when they did it.
+function renderFirstSteps(tasks, approvals) {
+  const waiting = tasks.find(({ status }) => status === "awaiting_approval");
+  const steps = GoWorkerLogic.firstSteps({ workflows: currentSnapshot.workflows, tasks, approvals });
+  const card = $("first-steps");
+  card.hidden = firstStepsHidden || steps.every(({ done }) => done);
+  if (card.hidden) return;
+  $("first-steps-hide").onclick = () => {
+    firstStepsHidden = true;
+    storeChoice(firstStepsKey, "hidden");
+    card.hidden = true;
+  };
+  const next = steps.find(({ done }) => !done);
+  patchChildren($("first-steps-list"), steps.map(({ id, done }) => {
+    const item = element("li", `first-step${done ? " is-done" : ""}${id === next.id ? " is-next" : ""}`);
+    item.dataset.key = id;
+    const mark = element("span", "first-step-mark");
+    mark.setAttribute("aria-hidden", "true");
+    if (done) mark.append(icon("done"));
+    const text = element("span", "first-step-text", t(`first.${id}`));
+    if (done) text.append(element("span", "sr-only", ` (${t("first.done")})`));
+    item.append(mark, text);
+    const run = id !== next.id ? null
+      : id === "task" ? () => $("new-task-button").click()
+        : id === "approve" && waiting ? () => openTask(waiting.id) : null;
+    if (run) {
+      const button = element("button", "action-button action-primary", t(id === "task" ? "new.title" : "cockpit.alert.open"));
+      button.type = "button";
+      button.onclick = run;
+      item.append(button);
+    }
+    return item;
+  }));
+}
+
 function renderCockpit() {
   const section = $("cockpit");
   if (!currentSnapshot) {
@@ -486,7 +543,8 @@ function renderCockpit() {
   renderProviders(gauges);
   renderLanes(lanes);
   // Panels without data stay hidden instead of announcing work that is not there.
-  $("cockpit-timeline-card").hidden = tasks.length === 0;
+  $("cockpit-timeline-card").hidden = !hasHistory(tasks, now);
+  renderFirstSteps(tasks, approvals);
   renderWindowPicker();
   const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").flatMap((member) => [member.name, member.profile]);
   const stepped = tasks.map((task) => ({ ...task, steps: taskSteps.get(task.id) ?? task.steps }));

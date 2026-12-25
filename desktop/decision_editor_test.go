@@ -637,10 +637,10 @@ same(folded(long.slice(2)).state.steps.at(-1).paths.map((some) => some.folded), 
 const home = folded(long);
 const cards = [];
 Object.assign(home.$("workflows-grid"), { querySelectorAll: () => [], insertBefore: (node) => cards.push(node) });
-Object.assign(home.context, { workflowsConfigLoaded: true, workflowTriggersNode: () => home.context.document.createElement("div") });
+Object.assign(home.context, { workflowsConfigLoaded: true, daemonLive: () => true, workflowTriggersNode: () => home.context.document.createElement("div") });
 home.context.renderWorkflows();
 const words = home.all((node) => /^(badge tone-neutral|flow-tag)/.test(node.className), cards[0]).map((node) => node.textContent);
-assert.deepEqual(words, ["10 steps", "A", "Otherwise"], "the card counts every step and draws both paths");
+assert.deepEqual(words, ["A", "Otherwise"], "the card draws both paths");
 
 // Escape closes a menu and not the editor.
 const [menu] = byClass("card-menu", card(path.uid));

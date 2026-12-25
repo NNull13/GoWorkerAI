@@ -158,6 +158,21 @@ function proseNode(text) {
   return node;
 }
 
+// answerNodes shows what an agent said: its words, and the values that it handed over as a list.
+function answerNodes(summary) {
+  const { text, values } = GoWorkerLogic.splitAnswer(summary);
+  const nodes = text ? [proseNode(text)] : [];
+  if (values.length) {
+    const list = element("dl", "answer-values");
+    for (const [name, value] of values) {
+      const shown = typeof value === "boolean" ? t(`paths.${value}`) : value;
+      appendField(list, inputLabelText(name), shown);
+    }
+    nodes.push(list);
+  }
+  return nodes;
+}
+
 // closeMenuOnEscape closes an open menu, and only then lets Escape mean something else.
 function closeMenuOnEscape(menu) {
   menu.onkeydown = (event) => {
@@ -166,6 +181,23 @@ function closeMenuOnEscape(menu) {
     menu.open = false;
     menu.children[0].focus();
   };
+}
+
+// storedChoice and storeChoice keep a choice of the person in this window.
+function storedChoice(key) {
+  try {
+    return localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function storeChoice(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Without storage the choice lasts until the window closes.
+  }
 }
 
 // guardDrawer closes a drawer with its buttons and with Escape, and asks first when there is work to lose.

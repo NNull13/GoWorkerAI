@@ -59,22 +59,6 @@ const boardDonePage = 20;
 let boardDoneLimit = boardDonePage;
 let boardDoneOpen = storedChoice(boardDoneKey) === "open";
 
-function storedChoice(key) {
-  try {
-    return localStorage.getItem(key) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function storeChoice(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Without storage the choice lasts until the window closes.
-  }
-}
-
 // renderProjectFilter offers the projects when there is more than one to choose from.
 function renderProjectFilter(tasks) {
   const projects = GoWorkerLogic.taskProjects(tasks);

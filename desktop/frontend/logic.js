@@ -3367,6 +3367,16 @@
     return { ...out, width: Math.ceil(right + pad), height: Math.ceil(all.up + all.down + pad * 2) };
   }
 
+  // firstSteps are the three things that show a new person the whole turn, and whether they are done.
+  function firstSteps({ workflows, tasks, approvals }) {
+    const list = tasks ?? [];
+    return [
+      { id: "project", done: list.length > 0 || Object.keys(workflows ?? {}).length > 0 },
+      { id: "task", done: list.length > 0 },
+      { id: "approve", done: list.some(({ status }) => status === "succeeded") || (approvals ?? []).some(({ state }) => state === "approved") },
+    ];
+  }
+
   // splitAnswer parts what an agent said from the values that it handed over in a last block of JSON.
   // A number keeps the digits that the agent wrote, such as the cents of 1850.00.
   function splitAnswer(summary) {
@@ -3394,6 +3404,7 @@
 
   const api = {
     plainText,
+    firstSteps,
     splitAnswer,
     flowTree,
     flowLayout,

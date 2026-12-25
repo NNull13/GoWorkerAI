@@ -145,6 +145,7 @@ async function loadTeam() {
   } catch (error) {
     errNode.hidden = false;
     errNode.textContent = errorText(error, "team.load_failed");
+    $("team-loading").hidden = true;
   }
 }
 
@@ -164,6 +165,7 @@ async function loadWorkflows() {
   } catch (error) {
     errNode.hidden = false;
     errNode.textContent = errorText(error, "workflows.load_failed");
+    $("workflows-loading").hidden = true;
   }
 }
 

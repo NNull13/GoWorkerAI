@@ -176,6 +176,7 @@ function renderWorkflows() {
     card.remove();
   }
 
+  $("workflows-loading").hidden = workflowsConfigLoaded || !$("workflows-error").hidden;
   if (!workflowsConfigLoaded) return;
 
   if (currentConfig === null) {
@@ -203,36 +204,14 @@ function renderWorkflows() {
     const wf = workflowsMap[name] ?? {};
     const steps = Array.isArray(wf.steps) ? wf.steps : [];
     const projects = Array.isArray(wf.projects) ? wf.projects : [];
-    const inputsCount = wf.inputs && typeof wf.inputs === "object" ? Object.keys(wf.inputs).length : 0;
 
+    // The card says what the workflow is, what it does and what starts it. The rest is one click away.
     const card = element("article", "workflow-card workflow-card-item");
-
     const top = element("div", "workflow-card-top");
-    const titleWrap = element("div", "workflow-card-titles");
-    titleWrap.append(element("h3", "workflow-card-name mono", name));
-    const stepBadge = element("span", "badge tone-neutral", tn("workflows.steps_count", { count: GoWorkerLogic.manifestSteps(steps).length }));
-    top.append(titleWrap, stepBadge);
+    top.append(element("h3", "workflow-card-name", name), element("span", "workflow-card-projects", projects.join(", ")));
     card.append(top);
-
-    const metaRow = element("div", "workflow-card-meta");
-    const projectChips = element("div", "workflow-project-chips");
-    if (projects.length > 0) {
-      for (const proj of projects) {
-        projectChips.append(element("span", "workflow-project-chip mono", proj));
-      }
-    } else {
-      projectChips.append(element("span", "empty", "—"));
-    }
-    const inputsNote = element(
-      "span",
-      "workflow-inputs-note",
-      inputsCount > 0 ? tn("workflows.inputs_count", { count: inputsCount }) : t("workflows.no_inputs_badge"),
-    );
-    metaRow.append(projectChips, inputsNote);
-    card.append(metaRow);
-    card.append(workflowTriggersNode(name));
-
     if (steps.length > 0) card.append(flowMap(steps, { label: flowSentence(steps, displayMap), pathText: pathName }));
+    card.append(workflowTriggersNode(name));
 
     const actions = element("div", "workflow-card-actions");
     const editBtn = element("button", "action-button workflow-edit-button", t("workflows.card.edit"));
@@ -240,7 +219,13 @@ function renderWorkflows() {
     editBtn.dataset.editWorkflow = name;
     editBtn.setAttribute("aria-label", t("workflows.card.edit_workflow", { name }));
     editBtn.addEventListener("click", () => openWorkflowEditor(name, null, editBtn));
-    actions.append(editBtn);
+    const runBtn = element("button", "action-button workflow-run-button", t("workflows.card.run"));
+    runBtn.type = "button";
+    runBtn.dataset.needsDaemon = "";
+    runBtn.disabled = !daemonLive();
+    runBtn.setAttribute("aria-label", t("workflows.card.run_workflow", { name }));
+    runBtn.addEventListener("click", () => openNewTask(name, runBtn));
+    actions.append(runBtn, editBtn);
     card.append(actions);
 
     grid.insertBefore(card, addCard);

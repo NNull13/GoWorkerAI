@@ -3,7 +3,8 @@
 function appendEvents(events, reset = false) {
   const audit = $("event-list");
   const transcript = $("transcript-list");
-  const follow = reset || transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 24;
+  const follow = reset || transcriptAtEnd();
+  const before = transcript.childElementCount;
   if (reset) {
     audit.replaceChildren();
     transcript.replaceChildren();
@@ -17,8 +18,11 @@ function appendEvents(events, reset = false) {
   }
   $("events-empty").hidden = audit.childElementCount > 0;
   $("transcript-empty").hidden = transcript.childElementCount > 0;
+  $("transcript-empty").textContent = startingText();
   $("event-count").textContent = tn("events.count", { count: audit.childElementCount });
   if (follow) transcript.scrollTop = transcript.scrollHeight;
+  unreadEntries = follow ? 0 : unreadEntries + transcript.childElementCount - before;
+  renderUnread();
   updateSummaryTimes(taskEvents.get(shownTaskId) ?? []);
   if (!reset && shownTaskId && events.some((e) => detailKinds.has(e.kind))) {
     const active = currentSnapshot?.tasks?.find((item) => item.id === shownTaskId);
@@ -29,16 +33,60 @@ function appendEvents(events, reset = false) {
   }
 }
 
+// unreadEntries counts what arrived while the person reads something above.
+let unreadEntries = 0;
+
+function transcriptAtEnd() {
+  const list = $("transcript-list");
+  return list.scrollHeight - list.clientHeight - list.scrollTop < 24;
+}
+
+function renderUnread() {
+  const button = $("transcript-new");
+  button.hidden = unreadEntries === 0;
+  button.textContent = `↓ ${tn("transcript.new", { count: unreadEntries })}`;
+}
+
+function initTranscript() {
+  $("transcript-list").addEventListener("scroll", () => {
+    if (!unreadEntries || !transcriptAtEnd()) return;
+    unreadEntries = 0;
+    renderUnread();
+  }, { passive: true });
+  $("transcript-new").onclick = () => {
+    const list = $("transcript-list");
+    list.scrollTo({ top: list.scrollHeight, behavior: calmMotion() ? "auto" : "smooth" });
+    list.focus({ preventScroll: true });
+  };
+}
+
+// startingText says who is about to speak, while nobody has.
+function startingText() {
+  const task = currentSnapshot?.tasks?.find(({ id }) => id === shownTaskId);
+  if (task?.status !== "running") return t("transcript.empty");
+  const [lane] = GoWorkerLogic.cockpitLanes({ tasks: [task], eventsByTask: taskEvents, workflows: currentSnapshot.workflows ?? {}, members: currentMembers, nowMs: Date.now() });
+  const member = lane?.member ?? lane?.profile;
+  return member ? t("transcript.starting", { member }) : t("transcript.empty");
+}
+
+// appendTranscript adds what an agent did under the name of its step. Its words read as text; what
+// its tools said stays small and scrolls in its own box.
 function appendTranscript(list, event) {
   const data = event.data ?? {};
-  const row = element("li", "transcript-entry");
+  if (!list.childElementCount || (data.step_id && list.dataset.step !== data.step_id)) {
+    list.dataset.step = data.step_id ?? "";
+    if (data.step_id) list.append(element("li", "transcript-step", data.step_id));
+  }
+  const words = event.kind === "agent_message";
+  const row = element("li", `transcript-entry${words ? " is-words" : ""}`);
   const header = element("div", "event-header");
-  const names = [t(`transcript.${event.kind.replace("agent_", "")}`), data.step_id, data.tool, data.call_id].filter(Boolean);
+  const names = [t(`transcript.${event.kind.replace("agent_", "")}`), data.tool].filter(Boolean);
   header.append(element("strong", "", names.join(" · ")), timestamp(event.at, formatTime));
+  if (data.call_id) header.title = data.call_id;
   row.append(header);
   const reasonKey = `transcript.reason.${data.reason}`;
   const text = data.usage ? showUsage(data.usage) : data.path ? `${data.change ?? ""} ${data.path}` : data.reason && has(reasonKey) ? t(reasonKey) : data.text;
-  if (text) row.append(element("pre", "", text));
+  if (text) row.append(...(words ? answerNodes(text) : [element("pre", "", text)]));
   if (data.truncated) row.append(element("span", "empty", t("transcript.truncated")));
   list.append(row);
 }

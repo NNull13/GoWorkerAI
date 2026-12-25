@@ -12,6 +12,10 @@ User-visible changes on `develop`.
 - **New task** shows the map of the workflow and how many agents work before your review.
 - A review shows the words of the agent as text and the values that it handed over as a list, not as JSON. Cmd+Enter (Ctrl+Enter) confirms any decision, and the window says which approval comes next.
 - A task says how long it takes and at which step it is. **Cancel task** is now in its **⋯** menu.
+- The card of a workflow shows its map, what starts it and a **Run** button. The schedules and other starts open from the line **Starts**.
+- The Cockpit leads a new person through the **First steps**: connect a project, run a task and approve its result. It also shows the tokens in one figure, and the providers in one line while all of them work.
+- **Agent activity** stands under the name of each step, reads as text, and says how many new entries there are while you read above.
+- Press **?** to see every keyboard shortcut, and **N** for a new task.
 - The editors of **Flows** and **Team** ask before they close with changes that you did not save. Escape lost them.
 - After a change of language, a running task no longer shows the result of another one.
 - The window opens faster on a long history: it reads the events in larger pages and asks for the state once at the end, not after every page. A page of `GET /events` now says `more` when later events already wait.

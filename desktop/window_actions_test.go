@@ -300,7 +300,7 @@ function openWindow(tab) {
   const {context} = win;
   context.window = {scrollY: 0, scrollTo: (x, y) => { context.window.scrollY = y; }};
   context.CSS = {escape: String};
-  context.localStorage = {getItem: () => null, setItem: () => {}};
+  context.storedChoice = () => "";
   context.document.addEventListener = () => {};
   context.document.body = {};
   vm.runInContext('let activeTab = ' + JSON.stringify(tab) + ', selectedTaskId = null, filterProject = "", currentSnapshot = {tasks: [{id: "t_1"}, {id: "t_2"}]};', context);
@@ -783,4 +783,91 @@ assert.equal(run("jumpToNextApproval(next)")?.id, "t_1");
 run("currentSnapshot.approvals = []");
 assert.equal(run("jumpToNextApproval(next)"), null);
 `, "logic.js", "app/state.js", "app/ui.js", "app/views/approval.js")
+}
+
+// Every script runs in the order of the page without the help of a later one: a missing name there
+// leaves the window empty.
+func TestScriptsRunInTheOrderOfThePage(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const root = path.dirname(process.argv[1]);
+// Anything that a script asks of the page answers with something that it can call, read and set.
+const page = () => new Proxy(function () {}, {
+  get: (target, name) => {
+    if (name === Symbol.toPrimitive) return () => "";
+    if (name === Symbol.iterator) return function* () {};
+    return target[name] ??= page();
+  },
+  set: (target, name, value) => { target[name] = value; return true; },
+  apply: () => page(),
+  construct: () => page(),
+  getOwnPropertyDescriptor: (target, name) => Reflect.getOwnPropertyDescriptor(target, name),
+});
+const context = vm.createContext({
+  document: page(), navigator: { platform: "", language: "en" }, localStorage: { getItem: () => null, setItem() {} },
+  fetch: () => new Promise(() => {}), setInterval() {}, setTimeout() {}, clearTimeout() {}, addEventListener() {},
+  matchMedia: () => ({ matches: false, addEventListener() {} }), Notification: page(), Node: page(), CSS: page(), AbortController, URLSearchParams, URL, TextEncoder, structuredClone, console,
+});
+context.window = context.globalThis = vm.runInContext("this", context);
+for (const [, src] of fs.readFileSync(process.argv[1], "utf8").matchAll(/<script defer src="([^"]+)"/g)) {
+  vm.runInContext(fs.readFileSync(path.join(root, src), "utf8"), context, { filename: src });
+}
+vm.runInContext('patchChildren = () => {}; currentSnapshot = { hub: {}, tasks: [], approvals: [], workflows: {} }; renderCockpit()', context);
+`, "index.html")
+}
+
+// What an agent did stands under the name of its step, and what arrives while the person reads
+// above is counted and not scrolled to.
+func TestAgentActivity(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+context.document.getElementById = $;
+context.GoWorkerLogic = require(process.argv[1]);
+context.timestamp = () => "";
+context.formatTime = String;
+const list = $("transcript-list");
+Object.defineProperty(list, "childElementCount", { get: () => list.children.length });
+const audit = $("event-list");
+Object.defineProperty(audit, "childElementCount", { get: () => audit.children.length });
+Object.assign(list, { scrollHeight: 500, clientHeight: 100, scrollTop: 400 });
+load(context, process.argv[2], process.argv[3], process.argv[4]);
+const say = (step, text, kind = "agent_message") => ({ kind, at: "2026-01-01T00:00:00Z", data: { step_id: step, text } });
+context.first = [say("read", "One"), say("read", "ls", "agent_tool_call"), say("write", "Two")];
+const run = (code) => vm.runInContext(code, context);
+run("appendEvents(first, true)");
+assert.deepEqual(list.children.map((row) => row.className), ["transcript-step", "transcript-entry is-words", "transcript-entry", "transcript-step", "transcript-entry is-words"]);
+assert.equal($("transcript-new").hidden, true);
+list.scrollTop = 100;
+context.more = [say("write", "Three"), say("write", "Four")];
+run("appendEvents(more)");
+assert.equal(list.scrollTop, 100, "the reader stays where they are");
+assert.equal(run("unreadEntries"), 2);
+assert.equal($("transcript-new").hidden, false);
+list.scrollTop = 400;
+run("initTranscript()");
+list.listeners.scroll();
+assert.equal($("transcript-new").hidden, true, "reaching the end clears the count");
+run("appendEvents(first, true)");
+assert.equal(list.children[0].className, "transcript-step", "another reading starts with its step");
+`, "logic.js", "app/state.js", "app/ui.js", "app/views/task.js")
+}
+
+// The first steps follow what the person did.
+func TestFirstSteps(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const { firstSteps } = require(process.argv[1]);
+for (const [name, given, want] of [
+  ["nothing yet", {}, ""],
+  ["a project", { workflows: { w: {} } }, "project"],
+  ["a task at work", { workflows: { w: {} }, tasks: [{ status: "running" }] }, "project task"],
+  ["a task that ended well", { workflows: { w: {} }, tasks: [{ status: "succeeded" }] }, "project task approve"],
+  ["an approved result", { tasks: [{ status: "running" }], approvals: [{ state: "approved" }] }, "project task approve"],
+]) assert.equal(firstSteps(given).filter(({ done }) => done).map(({ id }) => id).join(" "), want, name);
+`, "logic.js")
 }
