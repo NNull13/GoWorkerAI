@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- One team can work on **several projects**. Choose more than one folder in the first run, or add and remove projects later in **Settings**. A goal can be split between them: the coordinator launches each task in the project where it belongs. In a manifest it is `projects` in the tool `task.submit`. See [Configuration](docs/CONFIGURATION.md#one-team-for-several-projects).
+- A workflow with a check can run on a project without a check command. That project leaves the check out, a person decides on its tasks, and `goworker config validate` warns about it. Before, the manifest was refused.
 - **Settings** has the commands of the project: the one that installs its dependencies and the one that runs its tests, with a second command and a time limit under **More options**. Before, only the manifest could change them after the first run. When you add tests, the workflows that make changes can start to run them, and when you take them out, they stop. A script of the project, such as `./check.sh`, works as you type it.
 - What **needs you** is one number, in the tab Tasks, the Cockpit, the board, and on the member whose work waits. The board has four columns, a failed delivery is under **Needs you**, and a task that you rejected is finished.
 - **Team** shows how well each member works: how many tasks were accepted at first try, the rounds of its last 20 tasks, the time and the cost of a task, and its history. **Compare** puts two models or two members side by side, for one role in one workflow, and says when there are too few tasks to tell. `GET /team/work` returns the numbers.

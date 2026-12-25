@@ -589,7 +589,7 @@ function renderTask(task, approval) {
     if (base) origin.append(" ", taskLinkButton(base));
     appendField(meta, t("task.starts_from"), origin);
   }
-  renderTaskChildren(family.children);
+  renderTaskChildren(family.children, task.project);
 
   if (Array.isArray(task.steps)) {
     taskSteps.set(task.id, task.steps);
@@ -680,8 +680,9 @@ function taskLinkButton(target) {
   return button;
 }
 
-// renderTaskChildren lists the tasks this one launched, with their status and progress.
-function renderTaskChildren(children) {
+// renderTaskChildren lists the tasks this one launched, with their status, progress, and project when it
+// is another one.
+function renderTaskChildren(children, project) {
   const section = $("task-children");
   section.hidden = children.length === 0;
   if (!children.length) return;
@@ -692,6 +693,7 @@ function renderTaskChildren(children) {
     const item = element("li", "task-child");
     item.dataset.key = child.id;
     item.append(badge(GoWorkerLogic.taskStatus(child), child.handled === true), taskLinkButton(child), element("code", "", child.id));
+    if (child.project !== project) item.append(element("span", "chip-empty", child.project));
     rows.push(item);
   }
   patchChildren($("task-children-list"), rows);

@@ -37,6 +37,7 @@
     <script defer src="./app/views/trigger_form.js"></script>
     <script defer src="./app/views/trigger_trial.js"></script>
     <script defer src="./app/views/webhooks.js"></script>
+    <script defer src="./app/views/project_picker.js"></script>
     <script defer src="./app/views/project_commands.js"></script>
     <script defer src="./app/views/onboarding.js"></script>
     <script defer src="./app/views/notifications.js"></script>
@@ -97,37 +98,15 @@
           <form id="onboarding-form" class="onboarding-form" novalidate>
             <div id="onboarding-step-1" class="onboarding-step">
               <div class="form-field">
-                <label for="onboarding-project-root"><span data-i18n="onboarding.root_label">Project folder</span></label>
+                <label for="onboarding-folder"><span data-i18n="projects.folder">Project folders</span></label>
                 <div class="onboarding-folder">
-                  <button type="button" id="onboarding-choose" class="action-button" data-i18n="onboarding.choose">Choose folder…</button>
-                  <input id="onboarding-project-root" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
+                  <button type="button" id="onboarding-choose" class="action-button" data-i18n="projects.choose">Choose folders…</button>
+                  <input id="onboarding-folder" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
                 </div>
-                <small data-i18n="onboarding.root_hint">A local Git repository with at least one commit. Choose it or type its full path.</small>
-                <p id="error-onboarding-root" class="field-error" role="alert" hidden></p>
+                <small data-i18n="projects.folder_hint">Local Git repositories with at least one commit. Choose one or more, or type a full path and press Enter.</small>
+                <p id="onboarding-folder-error" class="field-error" role="alert" hidden></p>
               </div>
-              <div id="onboarding-found" class="onboarding-found" hidden>
-                <p id="onboarding-repository" class="onboarding-summary" role="status"></p>
-                <div class="form-field">
-                  <label for="onboarding-language"><span data-i18n="onboarding.language_label">Language</span></label>
-                  <select id="onboarding-language" aria-describedby="onboarding-language-hint"></select>
-                  <small id="onboarding-language-hint"></small>
-                </div>
-                <details id="onboarding-commands" class="drawer-advanced">
-                  <summary data-i18n="onboarding.commands_change">Change the commands</summary>
-                  <div class="form-field">
-                    <label for="onboarding-setup"><span data-i18n="onboarding.setup_label">Command that installs dependencies</span></label>
-                    <input id="onboarding-setup" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-setup-hint">
-                    <small id="onboarding-setup-hint" data-i18n="onboarding.setup_hint">Runs once before each task, because a task works in a copy without your installed dependencies. Leave it empty if there is nothing to install.</small>
-                    <p id="error-onboarding-setup" class="field-error" role="alert" hidden></p>
-                  </div>
-                  <div class="form-field">
-                    <label for="onboarding-check"><span data-i18n="onboarding.check_label">Command that runs the tests</span></label>
-                    <input id="onboarding-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-check-hint">
-                    <small id="onboarding-check-hint" data-i18n="onboarding.check_hint">Runs after each change, before review. Leave it empty to run no tests.</small>
-                    <p id="error-onboarding-check" class="field-error" role="alert" hidden></p>
-                  </div>
-                </details>
-              </div>
+              <ul id="onboarding-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
               <div class="onboarding-actions">
                 <button type="button" id="onboarding-next" class="action-button action-primary" data-i18n="onboarding.continue">Continue</button>
               </div>
@@ -1071,7 +1050,7 @@
               </div>
             </section>
             <section id="settings-commands" class="settings-group" aria-labelledby="settings-commands-heading" hidden>
-              <h3 id="settings-commands-heading" class="cockpit-label" data-i18n="commands.heading">Commands of the project</h3>
+              <h3 id="settings-commands-heading" class="cockpit-label" data-i18n="projects.heading">Projects</h3>
               <form id="commands-form" class="settings-form" novalidate>
                 <label id="commands-project-row" class="form-field"><span data-i18n="commands.project">Project</span><select id="commands-project"></select></label>
                 <label class="form-field"><span data-i18n="onboarding.setup_label">Command that installs dependencies</span><input id="commands-setup" class="mono" type="text" autocomplete="off" spellcheck="false"><small class="field-hint" data-i18n="commands.setup_hint">Runs once before each task, in its own copy of the project.</small></label>
@@ -1085,8 +1064,29 @@
                 </details>
                 <p id="commands-state" class="cockpit-note" role="status"></p>
                 <p id="commands-error" class="field-error" role="alert"></p>
-                <div><button type="submit" id="commands-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button></div>
+                <div class="project-actions">
+                  <button type="submit" id="commands-save" class="action-button" data-needs-daemon data-i18n="triggers.save">Save</button>
+                  <button type="button" id="projects-remove" class="text-button" data-needs-daemon data-i18n="projects.remove">Take out of the team</button>
+                </div>
               </form>
+              <details id="projects-add" class="drawer-advanced">
+                <summary data-i18n="projects.add">Add projects</summary>
+                <form id="projects-form" class="settings-form" novalidate>
+                  <div class="form-field">
+                    <label for="projects-folder"><span data-i18n="projects.folder">Project folders</span></label>
+                    <div class="onboarding-folder">
+                      <button type="button" id="projects-choose" class="action-button" data-i18n="projects.choose">Choose folders…</button>
+                      <input id="projects-folder" class="mono" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="onboarding.root_placeholder">
+                    </div>
+                    <small data-i18n="projects.folder_hint">Local Git repositories with at least one commit. Choose one or more, or type a full path and press Enter.</small>
+                    <p id="projects-folder-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <ul id="projects-list" class="project-list" data-i18n-aria-label="projects.chosen"></ul>
+                  <p class="cockpit-note" data-i18n="projects.add_note">The same team works on all of them. Every workflow gets the new ones, and you can change that in each workflow.</p>
+                  <p id="projects-error" class="field-error" role="alert"></p>
+                  <div><button type="submit" id="projects-save" class="action-button action-primary" data-needs-daemon data-i18n="projects.save">Add to the team</button></div>
+                </form>
+              </details>
             </section>
             <section class="settings-group" aria-labelledby="settings-notify-heading">
               <h3 id="settings-notify-heading" class="cockpit-label" data-i18n="settings.notifications">Notifications</h3>

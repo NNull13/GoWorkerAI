@@ -169,9 +169,9 @@ type backend interface {
 }
 
 // NewAssetHandler returns the HTTP handler serving the desktop assets and JSON API.
-func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bool, chooseFolder func() (string, error)) http.Handler {
+func NewAssetHandler(assets http.Handler, data backend, copyText func(string) bool, chooseFolders func() ([]string, error)) http.Handler {
 	mux := http.NewServeMux()
-	handleProjects(mux, chooseFolder)
+	handleProjects(mux, chooseFolders)
 	handleConfig(mux, data)
 	handleTaskViews(mux, data, copyText)
 	handleApprovals(mux, data)

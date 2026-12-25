@@ -1,10 +1,8 @@
 "use strict";
 
 let onboardingStep = 1;
-// The last folder sent to the backend: {path, pending, info, error}.
-let onboardingProject = null;
-// The repository root the language and commands were filled from.
-let onboardingFilledRoot = "";
+// The folders that the person chose.
+let onboardingPicker = null;
 let onboardingProviders = null;
 let onboardingProvidersError = null;
 let onboardingProvidersLoading = false;
@@ -12,104 +10,10 @@ let onboardingPublishing = false;
 // The team so far; null is the recommended one. A member without a provider follows the proposal.
 let onboardingMembers = null;
 
-const onboardingFields = {
-  root: ["onboarding-project-root", "error-onboarding-root"],
-  check: ["onboarding-check", "error-onboarding-check"],
-  setup: ["onboarding-setup", "error-onboarding-setup"],
-};
-
-function setOnboardingFieldError(field, message) {
-  const [inputId, errorId] = onboardingFields[field];
-  const error = $(errorId);
-  error.hidden = !message;
-  error.textContent = message;
-  if (message) $(inputId).setAttribute("aria-invalid", "true");
-  else $(inputId).removeAttribute("aria-invalid");
-}
-
-function failOnboardingField(field, message) {
-  setOnboardingStep(1);
-  if (field !== "root") $("onboarding-commands").open = true;
-  setOnboardingFieldError(field, message);
-  $(onboardingFields[field][0]).focus();
-}
-
 function clearOnboardingErrors() {
-  for (const field of Object.keys(onboardingFields)) setOnboardingFieldError(field, "");
+  onboardingPicker.refuse("");
   $("onboarding-error").hidden = true;
   $("onboarding-error").textContent = "";
-}
-
-// inspectFolder asks the backend about the folder in the path field.
-function inspectFolder() {
-  const path = $("onboarding-project-root").value.trim();
-  if (onboardingProject?.path === path && !onboardingProject.error) return onboardingProject.pending;
-  const project = { path, info: null, error: null };
-  onboardingProject = project;
-  setOnboardingFieldError("root", "");
-  renderOnboardingProject();
-  project.pending = (path ? request("./project/inspect", post(JSON.stringify({ path }))) : Promise.resolve(null))
-    .then((info) => { project.info = info; }, (error) => { project.error = error; })
-    .then(() => {
-      if (onboardingProject === project) renderOnboardingProject();
-      return project;
-    });
-  return project.pending;
-}
-
-function inspectErrorText(error) {
-  const code = error instanceof RequestError ? error.payload?.code : "";
-  if (!code?.startsWith("PROJECT_") || !has(`errors.${code}`)) return errorText(error);
-  const detail = error.payload.message ?? "";
-  // Git explains refusals such as an unsafe directory better than the catalog does.
-  if (code === "PROJECT_NOT_REPOSITORY" && !detail.includes("not a git repository")) return `${t(`errors.${code}`)} ${detail}`;
-  return t(`errors.${code}`);
-}
-
-function renderOnboardingProject() {
-  const info = onboardingProject?.info;
-  $("onboarding-found").hidden = !info;
-  if (onboardingProject?.error) setOnboardingFieldError("root", inspectErrorText(onboardingProject.error));
-  if (!info) return;
-  $("onboarding-repository").textContent = t(info.subfolder ? "onboarding.subfolder" : "onboarding.repository", { name: info.name, root: info.root });
-  const language = $("onboarding-language");
-  const chosen = language.value;
-  language.replaceChildren(...info.languages.map(({ id, name }) => option(id, name)), option("", t("onboarding.language_other")));
-  language.value = chosen;
-  if (info.root !== onboardingFilledRoot) {
-    onboardingFilledRoot = info.root;
-    $("onboarding-language").value = info.language;
-    fillOnboardingCommands();
-    $("onboarding-commands").open = !info.language;
-  }
-  renderOnboardingCommands();
-}
-
-function onboardingLanguage() {
-  return onboardingProject?.info?.languages.find(({ id }) => id === $("onboarding-language").value);
-}
-
-// fillOnboardingCommands puts the usual commands of the chosen language, which the person can change.
-function fillOnboardingCommands() {
-  const language = onboardingLanguage();
-  $("onboarding-setup").value = language?.setup?.join(" ") ?? "";
-  $("onboarding-check").value = language?.check.join(" ") ?? "";
-}
-
-// renderOnboardingCommands says what will run, whether or not the fields are in view.
-function renderOnboardingCommands() {
-  const info = onboardingProject?.info;
-  if (!info) return;
-  const language = $("onboarding-language").value;
-  const setup = $("onboarding-setup").value.trim();
-  const check = $("onboarding-check").value.trim();
-  let key = check ? "check" : "none";
-  if (setup) key = check ? "both" : "setup";
-  const hints = [t(`onboarding.commands_${key}`, { setup, check })];
-  if (language && language === info.language) hints.unshift(t("onboarding.language_detected"));
-  if (!language && !setup && !check) hints.unshift(t("onboarding.language_unknown"));
-  $("onboarding-language-hint").textContent = hints.join(" ");
-  renderOnboardingMap();
 }
 
 // onboardingTeam lists the members with their providers and their place in the list that the person
@@ -217,11 +121,12 @@ function renderOnboardingTeam() {
 function renderOnboardingMap() {
   const team = onboardingStep === 2 && !onboardingProvidersLoading ? onboardingTeam() : null;
   const tools = (role) => [...new Set((team ?? []).filter((member) => member.role === role).flatMap(({ provider, partners = [] }) => [provider, ...partners].map(providerName)))].join(", ");
-  const command = $("onboarding-check").value.trim();
+  const projects = onboardingPicker?.projects() ?? [];
+  const commands = [...new Set(projects.map(({ check }) => GoWorkerLogic.commandText(check)).filter(Boolean))];
   const steps = [
     { id: "implementer", type: "agent", name: t("onboarding.role.implementer"), by: tools("implementer") },
-    // Until the folder is known, its tests are part of the promise.
-    ...(command || !onboardingProject?.info ? [{ id: "check", type: "check", name: t("onboarding.map.tests"), by: command }] : []),
+    // Until a folder is known, its tests are part of the promise. Each project has its own.
+    ...(commands.length || !projects.length ? [{ id: "check", type: "check", name: t("onboarding.map.tests"), by: commands.length === 1 ? commands[0] : "" }] : []),
     ...(!team || tools("reviewer") ? [{ id: "reviewer", type: "agent", name: t("onboarding.role.reviewer"), by: tools("reviewer") }] : []),
     { id: "approval", type: "approval", name: t("onboarding.map.you"), by: t("onboarding.map.decide") },
   ];
@@ -255,7 +160,7 @@ async function loadOnboardingProviders(refresh) {
 
 function renderOnboardingHeading() {
   $("onboarding-kicker").textContent = t("onboarding.step_kicker", { step: onboardingStep });
-  $("onboarding-title").textContent = t(onboardingStep === 1 ? "onboarding.title" : "onboarding.team_title", { project: onboardingProject?.info?.name ?? "" });
+  $("onboarding-title").textContent = t(onboardingStep === 1 ? "onboarding.title" : "onboarding.team_title", { project: joinNames(onboardingPicker.projects().map(({ name }) => name)) });
   $("onboarding-subtitle").textContent = t(onboardingStep === 1 ? "onboarding.subtitle" : "onboarding.team_subtitle");
   renderOnboardingMap();
 }
@@ -283,10 +188,13 @@ function renderOnboarding() {
 
 async function advanceOnboardingStep() {
   clearOnboardingErrors();
-  const { path, info, error } = await inspectFolder();
-  if (path !== $("onboarding-project-root").value.trim()) return;
-  if (!info) {
-    failOnboardingField("root", error ? inspectErrorText(error) : t("onboarding.root_required"));
+  if (!await onboardingPicker.settle()) {
+    onboardingPicker.focus();
+    return;
+  }
+  if (!onboardingPicker.projects().length) {
+    onboardingPicker.refuse(t("onboarding.root_required"));
+    onboardingPicker.focus();
     return;
   }
   setOnboardingStep(2);
@@ -304,11 +212,8 @@ function handleOnboardingError(error) {
   if (code === "CONFIG_INVALID") {
     const path = error.payload?.path ?? "";
     const detail = error.payload?.message || t("errors.CONFIG_INVALID");
-    if (path === "projects" || path.startsWith("projects.")) {
-      let field = "root";
-      if (path.includes(".check")) field = "check";
-      else if (path.includes(".setup")) field = "setup";
-      failOnboardingField(field, detail);
+    if (onboardingPicker.fail(path, detail)) {
+      setOnboardingStep(1);
       return;
     }
     banner.hidden = false;
@@ -320,7 +225,7 @@ function handleOnboardingError(error) {
 }
 
 // finishOnboardingPublish lands on New task, ready to type the first one.
-async function finishOnboardingPublish(response, manifest, projectName) {
+async function finishOnboardingPublish(response, manifest) {
   currentConfigRevision = response?.revision ?? "";
   currentConfig = response?.config !== undefined ? response.config : manifest;
   homeConfigChecked = true;
@@ -330,7 +235,8 @@ async function finishOnboardingPublish(response, manifest, projectName) {
   } catch {
     // Feed loop will refresh snapshot if busy.
   }
-  setFeedback(t("onboarding.done", { project: projectName }), "green");
+  const names = Object.keys(manifest.projects);
+  setFeedback(t(names.length > 1 ? "onboarding.done_many" : "onboarding.done", { project: joinNames(names) }), "green");
   newTaskOpener = $("new-task-button");
   // The roster read before publishing is empty; New task needs the coordinator.
   await loadRoster();
@@ -346,15 +252,7 @@ async function submitOnboardingForm(event) {
   }
 
   clearOnboardingErrors();
-  const info = onboardingProject.info;
-  const language = onboardingLanguage();
-  const manifest = GoWorkerLogic.starterManifest({
-    root: info.root,
-    name: info.name,
-    setup: GoWorkerLogic.checkArgv($("onboarding-setup").value, language?.setup),
-    check: GoWorkerLogic.checkArgv($("onboarding-check").value, language?.check),
-    members: onboardingTeam(),
-  });
+  const manifest = GoWorkerLogic.starterManifest({ projects: onboardingPicker.projects(), members: onboardingTeam() });
 
   onboardingPublishing = true;
   renderOnboardingPublish();
@@ -365,7 +263,7 @@ async function submitOnboardingForm(event) {
       // The card shows the whole team and how much it runs at once; Start confirms it.
       confirm: true,
     })));
-    await finishOnboardingPublish(response, manifest, info.name);
+    await finishOnboardingPublish(response, manifest);
   } catch (error) {
     handleOnboardingError(error);
   } finally {
@@ -374,53 +272,22 @@ async function submitOnboardingForm(event) {
   }
 }
 
-async function chooseOnboardingFolder() {
-  try {
-    const { path } = await request("./project/choose", post());
-    if (!path) return;
-    $("onboarding-project-root").value = path;
-    await inspectFolder();
-  } catch (error) {
-    setOnboardingFieldError("root", errorText(error));
-  }
-}
-
 function refreshOnboardingLanguage() {
   if (!$("onboarding-card") || $("onboarding-card").hidden) return;
   clearOnboardingErrors();
-  renderOnboardingProject();
+  onboardingPicker.render();
   renderOnboardingHeading();
   renderOnboardingTeam();
 }
 
 function initOnboardingView() {
-  const rootInput = $("onboarding-project-root");
-
-  rootInput.addEventListener("input", () => {
-    onboardingProject = null;
-    setOnboardingFieldError("root", "");
-    renderOnboardingProject();
-  });
-  rootInput.addEventListener("change", () => void inspectFolder());
-  $("onboarding-choose").addEventListener("click", () => void chooseOnboardingFolder());
-
-  $("onboarding-language").addEventListener("change", () => {
-    fillOnboardingCommands();
-    if (!onboardingLanguage()) $("onboarding-commands").open = true;
-    renderOnboardingCommands();
-  });
-  for (const field of ["setup", "check"]) {
-    $(`onboarding-${field}`).addEventListener("input", () => {
-      setOnboardingFieldError(field, "");
-      renderOnboardingCommands();
-    });
-  }
+  onboardingPicker = projectPicker("onboarding", { changed: renderOnboardingMap });
 
   $("onboarding-next").addEventListener("click", () => void advanceOnboardingStep());
   $("onboarding-back").addEventListener("click", () => {
     clearOnboardingErrors();
     setOnboardingStep(1);
-    rootInput.focus();
+    onboardingPicker.focus();
   });
   $("onboarding-refresh").addEventListener("click", () => void loadOnboardingProviders(true));
   $("onboarding-recommended").addEventListener("click", () => {

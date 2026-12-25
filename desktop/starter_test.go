@@ -28,7 +28,7 @@ func TestStarterManifestPassesValidation(t *testing.T) {
 const logic = require(process.argv[1]);
 const [root, check, ...members] = process.argv.slice(2);
 process.stdout.write(JSON.stringify(logic.starterManifest({
-  root, name: "app", check: logic.checkArgv(check, null),
+  projects: [{ root, name: "app", check: logic.checkArgv(check, null) }],
   members: members.map((member) => { const [role, providers, share] = member.split("="); const [provider, ...partners] = providers.split("+"); return { role, provider, partners, share }; }),
 })));`
 	tests := []struct {
@@ -80,7 +80,7 @@ func TestRoleWorkflowsPassValidation(t *testing.T) {
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
 const members = ["coordinator", "implementer"].map((role) => ({ role, provider: "claude" }));
-let config = logic.starterManifest({ root: process.argv[2], name: "app", check: ["go", "test", "./..."], members });
+let config = logic.starterManifest({ projects: [{ root: process.argv[2], name: "app", check: ["go", "test", "./..."] }], members });
 assert.equal(logic.roleWorkflow(config, "implementer"), null, "the team has one");
 for (const role of ["designer", "reviewer"]) {
   config = logic.applyMemberEdit(config, { isNew: true, name: role, role: logic.roleName(role), adapter: "claude", access: role === "designer" ? "edit_and_run" : "read_only" });
@@ -90,7 +90,7 @@ assert.deepEqual(Object.keys(config.workflows), ["implement", "big-goal", "desig
 assert.deepEqual(config.tools[0].workflows, ["implement", "design"], "the coordinator can launch it");
 assert.match(config.workflows["big-goal"].steps[0].prompt, /design for a change/);
 // A team without a coordinator gets the tool too.
-let bare = logic.starterManifest({ root: process.argv[2], name: "app", check: null, members });
+let bare = logic.starterManifest({ projects: [{ root: process.argv[2], name: "app", check: null }], members });
 delete bare.team.coordinator; delete bare.profiles.coordinator; delete bare.workflows["big-goal"]; delete bare.tools;
 bare = logic.applyMemberEdit(bare, { isNew: true, name: "boss", role: "Coordinator", adapter: "claude", access: "read_only", tools: ["task.submit"] });
 bare = logic.addRoleWorkflow(bare, "coordinator");
@@ -132,7 +132,7 @@ func TestConnectionsPassValidation(t *testing.T) {
 	const script = `
 const assert = require("node:assert/strict");
 const logic = require(process.argv[1]);
-const start = logic.starterManifest({ root: process.argv[2], name: "app", check: null, members: ["coordinator", "implementer"].map((role) => ({ role, provider: "claude" })) });
+const start = logic.starterManifest({ projects: [{ root: process.argv[2], name: "app", check: null }], members: ["coordinator", "implementer"].map((role) => ({ role, provider: "claude" })) });
 const server = { name: "docs", kind: "mcp", url: "https://mcp.example.com/mcp", credential: "secret:docs", mode: "brokered", protocol_version: "2025-06-18", effect: false, expose: ["read", "write"] };
 let config = logic.withTool(start, "docs", server);
 config = logic.withTool(config, "mail", { name: "mail", kind: "mail", address: "team@example.com", server: "smtp.example.com:465", recipients: ["@example.com"], credential: "secret:mail", effect: false });

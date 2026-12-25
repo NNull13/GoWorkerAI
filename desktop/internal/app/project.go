@@ -13,7 +13,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/client/repository"
 )
 
-// projectInfo is what the first run proposes for a chosen folder.
+// projectInfo is what the window proposes for a chosen folder.
 type projectInfo struct {
 	Root string `json:"root"`
 	Name string `json:"name"`
@@ -65,9 +65,9 @@ func projectError(code, message string) *apiError {
 	return &apiError{status: http.StatusBadRequest, Code: code, Message: message}
 }
 
-// handleProjects registers the first-run routes. chooseFolder shows the native
-// folder dialog and returns an empty path when the user cancels it.
-func handleProjects(mux *http.ServeMux, chooseFolder func() (string, error)) {
+// handleProjects registers the routes that read a project folder. chooseFolders shows the native
+// folder dialog and returns no path when the user cancels it.
+func handleProjects(mux *http.ServeMux, chooseFolders func() ([]string, error)) {
 	mux.HandleFunc("POST /project/inspect", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Path string `json:"path"`
@@ -79,14 +79,14 @@ func handleProjects(mux *http.ServeMux, chooseFolder func() (string, error)) {
 		writeResult(w, info, err)
 	})
 	mux.HandleFunc("POST /project/choose", func(w http.ResponseWriter, _ *http.Request) {
-		var path string
+		var paths []string
 		err := errors.New("no folder dialog")
-		if chooseFolder != nil {
-			path, err = chooseFolder()
+		if chooseFolders != nil {
+			paths, err = chooseFolders()
 		}
 		if err != nil {
 			err = &apiError{status: http.StatusInternalServerError, Code: "DIALOG_UNAVAILABLE", Message: err.Error()}
 		}
-		writeResult(w, map[string]string{"path": path}, err)
+		writeResult(w, map[string][]string{"paths": append([]string{}, paths...)}, err)
 	})
 }

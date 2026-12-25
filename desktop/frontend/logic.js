@@ -1335,19 +1335,10 @@
     });
   }
 
-  function catalogFirstProject(catalog) {
-    if (!catalog || typeof catalog !== "object") return "";
-    if (Array.isArray(catalog.projects)) {
-      for (const item of catalog.projects) {
-        if (typeof item === "string" && item.trim()) return item.trim();
-      }
-      return "";
-    }
-    if (catalog.projects && typeof catalog.projects === "object") {
-      const keys = Object.keys(catalog.projects);
-      return keys.length > 0 ? keys[0] : "";
-    }
-    return "";
+  // catalogProjects lists the projects of a catalog, which gives them as a list or by ID.
+  function catalogProjects(catalog) {
+    const projects = catalog?.projects ?? {};
+    return (Array.isArray(projects) ? projects : Object.keys(projects)).map((id) => String(id).trim()).filter(Boolean);
   }
 
   function catalogProfileCandidates(catalog) {
@@ -1437,10 +1428,9 @@
       mail: byKind,
       contract: () => byAmount("10000", { else: { steps: [reader("flowtpl.contract.short")] } }),
     }[kind]();
-    const project = catalogFirstProject(catalog);
     return {
       name: uniqueWorkflowName(id(`flowtpl.${kind}.name`), catalog),
-      projects: project ? [project] : [],
+      projects: catalogProjects(catalog),
       inputs: { [id(`flowtpl.${kind}.input`)]: { type: "string", required: true, max_bytes: 64000 } },
       steps: [...steps, { id: id("flowtpl.review"), type: "approval", of: [steps[0].id] }],
     };
@@ -1456,8 +1446,7 @@
 
   function workflowTemplate(kind, catalog, say = (key) => key) {
     const rawKind = typeof kind === "string" ? kind.trim() : "";
-    const firstProject = catalogFirstProject(catalog);
-    const projects = firstProject ? [firstProject] : [];
+    const projects = catalogProjects(catalog);
     const candidates = catalogProfileCandidates(catalog);
     // The step of a fix needs someone who can change files; the first by name may only read.
     const editorProfile = (candidates.find((c) => c.access === "edit_and_run") ?? candidates.find((c) => c.access === "edit")
@@ -2166,14 +2155,19 @@
     const has = (key) => members.some((member) => standardRole(member.role) === key);
     if (role === "coordinator") {
       if (!has("implementer") || !Object.hasOwn(workflows, "implement")) return null;
-      return { id: freeId("big-goal", new Set(Object.keys(workflows))), workflow: { ...bigGoalWorkflow("", Object.hasOwn(workflows, "design")), projects } };
+      return { id: freeId("big-goal", new Set(Object.keys(workflows))), workflow: bigGoalWorkflow(projects, Object.hasOwn(workflows, "design")) };
     }
     if (role === "reviewer") return { id: freeId("review-pr", new Set(Object.keys(workflows))), workflow: pullRequestWorkflow(projects, { role: name }) };
     const step = makerStep(role, {
-      check: projects.every((id) => config.projects[id].check),
+      check: projects.some((id) => config.projects[id].check),
       simulated: members.some((member) => member.role === name && config.profiles?.[member.profile]?.adapter === SIMULATED_PROVIDER),
     });
-    return { id: freeId(step.id, new Set(Object.keys(workflows))), workflow: { ...changeWorkflow("", step, has("reviewer")), projects } };
+    return { id: freeId(step.id, new Set(Object.keys(workflows))), workflow: changeWorkflow(projects, step, has("reviewer")) };
+  }
+
+  // submitTool lets a coordinator launch the workflows, in any of the projects.
+  function submitTool(workflows, projects) {
+    return { name: "task.submit", kind: "hub", workflows, ...(projects.length > 1 && { projects: [...projects] }), max_children: 3 };
   }
 
   // addRoleWorkflow adds the workflow of a role. The coordinator can launch that of a role that makes changes.
@@ -2184,13 +2178,13 @@
     next.workflows = { ...next.workflows, [own.id]: own.workflow };
     const launch = next.tools?.find((tool) => tool.name === "task.submit" && tool.kind === "hub");
     if (role === "coordinator" && !launch) {
-      next.tools = [...(next.tools ?? []), { name: "task.submit", kind: "hub", workflows: ["implement", "design"].filter((id) => Object.hasOwn(next.workflows, id)), max_children: 3 }];
+      next.tools = [...(next.tools ?? []), submitTool(["implement", "design"].filter((id) => Object.hasOwn(next.workflows, id)), own.workflow.projects)];
     } else if (launch && Object.hasOwn(MAKERS, role) && !launch.workflows?.includes(own.id)) {
       launch.workflows = [...(launch.workflows ?? []), own.id];
     }
     // The coordinator of the first run hears of the designer, unless someone wrote its words.
     const goal = next.workflows["big-goal"]?.steps?.[0];
-    if (own.id === "design" && goal?.prompt === bigGoalWorkflow("", false).steps[0].prompt) goal.prompt = bigGoalWorkflow("", true).steps[0].prompt;
+    if (own.id === "design" && goal?.prompt === bigGoalWorkflow([], false).steps[0].prompt) goal.prompt = bigGoalWorkflow([], true).steps[0].prompt;
     return next;
   }
 
@@ -2271,9 +2265,14 @@
       const steps = placedSteps(workflow.steps).map(({ step }) => step);
       if (steps.some((step) => step.type === "check")) found.own.push(name);
       else if (steps.some((step) => step.check)) found.run.push(name);
-      else if (steps.some((step) => canEdit(config, step)) && workflow.projects.every((other) => other === id || config.projects[other]?.check?.argv?.length)) found.could.push(name);
+      else if (steps.some((step) => canEdit(config, step))) found.could.push(name);
     }
     return found;
+  }
+
+  // testsOnly reports whether the project is the only one of a workflow that has tests to run.
+  function testsOnly(config, workflow, id) {
+    return !config.workflows[workflow].projects.some((other) => other !== id && config.projects[other]?.check?.argv?.length);
   }
 
   // canEdit reports whether everyone who can take a step may change files.
@@ -2305,17 +2304,76 @@
       place(project.check, "lint", change(project.check.lint, lint));
       if (Number(minutes) !== commandMinutes(project.check.timeout)) project.check.timeout = `${Number(minutes)}m`;
     }
-    const each = (names, edit) => names.forEach((name) => placedSteps(next.workflows[name].steps).forEach(({ step }) => edit(step)));
-    if (!project.check) {
-      each(tests.run, (step) => {
-        if (!step.check) return;
-        delete step.check;
-        delete step.max_fix_attempts;
-      });
-    } else if (start) {
-      each(tests.could, (step) => {
-        if (canEdit(next, step)) Object.assign(step, { check: true, max_fix_attempts: 2 });
-      });
+    if (!project.check) stopTests(next, tests.run.filter((name) => testsOnly(config, name, id)));
+    else if (start) startTests(next, tests.could);
+    return next;
+  }
+
+  function startTests(config, workflows) {
+    for (const { step } of workflows.flatMap((name) => placedSteps(config.workflows[name].steps))) {
+      if (canEdit(config, step)) Object.assign(step, { check: true, max_fix_attempts: 2 });
+    }
+  }
+
+  function stopTests(config, workflows) {
+    for (const { step } of workflows.flatMap((name) => placedSteps(config.workflows[name].steps))) {
+      if (!step.check) continue;
+      delete step.check;
+      delete step.max_fix_attempts;
+    }
+  }
+
+  // projectOf is a project of the configuration, from what the person chose.
+  function projectOf({ root, setup, check }, places) {
+    return {
+      root, max_parallel: places,
+      ...(setup && { setup: { argv: setup, timeout: "10m" } }),
+      ...(check && { check: { argv: check, timeout: "10m" } }),
+    };
+  }
+
+  // withProjects adds projects to the team: every workflow runs on them, the ones that make changes
+  // run their tests, and a coordinator that worked everywhere can launch tasks there too.
+  function withProjects(config, added) {
+    const next = deepClone(config);
+    const before = Object.keys(config.projects ?? {});
+    for (const { name, ...project } of added) {
+      if (!isValidManifestId(name) || Object.hasOwn(next.projects, name)) throw new Error(`invalid project name "${name}"`);
+      next.projects[name] = projectOf(project, next.max_slots ?? 1);
+    }
+    const names = added.map(({ name }) => name);
+    for (const workflow of Object.values(next.workflows ?? {})) workflow.projects = [...workflow.projects, ...names];
+    for (const tool of next.tools ?? []) {
+      if (tool.name !== "task.submit" || !tool.workflows?.length) continue;
+      if (tool.projects || before.length === 1) tool.projects = [...(tool.projects ?? before), ...names];
+    }
+    for (const { name, check } of added) {
+      if (check) startTests(next, projectTests(next, name).could);
+    }
+    return next;
+  }
+
+  // projectUses lists the workflows and triggers that need a project, so it cannot leave the team
+  // before they change.
+  function projectUses(config, id) {
+    const { own } = projectTests(config, id);
+    const workflows = Object.entries(config.workflows ?? {})
+      .filter(([name, { projects }]) => projects?.includes(id) && (projects.length === 1 || own.includes(name) && testsOnly(config, name, id)))
+      .map(([name]) => name);
+    const triggers = Object.entries(config.triggers ?? {}).filter(([, { target }]) => target?.project === id).map(([name]) => name);
+    return [...workflows, ...triggers].sort((a, b) => a.localeCompare(b));
+  }
+
+  // withoutProject takes a project that nothing needs out of the team. Its folder stays as it is.
+  function withoutProject(config, id) {
+    const next = deepClone(config);
+    stopTests(next, projectTests(config, id).run.filter((name) => testsOnly(config, name, id)));
+    delete next.projects[id];
+    for (const workflow of Object.values(next.workflows ?? {})) workflow.projects = workflow.projects.filter((name) => name !== id);
+    for (const tool of next.tools ?? []) {
+      if (!tool.projects) continue;
+      tool.projects = tool.projects.filter((name) => name !== id);
+      if (!tool.projects.length || Object.keys(next.projects).length === 1) delete tool.projects;
     }
     return next;
   }
@@ -2339,9 +2397,9 @@
   }
 
   // bigGoalWorkflow splits a goal into tasks and follows them.
-  function bigGoalWorkflow(project, hasDesigner) {
+  function bigGoalWorkflow(projects, hasDesigner) {
     return {
-      projects: [project],
+      projects: [...projects],
       inputs: { goal: { type: "string", required: true, max_bytes: 8000 } },
       steps: [{
         id: "coordinate",
@@ -2388,7 +2446,7 @@
   }
 
   // changeWorkflow takes one change from the member who makes it to the person.
-  function changeWorkflow(project, maker, reviewed) {
+  function changeWorkflow(projects, maker, reviewed) {
     const steps = [maker];
     if (reviewed) {
       steps.push({
@@ -2413,7 +2471,7 @@
       id: "approval", type: "approval", of: steps.map(({ id }) => id), revise: maker.id, ...(reviewed && { judge: "review" }),
     });
     return {
-      projects: [project],
+      projects: [...projects],
       inputs: {
         task: { type: "string", required: true, max_bytes: 8000 },
         summary: { type: "string", max_bytes: 200 },
@@ -2426,7 +2484,7 @@
   // branch and hands what they found to the person. It changes nothing.
   function pullRequestWorkflow(projects, reader) {
     return {
-      projects,
+      projects: [...projects],
       inputs: {
         pull_request: { type: "string", required: true, max_bytes: 300 },
         summary: { type: "string", max_bytes: 200 },
@@ -2451,12 +2509,13 @@
     };
   }
 
-  // starterManifest is the first published configuration: one project, the
-  // team, and a workflow for each thing that the team can do. Without a check
-  // command no workflow has a check step.
-  function starterManifest({ root, name, setup, check, members }) {
-    if (!isValidManifestId(name)) {
-      throw new Error(`invalid project name "${name}"`);
+  // starterManifest is the first published configuration: the projects,
+  // the team, and a workflow for each thing that the team can do in any of them.
+  // When no project has a check command no workflow has a check step.
+  function starterManifest({ projects, members }) {
+    const names = projects.map(({ name }) => name);
+    for (const name of names) {
+      if (!isValidManifestId(name)) throw new Error(`invalid project name "${name}"`);
     }
     const of = (role) => members.filter((member) => member.role === role);
     for (const role of ["coordinator", "implementer"]) {
@@ -2468,9 +2527,6 @@
     // One place per member, and per provider that takes turns, so none stays idle.
     const placesOf = ({ share, partners = [] }) => (share === "rotate" ? 1 + partners.length : 1);
     const places = members.reduce((sum, member) => sum + placesOf(member), 0);
-    const project = { root, max_parallel: places };
-    if (setup) project.setup = { argv: setup, timeout: "10m" };
-    if (check) project.check = { argv: check, timeout: "10m" };
 
     const profiles = {};
     const team = {};
@@ -2485,23 +2541,23 @@
       if (placesOf(member) > 1) team[id].max_parallel = placesOf(member);
     }
 
-    const maker = (role) => makerStep(role, { check, simulated: of(role).some(({ provider }) => provider === SIMULATED_PROVIDER) });
+    const maker = (role) => makerStep(role, { check: projects.some(({ check }) => check), simulated: of(role).some(({ provider }) => provider === SIMULATED_PROVIDER) });
     const reviewed = of("reviewer").length > 0;
     const workflows = {
-      implement: changeWorkflow(name, maker("implementer"), reviewed),
+      implement: changeWorkflow(names, maker("implementer"), reviewed),
     };
     if (of("designer").length > 0) {
-      workflows.design = changeWorkflow(name, maker("designer"), reviewed);
+      workflows.design = changeWorkflow(names, maker("designer"), reviewed);
     }
-    const tools = [{ name: "task.submit", kind: "hub", workflows: Object.keys(workflows), max_children: 3 }];
-    if (reviewed) workflows["review-pr"] = pullRequestWorkflow([name], { role: STARTER_ROLES.reviewer.name });
+    const tools = [submitTool(Object.keys(workflows), names)];
+    if (reviewed) workflows["review-pr"] = pullRequestWorkflow(names, { role: STARTER_ROLES.reviewer.name });
     // The simulated agent launches no tasks.
     if (of("coordinator")[0].provider !== SIMULATED_PROVIDER) {
-      workflows["big-goal"] = bigGoalWorkflow(name, Object.hasOwn(workflows, "design"));
+      workflows["big-goal"] = bigGoalWorkflow(names, Object.hasOwn(workflows, "design"));
     }
     return {
       apiVersion: "goworker/v1", max_slots: places,
-      projects: { [name]: project }, tools, profiles, team, workflows, approvals: { timeout: "24h" },
+      projects: Object.fromEntries(projects.map((project) => [project.name, projectOf(project, places)])), tools, profiles, team, workflows, approvals: { timeout: "24h" },
     };
   }
 
@@ -2522,7 +2578,10 @@
       } else if (parts.length === 2 && parts[0] === "profile" && parts[1]) {
         items.push({ key: "authority.change.profile", params: { id: parts[1] } });
       } else if (parts.length === 3 && parts[0] === "workflow" && parts[1] && parts[2]) {
-        items.push({ key: "authority.change.workflow", params: { workflow: parts[1], project: parts[2] } });
+        // A workflow says once in which projects it changes.
+        const same = items.find(({ key, params }) => key === "authority.change.workflow" && params.workflow === parts[1]);
+        if (same) same.params.project += `”, “${parts[2]}`;
+        else items.push({ key: "authority.change.workflow", params: { workflow: parts[1], project: parts[2] } });
       } else if (parts.length === 2 && parts[0] === "trigger" && parts[1]) {
         items.push({ key: "authority.change.trigger", params: { id: parts[1] } });
       } else if (Object.hasOwn(WEBHOOK_CHANGES, raw)) {
@@ -4163,7 +4222,11 @@
     commandText,
     commandMinutes,
     projectTests,
+    testsOnly,
     withProjectCommands,
+    withProjects,
+    projectUses,
+    withoutProject,
     starterManifest,
     isLongInput,
     inputRoom,

@@ -909,6 +909,57 @@ assert.deepEqual(keys(["no check passed"], ["check_not_passed"]), [false]);
 `, "logic.js")
 }
 
+// The picker takes in several folders, each once, and keeps what the person types in each card.
+func TestProjectPicker(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+class RequestError extends Error { constructor(payload) { super(payload.message); this.payload = payload; } }
+const go = { id: "go", name: "Go", check: ["go", "test", "./..."] };
+const known = (root, language) => ({ root, name: root.split("/").at(-1), subfolder: false, language, languages: [go] });
+const folders = { "/work/api": known("/work/api", "go"), "/work/api/cmd": known("/work/api", "go"), "/old/api": known("/old/api", ""), "/work/web": known("/work/web", "") };
+Object.assign(context, {
+  RequestError, has: () => true, post: (body) => body, option: (value, text) => ({ value, text }),
+  GoWorkerLogic: require(process.argv[1]),
+  request: async (url, body) => {
+    if (url === "./project/choose") return { paths: context.paths };
+    const found = folders[JSON.parse(body).path];
+    if (!found) throw new RequestError({ code: "PROJECT_NOT_FOUND" });
+    return found;
+  },
+});
+load(context, ...process.argv.slice(2));
+const picker = vm.runInContext('projectPicker("pick", { existing: () => ({ web: { root: "/work/web" } }) })', context);
+const type = (path) => { $("pick-folder").value = path; return picker.settle(); };
+const error = () => $("pick-folder-error").textContent;
+const names = () => picker.projects().map(({ name }) => name).join(" ");
+(async () => {
+  assert.equal($("pick-list").hidden, true);
+  assert.equal(await picker.settle(), true, "nothing typed is nothing to correct");
+  context.paths = ["/work/api", "/old/api"];
+  await $("pick-choose").listeners.click();
+  await new Promise(setImmediate);
+  assert.equal(names(), "api api-2", "two folders with one name");
+  assert.equal(JSON.stringify(picker.projects().map(({ check }) => check)), JSON.stringify([["go", "test", "./..."], null]));
+  assert.equal(await type("/work/api/cmd"), false);
+  assert.match(error(), /projects.repeated.*\/work\/api/);
+  assert.equal(await type("/work/web"), false, "the team has it");
+  assert.equal(await type("/nowhere"), false);
+  assert.match(error(), /PROJECT_NOT_FOUND/);
+  assert.equal($("pick-folder").value, "/nowhere", "what the person typed stays to correct it");
+  $("pick-check-1").value = "make test";
+  $("pick-check-1").listeners.input();
+  picker.render();
+  assert.equal($("pick-check-1").value, "make test", "a redraw keeps the words");
+  assert.equal(picker.projects()[1].check.join(" "), "make test");
+  assert.equal(picker.fail("projects.api-2.check.argv", "no"), true);
+  assert.equal(picker.fail("projects.other", "no"), false);
+  picker.clear();
+  assert.equal(names(), "");
+})().catch((failure) => { console.error(failure); process.exit(1); });
+`, "logic.js", "app/ui.js", "app/views/project_picker.js")
+}
+
 // The first screen shows the way of a change, and who does each step once the person chose.
 func TestOnboardingMap(t *testing.T) {
 	t.Parallel()
@@ -924,16 +975,18 @@ Object.assign(context, {
 load(context, ...process.argv.slice(2));
 const draw = (given) => {
   Object.assign(context, { given });
-  $("onboarding-check").value = given.check ?? "";
-  vm.runInContext("onboardingStep = given.step; onboardingProject = given.info ? { info: given.info } : null; onboardingMembers = given.members ?? null; renderOnboardingMap();", context);
+  vm.runInContext("onboardingStep = given.step; onboardingPicker = { projects: () => given.projects ?? [] }; onboardingMembers = given.members ?? null; renderOnboardingMap();", context);
   return drawn.map((text) => text.replace(/onboarding\.(role|map)\./g, "")).join(" ");
 };
-const info = { root: "/work/shop" };
+const shop = { root: "/work/shop", name: "shop", check: null };
+const tested = (check) => ({ ...shop, check });
 assert.equal(draw({ step: 1 }), "implementer tests reviewer you=decide", "the promise, before any choice");
-assert.equal(draw({ step: 1, info, check: "go test ./..." }), "implementer tests=go test ./... reviewer you=decide");
-assert.equal(draw({ step: 1, info }), "implementer reviewer you=decide", "a project without tests runs none");
-assert.match(draw({ step: 2, info }), /reviewer=onboarding.simulated/);
-assert.equal(draw({ step: 2, info, members: [{ role: "implementer" }] }), "implementer=onboarding.simulated you=decide", "a team without a reviewer");
+assert.equal(draw({ step: 1, projects: [tested(["go", "test", "./..."])] }), "implementer tests=go test ./... reviewer you=decide");
+assert.equal(draw({ step: 1, projects: [tested(["go", "test"]), shop] }), "implementer tests=go test reviewer you=decide", "one of two has tests");
+assert.equal(draw({ step: 1, projects: [tested(["go", "test"]), tested(["npm", "test"])] }), "implementer tests reviewer you=decide", "each project has its own");
+assert.equal(draw({ step: 1, projects: [shop] }), "implementer reviewer you=decide", "a project without tests runs none");
+assert.match(draw({ step: 2, projects: [shop] }), /reviewer=onboarding.simulated/);
+assert.equal(draw({ step: 2, projects: [shop], members: [{ role: "implementer" }] }), "implementer=onboarding.simulated you=decide", "a team without a reviewer");
 `, "logic.js", "app/views/onboarding.js")
 }
 

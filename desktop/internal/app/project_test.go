@@ -106,13 +106,13 @@ func TestChooseProjectFolder(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
-		choose     func() (string, error)
+		choose     func() ([]string, error)
 		wantStatus int
 		want       string
 	}{
-		{name: "chosen", choose: func() (string, error) { return "/work/app", nil }, wantStatus: http.StatusOK, want: `"path":"/work/app"`},
-		{name: "cancelled", choose: func() (string, error) { return "", nil }, wantStatus: http.StatusOK, want: `"path":""`},
-		{name: "dialog failed", choose: func() (string, error) { return "", errors.New("no display") }, wantStatus: http.StatusInternalServerError, want: "DIALOG_UNAVAILABLE"},
+		{name: "chosen", choose: func() ([]string, error) { return []string{"/work/app", "/work/web"}, nil }, wantStatus: http.StatusOK, want: `"paths":["/work/app","/work/web"]`},
+		{name: "cancelled", choose: func() ([]string, error) { return nil, nil }, wantStatus: http.StatusOK, want: `"paths":[]`},
+		{name: "dialog failed", choose: func() ([]string, error) { return nil, errors.New("no display") }, wantStatus: http.StatusInternalServerError, want: "DIALOG_UNAVAILABLE"},
 		{name: "no dialog", wantStatus: http.StatusInternalServerError, want: "DIALOG_UNAVAILABLE"},
 	}
 	for _, tt := range tests {

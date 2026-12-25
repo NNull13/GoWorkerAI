@@ -228,6 +228,7 @@ function renderAlerts(alerts, oldestApprovalMs) {
     const dot = element("span", "dot");
     dot.setAttribute("aria-hidden", "true");
     const copy = element("span", "cockpit-alert-text", text);
+    copy.append(...projectNote(currentSnapshot.tasks.find(({ id }) => id === alert.taskId)));
     for (const fact of alert.facts ?? []) copy.append(element("small", "cockpit-note", GoWorkerLogic.autonomyText(fact, t)));
     if (alert.reason) copy.append(element("small", "cockpit-note cockpit-alert-reason", GoWorkerLogic.firstLine(alert.kind === "trigger" ? triggerErrorWords(alert.reason) : reasonText(alert.reason))));
     item.append(dot, copy);

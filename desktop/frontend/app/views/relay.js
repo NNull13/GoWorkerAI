@@ -98,7 +98,9 @@ function renderWhoWorked({ rows, agents }, lateTasks) {
     const end = element("span", "relay-end");
     end.append(outcomeNode(row.outcome), element("span", "numeric", late ? t("relay.late") : row.ended ? clockTime(row.at)
       : row.outcome === "working" ? "" : spanText(Math.max(0, Date.now() - row.at))));
-    button.append(element("span", "relay-title", row.title), relay(row.runs, { only: relayAgent, late }), end);
+    const title = element("span", "relay-title", row.title);
+    title.append(...projectNote(row.task));
+    button.append(title, relay(row.runs, { only: relayAgent, late }), end);
     item.append(button);
     return item;
   }));

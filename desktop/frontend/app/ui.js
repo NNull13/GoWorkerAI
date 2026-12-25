@@ -244,6 +244,12 @@ function taskTitle(task) {
   return GoWorkerLogic.taskTitle(task);
 }
 
+// projectNote names the project of a task, while there is work in more than one.
+function projectNote(task) {
+  const several = task && GoWorkerLogic.taskProjects(currentSnapshot.tasks).length > 1;
+  return several ? [" ", element("small", "project-note", task.project)] : [];
+}
+
 function retryButton(retry) {
   const button = element("button", "action-button", t("action.retry"));
   button.type = "button";

@@ -1729,7 +1729,7 @@ function initWorkflowsView() {
   $("workflow-add-card").addEventListener("click", () => openTemplatePicker($("workflow-add-card")));
   $("workflows-go-home").addEventListener("click", () => {
     setTab("cockpit");
-    $("onboarding-project-root")?.focus();
+    $("onboarding-folder")?.focus();
   });
 
   $("workflow-template-close").addEventListener("click", () => $("workflow-template-dialog").close());

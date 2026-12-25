@@ -32,7 +32,7 @@ assert.deepEqual(logic.checkArgv("./check.sh fast"), ["sh", "-c", "./check.sh fa
 assert.deepEqual(logic.checkArgv("/usr/bin/make test"), ["/usr/bin/make", "test"]);
 
 const members = ["coordinator", "implementer", "designer", "reviewer"].map((role) => ({ role, provider: "claude" }));
-const start = logic.starterManifest({ root: process.argv[2], name: "app", check: null, members });
+const start = logic.starterManifest({ projects: [{ root: process.argv[2], name: "app", check: null }], members });
 const form = { setup: "", check: "", lint: "", minutes: "10" };
 assert.deepEqual(logic.withProjectCommands(start, "app", form, true), start, "nothing typed, nothing changed");
 assert.deepEqual(logic.projectTests(start, "app"), { run: [], own: [], could: ["design", "implement"] }, "who only reads runs no tests");
@@ -54,15 +54,39 @@ const same = { setup: "npm ci", check: "pytest -k 'a b'", lint: "", minutes: "1.
 assert.deepEqual(logic.withProjectCommands(odd, "app", same, true), odd);
 assert.deepEqual(logic.withProjectCommands(odd, "app", { ...same, check: "pytest" }, true).projects.app.check, { ...odd.projects.app.check, argv: ["pytest"] });
 
-// Another project of the workflow without tests holds it back, and a step of its own is told apart.
+// A step of its own is told apart.
 const two = structuredClone(start);
-two.projects.other = { root: process.argv[2] };
-two.workflows.implement.projects = ["app", "other"];
-assert.deepEqual(logic.projectTests(two, "app").could, ["design"]);
 two.workflows.implement.steps.splice(1, 0, { id: "tests", type: "check" });
 assert.deepEqual(logic.projectTests(two, "app").own, ["implement"]);
-process.stdout.write(JSON.stringify([start, tested, logic.withProjectCommands(tested, "app", form, true)]));`
-	data, err := exec.CommandContext(t.Context(), node, "-e", script, logic, dir).CombinedOutput()
+
+// The same team in several projects. Only the ones with tests run them.
+const web = { root: process.argv[3], name: "web", setup: null, check: ["npm", "test"] };
+const both = logic.starterManifest({ projects: [{ root: process.argv[2], name: "app", check: null }, web], members });
+for (const { projects } of Object.values(both.workflows)) assert.deepEqual(projects, ["app", "web"]);
+assert.deepEqual(both.tools[0].projects, ["app", "web"], "a goal can be split between them");
+assert.equal(both.workflows.implement.steps[0].check, true);
+assert.deepEqual([both.projects.app.check, both.projects.web.check.argv], [undefined, ["npm", "test"]]);
+assert.deepEqual(logic.withProjects(start, [web]), both, "adding it later gives the same team");
+assert.deepEqual(logic.withoutProject(both, "web"), start, "and so does taking it out, tests included");
+assert.throws(() => logic.withProjects(both, [web]), /invalid project name/);
+const triple = logic.withProjects(both, [{ ...web, name: "docs", check: null }]);
+assert.deepEqual(triple.tools[0].projects, ["app", "web", "docs"]);
+assert.equal(logic.withoutProject(triple, "app").workflows.implement.steps[0].check, true, "web still has tests");
+const apart = structuredClone(both);
+delete apart.tools[0].projects;
+assert.equal(logic.withProjects(apart, [{ ...web, name: "docs" }]).tools[0].projects, undefined, "a coordinator kept to its project stays there");
+assert.equal(logic.withProjectCommands(triple, "web", form, true).workflows.implement.steps[0].check, undefined, "no project has tests any more");
+
+// What needs a project keeps it.
+assert.deepEqual(logic.projectUses(both, "web"), []);
+const needed = structuredClone(both);
+needed.workflows.design.projects = ["web"];
+needed.workflows.implement.steps.splice(1, 0, { id: "tests", type: "check" });
+needed.triggers = { nightly: { target: { workflow: "implement", project: "web" } } };
+assert.deepEqual(logic.projectUses(needed, "web"), ["design", "implement", "nightly"]);
+assert.deepEqual(logic.projectUses(needed, "app"), []);
+process.stdout.write(JSON.stringify([start, tested, logic.withProjectCommands(tested, "app", form, true), both, triple, logic.withoutProject(triple, "app")]));`
+	data, err := exec.CommandContext(t.Context(), node, "-e", script, logic, dir, t.TempDir()).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v: %s", err, data)
 	}
@@ -94,6 +118,7 @@ run("let currentConfig = null;");
 load(context, process.argv[1]);
 const published = [];
 let failure = null, reloaded = 0;
+context.picked = [];
 context.loadWorkflows = async () => { reloaded++; };
 context.publishConfig = async (config, handlers) => { published.push(config); await (failure ? handlers.onError(failure) : handlers.onPublished({})); };
 context.adoptConfig = async (response, config) => { context.next = config; run("currentConfig = next"); };
@@ -101,12 +126,13 @@ const save = () => run("saveCommandSettings({preventDefault() {}})");
 const type = (values) => { for (const [name, value] of Object.entries(values)) $("commands-" + name).value = value; run("renderCommandTests()"); };
 
 (async () => {
+  run("settingsPicker = {clear() {}, settle: async () => true, projects: () => picked, refuse() {}, focus() {}, fail: () => false}");
   run("openCommandSettings()");
   assert.equal($("settings-commands").hidden, true, "nothing to change before there is a project");
   const members = ["coordinator", "implementer"].map((role) => ({role, provider: "claude"}));
-  context.next = context.GoWorkerLogic.starterManifest({root: "/app", name: "app", check: null, members});
+  context.next = context.GoWorkerLogic.starterManifest({projects: [{ root: "/app", name: "app", check: null }], members});
   run("currentConfig = next; openCommandSettings()");
-  assert.deepEqual([$("settings-commands").hidden, $("commands-project-row").hidden, $("commands-start-row").hidden], [false, true, true]);
+  assert.deepEqual([$("settings-commands").hidden, $("projects-remove").hidden, $("commands-start-row").hidden], [false, true, true]);
   assert.match($("commands-tests").textContent, /tests_none/);
 
   type({lint: "npm run lint"});
@@ -136,6 +162,21 @@ const type = (values) => { for (const [name, value] of Object.entries(values)) $
   await save();
   assert.match($("commands-error").textContent, /error.own.*implement/);
   assert.equal(published.length, 0, "a step of its own is taken out by the person");
+
+  failure = null;
+  context.picked = [{root: "/web", name: "web", setup: null, check: null}];
+  await run("addProjects({preventDefault() {}})");
+  assert.deepEqual(Object.keys(published.at(-1).projects), ["app", "web"]);
+  assert.deepEqual([$("commands-project").value, $("projects-remove").hidden], ["web", false]);
+  assert.match($("commands-state").textContent, /projects.added.*web/);
+  await run("removeProject()");
+  assert.deepEqual(Object.keys(published.at(-1).projects), ["app"]);
+  assert.match($("commands-state").textContent, /projects.removed.*web/);
+  published.length = 0;
+  await run("addProjects({preventDefault() {}})");
+  run('currentConfig.workflows.implement.projects = ["web"]; removeProject()');
+  assert.match($("commands-error").textContent, /projects.used.*implement/);
+  assert.equal(published.length, 1, "a project that a workflow needs stays");
 })().catch((error) => { console.error(error); process.exit(1); });
 `, "app/views/project_commands.js", "logic.js")
 }
