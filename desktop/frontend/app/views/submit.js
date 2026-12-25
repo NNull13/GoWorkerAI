@@ -59,6 +59,8 @@ function renderSubmitForm(snapshot) {
     const hint = $("submit-workflow-hint");
     hint.hidden = !GoWorkerLogic.isBigGoalWorkflow(workflow.value, selected);
     hint.textContent = hint.hidden ? "" : t("workflow.hint.big_goal");
+    $("submit-map").replaceChildren(flowMap(selected.steps, { label: t("flow.map.label"), pathText: pathName }));
+    $("submit-who").textContent = whoText(selected.steps);
     const previousProject = project.value;
     project.replaceChildren(...selected.projects.map((id) => option(id)));
     if (selected.projects.includes(previousProject)) project.value = previousProject;
@@ -136,6 +138,13 @@ function renderSubmitForm(snapshot) {
         }
       } });
   };
+}
+
+// whoText says what the workflow takes: how many agents, and whether the person decides at the end.
+function whoText(steps = []) {
+  const agents = steps.filter(({ type }) => type === "agent");
+  const text = tn(agents.some((step) => step.in?.length) ? "submit.flow.up_to" : "submit.flow.agents", { count: agents.length });
+  return steps.some(({ type }) => type === "approval") ? t("submit.flow.review", { agents: text }) : text;
 }
 
 // focusField shows a field that is folded away before it takes the focus.

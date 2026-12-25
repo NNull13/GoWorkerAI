@@ -142,6 +142,32 @@ function appendField(list, key, value, className) {
   list.append(row);
 }
 
+// proseNode shows the words of an agent as text to read: `code` and **strong** get their look, and a
+// block of code keeps its lines.
+function proseNode(text) {
+  const node = element("div", "prose");
+  text.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).forEach((part, index) => {
+    if (index % 2) node.append(element("pre", "review-output", part));
+    else if (part.trim()) {
+      const words = element("p", "");
+      words.append(...part.trim().split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map((piece) => (
+        /^`.+`$/.test(piece) ? element("code", "", piece.slice(1, -1)) : /^\*\*.+\*\*$/.test(piece) ? element("strong", "", piece.slice(2, -2)) : piece)));
+      node.append(words);
+    }
+  });
+  return node;
+}
+
+// closeMenuOnEscape closes an open menu, and only then lets Escape mean something else.
+function closeMenuOnEscape(menu) {
+  menu.onkeydown = (event) => {
+    if (event.key !== "Escape" || !menu.open) return;
+    event.preventDefault();
+    menu.open = false;
+    menu.children[0].focus();
+  };
+}
+
 // guardDrawer closes a drawer with its buttons and with Escape, and asks first when there is work to lose.
 // Escape is taken at the key: a browser may let a page refuse the closing only once.
 function guardDrawer(drawer, changed, closers) {

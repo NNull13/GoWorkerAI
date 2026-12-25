@@ -75,13 +75,25 @@ function appendAuditEvent(list, event) {
   list.append(row);
 }
 
+// updateSummaryTimes says in one line how long the task takes and where it is. The dates wait in its tooltip.
 function updateSummaryTimes(events) {
-  const fields = $("task-summary-times");
-  if (!fields) return;
-  fields.replaceChildren();
+  const node = $("task-summary-times");
+  const task = currentSnapshot?.tasks.find(({ id }) => id === shownTaskId);
+  if (!node) return;
   const created = events.find((event) => event.kind === "queued");
-  if (created) appendField(fields, t("task.created"), timestamp(created.at));
-  if (events.length) appendField(fields, t("task.last_event"), timestamp(events.at(-1).at));
+  if (!task || !created) {
+    node.textContent = "";
+    return;
+  }
+  const last = events.at(-1);
+  const active = cancellableStatuses.has(task.status);
+  const time = spanText((active ? Date.now() : Date.parse(last.at)) - Date.parse(created.at));
+  const position = GoWorkerLogic.stepPosition(currentSnapshot.workflows?.[task.workflow]?.steps, task.step, GoWorkerLogic.takenPaths({ events }));
+  node.textContent = [
+    active ? t("task.active_for", { time }) : t("task.took", { time }),
+    active && position.n && position.total ? t("task.step_of", { n: position.n, total: position.total }) : "",
+  ].filter(Boolean).join(" · ");
+  node.title = `${t("task.created")}: ${formatDate(created.at)}\n${t("task.last_event")}: ${formatDate(last.at)}`;
 }
 
 // detailKinds are the events after which the task detail has news that the snapshot lacks.
@@ -473,6 +485,9 @@ function renderTask(task, approval) {
   retryButton.onclick = () => retryTask(task.id, retryButton);
 
   renderMissionControl(task);
+  const menu = $("task-menu");
+  menu.hidden = cancelButton.hidden && $("cancel-mission-button").hidden;
+  if (menu.hidden || shownTaskId !== task.id) menu.open = false;
 
   const meta = $("task-meta");
   meta.replaceChildren();
@@ -533,10 +548,9 @@ function renderTask(task, approval) {
       appendField(fields, labelText, wrap);
     }
   }
-  const times = element("dl");
+  const times = element("p", "task-times");
   times.id = "task-summary-times";
-  summary.append(fields, times, element("p", "", ""));
-  updateSummaryTimes(taskEvents.get(task.id) ?? []);
+  summary.append(times, fields, element("p", "", ""));
   summary.lastChild.id = "task-diff-summary";
   summary.lastChild.textContent = previousDiffSummary;
   const revision = element("code", "", task.revision.slice(0, 12));
@@ -572,6 +586,7 @@ function renderTask(task, approval) {
     void loadTaskHistory(task.id);
     $("selection-announcement").textContent = t("task.selected", { id: task.id, title: taskTitle(task) });
   }
+  updateSummaryTimes(taskEvents.get(task.id) ?? []);
   renderApproval(approval);
   renderTaskWork(task, approval);
 }

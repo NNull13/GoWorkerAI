@@ -311,7 +311,7 @@ function flowPage(config, name, lang = "en") {
   context.localStorage = { getItem: () => lang, setItem() {} };
   context.document.addEventListener = () => {};
   Object.defineProperty(context.FakeNode.prototype, "classList", { get() {
-    return { add() {}, toggle: (name, on) => { (this.on ??= {})[name] = on; } };
+    return { add() {}, remove() {}, toggle: (name, on) => { (this.on ??= {})[name] = on; } };
   } });
   Object.assign(context.FakeNode.prototype, { querySelector(name) { return byClass(name.slice(1), this)[0]; }, querySelectorAll: () => [], showModal() { this.open = true; }, close() { this.onclose?.(); } });
   Object.assign(context, { Intl, currentConfig: config, workflowEditorState: null });
@@ -393,7 +393,7 @@ assert.deepEqual([test.value, test.disabled], ["equals", true]);
 next.inputs.shift();
 context.refreshDecisions();
 assert.deepEqual([field.value, test.hidden, holder.hidden], ["", true, true]);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // The warning of a path without a review has one button, which puts the review where it works.
@@ -429,7 +429,7 @@ assert.equal(byClass("review-warning").every(({ hidden }) => hidden), true);
 state.steps[0].paths[0].steps[0].profile = "dev";
 context.refreshDecisions();
 assert.equal(byClass("review-warning").filter(({ hidden }) => !hidden).length, 1);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 func TestStepsMoveBetweenPaths(t *testing.T) {
@@ -554,7 +554,7 @@ for (const [name, index, want] of [
   assert.equal(page.dialog.open, undefined);
   assert.equal(page.all((node) => node.textContent === "Delete path", page.card(page.route.uid)).length, 0);
 }
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // A person asks a question, folds a path and closes a menu without losing what they wrote.
@@ -654,7 +654,7 @@ menu.open = true;
 assert.equal(key("a"), false);
 assert.equal(key("Escape"), true);
 assert.equal(menu.open, false);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // Trying a decision sends its rules with the values as a person wrote them, and lights the path up.
@@ -742,7 +742,7 @@ const run = async () => {
   assert.deepEqual(sent, ["rule"]);
   assert.equal(route.trying.values[amount.uid], "many");
 })().catch((error) => { console.error(error); process.exit(1); });
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }
 
 // An error that the daemon finds shows next to what it names, inside the paths that hold it.
@@ -777,5 +777,115 @@ context.handleWorkflowSaveError(new RequestError({ code: "CONFIG_INVALID", path:
 assert.deepEqual(shown, []);
 assert.match($("workflow-drawer-error").textContent, /wrong/);
 assert.equal(state.steps.length, 1);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+}
+
+// The picker of who does a step works with the keyboard as a list of the system, and what it sets
+// is what the step says.
+func TestMemberPicker(t *testing.T) {
+	t.Parallel()
+	runNode(t, flowPage+`
+const team = { ana: { role: "Builder" }, "o:scar": { role: "Reviewer" }, zoe: { role: "Builder" } };
+const profiles = { ana: { adapter: "codex", access: "edit" }, "o:scar": { adapter: "fake" }, zoe: { adapter: "fake" } };
+const { state, context, byClass, card } = flowPage({ ...config([agent("one", "ana")]), team, profiles }, "mail");
+const [step] = state.steps;
+Object.assign(context.FakeNode.prototype, { scrollIntoView() {}, dispatchEvent(event) { this.listeners[event.type]?.(event); } });
+context.Event = Event;
+const list = () => byClass("picker-list", card(step.uid))[0];
+const button = () => byClass("member-picker", card(step.uid))[0];
+const names = () => byClass("picker-row", list()).map((row) => byClass("picker-name", row)[0].textContent);
+assert.deepEqual(names(), ["Any free Builder", "Any free Reviewer", "ana", "o:scar", "zoe"]);
+assert.match(byClass("picker-detail", button())[0].textContent, /Codex · Edit files/);
+let time = 0;
+const press = (key, more) => {
+  let prevented = false;
+  time += 100;
+  button().onkeydown({ key, timeStamp: time, preventDefault: () => { prevented = true; }, ...more });
+  return prevented;
+};
+const at = () => names()[Number(button().attributes["aria-activedescendant"].split("-").at(-1))];
+assert.equal(press("Escape"), false, "a closed list leaves Escape to the editor");
+assert.equal(press("a"), false);
+assert.equal(press("ArrowDown"), true);
+assert.deepEqual([list().hidden, at()], [false, "ana"], "it opens on the one in use");
+press("End");
+assert.equal(at(), "zoe");
+press("ArrowDown");
+assert.equal(at(), "Any free Builder", "after the last comes the first");
+press("o");
+assert.equal(at(), "o:scar");
+assert.equal(press("k", { metaKey: true }), false, "a shortcut is not a letter");
+assert.equal(press("Escape"), true, "Escape closes the list and not the editor");
+assert.deepEqual([list().hidden, step.profile], [true, "ana"]);
+press("ArrowUp");
+press("o");
+press("Enter");
+assert.deepEqual([step.profile, step.role, list().hidden], ["o:scar", "", true]);
+press("ArrowDown");
+press("Home");
+press(" ");
+assert.deepEqual([step.profile, step.role], ["", "Builder"]);
+assert.match(button().attributes["aria-label"], /^Who does it, Any free Builder, 2 people/);
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+}
+
+// A step that was removed can come back with all it had, until something else changes.
+func TestUndoARemovedStep(t *testing.T) {
+	t.Parallel()
+	runNode(t, flowPage+`
+const steps = [agent("read", "reader", answers), agent("write", "dev", { from: ["read"] }), { id: "ok", type: "approval", of: ["read"] }];
+const open = () => {
+  const window = flowPage(config(steps), "mail");
+  window.$("workflow-undo").hidden = true;
+  const text = () => JSON.stringify(window.context.editorStateToEditPayload(window.context.workflowEditorState, true));
+  const remove = (index) => window.press("Remove", window.card(window.context.workflowEditorState.steps[index].uid));
+  return { ...window, text, remove, undo: window.$("workflow-undo") };
+};
+const page = open();
+const before = page.text();
+page.remove(0);
+assert.equal(page.undo.hidden, false);
+assert.equal(page.undo.children[0].textContent, "read removed.");
+assert.notEqual(page.text(), before);
+assert.deepEqual([...page.context.workflowEditorState.steps[0].from], [], "nobody names a step that is gone");
+page.undo.children[1].onclick();
+assert.equal(page.text(), before, "it comes back in its place, and the others name it again");
+assert.equal(page.undo.hidden, true);
+
+const later = open();
+later.remove(1);
+later.context.workflowEditorState.steps[0].prompt = "New words.";
+later.context.syncUndo();
+assert.equal(later.undo.hidden, true, "undo would lose the new words");
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
+}
+
+// A step only asks what makes sense where it is.
+func TestStepAsksOnlyWhatFits(t *testing.T) {
+	t.Parallel()
+	runNode(t, flowPage+`
+const check = { id: "test", type: "check" };
+for (const [name, steps, index, receives, fixes] of [
+  ["the first step", [agent("a", "dev")], 0, false, false],
+  ["before a check", [agent("a", "dev"), check], 0, false, true],
+  ["after another", [agent("a", "dev"), agent("b", "dev"), check], 1, true, true],
+  ["far from the check", [agent("a", "dev"), agent("b", "dev"), check], 0, false, false],
+  ["a number that no longer fits still shows", [agent("a", "dev", { max_fix_attempts: 3 }), agent("b", "dev")], 0, false, true],
+]) {
+  const { state, card, byClass, press } = flowPage(config(steps), "mail");
+  const at = () => card(state.steps[index].uid);
+  assert.deepEqual([byClass("step-from-group", at()).length > 0, byClass("step-fix-group", at()).length > 0], [receives, fixes], name);
+}
+// With Option and an arrow a step moves in its list, and stops at the ends.
+const { state, card, byClass } = flowPage(config([agent("a", "dev"), agent("b", "dev")]), "mail");
+const move = (key, altKey = true) => byClass("step-card-header", card(state.steps.find(({ id }) => id === "a").uid))[0]
+  .onkeydown({ key, altKey, target: { closest: () => null }, preventDefault() {} });
+const order = () => state.steps.map(({ id }) => id).join("");
+move("ArrowDown", false);
+assert.equal(order(), "ab");
+for (const [key, want] of [["ArrowDown", "ba"], ["ArrowDown", "ba"], ["ArrowUp", "ab"], ["ArrowUp", "ab"]]) {
+  move(key);
+  assert.equal(order(), want, key);
+}
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/workflows.js")
 }

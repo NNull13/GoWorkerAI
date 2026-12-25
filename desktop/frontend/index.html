@@ -11,6 +11,7 @@
     <script defer src="./app/state.js"></script>
     <script defer src="./app/ui.js"></script>
     <script defer src="./app/flow_map.js"></script>
+    <script defer src="./app/member_picker.js"></script>
     <script defer src="./app/api.js"></script>
     <script defer src="./app/views/hub.js"></script>
     <script defer src="./app/views/cockpit.js"></script>
@@ -239,7 +240,7 @@
             <div id="task-stop-banner" class="task-stop-banner" role="status" hidden></div>
             <header class="task-heading">
               <div class="task-kicker"><span id="task-id"></span><span class="task-project" id="task-project"></span></div>
-              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="cancel-task-button" class="action-button action-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button><button type="button" id="cancel-mission-button" class="action-button action-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div>
+              <div class="task-title-line"><h2 id="task-title"></h2><span id="task-status"></span><button type="button" id="retry-task-button" class="action-button action-primary" data-needs-daemon hidden data-i18n="task.retry">Try again</button><button type="button" id="handle-task-button" class="action-button" data-needs-daemon hidden data-i18n="task.handle">Mark handled</button><details id="task-menu" class="card-menu task-menu" hidden><summary class="icon-button" data-i18n-aria-label="task.menu">⋯</summary><div class="card-menu-items"><button type="button" id="cancel-task-button" class="card-menu-item is-danger" hidden data-i18n="task.cancel">Cancel task</button><button type="button" id="cancel-mission-button" class="card-menu-item is-danger" hidden data-i18n="mission.cancel">Cancel mission</button></div></details></div>
               <div id="mission-confirm" class="mission-confirm" role="alertdialog" aria-labelledby="mission-confirm-title" hidden>
                 <p id="mission-confirm-title" data-i18n="mission.confirm_title">These tasks will be cancelled:</p>
                 <ul id="mission-confirm-list" class="mission-confirm-list"></ul>
@@ -652,6 +653,7 @@
                   </div>
                 </section>
               </div>
+              <div id="workflow-undo" class="undo-bar" role="status" hidden></div>
               <div class="drawer-footer drawer-footer-split">
                 <button type="button" id="workflow-view-yaml" class="action-button" data-i18n="workflows.drawer.view_yaml">View YAML</button>
                 <div class="drawer-footer-right">
@@ -858,6 +860,7 @@
               <label class="form-field"><span data-i18n="submit.workflow">Workflow</span><select id="submit-workflow" aria-describedby="submit-workflow-hint"></select></label>
               <label class="form-field"><span data-i18n="submit.project">Project</span><select id="submit-project"></select></label>
             </div>
+            <div class="submit-flow"><div id="submit-map"></div><p id="submit-who" class="cockpit-note"></p></div>
             <p id="submit-workflow-hint" class="cockpit-note" hidden></p>
             <div id="submit-inputs" class="submit-fields"></div>
             <details id="submit-advanced" class="drawer-advanced">

@@ -45,7 +45,7 @@ function makeWindow() {
   const calls = [];
   const context = vm.createContext({
     document: { createElement: (tag) => new FakeNode(tag), createElementNS: (_, tag) => new FakeNode(tag), querySelectorAll: () => [] },
-    $, calls, focused, FakeNode, setTimeout: () => 0, clearTimeout: () => {},
+    $, calls, focused, FakeNode, structuredClone, setTimeout: () => 0, clearTimeout: () => {},
     t: (key, params) => key + (params ? JSON.stringify(params) : ""),
     tn: (key) => key,
     has: () => false,
@@ -183,6 +183,8 @@ function openForm(workflow = "w", tasks = []) {
   context.selectTask = () => {};
   context.formatNumber = String;
   context.request = async (url, options) => { win.calls.push(options.body); return {id: "t_9"}; };
+  context.flowMap = () => new context.FakeNode("map");
+  context.pathName = String;
   load(context, process.argv[2], process.argv[3]);
   vm.runInContext('let currentSnapshot = {tasks: ' + JSON.stringify(tasks) + ', workflows: ' + JSON.stringify(workflows) + '}, currentMembers = [], catalogKey = "", submittedTaskId = null', context);
   vm.runInContext("renderSubmitForm(currentSnapshot)", context);
@@ -729,4 +731,56 @@ run("runPalette(paletteCommands()[0])");
 run('runPalette(paletteCommands().find(({ group }) => group === "palette.flows"))');
 assert.deepEqual(did, ["t_2", "tab workflows", "edit revisión-legal"]);
 `, "logic.js", "app/state.js", "app/palette.js")
+}
+
+// The last block of JSON of an agent becomes a list of values, with the digits that it wrote.
+func TestSplitAnswer(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const { splitAnswer } = require(process.argv[1]);
+const fence = String.fromCharCode(96).repeat(3);
+const block = (json) => fence + "json\n" + json + "\n" + fence;
+for (const [name, summary, text, values] of [
+  ["only words", "All done.", "All done.", []],
+  ["nothing", undefined, "", []],
+  ["words and values", "Read it.\n" + block('{"amount":1850.00,"n":-3,"note":"3 chairs, \\"red\\" 1.50","ok":true}') + "\n", "Read it.",
+    [["amount", "1850.00"], ["n", "-3"], ["note", '3 chairs, "red" 1.50'], ["ok", true]]],
+  ["only values", block('{"kind":"ad"}'), "", [["kind", "ad"]]],
+  ["a missing value and a list", block('{"a":null,"b":[1,2]}'), "", [["b", "1, 2"]]],
+  ["a block in the middle", block('{"a":1}') + "\nMore words.", block('{"a":1}') + "\nMore words.", []],
+  ["broken", "Hi\n" + block('{"a":'), "Hi\n" + block('{"a":'), []],
+  ["a list alone", block("[7]"), fence + "json\n[7]\n" + fence, []],
+]) assert.deepEqual(splitAnswer(summary), { text, values }, name);
+`, "logic.js")
+}
+
+// After a decision the next approval opens. A key pressed for the last one does not decide on it.
+func TestNextApprovalWaitsForANewKey(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+context.GoWorkerLogic = require(process.argv[1]);
+context.request = () => new Promise(() => {});
+context.document.getElementById = $;
+let now = 1_000_000;
+context.Date = class extends Date { static now() { return now; } };
+load(context, process.argv[2], process.argv[3], process.argv[4]);
+const run = (code) => vm.runInContext(code, context);
+const approval = (n) => ({ id: "ap_" + n, task_id: "t_" + n, hash: "h", state: "pending", expires_at: "2030-01-01T00:00:00Z" });
+context.state = { tasks: [1, 2].map((n) => ({ id: "t_" + n, status: "awaiting_approval", inputs: { task: "Task " + n } })), approvals: [approval(1), approval(2)] };
+context.selectTask = (id) => { context.next = approval(id.slice(2)); run("renderApproval(next)"); };
+run("currentSnapshot = state; renderApproval(state.approvals[0])");
+const next = run("jumpToNextApproval(state.approvals[0])");
+assert.equal(next.id, "t_2");
+run('openDecisionMode("approve")');
+assert.equal(run("decisionMode"), null, "the key that came with the last decision does nothing");
+now += 601;
+run('openDecisionMode("approve")');
+assert.equal(run("decisionMode"), "approve");
+context.next = approval(2);
+assert.equal(run("jumpToNextApproval(next)")?.id, "t_1");
+run("currentSnapshot.approvals = []");
+assert.equal(run("jumpToNextApproval(next)"), null);
+`, "logic.js", "app/state.js", "app/ui.js", "app/views/approval.js")
 }

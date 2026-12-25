@@ -7,6 +7,9 @@ const decisionModes = {
 };
 const maxFeedbackLength = 8192;
 let decisionMode = null;
+// The next approval opens by itself, so a key that was meant for the last one waits a moment.
+const settleMs = 600;
+let decisionsFrom = 0;
 
 function renderApproval(approval) {
   const previous = activeApproval;
@@ -118,7 +121,8 @@ function buildDecisionPanel(panel, approval) {
   confirm.onclick = () => submitDecision(approval);
   cancel.onclick = () => closeDecisionMode();
   text.addEventListener("input", () => clearDecisionError());
-  text.addEventListener("keydown", (event) => {
+  // The whole form answers, because approving leaves the focus on its button and not on the text.
+  form.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -184,7 +188,7 @@ function closeDecisionMode() {
 function openDecisionMode(mode, focus = true) {
   const config = decisionModes[mode];
   const form = $("decision-form");
-  if (!config || !form || activeApproval?.state !== "pending") return;
+  if (!config || !form || activeApproval?.state !== "pending" || Date.now() < decisionsFrom) return;
   if (mode === "changes" && !GoWorkerLogic.canRequestChanges(activeApproval)) return;
   decisionMode = mode;
   clearDecisionError();
@@ -233,9 +237,9 @@ async function submitDecision(approval) {
   confirm.disabled = true;
   try {
     await request(url, post(JSON.stringify(body)));
-    setFeedback(done, "green");
     // Someone who has gone to another task or tab while it was sent stays where they are.
-    if (activeTab === "work" && selectedTaskId === approval.task_id) jumpToNextApproval(approval);
+    const next = activeTab === "work" && selectedTaskId === approval.task_id ? jumpToNextApproval(approval) : null;
+    setFeedback([done, next && t("approvals.next", { task: taskTitle(next) })].filter(Boolean).join(" "), "green");
   } catch (error) {
     showDecisionError(errorText(error));
   } finally {
@@ -243,12 +247,15 @@ async function submitDecision(approval) {
   }
 }
 
-// After a decision the pilot lands on the approval that has waited longest.
+// After a decision the pilot lands on the approval that has waited longest, which it returns.
 function jumpToNextApproval(decided) {
   const next = GoWorkerLogic.pendingApprovals({
     tasks: currentSnapshot?.tasks, approvals: currentSnapshot?.approvals, eventsByTask: taskEvents, nowMs: Date.now(),
   }).find((row) => row.approval.id !== decided.id);
-  if (next) selectTask(next.task.id, false);
+  if (!next) return null;
+  selectTask(next.task.id, false);
+  decisionsFrom = Date.now() + settleMs;
+  return next.task;
 }
 
 function setDecisionChecks(checks) {
@@ -281,8 +288,22 @@ function renderWork(parent, work) {
   changes.append(element("summary", "", t("review.changes")));
   if (work.files?.length) renderDiff(changes, work.files);
   else changes.append(element("p", "empty", work.diff_unavailable ? t("review.diff_unavailable") : t("review.no_changes")));
-  parent.append(element("h4", "evidence-heading", t("review.summary")),
-    element("pre", "review-output", work.summary || t("review.no_summary")), changes);
+  parent.append(element("h4", "evidence-heading", t("review.summary")), ...answerNodes(work.summary || t("review.no_summary")), changes);
+}
+
+// answerNodes shows what an agent said: its words, and the values that it handed over as a list.
+function answerNodes(summary) {
+  const { text, values } = GoWorkerLogic.splitAnswer(summary);
+  const nodes = text ? [proseNode(text)] : [];
+  if (values.length) {
+    const list = element("dl", "answer-values");
+    for (const [name, value] of values) {
+      const shown = typeof value === "boolean" ? t(`paths.${value}`) : value;
+      appendField(list, inputLabelText(name), shown);
+    }
+    nodes.push(list);
+  }
+  return nodes;
 }
 
 // A task that ended shows its work, so that nobody has to deliver a change without seeing it.

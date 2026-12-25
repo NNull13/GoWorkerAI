@@ -501,6 +501,7 @@ function startCockpitTimer() {
     if (activeTab === "work" && currentSnapshot) {
       // Waiting ages move without new events.
       renderBoard();
+      if (shownTaskId) updateSummaryTimes(taskEvents.get(shownTaskId) ?? []);
       return;
     }
     if (activeTab === "team") {

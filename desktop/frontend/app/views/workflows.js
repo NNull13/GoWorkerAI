@@ -91,16 +91,10 @@ function teamRoleCounts(config) {
   return counts;
 }
 
-// roleOptionsList lists the roles of the team with their member count. A
-// current role that nobody has stays in the list so the step can show it.
-function roleOptionsList(config, currentRole) {
-  const counts = teamRoleCounts(config);
-  const out = [...counts.keys()].sort((a, b) => a.localeCompare(b)).map((role) => ({
-    value: role,
-    label: tn("workflows.step.role_option", { role, count: counts.get(role) }),
-  }));
-  if (currentRole && !counts.has(currentRole)) out.push({ value: currentRole, label: currentRole });
-  return out;
+// teamRoles lists the roles of the team. A current role that nobody has stays in the list, so that the step can show it.
+function teamRoles(config, currentRole) {
+  const roles = [...teamRoleCounts(config).keys()].sort((a, b) => a.localeCompare(b));
+  return currentRole && !roles.includes(currentRole) ? [...roles, currentRole] : roles;
 }
 
 function stepKindLabel(type) {
@@ -119,15 +113,6 @@ function memberSelectValue(step) {
   return "";
 }
 
-// optionGroup builds one group of the step's selector. The value of an option
-// starts with kind, because a role and a profile can share a name.
-function optionGroup(kind, label, options) {
-  const group = element("optgroup");
-  group.label = label;
-  for (const { value, label: text } of options) group.append(option(`${kind}:${value}`, text));
-  return group;
-}
-
 // appendHint ends a field with its help, folded behind the "i" next to its name.
 function appendHint(field, key) {
   const hint = element("small", "", t(key));
@@ -139,17 +124,17 @@ function appendHint(field, key) {
 // buildMemberField lets the pilot choose who does an agent step: a role of the
 // team, or one member or profile.
 function buildMemberField(step) {
-  const field = element("label", "form-field");
+  const field = element("div", "form-field");
   const select = element("select", "step-profile-select");
-  const groups = [
-    optionGroup("role", t("workflows.step.group_roles"), roleOptionsList(currentConfig, step.role)),
-    optionGroup("profile", t("workflows.step.group_members"), profileOptionsList(currentConfig, step.profile)),
-  ].filter((group) => group.children.length > 0);
+  select.id = `step-member-${step.uid}`;
+  const groups = memberChoices(currentConfig, step);
   if (!memberSelectValue(step) || groups.length === 0) select.append(option("", t("workflows.step.member_choose")));
-  select.append(...groups);
+  select.append(...groups.flatMap(([, choices]) => choices.map(({ value, name }) => option(value, name))));
   select.value = memberSelectValue(step);
+  const picker = memberPicker(select, groups);
+  const [button] = picker.children;
 
-  field.append(element("span", "", t("workflows.step.member_label")), select);
+  field.append(element("span", "", t("workflows.step.member_label")), select, picker);
   const help = appendHint(field, "workflows.step.member_hint");
   const problem = element("p", "field-error dynamic-field-error step-error-profile");
   problem.setAttribute("role", "alert");
@@ -160,10 +145,10 @@ function buildMemberField(step) {
     const nobody = Boolean(step.role) && !teamRoleCounts(currentConfig).has(step.role);
     problem.hidden = !nobody;
     problem.textContent = nobody ? t("workflows.step.role_nobody", { role: step.role }) : "";
-    if (nobody) select.setAttribute("aria-invalid", "true");
-    else select.removeAttribute("aria-invalid");
+    if (nobody) button.setAttribute("aria-invalid", "true");
+    else button.removeAttribute("aria-invalid");
     crossHint.hidden = !step.crossProvider || Boolean(step.role);
-    select.setAttribute("aria-describedby", crossHint.hidden ? help.id : `${help.id} ${crossHint.id}`);
+    button.setAttribute("aria-describedby", crossHint.hidden ? help.id : `${help.id} ${crossHint.id}`);
   };
   update();
   select.addEventListener("change", () => {
@@ -172,6 +157,7 @@ function buildMemberField(step) {
     step.profile = kind === "profile" ? name.join(":") : "";
     update();
     refreshDecisions();
+    refreshStepWords(step);
   });
   field.append(crossHint, problem);
   return field;
@@ -445,31 +431,27 @@ function createFieldTypeSelect(currentKind, onChange) {
   return select;
 }
 
+// renderFieldDefinitionRow draws a value with a name and a type in one line: what a workflow asks for,
+// or what a step hands over.
 function renderFieldDefinitionRow(fieldObj, onRemove, options) {
-  const row = element("div", "builder-subcard input-row-card");
+  const row = element("div", "input-row-card");
   row.dataset.fieldUid = fieldObj.uid;
 
   const mainGrid = element("div", "input-row-main");
 
-  const nameLabel = element("label", "form-field");
-  nameLabel.append(element("span", "", t("workflows.inputs.name")));
   const nameInput = element("input", "mono field-name-input");
   nameInput.type = "text";
   nameInput.maxLength = 64;
   nameInput.autocomplete = "off";
   nameInput.spellcheck = false;
-  nameInput.placeholder = t("workflows.inputs.name_placeholder");
+  nameInput.setAttribute("aria-label", t("workflows.inputs.name"));
+  nameInput.placeholder = options.placeholder;
   nameInput.value = fieldObj.name;
   nameInput.addEventListener("input", () => {
     fieldObj.name = nameInput.value;
     row.dataset.fieldName = fieldObj.name.trim();
   });
   row.dataset.fieldName = fieldObj.name.trim();
-  nameLabel.append(nameInput);
-  if (options.nameHint) appendHint(nameLabel, options.nameHint);
-
-  const typeLabel = element("label", "form-field");
-  typeLabel.append(element("span", "", t("workflows.inputs.type")));
 
   const choicesWrap = element("label", "form-field input-choices-wrap");
   choicesWrap.append(element("span", "", t("workflows.inputs.choices")));
@@ -484,12 +466,6 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   choicesWrap.append(choicesInput);
   appendHint(choicesWrap, "workflows.inputs.choices_hint");
 
-  const advDetails = element("details", "advanced input-advanced");
-  advDetails.open = Boolean(fieldObj.advancedOpen);
-  advDetails.addEventListener("toggle", () => {
-    fieldObj.advancedOpen = advDetails.open;
-  });
-  advDetails.append(element("summary", "", t("workflows.inputs.advanced")));
   const maxWrap = element("label", "form-field input-max-wrap");
   maxWrap.append(element("span", "", t("workflows.inputs.max_bytes")));
   const maxInput = element("input", "field-max-bytes-input");
@@ -498,19 +474,28 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   maxInput.max = "65536";
   maxInput.step = "1";
   maxInput.inputMode = "numeric";
-  maxInput.placeholder = options.defaultMaxPlaceholder || t("workflows.inputs.max_bytes_placeholder");
+  maxInput.placeholder = options.defaultMaxPlaceholder;
   maxInput.value = fieldObj.max_bytes;
   maxInput.addEventListener("input", () => {
     fieldObj.max_bytes = maxInput.value;
   });
   maxWrap.append(maxInput);
   appendHint(maxWrap, "workflows.inputs.max_bytes_hint");
-  advDetails.append(maxWrap);
+  const maxButton = element("button", "icon-button field-more", "⋯");
+  maxButton.type = "button";
+  maxButton.setAttribute("aria-label", t("workflows.inputs.advanced"));
+  maxButton.title = t("workflows.inputs.advanced");
+  maxButton.addEventListener("click", () => {
+    fieldObj.advancedOpen = !fieldObj.advancedOpen;
+    syncKindVisibility();
+  });
 
   function syncKindVisibility() {
-    choicesWrap.hidden = fieldObj.kind !== "choice";
     const supportsMaxBytes = !fieldObj.integerEnum && (fieldObj.kind === "text" || fieldObj.kind === "choice");
-    advDetails.hidden = !supportsMaxBytes;
+    choicesWrap.hidden = fieldObj.kind !== "choice";
+    maxButton.hidden = !supportsMaxBytes;
+    maxButton.setAttribute("aria-expanded", String(Boolean(fieldObj.advancedOpen)));
+    maxWrap.hidden = !supportsMaxBytes || !fieldObj.advancedOpen;
   }
 
   const typeSelect = createFieldTypeSelect(fieldObj.kind, (nextKind) => {
@@ -518,7 +503,7 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
     fieldObj.integerEnum = false;
     syncKindVisibility();
   });
-  typeLabel.append(typeSelect);
+  typeSelect.setAttribute("aria-label", t("workflows.inputs.type"));
 
   const reqLabel = element("label", "inline-check");
   const reqBox = element("input");
@@ -527,10 +512,11 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   reqBox.addEventListener("change", () => {
     fieldObj.required = reqBox.checked;
   });
-  reqLabel.append(reqBox, element("span", "", t("workflows.inputs.required")));
+  reqLabel.append(reqBox, element("span", "", options.required));
 
-  const removeBtn = element("button", "action-button input-remove-btn", t("workflows.inputs.remove"));
+  const removeBtn = element("button", "icon-button input-remove-btn", "×");
   removeBtn.type = "button";
+  removeBtn.title = t("workflows.inputs.remove");
   removeBtn.setAttribute(
     "aria-label",
     fieldObj.name ? t("workflows.inputs.remove_named", { name: fieldObj.name }) : t("workflows.inputs.remove"),
@@ -538,9 +524,9 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   removeBtn.addEventListener("click", onRemove);
 
   const controlsRight = element("div", "input-row-controls");
-  controlsRight.append(reqLabel, removeBtn);
+  controlsRight.append(reqLabel, maxButton, removeBtn);
 
-  mainGrid.append(nameLabel, typeLabel, controlsRight);
+  mainGrid.append(nameInput, typeSelect, controlsRight);
 
   const rowErr = element("p", "field-error dynamic-field-error");
   rowErr.setAttribute("role", "alert");
@@ -548,7 +534,7 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
 
   syncKindVisibility();
   row.addEventListener("change", refreshDecisions);
-  row.append(mainGrid, choicesWrap, advDetails, rowErr);
+  row.append(mainGrid, choicesWrap, maxWrap, rowErr);
   return row;
 }
 
@@ -573,7 +559,7 @@ function renderEditorInputs() {
           $("workflow-add-input").focus();
         }
       },
-      { defaultMaxPlaceholder: "4000", nameHint: "workflows.inputs.name_hint" },
+      { defaultMaxPlaceholder: "4000", placeholder: t("workflows.inputs.name_placeholder"), required: t("workflows.inputs.required") },
     );
     list.append(row);
   });
@@ -599,12 +585,8 @@ function cleanStepRefs(steps) {
   }
 }
 
-function renderStepRefsCheckboxes(candidates, selectedIds, onToggle, emptyKey) {
+function renderStepRefsCheckboxes(candidates, selectedIds, onToggle) {
   const wrap = element("div", "step-refs-list");
-  if (candidates.length === 0) {
-    wrap.append(element("small", "chip-empty", t(emptyKey)));
-    return wrap;
-  }
   const selected = new Set(selectedIds);
   for (const item of candidates) {
     const labelEl = element("label", "check-pill");
@@ -617,28 +599,24 @@ function renderStepRefsCheckboxes(candidates, selectedIds, onToggle, emptyKey) {
       labelEl.classList.toggle("is-checked", box.checked);
       onToggle(item.id, box.checked);
     });
-    labelEl.append(
-      box,
-      element("span", "", `${item.number}. ${stepKindLabel(item.type)}`),
-      element("code", "step-ref-id", item.id),
-    );
+    labelEl.append(box, element("span", "", item.type === "agent" ? GoWorkerLogic.inputLabel(item.id) : stepKindLabel(item.type)));
+    labelEl.title = item.id;
     wrap.append(labelEl);
   }
   return wrap;
 }
 
-function renderOutputFieldsList(stepObj, container, emptyEl) {
+function renderOutputFieldsList(stepObj, container) {
   container.replaceChildren();
-  emptyEl.hidden = stepObj.outputFields.length > 0;
   stepObj.outputFields.forEach((fieldObj, idx) => {
     const row = renderFieldDefinitionRow(
       fieldObj,
       () => {
         stepObj.outputFields.splice(idx, 1);
-        renderOutputFieldsList(stepObj, container, emptyEl);
+        renderOutputFieldsList(stepObj, container);
         refreshDecisions();
       },
-      { defaultMaxPlaceholder: "2000" },
+      { defaultMaxPlaceholder: "2000", placeholder: t("workflows.step.output_placeholder"), required: t("workflows.step.output_always") },
     );
     container.append(row);
   });
@@ -657,6 +635,7 @@ function renderEditorSteps() {
   );
   renderStart();
   renderEditorMap();
+  syncUndo();
 }
 
 // renderStart says where the flow runs and what it asks for. Like a step, it opens to be edited.
@@ -749,7 +728,6 @@ function stepToggle(step, opened) {
 // stepCard draws the step at a position of a list: that of the workflow, or that of a path, which is
 // the last one of branches.
 function stepCard(stepObj, list, index, branches) {
-  const stepNum = allStepIds().indexOf(stepObj.id) + 1;
   const opened = isStepOpen(stepObj);
   const card = element("article", `step-builder-card step-kind-${stepObj.type}${opened ? " is-open" : ""}${stepObj.uid === workflowEditorState.open ? " is-picked" : ""}`);
   card.dataset.uid = stepObj.uid;
@@ -758,31 +736,19 @@ function stepCard(stepObj, list, index, branches) {
   const identity = element("div", "step-card-identity");
   identity.append(stepToggle(stepObj, opened));
 
-  const moveButton = (className, text, name, delta) => {
-    const button = flowButton(`action-button step-move-btn ${className}`, text, () => {
-      list.splice(index + delta, 0, ...list.splice(index, 1));
-      cleanStepRefs(workflowEditorState.steps);
-      renderEditorSteps();
-      focusFlow(stepObj.uid, `.${className}:not(:disabled)`, ".step-move-btn:not(:disabled)", ".step-remove-btn");
-    });
-    button.disabled = !list[index + delta];
-    button.setAttribute("aria-label", t(name, { n: stepNum }));
-    return button;
-  };
-  const removeBtn = flowButton("action-button step-remove-btn", t("workflows.step.remove"), () => {
-    if (stepObj.paths) deleteDecision(stepObj, removeBtn);
+  const menu = stepMenu(stepObj, (summary) => {
+    if (stepObj.paths) deleteDecision(stepObj, summary);
     else removeStep(list, index, []);
   });
-  removeBtn.setAttribute("aria-label", t("workflows.step.remove_aria", { n: stepNum }));
-  const menu = stepMenu(stepObj);
   menu.classList.add("step-menu");
-
+  header.onkeydown = (event) => {
+    const delta = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!delta || !event.altKey || event.target.closest("[role=combobox]")) return;
+    event.preventDefault();
+    moveStep(stepObj, delta, ".step-open");
+  };
   const controls = element("div", "step-card-controls");
-  controls.append(
-    moveButton("step-move-up", "↑", "workflows.step.move_up", -1),
-    moveButton("step-move-down", "↓", "workflows.step.move_down", 1),
-    menu, removeBtn,
-  );
+  controls.append(menu);
   header.append(identity, controls);
 
   const body = element("div", "step-card-body");
@@ -800,16 +766,78 @@ function stepCard(stepObj, list, index, branches) {
   return card;
 }
 
-// removeStep puts the kept steps in the place of the one that goes away.
+// moveStep puts a step one place up or down in its own list.
+function moveStep(step, delta, focus) {
+  const { list, index } = placeOf(step);
+  if (!list[index + delta]) return;
+  list.splice(index + delta, 0, ...list.splice(index, 1));
+  cleanStepRefs(workflowEditorState.steps);
+  renderEditorSteps();
+  focusFlow(step.uid, focus);
+  announceFlow(t("flow.step.moved", { step: stepTitle(step), n: index + delta + 1, total: list.length }));
+}
+
+// removeStep puts the kept steps in the place of the one that goes away, and offers to undo it.
 function removeStep(list, index, kept) {
+  const before = structuredClone(workflowEditorState.steps);
+  const { open } = workflowEditorState;
+  const removed = list[index];
   list.splice(index, 1, ...kept);
   cleanStepRefs(workflowEditorState.steps);
   renderEditorSteps();
+  offerUndo(t("flow.step.removed", { step: stepTitle(removed) }), () => {
+    workflowEditorState.steps = before;
+    workflowEditorState.open = open;
+    renderEditorSteps();
+    focusFlow(removed.uid, ".step-open");
+  });
   const next = list[Math.min(index, list.length - 1)];
-  if (next) focusFlow(next.uid, ".step-remove-btn");
-  else ($("workflow-steps-list").querySelector(".step-remove-btn") ?? $("workflow-add-step-agent")).focus();
+  if (next) focusFlow(next.uid, ".step-open");
+  else ($("workflow-steps-list").querySelector(".step-open") ?? $("workflow-add-step-agent")).focus();
 }
 
+// offerUndo shows what went away with a way back. It stays until the next change, which it would lose.
+function offerUndo(text, undo) {
+  const bar = $("workflow-undo");
+  workflowEditorState.undoable = draftText();
+  bar.replaceChildren(element("span", "", text), flowButton("action-button", t("flow.undo"), () => {
+    bar.hidden = true;
+    undo();
+    announceFlow(t("flow.undone"));
+  }));
+  bar.hidden = false;
+}
+
+function syncUndo() {
+  if (!$("workflow-undo").hidden && draftText() !== workflowEditorState?.undoable) $("workflow-undo").hidden = true;
+}
+
+// stepBlock is a part of a step with a name, a line of help and what it holds.
+function stepBlock(className, title, hint, ...content) {
+  const block = element("div", `step-block ${className}`);
+  const words = element("div", "step-block-words");
+  words.append(element("span", "subsection-title", title), element("small", "subsection-hint", hint));
+  block.append(words, ...content);
+  return block;
+}
+
+function stepProblem(field) {
+  const problem = element("p", `field-error dynamic-field-error step-error-${field}`);
+  problem.setAttribute("role", "alert");
+  problem.hidden = true;
+  return problem;
+}
+
+// timesSelect chooses how many times something repeats, from 1 to 5, or what happens without a number.
+function timesSelect(className, name, none, value, change) {
+  const times = [1, 2, 3, 4, 5].map((count) => [String(count), tn("workflows.step.times", { count })]);
+  const known = value === "" || times.some(([id]) => id === String(value));
+  const select = flowSelect(name, [["", none], ...times, ...(known ? [] : [[String(value), String(value)]])], String(value), change);
+  select.className = className;
+  return select;
+}
+
+// agentStepFields asks who does the step and what it does, then what goes in and out of it.
 function agentStepFields(stepObj) {
   const promptField = element("label", "form-field");
   promptField.append(element("span", "", t("workflows.step.prompt_label")));
@@ -820,86 +848,58 @@ function agentStepFields(stepObj) {
   promptArea.addEventListener("input", () => {
     stepObj.prompt = promptArea.value;
   });
-  const promptErr = element("p", "field-error dynamic-field-error step-error-prompt");
-  promptErr.setAttribute("role", "alert");
-  promptErr.hidden = true;
+  promptArea.addEventListener("change", () => refreshStepWords(stepObj));
   promptField.append(promptArea);
   appendHint(promptField, "workflows.step.prompt_hint");
-  promptField.append(promptErr);
+  promptField.append(stepProblem("prompt"));
 
-  const adv = element("details", "advanced drawer-advanced step-advanced");
-  adv.open = Boolean(stepObj.advancedOpen);
-  adv.addEventListener("toggle", () => {
-    stepObj.advancedOpen = adv.open;
-  });
-  adv.append(element("summary", "", t("workflows.step.advanced")));
-  const advFields = element("div", "advanced-fields");
+  const { list, index } = placeOf(stepObj);
+  const beforeCheck = list[index + 1]?.type === "check" || stepObj.max_fix_attempts !== "";
+  return [
+    buildMemberField(stepObj), promptField,
+    ...receivesBlock(stepObj), handsOverBlock(stepObj), ...(beforeCheck ? [fixBlock(stepObj)] : []),
+    moreOptions(stepObj),
+  ];
+}
 
+// receivesBlock chooses the earlier steps whose answers the agent reads. The first step has none.
+function receivesBlock(stepObj) {
   const earlier = earlierSteps(stepObj);
-  const fromGroup = element("div", "form-field step-from-group");
-  fromGroup.append(element("span", "", t("workflows.step.from_label")));
-  const fromChecks = renderStepRefsCheckboxes(
-    earlier,
-    stepObj.from,
-    (refId, checked) => {
-      const set = new Set(stepObj.from);
-      if (checked) set.add(refId);
-      else set.delete(refId);
-      stepObj.from = earlier.map((e) => e.id).filter((id) => set.has(id));
-    },
-    "workflows.step.no_earlier",
-  );
-  const fromErr = element("p", "field-error dynamic-field-error step-error-from");
-  fromErr.setAttribute("role", "alert");
-  fromErr.hidden = true;
-  fromGroup.append(fromChecks);
-  appendHint(fromGroup, "workflows.step.from_hint");
-  fromGroup.append(fromErr);
+  if (earlier.length === 0) return [];
+  const checks = renderStepRefsCheckboxes(earlier, stepObj.from, (refId, checked) => {
+    const set = new Set(stepObj.from);
+    if (checked) set.add(refId);
+    else set.delete(refId);
+    stepObj.from = earlier.map((e) => e.id).filter((id) => set.has(id));
+  });
+  return [stepBlock("step-from-group", t("workflows.step.from_label"), t("workflows.step.from_hint"), checks, stepProblem("from"))];
+}
 
-  const outputGroup = element("div", "form-field step-output-group");
-  const outputHeader = element("div", "subsection-bar");
-  const outputCopy = element("div");
-  outputCopy.append(
-    element("span", "subsection-title", t("workflows.step.output_label")),
-    element("small", "subsection-hint", t("workflows.step.output_hint")),
-  );
-  const addOutBtn = element("button", "action-button step-add-output-btn", t("workflows.step.output_add"));
-  addOutBtn.type = "button";
-  const outEmpty = element("p", "chip-empty", t("workflows.step.output_empty"));
+function handsOverBlock(stepObj) {
   const outList = element("div", "output-fields-list");
-  addOutBtn.addEventListener("click", () => {
+  renderOutputFieldsList(stepObj, outList);
+  const add = flowButton("action-button add-step-btn step-add-output-btn", t("workflows.step.output_add"), () => {
     stepObj.outputFields.push(newEditorField());
-    renderOutputFieldsList(stepObj, outList, outEmpty);
-    const inputsInOut = outList.querySelectorAll(".field-name-input");
-    inputsInOut[inputsInOut.length - 1]?.focus();
+    renderOutputFieldsList(stepObj, outList);
+    const names = outList.querySelectorAll(".field-name-input");
+    names[names.length - 1]?.focus();
   });
-  renderOutputFieldsList(stepObj, outList, outEmpty);
-  const outputErr = element("p", "field-error dynamic-field-error step-error-output");
-  outputErr.setAttribute("role", "alert");
-  outputErr.hidden = true;
-  outputHeader.append(outputCopy, addOutBtn);
-  outputGroup.append(outputHeader, outEmpty, outList, outputErr);
+  return stepBlock("step-output-group", t("workflows.step.output_label"), t("workflows.step.output_hint"), outList, add, stepProblem("output"));
+}
 
-  const fixField = element("label", "form-field");
-  fixField.append(element("span", "", t("workflows.step.fix_attempts_label")));
-  const fixInput = element("input", "step-fix-attempts-input");
-  fixInput.type = "number";
-  fixInput.min = "1";
-  fixInput.max = "5";
-  fixInput.step = "1";
-  fixInput.inputMode = "numeric";
-  fixInput.placeholder = t("workflows.step.fix_attempts_placeholder");
-  fixInput.value = stepObj.max_fix_attempts;
-  fixInput.addEventListener("input", () => {
-    stepObj.max_fix_attempts = fixInput.value;
+function fixBlock(stepObj) {
+  const select = timesSelect("step-fix-attempts-input", t("workflows.step.fix_attempts_label"), t("workflows.step.fix_attempts_none"), stepObj.max_fix_attempts, (value) => {
+    stepObj.max_fix_attempts = value;
   });
-  const fixErr = element("p", "field-error dynamic-field-error step-error-max_fix_attempts");
-  fixErr.setAttribute("role", "alert");
-  fixErr.hidden = true;
-  fixField.append(fixInput);
-  appendHint(fixField, "workflows.step.fix_attempts_hint");
-  fixField.append(fixErr);
+  return stepBlock("step-fix-group is-line", t("workflows.step.fix_attempts_label"), t("workflows.step.fix_attempts_hint"), select, stepProblem("max_fix_attempts"));
+}
 
+function moreOptions(stepObj) {
+  const more = element("details", "advanced drawer-advanced step-advanced");
+  more.open = Boolean(stepObj.advancedOpen);
+  more.addEventListener("toggle", () => {
+    stepObj.advancedOpen = more.open;
+  });
   const freshRow = element("label", "toggle-row");
   const freshCopy = element("span", "toggle-copy");
   freshCopy.append(
@@ -913,69 +913,36 @@ function agentStepFields(stepObj) {
     stepObj.fresh_session = freshInput.checked;
   });
   freshRow.append(freshCopy, freshInput);
-  const freshErr = element("p", "field-error dynamic-field-error step-error-fresh_session");
-  freshErr.setAttribute("role", "alert");
-  freshErr.hidden = true;
-
-  advFields.append(fromGroup, outputGroup, fixField, freshRow, freshErr);
-  adv.append(advFields);
-  return [buildMemberField(stepObj), promptField, adv];
+  more.append(element("summary", "", t("workflows.step.advanced")), freshRow, stepProblem("fresh_session"));
+  return more;
 }
 
 function approvalStepFields(stepObj) {
-  const reviewCandidates = earlierSteps(stepObj).filter(
+  const candidates = earlierSteps(stepObj).filter(
     (e) => e.type === "agent" || e.type === "check" || stepObj.of.includes(e.id),
   );
-  const ofGroup = element("div", "form-field step-of-group");
-  ofGroup.append(element("span", "", t("workflows.step.of_label")));
-  const ofChecks = renderStepRefsCheckboxes(
-    reviewCandidates,
-    stepObj.of,
-    (refId, checked) => {
-      const set = new Set(stepObj.of);
-      if (checked) set.add(refId);
-      else set.delete(refId);
-      stepObj.of = reviewCandidates.map((e) => e.id).filter((id) => set.has(id));
-    },
-    "workflows.step.of_empty",
-  );
-  const ofErr = element("p", "field-error dynamic-field-error step-error-of");
-  ofErr.setAttribute("role", "alert");
-  ofErr.hidden = true;
-  ofGroup.append(ofChecks);
-  appendHint(ofGroup, "workflows.step.of_hint");
-  ofGroup.append(ofErr);
-
-  const adv = element("details", "advanced drawer-advanced step-advanced");
-  adv.open = Boolean(stepObj.advancedOpen);
-  adv.addEventListener("toggle", () => {
-    stepObj.advancedOpen = adv.open;
+  const checks = renderStepRefsCheckboxes(candidates, stepObj.of, (refId, checked) => {
+    const set = new Set(stepObj.of);
+    if (checked) set.add(refId);
+    else set.delete(refId);
+    stepObj.of = candidates.map((e) => e.id).filter((id) => set.has(id));
+    refreshStepWords(stepObj);
   });
-  adv.append(element("summary", "", t("workflows.step.advanced")));
-  const advFields = element("div", "advanced-fields");
-  const revField = element("label", "form-field");
-  revField.append(element("span", "", t("workflows.step.max_revisions_label")));
-  const revInput = element("input", "step-max-revisions-input");
-  revInput.type = "number";
-  revInput.min = "1";
-  revInput.max = "5";
-  revInput.step = "1";
-  revInput.inputMode = "numeric";
-  revInput.placeholder = t("workflows.step.max_revisions_placeholder");
-  revInput.value = stepObj.max_revisions;
-  revInput.addEventListener("input", () => {
-    stepObj.max_revisions = revInput.value;
+  if (candidates.length === 0) checks.append(element("small", "chip-empty", t("workflows.step.of_empty")));
+  const revisions = timesSelect("step-max-revisions-input", t("workflows.step.max_revisions_label"), t("workflows.step.max_revisions_placeholder"), stepObj.max_revisions, (value) => {
+    stepObj.max_revisions = value;
   });
-  const revErr = element("p", "field-error dynamic-field-error step-error-max_revisions");
-  revErr.setAttribute("role", "alert");
-  revErr.hidden = true;
-  revField.append(revInput);
-  appendHint(revField, "workflows.step.max_revisions_hint");
-  revField.append(revErr);
-  advFields.append(revField);
-  adv.append(advFields);
+  return [
+    stepBlock("step-of-group", t("workflows.step.of_label"), t("workflows.step.of_hint"), checks, stepProblem("of")),
+    stepBlock("is-line", t("workflows.step.max_revisions_label"), t("workflows.step.max_revisions_hint"), revisions, stepProblem("max_revisions")),
+  ];
+}
 
-  return [ofGroup, adv];
+// refreshStepWords writes the line of a step and the map again, without drawing its fields.
+function refreshStepWords(step) {
+  const line = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"] .step-open`);
+  line?.replaceChildren(...stepToggle(step, true).childNodes);
+  renderEditorMap();
 }
 
 function renderWorkflowDrawerFromState() {
@@ -1023,6 +990,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
   workflowEditorState.saved = draftText();
+  $("workflow-undo").hidden = true;
   if (workflowEditorState.isNew) {
     $("workflow-name").focus();
   } else {
@@ -1222,8 +1190,8 @@ function showInputRowError(rowEl, field, message, openAdvanced = false) {
   if (!rowEl) return false;
   showInStart(rowEl);
   if (openAdvanced) {
-    const adv = rowEl.querySelector("details.input-advanced");
-    if (adv && !adv.hidden) adv.open = true;
+    const more = rowEl.querySelector(".field-more[aria-expanded=false]");
+    if (more && !more.hidden) more.click();
   }
   const errEl = rowEl.querySelector(".dynamic-field-error");
   if (errEl) {
@@ -1272,7 +1240,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
     errEl.textContent = message;
   }
   const controlMap = {
-    profile: ".step-profile-select",
+    profile: ".member-picker",
     prompt: ".step-prompt-textarea",
     of: ".step-of-group input",
     from: ".step-from-group input",
@@ -1280,11 +1248,11 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
     max_fix_attempts: ".step-fix-attempts-input",
     fresh_session: ".step-fresh-session-input",
     max_revisions: ".step-max-revisions-input",
-    card: ".step-profile-select, .step-of-group input, .step-remove-btn",
+    card: ".member-picker, .step-of-group input, .step-open",
   };
   const ctrl = card.querySelector(controlMap[field] || controlMap.card);
   if (ctrl) {
-    if (["INPUT", "SELECT", "TEXTAREA"].includes(ctrl.tagName)) {
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(ctrl.tagName) || ctrl.className === "member-picker") {
       ctrl.setAttribute("aria-invalid", "true");
     }
     ctrl.focus();
@@ -1294,10 +1262,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
 
 function showOutputRowError({ step, branches }, index, field, message) {
   unfoldPaths(branches, step.uid);
-  step.advancedOpen = true;
   const card = $("workflow-steps-list").querySelector(`[data-uid="${step.uid}"]`);
-  const adv = card?.querySelector("details.step-advanced");
-  if (adv) adv.open = true;
   showInputRowError(card?.querySelectorAll(".output-fields-list .input-row-card")[index], field, message);
 }
 
@@ -1737,6 +1702,7 @@ function initWorkflowsView() {
     }
   });
 
+  for (const type of ["input", "change"]) $("workflow-drawer-form").addEventListener(type, syncUndo);
   guardDrawer($("workflow-drawer"), isWorkflowChanged, [$("workflow-drawer-close"), $("workflow-drawer-cancel")]);
   $("workflow-drawer-reload").addEventListener("click", reloadConflictedWorkflowConfig);
   $("workflow-drawer-form").addEventListener("submit", submitWorkflowDrawer);

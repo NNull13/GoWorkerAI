@@ -39,6 +39,17 @@ document.addEventListener("keydown", (event) => {
   openDecisionMode(mode);
 });
 
+// A menu closes when the person goes on with something else, or picks from it.
+for (const type of ["pointerdown", "click"]) {
+  document.addEventListener(type, (event) => {
+    for (const menu of document.querySelectorAll(".card-menu[open]")) {
+      const inside = menu.contains(event.target);
+      if (type === "pointerdown" ? !inside : event.target.closest?.(".card-menu-item") && inside) menu.open = false;
+    }
+  });
+}
+closeMenuOnEscape($("task-menu"));
+
 initFieldHints();
 initOnboardingView();
 initTeamView();

@@ -44,7 +44,7 @@ const view = vm.createContext({
   element: node,
   $: () => fake,
 });
-for (const name of ["../flow_map", "decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "../member_picker", "decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
 Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {} });
@@ -57,7 +57,7 @@ process.stdout.write(JSON.stringify({
   before: config.workflows[workflowName],
   after: edited.workflows[workflowName],
   config: edited,
-  options: view.roleOptionsList(config, state.steps[0].role),
+  roles: view.teamRoles(config, state.steps[0].role),
   published: view.published,
   refused,
   who: state.steps.map((s) => (s.type === "agent" ? view.stepWho(s, view.profileDisplayMap(config)) : "")),
@@ -65,10 +65,10 @@ process.stdout.write(JSON.stringify({
 }));`
 
 type editorResult struct {
-	Before  map[string]any   `json:"before"`
-	After   map[string]any   `json:"after"`
-	Config  json.RawMessage  `json:"config"`
-	Options []map[string]any `json:"options"`
+	Before map[string]any  `json:"before"`
+	After  map[string]any  `json:"after"`
+	Config json.RawMessage `json:"config"`
+	Roles  []string        `json:"roles"`
 
 	Published bool     `json:"published"`
 	Refused   []string `json:"refused"`
@@ -125,7 +125,7 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 		want                        func(t *testing.T, wf map[string]any)
 		validate                    bool
 		wantInvalid                 string
-		wantRoles                   []map[string]any
+		wantRoles                   []string
 		wantRefused                 string
 		wantWho                     []string
 		wantSelects                 []string
@@ -168,12 +168,7 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 				step(t, wf, "implement")["role"] = "Ghost"
 			},
 			wantRefused: "workflows.step.role_nobody",
-			wantRoles: []map[string]any{
-				{"value": "Coordinator", "label": "workflows.step.role_option|Coordinator|1"},
-				{"value": "Implementer", "label": "workflows.step.role_option|Implementer|1"},
-				{"value": "Reviewer", "label": "workflows.step.role_option|Reviewer|1"},
-				{"value": "Ghost", "label": "Ghost"},
-			},
+			wantRoles:   []string{"Coordinator", "Implementer", "Reviewer", "Ghost"},
 		},
 		{
 			name: "step with neither role nor profile", workflow: "implement", edit: `state.steps[0].role = ""; state.steps[0].profile = "";`,
@@ -226,8 +221,8 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 			if !reflect.DeepEqual(got.After, want) {
 				t.Errorf("saved workflow\n got: %v\nwant: %v", got.After, want)
 			}
-			if tt.wantRoles != nil && !reflect.DeepEqual(got.Options, tt.wantRoles) {
-				t.Errorf("role options = %v, want %v", got.Options, tt.wantRoles)
+			if tt.wantRoles != nil && !reflect.DeepEqual(got.Roles, tt.wantRoles) {
+				t.Errorf("roles = %v, want %v", got.Roles, tt.wantRoles)
 			}
 			if tt.wantWho != nil && !reflect.DeepEqual(got.Who, tt.wantWho) {
 				t.Errorf("who does each step = %v, want %v", got.Who, tt.wantWho)

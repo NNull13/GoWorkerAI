@@ -671,7 +671,7 @@ main { max-width: 1500px; margin-inline: auto; padding: 24px clamp(16px, 2.7vw, 
   font: inherit;
 }
 .form-field :is(input, select) { height: 34px; }
-.form-field select, .onboarding-member select {
+.form-field select, .onboarding-member select, .path-rule-line select, .board-filter, .step-block select, .input-row-main select {
   appearance: none;
   padding-right: 28px;
   text-overflow: ellipsis;
@@ -984,7 +984,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 }
 .check-pill input[type="checkbox"] { accent-color: var(--green); margin: 0; }
 .check-pill-note { color: var(--muted); font-size: 12px; }
-.step-ref-id { color: var(--muted); font-size: 12px; }
 
 .builder-section {
   display: grid;
@@ -1003,27 +1002,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .subsection-hint { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
 
 .inputs-builder-list, .output-fields-list { display: grid; gap: 9px; }
-.builder-subcard {
-  display: grid;
-  gap: 9px;
-  padding: 11px 12px;
-  border: 1px solid #253241;
-  border-radius: 8px;
-  background: rgba(13, 19, 26, .8);
-}
-.input-row-main {
-  display: grid;
-  grid-template-columns: minmax(140px, 1.3fr) minmax(120px, 1fr) auto;
-  gap: 10px;
-  align-items: start;
-}
-.input-row-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 34px;
-  margin-top: 28px;
-}
 .inline-check {
   display: inline-flex;
   align-items: center;
@@ -1034,12 +1012,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   white-space: nowrap;
 }
 .inline-check input[type="checkbox"] { accent-color: var(--green); margin: 0; }
-.input-advanced {
-  padding-top: 4px;
-  border-top: 1px dashed #23303e;
-}
-.input-advanced > summary { font-size: 12px; color: var(--muted); }
-.input-advanced[open] > summary { margin-bottom: 7px; color: var(--text); }
 .input-max-wrap { max-width: 220px; }
 
 .steps-builder-list { display: grid; gap: 11px; }
@@ -1065,7 +1037,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 }
 .step-card-identity { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .step-card-controls { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.step-move-btn { padding: 4px 8px; min-width: 30px; }
 .step-card-body { display: grid; gap: 11px; }
 .step-check-note { color: var(--muted); font-size: 12.5px; }
 .add-step-bar {
@@ -1090,7 +1061,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .path-rule { display: grid; gap: 4px; }
 .path-rule-line > select { flex: 1 1 0; }
 .path-rule-value { flex: 1 1 0; min-width: 0; }
-.path-rule-line :is(select, input) { width: 100%; min-width: 0; height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--inset); color: inherit; font: inherit; }
+.path-rule-line :is(select, input) { width: 100%; min-width: 0; height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background-color: var(--inset); color: inherit; font: inherit; }
 .path-rule-line :is(select, input):focus-visible, .path-toggle:focus-visible, .card-menu > summary:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 .path-rule-line :is(select, input)[aria-invalid="true"] { border-color: var(--red); }
 .path-rule-note { color: var(--muted); font-size: 12px; }
@@ -1186,11 +1157,9 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 
 @media (max-width: 640px) {
   .template-grid,
-  .input-row-main,
   .onboarding-member {
     grid-template-columns: minmax(0, 1fr);
   }
-  .input-row-controls { margin-top: 0; }
 }
 
 .task-stop-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px 12px; padding: 12px 16px; border: 1px solid var(--tone-line, var(--line)); border-radius: var(--r-m); background: var(--tone-bg, var(--inset)); color: var(--tone, var(--text)); }
@@ -1308,7 +1277,7 @@ button.row-button:hover strong { text-decoration: underline; text-underline-offs
 .board-card-note { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .board-none { margin-top: 12px; color: var(--muted); font-size: 12px; }
 .board-older { width: 100%; margin-top: 8px; }
-.board-filter { min-width: 180px; height: 34px; margin-bottom: 12px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--inset); color: inherit; font: inherit; }
+.board-filter { min-width: 180px; height: 34px; margin-bottom: 12px; padding: 0 28px 0 10px; border: 1px solid var(--line); border-radius: 6px; background-color: var(--inset); color: inherit; font: inherit; }
 .back-button { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 0 12px -8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
 .back-button:hover { color: var(--text); background: var(--hover); }
 @media (max-width: 700px) {
@@ -1515,7 +1484,7 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .step-what { overflow: hidden; color: var(--muted); font-size: var(--t-s); text-overflow: ellipsis; white-space: nowrap; }
 .step-title { font-weight: 600; }
 .step-who { flex: none; margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-full); color: var(--soft); font-size: var(--t-xs); }
-.step-builder-card.is-picked > .step-card-header .step-what { display: none; }
+.step-builder-card.is-picked > .step-card-header :is(.step-what, .step-who) { display: none; }
 .step-card-body { padding: 4px 16px 16px 48px; animation: step-in var(--d-2) var(--ease-out); }
 @keyframes step-in { from { opacity: 0; transform: translateY(-4px); } }
 /* The controls of a step come with the pointer or the keyboard; on a closed step they would be noise. */
@@ -1525,6 +1494,56 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 /* While a step is open the rest steps back: same words, less contrast (7.4:1), no colour. */
 .flow-lines:has(.is-picked) .step-builder-card:not(.is-open, :hover, :focus-within) { --text: var(--muted); --kind: var(--muted); --kind-bg: transparent; --kind-line: var(--line); }
 .decision-path { padding-left: 16px; border-left-color: var(--violet-line); }
+
+/* A part of a step: its name, one line of help, and what it holds. */
+.step-block { display: grid; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.step-block.is-line { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-4); }
+.step-block.is-line > .field-error { grid-column: 1 / -1; }
+.step-block > .add-step-btn { justify-self: start; }
+.step-block .output-fields-list:empty { display: none; }
+.step-block select, .input-row-main :is(input:not([type="checkbox"]), select) { width: 100%; min-width: 0; height: 34px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background-color: var(--field); color: var(--text); font: inherit; }
+.step-block select, .input-row-main select, .path-rule-line select { padding-right: 28px; }
+.input-row-main .mono { font-family: var(--mono); font-size: var(--t-s); }
+.input-row-card { display: grid; gap: var(--s-2); }
+.input-row-main { display: grid; grid-template-columns: minmax(120px, 1.3fr) minmax(120px, 1fr) auto; align-items: center; gap: var(--s-2); }
+.input-row-controls { display: flex; align-items: center; gap: var(--s-1); }
+.input-row-controls .inline-check { min-height: 32px; margin-right: var(--s-1); font-size: var(--t-s); }
+.input-row-controls .icon-button { width: 32px; height: 32px; border-color: transparent; background: none; color: var(--muted); font-size: var(--t-l); }
+.input-row-controls .icon-button:hover { background: var(--overlay); color: var(--text); }
+.input-row-controls .icon-button[hidden] { display: block; visibility: hidden; }
+.input-row-controls .input-remove-btn:hover { background: var(--red-bg); color: var(--red); }
+.input-row-card > .form-field { padding-left: var(--s-3); border-left: 2px solid var(--line); }
+.step-advanced { padding: var(--s-3) 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+.step-advanced .toggle-row { padding: 0; border: 0; background: none; }
+
+/* Who does it: a face, a name and what it can do. */
+.picker { position: relative; }
+.member-picker, .picker-row { display: flex; align-items: center; gap: var(--s-3); width: 100%; min-height: 48px; padding: 6px 12px; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.member-picker { padding-right: 32px; border: 1px solid var(--line-strong); border-radius: var(--r-s); background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 15px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 10px center / 5px 5px no-repeat, var(--field); }
+.member-picker:hover { border-color: var(--muted); }
+.member-picker[aria-invalid="true"] { border-color: var(--red); }
+.member-picker:disabled { cursor: not-allowed; }
+.picker-face { flex: none; display: grid; place-items: center; width: 28px; height: 28px; font-size: var(--t-xs); }
+.picker-words { display: grid; min-width: 0; line-height: 1.35; }
+.picker-name { font-weight: 600; }
+.picker-name, .picker-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-detail { color: var(--muted); font-size: var(--t-xs); font-weight: 400; }
+.picker-list { position: absolute; z-index: 6; inset: calc(100% + 4px) 0 auto; max-height: 300px; padding: 4px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--overlay); box-shadow: var(--shadow-3); animation: step-in var(--d-1) var(--ease-out); }
+.picker-row { min-height: 44px; border-radius: var(--r-s); }
+.picker-row.is-marked { background: color-mix(in srgb, var(--accent) 12%, var(--overlay)); }
+.picker-row[aria-selected="true"]::after { content: "✓"; margin-left: auto; color: var(--accent); }
+
+.card-menu-items { border-radius: var(--r-m); background: var(--overlay); box-shadow: var(--shadow-3); }
+.card-menu-item:is(:hover, :focus-visible) { background: var(--line); }
+.card-menu-item.is-danger { color: var(--red); }
+.step-card-controls .icon-button { border-color: transparent; background: none; }
+.step-card-controls .icon-button:hover, .card-menu[open] > .icon-button { background: var(--overlay); }
+
+/* What went away, with a way back, over the end of the editor. */
+.workflow-drawer .drawer-form { position: relative; }
+.undo-bar { position: absolute; z-index: 5; bottom: 76px; left: 50%; display: flex; align-items: center; gap: var(--s-3); max-width: calc(100% - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--overlay); box-shadow: var(--shadow-3), var(--edge); transform: translateX(-50%); animation: toast-in var(--d-3) var(--ease-out); }
+.undo-bar[hidden] { display: none; }
+.undo-bar > span { overflow-wrap: anywhere; }
 
 /* ---- Fields, focus and buttons -------------------------------------------------- */
 :is(button, summary, a, [tabindex], input, select, textarea):focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: var(--focus); }
@@ -1538,7 +1557,8 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .action-danger:hover { background: var(--red-bg); border-color: var(--red); }
 .panel, .workflow-card, .member-card, .board-card { box-shadow: var(--edge); }
 .template-dialog { max-width: 880px; }
-@media (max-width: 480px) { .step-card-body { padding-left: 12px; } .step-builder-card:not(.is-picked) > .step-card-header > .step-card-controls { display: none; } }
+@media (max-width: 560px) { .input-row-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .input-row-controls { grid-column: 1 / -1; } .input-row-controls .field-more { margin-left: auto; } .step-block.is-line { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .step-card-body { padding-left: 12px; } }
 /* On a closed step the controls lie over the end of the line, so nothing moves when they appear. */
 .step-builder-card:not(.is-open) > .step-card-header { position: relative; }
 .step-builder-card:not(.is-open) > .step-card-header > .step-card-controls { position: absolute; right: 8px; padding-left: 12px; background: var(--raised); }
@@ -1574,9 +1594,24 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .task-detail { display: flex; flex-direction: column; }
 .task-heading { order: -1; border-bottom: 0; }
 .task-title-line { flex-wrap: wrap; }
-#cancel-task-button, #cancel-mission-button { margin-left: auto; border-color: transparent; }
-#task-summary-times { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: var(--t-s); }
-#task-summary-times > div { display: flex; gap: 6px; }
+.task-menu { margin-left: auto; }
+.task-menu > .icon-button { border-color: transparent; background: none; }
+.card-menu-item[hidden] { display: none; }
+.task-times { margin: 0 0 var(--s-2); color: var(--muted); font-size: var(--t-s); }
+
+/* The words of an agent, to be read, and the values that it handed over. */
+.prose { display: grid; gap: var(--s-2); max-width: 78ch; }
+.prose > p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.prose code { padding: 1px 5px; border-radius: 4px; background: var(--raised); font-family: var(--mono); font-size: .92em; }
+.answer-values { display: grid; margin: var(--s-3) 0; border: 1px solid var(--line); border-radius: var(--r-m); }
+.answer-values > div { display: grid; grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr); gap: var(--s-4); padding: var(--s-2) var(--s-3); }
+.answer-values > div + div { border-top: 1px solid var(--line); }
+.answer-values dt { color: var(--muted); }
+.answer-values dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .answer-values > div { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+
+.submit-flow { display: grid; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--field); }
+.submit-flow > * { min-width: 0; margin: 0; }
 .decision-panel, .decision-context { margin-inline: 20px; border: 1px solid var(--amber-line); background: var(--amber-bg); }
 .decision-panel { bottom: 12px; top: 12px; padding: 14px 16px; border-radius: var(--r-m); box-shadow: var(--shadow-2); }
 .decision-panel:has(+ .decision-context:not([hidden])) { border-radius: var(--r-m) var(--r-m) 0 0; border-bottom: 0; }

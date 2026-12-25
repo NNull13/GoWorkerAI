@@ -17,7 +17,7 @@ function isElse(path) {
 // pathTitle is how a person reads a path of the editor, also before it has a name.
 function pathTitle(decision, path) {
   if (path.title.trim()) return path.title.trim();
-  return isElse(path) ? t("paths.otherwise") : t("flow.path.untitled", { n: decision.paths.indexOf(path) + 1 });
+  return isElse(path) ? t("paths.otherwise") : t("flow.path.untitled", { n: decision.paths.findIndex(({ uid }) => uid === path.uid) + 1 });
 }
 
 function newRule(fields) {
@@ -181,18 +181,12 @@ function cardMenu(name, items) {
   const summary = element("summary", "icon-button", "⋯");
   summary.setAttribute("aria-label", name);
   const list = element("div", "card-menu-items");
-  list.append(...items.map(([text, run]) => flowButton("card-menu-item", text, () => {
+  list.append(...items.map(([text, run, tone = ""]) => flowButton(`card-menu-item ${tone}`.trim(), text, () => {
     menu.open = false;
     run(summary);
   })));
-  menu.onkeydown = (event) => {
-    if (event.key !== "Escape" || !menu.open) return;
-    // Escape would also close the editor.
-    event.preventDefault();
-    menu.open = false;
-    summary.focus();
-  };
   menu.append(summary, list);
+  closeMenuOnEscape(menu);
   return menu;
 }
 
@@ -840,8 +834,8 @@ function stepTitle(step) {
   return step.paths ? decisionTitle(step) : step.id;
 }
 
-// stepMenu offers to move or copy a step to another place of the workflow.
-function stepMenu(step) {
+// stepMenu offers to move, copy or remove a step.
+function stepMenu(step, remove) {
   const own = placeOf(step);
   const others = stepPlaces(step).filter(({ list, index }) => list !== own.list || ![own.index, own.index + 1].includes(index));
   const below = { list: own.list, index: own.index + 1, name: t("flow.place.next") };
@@ -856,6 +850,8 @@ function stepMenu(step) {
     }]],
   });
   return cardMenu(t("flow.step.menu", { step: stepTitle(step) }), [
+    ...(own.index > 0 ? [[t("flow.path.up"), () => moveStep(step, -1, ".step-menu > summary")]] : []),
+    ...(own.index < own.list.length - 1 ? [[t("flow.path.down"), () => moveStep(step, 1, ".step-menu > summary")]] : []),
     ...(others.length > 0 ? [[t("flow.step.move"), place(t("flow.step.move_title", { step: stepTitle(step) }), others, ({ list, index }) => {
       own.list.splice(own.index, 1);
       list.splice(list === own.list && index > own.index ? index - 1 : index, 0, step);
@@ -866,6 +862,7 @@ function stepMenu(step) {
       list.splice(index, 0, copy);
       return copy;
     })],
+    [t("workflows.step.remove"), remove, "is-danger"],
   ]);
 }
 

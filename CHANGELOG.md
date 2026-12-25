@@ -8,6 +8,10 @@ User-visible changes on `develop`.
 - The editor of a workflow shows one line for each step and opens one step at a time. The map stays on top; click a step or a path in it to go there.
 - **Search or do** (Cmd+K or Ctrl+K) goes to any task, workflow or page and starts the usual actions from the keyboard.
 - The window has a new look: clearer buttons, fields and focus, one main action per place, and messages that show over the page without moving it. The Cockpit shows how far each agent at work is.
+- A step in the editor of a workflow asks in plain words: **Who does it**, from a list with what each member can do; **What it receives**; **What it hands over**; and, before a check, what to do if it fails. A step that you remove can come back with **Undo**, and Option (Alt) with an arrow moves it.
+- **New task** shows the map of the workflow and how many agents work before your review.
+- A review shows the words of the agent as text and the values that it handed over as a list, not as JSON. Cmd+Enter (Ctrl+Enter) confirms any decision, and the window says which approval comes next.
+- A task says how long it takes and at which step it is. **Cancel task** is now in its **⋯** menu.
 - The editors of **Flows** and **Team** ask before they close with changes that you did not save. Escape lost them.
 - After a change of language, a running task no longer shows the result of another one.
 - The window opens faster on a long history: it reads the events in larger pages and asks for the state once at the end, not after every page. A page of `GET /events` now says `more` when later events already wait.

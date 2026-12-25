@@ -3367,6 +3367,26 @@
     return { ...out, width: Math.ceil(right + pad), height: Math.ceil(all.up + all.down + pad * 2) };
   }
 
+  // splitAnswer parts what an agent said from the values that it handed over in a last block of JSON.
+  // A number keeps the digits that the agent wrote, such as the cents of 1850.00.
+  function splitAnswer(summary) {
+    const whole = { text: String(summary ?? "").trim(), values: [] };
+    const found = whole.text.match(/(?:^|\n)```json[ \t]*\n([\s\S]*?)\n?```$/);
+    if (!found) return whole;
+    let answer;
+    try {
+      JSON.parse(found[1]);
+      answer = JSON.parse(found[1].replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, (token) => (token[0] === '"' ? token : JSON.stringify(token))));
+    } catch {
+      return whole;
+    }
+    if (!answer || typeof answer !== "object" || Array.isArray(answer)) return whole;
+    const values = Object.entries(answer).filter(([, value]) => value !== null)
+      .map(([name, value]) => [name, typeof value !== "object" ? value
+        : Array.isArray(value) && value.every((item) => typeof item !== "object") ? value.join(", ") : JSON.stringify(value)]);
+    return { text: whole.text.slice(0, found.index).trim(), values };
+  }
+
   // plainText is text to compare: small letters without accents.
   function plainText(text) {
     return String(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
@@ -3374,6 +3394,7 @@
 
   const api = {
     plainText,
+    splitAnswer,
     flowTree,
     flowLayout,
     groupAlerts,

@@ -2444,10 +2444,10 @@ func TestFlowEditorTextsAreTranslated(t *testing.T) {
 	got := catalogs(t)
 	for _, lang := range []string{"en", "es"} {
 		for _, key := range []string{
-			"workflows.step.group_roles",
-			"workflows.step.group_members",
-			"workflows.step.role_option.one",
-			"workflows.step.role_option.other",
+			"picker.roles",
+			"picker.members",
+			"picker.people.one",
+			"picker.people.other",
 			"workflows.step.role_nobody",
 			"workflows.step.cross_provider_dropped",
 		} {
