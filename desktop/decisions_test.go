@@ -217,6 +217,17 @@ assert.deepEqual(strip(), ["✓ 1. classify", "✓ 2. route=Otherwise", "✓ 3. 
 assert.equal($("task-decisions").hidden, false);
 assert.deepEqual(reasons(), ["Route: Otherwise, because no other path matched.Its rules would now give Big. A task keeps its first path.", "3 steps were not neededdraft · inner · deep"]);
 
+// An approval that the rules gave alone does not say that you reviewed the work.
+const approved = (kind) => ({seq: 1, step: 7, kind: "approval_approved", data: {actor: {kind}}});
+const approval = () => text($("task-map")).includes("Approvalautomatic");
+for (const [events, want] of [[["operator"], false], [["auto"], true], [["auto", "operator"], false]]) {
+  context.taskEvents.set("t_1", events.map(approved));
+  const progress = context.renderTaskPaths({...task, status: "succeeded", step: 8});
+  assert.equal(progress.at(-1).auto, want);
+  assert.equal(approval(), want, text($("task-map")));
+}
+context.taskEvents.clear();
+
 // Without the workflow of the task there is no strip, and the reasons stay.
 assert.equal(context.renderTaskPaths({...task, workflow: "gone"}).length, 0);
 assert.equal(reasons().length, 1);

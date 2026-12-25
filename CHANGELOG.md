@@ -7,6 +7,7 @@ User-visible changes on `develop`.
 - Finished work that is ready to deliver no longer goes unnoticed: the Cockpit, the column **Waiting for you** of **Work**, `goworker inbox` and `goworker next` list it, and `GET /inbox` returns it in `ready`. It leaves the list when you deliver it, merge its branch with Git, delete the branch, or choose **Do not deliver** (`goworker handle`).
 - On a terminal the commands answer with text and tables, and name the command to run next. In a pipe, or with `--json` at the end, they print the same JSON as before. `goworker watch` reads as a story of the task.
 - `goworker doctor` works before you publish a configuration: it checks the `goworker.yaml` of the current folder. On a terminal it shows a table with the tool, the version and the sign-in of each profile, and lists every tool that is not ready in one run.
+- The map of a task says **Approval, automatic** when the rules approved the work without asking you. It said **Your review**.
 - The words of an agent show their headings and lists as such, and the time of a task no longer grows when you deliver it.
 - The window draws each workflow as a map: its steps in a line that opens at a decision and closes below it. You see it in the cards of **Flows**, in the templates, in the editor and in a task, where the map is live: it shows what is done, what runs, which path the task took and where it failed.
 - The editor of a workflow shows one line for each step and opens one step at a time. The map stays on top; click a step or a path in it to go there.

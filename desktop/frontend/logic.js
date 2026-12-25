@@ -227,6 +227,16 @@
     });
   }
 
+  // autoApprovals lists the positions of the approvals that the rules gave without asking a person. The
+  // last word on each position counts.
+  function autoApprovals(events) {
+    const auto = new Map();
+    for (const event of events ?? []) {
+      if (event.kind === "approval_approved") auto.set(event.step, event.data?.actor?.kind === "auto");
+    }
+    return new Set([...auto].filter(([, given]) => given).map(([step]) => step));
+  }
+
   // stepPosition says which entry of the task strip a step counter value falls in, counting an
   // agent step and its check as one and leaving out the steps that the task skips. past is true when
   // the task is past its last step, and then n is null. A decision whose path is not known also
@@ -3472,6 +3482,7 @@
     taskTitle,
     stepProgress,
     stepPosition,
+    autoApprovals,
     elsePath,
     filesField,
     inputField,

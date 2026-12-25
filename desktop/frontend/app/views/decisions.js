@@ -62,13 +62,16 @@ function renderTaskPaths(task) {
   const taken = GoWorkerLogic.takenPaths({ decisions, events: taskEvents.get(task.id) });
   const owners = GoWorkerLogic.stepOwners({ task: { ...task, steps: taskSteps.get(task.id) ?? task.steps }, members: currentMembers, steps });
   const progress = GoWorkerLogic.stepProgress(steps, task.step, task.status, owners, taken);
+  const auto = GoWorkerLogic.autoApprovals(taskEvents.get(task.id));
+  for (const entry of progress) entry.auto = entry.type === "approval" && auto.has(entry.index);
+  const alone = new Set(progress.filter((entry) => entry.auto).map((entry) => entry.id));
   drawTaskMap = (tried = {}) => {
     const way = { ...taken, ...tried };
     const states = Object.fromEntries(GoWorkerLogic.stepProgress(steps, task.step, task.status, owners, way)
       .map((entry) => [entry.id, entry.state === "current" && ["awaiting_approval", "paused"].includes(task.status) ? "waiting" : entry.state]));
     patchChildren($("task-map"), [flowMap(steps, {
       label: t("flow.map.label"), pathText: pathName, states, taken: way,
-      name: (step) => [step.type === "agent" ? step.id : step.type === "decision" ? decisionName(step.id) : t(`task.kind.${step.type}`), owners[step.id] ?? ""],
+      name: (step) => alone.has(step.id) ? [t("task.kind.approval_auto"), t("task.approval_auto")] : [step.type === "agent" ? step.id : step.type === "decision" ? decisionName(step.id) : t(`task.kind.${step.type}`), owners[step.id] ?? ""],
     })]);
   };
   drawTaskMap();
