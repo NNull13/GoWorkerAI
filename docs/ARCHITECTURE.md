@@ -13,7 +13,7 @@ The desktop app builds as a separate Go module and talks to the daemon through t
 | `internal/eval` | Evaluation of workflows: runs cases on a daemon, scores the work with hidden tests, and renders reports offline. |
 | `internal/agentmcp` | The `goworker agent` client and its stdio MCP server for in-task tool calls, and the stdio MCP server of `goworker mcp` for operators. |
 | `client` | Typed Go client for the Unix control socket and the source of its JSON request and response types. |
-| `client/repository` | Git root, project name, and check command detection for a local repository, shared by `goworker init` and the desktop first run. |
+| `client/repository` | Git root, project name, and language detection with its commands for a local repository, shared by `goworker init` and the desktop first run. |
 | `internal/api` | HTTP adapter for the control socket. Handlers send mutations to the hub, use `storage.Reader` for queries, and map runtime records to `client` types. |
 | `internal/hub` | Configuration publication, task admission, approval policy, recovery, and task dispatch and execution. Uses domain packages, manifest validation, and capability ports. |
 | `internal/hub/checks` | Reads what a check printed: the Go tests that failed, whether a change can be the cause, and the lines worth keeping. |

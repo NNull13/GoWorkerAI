@@ -98,25 +98,24 @@
               </div>
               <div id="onboarding-found" class="onboarding-found" hidden>
                 <p id="onboarding-repository" class="onboarding-summary" role="status"></p>
-                <div id="onboarding-setup-field" class="form-field" hidden>
-                  <label for="onboarding-setup"><span data-i18n="onboarding.setup_label">Prepare command</span></label>
-                  <input id="onboarding-setup" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-setup-hint">
-                  <small id="onboarding-setup-hint" data-i18n="onboarding.setup_hint">Installs your dependencies in the copy of each task. Git does not hold them.</small>
-                  <p id="error-onboarding-setup" class="field-error" role="alert" hidden></p>
-                </div>
                 <div class="form-field">
-                  <label for="onboarding-check"><span data-i18n="onboarding.check_label">Test command</span></label>
-                  <input id="onboarding-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-check-hint">
-                  <small id="onboarding-check-hint"></small>
-                  <p id="error-onboarding-check" class="field-error" role="alert" hidden></p>
+                  <label for="onboarding-language"><span data-i18n="onboarding.language_label">Language</span></label>
+                  <select id="onboarding-language" aria-describedby="onboarding-language-hint"></select>
+                  <small id="onboarding-language-hint"></small>
                 </div>
-                <details id="onboarding-advanced" class="drawer-advanced">
-                  <summary data-i18n="onboarding.advanced">Advanced</summary>
+                <details id="onboarding-commands" class="drawer-advanced">
+                  <summary data-i18n="onboarding.commands_change">Change the commands</summary>
                   <div class="form-field">
-                    <label for="onboarding-project-name"><span data-i18n="onboarding.name_label">Project name</span></label>
-                    <input id="onboarding-project-name" class="mono" type="text" maxlength="64" autocomplete="off" spellcheck="false">
-                    <small data-i18n="onboarding.name_hint">Short ID using letters, numbers, or hyphens.</small>
-                    <p id="error-onboarding-name" class="field-error" role="alert" hidden></p>
+                    <label for="onboarding-setup"><span data-i18n="onboarding.setup_label">Command that installs dependencies</span></label>
+                    <input id="onboarding-setup" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-setup-hint">
+                    <small id="onboarding-setup-hint" data-i18n="onboarding.setup_hint">Runs once before each task, because a task works in a copy without your installed dependencies. Leave it empty if there is nothing to install.</small>
+                    <p id="error-onboarding-setup" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="form-field">
+                    <label for="onboarding-check"><span data-i18n="onboarding.check_label">Command that runs the tests</span></label>
+                    <input id="onboarding-check" class="mono" type="text" autocomplete="off" spellcheck="false" aria-describedby="onboarding-check-hint">
+                    <small id="onboarding-check-hint" data-i18n="onboarding.check_hint">Runs after each change, before review. Leave it empty to run no tests.</small>
+                    <p id="error-onboarding-check" class="field-error" role="alert" hidden></p>
                   </div>
                 </details>
               </div>
@@ -135,22 +134,12 @@
               </section>
               <fieldset id="onboarding-team" class="drawer-fieldset">
                 <legend data-i18n="onboarding.team_legend">Your team</legend>
-                <div class="onboarding-member">
-                  <label for="onboarding-implementer" data-i18n="onboarding.role.implementer">Implementer</label>
-                  <select id="onboarding-implementer" aria-describedby="onboarding-implementer-desc"></select>
-                  <small id="onboarding-implementer-desc" data-i18n="onboarding.role.implementer_desc">Writes the code and runs commands in an isolated copy of your project.</small>
+                <ul id="onboarding-members" class="onboarding-members"></ul>
+                <div class="onboarding-add">
+                  <span id="onboarding-add" class="onboarding-add-roles"></span>
+                  <button type="button" id="onboarding-recommended" class="text-button" data-i18n="onboarding.recommended" hidden>Back to the recommended team</button>
                 </div>
-                <div class="onboarding-member">
-                  <label for="onboarding-reviewer" data-i18n="onboarding.role.reviewer">Reviewer</label>
-                  <select id="onboarding-reviewer" aria-describedby="onboarding-reviewer-desc"></select>
-                  <small id="onboarding-reviewer-desc" data-i18n="onboarding.role.reviewer_desc">Reads the change and reports problems. Never edits files.</small>
-                </div>
-                <div class="onboarding-member">
-                  <label for="onboarding-coordinator" data-i18n="onboarding.role.coordinator">Coordinator</label>
-                  <select id="onboarding-coordinator" aria-describedby="onboarding-coordinator-desc"></select>
-                  <small id="onboarding-coordinator-desc"></small>
-                </div>
-                <small data-i18n="onboarding.parallel">It works on up to 3 tasks at once, each in its own copy of your project.</small>
+                <small id="onboarding-parallel"></small>
               </fieldset>
               <p id="onboarding-trial" class="drawer-banner tone-amber" role="status" hidden></p>
               <p id="onboarding-error" class="drawer-banner tone-red" role="alert" hidden></p>

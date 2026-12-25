@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -19,52 +18,27 @@ func TestRootIncludesGitStderr(t *testing.T) {
 	}
 }
 
-func TestDetectCheck(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name  string
-		files []string
-		want  []string
-	}{
-		{"go", []string{"go.mod"}, []string{"go", "test", "./..."}},
-		{"node", []string{"package.json"}, []string{"npm", "test"}},
-		{"uv", []string{"pyproject.toml", "uv.lock"}, []string{"uv", "run", "pytest"}},
-		{"pyproject", []string{"pyproject.toml"}, []string{"pytest"}},
-		{"pytest.ini", []string{"pytest.ini"}, []string{"pytest"}},
-		{"cargo", []string{"Cargo.toml"}, []string{"cargo", "test"}},
-		{"go wins", []string{"package.json", "go.mod"}, []string{"go", "test", "./..."}},
-		{"unknown", nil, nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			for _, f := range tt.files {
-				if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if got := repository.DetectCheck(dir); !slices.Equal(got, tt.want) {
-				t.Fatalf("DetectCheck = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestDetectSetup(t *testing.T) {
+func TestDetectLanguage(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name  string
-		files map[string]string
-		want  string
+		name                       string
+		files                      map[string]string
+		language, wantSetup, check string
 	}{
-		{"npm lock", map[string]string{"package.json": "{}", "package-lock.json": ""}, "npm ci"},
-		{"pnpm lock", map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, "pnpm install --frozen-lockfile"},
-		{"uv lock", map[string]string{"pyproject.toml": "", "uv.lock": ""}, "uv sync --locked"},
-		{"node without a lock", map[string]string{"package.json": `{"devDependencies":{"vite":"7"}}`}, "npm install --no-package-lock"},
-		{"node without dependencies", map[string]string{"package.json": `{"name":"x"}`}, ""},
-		{"broken package.json", map[string]string{"package.json": `{`}, ""},
-		{"go", map[string]string{"go.mod": ""}, ""},
+		{"go", map[string]string{"go.mod": ""}, "go", "", "go test ./..."},
+		{"go comes first", map[string]string{"package.json": "{}", "package-lock.json": "", "go.mod": ""}, "go", "", "go test ./..."},
+		{"npm lock", map[string]string{"package.json": "{}", "package-lock.json": ""}, "javascript", "npm ci", "npm test"},
+		{"pnpm lock", map[string]string{"package.json": "{}", "pnpm-lock.yaml": ""}, "javascript", "pnpm install --frozen-lockfile", "pnpm test"},
+		{"yarn lock", map[string]string{"package.json": "{}", "yarn.lock": ""}, "javascript", "yarn install --frozen-lockfile", "yarn test"},
+		{"bun lock", map[string]string{"package.json": "{}", "bun.lock": ""}, "javascript", "bun install --frozen-lockfile", "bun run test"},
+		{"no lock", map[string]string{"package.json": `{"devDependencies":{"vite":"7"}}`}, "javascript", "npm install --no-package-lock", "npm test"},
+		{"no dependencies", map[string]string{"package.json": `{"name":"x"}`}, "javascript", "", "npm test"},
+		{"broken package.json", map[string]string{"package.json": `{`}, "javascript", "", "npm test"},
+		{"uv lock", map[string]string{"pyproject.toml": "", "uv.lock": ""}, "python", "uv sync --locked", "uv run pytest"},
+		{"pyproject", map[string]string{"pyproject.toml": ""}, "python", "", "pytest"},
+		{"pytest.ini", map[string]string{"pytest.ini": ""}, "python", "", "pytest"},
+		{"cargo", map[string]string{"Cargo.toml": ""}, "rust", "", "cargo test"},
+		{"unknown", nil, "", "", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -74,8 +48,9 @@ func TestDetectSetup(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := strings.Join(repository.DetectSetup(dir), " "); got != tt.want {
-				t.Fatalf("DetectSetup = %q, want %q", got, tt.want)
+			got := repository.DetectLanguage(dir)
+			if setup, check := strings.Join(got.Setup, " "), strings.Join(got.Check, " "); got.ID != tt.language || setup != tt.wantSetup || check != tt.check {
+				t.Fatalf("DetectLanguage = %q, setup %q, check %q; want %q, %q, %q", got.ID, setup, check, tt.language, tt.wantSetup, tt.check)
 			}
 		})
 	}

@@ -542,7 +542,7 @@ projects:
 - Use a command that leaves the files that Git holds as they are, such as `npm ci` and not `npm install`. A change that it makes counts as work of the task.
 - An agent without network cannot install a package that it adds. Add it yourself first.
 
-`goworker init` and the window propose the command from the lock file: npm, pnpm, Yarn, Bun or uv. For a `package.json` with dependencies and no lock file they propose `npm install --no-package-lock`.
+`goworker init` and the window propose the command from the lock file: npm, pnpm, Yarn, Bun or uv. In the window you choose the language, which is detected, and you can change its commands. For a `package.json` with dependencies and no lock file they propose `npm install --no-package-lock`.
 
 ### Agent step context
 
@@ -1052,7 +1052,7 @@ approvals:
 Every template sets the project and the check the same way:
 
 - **Project.** The ID is the repository directory name, sanitized to the ID pattern, with a `project-` prefix when it starts with a digit or looks like a YAML scalar. `root` is the Git root.
-- **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test`, `uv.lock` runs `uv run pytest`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
+- **Check command.** Detected from the first marker at the root: `go.mod` runs `go test ./...`, `package.json` runs `npm test` (or the `test` script with pnpm, Yarn or Bun, by the lock file), `uv.lock` runs `uv run pytest`, `pyproject.toml` or `pytest.ini` runs `pytest`, `Cargo.toml` runs `cargo test`. With no marker, the check is a placeholder that always fails and prints a reminder, so the check step cannot pass until you edit `check.argv`.
 
 ### Basic template
 
@@ -1060,7 +1060,7 @@ The default, `--template basic`, uses a `fake` profile for all three workflows. 
 
 ### Starter template
 
-`--template starter` writes the team that the window proposes on its first run: a coordinator, an implementer and a reviewer. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
+`--template starter` writes the core of the team that the window proposes on its first run: a coordinator, an implementer and a reviewer. The window adds a designer with a `design` flow, and lets you add and remove members. `init` looks for `claude` and `codex` on `PATH`. With both, Claude Code implements, and Codex reviews and coordinates. With one, it does everything. With neither, the team uses Claude Code and `init` prints a warning.
 
 | Workflow | Input | Steps |
 | --- | --- | --- |

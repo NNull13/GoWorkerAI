@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/NNull13/GoWorkerAI/v2/client/repository"
 )
 
 // newRepository creates a Git repository with one commit that holds files.
@@ -56,17 +58,17 @@ func TestInspectProject(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", empty, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
-	goCheck := projectCheck{Argv: []string{"go", "test", "./..."}, Detected: true}
+	languages, _ := repository.Languages(plain)
 	tests := []struct {
 		name     string
 		path     string
 		want     projectInfo
 		wantCode string
 	}{
-		{name: "repository root", path: detected, want: projectInfo{Root: detected, Name: "My-App", Check: goCheck}},
-		{name: "subfolder", path: filepath.Join(detected, "pkg"), want: projectInfo{Root: detected, Name: "My-App", Subfolder: true, Check: goCheck}},
-		{name: "surrounding spaces and slash", path: " " + detected + "/ ", want: projectInfo{Root: detected, Name: "My-App", Check: goCheck}},
-		{name: "undetected check", path: plain, want: projectInfo{Root: plain, Name: "plain"}},
+		{name: "repository root", path: detected, want: projectInfo{Root: detected, Name: "My-App", Language: "go", Languages: languages}},
+		{name: "subfolder", path: filepath.Join(detected, "pkg"), want: projectInfo{Root: detected, Name: "My-App", Subfolder: true, Language: "go", Languages: languages}},
+		{name: "surrounding spaces and slash", path: " " + detected + "/ ", want: projectInfo{Root: detected, Name: "My-App", Language: "go", Languages: languages}},
+		{name: "unknown language", path: plain, want: projectInfo{Root: plain, Name: "plain", Languages: languages}},
 		{name: "not a repository", path: t.TempDir(), wantCode: "PROJECT_NOT_REPOSITORY"},
 		{name: "no commits", path: empty, wantCode: "PROJECT_NO_COMMITS"},
 		{name: "missing path", path: filepath.Join(detected, "missing"), wantCode: "PROJECT_NOT_FOUND"},

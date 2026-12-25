@@ -1109,8 +1109,20 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 .onboarding-providers li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); color: var(--tone, var(--muted)); font-size: var(--t-s); }
 .onboarding-providers strong { min-width: 100px; color: var(--text); }
 .onboarding-providers code { overflow-wrap: anywhere; color: var(--text); user-select: all; }
-.onboarding-member { display: grid; grid-template-columns: 110px minmax(150px, 220px) 1fr; align-items: center; gap: 4px 12px; }
-.onboarding-member label { font-size: var(--t-s); font-weight: 650; }
+.onboarding-members { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.onboarding-member {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 200px) 30px;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.onboarding-member-words { display: grid; gap: 2px; }
+.onboarding-member-words strong { font-size: var(--t-s); font-weight: 650; }
+.onboarding-add, .onboarding-add-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.onboarding-add { justify-content: space-between; }
 .onboarding-member small { color: var(--muted); font-size: var(--t-xs); line-height: 1.35; }
 .onboarding-actions {
   display: flex;
@@ -1120,10 +1132,9 @@ body:has(.onboarding-card:not([hidden])) :is(#new-task-button, #hub-toggle-butto
 }
 
 @media (max-width: 640px) {
-  .template-grid,
-  .onboarding-member {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .template-grid { grid-template-columns: minmax(0, 1fr); }
+  .onboarding-member { grid-template-columns: minmax(0, 1fr) 30px; }
+  .onboarding-member-words { grid-column: 1 / -1; }
 }
 
 .task-stop-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px 12px; padding: 12px 16px; border: 1px solid var(--tone-line, var(--line)); border-radius: var(--r-m); background: var(--tone-bg, var(--inset)); color: var(--tone, var(--text)); }

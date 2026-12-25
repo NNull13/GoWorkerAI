@@ -19,15 +19,9 @@ type projectInfo struct {
 	Name string `json:"name"`
 	// Subfolder is true when the chosen folder is inside Root, not Root itself.
 	Subfolder bool `json:"subfolder"`
-	// Setup installs what a new checkout does not have; empty when nothing tells
-	// that the project needs it.
-	Setup []string     `json:"setup,omitempty"`
-	Check projectCheck `json:"check"`
-}
-
-type projectCheck struct {
-	Argv     []string `json:"argv"`
-	Detected bool     `json:"detected"`
+	// Language is the detected one of Languages, or "".
+	Language  string                `json:"language"`
+	Languages []repository.Language `json:"languages"`
 }
 
 // inspectProject describes the Git repository that contains dir. A new task
@@ -57,13 +51,13 @@ func inspectProject(ctx context.Context, dir string) (projectInfo, error) {
 	if err != nil {
 		return projectInfo{}, projectError("PROJECT_UNREADABLE", err.Error())
 	}
-	argv := repository.DetectCheck(root)
+	languages, detected := repository.Languages(root)
 	return projectInfo{
 		Root:      root,
 		Name:      repository.ProjectID(root),
 		Subfolder: !os.SameFile(info, chosen),
-		Setup:     repository.DetectSetup(root),
-		Check:     projectCheck{Argv: argv, Detected: argv != nil},
+		Language:  detected,
+		Languages: languages,
 	}, nil
 }
 

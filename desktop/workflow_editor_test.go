@@ -27,7 +27,7 @@ const logic = require(process.argv[1]);
 const [logicPath, views, root, workflowName, setup, edit] = process.argv.slice(1);
 const config = logic.starterManifest({
   root, name: "app", check: logic.checkArgv("go test ./...", null),
-  implementer: "codex", reviewer: "claude", coordinator: "claude",
+  members: [{ role: "coordinator", provider: "claude" }, { role: "implementer", provider: "codex" }, { role: "reviewer", provider: "claude" }],
 });
 new Function("config", setup)(config);
 const refused = [];

@@ -913,14 +913,15 @@ load(context, ...process.argv.slice(2));
 const draw = (given) => {
   Object.assign(context, { given });
   $("onboarding-check").value = given.check ?? "";
-  vm.runInContext("onboardingStep = given.step; onboardingProject = given.info ? { info: given.info } : null; onboardingPicked = given.picked ?? {}; renderOnboardingMap();", context);
+  vm.runInContext("onboardingStep = given.step; onboardingProject = given.info ? { info: given.info } : null; onboardingMembers = given.members ?? null; renderOnboardingMap();", context);
   return drawn.map((text) => text.replace(/onboarding\.(role|map)\./g, "")).join(" ");
 };
 const info = { root: "/work/shop" };
 assert.equal(draw({ step: 1 }), "implementer tests reviewer you=decide", "the promise, before any choice");
 assert.equal(draw({ step: 1, info, check: "go test ./..." }), "implementer tests=go test ./... reviewer you=decide");
 assert.equal(draw({ step: 1, info }), "implementer reviewer you=decide", "a project without tests runs none");
-assert.match(draw({ step: 2, info, picked: { reviewer: "fake" } }), /reviewer=onboarding.simulated/);
+assert.match(draw({ step: 2, info }), /reviewer=onboarding.simulated/);
+assert.equal(draw({ step: 2, info, members: [{ role: "implementer" }] }), "implementer=onboarding.simulated you=decide", "a team without a reviewer");
 `, "logic.js", "app/views/onboarding.js")
 }
 

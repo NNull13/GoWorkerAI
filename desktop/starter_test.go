@@ -24,25 +24,28 @@ func TestStarterManifestPassesValidation(t *testing.T) {
 
 	const script = `
 const logic = require(process.argv[1]);
-const [root, check, implementer, reviewer, coordinator] = process.argv.slice(2);
+const [root, check, ...members] = process.argv.slice(2);
 process.stdout.write(JSON.stringify(logic.starterManifest({
-  root, name: "app", check: logic.checkArgv(check, null), implementer, reviewer, coordinator,
+  root, name: "app", check: logic.checkArgv(check, null),
+  members: members.map((member) => { const [role, provider] = member.split("="); return { role, provider }; }),
 })));`
 	tests := []struct {
-		name, check, implementer, reviewer, coordinator string
+		name, check string
+		members     []string
 	}{
-		{"two providers with a check", "go test ./...", "codex", "claude", "claude"},
-		{"one provider without a check", "", "claude", "claude", "claude"},
-		{"antigravity with a simulated coordinator", "make test && make lint", "antigravity", "antigravity", "fake"},
-		{"codex coordinates", "npm test", "antigravity", "codex", "codex"},
-		{"simulated with a check", "go test ./...", "fake", "fake", "fake"},
-		{"simulated without a check", "", "fake", "fake", "fake"},
+		{"recommended team", "go test ./...", []string{"coordinator=claude", "implementer=codex", "designer=codex", "reviewer=claude"}},
+		{"without a check", "", []string{"coordinator=claude", "implementer=claude", "designer=claude", "reviewer=claude"}},
+		{"several of a role", "npm test", []string{"coordinator=codex", "implementer=codex", "implementer=claude", "implementer=antigravity", "reviewer=codex", "reviewer=claude"}},
+		{"antigravity with a simulated coordinator", "make test && make lint", []string{"coordinator=fake", "implementer=antigravity", "reviewer=antigravity"}},
+		{"without a reviewer", "go test ./...", []string{"coordinator=claude", "implementer=claude"}},
+		{"simulated with a check", "go test ./...", []string{"coordinator=fake", "implementer=fake", "designer=fake", "reviewer=fake"}},
+		{"simulated without a check", "", []string{"coordinator=fake", "implementer=fake", "reviewer=fake"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			data, err := exec.CommandContext(t.Context(), node, "-e", script, logic, dir, tt.check, tt.implementer, tt.reviewer, tt.coordinator).Output()
+			data, err := exec.CommandContext(t.Context(), node, append([]string{"-e", script, logic, dir, tt.check}, tt.members...)...).Output()
 			if err != nil {
 				t.Fatalf("node: %v", err)
 			}

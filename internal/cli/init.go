@@ -252,7 +252,7 @@ var initTemplates = map[string]initTemplate{
 		manifest:  template.Must(template.New("basic").Parse(initManifestHeader + basicInitManifest + initManifestApprovals)),
 		workflows: []string{"fix-issue", "write-tests", "review-only"},
 	},
-	// The same team that the window proposes on its first run.
+	// The team that the window proposes on its first run, without its designer.
 	"starter": {
 		manifest:  template.Must(template.New("starter").Parse(initManifestHeader + starterInitManifest + initManifestApprovals)),
 		workflows: []string{"implement", "big-goal"},
@@ -265,7 +265,8 @@ var initTemplates = map[string]initTemplate{
 
 // renderManifest returns the manifest text for the repository at root.
 func renderManifest(manifest *template.Template, root, file string, team starterTeam) ([]byte, error) {
-	argv := repository.DetectCheck(root)
+	language := repository.DetectLanguage(root)
+	argv := language.Check
 	detected := argv != nil
 	if !detected {
 		argv = CheckPlaceholder
@@ -275,7 +276,7 @@ func renderManifest(manifest *template.Template, root, file string, team starter
 		return nil, err
 	}
 	var setup []byte
-	if argv := repository.DetectSetup(root); argv != nil {
+	if argv := language.Setup; argv != nil {
 		if setup, err = json.Marshal(argv); err != nil {
 			return nil, err
 		}

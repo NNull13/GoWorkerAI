@@ -15,65 +15,90 @@ import (
 	"strings"
 )
 
-// detector maps a marker file at the repository root to a command.
-type detector struct {
-	marker string
-	argv   []string
+// Language is a kind of project that GoWorkerAI has commands for.
+type Language struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Setup installs the dependencies, which a new checkout does not have; empty
+	// when the project needs no such command.
+	Setup []string `json:"setup,omitempty"`
+	// Check runs the tests.
+	Check []string `json:"check"`
 }
 
-// checkDetectors lists the markers in priority order.
-var checkDetectors = []detector{
-	{"go.mod", []string{"go", "test", "./..."}},
-	{"package.json", []string{"npm", "test"}},
-	{"uv.lock", []string{"uv", "run", "pytest"}},
-	{"pyproject.toml", []string{"pytest"}},
-	{"pytest.ini", []string{"pytest"}},
-	{"Cargo.toml", []string{"cargo", "test"}},
-}
-
-// setupDetectors lists the lock files whose tool installs exactly what they say
-// and leaves them as they are.
-var setupDetectors = []detector{
-	{"package-lock.json", []string{"npm", "ci"}},
-	{"npm-shrinkwrap.json", []string{"npm", "ci"}},
-	{"pnpm-lock.yaml", []string{"pnpm", "install", "--frozen-lockfile"}},
-	{"yarn.lock", []string{"yarn", "install", "--frozen-lockfile"}},
-	{"bun.lock", []string{"bun", "install", "--frozen-lockfile"}},
-	{"uv.lock", []string{"uv", "sync", "--locked"}},
-}
-
-// DetectSetup returns the command that installs the dependencies of the
-// repository at root, which a new checkout does not have, or nil when nothing
-// tells that it needs one.
-func DetectSetup(root string) []string {
-	if argv := detect(root, setupDetectors); argv != nil {
-		return argv
+// Languages returns every language with its usual commands for the repository
+// at root, and the ID of the first one whose marker file is there, or "".
+func Languages(root string) (languages []Language, detected string) {
+	languages = []Language{
+		{ID: "go", Name: "Go", Check: []string{"go", "test", "./..."}},
+		javaScript(root),
+		python(root),
+		{ID: "rust", Name: "Rust", Check: []string{"cargo", "test"}},
 	}
+	for _, marker := range []struct{ file, language string }{
+		{"go.mod", "go"}, {"package.json", "javascript"},
+		{"uv.lock", "python"}, {"pyproject.toml", "python"}, {"pytest.ini", "python"}, {"Cargo.toml", "rust"},
+	} {
+		if has(root, marker.file) {
+			return languages, marker.language
+		}
+	}
+	return languages, ""
+}
+
+// DetectLanguage returns the language of the repository at root, or a zero
+// Language when no marker file tells which one it is.
+func DetectLanguage(root string) Language {
+	languages, detected := Languages(root)
+	for _, language := range languages {
+		if language.ID == detected {
+			return language
+		}
+	}
+	return Language{}
+}
+
+// javaScript picks the commands of the tool whose lock file is there. Each one
+// installs exactly what the lock file says and leaves it as it is.
+func javaScript(root string) Language {
+	l := Language{ID: "javascript", Name: "JavaScript / TypeScript", Check: []string{"npm", "test"}}
+	switch {
+	case has(root, "package-lock.json"), has(root, "npm-shrinkwrap.json"):
+		l.Setup = []string{"npm", "ci"}
+	case has(root, "pnpm-lock.yaml"):
+		l.Setup, l.Check = []string{"pnpm", "install", "--frozen-lockfile"}, []string{"pnpm", "test"}
+	case has(root, "yarn.lock"):
+		l.Setup, l.Check = []string{"yarn", "install", "--frozen-lockfile"}, []string{"yarn", "test"}
+	case has(root, "bun.lock"):
+		l.Setup, l.Check = []string{"bun", "install", "--frozen-lockfile"}, []string{"bun", "run", "test"}
+	case hasPackages(root):
+		// A new lock file would count as work of the task.
+		l.Setup = []string{"npm", "install", "--no-package-lock"}
+	}
+	return l
+}
+
+func python(root string) Language {
+	l := Language{ID: "python", Name: "Python", Check: []string{"pytest"}}
+	if has(root, "uv.lock") {
+		l.Setup, l.Check = []string{"uv", "sync", "--locked"}, []string{"uv", "run", "pytest"}
+	}
+	return l
+}
+
+// hasPackages reports whether package.json names dependencies.
+func hasPackages(root string) bool {
 	var manifest struct {
 		Dependencies    map[string]any `json:"dependencies"`
 		DevDependencies map[string]any `json:"devDependencies"`
 	}
 	data, err := os.ReadFile(filepath.Join(root, "package.json"))
-	if err != nil || json.Unmarshal(data, &manifest) != nil || len(manifest.Dependencies)+len(manifest.DevDependencies) == 0 {
-		return nil
-	}
-	// A new lock file would count as work of the task.
-	return []string{"npm", "install", "--no-package-lock"}
+	return err == nil && json.Unmarshal(data, &manifest) == nil && len(manifest.Dependencies)+len(manifest.DevDependencies) > 0
 }
 
-// DetectCheck returns the check command for the repository at root, or nil
-// when no marker file tells which one it is.
-func DetectCheck(root string) []string {
-	return detect(root, checkDetectors)
-}
-
-func detect(root string, detectors []detector) []string {
-	for _, d := range detectors {
-		if _, err := os.Stat(filepath.Join(root, d.marker)); err == nil {
-			return d.argv
-		}
-	}
-	return nil
+func has(root, file string) bool {
+	_, err := os.Stat(filepath.Join(root, file))
+	return err == nil
 }
 
 // Root returns the top-level directory of the Git repository containing dir.

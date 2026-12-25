@@ -2041,21 +2041,51 @@
     return usableProviders(choices).filter((id) => id !== "antigravity");
   }
 
-  // proposeTeam puts the reviewer on a second provider when there is one, the
-  // coordinator with the reviewer, and keeps the picks the user made that are
-  // still usable.
-  function proposeTeam(choices, picked = {}) {
+  // The roles of the first-run team, with how many members each one can have. The
+  // daemon wants a coordinator in every team, and a change needs an implementer.
+  const STARTER_ROLES = {
+    coordinator: { name: "Coordinator", min: 1, max: 1, description: "Splits big goals into tasks and follows them." },
+    implementer: { name: "Implementer", min: 1, max: 3, description: "Makes the change for each task." },
+    designer: { name: "Designer", max: 1, description: "Designs and improves what people see and use." },
+    reviewer: { name: "Reviewer", max: 2, description: "Reads the change and reports problems." },
+  };
+
+  // recommendedTeam is what the first run starts from. A member is a role and,
+  // once the person chose one, a provider.
+  function recommendedTeam() {
+    return ["coordinator", "implementer", "designer", "reviewer"].map((role) => ({ role }));
+  }
+
+  // starterProviders lists who can do a role, the simulated agent last.
+  function starterProviders(choices, role) {
+    return [...(role === "coordinator" ? coordinatorProviders(choices) : usableProviders(choices)), SIMULATED_PROVIDER];
+  }
+
+  // addableRoles lists the roles that have room for one more member.
+  function addableRoles(members) {
+    return Object.keys(STARTER_ROLES).filter((role) => members.filter((member) => member.role === role).length < STARTER_ROLES[role].max);
+  }
+
+  function canRemoveMember(members, index) {
+    const { role } = members[index];
+    return members.filter((member) => member.role === role).length > (STARTER_ROLES[role].min ?? 0);
+  }
+
+  // proposeTeam gives every member a provider: the one the person chose while it
+  // is still usable, else a proposal. It puts the reviewer on a second provider
+  // when there is one, and the coordinator with the reviewer.
+  function proposeTeam(choices, members = recommendedTeam()) {
     const usable = usableProviders(choices);
-    const allowed = (id) => id === SIMULATED_PROVIDER || usable.includes(id);
-    const implementer = allowed(picked.implementer) ? picked.implementer : usable[0] ?? SIMULATED_PROVIDER;
-    const reviewer = allowed(picked.reviewer)
-      ? picked.reviewer
-      : usable.find((id) => id !== implementer) ?? usable[0] ?? SIMULATED_PROVIDER;
+    const team = members.map(({ role, provider }) => ({ role, provider: starterProviders(choices, role).includes(provider) ? provider : "" }));
+    const fill = (role, propose) => team.filter((member) => member.role === role)
+      .forEach((member, n) => { member.provider ||= propose(n); });
+    const first = (role) => team.find((member) => member.role === role)?.provider;
+    fill("implementer", (n) => usable[n % usable.length] ?? SIMULATED_PROVIDER);
+    fill("designer", () => first("implementer"));
+    fill("reviewer", () => usable.find((id) => id !== first("implementer")) ?? usable[0] ?? SIMULATED_PROVIDER);
     const coordinating = coordinatorProviders(choices);
-    let coordinator = coordinating.includes(reviewer) ? reviewer : coordinating[0] ?? SIMULATED_PROVIDER;
-    if (reviewer === SIMULATED_PROVIDER) coordinator = SIMULATED_PROVIDER;
-    if (picked.coordinator === SIMULATED_PROVIDER || coordinating.includes(picked.coordinator)) coordinator = picked.coordinator;
-    return { implementer, reviewer, coordinator };
+    fill("coordinator", () => [first("reviewer"), coordinating[0]].find((id) => id === SIMULATED_PROVIDER || coordinating.includes(id)) ?? SIMULATED_PROVIDER);
+    return team;
   }
 
   // checkArgv turns the test command field into an argv, or null when it is
@@ -2085,12 +2115,8 @@
     };
   }
 
-  // One place per member of the starter team, so none stays idle. The first run
-  // tells the person this number (onboarding.parallel).
-  const STARTER_PARALLEL = 3;
-
-  // bigGoalWorkflow splits a goal into implement tasks and follows them.
-  function bigGoalWorkflow(project) {
+  // bigGoalWorkflow splits a goal into tasks and follows them.
+  function bigGoalWorkflow(project, hasDesigner) {
     return {
       projects: [project],
       inputs: { goal: { type: "string", required: true, max_bytes: 8000 } },
@@ -2098,7 +2124,10 @@
         id: "coordinate",
         type: "agent",
         role: "Coordinator",
-        prompt: "Reach the goal by launching implement tasks. Split it only when that helps: one focused change is one task. "
+        prompt: (hasDesigner
+          ? "Reach the goal by launching tasks: design for a change of what people see and use, and implement for any other. "
+          : "Reach the goal by launching implement tasks. ")
+          + "Split it only when that helps: one focused change is one task. "
           + "Write each task so it stands alone, because whoever does it sees nothing else. Say only what the goal says or what you read in the code, never guess how something works today. Launch with the task.submit tool: "
           + `goworker agent call task.submit --json '{"workflow":"implement","inputs":{"task":"...","summary":"..."}}'. `
           + "When a task builds on the work of an earlier one, pass its ID as base_task, next to workflow, once that one has succeeded. "
@@ -2135,82 +2164,96 @@
     return left > maxBytes / 10 ? null : left;
   }
 
-  // starterManifest is the first published configuration: one project, a team
-  // of an implementer, a reviewer and a coordinator, the implement workflow and,
-  // unless the coordinator is simulated, the big-goal one. Without a check
-  // command implement has no check step.
-  function starterManifest({ root, name, setup, check, implementer, reviewer, coordinator }) {
+  // changeWorkflow takes one change from the member who makes it to the person.
+  function changeWorkflow(project, maker, reviewed) {
+    const steps = [maker];
+    if (reviewed) {
+      steps.push({
+        id: "review",
+        type: "agent",
+        role: STARTER_ROLES.reviewer.name,
+        prompt: "Review the change made for the task. Do not edit files. `git diff HEAD` leaves out new files, "
+          + "so also find and read the untracked ones. Set verdict to changes only for problems that must be fixed, "
+          + "and list them in findings. Set needs_human to true when a person should decide, and say why in risk_reasons.",
+        output: {
+          fields: [
+            { name: "verdict", type: "string", required: true, max_bytes: 10, enum: ["approve", "changes"] },
+            { name: "findings", type: "string", max_bytes: 4000 },
+            { name: "needs_human", type: "boolean" },
+            { name: "risk_reasons", type: "string", max_bytes: 1000 },
+          ],
+        },
+        rework: { step: maker.id, when: { field: "verdict", equals: "changes" }, max_rounds: 2 },
+      });
+    }
+    steps.push({
+      id: "approval", type: "approval", of: steps.map(({ id }) => id), revise: maker.id, ...(reviewed && { judge: "review" }),
+    });
+    return {
+      projects: [project],
+      inputs: {
+        task: { type: "string", required: true, max_bytes: 8000 },
+        summary: { type: "string", max_bytes: 200 },
+      },
+      steps,
+    };
+  }
+
+  // starterManifest is the first published configuration: one project, the
+  // team, and a workflow for each thing that the team can do. Without a check
+  // command no workflow has a check step.
+  function starterManifest({ root, name, setup, check, members }) {
     if (!isValidManifestId(name)) {
       throw new Error(`invalid project name "${name}"`);
     }
-    const project = { root, max_parallel: STARTER_PARALLEL };
-    if (setup) project.setup = { argv: setup, timeout: "10m" };
-    const implement = {
-      id: "implement",
-      type: "agent",
-      role: "Implementer",
-      prompt: "Do the task with the smallest correct change. Say which files you changed.",
-    };
-    if (check) {
-      project.check = { argv: check, timeout: "10m" };
-      implement.check = true;
-      implement.max_fix_attempts = 2;
+    const of = (role) => members.filter((member) => member.role === role);
+    for (const role of ["coordinator", "implementer"]) {
+      if (of(role).length === 0) throw new Error(`the team has no ${role}`);
     }
-    // The simulated agent edits no files.
-    if (implementer === SIMULATED_PROVIDER) implement.allow_empty = true;
-    if (coordinator === "antigravity") {
+    if (of("coordinator")[0].provider === "antigravity") {
       throw new Error("antigravity cannot coordinate");
     }
-    const manifest = {
-      apiVersion: "goworker/v1",
-      max_slots: STARTER_PARALLEL,
-      projects: { [name]: project },
-      tools: [{ name: "task.submit", kind: "hub", workflows: ["implement"], max_children: 3 }],
-      profiles: {
-        coordinator: { ...starterProfile(coordinator, "read_only"), tools: ["task.submit"] },
-        implementer: starterProfile(implementer, "edit_and_run"),
-        reviewer: starterProfile(reviewer, "read_only"),
-      },
-      team: {
-        coordinator: { profile: "coordinator", role: "Coordinator", description: "Splits big goals into tasks and follows them." },
-        implementer: { profile: "implementer", role: "Implementer", description: "Makes the change for each task." },
-        reviewer: { profile: "reviewer", role: "Reviewer", description: "Reads the change and reports problems." },
-      },
-      workflows: {
-        implement: {
-          projects: [name],
-          inputs: {
-            task: { type: "string", required: true, max_bytes: 8000 },
-            summary: { type: "string", max_bytes: 200 },
-          },
-          steps: [
-            implement,
-            {
-              id: "review",
-              type: "agent",
-              role: "Reviewer",
-              prompt: "Review the change made for the task. Do not edit files. `git diff HEAD` leaves out new files, "
-                + "so also find and read the untracked ones. Set verdict to changes only for problems that must be fixed, "
-                + "and list them in findings. Set needs_human to true when a person should decide, and say why in risk_reasons.",
-              output: {
-                fields: [
-                  { name: "verdict", type: "string", required: true, max_bytes: 10, enum: ["approve", "changes"] },
-                  { name: "findings", type: "string", max_bytes: 4000 },
-                  { name: "needs_human", type: "boolean" },
-                  { name: "risk_reasons", type: "string", max_bytes: 1000 },
-                ],
-              },
-              rework: { step: "implement", when: { field: "verdict", equals: "changes" }, max_rounds: 2 },
-            },
-            { id: "approval", type: "approval", of: ["implement", "review"], revise: "implement", judge: "review" },
-          ],
-        },
-      },
-      approvals: { timeout: "24h" },
+    // One place per member, so none stays idle.
+    const project = { root, max_parallel: members.length };
+    if (setup) project.setup = { argv: setup, timeout: "10m" };
+    if (check) project.check = { argv: check, timeout: "10m" };
+
+    const profiles = {};
+    const team = {};
+    const counts = {};
+    for (const { role, provider } of members) {
+      counts[role] = (counts[role] ?? 0) + 1;
+      const id = counts[role] === 1 ? role : `${role}-${counts[role]}`;
+      profiles[id] = starterProfile(provider, role === "implementer" || role === "designer" ? "edit_and_run" : "read_only");
+      if (role === "coordinator") profiles[id].tools = ["task.submit"];
+      team[id] = { profile: id, role: STARTER_ROLES[role].name, description: STARTER_ROLES[role].description };
+    }
+
+    const maker = (id, role, prompt) => ({
+      id, type: "agent", role: STARTER_ROLES[role].name, prompt,
+      ...(check && { check: true, max_fix_attempts: 2 }),
+      // The simulated agent edits no files.
+      ...(of(role).some(({ provider }) => provider === SIMULATED_PROVIDER) && { allow_empty: true }),
+    });
+    const reviewed = of("reviewer").length > 0;
+    const workflows = {
+      implement: changeWorkflow(name, maker("implement", "implementer",
+        "Do the task with the smallest correct change. Say which files you changed."), reviewed),
     };
+    if (of("designer").length > 0) {
+      workflows.design = changeWorkflow(name, maker("design", "designer",
+        "Do the task as the designer of what people see and use. Look at the screens and styles that the project has and keep to them. "
+        + "Care for clear words, contrast, keyboard use and small windows. Say which files you changed and what to look at."), reviewed);
+    }
+    const tools = [{ name: "task.submit", kind: "hub", workflows: Object.keys(workflows), max_children: 3 }];
     // The simulated agent launches no tasks.
-    if (coordinator !== SIMULATED_PROVIDER) manifest.workflows["big-goal"] = bigGoalWorkflow(name);
-    return manifest;
+    if (of("coordinator")[0].provider !== SIMULATED_PROVIDER) {
+      workflows["big-goal"] = bigGoalWorkflow(name, Object.hasOwn(workflows, "design"));
+    }
+    return {
+      apiVersion: "goworker/v1", max_slots: members.length,
+      projects: { [name]: project }, tools, profiles, team, workflows, approvals: { timeout: "24h" },
+    };
   }
 
   const WEBHOOK_CHANGES = {
@@ -3600,6 +3643,10 @@
     coordinatorProviders,
     isBigGoalWorkflow,
     proposeTeam,
+    recommendedTeam,
+    starterProviders,
+    addableRoles,
+    canRemoveMember,
     checkArgv,
     starterManifest,
     isLongInput,
