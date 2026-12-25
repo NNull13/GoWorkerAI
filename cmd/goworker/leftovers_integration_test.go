@@ -29,6 +29,7 @@ func TestDaemonGoesOnAfterAKill(t *testing.T) {
 	task := d.submit(t, "killed", "is checked when the daemon is killed")
 	pid := waitForPID(t, pidFile)
 	t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+	waitForRecord(t, filepath.Join(d.state, "processes", strconv.Itoa(pid)))
 	kill()
 	if err := syscall.Kill(pid, 0); err != nil {
 		t.Fatalf("the check ended with the daemon, so this test shows nothing: %v", err)
@@ -66,6 +67,20 @@ func serveProcess(t *testing.T, state string) (kill func()) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("daemon did not start")
+		}
+	}
+}
+
+// waitForRecord waits until the daemon has written which process it started. One
+// killed before that leaves its task to a person, which is another case.
+func waitForRecord(t *testing.T, path string) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s was not written", path)
 		}
 	}
 }
