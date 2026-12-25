@@ -32,6 +32,10 @@ func (r riskReport) blocked() bool {
 	return slices.ContainsFunc(r.Facts, func(f workflows.RiskFact) bool { return f.Level == workflows.RiskBlock })
 }
 
+// maxJudgeReasonBytes bounds why a judge asks for a person. It is what the person
+// decides on, so it gets more room than the detail of a fact.
+const maxJudgeReasonBytes = 1000
+
 // assessRisk gathers the facts of the reviewed change and decides the gate
 // at position index. revisions counts the changes already requested there.
 func (r *taskRun) assessRisk(ctx context.Context, index int, diff []byte, snapshot string, revisions int) riskReport {
@@ -42,7 +46,7 @@ func (r *taskRun) assessRisk(ctx context.Context, index int, diff []byte, snapsh
 	report.Facts = risk.Facts(rails, change)
 	in := workflows.RiskInput{Policy: report.Policy, Facts: report.Facts}
 	if judgement := judgementFor(gate, r.evidence); judgement != nil {
-		judgement.RiskReasons = risk.Clip(judgement.RiskReasons, risk.MaxDetailBytes)
+		judgement.RiskReasons = risk.Clip(judgement.RiskReasons, maxJudgeReasonBytes)
 		report.Judge, in.Judge = judgement, judgement
 	}
 	for i := index - 1; i >= 0; i-- {

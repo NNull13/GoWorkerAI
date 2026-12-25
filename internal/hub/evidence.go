@@ -12,6 +12,8 @@ type executionEvidence struct {
 	ordered []workflows.StepEvidence
 	// taken are the paths of the decisions so far. A path never changes.
 	taken workflows.Taken
+	// asked are the changes that a person requested, oldest first.
+	asked []string
 	// round is the coordinator turn rebuilt from its wake and waiting events.
 	round coordinatorRound
 	// cut says that the daemon stopped during the latest step.

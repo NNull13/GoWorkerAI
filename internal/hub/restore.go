@@ -121,6 +121,15 @@ func (p *pastRun) requestChanges(ctx context.Context, event tasks.Event) error {
 	if !ok || event.Step >= len(p.workflow.Steps) || row.State != tasks.ChangesRequested {
 		return fmt.Errorf("revision request %s has no agent step to run again", row.ID)
 	}
+	var by struct {
+		Actor tasks.Actor `json:"actor"`
+	}
+	if err := json.Unmarshal(event.Data, &by); err != nil {
+		return err
+	}
+	if by.Actor.Kind == tasks.ActorOperator {
+		p.evidence.asked = append(p.evidence.asked, row.Feedback)
+	}
 	// The next approval shows the revision's attempts, not the history it replaces.
 	p.approved, p.evidence.ordered = nil, nil
 	p.revision = &pendingRevision{step: p.workflow.Steps[index].ID, feedback: row.Feedback, named: p.workflow.Steps[event.Step].Revise != ""}

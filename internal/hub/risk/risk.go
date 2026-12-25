@@ -223,10 +223,15 @@ func DeniedTouch(cat workflows.Catalog, workflow, project string, inputs json.Ra
 	return "", "", false
 }
 
-// Clip cuts text to limit bytes without leaving half a character.
+// Clip cuts text to limit bytes without leaving half a character, and marks the
+// cut.
 func Clip(text string, limit int) string {
 	if len(text) <= limit {
 		return text
 	}
-	return strings.ToValidUTF8(text[:limit], "")
+	const mark = "…"
+	if limit < len(mark) {
+		return strings.ToValidUTF8(text[:limit], "")
+	}
+	return strings.ToValidUTF8(text[:limit-len(mark)], "") + mark
 }

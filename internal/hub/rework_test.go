@@ -278,3 +278,35 @@ func TestReviewPromptListsNewFiles(t *testing.T) {
 		}
 	}
 }
+
+// The reviewer learns what a person asked for, so it does not ask again. The
+// words of a token's holder reach only the step that they send back.
+func TestReviewerSeesWhatThePersonAskedFor(t *testing.T) {
+	for _, tt := range []struct {
+		actor string
+		want  bool
+	}{{tasks.ActorOperator, true}, {tasks.ActorToken, false}} {
+		t.Run(tt.actor, func(t *testing.T) {
+			c := startContinueHub(t, reworkConfig(2), sequence(
+				implemented(), verdict("approve", ""), implemented(), verdict("changes", "Fix the typo."), implemented(), verdict("approve", ""),
+			))
+			task := c.submit(t, "repo")
+			waitForStatus(t, c.db, task.ID, tasks.AwaitingApproval)
+			gate := soleApproval(t, c.db)
+			ctx := tasks.WithActor(t.Context(), tasks.Actor{Kind: tt.actor, Name: "x"})
+			if _, err := c.RequestChanges(ctx, gate.ID, gate.Hash, "Keep the month."); err != nil {
+				t.Fatal(err)
+			}
+			waitForEvents(t, c.db, task.ID, tasks.EventKind(tasks.AwaitingApproval), 2)
+			const asked = "What the person asked for (JSON list, oldest first):\n[\"Keep the month.\"]"
+			for i, call := range c.agent.steps() {
+				if got, want := strings.Contains(call.Prompt, asked), tt.want && i > 2; got != want {
+					t.Errorf("invocation %d carries the person's words = %t, want %t", i, got, want)
+				}
+				if got := strings.Contains(call.Prompt, "Reviewer feedback (JSON string):\n\"Keep the month.\""); got != (i == 2) {
+					t.Errorf("invocation %d carries the feedback = %t", i, got)
+				}
+			}
+		})
+	}
+}

@@ -212,6 +212,13 @@ func (s *stepRun) prompt(instructions, access string) string {
 		prior = s.hub.withChangedFiles(step, prior)
 	}
 	prompt := workflows.Prompt(instructions, step, s.task.Inputs, prior, s.cfg.Language)
+	asked := s.evidence.asked
+	if last := len(asked) - 1; last >= 0 && asked[last] == s.feedback {
+		asked = asked[:last]
+	}
+	if len(asked) > 0 {
+		prompt = askedPrompt(prompt, asked)
+	}
 	if s.feedback != "" {
 		prompt = revisionPrompt(prompt, s.feedback)
 	}
