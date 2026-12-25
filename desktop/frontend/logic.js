@@ -84,29 +84,25 @@
     });
   }
 
-  // boardColumns sorts tasks into the Work board's five columns. They match the
-  // Cockpit counts: queued and ready wait to start; running, cancelling and paused
-  // by quota are in progress, and so is a coordinator waiting for its subtasks; an
-  // approval waits for you, and so does a coordinator that spent its wakes; done
-  // holds successes and handled tasks; anything else that ended needs a look. ready holds
-  // the IDs of the finished tasks whose work waits for you to deliver it.
-  function boardColumns(tasks, ready = new Set()) {
-    const columns = { queued: [], working: [], waiting: [], done: [], problems: [] };
+  // boardColumns sorts tasks into the board's four columns: the ones that wait to start, the ones in
+  // progress, the ones that need the person, and the finished ones. needs holds the IDs of needsYou. Until
+  // the daemon has said what it needs, the status of each task tells.
+  function boardColumns(tasks, needs = null) {
+    const columns = { queued: [], working: [], needs: [], done: [] };
+    const open = ["running", "cancelling", "paused", "waiting"];
     for (const task of tasks ?? []) {
-      const budgetSpent = task.status === "waiting" && task.reason === "coordinator_budget_spent";
-      const column = ["queued", "ready"].includes(task.status) ? "queued"
-        : ["running", "cancelling", "paused", "waiting"].includes(task.status) && !budgetSpent && !waitsForOperator(task) ? "working"
-        : task.status === "awaiting_approval" || budgetSpent || waitsForOperator(task) || ready.has(task.id) ? "waiting"
-        : task.status === "succeeded" || isClosed(task) ? "done" : "problems";
-      columns[column].push(task);
+      const waits = needs ? needs.has(task.id)
+        : waitsForOperator(task) || (task.status === "waiting" && task.reason === "coordinator_budget_spent")
+          || !(["queued", "ready", "succeeded", "rejected", "cancelled", ...open].includes(task.status) || isClosed(task));
+      columns[["queued", "ready"].includes(task.status) ? "queued"
+        : waits ? "needs" : [...open, "awaiting_approval"].includes(task.status) ? "working" : "done"].push(task);
     }
     const oldest = (a, b) => (a.seq ?? 0) - (b.seq ?? 0);
     const newest = (a, b) => (b.seq ?? 0) - (a.seq ?? 0);
     columns.queued.sort(oldest);
     columns.working.sort(oldest);
-    columns.waiting.sort(oldest);
+    columns.needs.sort(oldest);
     columns.done.sort(newest);
-    columns.problems.sort(newest);
     return columns;
   }
 
@@ -2780,114 +2776,6 @@
     return Number.isFinite(time) && time >= EARLIEST_EVENT_MS ? time : null;
   }
 
-  const segmentOutcomes = { run: "running", wait: "waiting", pause: "paused", repair: "repair" };
-
-  // timelineSegments turns one task's events into bars (step runs) and markers.
-  // There is no step_started event, so a step starts when the previous boundary
-  // (running, step_completed, approval decision, fix attempt) happened. A pause, or a queued,
-  // ready, or waiting state, closes the open segment, so a step is painted as its segments by
-  // state: running, paused, running, then done. The queued, ready, and waiting gaps themselves
-  // are not painted: the legend has no color for them.
-  function timelineSegments(task, events, workflows, nowMs) {
-    const bars = [];
-    const marks = [];
-    const steps = expandSteps(workflows?.[task.workflow]?.steps);
-    let open = null;
-    // A step whose start the feed never showed takes it from the recorded duration; without one
-    // there is no real start, so no bar is drawn rather than one that spans the whole window.
-    const startOf = (end) => {
-      if (open.start !== null) return open.start;
-      const duration = (task.steps ?? []).find((row) => row.step === open.step)?.duration_ms;
-      if (!Number.isFinite(duration) || duration <= 0) return null;
-      // The fallback never reaches back over a bar already drawn for this task.
-      return Math.max(end - duration, bars.length ? bars[bars.length - 1].end : -Infinity);
-    };
-    const push = (end, outcome, ongoing = false) => {
-      const start = open ? startOf(end) : null;
-      if (start !== null && end >= start) bars.push({ taskId: task.id, step: open.step, start, end, outcome, ongoing });
-      open = null;
-    };
-    // A segment that another state interrupts keeps the color of what it was.
-    const interrupt = (end) => {
-      if (open) push(end, segmentOutcomes[open.kind]);
-    };
-    const mark = (kind, time, step) => marks.push({ taskId: task.id, kind, time, step });
-    for (const event of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
-      const time = eventTime(event);
-      if (time === null) continue;
-      const step = Number.isInteger(event.step) ? event.step : (open?.step ?? task.step);
-      switch (event.kind) {
-        case "running": {
-          if (open?.kind === "pause") push(time, "paused");
-          const prev = bars[bars.length - 1];
-          if (prev && prev.step !== step && profileAt(task, prev.step, workflows) !== profileAt(task, step, workflows)) mark("handoff", time, step);
-          if (!open || open.kind !== "run") open = { start: time, step, kind: "run" };
-          break;
-        }
-        case "step_completed": {
-          if (!open || open.kind !== "run") open = { start: null, step, kind: "run" };
-          open.step = step;
-          push(time, "done");
-          const next = steps[step + 1];
-          if (next && profileAt(task, step + 1, workflows) !== profileAt(task, step, workflows)) mark("handoff", time, step);
-          open = { start: time, step: step + 1, kind: "run" };
-          break;
-        }
-        case "awaiting_approval":
-          open = { start: time, step, kind: "wait" };
-          mark("approval", time, step);
-          break;
-        case "approval_approved": case "approval_rejected": case "approval_expired":
-        case "approval_cancelled": case "approval_superseded": case "approval_changes_requested":
-          if (open?.kind === "wait") push(time, "waiting");
-          break;
-        case "queued": case "ready": case "waiting":
-          interrupt(time);
-          break;
-        case "paused":
-          // A repeat of the pause already open keeps its start and adds at most one marker.
-          if (open?.kind !== "pause") {
-            interrupt(time);
-            open = { start: time, step, kind: "pause", marked: false };
-          }
-          if (!open.marked && !operatorPauses.has(event.data?.reason)) {
-            mark("quota", time, step);
-            open.marked = true;
-          }
-          break;
-        case "check_failed":
-          push(time, "failed");
-          break;
-        case "fix_attempt_started":
-          if (open?.kind === "run") push(time, "failed");
-          open = { start: time, step, kind: "repair" };
-          break;
-        case "fix_attempt_completed":
-          // A repair resumed after a pause is open as a running segment.
-          interrupt(time);
-          open = { start: time, step: step + 1, kind: "run" };
-          break;
-        case "failed": case "interrupted":
-          push(time, open?.kind === "pause" ? "paused" : "failed");
-          break;
-        case "cancelled":
-          push(time, open?.kind === "pause" ? "paused" : "cancelled");
-          break;
-        case "succeeded":
-          open = null;
-          break;
-        default:
-      }
-    }
-    if (open) {
-      const live = task.status === "running" || task.status === "cancelling";
-      if (live && (open.kind === "run" || open.kind === "repair")) push(nowMs, "running", true);
-      else if (open.kind === "wait" && task.status === "awaiting_approval") push(nowMs, "waiting", true);
-      else if (open.kind === "pause" && task.status === "paused") push(nowMs, "paused", true);
-    }
-    return { bars, marks };
-  }
-
   // memberAt names who worked a step: the member the usage row recorded, the member the hub
   // assigned for it, or, for the step the task is on now, the roster member running it. An
   // approval or check step inherits the previous agent step's member. When nothing names a
@@ -2912,51 +2800,242 @@
     return profile && sameProfile.length === 1 ? sameProfile[0].name : null;
   }
 
-  // buildTimeline groups the bars of every task into one lane per member over the last windowMs;
-  // work no member can be named for falls back to its profile. order lists member or profile
-  // names that go first (for example the coordinator). A bar that began before the window is
-  // drawn from its left edge and says so with clipped.
-  function buildTimeline({ tasks, eventsByTask, workflows, members, nowMs, windowMs, order = [] }) {
-    const start = nowMs - windowMs;
-    const lanes = new Map();
-    const lane = (member, profile) => {
-      const key = member ?? (profile ? `profile:${profile}` : "");
-      if (!lanes.has(key)) lanes.set(key, { member: member ?? null, profile: profile ?? null, bars: [], marks: [] });
-      return lanes.get(key);
-    };
-    for (const task of tasks ?? []) {
-      const events = eventsByTask?.get ? eventsByTask.get(task.id) : eventsByTask?.[task.id];
-      if (!events?.length) continue;
-      const { bars, marks } = timelineSegments(task, events, workflows, nowMs);
-      const stepsList = expandSteps(workflows?.[task.workflow]?.steps);
-      const owner = (step) => lane(memberAt(task, step, events, workflows, members), profileAt(task, step, workflows, members));
-      for (const bar of bars) {
-        if (bar.end < start) continue;
-        owner(bar.step).bars.push({ ...bar, start: Math.max(bar.start, start), clipped: bar.start < start, stepId: stepsList[bar.step]?.id ?? null, title: taskTitle(task) });
-      }
-      for (const m of marks) {
-        if (m.time < start) continue;
-        owner(m.step).marks.push({ ...m, title: taskTitle(task) });
-      }
-    }
-    const name = (item) => item.member ?? item.profile ?? "";
-    const rank = (item) => {
-      const i = [item.member, item.profile].map((label) => order.indexOf(label)).filter((index) => index >= 0);
-      return i.length ? Math.min(...i) : order.length;
-    };
-    const list = [...lanes.values()].sort((a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)));
-    return { start, end: nowMs, lanes: list };
+  // needsYou is everything that waits for the person, in one list for every place that counts it: what the
+  // daemon asks for, and the work that is ready to deliver. What goes on by itself later is not in it.
+  function needsYou(inbox, tasks) {
+    const known = new Set((tasks ?? []).map((task) => task.id));
+    const own = ({ kind, resume_at }) => kind !== "budget" && !(kind === "paused" && resume_at);
+    const items = [...(inbox?.items ?? []).filter(own), ...(inbox?.ready ?? [])];
+    return { items, ids: new Set(items.map((item) => item.task_id).filter((id) => known.has(id))) };
   }
 
-  // timelineTicks returns evenly spaced time marks (aligned to whole minutes) for the axis.
-  function timelineTicks(start, end, count = 4) {
-    const span = end - start;
-    if (!(span > 0) || count < 1) return [];
-    const ticks = [];
-    for (let i = 0; i <= count; i++) {
-      ticks.push({ time: start + (span * i) / count, fraction: i / count });
+  // waitingByMember gives each task that needs the person to one member: the last one who could change
+  // files, or else the last one who worked on it. The task that has waited longest comes first.
+  function waitingByMember({ ids, tasks, eventsByTask, members }) {
+    const access = new Map((members ?? []).map((member) => [member.name, member.access]));
+    const waiting = new Map();
+    for (const task of tasks ?? []) {
+      if (!ids?.has(task.id)) continue;
+      const events = eventsOf(eventsByTask, task.id);
+      const names = events.filter((event) => event.kind === "member_assigned" && access.has(event.data?.member)).map((event) => event.data.member);
+      const owner = names.findLast((name) => access.get(name) !== "read_only") ?? names.at(-1);
+      if (!owner) continue;
+      if (!waiting.has(owner)) waiting.set(owner, []);
+      waiting.get(owner).push({ id: task.id, since: eventTime(events.findLast((event) => !event.kind.startsWith("agent_"))) ?? 0 });
     }
-    return ticks;
+    for (const list of waiting.values()) list.sort((a, b) => a.since - b.since);
+    return waiting;
+  }
+
+  function eventsOf(eventsByTask, id) {
+    return (eventsByTask?.get ? eventsByTask.get(id) : eventsByTask?.[id]) ?? [];
+  }
+
+  // taskRuns tells the story of a task as turns, in order: who had it, how long, and how the turn ended.
+  // who is a member, or "you" or "rules", which kind tells apart. state is one of
+  // done, back, failed, ok, stopped, live, held, need, and todo for the steps that are still to come.
+  function taskRuns({ task, events, workflows, members, nowMs }) {
+    const workflow = workflows?.[task?.workflow]?.steps;
+    const steps = expandSteps(workflow);
+    const runs = [];
+    let round = 1;
+    let open = null;
+    let since = null;
+    const bank = (time) => {
+      if (open && since !== null && time !== null) open.ms += Math.max(0, time - since);
+      since = null;
+    };
+    const close = (time, state) => {
+      if (!open) return;
+      bank(time);
+      open.end = time ?? open.end;
+      open.state = state;
+      open = null;
+    };
+    const start = (run, time) => {
+      close(time, "done");
+      open = { kind: "member", round, ms: 0, fixes: 0, reason: "", state: "live", start: time, end: null, ...run };
+      since = time;
+      runs.push(open);
+    };
+    const lastOf = (step) => runs.findLast((run) => run.kind === "member" && run.step === step);
+    const back = (run, reason = "") => {
+      if (!run || run.state === "back") return;
+      run.state = "back";
+      run.reason = firstSentence(reason);
+      round += 1;
+    };
+    for (const event of [...(events ?? [])].sort((a, b) => a.seq - b.seq)) {
+      const time = eventTime(event);
+      const data = event.data ?? {};
+      const gate = runs.findLast((run) => run.kind !== "member");
+      switch (event.kind) {
+        case "member_assigned":
+          if (open?.kind === "member" && open.step === event.step) {
+            // The same turn goes on, after a pause or a restart.
+            Object.assign(open, { who: data.member, state: "live" });
+            since = time;
+          } else start({ who: data.member, step: event.step }, time);
+          break;
+        case "paused": case "waiting":
+          bank(time);
+          if (open?.kind === "member") open.state = "held";
+          break;
+        case "ready":
+          // A daemon that stopped lost the turn: the next one begins again.
+          if (data.orphaned && open) open.ms = 0;
+          else bank(time);
+          since = null;
+          break;
+        case "running":
+          if (open?.kind === "member" && since === null) {
+            since = time;
+            open.state = "live";
+          }
+          break;
+        case "fix_attempt_started": {
+          const run = lastOf(event.step);
+          if (!run) break;
+          if (open !== run) close(time, "done");
+          open = run;
+          open.state = "live";
+          open.fixes += 1;
+          since ??= time;
+          break;
+        }
+        case "step_completed": case "fix_attempt_completed":
+          if (open?.kind === "member" && open.step === event.step) close(time, "done");
+          break;
+        case "review_revise":
+          back(lastOf(event.step), data.findings);
+          break;
+        case "awaiting_approval":
+          start({ who: "you", kind: "you", step: event.step, state: "need" }, time);
+          break;
+        case "approval_auto":
+          if (!gate || !["approve", "request_changes"].includes(data.outcome)) break;
+          Object.assign(gate, { who: "rules", kind: "rules" });
+          if (open === gate) close(time, "ok");
+          if (data.outcome === "request_changes") back(gate, (data.facts ?? []).join(". "));
+          break;
+        case "approval_approved":
+          if (open && open === gate) close(time, "ok");
+          break;
+        case "approval_changes_requested":
+          if (open && open === gate) close(time, "ok");
+          back(gate, data.feedback);
+          break;
+        case "approval_rejected": case "approval_expired":
+          if (open && open === gate) close(time, "failed");
+          if (gate) gate.reason = firstSentence(data.reason);
+          break;
+        case "approval_superseded": case "approval_cancelled":
+          if (open && open === gate) {
+            runs.splice(runs.indexOf(gate), 1);
+            open = null;
+            since = null;
+          }
+          break;
+        case "failed": case "interrupted": {
+          const run = open ?? runs.at(-1);
+          close(time, "failed");
+          if (run?.kind === "member") {
+            run.state = "failed";
+            run.reason = firstSentence(data.reason);
+          }
+          break;
+        }
+        case "cancelled":
+          close(time, "stopped");
+          break;
+        default:
+      }
+    }
+    if (FINISHED.includes(task?.status)) {
+      close(null, "done");
+      return runs;
+    }
+    if (open && since !== null && open.state === "live") open.ms += Math.max(0, nowMs - since);
+    // A question or a login waits for the person in the middle of a step.
+    const asks = waitsForOperator(task) || (task?.status === "waiting" && task.reason === "coordinator_budget_spent");
+    if (asks && open?.kind !== "you") {
+      close(null, "held");
+      runs.push({ who: "you", kind: "you", step: task.step, round, ms: 0, fixes: 0, reason: "", state: "need", start: null, end: null });
+    }
+    const taken = knownPaths(Array.isArray(workflow) ? workflow : [], task?.step ?? 0, takenPaths({ events }));
+    const next = (task?.step ?? 0) + (open ? 1 : 0);
+    let at = 0;
+    for (const [i, step] of (Array.isArray(workflow) ? workflow : []).entries()) {
+      const index = at;
+      at += step.type === "agent" && step.check === true ? 2 : 1;
+      if (index < next || !["agent", "approval"].includes(step.type) || stepRoute(workflow, i, taken) !== "runs") continue;
+      const you = step.type === "approval";
+      runs.push({
+        who: you ? "you" : stepMember(steps[index], members), kind: you ? "you" : "member",
+        step: index, round, ms: 0, fixes: 0, reason: "", state: "todo", start: null, end: null,
+      });
+    }
+    return runs;
+  }
+
+  // stepMember names who will take a step: the only member with its role or profile, or else that role.
+  function stepMember(step, members) {
+    const role = String(step.role ?? "").toLowerCase();
+    const fits = (members ?? []).filter((member) => step.profile ? member.profile === step.profile : role && String(member.role ?? "").toLowerCase() === role);
+    return fits.length === 1 ? fits[0].name : step.role || step.profile || step.id;
+  }
+
+  function firstSentence(text, max = 160) {
+    return firstLine(String(text ?? "").replace(/([.!?])\s[\s\S]*$/, "$1"), max);
+  }
+
+  // foldRuns keeps the last rounds of a long story and says how many came before.
+  function foldRuns(runs, keep = 2) {
+    const rounds = [...new Set(runs.map((run) => run.round))];
+    const shown = new Set(rounds.slice(-keep));
+    return { hidden: rounds.length - shown.size, runs: runs.filter((run) => shown.has(run.round)) };
+  }
+
+  // taskOutcome says in one word how a task stands, for the person who looks at a list of them.
+  function taskOutcome(task, { needs, ready } = {}) {
+    if (ready?.has(task.id)) return "to_deliver";
+    if (needs?.has(task.id)) return "needs_you";
+    if (["running", "cancelling", "waiting"].includes(task.status)) return "working";
+    if (["queued", "ready"].includes(task.status)) return "queued";
+    if (task.status === "succeeded") return task.integration?.state === "delivered" ? "delivered" : "done";
+    if (task.status === "interrupted") return "failed";
+    return ["paused", "awaiting_approval", "rejected", "failed", "cancelled"].includes(task.status) ? { awaiting_approval: "needs_you" }[task.status] ?? task.status : "done";
+  }
+
+  const OUTCOME_RANK = { working: 0, needs_you: 1, to_deliver: 2 };
+
+  // whoWorked lists the tasks that somebody worked on in the last windowMs, with their turns, and what
+  // each member did. What works now comes first, then what waits for the person, then the newest.
+  function whoWorked({ tasks, eventsByTask, workflows, members, needs, ready, nowMs, windowMs }) {
+    const from = nowMs - windowMs;
+    const rows = [];
+    const agents = new Map();
+    for (const task of tasks ?? []) {
+      const runs = taskRuns({ task, events: eventsOf(eventsByTask, task.id), workflows, members, nowMs });
+      const past = runs.filter((run) => run.start !== null);
+      const last = past.at(-1);
+      if (!last) continue;
+      const outcome = taskOutcome(task, { needs, ready });
+      const at = last.end ?? last.start;
+      if (at < from && !["working", "needs_you"].includes(outcome)) continue;
+      const worked = new Set();
+      for (const run of past) {
+        if (run.kind !== "member" || (run.end ?? nowMs) < from) continue;
+        const agent = agents.get(run.who) ?? { name: run.who, tasks: 0, ms: 0 };
+        if (!worked.has(run.who)) agent.tasks += 1;
+        worked.add(run.who);
+        agent.ms += run.ms;
+        agents.set(run.who, agent);
+      }
+      rows.push({ task, title: taskTitle(task), runs, outcome, at, ended: FINISHED.includes(task.status) && outcome !== "needs_you" });
+    }
+    rows.sort((a, b) => (OUTCOME_RANK[a.outcome] ?? 3) - (OUTCOME_RANK[b.outcome] ?? 3) || b.at - a.at);
+    return { rows, agents: [...agents.values()].sort((a, b) => b.tasks - a.tasks || a.name.localeCompare(b.name)) };
   }
 
   // usageWindows sums today (UTC day) and the whole report into fresh, cached and output tokens.
@@ -3036,11 +3115,11 @@
   }
 
   // memberStates classifies every roster member from the tasks that use its profile.
-  // Priority: working, paused by quota, waiting for the human, idle.
+  // Priority: working, paused by quota, idle.
   function memberStates({ members, tasks, workflows }) {
     const byProfile = new Map();
     const byMember = new Map();
-    const rank = { working: 3, paused: 2, waiting: 1 };
+    const rank = { working: 2, paused: 1 };
     const note = (profile, state) => {
       if (!profile) return;
       if ((rank[state] ?? 0) > (rank[byProfile.get(profile)] ?? 0)) byProfile.set(profile, state);
@@ -3056,9 +3135,8 @@
       const profile = profileAt(task, task.step, workflows);
       if (task.status === "running" || task.status === "cancelling") note(profile, "working");
       else if (taskStatus(task) === "paused") note(profile, "paused");
-      else if (task.status === "awaiting_approval" || (task.status === "waiting" && task.reason === "coordinator_budget_spent")) note(profile, "waiting");
     }
-    const counts = { working: 0, idle: 0, waiting: 0, paused: 0 };
+    const counts = { working: 0, idle: 0, paused: 0 };
     const known = Array.isArray(members);
     for (const member of members ?? []) counts[byMember.get(member.name) ?? byProfile.get(member.profile) ?? "idle"]++;
     // Without a roster the busy profiles still count; idle is unknown.
@@ -3070,42 +3148,29 @@
 
   // memberActivity says what each roster member is doing now, for the Team cards.
   // The owner of a task's current step is, in order: the member whose running list
-  // holds the task, the member a member_assigned event named for that step (for a
-  // task waiting for review, the latest earlier assignment), or the only member on
-  // the step's profile. A member shows its most urgent task:
-  // working, then waiting for review, then paused by quota, then coordinating (a
-  // waiting coordinator holds no slot; one that spent its wakes waits for review);
-  // with none it is queued when tasks wait for it, else idle.
+  // holds the task, the member a member_assigned event named for that step, or the
+  // only member on the step's profile. A member shows its most urgent task: working,
+  // then paused by quota, then coordinating (a waiting coordinator holds no slot).
+  // With none it is queued when tasks wait for it, else idle. A task that waits for the
+  // person keeps nobody busy: waitingByMember tells whose work it is.
   function memberActivity({ members, tasks, workflows, eventsByTask, nowMs }) {
     const roster = members ?? [];
-    const rank = { working: 4, waiting: 3, paused: 2, coordinating: 1 };
-    const stateOf = { running: "working", cancelling: "working", awaiting_approval: "waiting", paused: "paused", waiting: "coordinating" };
+    const rank = { working: 3, paused: 2, coordinating: 1 };
+    const stateOf = { running: "working", cancelling: "working", paused: "paused", waiting: "coordinating" };
     const byName = new Map(roster.map((member) => [member.name, []]));
     const byProfile = new Map();
     for (const member of roster) {
       if (!byProfile.has(member.profile)) byProfile.set(member.profile, []);
       byProfile.get(member.profile).push(member.name);
     }
-    const eventsOf = (id) => (eventsByTask?.get ? eventsByTask.get(id) : eventsByTask?.[id]) ?? [];
     for (const task of tasks ?? []) {
-      // A task that waits for a login or a repin has no member working on it.
-      const state = task.reason === "coordinator_budget_spent" && task.status === "waiting" ? "waiting" : stateOf[taskStatus(task)];
+      // A task that waits for the person has no member working on it.
+      const state = task.reason === "coordinator_budget_spent" && task.status === "waiting" ? null : stateOf[taskStatus(task)];
       if (!state) continue;
       let owner = roster.find((member) => (member.running ?? []).includes(task.id))?.name ?? null;
       if (!owner) {
-        // An approval step has no member of its own: the review waits on whoever
-        // worked the task last, so a waiting task also takes the latest earlier assignment.
-        let best = null;
-        for (const event of eventsOf(task.id)) {
-          if (event.kind !== "member_assigned" || !byName.has(event.data?.member)) continue;
-          const fits = event.step === task.step || (state === "waiting" && event.step < task.step);
-          if (!fits) continue;
-          const key = [event.step === task.step ? 1 : 0, event.step, event.seq];
-          if (!best || key[0] > best.key[0] || (key[0] === best.key[0] && (key[1] > best.key[1] || (key[1] === best.key[1] && key[2] > best.key[2])))) {
-            best = { key, member: event.data.member };
-          }
-        }
-        owner = best?.member ?? null;
+        const owns = (event) => event.kind === "member_assigned" && event.step === task.step && byName.has(event.data?.member);
+        owner = eventsOf(eventsByTask, task.id).filter(owns).reduce((last, event) => !last || event.seq > last.seq ? event : last, null)?.data.member ?? null;
       }
       if (!owner) {
         const names = byProfile.get(profileAt(task, task.step, workflows)) ?? [];
@@ -3124,8 +3189,8 @@
       }
       const task = top.task;
       const steps = expandSteps(workflows?.[task.workflow]?.steps);
-      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step, takenPaths({ events: eventsOf(task.id) }));
-      const since = top.state === "working" ? taskStepStart(eventsOf(task.id)) : null;
+      const position = stepPosition(workflows?.[task.workflow]?.steps, task.step, takenPaths({ events: eventsOf(eventsByTask, task.id) }));
+      const since = top.state === "working" ? taskStepStart(eventsOf(eventsByTask, task.id)) : null;
       result.set(member.name, {
         state: top.state, taskId: task.id, title: taskTitle(task),
         stepNumber: position.n ?? task.step + 1,
@@ -3138,8 +3203,7 @@
     return result;
   }
 
-  // cockpitKpis is the instrument row. Open failures are failed or interrupted tasks the
-  // operator has not marked handled, matching the "Needs a look" grouping.
+  // cockpitKpis is the instrument row.
   function cockpitKpis({ tasks, approvals, members, workflows, usage, eventsByTask, nowMs }) {
     const list = tasks ?? [];
     const count = (...statuses) => list.filter((task) => statuses.includes(task.status)).length;
@@ -3152,9 +3216,9 @@
     }
     return {
       agents: memberStates({ members, tasks: list, workflows }),
-      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready"), awaiting: count("awaiting_approval"), paused: count("paused"), failures: list.filter((task) => (task.status === "failed" || task.status === "interrupted") && !isClosed(task)).length },
+      tasks: { running: count("running", "cancelling"), queued: count("queued", "ready") },
       tokens: usageWindows(usage, nowMs),
-      approvals: { waiting: pending.length, oldestMs: oldest === null ? null : Math.max(0, nowMs - oldest) },
+      approvals: { oldestMs: oldest === null ? null : Math.max(0, nowMs - oldest) },
     };
   }
 
@@ -3743,9 +3807,6 @@
     profileAt,
     memberAt,
     stepBudgetMs,
-    timelineSegments,
-    buildTimeline,
-    timelineTicks,
     usageWindows,
     cockpitLanes,
     memberStates,
@@ -3795,6 +3856,13 @@
     usedReferences,
     stuckQueue,
     boardColumns,
+    needsYou,
+    inboxAlertKind,
+    waitingByMember,
+    taskRuns,
+    foldRuns,
+    taskOutcome,
+    whoWorked,
     firstInputLine,
     taskFamilies,
     taskFamily,

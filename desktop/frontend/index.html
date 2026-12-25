@@ -15,6 +15,7 @@
     <script defer src="./app/member_picker.js"></script>
     <script defer src="./app/api.js"></script>
     <script defer src="./app/views/hub.js"></script>
+    <script defer src="./app/views/relay.js"></script>
     <script defer src="./app/views/cockpit.js"></script>
     <script defer src="./app/views/recovery.js"></script>
     <script defer src="./app/views/approval.js"></script>
@@ -157,7 +158,7 @@
 
         <nav class="view-tabs" role="tablist" data-i18n-aria-label="tabs.label">
           <button type="button" id="tab-cockpit" class="view-tab" role="tab" aria-selected="true" aria-controls="panel-cockpit" data-i18n="tabs.cockpit">Cockpit</button>
-          <button type="button" id="tab-work" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-work" data-i18n="tabs.work">Tasks</button>
+          <button type="button" id="tab-work" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-work"><span data-i18n="tabs.work">Tasks</span><span id="tab-work-count" class="tab-count numeric" aria-hidden="true" hidden></span><span id="tab-work-words" class="sr-only"></span></button>
           <button type="button" id="tab-team" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-team" data-i18n="tabs.team">Team</button>
           <button type="button" id="tab-workflows" class="view-tab" role="tab" aria-selected="false" aria-controls="panel-workflows" data-i18n="tabs.workflows">Workflows</button>
         </nav>
@@ -191,18 +192,15 @@
           <div id="cockpit-kpis" class="panel cockpit-kpis" role="group" data-i18n-aria-label="cockpit.kpi.label"></div>
           <div class="cockpit-grid">
             <div class="cockpit-column">
-              <section id="cockpit-lanes-card" class="panel cockpit-card" aria-labelledby="cockpit-lanes-heading" hidden>
-                <h3 id="cockpit-lanes-heading" class="cockpit-label" data-i18n="cockpit.lanes.heading">Agents at work</h3>
-                <ul id="cockpit-lanes" class="row-list"></ul>
-              </section>
-              <section id="cockpit-timeline-card" class="panel cockpit-card" aria-labelledby="cockpit-timeline-heading">
+              <section id="cockpit-relays-card" class="panel cockpit-card" aria-labelledby="cockpit-relays-heading">
                 <div class="cockpit-card-head">
-                  <h3 id="cockpit-timeline-heading" class="cockpit-label" data-i18n="cockpit.timeline.heading">Last hours</h3>
-                  <div id="cockpit-window" class="segmented" role="group" data-i18n-aria-label="cockpit.timeline.window"></div>
+                  <h3 id="cockpit-relays-heading" class="cockpit-label" data-i18n="relay.heading">Who worked on what</h3>
+                  <div id="cockpit-window" class="segmented" role="group" data-i18n-aria-label="cockpit.window"></div>
                 </div>
-                <div id="cockpit-timeline"></div>
-                <p id="cockpit-timeline-empty" class="empty" data-i18n="cockpit.timeline.empty" hidden>No task activity in this window.</p>
-                <ul id="cockpit-legend" class="cockpit-legend" data-i18n-aria-label="cockpit.timeline.legend"></ul>
+                <div id="cockpit-agents" class="agent-chips" role="group" data-i18n-aria-label="cockpit.kpi.agents" hidden></div>
+                <p id="cockpit-relays-empty" class="empty" hidden></p>
+                <ol id="cockpit-relays" class="relay-list"></ol>
+                <button type="button" id="cockpit-relays-more" class="text-button" aria-controls="cockpit-relays" hidden></button>
               </section>
               <section class="panel cockpit-card" aria-labelledby="cockpit-log-heading">
                 <h3 id="cockpit-log-heading" class="cockpit-label" data-i18n="cockpit.log.heading">Automatic decisions</h3>

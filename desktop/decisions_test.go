@@ -85,7 +85,7 @@ assert.deepEqual(logic.ruleField("a.b.kind"), {step: "a.b", name: "kind"});
 const waiting = {id: "t_1", workflow: "intake", project: "app", status: "paused", reason: "decision_needed", step: 1};
 assert.equal(logic.taskStatus(waiting), "paused_decision_needed");
 assert.deepEqual(logic.taskStopBanner(waiting), {kind: "paused_decision_needed", tone: "amber"});
-assert.deepEqual(logic.boardColumns([waiting]).waiting, [waiting]);
+assert.deepEqual(logic.boardColumns([waiting]).needs, [waiting]);
 const [alert] = logic.cockpitAlerts({tasks: [waiting], inbox: {items: [{kind: "paused", task_id: "t_1", reason: "decision_needed",
   next_actions: ["goworker choose t_1 big", "goworker choose t_1 zero", "goworker choose t_1 else", "goworker cancel t_1"]}]}});
 assert.equal(alert.kind, "decision_needed");

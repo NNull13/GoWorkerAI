@@ -970,112 +970,14 @@ const events = [
   ev(1, 0, "running", 0), ev(2, 10, "step_completed", 0), ev(3, 12, "step_completed", 1),
   ev(4, 12, "awaiting_approval", 2), ev(5, 20, "approval_approved", 2), ev(6, 20, "running", 3),
 ];
-const seg = logic.timelineSegments(t1, events, workflows, now);
-assert.deepEqual(seg.bars.map((b) => [b.step, b.outcome, (b.end - b.start) / 60000, b.ongoing]), [
-  [0, "done", 10, false], [1, "done", 2, false], [2, "waiting", 8, false], [3, "running", 40, true],
-]);
-assert.deepEqual(seg.marks.map((m) => [m.kind, m.step]), [["approval", 2], ["handoff", 3]]);
-
-// A quota pause splits the interrupted work into a running bar and a paused bar; a failed check then a repair shows both.
-const t2 = {id: "t_2", workflow: "fix", status: "paused", step: 0, inputs: {}};
-const paused = logic.timelineSegments(t2, [ev(1, 0, "running", 0), ev(2, 5, "paused", 0)], workflows, now);
-assert.deepEqual(paused.bars.map((b) => [b.outcome, (b.end - b.start) / 60000, b.ongoing]), [["running", 5, false], ["paused", 55, true]]);
-assert.deepEqual(paused.marks.map((m) => m.kind), ["quota"]);
-// A pause in the middle of a step paints running, paused, running, then done; the wait between ready and running is not painted.
-const tp = {id: "t_p", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
-const pausedFlow = logic.timelineSegments(tp, [
-  ev(1, -300, "running", 0), ev(2, -290, "paused", 0), ev(3, -10, "ready", 0), ev(4, -9, "running", 0), ev(5, -5, "step_completed", 0),
-  ev(6, -5, "running", 1), ev(7, -4, "waiting", 1), ev(8, -3, "ready", 1), ev(9, -3, "running", 1), ev(10, -1, "step_completed", 1),
-], workflows, now);
-assert.deepEqual(pausedFlow.bars.map((b) => [b.step, b.outcome, (b.end - b.start) / 60000]), [
-  [0, "running", 10], [0, "paused", 280], [0, "done", 4], [1, "running", 1], [1, "done", 2],
-]);
-// A repeated pause keeps its start; a pause during an approval wait keeps the waiting bar; a pause with no known start paints nothing.
-const rep = logic.timelineSegments(tp, [ev(1, -300, "paused", 0), {...ev(2, -200, "paused", 0), data: {reason: "login_required"}}, ev(3, -10, "ready", 0)], workflows, now);
-assert.deepEqual(rep.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["paused", 290]]);
-const waitPause = logic.timelineSegments(tp, [ev(1, -60, "awaiting_approval", 2), ev(2, -30, "paused", 2), ev(3, -10, "ready", 2)], workflows, now);
-assert.deepEqual(waitPause.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["waiting", 30], ["paused", 20]]);
-assert.deepEqual(logic.timelineSegments(tp, [{seq: 1, at: "0001-01-01T00:00:00Z", kind: "paused", step: 0}, ev(2, -10, "ready", 0)], workflows, now).bars, []);
-// A pause during a repair keeps the repair bar, and the work resumed after it is kept too.
-const repairPause = logic.timelineSegments(tp, [ev(1, -60, "fix_attempt_started", 0), ev(2, -50, "paused", 0), ev(3, -20, "ready", 0), ev(4, -19, "running", 0), ev(5, -10, "fix_attempt_completed", 0)], workflows, now);
-assert.deepEqual(repairPause.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["repair", 10], ["paused", 30], ["running", 9]]);
-// A quota pause reported after an operator pause already open still gets its marker.
-const lateQuota = logic.timelineSegments(tp, [{...ev(1, -300, "paused", 0), data: {reason: "login_required"}}, {...ev(2, -200, "paused", 0), data: {reason: "provider_limit"}}], workflows, now);
-assert.deepEqual(lateQuota.marks.map((m) => [m.kind, m.time]), [["quota", Date.parse(at(-200))]]);
-// A pause that is still open after a running segment ends at now, ongoing.
-const stillPaused = logic.timelineSegments({...tp, status: "paused"}, [ev(1, -20, "running", 0), ev(2, -10, "paused", 0)], workflows, now);
-assert.deepEqual(stillPaused.bars.map((b) => [b.outcome, (b.end - b.start) / 60000, b.ongoing]), [["running", 10, false], ["paused", 70, true]]);
-// A ready gap with no running event is not painted into the done bar.
-assert.deepEqual(logic.timelineSegments(tp, [ev(1, -10, "ready", 0), ev(2, -5, "step_completed", 0)], workflows, now).bars, []);
-// After running then paused then ready, a step_completed with no running event paints no done bar over the gap.
-const gap = [ev(1, -300, "running", 0), ev(2, -290, "paused", 0), ev(3, -10, "ready", 0), ev(4, -5, "step_completed", 0)];
-assert.deepEqual(logic.timelineSegments(tp, gap, workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 280]]);
-// With a recorded duration the fallback start is clamped to the end of the last bar, so bars never overlap.
-const gapLong = {...tp, steps: [{step: 0, duration_ms: 600 * 60000}]};
-assert.deepEqual(logic.timelineSegments(gapLong, gap, workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 280], ["done", 5]]);
-const gapShort = {...tp, steps: [{step: 0, duration_ms: 3 * 60000}]};
-assert.deepEqual(logic.timelineSegments(gapShort, gap, workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 280], ["done", 3]]);
-// A repeated quota pause keeps one marker.
-assert.deepEqual(logic.timelineSegments(tp, [ev(1, -300, "paused", 0), ev(2, -200, "paused", 0), ev(3, -10, "ready", 0)], workflows, now).marks.map((m) => m.kind), ["quota"]);
-// A task that fails or is cancelled while paused keeps the pause painted as paused.
-for (const kind of ["failed", "cancelled", "interrupted"]) {
-  assert.deepEqual(logic.timelineSegments(tp, [ev(1, -30, "running", 0), ev(2, -20, "paused", 0), ev(3, -5, kind, 0)], workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["running", 10], ["paused", 15]]);
-}
-// A pause that crosses the window edge is split and clipped on its own bar only.
-const edge = logic.buildTimeline({tasks: [tp], workflows, nowMs: now, windowMs: 3600000, eventsByTask: new Map([["t_p", [ev(1, -300, "running", 0), ev(2, -290, "paused", 0), ev(3, 30, "ready", 0), ev(4, 31, "running", 0), ev(5, 55, "step_completed", 0)]]])});
-assert.deepEqual(edge.lanes.flatMap((l) => l.bars).map((b) => [b.outcome, (b.end - b.start) / 60000, Boolean(b.clipped)]), [["paused", 30, true], ["done", 24, false]]);
-const t3 = {id: "t_3", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
-const repaired = logic.timelineSegments(t3, [
-  ev(1, 0, "running", 0), ev(2, 5, "check_failed", 1), ev(3, 5, "fix_attempt_started", 0), ev(4, 9, "fix_attempt_completed", 0), ev(5, 10, "succeeded", 4),
-], workflows, now);
-assert.deepEqual(repaired.bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["failed", 5], ["repair", 4]]);
-// Events that never arrived (older than the feed) produce nothing; failed tasks end red.
-assert.deepEqual(logic.timelineSegments(t3, [], workflows, now), {bars: [], marks: []});
-const dead = logic.timelineSegments({id: "t_4", workflow: "fix", status: "failed", step: 0, inputs: {}}, [ev(1, 0, "running", 0), ev(2, 3, "failed", 0)], workflows, now);
-assert.deepEqual(dead.bars.map((b) => [b.outcome, b.ongoing]), [["failed", false]]);
-
-// buildTimeline: lanes per profile, coordinator order, clipped to the window.
-const map = new Map([["t_1", events], ["t_2", [ev(1, -300, "running", 0), ev(2, -290, "step_completed", 0)]]]);
-const tl = logic.buildTimeline({tasks: [t1, {...t2, status: "succeeded"}], eventsByTask: map, workflows, nowMs: now, windowMs: 2 * 3600000, order: ["reviewer"]});
-assert.deepEqual(tl.lanes.map((l) => l.profile), ["reviewer", "dev"]);
-assert.equal(tl.lanes[1].bars.length, 3); // the old t_2 bar fell outside the 2 h window
-assert.ok(tl.lanes[0].bars[0].start >= tl.start);
-assert.equal(logic.timelineTicks(0, 100, 4).length, 5);
-assert.deepEqual(logic.timelineTicks(5, 5), []);
-
-// Lanes are members: the usage row, then the member_assigned event, then the running member; an approval step inherits.
+// A step belongs to a member: the usage row, then the member_assigned event, then the running member; an approval step inherits.
 const roster = [{name: "dev-a", profile: "dev", running: []}, {name: "dev-b", profile: "dev", running: []}, {name: "rev", profile: "reviewer", running: []}];
 const t9 = {id: "t_9", workflow: "fix", status: "succeeded", step: 4, inputs: {}, steps: [{step: 0, member: "dev-a", profile: "dev", duration_ms: 600000}]};
 const t10 = {id: "t_10", workflow: "fix", status: "succeeded", step: 4, inputs: {}};
-const assigned = (seq, step, member) => ({seq, at: at(-50), kind: "member_assigned", step, data: {member}});
-const flow = (id, from) => [ev(1, from, "running", 0), ev(2, from + 5, "step_completed", 0), ev(3, from + 6, "step_completed", 1), ev(4, from + 6, "awaiting_approval", 2), ev(5, from + 8, "approval_approved", 2), ev(6, from + 8, "running", 3), ev(7, from + 12, "step_completed", 3), ev(8, from + 12, "succeeded", 4)];
-const memberLanes = logic.buildTimeline({
-  tasks: [t9, t10], workflows, members: roster, nowMs: now, windowMs: 3 * 3600000,
-  eventsByTask: new Map([["t_9", flow("t_9", -60)], ["t_10", [assigned(0, 0, "dev-b"), ...flow("t_10", -40)]]]),
-});
-assert.deepEqual(memberLanes.lanes.map((l) => [l.member, l.profile]), [["dev-a", "dev"], ["dev-b", "dev"], ["rev", "reviewer"]]);
-assert.deepEqual(memberLanes.lanes.map((l) => l.bars.map((b) => [b.taskId, b.step])), [[["t_9", 0], ["t_9", 1], ["t_9", 2]], [["t_10", 0], ["t_10", 1], ["t_10", 2]], [["t_9", 3], ["t_10", 3]]]);
 assert.equal(logic.memberAt(t9, 2, [], workflows, roster), "dev-a"); // the approval step inherits the agent step's member
 assert.equal(logic.memberAt(t10, 3, [], workflows, roster), "rev"); // the only member on the profile
 assert.equal(logic.memberAt(t10, 0, [], workflows, roster), null); // two members share dev: nothing names one
 assert.equal(logic.memberAt({...t10, status: "running", step: 0}, 0, [], workflows, [{...roster[1], running: ["t_10"]}]), "dev-b");
-// With no member to name, the lane keeps the profile; with neither it is unassigned.
-const byProfile = logic.buildTimeline({tasks: [t10], workflows, members: [], nowMs: now, windowMs: 3 * 3600000, eventsByTask: new Map([["t_10", flow("t_10", -40)]])});
-assert.deepEqual(byProfile.lanes.map((l) => [l.member, l.profile]), [[null, "dev"], [null, "reviewer"]]);
-assert.deepEqual(logic.buildTimeline({tasks: [t10], workflows: {}, members: [], nowMs: now, windowMs: 3600000, eventsByTask: new Map([["t_10", [ev(1, 50, "running", 0), ev(2, 59, "step_completed", 0)]]])}).lanes.map((l) => [l.member, l.profile]), [[null, null]]);
-
-// A bar starts at its real start. An event with no real time (the daemon's zero time) is ignored, a step whose
-// start was never seen takes it from its recorded duration, and with neither it draws no bar.
-const zero = {seq: 1, at: "0001-01-01T00:00:00Z", kind: "running", step: 0};
-const unknownStart = [zero, ev(2, -5, "step_completed", 0), ev(3, -2, "step_completed", 1), ev(4, -2, "succeeded", 4)];
-assert.deepEqual(logic.timelineSegments(t10, unknownStart, workflows, now).bars.map((b) => [b.step, (b.end - b.start) / 60000]), [[1, 3]]);
-assert.deepEqual(logic.timelineSegments(t9, unknownStart, workflows, now).bars.map((b) => [b.step, (b.end - b.start) / 60000]), [[0, 10], [1, 3]]);
-assert.equal(logic.timelineSegments(t10, [ev(1, -5, "step_completed", 0)], workflows, now).bars.length, 0);
-assert.deepEqual(logic.timelineSegments(t9, [ev(1, -5, "step_completed", 0)], workflows, now).bars.map((b) => [b.outcome, (b.end - b.start) / 60000]), [["done", 10]]);
-// A bar that began before the window is cut at its left edge and says so.
-const wide = logic.buildTimeline({tasks: [t10], workflows, members: [], nowMs: now, windowMs: 3600000, eventsByTask: new Map([["t_10", [ev(1, -30, "running", 0), ev(2, 30, "step_completed", 0)]]])});
-assert.deepEqual(wide.lanes[0].bars.map((b) => [b.start === wide.start, b.clipped, (b.end - b.start) / 60000]), [[true, true, 30]]);
-
 // Usage windows: today is the UTC day, fresh excludes cached, unknown cost stays unknown.
 const report = {totals: [
   {day: "2026-12-21", attempts: 2, unknown_cost_attempts: 0, tokens_in: 1000, tokens_cached: 400, tokens_out: 100, cost_micro_usd: 2500000},
@@ -1101,11 +1003,9 @@ assert.equal(lanes[0].overBudget, true); // 40 min against a 20 min budget
 const members = [{name: "dev-a", profile: "dev", adapter: "codex", role: "implementer"}, {name: "rev", profile: "reviewer", adapter: "claude", role: "reviewer"}, {name: "idle", profile: "other", adapter: "codex"}];
 const approvals = [{id: "a1", task_id: "t_5", state: "pending"}, {id: "a0", task_id: "t_9", state: "approved"}];
 const kpis = logic.cockpitKpis({tasks, approvals, members, workflows, usage: report, eventsByTask, nowMs: now});
-assert.deepEqual(kpis.tasks, {running: 1, queued: 1, awaiting: 1, paused: 0, failures: 1});
-// Both t_1 and t_5 belong to the dev profile; working outranks waiting.
-assert.deepEqual(kpis.agents.counts, {working: 1, idle: 2, waiting: 0, paused: 0});
-assert.deepEqual(logic.memberStates({members, tasks: [t5, {...t7, status: "paused", step: 3}], workflows}).counts, {working: 0, idle: 1, waiting: 1, paused: 1});
-assert.equal(kpis.approvals.waiting, 1);
+assert.deepEqual(kpis.tasks, {running: 1, queued: 1});
+assert.deepEqual(kpis.agents.counts, {working: 1, idle: 2, paused: 0});
+assert.deepEqual(logic.memberStates({members, tasks: [t5, {...t7, status: "paused", step: 3}], workflows}).counts, {working: 0, idle: 2, paused: 1});
 assert.equal(kpis.approvals.oldestMs, 20 * 60000);
 const noRoster = logic.cockpitKpis({tasks, approvals, members: null, workflows, usage: null, eventsByTask, nowMs: now});
 assert.equal(noRoster.agents.rosterKnown, false);
@@ -1124,10 +1024,8 @@ assert.deepEqual(attributed.map((lane) => [lane.taskId, lane.member, lane.profil
 const unattributed = logic.cockpitLanes({tasks: live, eventsByTask: new Map(), workflows: {}, members: [], nowMs: now});
 assert.deepEqual(unattributed.map((lane) => [lane.member, lane.profile]), [[null, null], [null, null], [null, null]]);
 // Only implementer-claude works; frontend shares its profile but is free.
-assert.deepEqual(logic.cockpitKpis({tasks: live, approvals: [], members: teamPayload.members, workflows: {}, usage: null, eventsByTask: new Map(), nowMs: now}).agents.counts, {working: 1, idle: 2, waiting: 0, paused: 0});
-assert.deepEqual(logic.memberStates({members: teamPayload.members, tasks: [], workflows: {}}).counts, {working: 1, idle: 2, waiting: 0, paused: 0});
-const lanesTimeline = logic.buildTimeline({tasks: live, eventsByTask: new Map(live.map((task) => [task.id, [ev(1, 5, "running", 0)]])), workflows: {}, members: teamPayload.members, nowMs: now, windowMs: 3600000});
-assert.deepEqual(lanesTimeline.lanes.map((lane) => [lane.member, lane.profile]), [["implementer-claude", "claude-dev"]]);
+assert.deepEqual(logic.cockpitKpis({tasks: live, approvals: [], members: teamPayload.members, workflows: {}, usage: null, eventsByTask: new Map(), nowMs: now}).agents.counts, {working: 1, idle: 2, paused: 0});
+assert.deepEqual(logic.memberStates({members: teamPayload.members, tasks: [], workflows: {}}).counts, {working: 1, idle: 2, paused: 0});
 
 // Providers and alerts.
 const gaugeReport = {providers: [
@@ -1206,10 +1104,6 @@ assert.equal(alerts[1].reason, "check failed\nsecond line");
 assert.equal(alerts[2].params.title, "Gone task");
 assert.deepEqual(logic.cockpitAlerts({inbox: {items: []}, tasks: [], gauges: [], lanes: []}), []);
 assert.deepEqual(logic.cockpitAlerts({tasks: [], gauges: [], lanes: []}), []);
-// A handled or resubmitted failure is not an open failure.
-const handledTasks = [{...t7, status: "failed", handled: true}, {...t7, id: "t_10", status: "failed", superseded: true}];
-assert.equal(logic.cockpitKpis({tasks: handledTasks, approvals: [], members, workflows, eventsByTask, nowMs: now}).tasks.failures, 0);
-assert.equal(logic.cockpitKpis({tasks: [{...t7, status: "failed", handled: false}], approvals: [], members, workflows, eventsByTask, nowMs: now}).tasks.failures, 1);
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {
@@ -1237,7 +1131,7 @@ func TestLoadOlderButtonIsWiredAndBilingual(t *testing.T) {
 
 func TestCockpitIsWiredAndBilingual(t *testing.T) {
 	html := readFrontend(t, "index.html")
-	for _, id := range []string{"cockpit", "cockpit-alert-list", "cockpit-kpis", "cockpit-providers", "cockpit-lanes", "cockpit-window", "cockpit-timeline", "cockpit-legend"} {
+	for _, id := range []string{"cockpit", "cockpit-alert-list", "cockpit-kpis", "cockpit-providers", "cockpit-window", "cockpit-agents", "cockpit-relays"} {
 		if !strings.Contains(html, `id="`+id+`"`) {
 			t.Errorf("index.html has no #%s", id)
 		}
@@ -1252,9 +1146,10 @@ func TestCockpitIsWiredAndBilingual(t *testing.T) {
 		"cockpit.kpi.agents_working", "cockpit.kpi.tasks_running", "cockpit.kpi.tokens_label",
 		"cockpit.providers.signed_in", "cockpit.providers.signed_out", "cockpit.providers.unknown", "cockpit.providers.exhausted", "cockpit.providers.missing",
 		"cockpit.alert.quota", "cockpit.alert.coordinator", "cockpit.alert.copy_title", "cockpit.alert.copied", "team.card.tokens_value",
-		"cockpit.outcome.running", "cockpit.outcome.done", "cockpit.outcome.repair", "cockpit.outcome.paused",
-		"cockpit.outcome.waiting", "cockpit.outcome.failed", "cockpit.outcome.cancelled",
-		"cockpit.mark.handoff", "cockpit.mark.approval", "cockpit.mark.quota",
+		"outcome.working", "outcome.needs_you", "outcome.to_deliver", "outcome.delivered", "outcome.done", "outcome.queued",
+		"outcome.paused", "outcome.rejected", "outcome.failed", "outcome.cancelled",
+		"relay.state.done", "relay.state.back", "relay.state.failed", "relay.state.ok", "relay.state.rejected", "relay.state.stopped",
+		"relay.state.live", "relay.state.held", "relay.state.need", "relay.state.todo",
 		"cockpit.alert.review", "cockpit.kpi.tokens_open",
 	} {
 		for _, lang := range []string{"en", "es"} {
@@ -1930,9 +1825,8 @@ const activity = logic.memberActivity({members, tasks, workflows, eventsByTask: 
 // The running list names the owner, with the step and how long it has run.
 assert.deepEqual(activity.get("ada"), {state: "working", taskId: "t_1", title: "Login", stepNumber: 2, stepTotal: 3,
   elapsedMs: 12 * 60000, resumeAt: null, queued: 1, others: 0});
-// member_assigned for the current step names the owner of a task waiting for review.
-assert.equal(activity.get("bob").state, "waiting");
-assert.equal(activity.get("bob").taskId, "t_2");
+// A task that waits for the person keeps nobody busy.
+assert.equal(activity.get("bob").state, "idle");
 // A single member on the profile owns a paused step, with the reported resume time.
 assert.equal(activity.get("ops").state, "paused");
 assert.equal(activity.get("ops").resumeAt, "2026-12-21T14:30:00Z");
@@ -1955,24 +1849,12 @@ assert.equal(shared.get("a").state, "idle");
 assert.equal(shared.get("b").state, "idle");
 assert.equal(logic.memberActivity({nowMs: now}).size, 0);
 // A waiting coordinator holds no slot: it shows only when nothing else does, and
-// one that spent its wakes waits for review.
+// one that spent its wakes waits for the person.
 const coordinating = (...list) => logic.memberActivity({members: [{name: "ops", profile: "ops"}], workflows, nowMs: now, tasks: list}).get("ops");
 assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0}).state, "coordinating");
 assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0},
   {id: "t_11", seq: 11, workflow: "solo", status: "paused", step: 0}).taskId, "t_11");
-assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0, reason: "coordinator_budget_spent"}).state, "waiting");
-// A review step has no member: the task waits on the member who worked it last,
-// even when two members share the profile.
-const review = logic.memberActivity({nowMs: now, workflows,
-  members: [{name: "kim", profile: "dev"}, {name: "ray", profile: "dev"}],
-  tasks: [{id: "t_8", seq: 8, workflow: "build", status: "awaiting_approval", step: 2}],
-  eventsByTask: new Map([["t_8", [
-    {seq: 1, kind: "member_assigned", step: 1, data: {member: "ray"}},
-    {seq: 2, kind: "member_assigned", step: 1, data: {member: "kim"}},
-    {seq: 3, kind: "member_assigned", step: 0, data: {member: "ray"}},
-  ]]])});
-assert.equal(review.get("kim").state, "waiting");
-assert.equal(review.get("ray").state, "idle");
+assert.equal(coordinating({id: "t_10", seq: 10, workflow: "solo", status: "waiting", step: 0, reason: "coordinator_budget_spent"}).state, "idle");
 // A running step never takes an earlier assignment.
 const earlier = logic.memberActivity({nowMs: now, workflows, members: [{name: "kim", profile: "dev"}, {name: "ray", profile: "dev"}],
   tasks: [{id: "t_9", workflow: "build", status: "running", step: 1}],
@@ -2037,22 +1919,26 @@ const ids = (list) => list.map((task) => task.id);
 const columns = logic.boardColumns(tasks);
 assert.deepEqual(ids(columns.queued), ["q1", "q2"], "queued oldest first");
 assert.deepEqual(ids(columns.working), ["r", "c", "p"]);
-assert.deepEqual(ids(columns.waiting), ["a"]);
-assert.deepEqual(ids(columns.done), ["s2", "h", "s1"], "done newest first");
-assert.deepEqual(ids(columns.problems), ["x", "i", "f"]);
+assert.deepEqual(ids(columns.needs), ["a", "f", "i"], "before the daemon says what it needs, the status tells");
+assert.deepEqual(ids(columns.done), ["x", "s2", "h", "s1"], "done newest first");
 assert.equal(Object.values(columns).flat().length, tasks.length, "every task lands in one column");
 const coordinators = logic.boardColumns([{id: "w1", seq: 1, status: "waiting"}, {id: "w2", seq: 2, status: "waiting", reason: "coordinator_budget_spent"}]);
 assert.deepEqual(ids(coordinators.working), ["w1"], "a waiting coordinator is in progress");
-assert.deepEqual(ids(coordinators.waiting), ["w2"], "a coordinator out of wakes waits for you");
+assert.deepEqual(ids(coordinators.needs), ["w2"], "a coordinator out of wakes waits for you");
 const pauses = [{id: "p1", seq: 1, status: "paused", reason: "provider_limit"}, {id: "p2", seq: 2, status: "paused", reason: "config_changed"}, {id: "p3", seq: 3, status: "paused", reason: "login_required"}];
 assert.deepEqual(ids(logic.boardColumns(pauses).working), ["p1"], "a limit pause resumes on its own");
-assert.deepEqual(ids(logic.boardColumns(pauses).waiting), ["p2", "p3"], "a repin or login pause waits for you");
+assert.deepEqual(ids(logic.boardColumns(pauses).needs), ["p2", "p3"], "a repin or login pause waits for you");
 const closed = ["failed", "interrupted", "cancelled"].map((status, seq) => ({id: status, seq, status, handled: true}));
 assert.deepEqual(ids(logic.boardColumns([...closed, {id: "again", seq: 9, status: "failed", superseded: true}]).done), ["again", "cancelled", "interrupted", "failed"]);
-assert.deepEqual(ids(logic.boardColumns([{id: "u", status: "unknown"}, {id: "r", status: "rejected"}]).problems), ["u", "r"], "a status it does not know is never hidden");
-const finished = logic.boardColumns(tasks, logic.readyIds({ready: [{task_id: "s1"}]}));
-assert.deepEqual([ids(finished.waiting), ids(finished.done)], [["a", "s1"], ["s2", "h"]], "finished work waits for its delivery");
-assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], waiting: [], done: [], problems: []});
+assert.deepEqual(ids(logic.boardColumns([{id: "u", status: "unknown"}, {id: "r", status: "rejected"}]).needs), ["u"], "a status it does not know is never hidden");
+const needs = logic.needsYou({items: [{kind: "delivery", task_id: "s2"}, {kind: "budget", task_id: "p"}, {kind: "paused", task_id: "c", resume_at: "2026-12-26T00:00:00Z"},
+  {kind: "trigger", task_id: ""}, {kind: "failure", task_id: "not_loaded"}], ready: [{kind: "ready", task_id: "s1"}]}, tasks);
+assert.deepEqual([...needs.ids], ["s2", "s1"], "what goes on by itself does not need you");
+assert.deepEqual(needs.items.map((item) => item.kind), ["delivery", "trigger", "failure", "ready"]);
+const finished = logic.boardColumns(tasks, needs.ids);
+assert.deepEqual([ids(finished.needs), ids(finished.done)], [["s1", "s2"], ["x", "i", "f", "h"]], "a delivery that failed waits for you; a failure that you closed does not");
+assert.equal(logic.needsYou(null, tasks).ids.size, 0);
+assert.deepEqual(logic.boardColumns(undefined), {queued: [], working: [], needs: [], done: []});
 `
 	logicPath, err := filepath.Abs(filepath.Join("frontend", "logic.js"))
 	if err != nil {
@@ -2329,7 +2215,7 @@ func TestCockpitPolishIsWired(t *testing.T) {
 		{"app/views/hub.js", []string{"void loadRoster();", "$(\"cockpit-hub\").hidden = !paused"}},
 		{"app/api.js", []string{"function loadRoster()", "currentMembers = data?.members", "void loadRoster();"}},
 		// Agent lanes and Team cards share one compact token format.
-		{"app/views/cockpit.js", []string{"function formatUsageTokens(", "tokens: formatUsageTokens(usage)", "lane.member ?? lane.profile", "alertActionButton(alert, action)", "mainAlertAction(alert)"}},
+		{"app/views/cockpit.js", []string{"function formatUsageTokens(", "alertActionButton(alert, action)", "mainAlertAction(alert)"}},
 		{"app/views/team.js", []string{"formatUsageTokens(member?.usage_7d)"}},
 	}
 	for _, tt := range tests {
@@ -2448,7 +2334,7 @@ const paused = {status: "paused", reason: "budget", resume_at: "2026-12-23T00:00
 assert.equal(logic.taskStatus(paused), "paused_budget");
 assert.equal(logic.taskStopBanner(paused, 0).kind, "paused_budget");
 assert.equal(logic.taskStopBanner(paused, 0).resumeAt, "2026-12-23T00:00:00Z");
-assert.equal(logic.boardColumns([paused]).waiting.length, 0);
+assert.equal(logic.boardColumns([paused]).needs.length, 0);
 
 const now = Date.parse("2026-12-22T12:00:00Z");
 const task = (id, extra) => ({id, inputs: {summary: "Work " + id}, ...extra});

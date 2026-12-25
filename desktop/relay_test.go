@@ -1,0 +1,68 @@
+package main
+
+import "testing"
+
+// The relay tells who had a task, in order, and how each turn ended. The stories are the ones of real tasks.
+func TestTaskRuns(t *testing.T) {
+	t.Parallel()
+	runNode(t, `
+const assert = require("node:assert/strict");
+const logic = require(process.argv[1]);
+const base = Date.parse("2026-12-25T01:00:00Z");
+const members = [{name: "ada", role: "Implementer", access: "edit_and_run"}, {name: "rex", role: "Reviewer", access: "read_only"}];
+const workflows = {w: {steps: [
+  {id: "implement", type: "agent", role: "Implementer", check: true}, {id: "review", type: "agent", role: "Reviewer"}, {id: "approve", type: "approval"},
+]}};
+// story numbers the events and puts them one second apart.
+const story = (...events) => events.map(([kind, step, data = {}], i) => ({seq: i + 1, kind, step, data, at: new Date(base + i * 1000).toISOString()}));
+const run = (status, step, events, extra = {}) => logic.taskRuns({task: {id: "t", workflow: "w", status, step, ...extra}, events, workflows, members, nowMs: base + 60000});
+const short = (runs) => runs.map((r) => r.who + ":" + r.state + ":" + r.round + ":" + r.ms / 1000 + (r.fixes ? "+" + r.fixes : "")).join(" ");
+const ada = ["member_assigned", 0, {member: "ada"}], rex = ["member_assigned", 2, {member: "rex"}];
+const made = ["step_completed", 0], reviewed = ["step_completed", 2], asked = ["awaiting_approval", 3];
+
+const auto = (outcome, facts = []) => ["approval_auto", 0, {outcome, facts}];
+const byRules = {actor: {kind: "auto"}};
+assert.equal(short(run("succeeded", 4, story(ada, made, rex, reviewed, asked, auto("approve"), ["approval_approved", 3, byRules], ["succeeded", 4]))),
+  "ada:done:1:1 rex:done:1:1 rules:ok:1:1", "the rules approve");
+const back = run("awaiting_approval", 3, story(ada, made, rex, reviewed, ["review_revise", 2, {findings: "No npm install. Add it."}], ada, made, rex, reviewed, asked));
+assert.equal(short(back), "ada:done:1:1 rex:back:1:1 ada:done:2:1 rex:done:2:1 you:need:2:0");
+assert.equal(back[1].reason, "No npm install.");
+assert.equal(short(run("queued", 0, story(ada, made, rex, reviewed, asked, auto("request_changes", ["AWS key"]), ["approval_changes_requested", 3, byRules]))),
+  "ada:done:1:1 rex:done:1:1 rules:back:1:1 Implementer:todo:2:0 Reviewer:todo:2:0 you:todo:2:0".replace("Implementer", "ada").replace("Reviewer", "rex"), "the rules send it back once");
+assert.equal(short(run("rejected", 3, story(ada, made, rex, reviewed, asked, ["approval_rejected", 3, {reason: "Only a trial"}], ["rejected", 3]))),
+  "ada:done:1:1 rex:done:1:1 you:failed:1:1");
+
+// A check that fails gives the work back to the same member, in the same turn.
+const fix = (n) => [["check_failed", 1], ["fix_attempt_started", 0, {attempt: n}], ["fix_attempt_completed", 0]];
+const broken = run("failed", 1, story(ada, made, ...fix(1), ...fix(2), ["check_failed", 1], ["failed", 1, {reason: "check_failed: exit status 1"}]));
+assert.equal(short(broken), "ada:failed:1:3+2");
+assert.equal(broken[0].reason, "check_failed: exit status 1");
+
+// A restart of the daemon loses the turn; a pause keeps what was done before it.
+assert.equal(short(run("running", 0, story(ada, ["ready", 0, {orphaned: true}], ["running", 0], ada))), "ada:live:1:57 rex:todo:1:0 you:todo:1:0");
+assert.equal(short(run("running", 0, story(ada, ["paused", 0, {reason: "provider_limit"}], ["ready", 0], ["running", 0], ada))), "ada:live:1:57 rex:todo:1:0 you:todo:1:0");
+assert.equal(short(run("paused", 0, story(ada, ["paused", 0, {reason: "provider_limit"}]), {reason: "provider_limit"})), "ada:held:1:1 rex:todo:1:0 you:todo:1:0");
+assert.equal(short(run("paused", 0, story(ada, ["paused", 0, {reason: "login_required"}]), {reason: "login_required"})).split(" ")[1], "you:need:1:0");
+assert.equal(short(run("cancelled", 0, story(ada, ["cancelled", 0]))), "ada:stopped:1:1");
+assert.equal(short(run("queued", 0, [])), "ada:todo:1:0 rex:todo:1:0 you:todo:1:0");
+assert.deepEqual(logic.taskRuns({task: {id: "t", workflow: "gone", status: "queued", step: 0}, workflows, nowMs: base}), []);
+
+const folded = logic.foldRuns([1, 1, 2, 3, 3].map((round) => ({round})));
+assert.deepEqual([folded.hidden, folded.runs.length], [1, 3]);
+
+// The list of the Cockpit: what works, what waits for the person, and then the newest.
+const done = story(ada, made, rex, reviewed, asked, auto("approve"), ["approval_approved", 3, byRules], ["succeeded", 4]);
+const tasks = [{id: "old", status: "succeeded", integration: {state: "delivered"}}, {id: "ship", status: "succeeded"}, {id: "gate", status: "awaiting_approval", step: 3}, {id: "live", status: "running", step: 0}, {id: "new", status: "queued", step: 0}]
+  .map((task) => ({step: 4, workflow: "w", inputs: {}, ...task}));
+const eventsByTask = new Map([["old", done], ["ship", done], ["gate", story(ada, made, rex, reviewed, asked)], ["live", story(ada)]]);
+const list = (hours) => logic.whoWorked({tasks, eventsByTask, workflows, members, needs: new Set(["gate", "ship"]), ready: new Set(["ship"]), nowMs: base + 2 * 3600000, windowMs: hours * 3600000});
+assert.deepEqual(list(6).rows.map((row) => [row.task.id, row.outcome]), [["live", "working"], ["gate", "needs_you"], ["ship", "to_deliver"], ["old", "delivered"]]);
+assert.deepEqual(list(6).agents.map(({name, tasks}) => [name, tasks]), [["ada", 4], ["rex", 3]]);
+assert.deepEqual(list(1).rows.map((row) => row.task.id), ["live", "gate"], "what is open stays however old it is");
+
+// A task that waits belongs to the member who made the change, not to the one who read it last.
+const waiting = logic.waitingByMember({ids: new Set(["gate", "ship"]), tasks, eventsByTask, members});
+assert.deepEqual([...waiting].map(([name, list]) => [name, list.map(({id}) => id)]), [["ada", ["gate", "ship"]]]);
+assert.equal(logic.waitingByMember({ids: undefined, tasks, eventsByTask, members}).size, 0);
+`, "logic.js")
+}

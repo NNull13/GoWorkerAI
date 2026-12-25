@@ -3,9 +3,7 @@
 // The pilot cockpit at the top of Home. It only reads data the desktop already has:
 // the snapshot, the task events from the feed, /usage, /providers and /team.
 
-const cockpitWindows = [1, 3, 6, 12, 24];
-const cockpitOutcomes = ["running", "done", "repair", "paused", "waiting", "failed", "cancelled"];
-const cockpitMarks = ["handoff", "approval", "quota"];
+const cockpitWindows = [1, 6, 24];
 const cockpitRefreshMs = 30000;
 const cockpitTickMs = 10000;
 
@@ -16,16 +14,38 @@ async function loadCockpitSources(force = false) {
   const [providers, inbox] = await Promise.allSettled([request("./providers"), request("./inbox")]);
   // Keep the last good value when an endpoint is unavailable; the cockpit never shows invented data.
   if (providers.status === "fulfilled") currentProviders = providers.value;
-  if (inbox.status === "fulfilled") currentInbox = inbox.value;
+  if (inbox.status === "fulfilled") {
+    currentInbox = inbox.value;
+    renderNeeds();
+  } else cockpitSoon();
+}
+
+// needs is what waits for the person now. Before the daemon has said it, that is null.
+function needs() {
+  return currentInbox ? GoWorkerLogic.needsYou(currentInbox, currentSnapshot?.tasks) : null;
+}
+
+// waitingMembers gives each task that waits for the person to the member who worked on it.
+function waitingMembers() {
+  return GoWorkerLogic.waitingByMember({ ids: needs()?.ids, tasks: currentSnapshot?.tasks, eventsByTask: taskEvents, members: currentMembers });
+}
+
+// renderNeeds shows the same number in every place that says how much waits for the person.
+function renderNeeds() {
+  const count = needs()?.ids.size ?? 0;
+  $("tab-work-count").hidden = count === 0;
+  $("tab-work-count").textContent = formatNumber(count);
+  $("tab-work-words").textContent = count ? tn("needs.words", { count, n: formatNumber(count) }) : "";
   cockpitSoon();
+  renderBoard();
+  refreshTeamActivity();
 }
 
 // loadInbox refreshes what needs the operator after the daemon's state changed.
 async function loadInbox() {
   try {
     currentInbox = await request("./inbox");
-    cockpitSoon();
-    renderBoard();
+    renderNeeds();
   } catch {
     // Keep the last inbox; the connection banner already reports an unreachable daemon.
   }
@@ -53,18 +73,25 @@ function spanText(ms) {
 
 // metric is one figure of the summary: what it counts, the number, and one line that explains it.
 // Every figure leads to the screen with its detail.
-function metric({ label: labelKey, value, unit, tone, notes, open, openLabel }) {
+function metric({ label: labelKey, value, unit, tone, waits, notes, open, openLabel }) {
   const node = element("button", "metric");
   node.type = "button";
   node.title = t(openLabel);
   node.onclick = open;
   const figure = element("span", `metric-figure${tone ? ` tone-${tone}` : ""}`);
   figure.append(element("strong", "numeric", value), ` ${t(unit)}`);
-  node.append(element("span", "metric-label", t(labelKey)), figure, element("span", "cockpit-note", notes.filter(Boolean).join(" · ")));
+  const figures = element("span", "metric-figures");
+  figures.append(figure);
+  if (waits?.count) {
+    const second = element("span", "metric-figure metric-waits tone-amber");
+    second.append(element("strong", "numeric", formatNumber(waits.count)), ` ${tn(waits.unit, { count: waits.count })}`);
+    figures.append(second);
+  }
+  node.append(element("span", "metric-label", t(labelKey)), figures, element("span", "cockpit-note", notes.filter(Boolean).join(" · ")));
   return node;
 }
 
-function renderKpis({ agents, tasks, tokens }) {
+function renderKpis({ agents, tasks, tokens }, waiting) {
   const some = (key, count) => (count ? tn(key, { count }) : "");
   const total = ({ fresh, cached, out }) => compactNumber(fresh + cached + out);
   patchChildren($("cockpit-kpis"), [
@@ -72,14 +99,15 @@ function renderKpis({ agents, tasks, tokens }) {
       label: "cockpit.kpi.agents", value: formatNumber(agents.counts.working), unit: "cockpit.kpi.agents_working", tone: agents.counts.working ? "blue" : "",
       notes: [
         agents.rosterKnown ? tn("cockpit.kpi.agents_idle", { count: agents.counts.idle }) : t("cockpit.kpi.agents_no_roster"),
-        some("cockpit.kpi.agents_waiting", agents.counts.waiting),
         some("cockpit.kpi.agents_paused", agents.counts.paused),
       ],
+      waits: { count: waiting.members, unit: "needs.agents" },
       open: () => setTab("team"), openLabel: "cockpit.kpi.agents_open",
     },
     {
       label: "cockpit.kpi.tasks", value: formatNumber(tasks.running), unit: "cockpit.kpi.tasks_running", tone: tasks.running ? "blue" : "",
-      notes: [tn("cockpit.kpi.tasks_queued", { count: tasks.queued }), some("cockpit.kpi.tasks_failures", tasks.failures)],
+      notes: [tn("cockpit.kpi.tasks_queued", { count: tasks.queued })],
+      waits: { count: waiting.tasks, unit: "needs.tasks" },
       open: () => setTab("work"), openLabel: "cockpit.kpi.tasks_open",
     },
     {
@@ -168,6 +196,7 @@ function mainAlertAction(alert) {
   if (kinds.includes("decide")) return { label: "cockpit.alert.review", run: () => openTask(alert.taskId) };
   if (kinds.includes("path")) return { label: "paths.choose", run: () => openQuestion(alert.taskId) };
   if (alert.kind === "ready") return { label: "cockpit.alert.see_work", run: () => openTask(alert.taskId) };
+  if (alert.kind === "delivery") return { label: "cockpit.alert.open", run: () => openTask(alert.taskId) };
   if (alert.kind === "failed") return { label: "cockpit.alert.see_failure", run: () => openTask(alert.taskId) };
   return null;
 }
@@ -271,40 +300,10 @@ function laneTrack({ stepNumber, stepTotal, finishing, still = false }) {
   return track;
 }
 
-function renderLanes(lanes) {
-  const rows = [];
-  $("cockpit-lanes-card").hidden = lanes.length === 0;
-  for (const lane of lanes) {
-    const item = element("li");
-    item.dataset.key = lane.taskId;
-    const button = element("button", "row-button");
-    button.type = "button";
-    button.setAttribute("aria-label", t("cockpit.alert.open_aria", { id: lane.taskId }));
-    button.onclick = () => openTask(lane.taskId);
-    const step = lane.finishing ? t("cockpit.lanes.finishing") : lane.stepTotal
-      ? t("cockpit.lanes.step", { n: lane.stepNumber, total: lane.stepTotal, step: lane.stepId ?? "—" })
-      : lane.stepNumber === null ? lane.stepId ?? "—" : t("cockpit.lanes.step_short", { n: lane.stepNumber });
-    const parts = [step];
-    if (lane.elapsedMs !== null && !lane.finishing) parts.push(t("cockpit.lanes.in_step", { time: spanText(lane.elapsedMs) }));
-    const usage = usageByTask[lane.taskId];
-    if (usage) parts.push(t("cockpit.lanes.tokens", { tokens: formatUsageTokens(usage) }));
-    const head = element("span", "row-head tone-blue");
-    const avatar = element("span", "member-avatar lane-avatar", (lane.member ?? lane.profile ?? "?").slice(0, 2).toUpperCase());
-    avatar.setAttribute("aria-hidden", "true");
-    button.append(avatar);
-    head.append(element("strong", "", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
-    if (lane.overBudget) head.append(element("span", "cockpit-over", t("cockpit.lanes.over")));
-    button.append(head, element("span", "cockpit-lane-title", lane.title), element("small", "cockpit-note", parts.join(" · ")), laneTrack(lane));
-    item.append(button);
-    rows.push(item);
-  }
-  patchChildren($("cockpit-lanes"), rows);
-}
-
 function renderWindowPicker() {
   const buttons = [];
   for (const hours of cockpitWindows) {
-    const button = element("button", "cockpit-window-button", t("cockpit.timeline.window_option", { hours }));
+    const button = element("button", "cockpit-window-button", t("cockpit.window_option", { hours }));
     button.type = "button";
     button.setAttribute("aria-pressed", String(hours === cockpitWindowHours));
     button.onclick = () => {
@@ -314,85 +313,6 @@ function renderWindowPicker() {
     buttons.push(button);
   }
   patchChildren($("cockpit-window"), buttons);
-}
-
-// The legend explains only what the timeline shows now.
-function renderLegend(lanes) {
-  const shown = new Set(lanes.flatMap((lane) => [...lane.bars.map((bar) => bar.outcome), ...lane.marks.map((mark) => mark.kind)]));
-  const entry = (swatch, key) => {
-    const item = element("li", "cockpit-legend-item");
-    item.append(element("span", swatch), element("span", "", t(key)));
-    return item;
-  };
-  patchChildren($("cockpit-legend"), [
-    ...cockpitOutcomes.filter((outcome) => shown.has(outcome)).map((outcome) => entry(`tl-swatch outcome-${outcome}`, `cockpit.outcome.${outcome}`)),
-    ...cockpitMarks.filter((kind) => shown.has(kind)).map((kind) => entry(`tl-mark mark-${kind} tl-mark-static`, `cockpit.mark.${kind}`)),
-  ]);
-}
-
-function renderTimeline(timeline) {
-  const body = $("cockpit-timeline");
-  const active = timeline.lanes.filter((lane) => lane.bars.length || lane.marks.length);
-  $("cockpit-timeline-empty").hidden = active.length > 0;
-  renderLegend(active);
-  if (!active.length) {
-    body.replaceChildren();
-    return;
-  }
-  const span = timeline.end - timeline.start;
-  const pct = (ms) => `${(Math.min(Math.max((ms - timeline.start) / span, 0), 1) * 100).toFixed(3)}%`;
-  const axis = element("div", "tl-row tl-axis");
-  const axisTrack = element("div", "tl-track");
-  for (const tick of GoWorkerLogic.timelineTicks(timeline.start, timeline.end, 4)) {
-    const last = tick.fraction === 1;
-    const label = element("span", `tl-tick${last ? " is-now" : ""}`, last ? t("cockpit.timeline.now") : clockTime(tick.time));
-    label.style.left = `${tick.fraction * 100}%`;
-    axisTrack.append(label);
-  }
-  axis.append(element("div", "tl-label"), axisTrack);
-  const rows = [axis];
-  for (const lane of active) {
-    const row = element("div", "tl-row");
-    row.append(element("div", "tl-label", lane.member ?? lane.profile ?? t("cockpit.lanes.unassigned")));
-    const track = element("div", "tl-track");
-    for (const fraction of [0.25, 0.5, 0.75]) {
-      const grid = element("span", "tl-grid");
-      grid.style.left = `${fraction * 100}%`;
-      track.append(grid);
-    }
-    // Concurrent tasks of one profile stack in sub-rows instead of hiding each other.
-    const rowEnds = [];
-    for (const bar of [...lane.bars].sort((a, b) => a.start - b.start)) {
-      let sub = rowEnds.findIndex((end) => end <= bar.start);
-      if (sub < 0) sub = rowEnds.length;
-      rowEnds[sub] = bar.end;
-      const node = element("button", `tl-bar outcome-${bar.outcome}${bar.ongoing ? " is-live" : ""}${bar.clipped ? " is-clipped" : ""}`);
-      node.type = "button";
-      // The Work tab reaches the same tasks from the keyboard, without a stop per bar.
-      node.tabIndex = -1;
-      node.dataset.key = `${bar.taskId}/${bar.step}/${bar.start}`;
-      node.style.top = `${3 + sub * 22}px`;
-      const left = (bar.start - timeline.start) / span;
-      const width = Math.max((bar.end - bar.start) / span, 0.004);
-      node.style.left = `${Math.min(left, 1 - 0.004) * 100}%`;
-      node.style.width = `${Math.min(width, 1 - Math.min(left, 1 - 0.004)) * 100}%`;
-      const text = t("cockpit.timeline.bar", { task: bar.title, step: bar.stepId ?? `#${bar.step + 1}`, outcome: t(`cockpit.outcome.${bar.outcome}`), duration: spanText(bar.end - bar.start) });
-      node.title = text;
-      node.setAttribute("aria-label", `${text}. ${t("cockpit.timeline.open_aria", { id: bar.taskId })}`);
-      node.onclick = () => openTask(bar.taskId);
-      track.append(node);
-    }
-    for (const mark of lane.marks) {
-      const node = element("span", `tl-mark mark-${mark.kind}`);
-      node.style.left = pct(mark.time);
-      node.title = `${t(`cockpit.mark.${mark.kind}`)} · ${mark.title} · ${clockTime(mark.time)}`;
-      track.append(node);
-    }
-    track.style.height = `${Math.max(rowEnds.length, 1) * 22 + 4}px`;
-    row.append(track);
-    rows.push(row);
-  }
-  patchChildren(body, rows);
 }
 
 function renderIntake(intake) {
@@ -484,14 +404,6 @@ function cockpitSoon() {
   }, 100);
 }
 
-// hasHistory says whether the work goes back an hour: a shorter time line is one bar at its end.
-function hasHistory(tasks, now) {
-  return tasks.some(({ id }) => {
-    const first = taskEvents.get(id)?.[0];
-    return first && now - Date.parse(first.at) >= 3600000;
-  });
-}
-
 const firstStepsKey = "goworker.first_steps";
 let firstStepsHidden = storedChoice(firstStepsKey) === "hidden";
 
@@ -555,17 +467,17 @@ function renderCockpit() {
   renderAlerts(GoWorkerLogic.cockpitAlerts({ inbox: currentInbox, tasks, gauges, lanes, autonomy }), kpis.approvals.oldestMs);
   renderIntake(GoWorkerLogic.intake({ tasks, eventsByTask: taskEvents, nowMs: now, windowMs: cockpitWindowHours * 3600000 }));
   renderAutonomyLog(tasks);
-  renderKpis(kpis);
+  const waits = needs();
+  renderKpis(kpis, { tasks: waits?.ids.size ?? 0, members: waitingMembers().size });
   renderProviders(gauges);
-  renderLanes(lanes);
-  // Panels without data stay hidden instead of announcing work that is not there.
-  $("cockpit-timeline-card").hidden = !hasHistory(tasks, now);
+  $("cockpit-relays-card").hidden = tasks.length === 0;
   $("cockpit").classList.toggle("is-new", tasks.length === 0);
   renderFirstSteps(tasks, approvals);
   renderWindowPicker();
-  const order = (currentMembers ?? []).filter((member) => member.role === "coordinator").flatMap((member) => [member.name, member.profile]);
-  const stepped = tasks.map((task) => ({ ...task, steps: taskSteps.get(task.id) ?? task.steps }));
-  renderTimeline(GoWorkerLogic.buildTimeline({ tasks: stepped, eventsByTask: taskEvents, workflows, members: currentMembers, nowMs: now, windowMs: cockpitWindowHours * 3600000, order }));
+  renderWhoWorked(GoWorkerLogic.whoWorked({
+    tasks, eventsByTask: taskEvents, workflows, members: currentMembers, needs: waits?.ids, ready: GoWorkerLogic.readyIds(currentInbox),
+    nowMs: now, windowMs: cockpitWindowHours * 3600000,
+  }), new Set(lanes.filter(({ overBudget }) => overBudget).map(({ taskId }) => taskId)));
 }
 
 // Relative times and countdowns move without new events, so redraw on a slow tick while the Cockpit or Work tab is visible.

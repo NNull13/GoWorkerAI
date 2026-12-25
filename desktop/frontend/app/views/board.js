@@ -54,7 +54,7 @@ $("task-back").onclick = closeTask;
 
 const boardDoneKey = "goworker.boardDone";
 // What is still open comes first; the finished tasks stay folded at the right edge.
-const boardColumnOrder = ["queued", "working", "waiting", "problems", "done"];
+const boardColumnOrder = ["queued", "working", "needs", "done"];
 const boardDonePage = 20;
 let boardDoneLimit = boardDonePage;
 let boardDoneOpen = storedChoice(boardDoneKey) === "open";
@@ -98,37 +98,55 @@ function boardHeading(name, count) {
   return heading;
 }
 
-// The column already says the usual status of its tasks; a card names only another one.
-const boardUsualStatus = { queued: "queued", working: "running", waiting: "awaiting_approval", done: "succeeded" };
+// What to do with a task that waits for the person, by what the daemon asks for.
+const boardVerbs = {
+  approval: "needs.do.review", decision_needed: "paths.choose", delivery: "needs.do.delivery", failed: "cockpit.alert.see_failure",
+  interrupted: "cockpit.alert.see_failure", ready: "needs.do.deliver", login_required: "needs.do.login",
+};
 
-// boardCard is one task of the board: what it is, and only what its column does not say.
-function boardCard(name, task, family, ageMs) {
+// boardFoot is the last line of a card: what to do or who works, and since when.
+function boardFoot(name, task, item, members) {
+  const foot = element("span", "board-card-foot");
+  const events = taskEvents.get(task.id) ?? [];
+  const last = events.findLast((event) => !transcriptKinds.has(event.kind));
+  const ms = last ? Math.max(0, Date.now() - Date.parse(last.at)) : NaN;
+  const age = Number.isFinite(ms) ? element("span", "numeric", spanText(ms)) : null;
+  if (name === "needs") {
+    const kind = item?.kind === "ready" ? "ready" : item ? GoWorkerLogic.inboxAlertKind(item) : "other";
+    const verb = item?.kind === "approval" ? "needs.do.review" : boardVerbs[kind] ?? "cockpit.alert.open";
+    foot.append(element("strong", `tone-${kind === "ready" ? "green" : "amber"}`, t(verb)));
+  } else if (name === "working") {
+    const [lane] = GoWorkerLogic.cockpitLanes({ tasks: [task], eventsByTask: taskEvents, workflows: currentSnapshot.workflows, members, nowMs: Date.now() });
+    foot.append(lane?.member ? element("span", "", t("needs.works", { member: lane.member })) : badge(GoWorkerLogic.taskStatus(task)));
+  } else if (name === "queued") {
+    foot.append(element("span", "", t("status.queued")));
+  } else {
+    foot.append(outcomeNode(GoWorkerLogic.taskOutcome(task)));
+  }
+  if (age) foot.append(age);
+  return foot;
+}
+
+// boardCard is one task of the board: what it is, who had it, and what comes next. All have one height.
+function boardCard(name, task, family, item) {
   const card = element("button", "board-card");
   card.type = "button";
   card.dataset.task = task.id;
-  const top = element("span", "board-card-top");
-  top.append(element("code", "", task.id));
-  const ready = name === "waiting" && task.status === "succeeded";
-  if (task.status !== boardUsualStatus[name]) top.append(badge(ready ? "ready_to_deliver" : GoWorkerLogic.taskStatus(task), GoWorkerLogic.isClosed(task)));
-  const project = ageMs === undefined ? task.project
-    : t("queue.waiting", { project: task.project, age: GoWorkerLogic.formatStepDuration(ageMs, formatNumber, formatDecimal) });
-  card.append(top, element("strong", "board-card-title", taskTitle(task)), element("span", "board-card-note", project));
-  const position = GoWorkerLogic.stepPosition(currentSnapshot?.workflows?.[task.workflow]?.steps, task.step, GoWorkerLogic.takenPaths({ events: taskEvents.get(task.id) }));
-  const waitsToStart = task.status === "queued" && task.step === 0;
-  if (position.total && position.n !== null && name !== "done" && !ready && !waitsToStart) {
-    card.append(element("span", "board-step", t("work.board.step", { n: formatNumber(position.n), total: formatNumber(position.total) })),
-      laneTrack({ stepNumber: position.n, stepTotal: position.total, finishing: position.past, still: task.status !== "running" }));
-  }
+  card.title = `${task.id} · ${taskTitle(task)}`;
+  const notes = [];
+  if (GoWorkerLogic.taskProjects(currentSnapshot.tasks).length > 1) notes.push(task.project);
   if (family.children.length) {
     const progress = GoWorkerLogic.childProgress(family.children);
-    card.append(element("span", "board-step", tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) })));
+    notes.push(tn("queue.subtasks_done", { count: progress.total, done: formatNumber(progress.done) }));
   }
   // Work that an agent, a retry, or a trigger started says so; the operator's own needs no label.
-  if (family.parent) {
-    card.append(element("span", "board-card-note", t(GoWorkerLogic.isRetry(task) ? "queue.retry_of" : "queue.launched_by", { title: taskTitle(family.parent) })));
-  } else if (GoWorkerLogic.taskOrigin(task.source).kind !== "operator") {
-    card.append(taskOriginNode(task));
-  }
+  if (family.parent) notes.push(t(GoWorkerLogic.isRetry(task) ? "queue.retry_of" : "queue.launched_by", { title: taskTitle(family.parent) }));
+  card.append(element("strong", "board-card-title", taskTitle(task)));
+  const runs = GoWorkerLogic.taskRuns({ task, events: taskEvents.get(task.id), workflows: currentSnapshot.workflows, members: currentMembers, nowMs: Date.now() });
+  if (runs.length) card.append(relay(runs, { mini: true }));
+  if (notes.length) card.append(element("span", "board-card-note", notes.join(" · ")));
+  else if (GoWorkerLogic.taskOrigin(task.source).kind !== "operator") card.append(taskOriginNode(task));
+  card.append(boardFoot(name, task, item, currentMembers));
   card.onclick = () => openTask(task.id);
   return card;
 }
@@ -148,7 +166,7 @@ function olderButton(hidden) {
   return button;
 }
 
-// renderBoard draws five fixed columns, read-only, with no dragging, because the
+// renderBoard draws four fixed columns, read-only, with no dragging, because the
 // daemon owns each task's status. A card opens the task.
 function renderBoard() {
   // Opening the tab and going back to the board draw it again.
@@ -163,12 +181,12 @@ function renderBoard() {
   board.hidden = tasks.length === 0;
   const focused = board.contains(document.activeElement) ? document.activeElement.dataset.task : null;
   const families = GoWorkerLogic.taskFamilies(tasks);
-  const waiting = GoWorkerLogic.pendingApprovals({ tasks, approvals: currentSnapshot.approvals, eventsByTask: taskEvents, nowMs: Date.now() });
-  const ages = new Map(waiting.filter((row) => row.ageMs !== null).map((row) => [row.task.id, row.ageMs]));
-  const columns = GoWorkerLogic.boardColumns(GoWorkerLogic.filterTasks(tasks, filterProject), GoWorkerLogic.readyIds(currentInbox));
-  // The approval that has waited longest comes first.
-  const rank = new Map(waiting.map((row, index) => [row.task.id, index]));
-  columns.waiting.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || 0);
+  const waits = needs();
+  const items = new Map((waits?.items ?? []).map((item) => [item.task_id, item]));
+  const columns = GoWorkerLogic.boardColumns(GoWorkerLogic.filterTasks(tasks, filterProject), waits?.ids);
+  // The order of the list in the Cockpit: what blocks first, what is only ready last.
+  const rank = new Map([...items.keys()].map((id, index) => [id, index]));
+  columns.needs.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity) || 0);
   board.classList.toggle("is-done-open", boardDoneOpen);
   const sections = boardColumnOrder.map((name) => {
     const all = columns[name];
@@ -184,7 +202,7 @@ function renderBoard() {
     for (const task of shown) {
       const item = element("li");
       item.dataset.key = task.id;
-      item.append(boardCard(name, task, families(task.id), ages.get(task.id)));
+      item.append(boardCard(name, task, families(task.id), items.get(task.id)));
       list.append(item);
     }
     column.append(list);

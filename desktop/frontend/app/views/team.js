@@ -81,8 +81,8 @@ function mergedTeamMembers() {
   return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const activityGlyphs = { working: "●", waiting: "◆", paused: "‖", coordinating: "◌", queued: "…", idle: "○" };
-const activityTones = { working: "blue", waiting: "amber", paused: "amber", coordinating: "blue", queued: "neutral", idle: "neutral" };
+const activityGlyphs = { working: "●", paused: "‖", coordinating: "◌", queued: "…", idle: "○" };
+const activityTones = { working: "blue", paused: "amber", coordinating: "blue", queued: "neutral", idle: "neutral" };
 
 function teamActivity() {
   return GoWorkerLogic.memberActivity({
@@ -104,9 +104,6 @@ function memberActivityText(activity) {
       }
       break;
     }
-    case "waiting":
-      text = t("team.activity.waiting", { title });
-      break;
     case "paused":
       text = activity.resumeAt
         ? t("team.activity.paused_until", { title, time: dateFormatter({ hour: "2-digit", minute: "2-digit" }).format(new Date(activity.resumeAt)) })
@@ -142,10 +139,21 @@ function memberActivityNode(activity) {
   return node;
 }
 
+// memberWaits is the button of a member whose work waits for the person. One task opens; several lead to the board.
+function memberWaits(waiting = []) {
+  const button = element("button", "member-waits");
+  button.type = "button";
+  button.hidden = waiting.length === 0;
+  button.append(icon("approval"), element("span", "", waiting.length ? tn("needs.member", { count: waiting.length }) : ""));
+  button.onclick = () => waiting.length === 1 ? openTask(waiting[0].id) : setTab("work");
+  return button;
+}
+
 // refreshTeamActivity redraws the live line of each card without rebuilding the cards.
 function refreshTeamActivity() {
   if (activeTab !== "team" || !teamConfigLoaded) return;
   const activity = teamActivity();
+  const waiting = waitingMembers();
   for (const card of $("team-grid").querySelectorAll(".member-card-item")) {
     const name = card.dataset.member;
     const current = card.querySelector(".member-activity");
@@ -153,6 +161,7 @@ function refreshTeamActivity() {
     const next = memberActivityNode(activity.get(name));
     current?.replaceWith(next);
     card.querySelector(".member-avatar")?.setAttribute("data-state", next.dataset.state);
+    card.querySelector(".member-waits")?.replaceWith(memberWaits(waiting.get(name)));
     if (focused && next.tagName === "BUTTON") next.focus({ preventScroll: true });
   }
 }
@@ -187,6 +196,7 @@ function renderTeam() {
   grid.hidden = false;
 
   const activity = teamActivity();
+  const waiting = waitingMembers();
   for (const member of members) {
     const card = element("article", "member-card member-card-item");
     card.dataset.member = member.name;
@@ -206,7 +216,7 @@ function renderTeam() {
     card.append(top);
     const live = memberActivityNode(activity.get(member.name));
     avatar.dataset.state = live.dataset.state;
-    card.append(live);
+    card.append(live, memberWaits(waiting.get(member.name)));
 
     if (member.description) {
       card.append(element("p", "member-description", member.description));
