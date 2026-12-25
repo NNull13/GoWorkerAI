@@ -19,6 +19,7 @@ type triggerDTO struct {
 	Repository string                  `json:"repository,omitempty" yaml:"repository,omitempty"`
 	Label      string                  `json:"label,omitempty" yaml:"label,omitempty"`
 	Branch     string                  `json:"branch,omitempty" yaml:"branch,omitempty"`
+	Drafts     bool                    `json:"drafts,omitempty" yaml:"drafts,omitempty"`
 	After      string                  `json:"after,omitempty" yaml:"after,omitempty"`
 	Outcome    string                  `json:"outcome,omitempty" yaml:"outcome,omitempty"`
 	Mail       *triggers.MailConfig    `json:"mail,omitempty" yaml:"mail,omitempty"`
@@ -122,14 +123,17 @@ func (c configDTO) leadsTo(project, from, to string) bool {
 func (t triggerDTO) compile(w, after workflows.Workflow) (workflows.Trigger, error) {
 	result := workflows.Trigger{
 		Source: t.Source, Project: t.Project, Workflow: t.Target.Workflow,
-		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp, Repository: t.Repository, Label: t.Label, Branch: t.Branch, After: t.After, Outcome: t.Outcome,
+		Cron: t.Cron, Timezone: t.Timezone, CatchUp: t.CatchUp, Repository: t.Repository, Label: t.Label, Branch: t.Branch, Drafts: t.Drafts, After: t.After, Outcome: t.Outcome,
 		Conditions: t.Conditions, Inputs: maps.Clone(t.Target.Inputs), Limits: t.Limits,
 	}
 	if t.Limits.MaxPerHour < 0 || t.Limits.MaxPerDay < 0 || t.Limits.MaxOpen < 0 {
 		return workflows.Trigger{}, errors.New("limits must be nonnegative")
 	}
-	if t.Branch != "" && t.Source != triggers.GitSource {
-		return result, errors.New("branch is only supported for git triggers")
+	if t.Branch != "" && t.Source != triggers.GitSource && t.Source != triggers.PullRequestSource {
+		return result, errors.New("branch is only supported for git and pull_request triggers")
+	}
+	if t.Drafts && t.Source != triggers.PullRequestSource {
+		return result, errors.New("drafts is only supported for pull_request triggers")
 	}
 	if (t.After != "" || t.Outcome != "") && t.Source != triggers.WorkflowSource {
 		return result, errors.New("after and outcome are only supported for workflow triggers")
@@ -176,6 +180,8 @@ func (t triggerDTO) compileSource(result *workflows.Trigger, after workflows.Wor
 		return t.compileSchedule(result)
 	case triggers.GitHubSource:
 		return t.compileGitHub(result)
+	case triggers.PullRequestSource:
+		return t.compilePullRequests(result)
 	case triggers.GitSource:
 		return t.compileGit(result)
 	case triggers.MailSource:
@@ -187,7 +193,7 @@ func (t triggerDTO) compileSource(result *workflows.Trigger, after workflows.Wor
 	case triggers.FireSource:
 		return t.compileFire()
 	default:
-		return nil, errors.New("source must be schedule, git, github, mail, workflow, webhook, or fire")
+		return nil, errors.New("source must be schedule, git, github, pull_request, mail, workflow, webhook, or fire")
 	}
 }
 
@@ -222,6 +228,21 @@ func (t triggerDTO) compileGitHub(result *workflows.Trigger) (map[string]any, er
 		return nil, err
 	}
 	result.GitHub = source
+	return source.Fields(), nil
+}
+
+func (t triggerDTO) compilePullRequests(result *workflows.Trigger) (map[string]any, error) {
+	if t.Cron != "" || t.Timezone != "" || t.CatchUp != "" || t.Sample != nil || t.Label != "" {
+		return nil, errors.New("pull_request triggers take only a repository, a branch, and drafts")
+	}
+	if !validBranch(t.Branch) {
+		return nil, errors.New("branch must name the branch that the pull requests go into")
+	}
+	source, err := triggers.NewPullRequests(t.Repository, t.Branch, t.Drafts)
+	if err != nil {
+		return nil, err
+	}
+	result.PullRequests = source
 	return source.Fields(), nil
 }
 

@@ -422,7 +422,7 @@
 
   // newTriggerID names a trigger after its workflow and what starts it.
   function newTriggerID(taken, workflow, source) {
-    const suffix = { schedule: "schedule", git: "commits", github: "issues", mail: "mail", workflow: "after" }[source] ?? source;
+    const suffix = { schedule: "schedule", git: "commits", github: "issues", pull_request: "pulls", mail: "mail", workflow: "after" }[source] ?? source;
     const base = `${workflow.slice(0, 48)}-${suffix}`;
     for (let n = 1; ; n++) {
       const id = n === 1 ? base : `${base}-${n}`;
@@ -485,6 +485,7 @@
       schedule: () => ({ cron: writeCron(form), timezone: form.timezone, catch_up: form.catchUp }),
       git: () => ({ branch: form.branch.trim() }),
       github: () => ({ repository: form.repository.trim(), label: form.label.trim() }),
+      pull_request: () => ({ repository: form.repository.trim(), branch: form.branch.trim(), ...(form.drafts && { drafts: true }) }),
       mail: () => ({ mail: mailSection(form) }),
       workflow: () => ({ after: form.after, outcome: form.outcome }),
       webhook: () => (form.sample.trim() ? { sample: readSample(form.sample) } : {}),
@@ -1524,6 +1525,8 @@
             { id: "review", type: "approval", of: ["review-code"] },
           ],
         };
+      case "review-pr":
+        return { name: uniqueWorkflowName("review-pr", catalog), ...pullRequestWorkflow(projects, { profile: readOnlyProfile }) };
       case "invoice":
       case "mail":
       case "contract":
@@ -1940,7 +1943,7 @@
 
     const extraWf = {};
     for (const [k, v] of Object.entries(prevWf)) {
-      if (!["projects", "inputs", "steps", "fresh_session"].includes(k)) {
+      if (!["projects", "inputs", "starts_from", "steps", "fresh_session"].includes(k)) {
         extraWf[k] = v;
       }
     }
@@ -1961,6 +1964,9 @@
     if (Object.keys(nextInputs).length > 0) {
       wf.inputs = nextInputs;
     }
+
+    const startsFrom = edit.starts_from ?? prevWf.starts_from;
+    if (startsFrom) wf.starts_from = startsFrom;
 
     wf.steps = edit.steps !== undefined
       ? normalizeWorkflowSteps(edit.steps, prevWf.steps, next.team)
@@ -1984,7 +1990,7 @@
     if (rest === "projects" || rest.startsWith("projects[")) {
       return { section: "projects" };
     }
-    if (rest === "inputs") {
+    if (rest === "inputs" || rest === "starts_from") {
       return { section: "inputs" };
     }
     if (rest.startsWith("inputs.")) {
@@ -2253,6 +2259,35 @@
     };
   }
 
+  // pullRequestWorkflow has someone read the changes of a pull request or of a
+  // branch and hands what they found to the person. It changes nothing.
+  function pullRequestWorkflow(projects, reader) {
+    return {
+      projects,
+      inputs: {
+        pull_request: { type: "string", required: true, max_bytes: 300 },
+        summary: { type: "string", max_bytes: 200 },
+      },
+      starts_from: "pull_request",
+      steps: [
+        {
+          id: "review",
+          type: "agent",
+          ...reader,
+          prompt: "Review the changes that the task started with. Do not edit files. Look for errors, risks and missing tests, and read the code around each change to be sure. "
+            + "Set verdict to changes only for problems that must be fixed. List each finding with its file and line, the most serious first, and leave out matters of taste.",
+          output: {
+            fields: [
+              { name: "verdict", type: "string", required: true, max_bytes: 10, enum: ["approve", "changes"] },
+              { name: "findings", type: "string", max_bytes: 8000 },
+            ],
+          },
+        },
+        { id: "approval", type: "approval", of: ["review"] },
+      ],
+    };
+  }
+
   // starterManifest is the first published configuration: one project, the
   // team, and a workflow for each thing that the team can do. Without a check
   // command no workflow has a check step.
@@ -2304,6 +2339,7 @@
         + "Care for clear words, contrast, keyboard use and small windows. Say which files you changed and what to look at."), reviewed);
     }
     const tools = [{ name: "task.submit", kind: "hub", workflows: Object.keys(workflows), max_children: 3 }];
+    if (reviewed) workflows["review-pr"] = pullRequestWorkflow([name], { role: STARTER_ROLES.reviewer.name });
     // The simulated agent launches no tasks.
     if (of("coordinator")[0].provider !== SIMULATED_PROVIDER) {
       workflows["big-goal"] = bigGoalWorkflow(name, Object.hasOwn(workflows, "design"));

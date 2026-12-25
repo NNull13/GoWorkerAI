@@ -42,7 +42,17 @@ func New() *Workspace { return &Workspace{} }
 
 // Ensure creates the workspace at path from commit, or from the tip of branch
 // when commit is empty. An empty branch is the one the project has checked out.
-func (*Workspace) Ensure(ctx context.Context, project, path, branch, commit string) (string, error) {
+func (w *Workspace) Ensure(ctx context.Context, project, path, branch, commit string) (string, error) {
+	return w.ensure(ctx, project, path, branch, commit, "")
+}
+
+// EnsureWork is Ensure for a workspace that starts with work: its files are
+// those of the last commit, and its changes are the ones since the first.
+func (w *Workspace) EnsureWork(ctx context.Context, project, path, branch string, work workspaces.Work) (string, error) {
+	return w.ensure(ctx, project, path, branch, work.Start, work.Head)
+}
+
+func (*Workspace) ensure(ctx context.Context, project, path, branch, commit, head string) (string, error) {
 	// Git would only say that it cannot run in a folder that does not exist.
 	if _, err := os.Stat(project); errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("the project folder is not there: %s", project)
@@ -72,7 +82,7 @@ func (*Workspace) Ensure(ctx context.Context, project, path, branch, commit stri
 	case branch != "":
 		start = branchRef(branch)
 	}
-	if err := create(ctx, project, path, start, branch); err != nil {
+	if err := create(ctx, project, path, start, branch, head); err != nil {
 		return branch, explainStart(ctx, project, start, branch, err)
 	}
 	return branch, nil
@@ -112,8 +122,10 @@ func (*Workspace) Remove(ctx context.Context, project, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	// The ref goes first: while it exists, so do files that lead back here.
-	if _, err := run(ctx, project, nil, "update-ref", "--no-deref", "-d", pinRef(path)); err != nil {
-		return err
+	for _, ref := range []string{pinRef(path), workRef(path)} {
+		if _, err := run(ctx, project, nil, "update-ref", "--no-deref", "-d", ref); err != nil {
+			return err
+		}
 	}
 	linked, err := linkedWorktree(ctx, project, path)
 	if err != nil {
@@ -274,7 +286,7 @@ func (w *Workspace) HasChanges(ctx context.Context, project, path, artifacts str
 }
 
 // writeTree stores the workspace content in the project as a tree and reports
-// whether it differs from base.
+// whether it differs from base and from the work that it started with, if any.
 func writeTree(ctx context.Context, project, path, artifacts, base string) (tree string, changed bool, err error) {
 	v, cleanup, err := stage(ctx, project, path, artifacts, base)
 	if err != nil {
@@ -286,7 +298,14 @@ func writeTree(ctx context.Context, project, path, artifacts, base string) (tree
 		return "", false, err
 	}
 	baseTree, err := v.run(ctx, "rev-parse", base+"^{tree}")
-	return strings.TrimSpace(string(out)), !bytes.Equal(out, baseTree), err
+	if err != nil || bytes.Equal(out, baseTree) {
+		return strings.TrimSpace(string(out)), false, err
+	}
+	workTree, err := v.run(ctx, "rev-parse", "--quiet", "--verify", workRef(path)+"^{tree}")
+	if exitCode(err) == 1 {
+		err = nil
+	}
+	return strings.TrimSpace(string(out)), !bytes.Equal(out, workTree), err
 }
 
 // publish commits tree on top of base and creates branch for it. When the

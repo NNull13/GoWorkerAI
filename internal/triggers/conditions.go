@@ -32,6 +32,8 @@ var conditionFields = map[string][]string{
 	GitHubSource: {"title", "body", "author"},
 	MailSource:   {"subject", "body", "from"},
 
+	PullRequestSource: {"title", "body", "author", "branch"},
+
 	WorkflowSource: {"title", "result", "status"},
 	WebhookSource:  {"text", "event"},
 }

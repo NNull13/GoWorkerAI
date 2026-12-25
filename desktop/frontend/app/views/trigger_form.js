@@ -1,7 +1,7 @@
 "use strict";
 
 // The form that chooses when a workflow starts by itself: on a schedule, with
-// new commits, with a labelled GitHub issue, with a mail, when another one ends, or when another
+// new commits, with a GitHub issue or pull request, with a mail, when another one ends, or when another
 // program asks.
 
 // What each source can fill in, as the daemon names it in templates.
@@ -9,6 +9,7 @@ const triggerValues = {
   schedule: ["local_slot"],
   git: ["title", "message", "author", "commit", "previous"],
   github: ["title", "body", "author", "number", "url"],
+  pull_request: ["number", "title", "body", "author", "branch", "url"],
   mail: ["subject", "body", "from", "date"],
   workflow: ["title", "result", "reason", "task", "branch", "commit"],
   webhook: ["text", "event"],
@@ -16,7 +17,8 @@ const triggerValues = {
 
 // What the conditions of each source can look at, and how. A schedule has nothing to look at.
 const ruleFields = {
-  schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"], mail: ["subject", "body", "from"],
+  schedule: [], git: ["title", "message", "author", "files"], github: ["title", "body", "author"],
+  pull_request: ["title", "body", "author", "branch"], mail: ["subject", "body", "from"],
   workflow: ["result", "title", "status"], webhook: ["text", "event"],
 };
 // The limits that a new trigger proposes. Whoever has the key of a webhook could spend without
@@ -51,6 +53,8 @@ function openTriggerDialog(workflow, id, opener) {
     sample: trigger?.sample ? JSON.stringify(trigger.sample, null, 2) : "",
     "max-open": trigger ? trigger.limits?.max_open || "" : triggerLimits.other.open, "max-day": trigger?.limits?.max_per_day || "",
   })) $(`trigger-${name}`).value = value;
+
+  $("trigger-drafts").value = trigger?.drafts ? "yes" : "";
 
   const projects = definition.projects ?? [];
   $("trigger-project").replaceChildren(...projects.map((name) => option(name)));
@@ -109,6 +113,7 @@ function triggerDefaults(source) {
   const main = texts.find(({ schema }) => schema.required) ?? texts[0];
   if (!main || source === "schedule") return {};
   const defaults = { [main.name]: t(`triggers.default.${source}`) };
+  if (currentConfig?.workflows?.[triggerForm.workflow]?.starts_from === main.name) defaults[main.name] = source === "pull_request" ? "{{.number}}" : "";
   if (source !== "webhook" && main.name !== "summary" && texts.some(({ name }) => name === "summary")) defaults.summary = source === "mail" ? "{{.subject}}" : "{{.title}}";
   return defaults;
 }
@@ -132,7 +137,9 @@ function setTriggerSource(source) {
   $("trigger-max-day").required = source === "webhook" && !triggerForm.trigger?.limits?.max_per_hour;
   triggerForm.source = source;
   for (const button of $("trigger-sources").children) button.setAttribute("aria-pressed", String(button.dataset.source === source));
-  for (const part of $("trigger-form").querySelectorAll("[data-for]")) part.hidden = part.dataset.for !== source;
+  for (const part of $("trigger-form").querySelectorAll("[data-for]")) part.hidden = !part.dataset.for.split(" ").includes(source);
+  $("trigger-branch-hint").textContent = t(source === "pull_request" ? "triggers.field.into_hint" : "triggers.field.branch_hint");
+  $("trigger-branch-name").textContent = t(source === "pull_request" ? "triggers.field.into" : "triggers.field.branch");
   renderTriggerValues();
   const fields = ruleFields[source];
   $("trigger-conditions").hidden = !fields.length;
@@ -238,7 +245,7 @@ function readTriggerForm() {
     source: triggerForm.source, workflow: triggerForm.workflow, project: value("project"),
     repeat: value("repeat"), weekday: value("weekday"), day: value("day"), time: value("time"), cron: value("cron"),
     timezone: value("timezone"), catchUp: value("catch-up"),
-    branch: value("branch"), repository: value("repository"), label: value("label"),
+    branch: value("branch"), repository: value("repository"), label: value("label"), drafts: value("drafts") === "yes",
     address: value("address"), from: value("from"), server: value("server"), verifier: value("verifier"), folder: value("folder"),
     after: value("after"), outcome: value("outcome"), sample: value("sample"),
     match: triggerForm.match, rules: ruleFields[triggerForm.source].length ? triggerForm.rules : [],
@@ -384,7 +391,7 @@ function initTriggerForm() {
   // What was tried is not what the form says anymore.
   for (const kind of ["input", "click"]) {
     $("trigger-form").addEventListener(kind, (event) => {
-      if (kind === "click" && !event.target.closest(".segmented, .trigger-rules, .trigger-values")) return;
+      if (kind === "click" && !event.target.closest(".choice-grid, .segmented, .trigger-rules, .trigger-values")) return;
       $("trigger-error").textContent = "";
       clearTriggerTrial();
     });

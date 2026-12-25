@@ -37,6 +37,12 @@ func (c configDTO) validateWorkflow(errs *Errors, path string, w Workflow) {
 		w.Inputs[name].validate(errs, inputPath)
 	}
 
+	if w.StartsFrom != "" {
+		if in, ok := w.Inputs[w.StartsFrom]; !ok || in.Type != string(workflows.InputString) || !in.Required {
+			errs.add(CodeInvalidValue, joinPath(path, "starts_from"), "must name a required string input")
+		}
+	}
+
 	stepsPath := joinPath(path, "steps")
 	flat := w.flat(path)
 	switch {

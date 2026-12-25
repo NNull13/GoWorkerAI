@@ -43,6 +43,7 @@ const weekdayName = (day) => dateFormatter({ weekday: "long", timeZone: "UTC" })
 function triggerText(id, source, config) {
   if (source === "git") return t("triggers.when.git", { branch: config?.branch ?? id });
   if (source === "github") return t("triggers.when.github", { label: config?.label ?? id, repository: config?.repository ?? "GitHub" });
+  if (source === "pull_request") return t("triggers.when.pull_request", { branch: config?.branch ?? id, repository: config?.repository ?? "GitHub" });
   if (source === "workflow") return t(`triggers.when.workflow.${config?.outcome ?? "succeeded"}`, { workflow: config?.after ?? id });
   if (source === "mail") return t("triggers.when.mail", { address: config?.mail?.address ?? id });
   if (source === "webhook") return t("triggers.when.webhook");

@@ -132,7 +132,7 @@ func (w *Workspace) Checkout(ctx context.Context, project, path, commit, branch 
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	return create(ctx, project, path, commit, branch)
+	return create(ctx, project, path, commit, branch, "")
 }
 
 // CheckTarget returns the path of the checkout that has branch checked out,

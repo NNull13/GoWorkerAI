@@ -49,13 +49,20 @@ type GitHub struct {
 
 // NewGitHub validates the repository ("owner/name") and label.
 func NewGitHub(repository, label string) (*GitHub, error) {
-	if !githubRepository.MatchString(repository) || strings.Contains(repository, "..") {
-		return nil, errors.New("repository must be OWNER/NAME")
+	if err := checkRepository(repository); err != nil {
+		return nil, err
 	}
 	if label == "" || len(label) > githubMaxLabel || strings.IndexFunc(label, unicode.IsControl) >= 0 {
 		return nil, fmt.Errorf("label must be 1 to %d characters without control characters", githubMaxLabel)
 	}
 	return &GitHub{repository: repository, label: label, api: noGitHubAPI}, nil
+}
+
+func checkRepository(repository string) error {
+	if !githubRepository.MatchString(repository) || strings.Contains(repository, "..") {
+		return errors.New("repository must be OWNER/NAME")
+	}
+	return nil
 }
 
 func noGitHubAPI(context.Context, string) ([]byte, error) {
@@ -130,7 +137,7 @@ func (g *GitHub) Poll(ctx context.Context, cursor string, _ time.Time) (Poll, er
 	}
 	var events []githubEvent
 	for page := 1; page <= githubMaxPages; page++ {
-		batch, err := g.events(ctx, page)
+		batch, err := repositoryEvents(ctx, g.api, g.repository, page)
 		if err != nil {
 			return Poll{}, err
 		}
@@ -153,7 +160,7 @@ func (g *GitHub) Poll(ctx context.Context, cursor string, _ time.Time) (Poll, er
 		if !g.labeled(e) {
 			continue
 		}
-		ok, err := g.collaborator(ctx, e.Actor.Login, trusted)
+		ok, err := canWrite(ctx, g.api, g.repository, e.Actor.Login, trusted)
 		if err != nil {
 			return Poll{}, err
 		}
@@ -186,7 +193,7 @@ func (g *GitHub) Resolve(ctx context.Context, key, _ string) (Item, error) {
 	if e.ID != id || !g.labeled(e) {
 		return Item{}, errors.New("github event no longer qualifies")
 	}
-	ok, err := g.collaborator(ctx, e.Actor.Login, map[string]bool{})
+	ok, err := canWrite(ctx, g.api, g.repository, e.Actor.Login, map[string]bool{})
 	if err != nil {
 		return Item{}, err
 	}
@@ -199,7 +206,7 @@ func (g *GitHub) Resolve(ctx context.Context, key, _ string) (Item, error) {
 // Recent returns the last times that the label was put on something, newest
 // first. It looks at the newest page of events.
 func (g *GitHub) Recent(ctx context.Context) ([]Item, error) {
-	events, err := g.events(ctx, 1)
+	events, err := repositoryEvents(ctx, g.api, g.repository, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +221,7 @@ func (g *GitHub) Recent(ctx context.Context) ([]Item, error) {
 			item.Refused = RefusedPullRequest
 		} else if e.Issue.State != "open" {
 			item.Refused = RefusedClosedIssue
-		} else if ok, err := g.collaborator(ctx, e.Actor.Login, trusted); err != nil {
+		} else if ok, err := canWrite(ctx, g.api, g.repository, e.Actor.Login, trusted); err != nil {
 			return nil, err
 		} else if !ok {
 			item.Refused = RefusedActor
@@ -226,9 +233,10 @@ func (g *GitHub) Recent(ctx context.Context) ([]Item, error) {
 	return items, nil
 }
 
-func (g *GitHub) events(ctx context.Context, page int) ([]githubEvent, error) {
+// repositoryEvents reads a page of what happened to issues and pull requests, newest first.
+func repositoryEvents(ctx context.Context, api GitHubAPI, repository string, page int) ([]githubEvent, error) {
 	query := url.Values{"per_page": {strconv.Itoa(githubPageSize)}, "page": {strconv.Itoa(page)}}
-	body, err := g.api(ctx, "repos/"+g.repository+"/issues/events?"+query.Encode())
+	body, err := api(ctx, "repos/"+repository+"/issues/events?"+query.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("read github events: %w", err)
 	}
@@ -239,16 +247,16 @@ func (g *GitHub) events(ctx context.Context, page int) ([]githubEvent, error) {
 	return events, nil
 }
 
-// collaborator reports whether login has write or admin permission. Results
-// are cached in seen for one poll.
-func (g *GitHub) collaborator(ctx context.Context, login string, seen map[string]bool) (bool, error) {
+// canWrite reports whether login has write or admin permission. Results are
+// cached in seen for one poll.
+func canWrite(ctx context.Context, api GitHubAPI, repository, login string, seen map[string]bool) (bool, error) {
 	if ok, done := seen[login]; done {
 		return ok, nil
 	}
 	if !githubLogin.MatchString(login) {
 		return false, nil
 	}
-	body, err := g.api(ctx, "repos/"+g.repository+"/collaborators/"+login+"/permission")
+	body, err := api(ctx, "repos/"+repository+"/collaborators/"+login+"/permission")
 	if errors.Is(err, ErrNotFound) {
 		seen[login] = false
 		return false, nil

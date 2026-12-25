@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 type commitWorkspace interface {
@@ -60,6 +62,29 @@ func (h *Hub) startCommit(ctx context.Context, task tasks.Task) (string, error) 
 		return "", fmt.Errorf("base task %s has no delivered commit", base.ID)
 	}
 	return base.Delivery.Commit, nil
+}
+
+// workStarter opens workspaces that start with changes that someone already made.
+type workStarter interface {
+	FindWork(ctx context.Context, project, branch, name string) (workspaces.Work, error)
+	EnsureWork(ctx context.Context, project, path, branch string, work workspaces.Work) (string, error)
+}
+
+// findWork finds the changes that the workspace of a task starts with, if its
+// workflow asks for them and the workspace is still to be made.
+func (h *Hub) findWork(ctx context.Context, r *taskRun) (workspaces.Work, error) {
+	name := r.workflow.WorkName(r.task.Inputs)
+	if name == "" {
+		return workspaces.Work{}, nil
+	}
+	if _, err := os.Stat(r.tree.path); err == nil {
+		return workspaces.Work{}, nil
+	}
+	ws, ok := h.ws.(workStarter)
+	if !ok {
+		return workspaces.Work{}, errors.New("workspace cannot start from a branch or a pull request")
+	}
+	return ws.FindWork(ctx, r.project.Root, r.project.BaseBranch, name)
 }
 
 // checkSameMission refuses a base task that does not descend from the same

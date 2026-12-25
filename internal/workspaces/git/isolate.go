@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 // repository locates the repository of a project.
@@ -131,12 +133,17 @@ func pinRef(path string) string {
 	return "refs/goworker/" + filepath.Base(path) + "-" + hex.EncodeToString(sum[:6])
 }
 
+// workRef names the project ref that keeps the work that the workspace at path
+// started with.
+func workRef(path string) string { return pinRef(path) + "-work" }
+
 // create makes a repository at path with the files of the commit start names
 // and a detached HEAD there. It reads the project's objects in place and has no
 // remote, hook, or project setting that runs a program. Of the project's
-// branches it has a copy of branch, unless that is empty. The workspace appears
+// branches it has a copy of branch, unless that is empty. With head, the files are those of
+// that commit, as changes that are not committed. The workspace appears
 // at path only when it is complete.
-func create(ctx context.Context, project, path, start, branch string) error {
+func create(ctx context.Context, project, path, start, branch, head string) error {
 	revs := []string{start + "^{commit}"}
 	if branch != "" {
 		revs = append(revs, branchRef(branch))
@@ -155,6 +162,11 @@ func create(ctx context.Context, project, path, start, branch string) error {
 	}
 	if _, err := run(ctx, project, nil, "update-ref", "--no-deref", pinRef(path), commit); err != nil {
 		return err
+	}
+	if head != "" {
+		if _, err := run(ctx, project, nil, "update-ref", "--no-deref", workRef(path), head); err != nil {
+			return err
+		}
 	}
 	gitDir := filepath.Join(dir, ".git")
 	files := map[string][]byte{
@@ -183,6 +195,14 @@ func create(ctx context.Context, project, path, start, branch string) error {
 		refs = fmt.Appendf(refs, "%s %s\n", revs[1], branchRef(branch))
 	}
 	files["packed-refs"] = refs
+	tree := commit
+	if head != "" {
+		diff, err := run(ctx, project, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", commit, head)
+		if err != nil {
+			return err
+		}
+		tree, files[filepath.Base(workspaces.WorkDiffFile)] = head, diff
+	}
 	if err := os.MkdirAll(filepath.Join(gitDir, "info"), 0o700); err != nil {
 		return err
 	}
@@ -194,7 +214,7 @@ func create(ctx context.Context, project, path, start, branch string) error {
 	if err := copySettings(ctx, project, gitDir); err != nil {
 		return err
 	}
-	if _, err := repo.view(dir, filepath.Join(gitDir, "index")).run(ctx, "read-tree", "--reset", "-u", commit); err != nil {
+	if _, err := repo.view(dir, filepath.Join(gitDir, "index")).run(ctx, "read-tree", "--reset", "-u", tree); err != nil {
 		return err
 	}
 	return os.Rename(dir, path)

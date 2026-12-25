@@ -13,6 +13,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/tasks"
 	"github.com/NNull13/GoWorkerAI/v2/internal/workflows"
+	"github.com/NNull13/GoWorkerAI/v2/internal/workspaces"
 )
 
 // taskRun is one attempt to run a task: what it runs, and how far it got. One
@@ -117,8 +118,17 @@ func (r *taskRun) openWorkspace(ctx context.Context) (created bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	work, err := h.findWork(ctx, r)
+	if err != nil {
+		return false, err
+	}
 	h.gitMu.Lock()
-	branch, err := h.ws.Ensure(ctx, r.project.Root, r.tree.path, r.project.BaseBranch, start)
+	var branch string
+	if ws, ok := h.ws.(workStarter); ok && work != (workspaces.Work{}) {
+		branch, err = ws.EnsureWork(ctx, r.project.Root, r.tree.path, r.project.BaseBranch, work)
+	} else {
+		branch, err = h.ws.Ensure(ctx, r.project.Root, r.tree.path, r.project.BaseBranch, start)
+	}
 	h.gitMu.Unlock()
 	if err != nil {
 		return false, err

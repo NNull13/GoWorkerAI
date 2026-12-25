@@ -542,6 +542,9 @@ func (h *Hub) triggerSource(cat workflows.Catalog, id string, t workflows.Trigge
 	if t.GitHub != nil {
 		return t.GitHub.WithAPI(h.githubAPI)
 	}
+	if t.PullRequests != nil {
+		return t.PullRequests.WithAPI(h.githubAPI)
+	}
 	return t.Schedule
 }
 

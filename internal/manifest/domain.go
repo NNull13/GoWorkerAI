@@ -211,6 +211,7 @@ func (w Workflow) domain(id string, profiles map[string]workflows.Profile) workf
 	out := workflows.Workflow{
 		ID:           id,
 		FreshSession: w.FreshSession,
+		StartsFrom:   w.StartsFrom,
 		Projects:     cloneStrings(w.Projects),
 		Inputs:       make([]workflows.Input, 0, len(w.Inputs)),
 		Steps:        make([]workflows.Step, 0, len(w.Steps)),

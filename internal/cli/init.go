@@ -218,6 +218,25 @@ workflows:
       # time, add "policy: always".
       - {id: approval, type: approval, of: [implement, review], revise: implement, judge: review}
 
+  # Someone else's change: the reviewer reads a pull request or a branch, and you
+  # get what it found. Nothing is changed.
+  review-pr:
+    projects: [{{.Project}}]
+    inputs:
+      pull_request: {type: string, required: true, max_bytes: 300}
+      summary: {type: string, max_bytes: 200}
+    starts_from: pull_request
+    steps:
+      - id: review
+        type: agent
+        role: Reviewer
+        prompt: "Review the changes that the task started with. Do not edit files. Look for errors, risks and missing tests, and read the code around each change to be sure. Set verdict to changes only for problems that must be fixed. List each finding with its file and line, the most serious first, and leave out matters of taste."
+        output:
+          fields:
+            - {name: verdict, type: string, required: true, max_bytes: 10, enum: [approve, changes]}
+            - {name: findings, type: string, max_bytes: 8000}
+      - {id: approval, type: approval, of: [review]}
+
   # A big goal: the coordinator splits it into implement tasks and follows them.
   big-goal:
     projects: [{{.Project}}]
@@ -255,7 +274,7 @@ var initTemplates = map[string]initTemplate{
 	// The team that the window proposes on its first run, without its designer.
 	"starter": {
 		manifest:  template.Must(template.New("starter").Parse(initManifestHeader + starterInitManifest + initManifestApprovals)),
-		workflows: []string{"implement", "big-goal"},
+		workflows: []string{"implement", "review-pr", "big-goal"},
 	},
 	"coordinator": {
 		manifest:  template.Must(template.New("coordinator").Parse(initManifestHeader + coordinatorInitManifest + initManifestApprovals)),

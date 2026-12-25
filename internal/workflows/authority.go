@@ -24,6 +24,9 @@ func Authority(cat Catalog, project, workflow string) (string, bool) {
 	fields := []any{projectAuthority(p), struct {
 		Digest string `json:"tools_digest"`
 	}{ToolsDigest(cat.Tools)}}
+	if w.StartsFrom != "" {
+		fields = append(fields, "starts_from", w.StartsFrom)
+	}
 	for _, step := range w.Steps {
 		authority, ok := stepAuthority(cat, step, roleMembers(cat, step.Role))
 		if !ok {

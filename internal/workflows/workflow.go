@@ -4,7 +4,9 @@
 package workflows
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/NNull13/GoWorkerAI/v2/internal/skills"
@@ -277,9 +279,24 @@ type Workflow struct {
 	Projects     []string
 	// Inputs are sorted by name.
 	Inputs []Input
-	Steps  []Step
+	// StartsFrom names the input that says which branch or pull request the
+	// tasks start with, if any.
+	StartsFrom string
+	Steps      []Step
 	// Rails are the workflow level of the rails; see EffectiveRails.
 	Rails Rails
+}
+
+// WorkName returns the branch or pull request that a task with these inputs
+// starts with, empty for none.
+func (w Workflow) WorkName(inputs json.RawMessage) string {
+	if w.StartsFrom == "" {
+		return ""
+	}
+	var values map[string]any
+	_ = json.Unmarshal(inputs, &values) // Admission validated them.
+	name, _ := values[w.StartsFrom].(string)
+	return strings.TrimSpace(name)
 }
 
 // RevisedStep returns the position of the agent step that runs again when a

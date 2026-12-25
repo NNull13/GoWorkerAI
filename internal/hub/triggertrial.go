@@ -124,6 +124,8 @@ func (h *Hub) trialItems(ctx context.Context, cat workflows.Catalog, id string, 
 		return h.markOwnDeliveries(ctx, source.Each(commits), commits)
 	case *triggers.GitHub:
 		return source.Recent(ctx)
+	case *triggers.PullRequests:
+		return source.Recent(ctx)
 	case *triggers.Mail:
 		if password != "" {
 			source = source.WithPassword(password)

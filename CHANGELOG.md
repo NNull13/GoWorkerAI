@@ -4,6 +4,8 @@ User-visible changes on `develop`.
 
 ## Unreleased
 
+- A workflow can start when a pull request to a branch opens. You choose the repository, the branch and whether drafts count. In a manifest it is the source `pull_request`.
+- A workflow can review a pull request or a branch: the task starts with its changes, the reviewer reads them and you get what it found, next to the diff. It is the template **Review a pull request**, comes with the first run and with `goworker init --template starter`, and works with the new trigger. In a manifest it is `starts_from`.
 - The tab **Work** is now **Tasks**, and the window says **workflow** where it said "flow".
 - The editor of a workflow opens in the middle of the window and is a graph. Drag a new step from the bar to the line where it goes, or a step to another place, and zoom in and out. The step that you choose shows its settings at the side.
 - The choices of what starts a workflow all have the same size.

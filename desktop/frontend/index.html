@@ -584,6 +584,11 @@
                 <span class="template-card-desc" data-i18n="workflows.template.tests_desc">An agent adds tests without touching production code, runs checks, and asks for your review.</span>
                 <span class="template-card-flow"></span>
               </button>
+              <button type="button" id="template-review-pr" class="template-card" data-template="review-pr">
+                <span class="template-card-title" data-i18n="workflows.template.pull_title">Review a pull request</span>
+                <span class="template-card-desc" data-i18n="workflows.template.pull_desc">A teammate reads the changes of a pull request or a branch, and you get what it found.</span>
+                <span class="template-card-flow"></span>
+              </button>
               <button type="button" id="template-review-only" class="template-card" data-template="review-only">
                 <span class="template-card-title" data-i18n="workflows.template.review_title">Code review only</span>
                 <span class="template-card-desc" data-i18n="workflows.template.review_desc">A read-only teammate inspects the code and sends findings to your review.</span>
@@ -688,6 +693,11 @@
                           </div>
                           <p id="workflow-inputs-empty" class="chip-empty" data-i18n="workflows.inputs.empty">No inputs — tasks start without extra fields.</p>
                           <div id="workflow-inputs-list" class="inputs-builder-list"></div>
+                          <label id="workflow-starts-from-field" class="form-field" hidden>
+                            <span data-i18n="workflows.starts_from.label">The task works on</span>
+                            <select id="workflow-starts-from"></select>
+                            <small data-i18n="workflows.starts_from.hint">With a branch or a pull request, the task starts with its changes, which is what a review needs.</small>
+                          </label>
                           <p id="error-workflow-inputs" class="field-error" role="alert" hidden></p>
                         </section>
                       </div>
@@ -738,6 +748,7 @@
               <button type="button" data-source="schedule" data-i18n="triggers.source.schedule">On a schedule</button>
               <button type="button" data-source="git" data-i18n="triggers.source.git">New commits</button>
               <button type="button" data-source="github" data-i18n="triggers.source.github">GitHub issue</button>
+              <button type="button" data-source="pull_request" data-i18n="triggers.source.pull_request">Pull request</button>
               <button type="button" data-source="mail" data-i18n="triggers.source.mail">Mail</button>
               <button type="button" data-source="workflow" data-i18n="triggers.source.workflow">Another workflow</button>
               <button type="button" data-source="webhook" data-i18n="triggers.source.webhook">Another program</button>
@@ -762,24 +773,28 @@
                 <small class="field-hint" data-i18n="triggers.field.cron_hint">Five values: minute, hour, day of the month, month and weekday (0 is Sunday). Example: */30 9-18 * * 1-5 is every half hour from 9:00 to 18:30, Monday to Friday.</small>
               </div>
             </div>
-            <div class="submit-fields" data-for="git">
-              <div class="form-field">
-                <label for="trigger-branch"><span data-i18n="triggers.field.branch">Branch</span></label>
-                <input id="trigger-branch" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.branch_placeholder" required>
-                <small class="field-hint" data-i18n="triggers.field.branch_hint">A branch of the project on this computer. Commits that arrive together start one task. What others push counts once you pull it.</small>
-              </div>
-            </div>
-            <div class="submit-fields" data-for="github">
-              <div class="form-field">
+            <div class="submit-fields">
+              <div class="form-field" data-for="github pull_request">
                 <label for="trigger-repository"><span data-i18n="triggers.field.repository">Repository</span></label>
                 <input id="trigger-repository" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.repository_placeholder" required>
                 <small class="field-hint" data-i18n="triggers.field.repository_hint">Written as owner/name. It is read with the gh command, so sign in once with gh auth login.</small>
               </div>
-              <div class="form-field">
+              <div class="form-field" data-for="github">
                 <label for="trigger-label"><span data-i18n="triggers.field.label">Label</span></label>
                 <input id="trigger-label" maxlength="100" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.label_placeholder" required>
                 <small class="field-hint" data-i18n="triggers.field.label_hint">Putting this label on an open issue starts one task. Only people who can write to the repository count.</small>
               </div>
+              <div class="form-field" data-for="git pull_request">
+                <label for="trigger-branch"><span id="trigger-branch-name"></span></label>
+                <input id="trigger-branch" class="mono" autocomplete="off" spellcheck="false" data-i18n-placeholder="triggers.field.branch_placeholder" required>
+                <small id="trigger-branch-hint" class="field-hint"></small>
+              </div>
+              <label class="form-field" data-for="pull_request"><span data-i18n="triggers.field.drafts">Drafts</span>
+                <select id="trigger-drafts">
+                  <option value="" data-i18n="triggers.drafts.no">Do not count until they are ready</option>
+                  <option value="yes" data-i18n="triggers.drafts.yes">Count as soon as they open</option>
+                </select>
+              </label>
             </div>
             <div class="submit-fields" data-for="mail">
               <div class="form-field">

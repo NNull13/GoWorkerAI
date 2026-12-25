@@ -338,6 +338,8 @@ function buildInitialEditorState(workflowName, templateKind, triggerEl) {
     steps: (Array.isArray(source.steps) ? source.steps : []).map(stepToEditorStep),
     triggerEl: triggerEl || null,
   };
+  // By its uid, the input is still the one when its name changes.
+  state.startsFrom = state.inputs.find(({ name }) => name === source.starts_from)?.uid ?? "";
   linkRules(state);
   const placed = GoWorkerLogic.placedSteps(state.steps);
   if (placed.length > longWorkflow) {
@@ -530,11 +532,24 @@ function renderFieldDefinitionRow(fieldObj, onRemove, options) {
   return row;
 }
 
+// renderStartsFrom offers what the files of a task are: those of the project, or
+// those of the branch or pull request that an input names.
+function renderStartsFrom() {
+  const { inputs, startsFrom } = workflowEditorState;
+  const named = inputs.filter((field) => field.uid === startsFrom || (field.kind === "text" && field.required && field.name.trim()));
+  const select = $("workflow-starts-from");
+  select.replaceChildren(option("", t("workflows.starts_from.project")),
+    ...named.map(({ uid, name }) => option(uid, t("workflows.starts_from.input", { input: inputLabelText(name.trim()) }))));
+  select.value = startsFrom;
+  $("workflow-starts-from-field").hidden = named.length === 0;
+}
+
 function renderEditorInputs() {
   const list = $("workflow-inputs-list");
   const empty = $("workflow-inputs-empty");
   list.replaceChildren();
   if (!workflowEditorState) return;
+  renderStartsFrom();
   const inputs = workflowEditorState.inputs;
   empty.hidden = inputs.length > 0;
   inputs.forEach((fieldObj, index) => {
@@ -1153,6 +1168,7 @@ function editorStateToEditPayload(state, forPreview = false) {
     name,
     projects: [...state.projects],
     inputs,
+    starts_from: state.inputs.find(({ uid }) => uid === state.startsFrom)?.name.trim() ?? "",
     steps: state.steps.map(stepPayload),
   };
 }
@@ -1735,6 +1751,8 @@ function initWorkflowsView() {
     }
   });
 
+  $("workflow-inputs-list").addEventListener("change", () => { if (workflowEditorState) renderStartsFrom(); });
+  $("workflow-starts-from").addEventListener("change", ({ target }) => { workflowEditorState.startsFrom = target.value; });
   $("workflow-add-input").addEventListener("click", () => {
     if (!workflowEditorState) return;
     workflowEditorState.inputs.push(newEditorField());

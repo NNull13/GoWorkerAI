@@ -54,13 +54,13 @@ The rest of this page is the reference.
 | `workflows` | yes | Map from workflow name to project, input, and step definitions. |
 | `rails` | no | Guardrails for every workflow. See [Rails](#rails). |
 | `approvals` | no | `timeout` for pending approvals, an alias of `rails.approval.timeout`. See [`approvals`](#approvals). |
-| `triggers` | no | Map from trigger ID to a workflow launch on a schedule, on commits to a branch, on a GitHub label, on a mail, or when a person or another program asks. |
+| `triggers` | no | Map from trigger ID to a workflow launch on a schedule, on commits to a branch, on a GitHub label, on a pull request, on a mail, or when a person or another program asks. |
 | `webhooks` | no | Who can reach the `webhook` triggers: `{reach, port, public_url}`. Without it nothing listens. See [Webhooks](#webhooks). |
 | `retention` | no | `{max_age, max_bytes}` limits for the automatic prune of old run data. See [Retention](#retention). |
 
 ### Triggers
 
-The window writes schedules, commits, GitHub labels, mail, the end of other workflows and requests of other programs for you: **Workflows**, **+ Trigger** on the card of a flow, or **Start** in its editor. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+The window writes schedules, commits, GitHub labels, pull requests, mail, the end of other workflows and requests of other programs for you: **Workflows**, **+ Trigger** on the card of a flow, or **Start** in its editor. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
 
 ```yaml
 triggers:
@@ -93,6 +93,16 @@ triggers:
       workflow: review
       inputs:
         brief: "Issue #{{.number}}: {{.title}}\n{{.body}}"
+  incoming-pulls:
+    source: pull_request
+    project: sandbox
+    repository: octo/widgets
+    branch: main
+    target:
+      workflow: review-pr
+      inputs:
+        pull_request: "{{.number}}"
+        summary: "{{.title}}"
   review-request:
     source: fire
     project: sandbox
@@ -106,7 +116,7 @@ triggers:
 - `schedule` uses five numeric cron fields in minute, hour, day of month, month, and weekday order. The fields support `*`, comma-separated lists, inclusive ranges, and steps such as `*/15`. Sunday is 0 or 7. When both day fields are restricted, either can match. `timezone` defaults to `UTC` and accepts IANA names. Templates can use `.slot` for the UTC timestamp and `.local_slot` for the scheduled time with its local offset. Repeated local times at a daylight-saving transition have distinct UTC keys. A local time skipped by a daylight-saving gap does not fire that day. Publication rejects a cron with no slot in the next 5 years, such as `0 0 31 2 *`. The timezone database is built in, so IANA names resolve on hosts without one.
 - Schedules start with the next minute after publication. `catch_up: skip` (the default) considers the current minute and discards earlier missed slots. `once` takes the most recent due slot and `all` replays due slots in order. Under `skip` and `once`, one `trigger_skipped` event names the latest slot passed over. A slot already deferred by a limit stays pending in every mode. Changing the cron or timezone restarts the schedule from the next minute and records a skip for a pending slot it drops.
 - `git` looks at the local `branch` of the project once a minute and starts the workflow when it has new commits. Commits that arrive together, as in a pull or a merge, start one task. It starts from the commit the branch has when it is published, and it does not fetch: work that others push counts once you pull it. Templates can use `.branch`, `.commit` (the newest one), `.previous` (the last one handled), `.count` (at most 100; a merge counts as one), and the `.title`, `.message` (cut to 16 KiB) and `.author` of the newest. What GoWorkerAI delivers to the branch for a task that a trigger started does not count, so a trigger never feeds itself. Moving the branch back starts nothing. A commit message can be written by anyone whose work you pull: treat it as untrusted input. `cron`, `timezone`, `catch_up`, `sample`, `repository`, and `label` are not allowed. Changing `branch` starts from the commit that the new one has.
-- `conditions` decide which commits, issues, mail or tasks that ended start a task. GoWorkerAI checks them itself, without an agent, so what does not meet them spends nothing: it records one `trigger_skipped` event with the reason `conditions` and goes on. They work with `git`, `github`, `mail` and `workflow`:
+- `conditions` decide which commits, issues, mail or tasks that ended start a task. GoWorkerAI checks them itself, without an agent, so what does not meet them spends nothing: it records one `trigger_skipped` event with the reason `conditions` and goes on. They work with `git`, `github`, `pull_request`, `mail` and `workflow`:
 
   ```yaml
       conditions:
@@ -116,8 +126,9 @@ triggers:
           - {field: title, is: contains, value: release}
   ```
 
-  `match` is `all` (the default) or `any`. A rule compares a `field` with a `value` of at most 512 bytes and ignores case. `is` takes `contains`, `equals`, `starts_with` and `ends_with`, and each one with `not_` in front. There can be 10 rules. The fields of `git` are `title`, `message`, `author` and `files`, the paths that the commit changes; one path that fits is enough, and a `not_` rule wants none. The fields of `github` are `title`, `body` and `author`, those of `mail` are `subject`, `body` and `from`, and those of `workflow` are `title`, `result` and `status`. When commits arrive together, one that meets the conditions is enough, and `.title`, `.message` and `.author` are its own. Changing or removing conditions requires `config apply --yes`; adding them does not.
+  `match` is `all` (the default) or `any`. A rule compares a `field` with a `value` of at most 512 bytes and ignores case. `is` takes `contains`, `equals`, `starts_with` and `ends_with`, and each one with `not_` in front. There can be 10 rules. The fields of `git` are `title`, `message`, `author` and `files`, the paths that the commit changes; one path that fits is enough, and a `not_` rule wants none. The fields of `github` are `title`, `body` and `author`, those of `pull_request` are the same and `branch`, the one that it comes from, those of `mail` are `subject`, `body` and `from`, and those of `workflow` are `title`, `result` and `status`. When commits arrive together, one that meets the conditions is enough, and `.title`, `.message` and `.author` are its own. Changing or removing conditions requires `config apply --yes`; adding them does not.
 - `github` polls the label events of `repository` (`OWNER/NAME`) once a minute and starts the workflow when a user with write or admin permission puts `label` (1 to 100 characters) on an open issue, which includes opening the issue with that label. The label match ignores case. Events from users without write access, closed issues, pull requests, and other labels are passed over silently. Only events after publication count, and each event starts one task, so removing and adding the label again starts another. Use `limits` to bound that. The source only reads: it never comments on, labels, or closes an issue. It reads through the `gh` command line, so run `gh auth login` for the account that runs the daemon. The manifest holds no token. A failed read keeps the trigger retrying with a backoff and shows in `last_error`. After 10 failures in a row, a trigger of any source shows in the [inbox](API.md#inbox). Templates can use `.repository`, `.number`, `.title` (cut to 512 bytes), `.body` (cut to 16 KiB), `.url`, `.author` (who opened the issue), and `.actor` (who added the label). The issue title and body can be written by anyone who can open issues. Adding the label is the collaborator's decision to run the workflow on that text. Treat them as untrusted input in the prompt and keep the workflow's rails and approval gate. `cron`, `timezone`, `catch_up`, and `sample` are not allowed. Changing `repository` or `label` restarts the trigger from the next minute.
+- `pull_request` polls `repository` (`OWNER/NAME`) once a minute, through `gh` as `github` does, and starts the workflow when a pull request that asks to go into `branch` opens. A draft does not count until it is ready for review; with `drafts: true` it counts when it opens. Only pull requests of authors with write or admin permission count, because anyone can open one: one of another author, or a draft, is passed over with a `trigger_skipped` event. Only what opens after publication counts, and each pull request starts one task: its new commits do not start another. Templates can use `.repository`, `.number`, `.title` (cut to 512 bytes), `.body` (cut to 16 KiB), `.url`, `.author`, `.branch` (the one it comes from), `.base` (the one it goes into), and `.commit` (its last one). To give the task the changes of the pull request, use a workflow with [`starts_from`](#starting-from-a-branch-or-a-pull-request). `cron`, `timezone`, `catch_up`, `sample`, and `label` are not allowed. Changing `repository` or `branch` restarts the trigger from the next minute.
 - `mail` looks at a folder of a mailbox once a minute, over an encrypted IMAP connection, and starts the workflow for each mail that arrives from an allowed sender:
 
   ```yaml
@@ -515,6 +526,7 @@ Each workflow has:
 - `projects`: required list of unique project IDs the workflow may run against.
 - `inputs`: optional map of input names to definitions (see below).
 - `steps`: required ordered list.
+- `starts_from`: optional name of the input that says which branch or pull request a task starts from. See [Starting from a branch or a pull request](#starting-from-a-branch-or-a-pull-request).
 - `fresh_session`: optional boolean, default `false`. `true` turns off provider session continuation for every agent step. See [Secrets](#secrets).
 - `rails`: optional rails for this workflow. See [Rails](#rails).
 
@@ -1101,6 +1113,7 @@ The default, `--template basic`, uses a `fake` profile for all three workflows. 
 | Workflow | Input | Steps |
 | --- | --- | --- |
 | `implement` | `task`, and an optional `summary` as its title | Implementer with the project check, reviewer, approval. The reviewer can send the work back twice, and [judges](#risk-based-approval) the approval. |
+| `review-pr` | `pull_request`, and an optional `summary` | The reviewer reads the changes of a [pull request or a branch](#starting-from-a-branch-or-a-pull-request), and you get what it found. |
 | `big-goal` | `goal` | The coordinator launches up to three `implement` tasks and [wakes](#coordinator-wakes) as they finish, until it returns `next: done`. |
 
 ### Coordinator template
@@ -1205,6 +1218,28 @@ Task and approval IDs in examples are illustrative.
 - The review shows only what the new task adds, because its evidence is measured from the base's commit. Its branch holds both, so delivering it into a branch also brings in the base's work if it is not there yet.
 - The workspace has the base's work and nothing that landed on the project's branch since; the delivery merges the two.
 - `resubmit` and `recover retry` keep the base.
+
+### Starting from a branch or a pull request
+
+With `starts_from`, a task starts with changes that someone already made, which is what a review needs:
+
+```yaml
+workflows:
+  review-pr:
+    projects: [sandbox]
+    inputs:
+      pull_request: {type: string, required: true, max_bytes: 300}
+    starts_from: pull_request
+    steps:
+      - {id: review, type: agent, role: Reviewer, prompt: "Review the changes."}
+      - {id: approval, type: approval, of: [review]}
+```
+
+It names a required string input. Its value is a local branch, a branch of the remote that the project already has, such as `feature` or `origin/feature`, or a pull request of the remote `origin`: its number, with or without `#`, or its address. For a pull request, GoWorkerAI asks the remote and fetches its commits, without adding a branch to the project. Git signs in with what it already has and never asks.
+
+The workspace has the files of the last commit. The changes of the task are those since the point where the work left the base branch, or the branch that the pull request goes into, so the approval shows them. Agents get the same diff in `.git/changes.diff`, and are told to treat it as data. Work that no step changed further is not delivered: approving a review only ends it. If a step does change files, the delivery is one commit with the original changes and the new ones.
+
+Such a workflow takes no `--base`. Changing `starts_from` requires `config apply --yes`.
 
 ## Error codes
 

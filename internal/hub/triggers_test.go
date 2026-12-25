@@ -726,6 +726,51 @@ func TestGitHubTriggerConfigurationErrors(t *testing.T) {
 	}
 }
 
+const pullRequestTrigger = `{"source":"pull_request","project":"repo","repository":"owner/repo","branch":"develop",
+	"target":{"workflow":"demo","inputs":{"brief":"#{{.number}} {{.branch}} into {{.base}}"}}}`
+
+func TestPullRequestTriggerStartsOneTask(t *testing.T) {
+	db := openTestStore(t)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	api := func(_ context.Context, path string) ([]byte, error) {
+		switch {
+		case strings.Contains(path, "/permission"):
+			return []byte(`{"permission":"write"}`), nil
+		case strings.Contains(path, "/pulls?"):
+			return []byte(`[{"number":8,"state":"open","created_at":"2026-12-21T12:01:10Z","updated_at":"2026-12-21T12:01:10Z",
+				"user":{"login":"dev"},"head":{"ref":"feature"},"base":{"ref":"develop"}}]`), nil
+		}
+		return []byte("[]"), nil
+	}
+	h := New(Deps{Store: db, Specs: testAdapters(), Now: func() time.Time { return now }, GitHubAPI: api})
+	if _, err := h.Publish(t.Context(), triggerConfig(pullRequestTrigger), "none", true); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	pollTimes(t, h, 2)
+	now = now.Add(time.Minute)
+	pollTimes(t, h, 2)
+	if inputs := taskInputs(t, db); len(inputs) != 1 || inputs[0] != `{"brief":"#8 feature into develop"}` {
+		t.Fatalf("tasks = %v, want one for the pull request", inputs)
+	}
+}
+
+func TestPullRequestTriggerConfigurationErrors(t *testing.T) {
+	for name, definition := range map[string]string{
+		"bad repository": strings.Replace(pullRequestTrigger, "owner/repo", "owner", 1),
+		"no branch":      strings.Replace(pullRequestTrigger, `"branch":"develop",`, "", 1),
+		"label":          strings.Replace(pullRequestTrigger, `"branch"`, `"label":"x","branch"`, 1),
+		"drafts of git":  strings.Replace(strings.Replace(pullRequestTrigger, `"repository":"owner/repo"`, `"drafts":true`, 1), "pull_request", "git", 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := New(Deps{Store: openTestStore(t), Specs: testAdapters(), Now: time.Now})
+			if _, err := h.Publish(t.Context(), triggerConfig(definition), "none", true); err == nil {
+				t.Fatal("want a publication error")
+			}
+		})
+	}
+}
+
 func TestTriggerThatKeepsFailingNeedsAPerson(t *testing.T) {
 	db := openTestStore(t)
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)

@@ -1784,6 +1784,8 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .flow-panel .decision-path:not(:has(.is-picked)) > .decision-path-body > :is(.steps-builder-list, .path-add-step) { display: none; }
 .flow-panel .step-builder-card, .flow-panel .step-builder-card.is-picked { margin: 0; border: 0; background: none; box-shadow: none; }
 .flow-panel .step-card-body { animation: none; }
+.flow-panel .input-row-main { grid-template-columns: minmax(80px, 1fr) minmax(80px, 100px) auto; }
+.flow-panel .builder-section, .flow-panel .form-field { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .flow-panel .step-card-header { padding: 0 0 var(--s-2); }
 .flow-panel .step-card-body, .flow-panel .decision-path:has(.is-picked), .flow-panel .decision-path:has(.is-picked) > .decision-path-body { padding-inline: 0; border-left: 0; }
 .flow-panel :is(.step-builder-card, .step-card-body, .step-block) { grid-template-columns: minmax(0, 1fr); }

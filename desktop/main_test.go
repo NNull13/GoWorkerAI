@@ -560,6 +560,13 @@ assert.equal(logic.workflowTemplate("review-only", readers).steps[0].profile, "r
 delete readers.profiles.reader;
 assert.equal(logic.workflowTemplate("invoice", readers).steps[0].profile, "boss");
 
+const tplPull = logic.workflowTemplate("review-pr", baseConfig);
+assert.equal(tplPull.steps[0].profile, "ops");
+assert.ok(tplPull.inputs[tplPull.starts_from].required);
+const renamedPull = logic.applyWorkflowEdit({...baseConfig, workflows: {"review-pr": tplPull}},
+  {originalName: "review-pr", name: "review-pr", projects: ["repo"], starts_from: "change", inputs: [{originalName: "pull_request", name: "change", kind: "text", required: true, max_bytes: "300"}]});
+assert.equal(renamedPull.workflows["review-pr"].starts_from, "change");
+
 const tplBlank = logic.workflowTemplate("blank", baseConfig);
 assert.deepEqual(tplBlank, { name: "", projects: ["repo"], inputs: {}, steps: [] });
 
@@ -830,6 +837,7 @@ assert.deepEqual(starter.workflows.implement.steps.map((step) => step.id), ["imp
 assert.equal(starter.workflows.implement.steps[0].check, true);
 assert.equal(starter.workflows.implement.steps[0].allow_empty, undefined);
 assert.deepEqual(starter.tools, [{name: "task.submit", kind: "hub", workflows: ["implement"], max_children: 3}]);
+assert.equal(starter.workflows["review-pr"].starts_from, "pull_request");
 assert.deepEqual([starter.profiles.coordinator.access, starter.profiles.coordinator.tools], ["read_only", ["task.submit"]]);
 assert.deepEqual(Object.keys(starter.team), ["coordinator", "implementer", "reviewer"]);
 assert.deepEqual(starter.workflows["big-goal"].steps.map((step) => [step.role, step.wake.max_wakes]), [["Coordinator", 12]]);
@@ -845,7 +853,7 @@ const unchecked = logic.starterManifest({root: "/work/repo", name: "repo", check
 assert.deepEqual(unchecked.projects.repo, {root: "/work/repo", max_parallel: 3});
 assert.equal(unchecked.workflows.implement.steps[0].check, undefined);
 assert.equal(unchecked.workflows.implement.steps[0].allow_empty, true);
-assert.deepEqual(Object.keys(unchecked.workflows), ["implement"]);
+assert.deepEqual(Object.keys(unchecked.workflows), ["implement", "review-pr"]);
 assert.throws(() => logic.starterManifest({root: "/work/repo", name: "bad name!", members: team("fake", "fake", "fake")}), /invalid project name/);
 assert.throws(() => logic.starterManifest({root: "/work/repo", name: "repo", members: team("unknown", "fake", "fake")}), /unsupported adapter/);
 assert.throws(() => logic.starterManifest({root: "/work/repo", name: "repo", members: team("fake", "fake", "antigravity")}), /cannot coordinate/);
@@ -853,7 +861,7 @@ assert.throws(() => logic.starterManifest({root: "/work/repo", name: "repo", mem
 const full = logic.starterManifest({root: "/work/repo", name: "repo", check: goTest, members: [...team("codex", "claude", "claude"), {role: "implementer", provider: "claude"}, {role: "designer", provider: "claude"}]});
 assert.deepEqual(Object.keys(full.team), ["coordinator", "implementer", "reviewer", "implementer-2", "designer"]);
 assert.deepEqual([full.team["implementer-2"].role, full.profiles["implementer-2"].adapter, full.max_slots], ["Implementer", "claude", 5]);
-assert.deepEqual([Object.keys(full.workflows), full.tools[0].workflows], [["implement", "design", "big-goal"], ["implement", "design"]]);
+assert.deepEqual([Object.keys(full.workflows), full.tools[0].workflows], [["implement", "design", "review-pr", "big-goal"], ["implement", "design"]]);
 assert.deepEqual(full.workflows.design.steps.map(({id, role}) => [id, role]), [["design", "Designer"], ["review", "Reviewer"], ["approval", undefined]]);
 const alone = logic.starterManifest({root: "/work/repo", name: "repo", members: team("claude", "", "claude")});
 assert.deepEqual(alone.workflows.implement.steps.slice(1), [{id: "approval", type: "approval", of: ["implement"], revise: "implement"}], "without a reviewer a person decides");
@@ -2134,6 +2142,12 @@ assert.deepEqual(logic.buildTrigger(form, {source: "schedule", cron: "0 9 * * *"
 assert.deepEqual(logic.buildTrigger({...form, source: "schedule"}),
   {source: "schedule", project: "app", cron: "0 9 * * *", timezone: "UTC", catch_up: "once", target: {workflow: "fix", inputs: {issue: "{{.title}}"}}, limits: {max_open: 1}});
 assert.deepEqual(logic.buildTrigger({...form, source: "github", repository: "octo/widgets", label: "go"}).label, "go");
+const pulls = {...form, source: "pull_request", repository: " octo/widgets ", label: "go"};
+assert.deepEqual(logic.buildTrigger(pulls), {
+  source: "pull_request", project: "app", repository: "octo/widgets", branch: "main", target: {workflow: "fix", inputs: {issue: "{{.title}}"}}, limits: {max_open: 1},
+}, "drafts wait unless the person says that they count");
+assert.equal(logic.buildTrigger({...pulls, drafts: true}).drafts, true);
+assert.equal(logic.newTriggerID({}, "fix", "pull_request"), "fix-pulls");
 
 const mail = {...form, source: "mail", address: " bot@gmail.com ", from: "ana@example.com, luis@example.com;", server: "", verifier: " ", folder: "Tareas"};
 assert.deepEqual(logic.buildTrigger(mail).mail, {address: "bot@gmail.com", from: ["ana@example.com", "luis@example.com"], folder: "Tareas"}, "what the daemon knows is left out");

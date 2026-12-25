@@ -19,6 +19,14 @@ func (e *ConflictError) Error() string {
 	return "the merge conflicts in " + strings.Join(e.Files, ", ")
 }
 
+// Work is a change that someone already made: the commit where it started and
+// its last one.
+type Work struct{ Start, Head string }
+
+// WorkDiffFile holds, in a workspace that starts with work, the diff of it. It is
+// in the repository of the workspace, so it is not part of the changes.
+const WorkDiffFile = ".git/changes.diff"
+
 // Workspace isolates the files a task changes and captures evidence of those changes.
 //
 // A workspace has its own repository, which its task may change at will: what

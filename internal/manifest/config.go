@@ -234,7 +234,9 @@ type Workflow struct {
 	FreshSession bool             `json:"fresh_session,omitempty" yaml:"fresh_session,omitempty"`
 	Projects     []string         `json:"projects,omitempty" yaml:"projects,omitempty"`
 	Inputs       map[string]Input `json:"inputs,omitempty" yaml:"inputs,omitempty"`
-	Steps        []Step           `json:"steps,omitempty" yaml:"steps,omitempty"`
+	// StartsFrom names the input that says which branch or pull request a task starts with.
+	StartsFrom string `json:"starts_from,omitempty" yaml:"starts_from,omitempty"`
+	Steps      []Step `json:"steps,omitempty" yaml:"steps,omitempty"`
 
 	// Rails add to the top-level and project rails for this workflow.
 	Rails *Rails `json:"rails,omitempty" yaml:"rails,omitempty"`
@@ -564,7 +566,7 @@ func (p Profile) normalized() Profile {
 }
 
 func (w Workflow) normalized() Workflow {
-	n := Workflow{Projects: cloneStrings(w.Projects), FreshSession: w.FreshSession, Rails: w.Rails.normalized()}
+	n := Workflow{Projects: cloneStrings(w.Projects), FreshSession: w.FreshSession, StartsFrom: w.StartsFrom, Rails: w.Rails.normalized()}
 	if len(w.Inputs) > 0 {
 		n.Inputs = make(map[string]Input, len(w.Inputs))
 		for name, in := range w.Inputs {

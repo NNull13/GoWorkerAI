@@ -44,6 +44,8 @@ const (
 	RefusedPullRequest  = "pull_request"
 	RefusedClosedIssue  = "issue_closed"
 	RefusedActor        = "not_collaborator"
+	RefusedAuthor       = "author_not_collaborator"
+	RefusedDraft        = "draft"
 	RefusedOwnDelivery  = "own_delivery"
 )
 

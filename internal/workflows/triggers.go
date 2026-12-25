@@ -20,12 +20,16 @@ type Trigger struct {
 	GitHub   *triggers.GitHub
 	Git      *triggers.Git
 	Mail     *triggers.Mail
-	Finished *triggers.Finished
+	// PullRequests is the source of a pull_request trigger, and Drafts whether drafts count.
+	PullRequests *triggers.PullRequests
+	Drafts       bool
+	Finished     *triggers.Finished
 	// Sample is a representative request of a webhook trigger.
 	Sample *triggers.Item
 	// MailConfig is the mailbox of a mail trigger as the manifest writes it.
 	MailConfig triggers.MailConfig
-	// Repository and Label configure a github trigger.
+	// Repository and Label configure a github trigger, and Repository and Branch
+	// a pull_request one.
 	Repository string
 	Label      string
 	// Branch configures a git trigger.
@@ -52,6 +56,8 @@ func (t Trigger) SourceKey() string {
 		return t.Source + "/" + t.Timezone + "/" + t.Cron
 	case t.GitHub != nil:
 		return t.GitHub.SourceKey()
+	case t.PullRequests != nil:
+		return t.PullRequests.SourceKey()
 	case t.Git != nil:
 		return t.Git.SourceKey()
 	case t.Mail != nil:
@@ -71,7 +77,7 @@ func (t Trigger) ByRequest() bool {
 
 func (t Trigger) widens(prior Trigger) bool {
 	return prior.Source != t.Source || prior.Project != t.Project || prior.Workflow != t.Workflow ||
-		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch || prior.After != t.After || prior.Outcome != t.Outcome || !prior.MailConfig.Equal(t.MailConfig) ||
+		prior.Cron != t.Cron || prior.Repository != t.Repository || prior.Label != t.Label || prior.Branch != t.Branch || t.Drafts && !prior.Drafts || prior.After != t.After || prior.Outcome != t.Outcome || !prior.MailConfig.Equal(t.MailConfig) ||
 		prior.Timezone != t.Timezone || !maps.Equal(prior.Inputs, t.Inputs) ||
 		catchUpRank(t.CatchUp) > catchUpRank(prior.CatchUp) ||
 		len(prior.Conditions.Rules) > 0 && !prior.Conditions.Equal(t.Conditions) ||

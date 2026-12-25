@@ -82,6 +82,9 @@ func (h *Hub) Submit(ctx context.Context, req storage.Request) (tasks.Task, bool
 		return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: err}
 	}
 	if req.BaseTaskID != "" {
+		if workflow.StartsFrom != "" {
+			return tasks.Task{}, false, &Error{Kind: InputInvalid, Err: fmt.Errorf("workflow %q starts from the branch or pull request of its input %q, so it takes no base task", req.Workflow, workflow.StartsFrom)}
+		}
 		if err := h.checkBaseTask(ctx, cfg.Projects[req.Project], req); err != nil {
 			return tasks.Task{}, false, err
 		}
