@@ -929,3 +929,39 @@ assert.deepEqual(show("currentSnapshot = {}"), [false, "load.stale", "goworker s
 assert.deepEqual(show("connectionError = null"), [true, "", "", false], "back again");
 `, "app/views/hub.js")
 }
+
+func TestAgentWordsReadAsText(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context } = makeWindow();
+load(context, process.argv[1]);
+const flat = (node) => typeof node === "string" ? node : "<" + node.tag + ">" + node.textContent + node.children.map(flat).join("") + "</" + node.tag + ">";
+for (const [text, want] of [
+  ["Done in \x60a.go\x60.", "<p>Done in <code>a.go</code>.</p>"],
+  ["**Fix in \x60a.go\x60:** ok", "<p><strong>Fix in <code>a.go</code>:</strong> ok</p>"],
+  ["## Result\n- one\n  * two\n3 - 2", "<p><strong>Result</strong>\n• one\n  • two\n3 - 2</p>"],
+  ["a\n\x60\x60\x60go\n- x\n\x60\x60\x60\nb", "<p>a</p><pre>- x\n</pre><p>b</p>"],
+  ["2 ** 3 ** 4 and \x60**raw**\x60", "<p>2 ** 3 ** 4 and <code>**raw**</code></p>"],
+]) assert.equal(context.proseNode(text).children.map(flat).join(""), want, text);
+`, "app/ui.js")
+}
+
+// A delivery comes after the end of a task and does not make it longer.
+func TestTaskTimeEndsWithTheTask(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+context.spanText = (ms) => ms / 1000 + "s";
+context.cancellableStatuses = new Set(["running"]);
+context.GoWorkerLogic = { stepPosition: () => ({}), takenPaths: () => ({}) };
+vm.runInContext('var shownTaskId = "t_1", currentSnapshot = {tasks: [{id: "t_1", status: "succeeded"}]};', context);
+const source = fs.readFileSync(process.argv[1], "utf8");
+vm.runInContext(source.slice(source.indexOf("function updateSummaryTimes"), source.indexOf("// detailKinds are")), context);
+const at = (second) => new Date(second * 1000).toISOString();
+const events = [{kind: "queued", at: at(0)}, {kind: "succeeded", at: at(33)}];
+for (const later of [[], [{kind: "delivered", at: at(400)}]]) {
+  context.updateSummaryTimes([...events, ...later]);
+  assert.match($("task-summary-times").textContent, /task.took.*"33s"/);
+}
+`, "app/views/task.js")
+}

@@ -142,16 +142,26 @@ function appendField(list, key, value, className) {
   list.append(row);
 }
 
-// proseNode shows the words of an agent as text to read: `code` and **strong** get their look, and a
-// block of code keeps its lines.
+// inlineNodes gives `code` and **strong** their look. Strong words can hold code.
+function inlineNodes(text) {
+  return text.split(/(`[^`\n]+`|\*\*(?=\S)(?:`[^`\n]+`|[^*`\n])+(?<=\S)\*\*)/).filter(Boolean).map((piece) => {
+    if (/^`.+`$/.test(piece)) return element("code", "", piece.slice(1, -1));
+    if (!/^\*\*.+\*\*$/.test(piece)) return piece;
+    const strong = element("strong");
+    strong.append(...inlineNodes(piece.slice(2, -2)));
+    return strong;
+  });
+}
+
+// proseNode shows the words of an agent as text to read: headings, lists and code get their look, and
+// a block of code keeps its lines.
 function proseNode(text) {
   const node = element("div", "prose");
   text.split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m).forEach((part, index) => {
     if (index % 2) node.append(element("pre", "review-output", part));
     else if (part.trim()) {
       const words = element("p", "");
-      words.append(...part.trim().split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).filter(Boolean).map((piece) => (
-        /^`.+`$/.test(piece) ? element("code", "", piece.slice(1, -1)) : /^\*\*.+\*\*$/.test(piece) ? element("strong", "", piece.slice(2, -2)) : piece)));
+      words.append(...inlineNodes(part.trim().replace(/^#{1,6} +([^*\n]+)$/gm, "**$1**").replace(/^( *)[-*] +/gm, "$1• ")));
       node.append(words);
     }
   });

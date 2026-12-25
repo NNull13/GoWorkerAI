@@ -133,8 +133,9 @@ function updateSummaryTimes(events) {
     node.textContent = "";
     return;
   }
-  const last = events.at(-1);
   const active = cancellableStatuses.has(task.status);
+  // A delivery or a note comes after the end of the task and is not part of its time.
+  const last = events.findLast((event) => active || event.kind === task.status) ?? events.at(-1);
   const time = spanText((active ? Date.now() : Date.parse(last.at)) - Date.parse(created.at));
   const position = GoWorkerLogic.stepPosition(currentSnapshot.workflows?.[task.workflow]?.steps, task.step, GoWorkerLogic.takenPaths({ events }));
   node.textContent = [

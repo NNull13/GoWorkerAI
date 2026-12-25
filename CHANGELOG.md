@@ -5,6 +5,7 @@ User-visible changes on `develop`.
 ## Unreleased
 
 - Finished work that is ready to deliver no longer goes unnoticed: the Cockpit, the column **Waiting for you** of **Work**, `goworker inbox` and `goworker next` list it, and `GET /inbox` returns it in `ready`. It leaves the list when you deliver it, merge its branch with Git, delete the branch, or choose **Do not deliver** (`goworker handle`).
+- The words of an agent show their headings and lists as such, and the time of a task no longer grows when you deliver it.
 - The window draws each workflow as a map: its steps in a line that opens at a decision and closes below it. You see it in the cards of **Flows**, in the templates, in the editor and in a task, where the map is live: it shows what is done, what runs, which path the task took and where it failed.
 - The editor of a workflow shows one line for each step and opens one step at a time. The map stays on top; click a step or a path in it to go there.
 - **Search or do** (Cmd+K or Ctrl+K) goes to any task, workflow or page and starts the usual actions from the keyboard.
