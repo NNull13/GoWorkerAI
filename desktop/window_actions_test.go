@@ -17,7 +17,7 @@ function makeWindow() {
       this.tag = tag;
       this.children = [];
       this.dataset = {};
-      this.style = {};
+      this.style = { setProperty() {} };
       this.listeners = {};
       this.attributes = {};
       this.value = "";

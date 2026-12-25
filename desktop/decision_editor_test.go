@@ -393,7 +393,7 @@ assert.deepEqual([test.value, test.disabled], ["equals", true]);
 next.inputs.shift();
 context.refreshDecisions();
 assert.deepEqual([field.value, test.hidden, holder.hidden], ["", true, true]);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // The warning of a path without a review has one button, which puts the review where it works.
@@ -404,7 +404,7 @@ const decide = (...paths) => ({ id: "route", type: "decision", paths: paths.map(
 const outline = (steps) => steps.map((step) => step.paths ? step.paths.map((path) => outline(path.steps)) : step.type === "approval" ? "review of " + step.of : step.id);
 for (const [name, steps, warnings, after] of [
   ["an agent always runs", [agent("a", "reader"), decide({ steps: [agent("b", "dev")] })],
-    [["This path changes files with no review after it.", "Add Your review below the decision"]], ["a", [["b"], []], "review of a,b"]],
+    [["This path changes files with no review after it.", "Add Your review after the decision"]], ["a", [["b"], []], "review of a,b"]],
   ["no agent always runs", [decide({ steps: [agent("b", "dev")] })],
     [["This path changes files with no review after it.", "Add Your review to this path"]], [[["b", "review of b"], []]]],
   ["the path finishes", [agent("a", "dev"), decide({ then: "finish" }), { id: "ok", type: "approval", of: ["a"] }],
@@ -429,7 +429,7 @@ assert.equal(byClass("review-warning").every(({ hidden }) => hidden), true);
 state.steps[0].paths[0].steps[0].profile = "dev";
 context.refreshDecisions();
 assert.equal(byClass("review-warning").filter(({ hidden }) => !hidden).length, 1);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 func TestStepsMoveBetweenPaths(t *testing.T) {
@@ -452,7 +452,7 @@ const open = () => {
     choose: (index) => page.all((node) => node.tag === "select", page.$("flow-dialog-body")).forEach((select) => { select.value = String(index); select.onchange(); }),
     answer: (index) => page.$("flow-dialog-actions").children[index].onclick() };
 };
-const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “Route”", "Deep: In", "Deep: Otherwise", "Below “Deep”", "At the end of the flow"];
+const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "After “Route”", "Deep: In", "Deep: Otherwise", "After “Deep”", "At the end of the workflow"];
 {
   const page = open();
   const [draft] = page.route.paths[0].steps;
@@ -470,7 +470,7 @@ const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “
   // The place is counted without the step that leaves the same list.
   const page = open();
   page.press("Move to…", page.card(page.state.steps[0].uid));
-  page.choose(page.choices().indexOf("Below “Route”"));
+  page.choose(page.choices().indexOf("After “Route”"));
   page.answer(0);
   assert.equal(page.outline(), "route(draft check | deep(low | ) | ) read ok");
 }
@@ -479,17 +479,17 @@ const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “
   const deep = page.route.paths[1].steps[0];
   // Two decisions can hold each other, and none can hold itself.
   page.press("Move to…", page.card(deep.uid));
-  assert.deepEqual(page.choices(), ["Route: Big", "Route: Otherwise", "Below “Route”", "At the end of the flow"]);
+  assert.deepEqual(page.choices(), ["Route: Big", "Route: Otherwise", "After “Route”", "At the end of the workflow"]);
   page.choose(3);
   page.answer(0);
   assert.equal(page.outline(), "read route(draft check |  | ) ok deep(low | )");
   page.press("Move to…", page.card(page.route.uid));
-  assert.deepEqual(page.choices(), ["Deep: In", "Deep: Otherwise", "At the end of the flow"]);
+  assert.deepEqual(page.choices(), ["Deep: In", "Deep: Otherwise", "At the end of the workflow"]);
 }
 {
   const page = open();
   page.press("Duplicate to…", page.card(page.route.uid));
-  assert.deepEqual(page.choices(), ["Right below it", "At the end of the flow"]);
+  assert.deepEqual(page.choices(), ["Right after it", "At the end of the workflow"]);
   page.answer(0);
   assert.equal(page.outline(), "read route(draft check | deep(low | ) | ) route-2(draft-2 check-2 | deep-2(low-2 | ) | ) ok");
   const copy = page.state.steps[2];
@@ -508,13 +508,13 @@ const everywhere = ["Route: Big", "Route: Inner", "Route: Otherwise", "Below “
   const { state, card, press, all, $, context } = flowPage(config([outer, other]), "mail");
   const places = () => all((node) => node.tag === "option", $("flow-dialog-body")).map((node) => node.textContent);
   press("Move to…", card(state.steps[0].uid));
-  assert.deepEqual(places(), ["At the end of the flow"]);
+  assert.deepEqual(places(), ["At the end of the workflow"]);
   $("flow-dialog-actions").children[1].onclick();
   // With room for more levels, it would still not fit inside what it holds.
   context.GoWorkerLogic = { ...context.GoWorkerLogic, maxDecisionDepth: 4 };
   context.renderEditorSteps();
   press("Move to…", card(state.steps[0].uid));
-  assert.deepEqual(places(), ["Other: P", "Other: Otherwise", "At the end of the flow"]);
+  assert.deepEqual(places(), ["Other: P", "Other: Otherwise", "At the end of the workflow"]);
   $("flow-dialog-actions").children[1].onclick();
   press("Duplicate to…", card(state.steps[0].uid));
   $("flow-dialog-actions").children[0].onclick();
@@ -554,7 +554,7 @@ for (const [name, index, want] of [
   assert.equal(page.dialog.open, undefined);
   assert.equal(page.all((node) => node.textContent === "Delete path", page.card(page.route.uid)).length, 0);
 }
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // A person asks a question, folds a path and closes a menu without losing what they wrote.
@@ -654,7 +654,7 @@ menu.open = true;
 assert.equal(key("a"), false);
 assert.equal(key("Escape"), true);
 assert.equal(menu.open, false);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // Trying a decision sends its rules with the values as a person wrote them, and lights the path up.
@@ -742,7 +742,7 @@ const run = async () => {
   assert.deepEqual(sent, ["rule"]);
   assert.equal(route.trying.values[amount.uid], "many");
 })().catch((error) => { console.error(error); process.exit(1); });
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // An error that the daemon finds shows next to what it names, inside the paths that hold it.
@@ -777,7 +777,7 @@ context.handleWorkflowSaveError(new RequestError({ code: "CONFIG_INVALID", path:
 assert.deepEqual(shown, []);
 assert.match($("workflow-drawer-error").textContent, /wrong/);
 assert.equal(state.steps.length, 1);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // The picker of who does a step works with the keyboard as a list of the system, and what it sets
@@ -826,7 +826,7 @@ press("Home");
 press(" ");
 assert.deepEqual([step.profile, step.role], ["", "Builder"]);
 assert.match(button().attributes["aria-label"], /^Who does it, Any free Builder, 2 members/);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // A step that was removed can come back with all it had, until something else changes.
@@ -857,7 +857,7 @@ later.remove(1);
 later.context.workflowEditorState.steps[0].prompt = "New words.";
 later.context.syncUndo();
 assert.equal(later.undo.hidden, true, "undo would lose the new words");
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // A step only asks what makes sense where it is.
@@ -887,7 +887,7 @@ for (const [key, want] of [["ArrowDown", "ba"], ["ArrowDown", "ba"], ["ArrowUp",
   move(key);
   assert.equal(order(), want, key);
 }
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }
 
 // A path says its rules in its heading. A rule that reads what an agent may leave out says so, and
@@ -926,5 +926,5 @@ assert.equal(page.$("workflow-drawer-state").textContent, "No changes yet");
 page.state.isNew = true;
 page.context.syncPublish();
 assert.equal(page.$("workflow-drawer-publish").disabled, false, "a new flow can always be published");
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js", "app/views/decision_editor.js", "app/views/triggers.js", "app/views/workflows.js")
 }

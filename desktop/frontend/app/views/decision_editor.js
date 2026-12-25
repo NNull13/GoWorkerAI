@@ -211,7 +211,10 @@ function announceFlow(text) {
 // the first of the selectors that is there.
 function focusFlow(uid, ...selectors) {
   const card = document.querySelector(`[data-uid="${uid}"]`);
-  selectors.map((selector) => card?.querySelector(selector)).find(Boolean)?.focus();
+  const control = selectors.map((selector) => card?.querySelector(selector)).find(Boolean);
+  control?.focus();
+  // A step that the panel does not show takes the focus on its card of the graph.
+  if (!control || document.activeElement !== control) graphCardOf(uid)?.focus();
 }
 
 // decisionBody is the inside of the card of a decision.
@@ -830,12 +833,16 @@ function placeOf(step) {
   return { list, index: list.indexOf(step) };
 }
 
+// decisionLevels counts how many decisions of a list hold each other.
+function decisionLevels(steps) {
+  return Math.max(0, ...steps.map((step) => step.paths ? 1 + decisionLevels(step.paths.flatMap((path) => path.steps)) : 0));
+}
+
 // stepPlaces lists where a step can go: the end of the workflow, the end of a path, or right below a
 // decision. A decision never goes inside itself nor deeper than the daemon allows.
 function stepPlaces(moved) {
   const { steps } = workflowEditorState;
-  const levels = (some) => Math.max(0, ...some.map((step) => step.paths ? 1 + levels(step.paths.flatMap((path) => path.steps)) : 0));
-  const room = GoWorkerLogic.maxDecisionDepth - levels([moved]);
+  const room = GoWorkerLogic.maxDecisionDepth - decisionLevels([moved]);
   const places = GoWorkerLogic.placedSteps(steps)
     .filter(({ step, branches }) => step.paths && step !== moved && !branches.some((branch) => branch.step === moved))
     .flatMap(({ step, branches }) => {
@@ -880,8 +887,7 @@ function stepMenu(step, remove) {
     ...(own.index > 0 ? [[t("flow.path.up"), () => moveStep(step, -1, ".step-menu > summary")]] : []),
     ...(own.index < own.list.length - 1 ? [[t("flow.path.down"), () => moveStep(step, 1, ".step-menu > summary")]] : []),
     ...(others.length > 0 ? [[t("flow.step.move"), place(t("flow.step.move_title", { step: stepTitle(step) }), others, ({ list, index }) => {
-      own.list.splice(own.index, 1);
-      list.splice(list === own.list && index > own.index ? index - 1 : index, 0, step);
+      moveTo(step, list, index);
       return step;
     })]] : []),
     [t("flow.step.duplicate"), place(t("flow.step.duplicate_title", { step: stepTitle(step) }), [below, ...others], ({ list, index }) => {
@@ -906,6 +912,8 @@ function copySteps(steps, used, renamed) {
     });
     copy.from = step.from.map((id) => renamed.get(id) ?? id);
     copy.of = step.of.map((id) => renamed.get(id) ?? id);
+    copy.revise = renamed.get(step.revise) ?? step.revise;
+    if (step.rework) copy.rework = { ...step.rework, step: renamed.get(step.rework.step) ?? step.rework.step, field: renamed.get(step.rework.field) ?? "" };
     if (step.paths) {
       copy.name = decisionName(copy.id);
       copy.paths = copyPaths(step.paths, used, renamed);

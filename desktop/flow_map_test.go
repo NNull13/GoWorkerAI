@@ -39,6 +39,24 @@ const ends = (steps) => logic.flowLayout(steps).caps.filter(({ kind }) => kind =
 assert.equal(ends(flows["a line"]), 1);
 assert.equal(ends(flows["a decision"]), 2);
 assert.equal(ends([{ id: "route", type: "decision", paths: [{ name: "a", then: "finish" }], else: { then: "finish" } }]), 2);
+
+// The editor draws cards, a place for a step on every line and the loops below them.
+const card = { w: 200, h: 58 };
+const loopsOf = (step) => (step.id === "ok" ? [{ id: "one", kind: "revise", text: "again" }, { id: "gone", kind: "revise", text: "nowhere" }] : []);
+for (const [name, steps] of Object.entries(flows)) {
+  const map = logic.flowLayout(steps, { card, loopsOf });
+  const lists = 1 + map.labels.length;
+  assert.equal(map.slots.length, count[name] + lists, name + ": a place before each step and at the end of each line");
+  for (const { x, y } of map.slots) {
+    assert.ok(x > 0 && x < map.width && y > 0 && y < map.height, name + ": a place is inside the graph");
+    assert.ok(map.nodes.every((n) => Math.abs(n.x - x) > card.w / 2 || Math.abs(n.y - y) > card.h / 2), name + ": a place is on a line, not on a card");
+  }
+  for (const loop of map.loops) {
+    assert.doesNotMatch(loop.d, /NaN|undefined/, name);
+    assert.ok(loop.y > Math.max(...map.nodes.map((n) => n.y + card.h / 2)) && loop.y < map.height, name + ": a loop goes below the cards");
+  }
+}
+assert.deepEqual(logic.flowLayout(flows["a line"], { card, loopsOf }).loops.map(({ from, id }) => [from, id]), [["ok", "one"]]);
 `, "logic.js")
 }
 

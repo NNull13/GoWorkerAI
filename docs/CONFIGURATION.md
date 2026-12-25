@@ -4,7 +4,7 @@ This document defines the operator manifest, the task request, and the publish a
 
 ## Common changes
 
-`goworker init` and the window write a complete configuration, so you rarely start from nothing. Edit `goworker.yaml` and run `goworker config apply goworker.yaml`, or use the **Team** and **Flows** tabs. These are the usual changes:
+`goworker init` and the window write a complete configuration, so you rarely start from nothing. Edit `goworker.yaml` and run `goworker config apply goworker.yaml`, or use the **Team** and **Workflows** tabs. These are the usual changes:
 
 | To | Write |
 | --- | --- |
@@ -60,7 +60,7 @@ The rest of this page is the reference.
 
 ### Triggers
 
-The window writes schedules, commits, GitHub labels, mail, the end of other workflows and requests of other programs for you: **Flows**, **+ Trigger** on the card of a flow, or **Start** in its editor. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
+The window writes schedules, commits, GitHub labels, mail, the end of other workflows and requests of other programs for you: **Workflows**, **+ Trigger** on the card of a flow, or **Start** in its editor. Each trigger names a `project` and a `target.workflow` that is allowed on that project. The target's `inputs` map assigns a template string to each mapped workflow input. Required inputs need a mapping, and each template is at most 64 KiB. Validation parses the templates, renders a sample, and checks the resulting input values against the workflow.
 
 ```yaml
 triggers:
@@ -664,7 +664,7 @@ steps:
 
 **Trying it.** `goworker config try FILE WORKFLOW DECISION --values '{"classify.kind": "invoice", "classify.amount": 1850}'` prints the path that a decision gives for some values, the rules it read, and what was missing. It needs no daemon and no agent. A field that you leave out is a missing value.
 
-**Starting from one.** In the window, **Flows**, **+ New flow** has three templates with a decision: **Check invoices**, **Answer support mail** and **Review contracts**. [examples/check-invoice.yaml](../examples/check-invoice.yaml) is the first one as a file.
+**Starting from one.** In the window, **Workflows**, **+ New workflow** has three templates with a decision: **Check invoices**, **Answer support mail** and **Review contracts**. [examples/check-invoice.yaml](../examples/check-invoice.yaml) is the first one as a file.
 
 **Rounds.** A task takes a decision once. When a review or an approval sends the work back, the later rounds keep the path, so they run the same steps. If the rules would now give another path, the event of the decision says so. To take another path, start the task again.
 
@@ -685,7 +685,7 @@ An approval can end in three ways: approve, reject, or request changes. Requesti
 
 `max_revisions` accepts an integer from 1 through 5 on an approval step. Omit it to allow 2. A request beyond the limit fails with `REVISION_LIMIT` and leaves the approval pending, so it can still be approved or rejected. An explicit `max_revisions` is part of the workflow authority, like `max_fix_attempts`. A workflow needs an agent step before the approval to accept change requests.
 
-`revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes. Use it when a read-only reviewer step sits between the implementation and the approval. The implementer receives the feedback, then every following step runs again in order before a new approval opens. The named step must be an agent step declared before the approval. Its profile or every member of its role must allow edits (`edit` or `edit_and_run`). The field is part of the workflow authority.
+`revise` on an approval step names the earlier agent step that runs again when a reviewer requests changes. Use it when a read-only reviewer step sits between the implementation and the approval. The implementer receives the feedback, then every following step runs again in order before a new approval opens. The named step must be an agent step declared before the approval, which may be read-only. The field is part of the workflow authority.
 
 When the named step completes on the way to its approval, the step's provider session is saved for change requests at the gate and for [review rounds](#review-rounds), but only when its profile has a positive `max_continues` and the step declares a handoff `output` (a positive `max_continues` already requires one). A revision resumes the conversation when the same member and profile run the step again. It starts a new conversation if either condition is missing or no matching session is available. A quota restart of the revised step also starts a new conversation.
 
@@ -757,12 +757,14 @@ The gate uses the stricter of the policy in the task's pinned configuration and 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `step` | required | The agent step that runs again. It must be declared earlier and its profile, or every member of its role, must allow edits (`edit` or `edit_and_run`). |
+| `step` | required | The agent step that runs again. It must be declared earlier and always run before this one. It can be read-only, such as a draft that is written until it is good. |
 | `when.field` | required | A string field of this step's `output` with an `enum`. |
 | `when.equals` | required | The `enum` value that asks for another round. |
 | `max_rounds` | `2` | Rounds allowed for the step in the task, from 1 to 5. |
 
 When the step completes with `when.field` equal to `when.equals` and rounds remain, the task goes back to `step`. That step runs again with the handoff's `findings` field (or `summary` when `findings` is empty, or else the whole handoff) as reviewer feedback, the same "Reviewer feedback" section that a person's change request adds, and every following step runs again in order, including checks and their repairs. The reviewing step then also receives its own earlier findings, to check those first. When `step` is the `revise` target of the next approval, the round resumes the saved provider session like a change request at that approval. The next approval lists only the last round's attempts. Any other value, or a handoff that leaves the field out, moves on as usual.
+
+In the window, the editor of a workflow is a graph, and a round is a dashed line that goes back. Drag the round arrow of a step to an earlier step to draw it, or choose **Go back to** in the settings of the step. A step without an answer to decide it gets `verdict` and `findings`. The line of an approval is its `revise`, and the one of a check, its repairs.
 
 The rounds used are counted for the task and step, across attempts, pauses, restarts, and change requests at the approval. When they are spent, the task moves on to the next step even if the verdict still asks for changes. An approval then shows that verdict and the findings, so a person sees that the reviewer still asks for changes. `rework` is valid only on an agent step without `wake`. The field is part of the workflow authority.
 

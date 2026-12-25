@@ -138,7 +138,7 @@ for (const [name, decision, en, es] of [
     "Big, because Amount 1,850.5 is more than 1,000.", "Big, porque Amount 1850,5 es más que 1000."],
   ["no other", {path: "else", by: "rules", readings: [{...amount, met: "no"}]}, "Otherwise, because no other path matched.", "En otro caso, porque no se cumplió ningún otro camino."],
   ["missing value", {path: "zero", by: "unknown", missing: ["classify.amount"]},
-    "Zero, the one chosen in the flow for when Amount is missing.", "Zero, el elegido en el flujo para cuando falta Amount."],
+    "Zero, the one chosen in the workflow for when Amount is missing.", "Zero, el elegido en el workflow para cuando falta Amount."],
   ["a person", {path: "big", by: "person", missing: ["classify.kind", "classify.amount"]},
     "Big, chosen by a person because Kind and Amount were missing.", "Big, elegido por una persona porque faltaban Kind y Amount."],
   ["nothing recorded", {path: "big", by: "rules"}, "Big", "Big"],
@@ -155,7 +155,7 @@ for (const is of ["equals", "not_equals", "contains", "not_contains", "starts_wi
   assert.match(context.readingText({field: "classify.kind", is, value: "7", got: "7"}), /^Kind [^{}]*7/, is);
 }
 assert.match(context.readingText({...amount, got: "12345678901234567890.01"}), /12,345,678,901,234,567,890\.01/);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js")
 }
 
 func TestQuestionOfADecision(t *testing.T) {
@@ -195,7 +195,7 @@ context.renderPathPanel({...task, status: "running", reason: ""});
 assert.equal(focused.length, 2, "a focus outside of the question stays");
 assert.equal($("path-panel").hidden, true);
 assert.equal($("path-panel").children.length, 0);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js")
 }
 
 func TestPathsOfATask(t *testing.T) {
@@ -231,5 +231,5 @@ context.taskEvents.clear();
 // Without the workflow of the task there is no strip, and the reasons stay.
 assert.equal(context.renderTaskPaths({...task, workflow: "gone"}).length, 0);
 assert.equal(reasons().length, 1);
-`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/member_picker.js", "app/views/decisions.js")
+`, "logic.js", "i18n.js", "app/ui.js", "app/flow_map.js", "app/flow_graph.js", "app/member_picker.js", "app/views/decisions.js")
 }

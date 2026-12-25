@@ -1804,14 +1804,17 @@
       // originalId is the step that this one was, or was copied from: "" for a new one.
       const prev = prevById.get(item.originalId ?? id);
       const extra = {};
+      // Where the step sends the work back to: null for nowhere, and undefined for no change.
+      const sent = ["rework", "revise"].filter((k) => item[k] !== undefined);
       if (prev && typeof prev === "object") {
         for (const [k, v] of Object.entries(prev)) {
           if (!stepKnownKeys.has(k)) extra[k] = deepClone(v);
         }
       }
       for (const [k, v] of Object.entries(item)) {
-        if (!stepKnownKeys.has(k)) extra[k] = deepClone(v);
+        if (!stepKnownKeys.has(k) && v !== undefined) extra[k] = deepClone(v);
       }
+      for (const k of sent) if (item[k] === null) delete extra[k];
 
       const step = { id, type };
 
@@ -1900,7 +1903,14 @@
       }
       return step;
     };
-    return rawSteps.map(normalizeStep);
+    const out = rawSteps.map(normalizeStep);
+    // The step that judges for an approval may have been removed, or moved after it.
+    const seen = new Set();
+    for (const { step } of placedSteps(out)) {
+      if (step.judge && !seen.has(step.judge)) delete step.judge;
+      seen.add(step.id);
+    }
+    return out;
   }
 
   function applyWorkflowEdit(config, edit) {
@@ -2027,6 +2037,9 @@
       }
       if (sub === "output" || sub.startsWith("output.")) {
         return { section: "step", stepIndex, field: "output", advanced: true };
+      }
+      if (sub === "rework" || sub.startsWith("rework.") || sub === "revise") {
+        return { section: "step", stepIndex, field: "loop", advanced: false };
       }
       if (sub === "max_fix_attempts") {
         return { section: "step", stepIndex, field: "max_fix_attempts", advanced: true };
@@ -3430,22 +3443,33 @@
   // named leaves room for a name under the steps: "all" of them, or those of the "trunk" only.
   // text(path) gives the name of a path. states maps the ID of a step to its state in a task, and
   // taken a decision to its path; without them the map only shows the workflow.
-  function flowLayout(steps, { named = "", text = (path) => path.name, states = null, taken = {} } = {}) {
-    const R = 14, FAN = named ? 24 : 18, CAP = 12, space = 10;
-    const col = (deep) => named === "all" || (named && !deep) ? 104 : R * 2;
-    const under = (deep) => named === "all" || (named && !deep) ? 36 : 0;
-    const gapOf = (deep) => col(deep) > R * 2 ? 12 : 16;
-    const out = { nodes: [], labels: [], edges: [], caps: [] };
+  // card draws each step as a card of that size, for the editor. Then slots are the places of the
+  // lines where a step fits, and loops the lines that go back: loopsOf(step) lists where a step
+  // sends the work back to, each with the id of an earlier step.
+  function flowLayout(steps, { named = "", text = (path) => path.name, states = null, taken = {}, card = null, loopsOf = () => [] } = {}) {
+    const HALF = card ? card.w / 2 : 14, R = card ? card.h / 2 : 14;
+    const FAN = card ? 48 : named ? 24 : 18, CAP = card ? 44 : 12, space = card ? 28 : 10, LOOP = 38;
+    const wide = (deep) => !card && (named === "all" || (named && !deep));
+    const col = (deep) => wide(deep) ? 104 : HALF * 2;
+    const under = (deep) => wide(deep) ? 36 : 0;
+    const gapOf = (deep) => card ? 64 : wide(deep) ? 12 : 16;
+    const out = { nodes: [], labels: [], edges: [], caps: [], slots: [], loops: [] };
+    // A loop inside one list of steps has its line right below them.
+    const near = (seq) => !card ? [] : seq.flatMap((item, i) => loopsOf(item.step)
+      .filter(({ id }) => seq.slice(0, i).some((other) => other.id === id)).map((loop) => ({ ...loop, from: item.id })));
     const pill = (path) => Math.min(Math.max(Math.round(text(path.path).length * 7.4) + 24, 48), 156);
-    const sizeSeq = (seq, deep) => seq.reduce((all, item, i) => {
-      const own = size(item, deep);
-      return { w: all.w + own.w + (i ? gapOf(deep) : 0), up: Math.max(all.up, own.up), down: Math.max(all.down, own.down) };
-    }, { w: 0, up: R, down: R });
+    const sizeSeq = (seq, deep) => {
+      const all = seq.reduce((sum, item, i) => {
+        const own = size(item, deep);
+        return { w: sum.w + own.w + (i ? gapOf(deep) : 0), up: Math.max(sum.up, own.up), down: Math.max(sum.down, own.down) };
+      }, { w: 0, up: R, down: R });
+      return { ...all, steps: all.down, down: all.down + near(seq).length * LOOP };
+    };
     const size = (item, deep) => {
       if (!item.paths) return { w: col(deep), up: R, down: R + under(deep) };
       const lanes = item.paths.map((path) => {
         const inner = sizeSeq(path.steps, true);
-        return { ...inner, w: FAN + pill(path) + (path.steps.length ? gapOf(true) + inner.w : 0) + FAN };
+        return { ...inner, w: FAN + pill(path) + (path.steps.length ? gapOf(true) + inner.w : 0) + (card ? CAP : 0) + FAN };
       });
       const tall = lanes.reduce((sum, lane) => sum + lane.up + lane.down, 0) + space * (lanes.length - 1);
       return { w: col(deep) + Math.max(...lanes.map((lane) => lane.w)), up: Math.max(tall / 2, R), down: Math.max(tall / 2, R + under(deep)), lanes, tall };
@@ -3458,15 +3482,17 @@
     const stateOf = (item) => (states ? states[item.id] ?? "pending" : "");
     const into = { done: "done", current: "active", waiting: "done", failed: "failed", pending: "pending", skipped: "skipped", "": "" };
     // draw returns where the line goes on, or null when no path goes on.
-    const draw = (seq, x, y, from, off, deep) => {
+    const draw = (seq, x, y, from, off, deep, key) => {
       let at = from;
+      for (const [n, loop] of near(seq).entries()) out.loops.push({ ...loop, y: y + sizeSeq(seq, deep).steps + LOOP * (n + 0.6) });
       for (const [i, item] of seq.entries()) {
         const own = size(item, deep);
         const cx = x + col(deep) / 2;
         const state = off ? "skipped" : stateOf(item);
-        if (at !== null) out.edges.push({ d: line(at, y, cx - R, y), state: into[state] });
+        if (at !== null) out.edges.push({ d: line(at, y, cx - HALF, y), state: into[state] });
+        if (at !== null) out.slots.push({ list: key, index: i, x: (at + cx - HALF) / 2, y });
         out.nodes.push({ id: item.id, key: item.key, type: item.type, check: item.check, step: item.step, x: cx, y, state, deep });
-        at = cx + R;
+        at = cx + HALF;
         if (item.paths) {
           let top = y - own.tall / 2;
           const right = x + own.w;
@@ -3482,7 +3508,8 @@
             const start = x + col(deep) + FAN;
             out.edges.push({ d: line(at, y, start, ly), state: mark });
             out.labels.push({ key: path.key, path: path.path, decision: item.id, x: start, y: ly, w, state: mark, last: path.name === elsePath });
-            const end = path.steps.length ? draw(path.steps, start + w + gapOf(true), ly, start + w, other, true) : start + w;
+            const end = path.steps.length ? draw(path.steps, start + w + gapOf(true), ly, start + w, other, true, path.key) : start + w;
+            if (end !== null) out.slots.push({ list: path.key, index: path.steps.length, x: end + CAP / 2, y: ly });
             if (path.finish) {
               out.edges.push({ d: line(end, ly, end + CAP, ly), state: mark });
               out.caps.push({ x: end + CAP, y: ly, state: mark, kind: "end" });
@@ -3500,18 +3527,38 @@
       return at;
     };
     const tree = flowTree(steps);
-    if (!tree.length) return { ...out, width: 0, height: 0 };
+    if (!tree.length && !card) return { ...out, width: 0, height: 0 };
     const all = sizeSeq(tree, false);
     const pad = 4, y = all.up + pad;
-    const end = draw(tree, CAP + pad, y, pad + 3, false, false);
-    out.caps.unshift({ x: pad + 3, y, state: states ? "done" : "", kind: "start" });
+    // On cards, the start of the workflow is one more card.
+    const end = card ? draw(tree, pad + HALF * 2 + gapOf(false), y, pad + HALF * 2, false, false, "") : draw(tree, CAP + pad, y, pad + 3, false, false, "");
+    if (card) out.nodes.unshift({ id: "", key: "start", type: "start", step: null, x: pad + HALF, y, state: "", deep: false });
+    else out.caps.unshift({ x: pad + 3, y, state: states ? "done" : "", kind: "start" });
+    if (end !== null) out.slots.push({ list: "", index: tree.length, x: end + CAP / 2, y });
     if (end !== null) {
       const state = !states ? "" : Object.values(states).every((one) => ["done", "skipped"].includes(one)) ? "done" : "pending";
       out.edges.push({ d: line(end, y, end + CAP, y), state });
       out.caps.push({ x: end + CAP, y, state, kind: "end" });
     }
-    const right = Math.max(...out.nodes.map((n) => n.x + R), ...out.caps.map((cap) => cap.x + 5), ...out.labels.map((l) => l.x + l.w));
-    return { ...out, width: Math.ceil(right + pad), height: Math.ceil(all.up + all.down + pad * 2) };
+    const right = Math.max(...out.nodes.map((n) => n.x + HALF), ...out.caps.map((cap) => cap.x + 5), ...out.labels.map((l) => l.x + l.w));
+    let bottom = all.up + all.down + pad;
+    if (card) {
+      // A loop that leaves its list goes below everything.
+      for (const node of out.nodes) {
+        for (const loop of node.step ? loopsOf(node.step) : []) {
+          if (out.loops.some((known) => known.from === node.id && known.id === loop.id) || !out.nodes.some(({ id }) => id === loop.id)) continue;
+          bottom += LOOP;
+          out.loops.push({ ...loop, from: node.id, y: bottom - LOOP * 0.4 });
+        }
+      }
+      out.loops = out.loops.map((loop, n) => {
+        const from = out.nodes.find(({ id }) => id === loop.from), to = out.nodes.find(({ id }) => id === loop.id);
+        const [a, b] = [from.x - 24 - (n % 3) * 16, to.x + 24 + (n % 3) * 16], bend = 12;
+        return { ...loop, key: from.key, x: (a + b) / 2,
+          d: `M${a} ${from.y + R}V${loop.y - bend}Q${a} ${loop.y} ${a - bend} ${loop.y}H${b + bend}Q${b} ${loop.y} ${b} ${loop.y - bend}V${to.y + R + 7}` };
+      });
+    }
+    return { ...out, width: Math.ceil(right + pad), height: Math.ceil(bottom + pad) };
   }
 
   // firstSteps are the three things that show a new person the whole turn, and whether they are done.

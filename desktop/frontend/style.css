@@ -117,6 +117,11 @@ button:focus-visible, summary:focus-visible {
 .segmented button + button { border-left: 1px solid var(--line); }
 .segmented button:hover { color: var(--text); background: var(--hover); }
 .segmented button[aria-pressed="true"] { background: var(--green-bg); color: var(--green); }
+/* Choices of one size, in as many columns as fit. */
+.choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: var(--s-2); }
+.choice-grid button { min-height: 40px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r-m); background: transparent; color: var(--muted); font: inherit; font-size: var(--t-s); font-weight: 600; cursor: pointer; }
+.choice-grid button:hover { color: var(--text); background: var(--hover); }
+.choice-grid button[aria-pressed="true"] { border-color: var(--green); background: var(--green-bg); color: var(--green); }
 .segmented button:focus-visible, .metric:focus-visible { outline-offset: -3px; }
 
 .text-button { justify-self: start; min-height: 32px; padding: 4px 0; border: 0; background: none; color: var(--blue); font-size: var(--t-s); font-weight: 600; cursor: pointer; }
@@ -764,7 +769,6 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 #trigger-add-rule { justify-self: start; }
 .form-field:has(> #trigger-from) { grid-column: 1 / -1; }
 @media (max-width: 480px) {
-  #trigger-sources button { min-width: min-content; padding-inline: 6px; }
   .trigger-rule { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .trigger-rule > input { grid-area: 2 / 1 / auto / span 2; }
   .trigger-rule > button { grid-area: 1 / 3; }
@@ -959,7 +963,6 @@ div.workflow-starts .action-button { flex: 0 0 auto; margin-left: auto; }
 .yaml-copied { color: var(--green); font-size: var(--t-xs); font-weight: 600; }
 
 /* Workflow builder drawer */
-.workflow-drawer { width: min(760px, 100vw); }
 .drawer-footer-split { justify-content: space-between; flex-wrap: wrap; }
 .drawer-footer-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .fieldset-hint { color: var(--muted); font-size: var(--t-xs); margin-top: -4px; }
@@ -1456,8 +1459,6 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .task-map { margin-top: var(--s-4); }
 
 /* ---- Flow editor: one step at a time ------------------------------------------- */
-.editor-map { position: sticky; top: -18px; z-index: 4; margin-inline: -20px; padding: var(--s-3) 20px var(--s-2); border-block: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow-2); }
-.editor-map .flow-map { max-height: 190px; }
 .steps-builder-list { gap: 0; }
 #workflow-start-body { gap: 18px; }
 #workflow-triggers-section .action-button { flex: 0 0 auto; }
@@ -1533,7 +1534,7 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 
 /* What went away, with a way back, over the end of the editor. */
 .workflow-drawer .drawer-form { position: relative; }
-.undo-bar { position: absolute; z-index: 5; bottom: 76px; left: 50%; display: flex; align-items: center; gap: var(--s-3); max-width: calc(100% - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--overlay); box-shadow: var(--shadow-3), var(--edge); transform: translateX(-50%); animation: toast-in var(--d-3) var(--ease-out); }
+.undo-bar { position: absolute; z-index: 5; bottom: 76px; left: 50%; display: flex; align-items: center; gap: var(--s-3); width: max-content; max-width: calc(100% - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--overlay); box-shadow: var(--shadow-3), var(--edge); transform: translateX(-50%); animation: toast-in var(--d-3) var(--ease-out); }
 .undo-bar[hidden] { display: none; }
 .undo-bar > span { overflow-wrap: anywhere; }
 
@@ -1558,7 +1559,7 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 .step-builder-card:not(.is-open) > .step-card-header { padding-right: 48px; }
 .step-builder-card:not(.is-open, :hover, :focus-within) > .step-card-header > .step-card-controls { pointer-events: none; }
 /* The map scrolls inside itself; it never makes its panel wider. */
-#workflow-steps-section, .flow-lines, .editor-map, .task-map, .steps-builder-list { min-width: 0; }
+#workflow-steps-section, .flow-lines, .task-map, .steps-builder-list { min-width: 0; }
 #workflow-steps-section, .flow-lines, .steps-builder-list { grid-template-columns: minmax(0, 1fr); }
 
 /* ---- Command palette --------------------------------------------------------------- */
@@ -1648,10 +1649,6 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
   .decision-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .decision-actions .action-primary { grid-column: 1 / -1; }
   .decision-actions kbd { display: none; }
-  #trigger-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  #trigger-sources button { min-height: 44px; padding: 4px 6px; }
-  #trigger-sources button:nth-child(4) { border-left: 0; }
-  #trigger-sources button:nth-child(n + 4) { border-top: 1px solid var(--line); }
 }
 
 /* Honor the system "Reduce motion" setting: state changes apply at once, without slides or fades. */
@@ -1730,3 +1727,68 @@ button.flow-tag:hover { border-color: var(--violet); color: var(--text); }
 /* The form of a member opens in the middle, like the choice of a template. */
 .member-dialog { width: min(720px, calc(100% - 2rem)); height: auto; max-height: calc(100dvh - 4rem); margin: auto; border: 1px solid var(--line); border-radius: var(--r-l, 12px); box-shadow: 0 22px 56px rgba(0, 0, 0, .68); overflow: hidden; }
 .member-dialog .provider-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+
+/* ---- The workflow editor: the graph, and a panel for the step that is chosen ---- */
+.workflow-drawer.member-dialog { width: min(1440px, calc(100vw - 2rem)); height: min(920px, calc(100dvh - 2rem)); max-height: none; }
+.flow-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); flex: 1 1 auto; min-height: 0; }
+.flow-stage { user-select: none; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
+.flow-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); padding: var(--s-2) var(--s-4); border-bottom: 1px solid var(--line-soft); background: var(--surface); }
+.flow-tools .add-step-bar { margin: 0; padding: 0; }
+.flow-tools .add-step-btn { cursor: grab; }
+.flow-zoom { display: flex; align-items: center; gap: var(--s-1); color: var(--muted); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+.flow-zoom output { min-width: 40px; text-align: center; }
+.graph-paper { display: grid; place-content: safe center; flex: 1 1 auto; min-height: 0; padding: var(--s-6); overflow: auto; background: var(--bg) radial-gradient(var(--line) 1px, transparent 1.4px) 0 0 / 22px 22px; background-attachment: local; cursor: grab; }
+.graph-paper.is-panning, .graph-paper:is(.is-placing, .is-looping) { cursor: grabbing; user-select: none; }
+.flow-panel > .builder-section { margin: 0; padding: 0; border: 0; }
+.graph-canvas { position: relative; transform-origin: 0 0; }
+.flow-stage > .chip-empty { position: absolute; top: calc(50% + 72px); left: 50%; margin: 0; transform: translateX(-50%); }
+.graph-node { position: absolute; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--kind-line, var(--line-strong)); border-radius: var(--r-m); background: var(--raised); box-shadow: var(--shadow-1), var(--edge); color: var(--text); font: inherit; text-align: left; cursor: grab; transition: border-color var(--d-1), box-shadow var(--d-1), opacity var(--d-1); }
+.graph-node.flow-start { --kind: var(--soft); border-radius: var(--r-full); cursor: pointer; }
+.graph-node .flow-disc { flex: none; }
+.graph-node:hover { border-color: var(--kind); box-shadow: var(--shadow-2), var(--edge); }
+.graph-node.is-picked { border-color: var(--kind); box-shadow: 0 0 0 3px color-mix(in srgb, var(--kind) 26%, transparent), var(--shadow-2); }
+.graph-words { display: grid; min-width: 0; line-height: 17px; }
+.graph-title, .graph-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-title { font-size: var(--t-s); font-weight: 650; }
+.graph-what { color: var(--muted); font-size: var(--t-xs); }
+.graph-handle { position: absolute; display: grid; place-items: center; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 13px; line-height: 1; cursor: crosshair; opacity: .55; transition: opacity var(--d-1), color var(--d-1), border-color var(--d-1); }
+.graph-node:is(:hover, :focus-visible, .is-picked) + .graph-handle, .graph-handle:hover { border-color: var(--amber); color: var(--amber); opacity: 1; }
+.graph-loop { fill: none; stroke: var(--amber); stroke-width: 1.8; stroke-dasharray: 6 5; stroke-linecap: round; }
+.graph-loop.is-revise, .graph-loop.is-fix { stroke: color-mix(in srgb, var(--amber) 42%, var(--line)); }
+#graph-arrow path { fill: var(--amber); }
+.graph-loop-label { position: absolute; padding: 1px 9px; border: 1px solid var(--amber-line); border-radius: var(--r-full); background: var(--amber-bg); color: var(--amber); font: inherit; font-size: var(--t-xs); line-height: 18px; white-space: nowrap; cursor: pointer; transform: translate(-50%, -50%); }
+.graph-loop-label:is(.is-revise, .is-fix) { border-color: var(--line); background: var(--surface); color: var(--muted); }
+.graph-slot { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
+.graph-slot > summary { display: grid; place-items: center; width: 22px; height: 22px; min-height: 0; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; transition: transform var(--d-1), border-color var(--d-1), color var(--d-1), background-color var(--d-1); }
+.graph-slot > summary:hover, .graph-slot[open] > summary { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+.graph-slot[open] { z-index: 6; }
+.graph-slot > .card-menu-items { right: auto; left: 0; transform: scale(var(--unzoom)); transform-origin: 0 0; }
+.is-placing .graph-slot { opacity: .2; }
+.is-placing .graph-slot.is-free { opacity: 1; }
+.is-placing .graph-slot.is-free > summary { border-color: var(--accent); color: var(--accent); }
+.graph-slot.is-near > summary { background: var(--accent); color: var(--on-accent); transform: scale(1.7); }
+.is-looping .graph-node:not(.is-target, .is-held) { opacity: .35; }
+.graph-node.is-target { border-color: var(--amber); }
+.graph-node.is-target.is-near { background: var(--amber-bg); box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 30%, transparent); }
+.is-placing .graph-node.is-held { opacity: .4; }
+.graph-ghost { position: fixed; top: 0; left: 0; z-index: 20; display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; border: 1px solid var(--kind); border-radius: var(--r-m); background: var(--overlay); box-shadow: var(--shadow-3); font-size: var(--t-s); font-weight: 650; pointer-events: none; }
+
+/* The panel shows only the step that is chosen; the others are in the graph. */
+.flow-panel { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 15px; min-width: 0; min-height: 0; padding: var(--s-4); overflow-y: auto; }
+.flow-panel > .drawer-banner { position: sticky; top: 0; z-index: 4; max-height: 40%; overflow-y: auto; }
+.flow-panel-empty { margin: 0; padding: var(--s-5) var(--s-4); border: 1px dashed var(--line); border-radius: var(--r-m); color: var(--muted); font-size: var(--t-s); }
+.flow-panel .step-builder-card:not(.is-open), .flow-panel .step-builder-card.is-open:has(.step-builder-card.is-picked) > .step-card-header,
+.flow-panel .step-builder-card.is-open:has(.step-builder-card.is-picked) > .step-card-body > :not(.decision-paths),
+.flow-panel .step-builder-card.is-open:has(.step-builder-card.is-picked) > .step-card-body > .decision-paths > :not(:has(.is-picked)),
+.flow-panel .decision-path:has(.is-picked) > .decision-path-head, .flow-panel .decision-path:has(.is-picked) > .decision-path-body > :not(.steps-builder-list),
+.flow-panel .decision-path:not(:has(.is-picked)) > .decision-path-body > :is(.steps-builder-list, .path-add-step) { display: none; }
+.flow-panel .step-builder-card, .flow-panel .step-builder-card.is-picked { margin: 0; border: 0; background: none; box-shadow: none; }
+.flow-panel .step-card-body { animation: none; }
+.flow-panel .step-card-header { padding: 0 0 var(--s-2); }
+.flow-panel .step-card-body, .flow-panel .decision-path:has(.is-picked), .flow-panel .decision-path:has(.is-picked) > .decision-path-body { padding-inline: 0; border-left: 0; }
+.flow-panel :is(.step-builder-card, .step-card-body, .step-block) { grid-template-columns: minmax(0, 1fr); }
+.loop-fields { display: grid; gap: 10px; }
+@media (max-width: 900px) {
+  .flow-editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(200px, 45%) minmax(0, 1fr); }
+  .flow-stage { border-right: 0; border-bottom: 1px solid var(--line); }
+}

@@ -305,6 +305,13 @@ function stepToEditorStep(step) {
       || step?.fresh_session === true
       || (step?.max_revisions !== undefined && step?.max_revisions !== null),
     ),
+    rework: step?.rework ? {
+      step: step.rework.step ?? "",
+      field: outputFields.find(({ name }) => name === step.rework.when?.field)?.uid ?? "",
+      equals: step.rework.when?.equals ?? "",
+      max_rounds: String(step.rework.max_rounds ?? 2),
+    } : null,
+    revise: step?.revise ?? "",
     ...(type === "decision" && decisionToEditor(step)),
   };
 }
@@ -567,6 +574,9 @@ function cleanStepRefs(steps) {
     const earlier = new Set(earlierSteps(step).map(({ id }) => id));
     step.from = step.from.filter((ref) => earlier.has(ref));
     step.of = step.of.filter((ref) => earlier.has(ref));
+    const targets = step.rework || step.revise ? loopTargets(step) : [];
+    if (step.rework && !targets.includes(step.rework.step)) step.rework = null;
+    if (step.revise && !targets.includes(step.revise)) step.revise = "";
   }
 }
 
@@ -614,6 +624,7 @@ function renderEditorSteps() {
   if (!workflowEditorState) return;
   const { steps } = workflowEditorState;
   $("workflow-steps-empty").hidden = steps.length > 0;
+  $("workflow-panel-empty").hidden = Boolean(workflowEditorState.open);
   list.append(
     ...steps.map((step, index) => stepCard(step, steps, index, [])),
     reviewWarning((gap) => !gap.path && gap.steps === workflowEditorState.steps),
@@ -621,6 +632,7 @@ function renderEditorSteps() {
   renderStart();
   renderEditorMap();
   syncUndo();
+  syncPublish();
 }
 
 // renderStart says what starts the flow, where it runs and what it asks for. Like a step, it opens to be edited.
@@ -642,41 +654,22 @@ function renderStart() {
   ].join(" · ");
 }
 
-// renderEditorMap draws the flow above its steps. A stop opens its step.
-function renderEditorMap() {
-  const { steps, open } = workflowEditorState;
-  const displayMap = profileDisplayMap(currentConfig);
-  const owner = new Map(GoWorkerLogic.placedSteps(steps).flatMap(({ step }) => (step.paths ?? []).map((path) => [path, step])));
-  const scrolled = $("workflow-map").firstChild?.scrollLeft ?? 0;
-  $("workflow-map").replaceChildren(flowMap(steps, {
-    label: t("flow.map.label"),
-    picked: open,
-    named: "trunk",
-    pathText: (path) => pathTitle(owner.get(path), path),
-    name: (step) => step.type === "agent" ? [step.id, stepWho(step, displayMap)]
-      : [step.paths ? step.name || stepKindLabel("decision") : stepKindLabel(step.type), ""],
-    onPick: openStep,
-  }));
-  if (scrolled) $("workflow-map").firstChild.scrollLeft = scrolled;
-}
-
 function stepWho(step, displayMap) {
   return step.role || displayMap.get(step.profile)?.shortLabel || step.profile || t("workflows.step.member_choose");
 }
 
-// openStep opens one step, or the path of a decision, and closes the rest. The one that is open closes.
+// openStep shows one step, or the path of a decision, in the panel. The one that is there closes.
 function openStep(uid) {
-  for (const { step } of GoWorkerLogic.placedSteps(workflowEditorState.steps)) {
+  for (const { step, branches } of GoWorkerLogic.placedSteps(workflowEditorState.steps)) {
     const path = step.paths?.find((item) => item.uid === uid);
     if (path) path.folded = false;
+    if (step.uid === uid) for (const around of branches) around.path.folded = false;
   }
   workflowEditorState.open = workflowEditorState.open === uid ? "" : uid;
   renderEditorSteps();
   const card = document.querySelector(`#workflow-steps-section [data-uid="${uid}"]`);
   card?.querySelector(".step-open, .path-toggle")?.focus({ preventScroll: true });
   if (!workflowEditorState.open || !card) return;
-  // The map stays on top, as high as its paths need.
-  card.style.scrollMarginTop = `${$("workflow-map").offsetHeight + 8}px`;
   card.scrollIntoView({ block: "start", behavior: calmMotion() ? "auto" : "smooth" });
 }
 
@@ -844,7 +837,7 @@ function agentStepFields(stepObj) {
   const beforeCheck = list[index + 1]?.type === "check" || stepObj.max_fix_attempts !== "";
   return [
     buildMemberField(stepObj), promptField,
-    ...receivesBlock(stepObj), handsOverBlock(stepObj), ...(beforeCheck ? [fixBlock(stepObj)] : []),
+    ...receivesBlock(stepObj), handsOverBlock(stepObj), ...loopBlock(stepObj), ...(beforeCheck ? [fixBlock(stepObj)] : []),
     moreOptions(stepObj),
   ];
 }
@@ -874,9 +867,46 @@ function handsOverBlock(stepObj) {
   return stepBlock("step-output-group", t("workflows.step.output_label"), t("workflows.step.output_hint"), outList, add, stepProblem("output"));
 }
 
+// loopBlock chooses the earlier step that this one sends the work back to, when, and how many times.
+function loopBlock(stepObj) {
+  const targets = loopTargets(stepObj);
+  if (targets.length === 0) return [];
+  const { rework } = stepObj;
+  const change = (apply) => {
+    changeGraph(t("flow.loop.changed", { step: stepTitle(stepObj) }), apply);
+    focusFlow(stepObj.uid, ".step-loop-group select");
+  };
+  const names = targets.map((id) => [id, GoWorkerLogic.inputLabel(id)]);
+  if (stepObj.type === "approval") {
+    const select = flowSelect(t("flow.loop.revise"), [["", t("flow.loop.revise_last", { step: names.at(-1)[1] })], ...names], stepObj.revise, (id) => change(() => { stepObj.revise = id; }));
+    return [stepBlock("step-loop-group is-line", t("flow.loop.revise"), t("flow.loop.revise_hint"), select, stepProblem("loop"))];
+  }
+  const where = flowSelect(t("flow.loop.where"), [["", t("flow.loop.nowhere")], ...names], rework?.step ?? "", (id) => change(() => {
+    stepObj.rework = !id ? null : rework ? { ...rework, step: id } : newLoop(stepObj, id);
+  }));
+  const rows = [flowField(t("flow.loop.where"), where)];
+  if (rework) {
+    const answers = stepObj.outputFields.filter(({ kind }) => kind === "choice")
+      .flatMap((field) => field.choices.split(",").map((one) => one.trim()).filter(Boolean).map((choice) => [`${field.uid}/${choice}`, t("flow.loop.when_is", { field: field.name, value: choice })]));
+    const now = `${rework.field}/${rework.equals}`;
+    const when = flowSelect(t("flow.loop.when"), [...(answers.some(([id]) => id === now) ? [] : [[now, t("flow.loop.when_choose")]]), ...answers], now, (chosen) => change(() => {
+      const [field, ...rest] = chosen.split("/");
+      stepObj.rework = { ...rework, field, equals: rest.join("/") };
+    }));
+    const times = flowSelect(t("flow.loop.most"), [1, 2, 3, 4, 5].map((count) => [String(count), tn("workflows.step.times", { count })]), rework.max_rounds, (value) => change(() => {
+      stepObj.rework = { ...rework, max_rounds: value };
+    }));
+    rows.push(flowField(t("flow.loop.when"), when), flowField(t("flow.loop.most"), times));
+  }
+  const grid = element("div", "loop-fields");
+  grid.append(...rows);
+  return [stepBlock("step-loop-group", t("flow.loop.title"), t("flow.loop.hint"), grid, stepProblem("loop"))];
+}
+
 function fixBlock(stepObj) {
   const select = timesSelect("step-fix-attempts-input", t("workflows.step.fix_attempts_label"), t("workflows.step.fix_attempts_none"), stepObj.max_fix_attempts, (value) => {
     stepObj.max_fix_attempts = value;
+    renderEditorMap();
   });
   return stepBlock("step-fix-group is-line", t("workflows.step.fix_attempts_label"), t("workflows.step.fix_attempts_hint"), select, stepProblem("max_fix_attempts"));
 }
@@ -922,6 +952,7 @@ function approvalStepFields(stepObj) {
   return [
     stepBlock("step-of-group", t("workflows.step.of_label"), t("workflows.step.of_hint"), checks, stepProblem("of")),
     stepBlock("is-line", t("workflows.step.max_revisions_label"), t("workflows.step.max_revisions_hint"), revisions, stepProblem("max_revisions")),
+    ...loopBlock(stepObj),
   ];
 }
 
@@ -985,6 +1016,7 @@ function openWorkflowEditor(workflowName, templateKind, triggerEl) {
   const drawer = $("workflow-drawer");
   if (!drawer.open) drawer.showModal();
   workflowEditorState.saved = draftText();
+  fitGraph(0.65); // What opens can be read.
   syncPublish();
   $("workflow-undo").hidden = true;
   if (workflowEditorState.isNew) {
@@ -1020,16 +1052,25 @@ function newEditorStep(type, profile = "") {
     max_fix_attempts: "",
     max_revisions: "",
     fresh_session: false,
+    rework: null,
+    revise: "",
     advancedOpen: false,
   };
 }
 
-// addStep ends a list with a new step: that of the workflow, or that of a path.
-function addStep(type, list) {
-  const step = newEditorStep(type, type === "agent" ? profileOptionsList(currentConfig, "")[0]?.value : "");
+// addStep puts a new step in a list, that of the workflow or that of a path: at its end, or at index.
+// firstProfile is the member that a new step starts with. One that launches tasks is the last choice:
+// a workflow that it can launch must not have it.
+function firstProfile() {
+  const options = profileOptionsList(currentConfig, "").map(({ value }) => value);
+  return options.find((id) => !currentConfig.profiles?.[id]?.tools?.includes("task.submit")) ?? options[0];
+}
+
+function addStep(type, list, index = list.length) {
+  const step = newEditorStep(type, type === "agent" ? firstProfile() : "");
   step.id = GoWorkerLogic.nextStepId(type, allStepIds());
   if (type === "decision") Object.assign(step, { name: "", paths: newDecisionPaths(), unknown: "", trying: newTry() });
-  list.push(step);
+  list.splice(index, 0, step);
   workflowEditorState.open = step.uid;
   if (type === "approval") step.of = earlierSteps(step).filter((earlier) => earlier.type === "agent").map(({ id }) => id);
   renderEditorSteps();
@@ -1068,6 +1109,7 @@ function editorStateToEditPayload(state, forPreview = false) {
         type: "approval",
         of: [...s.of],
         max_revisions: s.max_revisions.trim(),
+        revise: s.revise || null,
       };
     }
     const validOutputFields = [];
@@ -1097,6 +1139,11 @@ function editorStateToEditPayload(state, forPreview = false) {
         : null,
       max_fix_attempts: s.max_fix_attempts.trim(),
       fresh_session: Boolean(s.fresh_session),
+      rework: s.rework ? {
+        step: s.rework.step,
+        when: { field: s.outputFields.find(({ uid }) => uid === s.rework.field)?.name.trim() ?? "", equals: s.rework.equals },
+        max_rounds: Number(s.rework.max_rounds),
+      } : null,
     };
   };
 
@@ -1244,6 +1291,7 @@ function showStepCardError({ step, branches }, field, message, openAdvanced = fa
     max_fix_attempts: ".step-fix-attempts-input",
     fresh_session: ".step-fresh-session-input",
     max_revisions: ".step-max-revisions-input",
+    loop: ".step-loop-group select",
     card: ".member-picker, .step-of-group input, .step-open",
   };
   const ctrl = card.querySelector(controlMap[field] || controlMap.card);
@@ -1350,6 +1398,13 @@ function validateWorkflowFormBeforePublish() {
       if (step.role && !teamRoleCounts(currentConfig).has(step.role)) {
         showStepCardError(place, "profile", t("workflows.step.role_nobody", { role: step.role }));
         return false;
+      }
+      if (step.rework) {
+        const asked = step.outputFields.find(({ uid }) => uid === step.rework.field);
+        if (!asked?.choices.split(",").some((one) => one.trim() === step.rework.equals)) {
+          showStepCardError(place, "loop", t("flow.loop.when_required"));
+          return false;
+        }
       }
       const seenOut = new Set();
       for (let j = 0; j < step.outputFields.length; j++) {
@@ -1649,6 +1704,7 @@ function refreshWorkflowsLanguage() {
 
 function initWorkflowsView() {
   $("workflow-start-icon").append(icon("start"));
+  initFlowGraph();
   $("workflow-new-button").addEventListener("click", () => openTemplatePicker($("workflow-new-button")));
   $("workflow-add-card").addEventListener("click", () => openTemplatePicker($("workflow-add-card")));
   $("workflows-go-home").addEventListener("click", () => {

@@ -41,13 +41,13 @@ const view = vm.createContext({
   t: (key) => key,
   inputLabelText: (name) => name,
   tn: (key, params) => key + "|" + params.role + "|" + params.count,
-  element: node,
+  element: node, structuredClone,
   $: () => fake,
 });
-for (const name of ["../flow_map", "../member_picker", "decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
+for (const name of ["../flow_map", "../flow_graph", "../member_picker", "decisions", "decision_editor", "workflows"]) vm.runInContext(fs.readFileSync(views + "/" + name + ".js", "utf8"), view);
 const state = view.buildInitialEditorState(workflowName, null, null);
 view.workflowEditorState = state;
-Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {} });
+Object.assign(view, { renderEditorSteps() {}, focusFlow() {}, announceFlow() {}, offerUndo(text, undo) { view.undo = undo; } });
 new Function("state", "view", edit)(state, view);
 state.projects = ["app"];
 view.refused = refused;
@@ -201,6 +201,49 @@ func TestFlowEditorSavesRoleSteps(t *testing.T) {
 			name: "unrelated edit keeps rework, revise, judge and output", workflow: "implement", edit: `state.steps[1].prompt = "Look again.";`,
 			want: func(t *testing.T, wf map[string]any) {
 				step(t, wf, "review")["prompt"] = "Look again."
+			},
+		},
+		{
+			name: "a step moved to another line", workflow: "implement", edit: `view.changeGraph("", () => view.moveTo(state.steps[2], state.steps, 1));`,
+			want: func(_ *testing.T, wf map[string]any) {
+				steps := wf["steps"].([]any)
+				gate := steps[2].(map[string]any)
+				gate["of"] = []any{"implement"}
+				delete(gate, "judge")
+				wf["steps"] = []any{steps[0], gate, steps[1]}
+			},
+		},
+		{
+			name: "a loop that would go forward is dropped", workflow: "implement", edit: `view.changeGraph("", () => view.moveTo(state.steps[1], state.steps, 0));`,
+			want: func(_ *testing.T, wf map[string]any) {
+				steps := wf["steps"].([]any)
+				delete(steps[1].(map[string]any), "rework")
+				wf["steps"] = []any{steps[1], steps[0], steps[2]}
+			},
+		},
+		{
+			name: "a drawn loop asks for an answer that decides it", workflow: "implement", validate: true,
+			setup: `const review = config.workflows.implement.steps[1]; delete review.rework; delete review.output; delete config.workflows.implement.steps[2].judge;`,
+			edit:  `view.sendBack(state.steps[1], "implement");`,
+			want: func(t *testing.T, wf map[string]any) {
+				review := step(t, wf, "review")
+				review["rework"] = map[string]any{"step": "implement", "when": map[string]any{"field": "verdict", "equals": "changes"}, "max_rounds": 2.0}
+				review["output"] = map[string]any{"fields": []any{
+					map[string]any{"name": "verdict", "type": "string", "required": true, "max_bytes": 2000.0, "enum": []any{"approve", "changes"}},
+					map[string]any{"name": "findings", "type": "string", "max_bytes": 4000.0},
+				}}
+			},
+		},
+		{
+			name: "a change to the graph is undone", workflow: "implement",
+			edit: `view.changeGraph("", () => view.moveTo(state.steps[2], state.steps, 0)); view.undo();`,
+		},
+		{
+			name: "a loop is changed and another one removed", workflow: "implement",
+			edit: `state.steps[1].rework.max_rounds = "4"; state.steps[2].revise = "";`,
+			want: func(t *testing.T, wf map[string]any) {
+				step(t, wf, "review")["rework"].(map[string]any)["max_rounds"] = 4.0
+				delete(step(t, wf, "approval"), "revise")
 			},
 		},
 		{
