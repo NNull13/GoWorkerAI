@@ -91,7 +91,7 @@ function sentPage(lang) {
   });
   load(context, ...process.argv.slice(4));
   Object.assign(context, { openTask: (id) => requests.push("open " + id), sendAction: async (url) => { requests.push(url); } });
-  const task = (id, status, more) => ({ id, title: "Task " + id, workflow: "implement", project: "app", status, step: 0, source: "workflow", parent_id: "p", inputs: {}, ...more });
+  const task = (id, status, more) => ({ id, title: id + "-work", workflow: "implement", project: "app", status, step: 0, source: "workflow", parent_id: "p", inputs: {}, ...more });
   const plan = task("p", "waiting", { workflow: "plan", source: "operator", parent_id: undefined });
   const show = (children, wait = true) => {
     context.currentSnapshot.tasks = [plan, ...children];
@@ -112,7 +112,7 @@ context.taskEvents.set("a", [{ seq: 1, kind: "member_assigned", step: 0, at: "20
 const sent = [task("a", "running"), task("b", "succeeded"), task("c", "queued", { project: "docs" })];
 show([...sent, task("r", "running", { source: "agent" })]);
 const [group] = $("task-sent").children;
-assert.equal(words(group), "Sent to Implement Waiting for 2 of 3 tasks running Task a a ada works succeeded Task b b queued Task c c docs");
+assert.equal(words(group), "Sent to Implement Waiting for 2 of 3 tasks running a-work a ada works succeeded b-work b queued c-work c docs");
 assert.equal($("task-children-list").children.length, 1, "what it launched otherwise is apart");
 group.children[2].children[0].children[1].onclick();
 assert.deepEqual(requests, ["open a"]);
@@ -142,7 +142,7 @@ assert.deepEqual(requests, []);
 assert.equal($("mission-confirm").hidden, false);
 assert.match($("mission-confirm-title").textContent, /Cancelling it also stops them/);
 assert.equal($("mission-confirm-list").children.length, 1);
-assert.match(words($("mission-confirm-list")), /Task a/);
+assert.match(words($("mission-confirm-list")), /a-work/);
 show(children);
 assert.equal($("mission-confirm").hidden, false);
 $("mission-confirm-no").onclick();
