@@ -3,6 +3,7 @@ package models_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -111,6 +112,37 @@ func TestAllModelsExhaustedResumeAtEarliestReset(t *testing.T) {
 	}
 	if got := c.EventCount(t, task.ID, tasks.ModelFallback); got != 2 {
 		t.Fatalf("fallback count = %d", got)
+	}
+}
+
+// A person need not wait for the limit: with another model published, the task
+// goes on from its partial work.
+func TestRepinGoesOnBeforeTheLimitEnds(t *testing.T) {
+	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	c := hubtest.StartContinueHub(t, hubtest.ContinueConfig(1, `,"model":"a"`), hubtest.Sequence(
+		fake.Config{QuotaByModel: map[string]agents.QuotaError{"a": {ResumeAt: now.Add(4 * time.Hour)}}},
+		hubtest.Reply(hubtest.DoneReport, "b-new", 10),
+	))
+	task := c.SubmitTask(t, "repo")
+	hubtest.WaitForStatus(t, c.Db, task.ID, tasks.Paused)
+	if _, err := c.Repin(t.Context(), task.ID); !errors.Is(err, storage.ErrConflict) || !strings.Contains(err.Error(), "another provider first") {
+		t.Fatalf("repin to the same configuration = %v", err)
+	}
+	active, err := c.Db.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Publish(t.Context(), []byte(hubtest.ContinueConfig(1, `,"model":"b"`)), active.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Repin(t.Context(), task.ID); err != nil {
+		t.Fatal(err)
+	}
+	hubtest.WaitForStatus(t, c.Db, task.ID, tasks.AwaitingApproval)
+	calls := c.Agent.Steps()
+	if len(calls) != 2 || calls[1].Model != "b" || calls[1].Session != "" || calls[1].Workspace != calls[0].Workspace ||
+		!strings.HasPrefix(calls[1].Prompt, prompts.ModelFallbackPreamble) {
+		t.Fatalf("calls = %+v", calls)
 	}
 }
 

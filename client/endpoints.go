@@ -141,8 +141,8 @@ func (c *Client) CancelTask(ctx context.Context, id string) (Acceptance, error) 
 	return call[Acceptance](ctx, c, http.MethodPost, path+"/cancel", nil, 0)
 }
 
-// RepinTask moves a task held for a repin to the active configuration and
-// queues it again.
+// RepinTask moves a task held for a repin, or paused by a usage limit, to the
+// active configuration and queues it again.
 func (c *Client) RepinTask(ctx context.Context, id string) (Task, error) {
 	path, err := resourcePath("tasks", id)
 	if err != nil {

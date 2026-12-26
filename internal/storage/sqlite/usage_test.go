@@ -105,7 +105,7 @@ func TestPausedTaskCancels(t *testing.T) {
 	assertStatus(t, s, a.ID, tasks.Cancelled)
 }
 
-func TestRepinReadiesOnlyHeldTasks(t *testing.T) {
+func TestRepinReadiesPausedTasks(t *testing.T) {
 	ctx := t.Context()
 	s := openTestStore(t, ":memory:")
 	quota := claimTestTask(t, s)
@@ -144,18 +144,11 @@ func TestRepinReadiesOnlyHeldTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tt := range []struct {
-		name string
-		id   string
-	}{
-		{"quota pause", quota.ID},
-		{"unknown task", "t_999"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := s.Repin(ctx, tt.id, next.ID); err == nil {
-				t.Fatal("repin succeeded")
-			}
-		})
+	if _, err := s.Repin(ctx, "t_999", next.ID); err == nil {
+		t.Fatal("repin of an unknown task succeeded")
+	}
+	if got, err := s.Repin(ctx, quota.ID, next.ID); err != nil || got.Status != tasks.Ready || !got.ResumeAt.IsZero() {
+		t.Fatalf("repin of a limit pause = %+v, %v", got, err)
 	}
 	got, err := s.Repin(ctx, held.ID, next.ID)
 	if err != nil {

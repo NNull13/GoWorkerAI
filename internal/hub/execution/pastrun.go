@@ -82,7 +82,7 @@ func (p *pastRun) observe(ctx context.Context, event tasks.Event) error {
 			return err
 		}
 		switch reason {
-		case tasks.ReadyQuotaElapsed:
+		case tasks.ReadyQuotaElapsed, tasks.ReadyLimitSkipped:
 			p.evidence.Cut = prompts.ModelFallbackPreamble
 		case tasks.ReadyLoginResumed:
 			p.evidence.Cut = prompts.LoginPreamble

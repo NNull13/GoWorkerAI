@@ -203,3 +203,29 @@ vm.runInContext("renderWork(parent, work, undefined)", context);
 assert.equal(context.parent.children[0].textContent, "review.no_changes", "a task that the window does not know");
 `, "app/ui.js", "app/views/approval.js")
 }
+
+// A task that waits for a usage limit can go on before it ends, once the published configuration changed.
+func TestLimitBannerOffersTheNewConfiguration(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const logic = require(process.argv[1]);
+for (const [name, reason, active, hint, button] of [
+  ["same configuration", "provider_limit", "r1", "task.banner.paused_sooner", false],
+  ["new configuration", "provider_limit", "r2", "task.banner.paused_changed", true],
+  ["spent budget", "budget", "r2", undefined, false],
+]) {
+  const { context, $ } = makeWindow();
+  const sent = [];
+  Object.assign(context, { GoWorkerLogic: logic, sendAction: (path) => sent.push(path), setInterval: () => 1, clearInterval() {}, timestamp: () => "", formatDate: () => "" });
+  load(context, process.argv[2], process.argv[3]);
+  context.task = { id: "t_1", status: "paused", reason, revision: "r1" };
+  context.active = active;
+  vm.runInContext("var quotaCountdownTimer = null, currentSnapshot = {hub: {revision: active}}; renderStopBanner(task)", context);
+  const [, text, action] = $("task-stop-banner").children;
+  assert.equal(text?.textContent, hint, name);
+  assert.equal(Boolean(action), button, name);
+  action?.onclick();
+  assert.deepEqual(sent, button ? ["./tasks/t_1/repin"] : [], name);
+}
+`, "logic.js", "app/ui.js", "app/views/task.js")
+}

@@ -128,7 +128,7 @@ type Queue interface {
 	// with an operator note of 1 to tasks.MaxHandledNoteBytes bytes and records a
 	// handled event. It returns ErrConflict for any other status.
 	Handle(ctx context.Context, id, note string) error
-	// Repin moves a task held for a repin to revision and readies it. It
+	// Repin moves a task that can be repinned to revision and readies it. It
 	// returns ErrConflict for any other task.
 	Repin(ctx context.Context, id, revision string) (tasks.Task, error)
 	// Reconcile records an action and its reconciliation, optionally admitting a retry atomically.

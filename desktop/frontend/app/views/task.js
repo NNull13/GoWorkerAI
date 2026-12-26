@@ -230,6 +230,14 @@ function startQuotaCountdown(resumeAt) {
   }, 60_000);
 }
 
+// repinButton lets the task go on with the configuration that is published now.
+function repinButton(task, className) {
+  const button = element("button", className, t("task.repin"));
+  button.type = "button";
+  button.onclick = () => sendAction(`./tasks/${encodeURIComponent(task.id)}/repin`, undefined, t("task.repin_requested", { id: task.id }));
+  return button;
+}
+
 function renderStopBanner(task) {
   const node = $("task-stop-banner");
   node.replaceChildren();
@@ -263,6 +271,13 @@ function renderStopBanner(task) {
     }
     main.append(dot, copy);
     node.append(main);
+    // A limit need not be waited out: the published configuration can have another provider.
+    if (!budget) {
+      const active = currentSnapshot?.hub?.revision;
+      const changed = Boolean(active) && active !== task.revision;
+      node.append(element("p", "stop-banner-reason", t(changed ? "task.banner.paused_changed" : "task.banner.paused_sooner")));
+      if (changed) node.append(repinButton(task, "action-button"));
+    }
     return;
   }
 
@@ -275,11 +290,11 @@ function renderStopBanner(task) {
   // A pause that waits for the operator says what to do and offers the action.
   if (banner.kind === "paused_config_changed" || banner.kind === "paused_login_required") {
     const repin = banner.kind === "paused_config_changed";
-    const action = element("button", "action-button action-primary", t(repin ? "task.repin" : "task.resume_login"));
-    action.type = "button";
-    action.onclick = () => repin
-      ? sendAction(`./tasks/${encodeURIComponent(task.id)}/repin`, undefined, t("task.repin_requested", { id: task.id }))
-      : sendAction("./resume", undefined, t("hub.resumed"));
+    const action = repin ? repinButton(task, "action-button action-primary") : element("button", "action-button action-primary", t("task.resume_login"));
+    if (!repin) {
+      action.type = "button";
+      action.onclick = () => sendAction("./resume", undefined, t("hub.resumed"));
+    }
     stack.append(head, element("p", "stop-banner-reason", t(`task.banner.${banner.kind}`)));
     const command = repin ? "" : GoWorkerLogic.loginCommand(taskSteps.get(task.id), currentProviders);
     if (command) stack.append(element("code", "stop-banner-command", command));

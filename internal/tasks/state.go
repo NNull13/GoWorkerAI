@@ -124,6 +124,9 @@ const ReadyPathChosen = "path_chosen"
 const (
 	ReadyQuotaElapsed = "quota_elapsed"
 	ReadyLoginResumed = "login_resumed"
+	// ReadyLimitSkipped: the operator did not wait for the limit and moved the
+	// task to a revision where another provider can go on.
+	ReadyLimitSkipped = "limit_skipped"
 )
 
 // ReadyDaemonStopped is the reason of the ready event of a task whose step was
@@ -171,6 +174,13 @@ type Task struct {
 	// that a newer task with the same workflow, project, parent, base and inputs replaced,
 	// or a failed parallel branch, whose parent is the one to look at.
 	Superseded bool
+}
+
+// CanRepin reports whether the operator can move the task to the active
+// revision: a changed step waits for that, and a usage limit need not be waited
+// out when the active revision has another provider.
+func (t Task) CanRepin() bool {
+	return t.Status == Paused && (t.Reason == PauseConfigChanged || t.Reason == PauseProviderLimit || t.Reason == PauseRetryWindow)
 }
 
 // branchParts splits the reserved workflow name of a branch into its parent

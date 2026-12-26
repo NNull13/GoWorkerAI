@@ -204,7 +204,7 @@ In the **Token** column, `Required` is the operator token. `operate` also accept
 | `POST /tasks/{id}/cancel` | Request cancellation. Answers `{"accepted":true}`. `?tree=true` cancels the tasks below it too and adds `cancelled`, the IDs it asked to stop, the task first. Any other value of `tree` returns `INVALID_REQUEST`. See [Pause and cancel mission](#pause-and-cancel-mission). A scoped token can only cancel a task it submitted, without `tree`. | `operate` |
 | `POST /tasks/{id}/handle` | Mark a failed, cancelled, or interrupted task handled, or dismiss the failed delivery of a succeeded one. Takes `{note}`. See [Handle](#handle). Body limit 4 KiB. | `operate` |
 | `POST /tasks/{id}/deliver` | Deliver the work of a succeeded task into a local branch with `{into?, method?, keep_branch?, dry_run?, confirm_protected?}`. Body limit 4 KiB. See [Deliver](#deliver). | Required |
-| `POST /tasks/{id}/repin` | Move a task held for a repin to the active configuration and queue it again. See [Repin](#repin). | `operate` |
+| `POST /tasks/{id}/repin` | Move a task held for a repin, or paused by a usage limit, to the active configuration and queue it again. See [Repin](#repin). | `operate` |
 | `POST /decisions/try` | The path that a decision step gives for some values, with `{decision, values?}`. It runs no agent and stores nothing. Body limit 128 KiB. See [Decisions](#decisions). | `operate` |
 | `POST /tasks/{id}/path` | Choose the path of a task paused with `decision_needed`, with `{decision, path}`, and queue it again. Body limit 4 KiB. See [Decisions](#decisions). | Required |
 | `POST /tasks/{id}/start` | Approve or reject the start of a task paused with `start_approval`, with `{decision, reason?}`. `decision` is `approve` or `reject`; `reason` has at most 2000 bytes. Any other task answers `CONFLICT`. Body limit 16 KiB. | Required |
@@ -288,9 +288,10 @@ Changes elsewhere leave the task running. Examples are a new workflow, a new pro
 
 When the step's authority differs, the attempt ends and the task becomes `paused` with the reason `config_changed`. The daemon log names the step. The task keeps its workspace, completed steps, provider session, and project reservation. Approving a gate checks only the gate step, because every later step is checked when it runs.
 
-`POST /tasks/{id}/repin` takes no body. It answers with the task, now `ready` on the active revision at the same step. It records a `repinned` event whose `data` holds `from` and `to` revision IDs, then a `ready` event with the reason `repinned`. It fails with `409 CONFLICT` when:
+`POST /tasks/{id}/repin` takes no body. It answers with the task, now `ready` on the active revision at the same step. It records a `repinned` event whose `data` holds `from` and `to` revision IDs, then a `ready` event with the reason `repinned`, or `limit_skipped` after a usage limit. A task paused by a usage limit (`provider_limit` or `retry_window`) can move too, so that another provider goes on with it: publish a configuration that gives its member one, then repin. The new provider starts from the partial work in the workspace. It fails with `409 CONFLICT` when:
 
-- the task is not held for a repin;
+- the task is neither held for a repin nor paused by a usage limit;
+- the task already has the active configuration;
 - the active configuration no longer runs the workflow on the project;
 - the workflow's steps before the task's step changed IDs or order;
 - the task's inputs no longer validate.

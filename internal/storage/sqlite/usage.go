@@ -357,7 +357,7 @@ func (s *Store) ReadyPaused(ctx context.Context, id string) error {
 	})
 }
 
-// Repin moves a task held for a repin to revision and readies it, keeping its
+// Repin moves a task that can be repinned to revision and readies it, keeping its
 // step, workspace and provider session.
 func (s *Store) Repin(ctx context.Context, id, revision string) (tasks.Task, error) {
 	taskNum, err := parseID(taskPrefix, id)
@@ -370,17 +370,21 @@ func (s *Store) Repin(ctx context.Context, id, revision string) (tasks.Task, err
 		if err != nil {
 			return err
 		}
-		if held.Status != tasks.Paused || held.Reason != tasks.PauseConfigChanged {
+		if !held.CanRepin() {
 			return storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, held.Status)
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE tasks SET revision_id = ?, status = 'ready', reason = '', resume_at = NULL WHERE id = ?", revision, taskNum); err != nil {
 			return err
 		}
+		reason := "repinned"
+		if held.Reason != tasks.PauseConfigChanged {
+			reason = tasks.ReadyLimitSkipped
+		}
 		now := s.nowMillis()
 		if err := recordFields(ctx, tx, taskNum, 0, held.Step, tasks.TaskRepinned, map[string]string{"from": held.Revision, "to": revision}, now); err != nil {
 			return err
 		}
-		if err := recordFields(ctx, tx, taskNum, 0, held.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": "repinned"}, now); err != nil {
+		if err := recordFields(ctx, tx, taskNum, 0, held.Step, tasks.EventKind(tasks.Ready), map[string]string{"reason": reason}, now); err != nil {
 			return err
 		}
 		task, err = getTask(ctx, tx, taskNum)

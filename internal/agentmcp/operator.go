@@ -171,7 +171,7 @@ func operatorTools() []operatorTool {
 			"timeout_seconds": typed("integer", "Default 120, at most 600."),
 		})}, opTaskWait},
 		{mcpToolDef{Name: "task_resubmit", Description: "Submit a terminal task again under the current configuration.", InputSchema: idSchema}, opTaskResubmit},
-		{mcpToolDef{Name: "task_repin", Description: "Move a task held because a step's authority changed to the active configuration and queue it again, keeping its workspace and completed steps.", InputSchema: idSchema}, func(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
+		{mcpToolDef{Name: "task_repin", Description: "Move a task held because a step's authority changed, or paused by a usage limit, to the active configuration and queue it again, keeping its workspace and completed steps.", InputSchema: idSchema}, func(ctx context.Context, c *client.Client, raw json.RawMessage) (any, error) {
 			id, err := requireID(raw)
 			if err != nil {
 				return nil, err

@@ -315,7 +315,7 @@ func (h *Control) leavesWork(ctx context.Context, id string) (bool, error) {
 	return kind != tasks.DeliveryStarted && kind != tasks.Delivered, err
 }
 
-// Repin moves a task held for a repin to the active revision and queues it
+// Repin moves a task held for a repin, or paused by a usage limit, to the active revision and queues it
 // again, keeping its workspace, completed steps and provider session. The
 // active revision must still run the task's workflow on its project, with the
 // completed steps first and in the same order, with the decisions it took as
@@ -327,7 +327,7 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	if err != nil {
 		return tasks.Task{}, err
 	}
-	if task.Status != tasks.Paused || task.Reason != tasks.PauseConfigChanged {
+	if !task.CanRepin() {
 		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s is %s and not held for a repin", id, task.Status)
 	}
 	revision, err := h.Store.Revision(ctx, task.Revision)
@@ -341,6 +341,9 @@ func (h *Control) Repin(ctx context.Context, id string) (tasks.Task, error) {
 	active, err := h.Store.Active(ctx)
 	if err != nil {
 		return tasks.Task{}, err
+	}
+	if active.ID == task.Revision {
+		return tasks.Task{}, storage.Describe(storage.ErrConflict, "task %s already has the published configuration: give its member another provider first, or wait for the limit", id)
 	}
 	next, err := h.Catalogs.Catalog(active)
 	if err != nil {
