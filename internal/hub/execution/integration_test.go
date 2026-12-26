@@ -20,6 +20,7 @@ import (
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents"
 	"github.com/NNull13/GoWorkerAI/v2/internal/agents/fake"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub"
+	"github.com/NNull13/GoWorkerAI/v2/internal/hub/evidence"
 	"github.com/NNull13/GoWorkerAI/v2/internal/hub/hubtest"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage"
 	"github.com/NNull13/GoWorkerAI/v2/internal/storage/sqlite"
@@ -32,17 +33,23 @@ const twoTasks = `{"tasks":[{"text":"first"},{"text":"second"},{"text":"first"}]
 
 func sendHub(t *testing.T, store storage.Store, list, settings, rails string) (*hub.Hub, tasks.Task) {
 	t.Helper()
+	return sendHubUpTo(t, store, list, settings, rails, 8)
+}
+
+// sendHubUpTo is sendHub with children that take a summary of up to limit bytes.
+func sendHubUpTo(t *testing.T, store storage.Store, list, settings, rails string, limit int) (*hub.Hub, tasks.Task) {
+	t.Helper()
 	config := fmt.Sprintf(`{
   "apiVersion":"goworker/v1","projects":{"repo":{"root":"/repo"}},
   "profiles":{"reader":{"adapter":"fake","access":"read_only"}},
   "workflows":{
    "parent":{"projects":["repo"],"steps":[
     {"id":"split","type":"agent","profile":"reader","prompt":"Split the request.",
-     "output":{"fields":[{"name":"tasks","type":"list","max_items":3,"required":true,"fields":[{"name":"text","type":"string","max_bytes":32,"required":true}]}]}},
+     "output":{"max_bytes":65536,"fields":[{"name":"tasks","type":"list","max_items":3,"required":true,"fields":[{"name":"text","type":"string","max_bytes":65536,"required":true}]}]}},
     {"id":"send","type":"workflow","workflow":"child","for_each":"split.tasks","with":{"summary":{"from":"item.text"}}%s}]},
-   "child":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":8,"required":true}},
+   "child":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":%d,"required":true}},
      "steps":[{"id":"read","type":"agent","profile":"reader","prompt":"Read the task."}]}
-  }%s}`, settings, rails)
+  }%s}`, settings, limit, rails)
 	h := hub.New(hub.Deps{Store: store, Workspace: hubtest.MemoWorkspace{}, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
 		NewAgent: func(string, agents.Options) (agents.Agent, error) {
 			return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
@@ -198,6 +205,126 @@ func TestWorkflowSendRejectsWholeInvalidBatchAndAcceptsEmpty(t *testing.T) {
 	}
 }
 
+// cancelStore calls cancel in place of the first Cancel.
+type cancelStore struct {
+	storage.Store
+	calls  atomic.Int32
+	cancel func(ctx context.Context, id string) error
+}
+
+func (s *cancelStore) Cancel(ctx context.Context, id string) error {
+	if s.calls.Add(1) == 1 {
+		return s.cancel(ctx, id)
+	}
+	return s.Store.Cancel(ctx, id)
+}
+
+func TestWorkflowSendCancelCanBeRepeated(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// ends says that the first cancel works and then its request is gone.
+		ends bool
+	}{{"one child was not cancelled", false}, {"the request ended", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			db := hubtest.OpenStore(t)
+			request, end := context.WithCancel(t.Context())
+			defer end()
+			store := &cancelStore{Store: db}
+			store.cancel = func(ctx context.Context, id string) error {
+				if !tt.ends {
+					return errors.New("database or disk is full")
+				}
+				defer end()
+				return db.Cancel(ctx, id)
+			}
+			h, parent := sendHub(t, store, twoTasks, "", "")
+			if err := h.SetStartApproval(t.Context(), true); err != nil {
+				t.Fatal(err)
+			}
+			hubtest.StartHub(t, h)
+			hubtest.WaitForStatus(t, db, parent.ID, tasks.Waiting)
+			children := sentChildren(t, db, parent.ID, 2)
+			first := h.Cancel(request, parent.ID)
+			if err := h.Cancel(t.Context(), parent.ID); err != nil {
+				t.Errorf("second cancel = %v, after %v", err, first)
+			}
+			for _, id := range append(children, parent.ID) {
+				hubtest.WaitForStatus(t, db, id, tasks.Cancelled)
+			}
+		})
+	}
+}
+
+func TestWorkflowSendAdoptsNoForeignTask(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db := hubtest.OpenStore(t)
+	h, parent := sendHub(t, db, twoTasks, "", "")
+	inputs := json.RawMessage(`{"summary":"first"}`)
+	signature := evidence.Digest([]any{"child", "repo", inputs})
+	key := "child/" + parent.ID + "/" + signature[:40]
+	if task, _, err := h.Submit(ctx, storage.Request{Workflow: "child", Project: "repo", Inputs: inputs, Key: key}); err == nil {
+		t.Errorf("task %s took the key %s", task.ID, key)
+	}
+	// An older daemon may have accepted it.
+	foreign, err := db.Submit(ctx, parent.Revision, storage.Request{Workflow: "child", Project: "repo", Inputs: inputs, Key: key, Signature: signature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubtest.StartHub(t, h)
+	hubtest.WaitForStatus(t, db, foreign.ID, tasks.Succeeded)
+	waitForEnd(t, db, parent.ID)
+	events, err := db.Events(ctx, parent.ID, tasks.TasksSent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if strings.Contains(string(event.Data), foreign.ID) {
+			t.Errorf("the parent took the task %s of somebody else: %s", foreign.ID, event.Data)
+		}
+	}
+}
+
+// A list that the step accepts has to reach the children.
+func TestWorkflowSendTakesALongListOrSaysWhy(t *testing.T) {
+	const limit = 65536
+	for _, tt := range []struct{ name, unit string }{{"letters", "a"}, {"quotes", `\"`}, {"letters of two bytes", "é"}} {
+		for _, spare := range []int{0, 200, 2000} {
+			t.Run(fmt.Sprintf("%s, %d bytes below the limit", tt.name, spare), func(t *testing.T) {
+				t.Parallel()
+				const before, after = `{"tasks":[{"text":"`, `"}]}`
+				list := before + strings.Repeat(tt.unit, (limit-spare-len(before)-len(after))/len(tt.unit)) + after
+				db := hubtest.OpenStore(t)
+				h, parent := sendHubUpTo(t, db, list, "", "", limit)
+				hubtest.StartHub(t, h)
+				ended := waitForEnd(t, db, parent.ID)
+				switch {
+				case ended.Status == tasks.Succeeded:
+					sentChildren(t, db, parent.ID, 1)
+				case !strings.HasPrefix(ended.Reason, "handoff"):
+					t.Errorf("task ended %s: %q, want a success or a refused handoff", ended.Status, ended.Reason)
+				default:
+					sentChildren(t, db, parent.ID, 0)
+				}
+			})
+		}
+	}
+}
+
+func waitForEnd(t *testing.T, db storage.Reader, id string) tasks.Task {
+	t.Helper()
+	for deadline := time.Now().Add(hubtest.Wait); ; time.Sleep(time.Millisecond) {
+		task, err := db.Get(t.Context(), id)
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("task = %+v, %v, want its end", task, err)
+		}
+		if task.Status.Terminal() {
+			return task
+		}
+	}
+}
+
 type pauseAfterFirstSend struct {
 	storage.Store
 	once sync.Once
@@ -274,6 +401,9 @@ type daemonStore struct {
 	stop context.CancelFunc
 	// held starts no task until a person did something.
 	held atomic.Bool
+	// cutCancel lets one task be cancelled and no other.
+	cutCancel bool
+	cancels   atomic.Int32
 }
 
 var errKilled = errors.New("the daemon was killed")
@@ -292,6 +422,13 @@ func (s *daemonStore) Claim(ctx context.Context, retiring ...string) (tasks.Task
 		return tasks.Task{}, storage.ErrNotFound
 	}
 	return s.Store.Claim(ctx, retiring...)
+}
+
+func (s *daemonStore) Cancel(ctx context.Context, id string) error {
+	if s.cancels.Add(1) > 1 && s.cutCancel {
+		return errKilled
+	}
+	return s.Store.Cancel(ctx, id)
 }
 
 func (s *daemonStore) RecordAgentEvents(ctx context.Context, id, attempt string, events []tasks.Event) error {
@@ -376,7 +513,7 @@ type launch struct {
 }
 
 var sendLaunch = launch{
-	workflow: `{"projects":["repo"],"steps":[
+	workflow: `{"projects":["repo"],"inputs":{"note":{"type":"string","max_bytes":8}},"steps":[
     {"id":"plan","type":"agent","profile":"reader","prompt":"Split the request.",
      "output":{"fields":[{"name":"tasks","type":"list","max_items":3,"required":true,"fields":[{"name":"text","type":"string","max_bytes":32,"required":true}]}]}},
     {"id":"work","type":"workflow","workflow":"job","for_each":"plan.tasks","with":{"summary":{"from":"item.text"}}%s}%s]}`,
@@ -394,6 +531,12 @@ type killCase struct {
 	breaks        bool // the second task fails
 	again         bool // the daemon dies in the second round of the step
 	leaves        bool // the parent does not wait
+	cutCancel     bool // the daemon dies when the cancel reached one child
+	// publish changes the configuration between the two daemons.
+	publish *strings.Replacer
+	repins  bool // a person then moves the parent to it
+	// only has the points of the case, or none for all of them.
+	only []killPoint
 }
 
 var killCases = []killCase{
@@ -411,6 +554,25 @@ func TestWorkflowSendRecoversFromAKill(t *testing.T) {
 	testKills(t, sendLaunch, append(slices.Clone(killCases), leaves))
 }
 
+// What the step sends is settled when it starts to send.
+func TestWorkflowSendKeepsItsBatch(t *testing.T) {
+	const jobInputs, with = `"inputs":{"summary":`, `{"from":"item.text"}`
+	const newInputs = `"inputs":{"note":{"type":"string","max_bytes":8},"summary":`
+	half := []killPoint{firstSent, allSent}
+	testKills(t, sendLaunch, []killCase{
+		{name: "the other workflow takes one more input", want: tasks.Succeeded, only: half, publish: strings.NewReplacer(jobInputs, newInputs)},
+		{name: "repinned to send one more input", want: tasks.Succeeded, only: half, repins: true,
+			publish: strings.NewReplacer(jobInputs, newInputs, with, with+`,"note":{"from":"input.note"}`)},
+		{name: "the budget is smaller than the batch", want: tasks.Succeeded, only: half,
+			publish: strings.NewReplacer(`"workflows":`, `"rails":{"budgets":{"children_per_objective":1}},"workflows":`)},
+	})
+}
+
+func TestWorkflowSendRecoversFromAKillDuringACancel(t *testing.T) {
+	testKills(t, sendLaunch, []killCase{{name: "cancelled again", want: tasks.Cancelled, cancelBefore: true, cutCancel: true, cancelAfter: true,
+		only: []killPoint{allSent, batchKept, parked}}})
+}
+
 // testKills kills the daemon at each point in each case, over a database file
 // and a Git project, and starts another one. No task may be lost or repeated.
 func testKills(t *testing.T, l launch, cases []killCase) {
@@ -424,6 +586,9 @@ func testKills(t *testing.T, l launch, cases []killCase) {
 			}
 			if tt.want == tasks.Failed && point.at == computed {
 				continue // there is no result
+			}
+			if len(tt.only) > 0 && !slices.Contains(tt.only, point.at) {
+				continue
 			}
 			t.Run(point.name+"/"+tt.name, func(t *testing.T) {
 				t.Parallel()
@@ -447,6 +612,7 @@ type killTest struct {
 	launch
 	tt          killCase
 	root, state string
+	config      string
 	db          *daemonStore
 	hub         *hub.Hub
 	parent      string
@@ -461,15 +627,19 @@ func newKillTest(t *testing.T, l launch, tt killCase) *killTest {
 	if tt.again {
 		gate = `,{"id":"gate","type":"approval","of":["work"],"revise":"plan","policy":"always"}`
 	}
-	config := fmt.Appendf(nil, `{"apiVersion":"goworker/v1","max_slots":3,"projects":{"repo":{"root":%q,"max_parallel":3}},
+	k.config = fmt.Sprintf(`{"apiVersion":"goworker/v1","max_slots":3,"projects":{"repo":{"root":%q,"max_parallel":3}},
   "profiles":{"reader":{"adapter":"fake","access":"read_only"},"writer":{"adapter":"fake","access":"edit"}},
   "workflows":{"parent":%s,
    "job":{"projects":["repo"],"inputs":{"summary":{"type":"string","max_bytes":32,"required":true}},
     "steps":[{"id":"do","type":"agent","profile":"writer","prompt":"Do the job."}]}}}`, k.root, fmt.Sprintf(l.workflow, tt.options, gate))
-	if _, err := k.hub.Publish(t.Context(), config, "none", true); err != nil {
+	if _, err := k.hub.Publish(t.Context(), []byte(k.config), "none", true); err != nil {
 		t.Fatal(err)
 	}
-	k.parent = hubtest.SubmitOn(t, k.hub, "parent", "repo").ID
+	parent, _, err := k.hub.Submit(t.Context(), storage.Request{Workflow: "parent", Project: "repo", Inputs: json.RawMessage(`{"note":"a note"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.parent = parent.ID
 	return k
 }
 
@@ -544,7 +714,7 @@ func (k *killTest) kill(at killPoint, sent int) {
 	ctx, stop := context.WithCancel(k.Context())
 	defer stop()
 	h, db := k.hub, k.db
-	db.at, db.stop = at, stop
+	db.at, db.stop, db.cutCancel = at, stop, k.tt.cutCancel
 	db.last = func() error {
 		if sent == 2 && (at < parkedLate || k.tt.leaves) {
 			<-k.started
@@ -588,7 +758,24 @@ func (k *killTest) restart() {
 	k.Helper()
 	k.db.held.Store(k.tt.cancelAfter)
 	paused := sentChildren(k.T, k.db, k.parent, -1)
+	if k.tt.publish != nil {
+		active, err := k.db.Active(k.Context())
+		if err != nil {
+			k.Fatal(err)
+		}
+		if _, err := k.hub.Publish(k.Context(), []byte(k.tt.publish.Replace(k.config)), active.ID, true); err != nil {
+			k.Fatal(err)
+		}
+	}
 	hubtest.StartHub(k.T, k.hub)
+	if k.tt.repins {
+		if held := hubtest.WaitForStatus(k.T, k.db, k.parent, tasks.Paused); held.Reason != tasks.PauseConfigChanged {
+			k.Fatalf("parent = %+v", held)
+		}
+		if _, err := k.hub.Repin(k.Context(), k.parent); err != nil {
+			k.Fatal(err)
+		}
+	}
 	if k.tt.cancelAfter {
 		if err := k.hub.Cancel(k.Context(), k.parent); err != nil {
 			k.Fatal(err)
@@ -799,12 +986,12 @@ func sendResult(t *testing.T, db storage.Reader, id string) string {
 		t.Fatal(err)
 	}
 	for _, event := range events {
-		var evidence workflows.StepEvidence
-		if err := json.Unmarshal(event.Data, &evidence); err != nil {
+		var data workflows.StepEvidence
+		if err := json.Unmarshal(event.Data, &data); err != nil {
 			t.Fatal(err)
 		}
-		if evidence.Step == "send" && evidence.Handoff {
-			return evidence.Output
+		if data.Step == "send" && data.Handoff {
+			return data.Output
 		}
 	}
 	t.Fatal("no send handoff")
