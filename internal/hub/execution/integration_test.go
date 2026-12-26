@@ -36,9 +36,10 @@ func sendHub(t *testing.T, store storage.Store, list, settings, rails string) (*
 	h := hub.New(hub.Deps{Store: store, Workspace: hubtest.MemoWorkspace{}, StateDir: t.TempDir(), Specs: hubtest.Adapters(),
 		NewAgent: func(string, agents.Options) (agents.Agent, error) {
 			return hubtest.FuncAgent(func(ctx context.Context, step agents.Step, sink func(agents.Event)) (agents.Result, error) {
-				message := "Child finished."
-				if strings.Contains(step.Prompt, "Split the request.") {
-					message = list
+				// The hub asks for an invalid list once more, with another prompt.
+				message := list
+				if strings.Contains(step.Prompt, "Read the task.") {
+					message = "Child finished."
 				}
 				return fake.New(fake.Config{Message: message}).Run(ctx, step, sink)
 			}), nil
