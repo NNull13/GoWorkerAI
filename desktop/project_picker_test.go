@@ -12,7 +12,7 @@ const { context, $ } = makeWindow();
 class RequestError extends Error { constructor(payload) { super(payload.message); this.payload = payload; } }
 const go = { id: "go", name: "Go", check: ["go", "test", "./..."] };
 const known = (root, language) => ({ root, name: root.split("/").at(-1), subfolder: false, language, languages: [go] });
-const folders = { "/work/api": known("/work/api", "go"), "/work/api/cmd": known("/work/api", "go"), "/old/api": known("/old/api", ""), "/work/web": known("/work/web", "") };
+const folders = { "/work/api": known("/work/api", "go"), "/work/api/cmd": known("/work/api", "go"), "/old/api": known("/old/api", ""), "/work/web": known("/work/web", ""), "/old/tool": known("/old/tool", "go") };
 Object.assign(context, {
   RequestError, has: () => true, post: (body) => body, option: (value, text) => ({ value, text }),
   GoWorkerLogic: require(process.argv[1]),
@@ -49,6 +49,14 @@ const names = () => picker.projects().map(({ name }) => name).join(" ");
   assert.equal(picker.projects()[1].check.join(" "), "make test");
   assert.equal(picker.fail("projects.api-2.check.argv", "no"), true);
   assert.equal(picker.fail("projects.other", "no"), false);
+  context.cloneRepository = async (from) => { context.proposed = from; return context.cloned; };
+  for (const [cloned, want] of [["", "api api-2"], ["/old/tool", "api api-2 tool"]]) {
+    context.cloned = cloned;
+    $("pick-clone").listeners.click();
+    await new Promise(setImmediate);
+    assert.equal(names(), want, "a clone joins the list, a cancelled one does not");
+    assert.equal(context.proposed, "/old", "it goes beside the last project");
+  }
   picker.clear();
   assert.equal(names(), "");
 })().catch((failure) => { console.error(failure); process.exit(1); });

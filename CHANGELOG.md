@@ -11,7 +11,7 @@ A new program. Version 1 was a framework of workers that called a language model
 - **Workflows call workflows.** A workflow can send work to another one, as one task or one for each item of a list, and by default waits for the results. You set it up in the editor or in the configuration file.
 - **Branches at the same time.** A workflow can run two to eight branches at once, each in its own copy, and join their changes; if two change the same lines, it stops and says where each work is. The editor draws them, and the template **Review from several angles** starts from one.
 - **Split into many.** The template **Split a task** divides a task into independent ones and sends each to the workflow you choose. The sample team comes with it, as `split-task`.
-- **First start.** Begin with a sample team or with an empty one, with your projects or without any yet. In a browser, **Choose folders…** lists the folders of the computer where GoWorkerAI runs.
+- **First start.** Begin with a sample team or with an empty one, with your projects or without any yet. In a browser, **Choose folders…** lists the folders of the computer where GoWorkerAI runs, and **Clone from a URL…** brings a repository there with the access to Git that it has.
 - **You decide.** Low-risk work that the reviewer approves goes on; the rest waits for you with the diff, the tests and the reason. Autonomy can be stricter, and one button or command pauses it.
 - **Delivery is yours.** Finished work is one commit on a `goworker/` branch. Another branch moves only when you deliver, after the tests run on the merged result. Nothing is pushed.
 - **Rails.** Rules for protected paths, secrets, size of a change and branches hold for every agent, and a blocked change needs a person and a reason.

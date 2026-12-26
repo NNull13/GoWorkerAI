@@ -27,24 +27,15 @@ type projectInfo struct {
 // inspectProject describes the Git repository that contains dir. A new task
 // starts from a commit, so a repository without one is refused.
 func inspectProject(ctx context.Context, dir string) (projectInfo, error) {
-	if !filepath.IsAbs(dir) {
-		return projectInfo{}, projectError("PROJECT_PATH_RELATIVE", "the folder path must be absolute")
-	}
-	info, err := os.Stat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return projectInfo{}, projectError("PROJECT_NOT_FOUND", err.Error())
-	}
+	info, err := statFolder(dir)
 	if err != nil {
-		return projectInfo{}, projectError("PROJECT_UNREADABLE", err.Error())
-	}
-	if !info.IsDir() {
-		return projectInfo{}, projectError("PROJECT_NOT_DIRECTORY", dir+" is not a directory")
+		return projectInfo{}, err
 	}
 	root, err := repository.Root(ctx, dir)
 	if err != nil {
 		return projectInfo{}, projectError("PROJECT_NOT_REPOSITORY", err.Error())
 	}
-	if err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD").Run(); err != nil {
+	if err := verifyCommit(ctx, root); err != nil {
 		return projectInfo{}, projectError("PROJECT_NO_COMMITS", root+" has no commits yet")
 	}
 	chosen, err := os.Stat(root)
@@ -59,6 +50,29 @@ func inspectProject(ctx context.Context, dir string) (projectInfo, error) {
 		Language:  detected,
 		Languages: languages,
 	}, nil
+}
+
+// statFolder describes the folder at the full path dir.
+func statFolder(dir string) (os.FileInfo, error) {
+	if !filepath.IsAbs(dir) {
+		return nil, projectError("PROJECT_PATH_RELATIVE", "the folder path must be absolute")
+	}
+	info, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, projectError("PROJECT_NOT_FOUND", err.Error())
+	}
+	if err != nil {
+		return nil, projectError("PROJECT_UNREADABLE", err.Error())
+	}
+	if !info.IsDir() {
+		return nil, projectError("PROJECT_NOT_DIRECTORY", dir+" is not a directory")
+	}
+	return info, nil
+}
+
+// verifyCommit fails when the repository at root has no commits.
+func verifyCommit(ctx context.Context, root string) error {
+	return exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--verify", "--quiet", "HEAD").Run()
 }
 
 // folderList is what the window shows of one folder of this computer.
@@ -83,25 +97,15 @@ func listFolders(dir string) (folderList, error) {
 	if dir == "" {
 		dir = "/"
 		if home, err := os.UserHomeDir(); err == nil {
-			if info, err := os.Stat(home); err == nil && info.IsDir() {
+			if _, err := statFolder(home); err == nil {
 				dir = home
 			}
 		}
 	}
-	if !filepath.IsAbs(dir) {
-		return folderList{}, projectError("PROJECT_PATH_RELATIVE", "the folder path must be absolute")
+	if _, err := statFolder(dir); err != nil {
+		return folderList{}, err
 	}
 	dir = filepath.Clean(dir)
-	info, err := os.Stat(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return folderList{}, projectError("PROJECT_NOT_FOUND", err.Error())
-	}
-	if err != nil {
-		return folderList{}, projectError("PROJECT_UNREADABLE", err.Error())
-	}
-	if !info.IsDir() {
-		return folderList{}, projectError("PROJECT_NOT_DIRECTORY", dir+" is not a directory")
-	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return folderList{}, projectError("PROJECT_UNREADABLE", err.Error())

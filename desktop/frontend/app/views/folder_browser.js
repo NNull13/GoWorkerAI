@@ -4,23 +4,28 @@
 // is one. In a browser there is none, and the page may be open on another computer, so it lists them itself.
 
 // chooseFolders gives the paths that the person chooses, none when they cancel. from is the folder
-// to start in, and single allows only one.
-async function chooseFolders({ from = "", single = false } = {}) {
+// to start in, and single allows only one. With place it is any one folder, to put something in.
+async function chooseFolders({ from = "", single = false, place = false } = {}) {
   try {
     return (await request("./project/choose", post())).paths;
   } catch (error) {
     if (error?.payload?.code !== "DIALOG_UNAVAILABLE") throw error;
   }
-  return browseFolders(from, single);
+  return browseFolders(from, single, place);
 }
 
-function browseFolders(from, single) {
+function browseFolders(from, single, anyPlace) {
   const dialog = $("folders-dialog");
   const picked = new Set();
   let place = null;
   let asked = 0;
 
   const renderChoose = () => {
+    if (anyPlace) {
+      $("folders-choose").disabled = !place;
+      $("folders-choose").textContent = t("folders.use");
+      return;
+    }
     $("folders-choose").disabled = !picked.size;
     $("folders-choose").textContent = picked.size && !single ? tn("folders.add", { count: picked.size }) : t("folders.none");
   };
@@ -42,8 +47,8 @@ function browseFolders(from, single) {
     $("folders-up").disabled = !place?.parent;
     $("folders-empty").hidden = !place || place.folders.length > 0;
     $("folders-list").replaceChildren(...[
-      place?.repository && build("li", {}, element("span", "folders-here", t("folders.here")), pickBox(place.path, place.path)),
-      ...(place?.folders ?? []).map(({ name, path, repository }) => build("li", {}, buildButton("folders-open", name, () => void open(path)), repository && pickBox(path, name))),
+      !anyPlace && place?.repository && build("li", {}, element("span", "folders-here", t("folders.here")), pickBox(place.path, place.path)),
+      ...(place?.folders ?? []).map(({ name, path, repository }) => build("li", {}, buildButton("folders-open", name, () => void open(path)), !anyPlace && repository && pickBox(path, name))),
     ].filter(Boolean));
   };
 
@@ -62,6 +67,7 @@ function browseFolders(from, single) {
     place = next;
     $("folders-error").textContent = "";
     render();
+    renderChoose();
     $("folders-list").scrollTop = 0;
     $("folders-path").focus();
     return true;
@@ -69,12 +75,12 @@ function browseFolders(from, single) {
 
   return new Promise((resolve) => {
     let chosen = [];
-    $("folders-title").textContent = t(single ? "folders.title_one" : "folders.title");
-    $("folders-hint").textContent = t(single ? "folders.hint_one" : "folders.hint");
+    $("folders-title").textContent = t(single || anyPlace ? "folders.title_one" : "folders.title");
+    $("folders-hint").textContent = anyPlace ? t("folders.hint_place") : t(single ? "folders.hint_one" : "folders.hint");
     $("folders-error").textContent = "";
     $("folders-up").onclick = () => void open(place.parent);
     $("folders-choose").onclick = () => {
-      chosen = [...picked];
+      chosen = anyPlace ? [place.path] : [...picked];
       dialog.close();
     };
     for (const name of ["close", "cancel"]) $(`folders-${name}`).onclick = () => dialog.close();
