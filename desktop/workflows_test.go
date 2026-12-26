@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -606,4 +607,149 @@ assert.equal($("workflows-empty").hidden, false);
 assert.equal($("workflows-no-config").hidden, true);
 assert.equal($("workflow-new-button").hidden, false);
 `, "logic.js", "app/views/workflows.js")
+}
+
+// Whoever starts from Empty adds members, workflows and a project in any order, and the daemon takes
+// each publication.
+func TestEveryOrderFromEmptyPublishes(t *testing.T) {
+	t.Parallel()
+	const script = `
+const logic = require(process.argv[1]);
+const { context, $ } = makeWindow();
+Object.assign(context, { GoWorkerLogic: logic, setRadioValue() {}, refreshDrawerChips() {} });
+load(context, process.argv[2]);
+const [root, check, ...order] = process.argv.slice(3);
+const project = { root, name: "app", check: logic.checkArgv(check, null) };
+let config = logic.starterManifest({ projects: [], start: "empty" });
+const does = {
+  project: () => logic.withProjects(config, [project]),
+  // A member comes from the form of Team, with the workflow of its role or without it.
+  member: (role, brings) => {
+    Object.assign(context, { currentConfig: config, role, teamDrawerState: { isNew: true, filled: {} } });
+    $("member-workflow").checked = brings === "workflow";
+    vm.runInContext("chooseMemberRole(role)", context);
+    context.added = logic.applyMemberEdit(config, { isNew: true, name: role, role: logic.roleName(role), adapter: "claude", access: role === "implementer" ? "edit_and_run" : "read_only" });
+    return vm.runInContext("withMemberWorkflow(added, role)", context);
+  },
+  workflow: (kind, launch) => {
+    const { name, ...template } = kind === "check"
+      ? { ...logic.workflowTemplate("blank", config), name: "check", steps: [{ id: "test", type: "check" }, { id: "review", type: "approval", of: ["test"] }] }
+      : logic.workflowTemplate(kind, config);
+    const next = logic.applyWorkflowEdit(config, { isNew: true, name, ...template });
+    const launcher = logic.workflowLauncher(config, template.steps);
+    return launch === "launch" ? logic.withLauncher(next, launcher, name) : next;
+  },
+};
+process.stdout.write(JSON.stringify(order.map((step) => {
+  const [what, ...rest] = step.split(":");
+  config = does[what](...rest);
+  return config;
+})));`
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH")
+	}
+	args := []string{"-e", fakeWindow + script}
+	for _, file := range []string{"logic.js", "app/views/member_role.js"} {
+		var path string
+		if path, err = filepath.Abs(filepath.Join("frontend", file)); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, path)
+	}
+	binary := buildGoworker(t)
+	const warning = "nobody on the team can launch tasks"
+	for _, tt := range []struct {
+		name, check string
+		order       []string
+		launches    bool
+	}{
+		{"member then workflow", "", []string{"project", "member:implementer", "workflow:fix-issue"}, false},
+		{"member then workflow with tests", "go test ./...", []string{"project", "member:implementer", "workflow:fix-issue", "workflow:write-tests"}, false},
+		{"member with its workflow", "", []string{"project", "member:implementer:workflow", "member:reviewer:workflow"}, false},
+		{"workflow then member", "go test ./...", []string{"project", "workflow:check", "member:implementer"}, false},
+		{"coordinator first", "", []string{"project", "member:coordinator:workflow", "member:implementer", "workflow:fix-issue:launch"}, true},
+		{"coordinator first, not launching", "", []string{"project", "member:coordinator", "member:implementer", "workflow:fix-issue"}, false},
+		{"coordinator last", "", []string{"project", "member:implementer:workflow", "member:coordinator:workflow"}, true},
+		{"coordinator last, without its workflow", "", []string{"project", "member:implementer:workflow", "member:coordinator", "workflow:write-tests:launch"}, true},
+		{"no project, then one", "", []string{"member:implementer", "workflow:fix-issue", "project"}, false},
+		{"no project, then one with tests", "go test ./...", []string{"member:coordinator", "member:implementer", "workflow:fix-issue:launch", "project"}, true},
+		{"no project, workflow first", "go test ./...", []string{"workflow:check", "member:implementer", "project", "member:coordinator"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			data, err := exec.CommandContext(t.Context(), node, append(append(slices.Clone(args), dir, tt.check), tt.order...)...).Output()
+			if err != nil {
+				t.Fatalf("node: %v", err)
+			}
+			var configs []json.RawMessage
+			if err := json.Unmarshal(data, &configs); err != nil {
+				t.Fatal(err)
+			}
+			var out []byte
+			for i, config := range configs {
+				path := filepath.Join(dir, fmt.Sprintf("step%d.json", i))
+				if err := os.WriteFile(path, config, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if out, err = exec.CommandContext(t.Context(), binary, "config", "validate", path).CombinedOutput(); err != nil {
+					t.Fatalf("after %s: %v: %s\n%s", tt.order[i], err, out, config)
+				}
+			}
+			if warned := strings.Contains(string(out), warning); warned == tt.launches {
+				t.Errorf("the last publication says that nobody launches tasks: %v\n%s", warned, out)
+			}
+		})
+	}
+}
+
+// The box that lets the coordinator launch a workflow follows the steps, and only a ticked one grants it.
+func TestLaunchBox(t *testing.T) {
+	t.Parallel()
+	runNode(t, fakeWindow+`
+const { context, $ } = makeWindow();
+const logic = require(process.argv[1]);
+const profile = { adapter: "claude", access: "read_only" };
+const member = (role, name) => ({ role, profile: name, description: role });
+const config = {
+  apiVersion: "goworker/v1", projects: { shop: { root: "/work/shop" } }, profiles: { boss: profile, dev: profile },
+  team: { boss: member("Coordinator", "boss"), dev: member("Implementer", "dev") },
+  workflows: { fix: { projects: ["shop"], inputs: {}, steps: [{ id: "work", type: "agent", profile: "dev", prompt: "Fix it." }, { id: "review", type: "approval", of: ["work"] }] } },
+};
+let sent;
+Object.assign(context, { GoWorkerLogic: logic, currentConfig: config, toolbox: null });
+load(context, ...process.argv.slice(2));
+Object.assign(context, { publishConfig: async (next) => { sent = next; }, clearWorkflowDrawerErrors() {}, validateWorkflowFormBeforePublish: () => true });
+const run = (code) => vm.runInContext(code, context);
+const open = () => {
+  run('workflowEditorState = buildInitialEditorState("fix", null, null); workflowEditorState.saved = draftText();');
+  $("workflow-launch").checked = true;
+  run("syncPublish()");
+};
+const publish = async () => { sent = null; await run("submitWorkflowDrawer({ preventDefault() {} })"); return sent; };
+run("let workflowEditorState = null, pendingWorkflowAuthority = null;");
+(async () => {
+  open();
+  assert.equal($("workflow-launch-row").hidden, false);
+  assert.equal($("workflow-launch-text").textContent, 'workflows.drawer.launch{"name":"boss"}');
+  assert.equal($("workflow-drawer-publish").disabled, false, "the box alone is something to publish");
+  assert.equal(run("isWorkflowChanged()"), false, "and nothing to lose");
+  const ticked = await publish();
+  assert.deepEqual(ticked.tools, [{ name: "task.submit", kind: "hub", workflows: ["fix"], max_children: 3 }]);
+  assert.deepEqual([ticked.profiles.boss.tools, ticked.profiles.dev.tools], [["task.submit"], undefined]);
+
+  $("workflow-launch").checked = false;
+  run("syncPublish()");
+  assert.equal($("workflow-drawer-publish").disabled, true);
+  const unticked = await publish();
+  assert.deepEqual([unticked.tools, unticked.profiles], [undefined, config.profiles]);
+
+  $("workflow-launch").checked = true;
+  run('workflowEditorState.steps[0].profile = "boss"; syncPublish();');
+  assert.equal($("workflow-launch-row").hidden, true, "who launches a workflow cannot work in it");
+  const own = await publish();
+  assert.deepEqual([own.tools, own.profiles], [undefined, config.profiles]);
+})().catch((error) => { console.error(error); process.exit(1); });
+`, "logic.js", "app/ui.js", "app/views/decision_editor.js", "app/views/trigger_drafts.js", "app/views/tool_step.js", "app/views/workflows.js")
 }

@@ -7,7 +7,8 @@ User-visible changes on `develop`.
 - Set up the team and workflows before connecting a repository. A new or reset daemon shows the first-run guide again, with your language and notification preferences preserved.
 - On first run, start with a sample team and choose its ready workflows, or start Empty with just the projects you chose.
 - Add triggers inside the workflow they start. The Triggers overview shows their status and history and opens the owning workflow for editing.
-- A team where nobody can launch tasks is valid. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow.
+- A team where nobody can launch tasks is valid, so whoever starts Empty adds members, workflows and projects in any order from the window. `goworker config validate` and `goworker config apply` warn that goals go straight to a workflow. The editor of a workflow offers to let the coordinator launch it.
+- The templates **Fix a problem** and **Write tests** leave out the check step when no project has a test command. Before, the workflow could not be published until you removed it.
 - **Agents that run commands with Claude Code reach their tools again.** Its command sandbox blocked the connection with the daemon, so a member with "Edit files and run tests" could not use a tool made of code, a mail or a connection. Agents also read what each of their tools is for, and a coordinator what each workflow asks for, so they spend fewer tokens finding out.
 - A task goes on when an agent does its work but writes its answer badly, such as without a quote: it is asked for the answer once more.
 - Work goes on by itself also when the daemon is killed in the instant when it starts an agent. Before, every task that was running stayed `interrupted` until a person recovered it.

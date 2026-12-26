@@ -524,7 +524,8 @@ assert.equal(logic.nextStepId("approval", [{ id: "review" }]), "review-2");
 assert.equal(logic.nextStepId("decision", ["agent"]), "decision");
 
 // workflowTemplate
-const tplFix = logic.workflowTemplate("fix-issue", baseConfig);
+const testedConfig = { ...baseConfig, projects: { repo: { root: "/work/repo", check: { argv: ["go", "test"] } } } };
+const tplFix = logic.workflowTemplate("fix-issue", testedConfig);
 assert.equal(tplFix.name, "fix-issue");
 assert.deepEqual(tplFix.projects, ["repo"]);
 assert.deepEqual(tplFix.inputs, { issue: { type: "string", required: true, max_bytes: 8000 } });
@@ -534,6 +535,11 @@ assert.deepEqual(tplFix.steps.map((s) => [s.id, s.type, s.profile || ""]), [
   ["review", "approval", ""],
 ]);
 assert.deepEqual(tplFix.steps[2].of, ["implement", "test"]);
+for (const [kind, maker] of [["fix-issue", "implement"], ["write-tests", "write"]]) {
+  const { steps } = logic.workflowTemplate(kind, baseConfig);
+  assert.deepEqual(steps.map(({ id }) => id), [maker, "review"], "without a test command there is nothing to check");
+  assert.deepEqual(steps[1].of, [maker]);
+}
 
 const tplTests = logic.workflowTemplate("write-tests", baseConfig);
 assert.equal(tplTests.name, "write-tests");
@@ -1559,7 +1565,7 @@ assert.equal(logic.inputLabel("board_id"), "Board id");
 assert.deepEqual(logic.sortInputs([["zeta", 1], ["summary", 2], ["issue", 3]]).map(([key]) => key), ["issue", "summary", "zeta"]);
 
 // "Ask the team" needs a coordinator flow with one text input to fill.
-const members = [{name: "lead", profile: "coord-claude", role: "Coordinator"}, {name: "dev", profile: "dev-codex", role: "Engineer"}];
+const members = [{name: "lead", profile: "coord-claude", role: "Coordinator", tools: ["task.submit"]}, {name: "dev", profile: "dev-codex", role: "Engineer"}];
 const str = (required) => ({type: "string", required, max_bytes: 4000});
 const flows = {
   "team-implement": {inputs: {issue: str(true)}, steps: [{id: "implement", type: "agent", role: "engineer"}]},
@@ -1571,6 +1577,7 @@ assert.deepEqual(logic.coordinatorFlow({a: {inputs: {issue: str(true)}, steps: [
 assert.deepEqual(logic.coordinatorFlow({"lead-flow": {inputs: {summary: str(true)}, steps: []}}, members), {workflow: "lead-flow", input: "summary"});
 assert.equal(logic.coordinatorFlow(flows, [members[1]]), null);
 assert.equal(logic.coordinatorFlow(flows, undefined), null);
+assert.equal(logic.coordinatorFlow(flows, [{ ...members[0], tools: [] }, members[1]]), null, "a coordinator that cannot launch tasks takes no goal");
 // Another required input leaves nothing to put one brief in.
 assert.equal(logic.coordinatorFlow({"ask-lead": {inputs: {request: str(true), repo: str(true)}, steps: [{id: "t", type: "agent", profile: "coord-claude"}]}}, members), null);
 assert.equal(logic.briefInput({count: {type: "integer", required: true}}), null);
